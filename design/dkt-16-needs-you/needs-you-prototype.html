@@ -280,8 +280,8 @@ function scenario(name) {
   d.changes = [];
   d.state = 'ready';
   if (name === 'arrives') {
-    d.questions.unshift({ item: 'GF-488', title: 'Example: which Rulebook fixture owns the archived-rules case?', asker: 'claude', text: 'Example question added by the scenario to show a new owner row.', isNew: true });
-    d.changes.push('Since 05:11: 1 new question for you (GF-488).');
+    d.questions.unshift({ item: 'EX-1', title: 'Example: which Rulebook fixture owns the archived-rules case?', asker: 'claude', text: 'Example question added by the scenario to show a new owner row.', isNew: true });
+    d.changes.push('Since 05:11: 1 new question for you (EX-1).');
   }
   if (name === 'resolved') {
     let n = 0; d.dispatch = d.dispatch.filter((r) => !(r.cls === 'unknown' && n++ < 5));

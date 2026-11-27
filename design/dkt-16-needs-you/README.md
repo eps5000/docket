@@ -9,7 +9,7 @@ Design only. Nothing here changes the production UI, and nothing in the prototyp
 
 The prototype's data is the `GET /api/needs-you` snapshot from 2026-11-27 05:11 UTC (83 = 17 yours + 66
 coordinators' holds), with paths, dispatch references, run IDs and audit timestamps removed. One scenario
-adds a clearly marked example question (GF-488) to show a count change.
+adds a clearly marked example question (EX-1) to show a count change.
 
 ## Structure
 
