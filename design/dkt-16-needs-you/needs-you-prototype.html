@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Needs You prototype</title>
+<meta name="description" content="DKT-16 static prototype: an owner-first Needs You with an exact, reconciled count. Read-only; sends nothing.">
+<style>
+/* Docket tokens (UI_SPEC §3), light then dark. */
+:root{
+  --bg:#f6f7f9;--panel:#fff;--panel-2:#f1f3f6;--line:#e3e6eb;--line-2:#d3d8df;--ctl:#8a929f;
+  --ink:#16191f;--ink-2:#444c59;--ink-3:#5f6878;--on-fill:#fff;
+  --brand:#3b5bdb;--brand-soft:#e8edff;--ok:#237032;--ok-soft:#e6f4ea;
+  --warn:#9a4705;--warn-soft:#fdf1e2;--bad:#c22b2b;--bad-soft:#fdecec;
+  --info:#1864ab;--info-soft:#e7f1fb;--violet:#6741d9;--violet-soft:#f0ebff;--gray-soft:#eef0f3;
+  --you-bar:#c96a12;--coord-bar:#7d5ce0;
+  --shadow:0 12px 40px rgba(20,25,35,.18);
+  --sans:Inter,"Segoe UI",system-ui,-apple-system,sans-serif;
+  --mono:ui-monospace,"Cascadia Code","JetBrains Mono",Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0f1115;--panel:#161920;--panel-2:#1c2029;--line:#2a303b;--line-2:#363d4a;--ctl:#6f788a;
+  --ink:#e6e9ef;--ink-2:#b8c0cc;--ink-3:#99a2b4;--on-fill:#0f1115;
+  --brand:#8ea2ff;--brand-soft:#1d2440;--ok:#5bd06f;--ok-soft:#14281a;
+  --warn:#f0a020;--warn-soft:#2d2210;--bad:#ff7b7b;--bad-soft:#351818;
+  --info:#5cb3f8;--info-soft:#132536;--violet:#a990ff;--violet-soft:#241c3e;--gray-soft:#23272f;
+  --you-bar:#f0a020;--coord-bar:#a990ff;--shadow:0 12px 40px rgba(0,0,0,.5);color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --bg:#0f1115;--panel:#161920;--panel-2:#1c2029;--line:#2a303b;--line-2:#363d4a;--ctl:#6f788a;
+  --ink:#e6e9ef;--ink-2:#b8c0cc;--ink-3:#99a2b4;--on-fill:#0f1115;
+  --brand:#8ea2ff;--brand-soft:#1d2440;--ok:#5bd06f;--ok-soft:#14281a;
+  --warn:#f0a020;--warn-soft:#2d2210;--bad:#ff7b7b;--bad-soft:#351818;
+  --info:#5cb3f8;--info-soft:#132536;--violet:#a990ff;--violet-soft:#241c3e;--gray-soft:#23272f;
+  --you-bar:#f0a020;--coord-bar:#a990ff;--shadow:0 12px 40px rgba(0,0,0,.5);color-scheme:dark;}
+
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:13px/1.45 var(--sans)}
+a{color:var(--brand)}
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:4px}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.mono{font:12px/1.4 var(--mono)}
+button{font:inherit;color:inherit}
+
+/* Prototype controls: not part of the product. */
+.proto-bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:10px 16px;background:var(--panel-2);border-bottom:1px solid var(--line-2)}
+.proto-bar strong{font-weight:650}
+.proto-bar label{display:flex;gap:6px;align-items:center;color:var(--ink-2)}
+.proto-bar select{font:inherit;height:30px;border:1px solid var(--ctl);border-radius:7px;background:var(--panel);color:var(--ink);padding:0 6px}
+.proto-note{color:var(--ink-3);flex-basis:100%;margin:0}
+
+.stage{padding:20px 16px 48px;display:flex;justify-content:center}
+.frame{width:100%;max-width:1160px;container:ny / inline-size}
+.frame.narrow{max-width:390px;outline:1px dashed var(--ctl);outline-offset:6px}
+
+.skip{position:absolute;left:16px;top:-48px;background:var(--panel);border:1px solid var(--brand);padding:6px 10px;border-radius:7px;z-index:5}
+.skip:focus{top:8px}
+
+/* Page head */
+.page-head{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;margin-bottom:14px}
+.page-head h1{font-size:19px;font-weight:650;letter-spacing:-.01em;margin:0}
+.page-head .sub{color:var(--ink-3)}
+
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px}
+.metric{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-width:0}
+.metric h2{font-size:12px;font-weight:650;color:var(--ink-2);margin:0 0 4px}
+.metric .big{font-size:22px;font-weight:650}
+.metric p{margin:2px 0 0;color:var(--ink-3)}
+.metric.you{border-left:4px solid var(--warn)}
+@container ny (max-width:700px){.metrics{grid-template-columns:1fr 1fr}}
+
+/* Needs you card */
+.ny{background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.ny-head{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;justify-content:space-between;padding:14px 16px 4px}
+.ny-head h2{font-size:17px;font-weight:650;margin:0}
+.ny-head h2 .n{font-variant-numeric:tabular-nums}
+.updated{color:var(--ink-3);display:flex;gap:8px;align-items:center}
+.btn{height:30px;padding:0 12px;border-radius:7px;border:1px solid var(--ctl);background:var(--panel);cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--panel-2)}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:var(--on-fill);font-weight:600}
+.btn.sm{height:28px;padding:0 10px}
+.btn.link{border:0;background:none;color:var(--brand);padding:0 4px;height:28px;text-decoration:underline}
+
+/* The ledger: the one memorable thing */
+.ledger{padding:6px 16px 14px;border-bottom:1px solid var(--line)}
+.bar{display:flex;height:14px;border-radius:999px;overflow:hidden;gap:2px;margin:8px 0 12px;background:var(--panel-2)}
+.bar span{display:block;min-width:6px;height:100%}
+.bar .you{background:var(--you-bar)}
+.bar .coord{background:repeating-linear-gradient(135deg,var(--coord-bar) 0 4px,color-mix(in srgb,var(--coord-bar) 55%,transparent) 4px 7px)}
+.sums{display:grid;grid-template-columns:1fr 1fr;gap:6px 28px}
+@container ny (max-width:700px){.sums{grid-template-columns:1fr}}
+.sum h3{font-size:14px;font-weight:650;margin:0 0 4px;display:flex;gap:8px;align-items:center}
+.sum h3 .who{font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px}
+.sum.you h3 .who{background:var(--warn-soft);color:var(--warn)}
+.sum.coord h3 .who{background:var(--violet-soft);color:var(--violet)}
+.sum ul{list-style:none;margin:0;padding:0}
+.sum li{display:grid;grid-template-columns:3.2em 1fr;gap:8px;padding:2px 0}
+.sum li .c{text-align:right;font-variant-numeric:tabular-nums;font-weight:650}
+.sum li a{color:var(--ink)}
+.equation{margin:10px 0 0;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.equation b{color:var(--ink)}
+.changes{margin:10px 0 0;padding:8px 10px;border-radius:8px;background:var(--info-soft);color:var(--ink)}
+.changes:empty{display:none}
+
+/* Sections */
+.zone{padding:6px 0 4px}
+.zone + .zone{border-top:1px solid var(--line)}
+.zone-head{display:flex;gap:10px;align-items:center;padding:10px 16px 2px}
+.zone-head h3{font-size:15px;font-weight:650;margin:0}
+.zone-head p{margin:0;color:var(--ink-3)}
+.zone.coord-zone .zone-intro{margin:2px 16px 6px;color:var(--ink-2)}
+
+.group{margin:8px 16px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
+.group.you{border-left:4px solid var(--warn)}
+.group.coord{border-left:4px dashed var(--violet)}
+.ny h4,.ny h5,.ny h6{margin:0;font-size:inherit;font-weight:inherit}
+.muted{color:var(--ink-3)}
+.disc{display:grid;grid-template-columns:18px 1fr auto;gap:4px 10px;align-items:start;width:100%;text-align:left;background:none;border:0;padding:10px 12px;cursor:pointer;border-radius:8px}
+.disc:hover{background:var(--panel-2)}
+.disc .chev{transition:transform .15s;margin-top:2px}
+.disc[aria-expanded="true"] .chev{transform:rotate(90deg)}
+.disc .t{font-weight:650;font-size:14px}
+.disc .t .n{font-variant-numeric:tabular-nums}
+.disc .meta{grid-column:2 / 4;color:var(--ink-2);font-weight:400;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.disc .owes{font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px;white-space:nowrap}
+.group.you .owes{background:var(--warn-soft);color:var(--warn)}
+.group.coord .owes{background:var(--violet-soft);color:var(--violet)}
+@media (prefers-reduced-motion:reduce){.disc .chev{transition:none}}
+.panel{padding:0 12px 12px 40px}
+@container ny (max-width:520px){.panel{padding:0 10px 10px 12px}}
+.panel[hidden]{display:none}
+.panel > p{margin:0 0 8px;color:var(--ink-2)}
+
+.chip{display:inline-flex;align-items:center;gap:4px;font-size:12px;line-height:18px;padding:0 7px;border-radius:999px;white-space:nowrap}
+.chip svg{width:11px;height:11px;flex:none}
+.chip.unknown{border:1px dashed var(--ctl);color:var(--ink-2);background:var(--gray-soft)}
+.chip.protected{border:1px solid var(--info);color:var(--info);background:var(--info-soft)}
+.chip.retained{border:1px solid var(--ctl);color:var(--ink)}
+.chip.new{background:var(--brand);color:var(--on-fill);font-weight:600}
+.chip.stale{border:1px dashed var(--warn);color:var(--warn)}
+
+/* Owner decision rows */
+.rows{list-style:none;margin:0;padding:0}
+.row{display:grid;grid-template-columns:1fr auto;gap:6px 12px;padding:10px 0;border-top:1px solid var(--line)}
+.row:first-child{border-top:0}
+.row .what{min-width:0}
+.row .title{font-weight:600}
+.row .title a{color:var(--ink)}
+.row .q{margin:4px 0 0;color:var(--ink-2)}
+.row .acts{display:flex;gap:6px;align-items:start;flex-wrap:wrap;justify-content:flex-end}
+@container ny (max-width:520px){.row{grid-template-columns:1fr}.row .acts{justify-content:flex-start}}
+.id{font:12px/1.4 var(--mono);color:var(--ink-3)}
+
+/* Sub-groups and records */
+.sub{border-top:1px solid var(--line)}
+.sub:first-of-type{border-top:0}
+.sub > h5{margin:0;font-size:inherit}
+.sub .disc{padding:8px 4px}
+.sub .disc .t{font-size:13px}
+.records{list-style:none;margin:0;padding:0 0 6px}
+.rec{border-top:1px solid var(--line)}
+.rec .disc{grid-template-columns:18px auto 1fr;padding:7px 4px}
+.rec .disc .t{font-weight:500;font-size:13px;min-width:0;overflow-wrap:anywhere}
+.rec .disc .meta{grid-column:2 / 4}
+.detail{margin:0 4px 10px 32px;padding:10px 12px;background:var(--panel-2);border-radius:8px}
+@container ny (max-width:520px){.detail{margin-left:4px}}
+.detail dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:0}
+@container ny (max-width:520px){.detail dl{grid-template-columns:1fr}.detail dd{margin-bottom:6px}}
+.detail dt{color:var(--ink-3);font-weight:600}
+.detail dd{margin:0}
+.detail .not{margin:10px 0 0;padding:8px 10px;border-left:3px solid var(--info);background:var(--panel)}
+.detail .rec-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line-2)}
+.detail .rec-acts .scope{flex-basis:100%;margin:0;color:var(--ink-3);font-size:12px}
+.more{margin:6px 0 0 4px}
+
+/* States */
+.state{padding:20px 16px;color:var(--ink-2)}
+.state h3{margin:0 0 4px;font-size:14px;color:var(--ink)}
+.skel{height:12px;border-radius:6px;background:linear-gradient(90deg,var(--panel-2),var(--line),var(--panel-2));background-size:200% 100%;animation:sh 1.4s linear infinite;margin:10px 16px}
+@keyframes sh{to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.skel{animation:none}}
+.err{margin:12px 16px;padding:10px 12px;border-radius:8px;background:var(--bad-soft);border:1px solid var(--bad)}
+.err h3{margin:0 0 4px;font-size:14px;color:var(--bad)}
+
+dialog{border:1px solid var(--line-2);border-radius:12px;background:var(--panel);color:var(--ink);max-width:min(560px,calc(100vw - 32px));box-shadow:var(--shadow);padding:18px}
+dialog::backdrop{background:rgba(10,12,16,.38)}
+dialog h2{margin:0 0 8px;font-size:15px}
+dialog .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+
+.handoff{max-width:1160px;margin:0 auto;padding:0 16px 48px;color:var(--ink-2)}
+.handoff h2{font-size:15px;color:var(--ink)}
+.handoff table{border-collapse:collapse;width:100%;font-size:12.5px}
+.handoff th,.handoff td{text-align:left;border-top:1px solid var(--line);padding:6px 8px;vertical-align:top}
+.handoff .wrap{overflow-x:auto}
+</style>
+</head>
+<body>
+<div class="proto-bar" role="region" aria-label="Prototype controls">
+  <strong>DKT-16 prototype</strong>
+  <label>Scenario
+    <select id="scenario">
+      <option value="today">Snapshot 05:11 UTC · 83</option>
+      <option value="arrives">A new question arrives · 84</option>
+      <option value="resolved">Coordinators resolve 5 · 78</option>
+      <option value="ownerClear">Nothing for you, holds remain · 66</option>
+      <option value="empty">Empty · 0</option>
+      <option value="loading">Loading</option>
+      <option value="error">Error (last known shown)</option>
+    </select></label>
+  <label>Width
+    <select id="width"><option value="wide">Desktop</option><option value="narrow">Narrow (390 px)</option></select></label>
+  <label>Theme
+    <select id="theme"><option value="">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+  <p class="proto-note">Static and read-only: no request is sent to Docket or Orca, and no control acknowledges, releases or deletes anything. Data is the 2026-11-27 05:11 UTC Needs You snapshot with paths, dispatch and run references removed.</p>
+</div>
+
+<a class="skip" href="#needs-you">Skip to Needs you</a>
+
+<div class="stage">
+  <main class="frame" id="frame">
+    <div class="page-head">
+      <h1>Overview</h1>
+      <span class="sub" id="head-sub"></span>
+    </div>
+    <div class="metrics" id="metrics"></div>
+    <section class="ny" id="needs-you" aria-labelledby="ny-title" tabindex="-1"></section>
+  </main>
+</div>
+
+<p class="sr-only" aria-live="polite" aria-atomic="true" id="announce"></p>
+
+<dialog id="dlg" aria-labelledby="dlg-title">
+  <h2 id="dlg-title"></h2>
+  <div id="dlg-body"></div>
+  <div class="foot"><button class="btn" id="dlg-cancel" autofocus>Cancel</button><button class="btn primary" id="dlg-ok"></button></div>
+</dialog>
+
+<section class="handoff" aria-labelledby="ho-title">
+  <h2 id="ho-title">Design notes for review</h2>
+  <div class="wrap"><table>
+    <thead><tr><th scope="col">Rule</th><th scope="col">How the design meets it</th></tr></thead>
+    <tbody>
+      <tr><td>Owner first</td><td><em>Yours to decide</em> comes before <em>Coordinators hold</em>. <em>Decide now</em> (questions, packets, onboarding) is always open and can't be collapsed; new owner rows land there with a "New" chip.</td></tr>
+      <tr><td>Drift separate</td><td>Agent-file drift is its own owner group, grouped by file; paired alerts stay two records until their identity is confirmed.</td></tr>
+      <tr><td>Exact count</td><td>The h2 total is the same number as the badge (<code>needsYouCount</code>). The ledger lists every category's count and who owes it, and the equation line adds them up in view. Collapsed groups still show their counts.</td></tr>
+      <tr><td>Custody labels</td><td>Unknown (dashed), Protected (lock) and Retained (pin) are words, not colours, in group summaries, sub-group headings and each record. A collapsed group still lists its unknown and protected subcounts.</td></tr>
+      <tr><td>Read-only grouping</td><td>Group and sub-group headers are disclosure buttons only. Per-record actions live inside a record's detail, carry the item ID in their name and say what they don't do. "Mark released…" stays only on the retained-resource record, as today.</td></tr>
+      <tr><td>Keyboard</td><td>Skip link → Needs you. Tab reaches <em>Answer</em> after the ledger links. Enter/Space toggles a disclosure; focus stays on it. Dialogs trap focus, Esc closes and focus returns.</td></tr>
+      <tr><td>Screen readers</td><td>One region named by the h2 ("Needs you, 83"). Ledger is a list. Records are lists with counts in their names. A polite live region announces count changes once, with what changed.</td></tr>
+      <tr><td>Narrow</td><td>Metric cards go 2×2, the ledger stacks, actions move below text, and record details become single-column.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<script>window.NY_SNAPSHOT={"snapshot":"2026-11-27T05:11:00Z","questions":[{"item":"GF-472","title":"Intermittent Rulebook read-saved-rules button absent after Save in merge queue","asker":"codex","text":"May we temporarily skip only the two Rulebook tests that blocked the two pending pull requests, while keeping the bug open for a real fix?","recommended":"Approve two exact-case skips"}],"packets":[],"onboarding":[{"project":"Docket","by":"codex"}],"drift":[{"file":"docket-producer","change":"added","project":"Gameflow"},{"file":"docket-delivery","change":"added","project":"Gameflow"},{"file":"AGENTS.md block","change":"edited","project":"Gameflow"},{"file":"docket-worker","change":"edited","project":"Gameflow"},{"file":"docket-planner","change":"edited","project":"Gameflow"},{"file":"docket-lead-subagents","change":"edited","project":"Gameflow"},{"file":"docket-coordinator","change":"edited","project":"Gameflow"},{"file":"docket-producer","change":"added","project":"Gameflow"},{"file":"docket-delivery","change":"added","project":"Gameflow"},{"file":"AGENTS.md block","change":"edited","project":"Gameflow"},{"file":"docket-worker","change":"edited","project":"Gameflow"},{"file":"docket-planner","change":"edited","project":"Gameflow"},{"file":"docket-lead-subagents","change":"edited","project":"Gameflow"},{"file":"docket-coordinator","change":"edited","project":"Gameflow"}],"orphan":[{"item":"GF-459","title":"Restore shared VPS recovery publication and prove the latest off-host set","resources":["Pinned source archive","Confined test scratch","Private restore target"],"age":"31 h"}],"wake":[{"item":"GF-472","title":"Intermittent Rulebook read-saved-rules button absent after Save in merge queue","coordinator":"Orca"},{"item":"GF-466","title":"Make VPS preflight and private recovery checks repeatable","coordinator":"Orca"}],"custody":[{"item":"GF-464","title":"Install and verify the Gameflow build manager on the shared VPS","coordinator":"Orca coordinator","stale":false},{"item":"GF-460","title":"Production recovery alerts reach monitors but do not become a fresh actionable incident","coordinator":"Orca","stale":false}],"dispatch":[{"item":"GF-229","title":"Projects page: New project dialog, Archive and Restore, and Rename","coordinator":"Orca","unknown":[],"protected":true,"retained":true,"active":true,"wtInProgress":true,"cls":"retained"},{"item":"GF-347","title":"Account emails don't reveal through response time whether an email has an account","coordinator":"Orca","unknown":["agent","worktree"],"protected":true,"retained":false,"active":false,"wtInProgress":false,"cls":"unknownProtected"},{"item":"GF-270","title":"Icons library and inline icons in text","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-354","title":"Documents groundwork: one save path for Rulebooks, document kinds and the flag read","coordinator":"documents-producer","unknown":["agent","worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-269","title":"Assets page: browse, upload and manage images","coordinator":"Orca","unknown":["agent","worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-243","title":"Shared states for non-editor pages and safe return","coordinator":"Orca","unknown":["worktree"],"protected":true,"retained":true,"active":true,"wtInProgress":false,"cls":"retained"},{"item":"GF-283","title":"Token set saved data and private API, behind the TokenSets flag","coordinator":"Orca","unknown":[],"protected":true,"retained":true,"active":true,"wtInProgress":true,"cls":"retained"},{"item":"GF-281","title":"Save while offline: queued saves and conflict review","coordinator":"Orca","unknown":["agent","worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-280","title":"Keep my unsaved work on this device and restore it after signing in","coordinator":"Orca #318 producer","unknown":["agent","worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-472","title":"Intermittent Rulebook read-saved-rules button absent after Save in merge queue","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-346","title":"Complete and review the deck editor release on Dev","coordinator":"Orca coordinator","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-471","title":"Deck editor Export button sits below Save in header","coordinator":"Orca","unknown":["agent","worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-469","title":"Deck text box changes size while rotating","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-470","title":"Export reopens a prior download instead of format choices","coordinator":"Orca coordinator","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-160","title":"Keep only policy-approved Gameflow builds on the shared VPS","coordinator":"Orca","unknown":["agent","worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-346","title":"Complete and review the deck editor release on Dev","coordinator":"Orca","unknown":["agent","worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-454","title":"Refused standalone Template save sometimes leaves its alert unfocused","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-461","title":"Intermittent designer fixture page-ready failure in Rulebook tests","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-468","title":"Resolve the temporary fifth Dev image before expiry","coordinator":"Orca","unknown":["agent","worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-452","title":"Export review: the Back face preview is headed \"Card preview · front\"","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-453","title":"Deck Save preview: concurrent Template edit blocks review with a revision conflict","coordinator":"orca-gf231-producer","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-457","title":"Restore Dev deployment headroom and deploy the merged Deck fixes","coordinator":"Orca","unknown":["agent","worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-457","title":"Restore Dev deployment headroom and deploy the merged Deck fixes","coordinator":"Orca GF-231 coordinator","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-457","title":"Restore Dev deployment headroom and deploy the merged Deck fixes","coordinator":"Orca coordinator","unknown":["agent","worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-459","title":"Restore shared VPS recovery publication and prove the latest off-host set","coordinator":"Orca GF-459 coordinator","unknown":["agent","worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-465","title":"Verify the Dev rollout preflight route after GF-459 cleanup","coordinator":"Orca GF-457 producer","unknown":["agent","worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-457","title":"Restore Dev deployment headroom and deploy the merged Deck fixes","coordinator":"Orca GF-457 reviewer","unknown":["agent","worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-420","title":"New deck editor polish: Sign out on the standalone Template page, remember property group state","coordinator":"gf231-producer","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-451","title":"Deck editor v4: Save right after Add text is refused with \"Saved font faces are still loading\" instead of waiting","coordinator":"gf231-producer","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-345","title":"Export dialog in the new deck editor, with real fronts-and-backs downloads (T11)","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-262","title":"Empty deck: placeholder text until the deck has cards","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-419","title":"Deck Save review: say when my Template draft replaces a Template saved elsewhere after a conflict","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-343","title":"Rotation and flips render exactly in Preview, PDF and ZIP output (T7)","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-426","title":"After the cutover, \"New template\" leads to creating a deck instead of a refused standalone template","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-429","title":"Deck editor v4: front/back edits are lost or land on the wrong face when faces are switched within ~0.5 s","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-363","title":"Run the deck ownership cutover on Dev and turn DeckEditorV4 on","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-363","title":"Run the deck ownership cutover on Dev and turn DeckEditorV4 on","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-259","title":"Rotate and flip layers in the deck editor, with Shift snapping to 15° steps (T6)","coordinator":"gf231-producer","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-428","title":"Skip the intermittent Unsaved Work and Rulebook test cases until GF-425 is fixed","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-423","title":"Archived decks refuse card, save and import writes","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-421","title":"Intermittent: card-deck-layout D3 times out choosing Safe area distance in the Guides panel","coordinator":"gf231-producer","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-427","title":"Mark the intermittent Rulebook-heading browser tests known-flaky (GF-422, GF-425)","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-342","title":"Rename, archive and restore a deck","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-416","title":"Duplicate deck: template and all cards, or template only (T2b)","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-261","title":"One Save reviews front, back and card changes in the new deck editor (T9)","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-258","title":"Guides tab: print lines, safe area and snapping choices","coordinator":"gf231-producer","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-257","title":"Deck canvas toolbar and footer: card size, tools, guides and snap toggles, zoom","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-256","title":"Deck editor layout: header, Template and Cards views, panels and grouped properties","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-260","title":"Cards view: proof matrix, preview sizes and fronts or backs","coordinator":"gf231-producer","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-417","title":"Old template links open the deck that now owns the template","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-341","title":"Decks own their template: create, edit, import and duplicate a deck (T2)","coordinator":"gf231-producer","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-255","title":"Build and prove the migration so each existing deck owns its template (T1)","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-261","title":"One Save reviews front, back and card changes in the new deck editor (T9)","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-256","title":"Deck editor layout: header, Template and Cards views, panels and grouped properties","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-255","title":"Build and prove the migration so each existing deck owns its template (T1)","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-344","title":"Export backend pins fronts and backs or fronts only (T10)","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-414","title":"CSV import: Fix issues step and missing-image choices (T8b)","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-254","title":"Deck groundwork: editor mount seams, routes and the Export faces stub (T0b)","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-374","title":"Paused combined-save proof counts autovacuum as a client transaction","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-374","title":"Paused combined-save proof counts autovacuum as a client transaction","coordinator":"deck-558-producer","unknown":["agent"],"protected":true,"retained":false,"active":false,"wtInProgress":true,"cls":"unknownProtected"},{"item":"GF-260","title":"Cards view: proof matrix, preview sizes and fronts or backs","coordinator":"Orca","unknown":["worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"},{"item":"GF-254","title":"Deck groundwork: editor mount seams, routes and the Export faces stub (T0b)","coordinator":"gameflow-program-orchestrator","unknown":["agent","worktree","processes","artifacts"],"protected":false,"retained":false,"active":false,"wtInProgress":false,"cls":"unknown"}]};</script>
+<script>
+(() => {
+'use strict';
+const base = window.NY_SNAPSHOT;
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+const icon = {
+  chev: '<svg class="chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
+  q: '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
+  lock: '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="5.5" width="8" height="5.5" rx="1" fill="currentColor"/><path d="M4 5.5V4a2 2 0 014 0v1.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
+  pin: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v6M3 7h6M6 7v4" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>',
+};
+const chip = {
+  unknown: (what) => `<span class="chip unknown">${icon.q}Unknown: ${esc(what)}</span> `,
+  protected: (what) => `<span class="chip protected">${icon.lock}Protected: ${esc(what)}</span> `,
+  retained: (what) => `<span class="chip retained">${icon.pin}Retained: ${esc(what)}</span> `,
+  count: (kind, n, label) => `<span class="chip ${kind}">${kind === 'unknown' ? icon.q : kind === 'protected' ? icon.lock : icon.pin}${n} ${esc(label)}</span> `,
+};
+
+/* ---------- scenarios ---------- */
+function scenario(name) {
+  const d = structuredClone(base);
+  d.changes = [];
+  d.state = 'ready';
+  if (name === 'arrives') {
+    d.questions.unshift({ item: 'GF-488', title: 'Example: which Rulebook fixture owns the archived-rules case?', asker: 'claude', text: 'Example question added by the scenario to show a new owner row.', isNew: true });
+    d.changes.push('Since 05:11: 1 new question for you (GF-488).');
+  }
+  if (name === 'resolved') {
+    let n = 0; d.dispatch = d.dispatch.filter((r) => !(r.cls === 'unknown' && n++ < 5));
+    d.changes.push('Since 05:11: coordinators resolved 5 completed-dispatch warnings. Nothing changed for you.');
+  }
+  if (name === 'ownerClear') { d.questions = []; d.onboarding = []; d.drift = []; d.orphan = []; }
+  if (name === 'empty') { for (const k of ['questions', 'packets', 'onboarding', 'drift', 'orphan', 'wake', 'custody', 'dispatch']) d[k] = []; }
+  if (name === 'loading') d.state = 'loading';
+  if (name === 'error') d.state = 'error';
+  return d;
+}
+
+/* ---------- the count model ---------- */
+function model(d) {
+  const you = [
+    { key: 'decide', label: 'Decide now', n: d.questions.length + d.packets.length + d.onboarding.length, owes: 'You decide' },
+    { key: 'drift', label: 'Agent files changed outside Docket', n: d.drift.length, owes: 'You: adopt, restore or keep local' },
+    { key: 'held', label: 'Resources held for your decision', n: d.orphan.length, owes: 'You, or your coordinator' },
+  ];
+  const coord = [
+    { key: 'dispatch', label: 'Completed dispatches with resources to reconcile', n: d.dispatch.length, owes: 'Each dispatch’s coordinator' },
+    { key: 'custody', label: 'Parked work with unknown dispatch custody', n: d.custody.length, owes: 'Named coordinator' },
+    { key: 'wake', label: 'Parked work with no wake route', n: d.wake.length, owes: 'Named coordinator' },
+  ];
+  const sum = (a) => a.reduce((s, c) => s + c.n, 0);
+  return { you, coord, youN: sum(you), coordN: sum(coord), total: sum(you) + sum(coord) };
+}
+
+/* ---------- rendering ---------- */
+let current = null, prevModel = null;
+const open = new Set(['g-decide', 'g-drift', 'g-held']); // owner groups open, coordinator groups collapsed
+
+function disc(id, title, meta, level, extraCls = '') {
+  const expanded = open.has(id);
+  return `<h${level}><button class="disc ${extraCls}" type="button" aria-expanded="${expanded}" aria-controls="${id}-p" data-toggle="${id}">${icon.chev}<span class="t">${title}</span><span></span>${meta ? `<span class="meta"><span class="sr-only">. </span>${meta}</span>` : ''}</button></h${level}>`;
+}
+function panel(id, html) { return `<div class="panel" id="${id}-p"${open.has(id) ? '' : ' hidden'}>${html}</div>`; }
+
+function renderMetrics(m, d) {
+  $('#head-sub').textContent = d.state === 'loading' ? 'Loading…' : d.state === 'error' ? `Needs you couldn’t load · last known ${m.total} at 05:11` : `${plural(m.total, 'thing')} need attention · ${m.youN} yours`;
+  $('#metrics').innerHTML = `
+    <div class="metric"><h2>Completed</h2><div class="big">51</div><p>tickets, last 7 days</p></div>
+    <div class="metric"><h2>Tickets with agents</h2><div class="big">1</div><p>being worked · 4 parked</p></div>
+    <div class="metric"><h2>In flight</h2><div class="big">6</div><p>Queued 56 · Blocked 49</p></div>
+    <div class="metric you"><h2>Needs you</h2><div class="big">${d.state === 'loading' ? '–' : m.total}</div>
+      <p>${d.state === 'loading' ? 'Loading' : d.state === 'error' ? 'Last known, 05:11 · may be out of date' : `${m.youN} yours to decide · ${m.coordN} coordinators hold`}</p></div>`;
+}
+
+function ledger(m, d) {
+  const seg = (c, cls) => c.n ? `<span class="${cls}" style="flex:${c.n}"></span>` : '';
+  const li = (c, z) => `<li><span class="c">${c.n}</span><span><a href="#g-${c.key}" data-jump="g-${c.key}">${esc(c.label)}</a> <span class="muted">· ${esc(c.owes)}</span></span></li>`;
+  const eq = [...m.you, ...m.coord].map((c) => c.n).join(' + ');
+  return `<div class="ledger">
+    <div class="bar" aria-hidden="true">${m.you.map((c) => seg(c, 'you')).join('')}${m.coord.map((c) => seg(c, 'coord')).join('')}</div>
+    <div class="sums">
+      <div class="sum you"><h3><span class="n">${m.youN}</span> Yours to decide <span class="who">You owe the next step</span></h3>
+        <ul aria-label="Yours to decide, ${m.youN}">${m.you.map((c) => li(c)).join('')}</ul></div>
+      <div class="sum coord"><h3><span class="n">${m.coordN}</span> Coordinators hold <span class="who">Coordinators owe the next step</span></h3>
+        <ul aria-label="Coordinators hold, ${m.coordN}">${m.coord.map((c) => li(c)).join('')}</ul></div>
+    </div>
+    <p class="equation" data-equation>${eq} = <b data-total>${m.total}</b>. The badge, tab title and this heading are the same number; it moves as questions arrive, reviews are decided and audits refresh.</p>
+    <p class="changes" role="note">${d.changes.map(esc).join(' ')}</p>
+  </div>`;
+}
+
+function decideGroup(d) {
+  const rows = [
+    ...d.questions.map((q) => `<li class="row"><div class="what"><div class="title"><a href="#">${esc(q.title)}</a> <span class="id">${esc(q.item)}</span> ${q.isNew ? '<span class="chip new">New</span>' : ''}</div>
+      <p class="q">${esc(q.asker)} asks: “${esc(q.text)}”</p>${q.recommended ? `<p class="q">Recommended: ${esc(q.recommended)}</p>` : ''}</div>
+      <div class="acts"><button class="btn primary sm" type="button" data-demo="answer" data-item="${esc(q.item)}">Answer ${esc(q.asker)} on ${esc(q.item)}</button></div></li>`),
+    ...d.onboarding.map((o) => `<li class="row"><div class="what"><div class="title">${esc(o.project)} onboarding, set up by ${esc(o.by)}</div>
+      <p class="q">Review the proposed Workflow notes and onboarding choices. Nothing is installed or approved yet.</p></div>
+      <div class="acts"><a class="btn sm" href="#" style="display:inline-flex;align-items:center;text-decoration:none;color:var(--ink)">Review ${esc(o.project)} onboarding</a></div></li>`),
+  ];
+  const n = rows.length;
+  return `<div class="group you" id="g-decide"><h4><span class="disc" style="cursor:default"><span></span><span class="t">Decide now · <span class="n">${n}</span></span><span class="owes">You decide</span>
+    <span class="meta">${n ? 'Questions, review packets and onboarding. Always open.' : 'Nothing to decide right now.'}</span></span></h4>
+    <div class="panel">${n ? `<ul class="rows" aria-label="Decide now, ${n}">${rows.join('')}</ul>` : '<p>No questions, packets or onboarding reviews are waiting for you.</p>'}</div></div>`;
+}
+
+function driftGroup(d) {
+  if (!d.drift.length) return '';
+  const files = new Map();
+  for (const r of d.drift) { const k = r.file + '|' + r.change + '|' + r.project; files.set(k, [...(files.get(k) || []), r]); }
+  const projects = [...new Set(d.drift.map((r) => r.project))];
+  const items = [...files.entries()].map(([k, recs], i) => {
+    const [file, change] = k.split('|');
+    const id = `drift-${i}`;
+    const alerts = recs.map((r, j) => `<li class="rec"><div class="detail" style="margin:6px 0 6px 0"><dl>
+        <dt>Alert</dt><dd>${j + 1} of ${recs.length} · found by the scheduled check</dd>
+        <dt>What changed</dt><dd>${esc(file)} was ${esc(change)} outside Docket in ${esc(r.project)}</dd>
+        <dt>Who decides</dt><dd>You: adopt the change, restore Docket’s version, or keep it local</dd></dl>
+        <div class="rec-acts"><a class="btn sm" style="display:inline-flex;align-items:center;text-decoration:none;color:var(--ink)" href="#">Review ${esc(file)} alert ${j + 1} in Agent files</a>
+        <p class="scope">Opens Agent files. Nothing changes until you choose there.</p></div></div></li>`).join('');
+    return `<li class="rec">${disc(id, `${esc(file)} <span class="id">${esc(change)}</span>`, `<span>${plural(recs.length, 'alert')}</span>`, 5)}
+      ${panel(id, `<ul class="records" aria-label="${esc(file)}, ${plural(recs.length, 'alert')}">${alerts}</ul>`)}</li>`;
+  }).join('');
+  return `<div class="group you" id="g-drift">${disc('g-drift', `Agent files changed outside Docket · <span class="n">${d.drift.length}</span>`, `<span class="owes">You decide</span> <span>${plural(d.drift.length, 'alert')} in ${plural(files.size, 'file')} · ${projects.map(esc).join(', ')}</span>`, 4)}
+    ${panel('g-drift', `<p>Your choices about agent instructions, kept apart from resource warnings. Where a file shows 2 alerts, they stay separate records until Docket confirms they are the same change.</p><ul class="records" aria-label="${plural(files.size, 'file')} with drift">${items}</ul>`)}</div>`;
+}
+
+function heldGroup(d) {
+  if (!d.orphan.length) return '';
+  const recs = d.orphan.map((o, i) => {
+    const id = `held-${i}`;
+    return `<li class="rec">${disc(id, `<span class="id">${esc(o.item)}</span> ${esc(o.title)}`, `${chip.retained(plural(o.resources.length, 'resource'))}${chip.unknown('whether safe to release')}`, 5)}
+      ${panel(id, `<div class="detail"><dl>
+        <dt>What’s held</dt><dd>${o.resources.map(esc).join(', ')}</dd>
+        <dt>Since</dt><dd>${esc(o.age)} after its run ended</dd>
+        <dt>Who decides</dt><dd>You, or your coordinator</dd>
+        <dt>Before any release</dt><dd>Verify what each resource is, who owns it, whether it’s live, and its recovery state.</dd></dl>
+        <p class="not">Being grouped here doesn’t mean these are idle or safe to stop, release or delete.</p>
+        <div class="rec-acts"><a class="btn sm" style="display:inline-flex;align-items:center;text-decoration:none;color:var(--ink)" href="#">Open ${esc(o.item)} activity</a>
+          <button class="btn sm" type="button" data-demo="release" data-item="${esc(o.item)}">Mark ${esc(o.item)} resources released…</button>
+          <p class="scope">Existing per-record action, unchanged: it records that you already stopped them yourself. It stops nothing.</p></div></div>`)}</li>`;
+  }).join('');
+  return `<div class="group you" id="g-held">${disc('g-held', `Resources held for your decision · <span class="n">${d.orphan.length}</span>`, `<span class="owes">You, or your coordinator</span> ${chip.count('retained', d.orphan.reduce((s, o) => s + o.resources.length, 0), 'retained')}`, 4)}
+    ${panel('g-held', `<ul class="records" aria-label="Held resources, ${d.orphan.length}">${recs}</ul>`)}</div>`;
+}
+
+function custodyChips(r) {
+  return [r.unknown.length ? chip.unknown(r.unknown.join(', ')) : '', r.protected ? chip.protected('worktree changes') : '', r.retained ? chip.retained('agent') : ''].join('');
+}
+const PAGE = 10;
+const shown = {};
+function dispatchRecords(list, subId) {
+  const lim = shown[subId] || PAGE;
+  const recs = list.slice(0, lim).map((r, i) => {
+    const id = `${subId}-r${i}`;
+    const known = ['Ended in Docket', r.active && 'Orca dispatch still active', r.wtInProgress && 'Worktree in progress'].filter(Boolean).join(' · ');
+    return `<li class="rec">${disc(id, `<span class="id">${esc(r.item)}</span> ${esc(r.title)}`, `${custodyChips(r)}<span class="id">Coordinator ${esc(r.coordinator)}</span>`, 6)}
+      ${panel(id, `<div class="detail"><dl>
+        <dt>Known</dt><dd>${esc(known)}</dd>
+        <dt>Unknown</dt><dd>${r.unknown.length ? esc(r.unknown.join(', ')) : 'Nothing reported unknown'}</dd>
+        <dt>Protected</dt><dd>${r.protected ? 'Worktree changes are protected' : 'None reported'}</dd>
+        <dt>Retained</dt><dd>${r.retained ? 'Agent retained by request' : 'None reported'}</dd>
+        <dt>Who owes</dt><dd>Coordinator ${esc(r.coordinator)}: verify custody and process parentage for this dispatch</dd>
+        <dt>Asked of you</dt><dd>Nothing. It’s shown so the total adds up.</dd></dl>
+        <p class="not">Ended in Docket isn’t proof that its resources are idle, released or safe to stop or delete.</p>
+        <div class="rec-acts"><a class="btn sm" style="display:inline-flex;align-items:center;text-decoration:none;color:var(--ink)" href="#">Open ${esc(r.item)} activity</a>
+          <button class="btn sm" type="button" data-demo="remind" data-item="${esc(r.item)}">Remind ${esc(r.coordinator)} about ${esc(r.item)}</button>
+          <button class="btn link" type="button" data-demo="ack" data-item="${esc(r.item)}">Acknowledge ${esc(r.item)} warning…</button>
+          <p class="scope">These act on ${esc(r.item)} only. Acknowledging hides this one warning from your count; it doesn’t stop, release or delete anything.</p></div></div>`)}</li>`;
+  }).join('');
+  const more = list.length > lim ? `<button class="btn sm more" type="button" data-more="${subId}">Show ${Math.min(PAGE, list.length - lim)} more of ${list.length - lim} remaining</button>` : '';
+  return `<ul class="records" aria-label="${plural(list.length, 'dispatch', 'dispatches')}">${recs}</ul>${more}`;
+}
+
+function coordGroups(d) {
+  const out = [];
+  if (d.dispatch.length) {
+    const cls = { unknown: [], unknownProtected: [], retained: [] };
+    for (const r of d.dispatch) cls[r.cls].push(r);
+    const unknownAny = d.dispatch.filter((r) => r.unknown.length).length;
+    const prot = d.dispatch.filter((r) => r.protected).length;
+    const coords = new Map(); for (const r of d.dispatch) coords.set(r.coordinator, (coords.get(r.coordinator) || 0) + 1);
+    const coordLine = [...coords.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([c, n]) => `${esc(c)} ${n}`).join(', ') + (coords.size > 3 ? `, ${coords.size - 3} more` : '');
+    const subs = [
+      ['s-unknown', 'Custody unknown', cls.unknown, `${chip.count('unknown', cls.unknown.length, 'unknown')}<span>worktree, processes or artifacts not reported</span>`],
+      ['s-unkprot', 'Custody unknown, changes protected', cls.unknownProtected, `${chip.count('unknown', cls.unknownProtected.length, 'unknown')}${chip.count('protected', cls.unknownProtected.length, 'protected')}`],
+      ['s-retained', 'Dispatch still retained, changes protected', cls.retained, `${chip.count('retained', cls.retained.length, 'retained')}${chip.count('protected', cls.retained.length, 'protected')}`],
+    ].filter((s) => s[2].length).map(([id, t, list, meta]) => `<div class="sub">${disc(id, `${t} · <span class="n">${list.length}</span>`, meta, 5)}${panel(id, dispatchRecords(list, id))}</div>`).join('');
+    out.push(`<div class="group coord" id="g-dispatch">${disc('g-dispatch', `Completed dispatches with resources to reconcile · <span class="n">${d.dispatch.length}</span>`,
+      `<span class="owes">Coordinators owe</span> ${chip.count('unknown', unknownAny, 'with something unknown')}${chip.count('protected', prot, 'protected')}${chip.count('retained', cls.retained.length, 'retained')}<span class="muted">Labels overlap; the sub-groups add up: ${[cls.unknown, cls.unknownProtected, cls.retained].map((l) => l.length).join(' + ')} = ${d.dispatch.length}</span><span class="muted">${coordLine}</span>`, 4)}
+      ${panel('g-dispatch', `<p>Historical warnings for work that ended in Docket while Orca still reports resources. Grouped by what is known about custody.</p>${subs}`)}</div>`);
+  }
+  const simple = (key, title, list, chipsFor, owes, explain) => {
+    if (!list.length) return '';
+    const recs = list.map((r, i) => {
+      const id = `${key}-r${i}`;
+      return `<li class="rec">${disc(id, `<span class="id">${esc(r.item)}</span> ${esc(r.title)}`, `${chipsFor(r)}<span class="id">Coordinator ${esc(r.coordinator)}</span>`, 5)}
+        ${panel(id, `<div class="detail"><dl><dt>What’s wrong</dt><dd>${esc(explain(r))}</dd><dt>Who owes</dt><dd>Coordinator ${esc(r.coordinator)}: ${esc(owes)}</dd><dt>Asked of you</dt><dd>Nothing. The ticket keeps its claim.</dd></dl>
+          <div class="rec-acts"><a class="btn sm" style="display:inline-flex;align-items:center;text-decoration:none;color:var(--ink)" href="#">Open ${esc(r.item)} activity</a>
+          <button class="btn link" type="button" data-demo="ack" data-item="${esc(r.item)}">Acknowledge ${esc(r.item)} warning…</button>
+          <p class="scope">Acts on ${esc(r.item)} only; it doesn’t release the claim or stop anything.</p></div></div>`)}</li>`;
+    }).join('');
+    return `<div class="group coord" id="g-${key}">${disc(`g-${key}`, `${title} · <span class="n">${list.length}</span>`, `<span class="owes">Coordinators owe</span> ${key === 'custody' ? chip.count('unknown', list.length, 'unknown') : ''}`, 4)}
+      ${panel(`g-${key}`, `<ul class="records" aria-label="${esc(title)}, ${list.length}">${recs}</ul>`)}</div>`;
+  };
+  out.push(simple('custody', 'Parked work with unknown dispatch custody', d.custody, (r) => chip.unknown(r.stale ? 'custody (audit stale)' : 'dispatch and liveness'), 'verify the current dispatch and worktree before any handoff or recovery', (r) => (r.stale ? 'The Orca audit is stale, so custody is unknown.' : 'Orca reports the dispatch and its liveness as unknown.')));
+  out.push(simple('wake', 'Parked work with no wake route', d.wake, () => '', 'name the wake event, actor and deadline, or revise the wait', () => 'It waits for a coordinator, but no wake event, actor or deadline is named.'));
+  return out.join('');
+}
+
+function render() {
+  const d = current;
+  const m = model(d);
+  renderMetrics(m, d);
+  const root = $('#needs-you');
+  document.title = d.state === 'loading' ? 'Docket' : `(${m.total}) Docket`;
+  if (d.state === 'loading') {
+    root.setAttribute('aria-busy', 'true');
+    root.innerHTML = `<div class="ny-head"><h2 id="ny-title">Needs you</h2><span class="updated">Loading…</span></div>
+      <div class="state"><p>Loading what needs you. The count appears once every category has loaded, so it never shows a partial total.</p></div>
+      <div class="skel" style="width:70%"></div><div class="skel" style="width:55%"></div><div class="skel" style="width:62%"></div>`;
+    return;
+  }
+  root.removeAttribute('aria-busy');
+  if (d.state === 'error') {
+    const lm = model(scenario('today'));
+    root.innerHTML = `<div class="ny-head"><h2 id="ny-title">Needs you · last known <span class="n">${lm.total}</span></h2><span class="updated">Not updated since 05:11</span></div>
+      <div class="err" role="alert"><h3>Couldn’t load Needs you</h3><p>Docket didn’t answer at 05:14 (the request timed out). The count below is from 05:11 and may be out of date. Nothing was changed.</p>
+      <button class="btn sm" type="button" data-demo="retry">Try again</button></div>
+      <div class="ledger"><p class="equation">Last known: ${lm.youN} yours to decide + ${lm.coordN} coordinators hold = <b>${lm.total}</b>.</p></div>`;
+    return;
+  }
+  const head = `<div class="ny-head"><h2 id="ny-title">Needs you · <span class="n">${m.total}</span></h2>
+    <span class="updated">Updated 05:11 <button class="btn sm" type="button" data-demo="refresh" aria-label="Refresh Needs you counts">Refresh</button></span></div>`;
+  if (!m.total) {
+    root.innerHTML = `${head}<div class="state"><h3>Nothing needs you</h3><p>No questions, reviews or agent-file changes, and coordinators hold nothing. New questions appear here and in the badge.</p></div>`;
+    return;
+  }
+  const youZone = `<div class="zone"><div class="zone-head"><h3>Yours to decide · <span class="n">${m.youN}</span></h3></div>
+    ${decideGroup(d)}${driftGroup(d)}${heldGroup(d)}</div>`;
+  const coordZone = m.coordN ? `<div class="zone coord-zone"><div class="zone-head"><h3>Coordinators hold · <span class="n">${m.coordN}</span></h3></div>
+    <p class="zone-intro">Nothing here is asked of you. Each group is closed until you open it, and every record keeps its unknown, protected and retained labels.</p>
+    ${coordGroups(d)}</div>` : '';
+  root.innerHTML = head + ledger(m, d) + youZone + coordZone;
+}
+
+function announce(m, prev, d) {
+  if (!prev || d.state !== 'ready') return;
+  if (prev.total === m.total) return;
+  const parts = [];
+  const dy = m.youN - prev.youN, dc = m.coordN - prev.coordN;
+  if (dy) parts.push(`${dy > 0 ? dy + ' new' : -dy + ' fewer'} for you`);
+  if (dc) parts.push(`${dc > 0 ? dc + ' more' : -dc + ' fewer'} coordinator holds`);
+  $('#announce').textContent = `Needs you is now ${m.total}: ${parts.join(', ')}. Yours to decide ${m.youN}, coordinators hold ${m.coordN}.`;
+}
+
+function load(name) {
+  current = scenario(name);
+  const m = model(current);
+  announce(m, prevModel, current);
+  if (current.state === 'ready') prevModel = m;
+  render();
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-toggle],[data-more],[data-demo],[data-jump],a[href="#"]');
+  if (!t) return;
+  if (t.matches('a[href="#"]')) { e.preventDefault(); showDialog('Prototype link', `<p>In the product this opens ${esc(t.textContent.trim())}. The prototype stays on this page.</p>`, 'OK'); return; }
+  if (t.dataset.toggle) {
+    const id = t.dataset.toggle; open.has(id) ? open.delete(id) : open.add(id);
+    t.setAttribute('aria-expanded', open.has(id)); const p = document.getElementById(id + '-p'); if (p) p.hidden = !open.has(id);
+    return;
+  }
+  if (t.dataset.more) { const id = t.dataset.more; shown[id] = (shown[id] || PAGE) + PAGE; const keep = id; render(); const btn = document.querySelector(`[data-toggle="${keep}"]`); btn && btn.focus(); return; }
+  if (t.dataset.jump) {
+    e.preventDefault(); const id = t.dataset.jump; open.add(id); render();
+    const b = document.querySelector(`[data-toggle="${id}"]`) || document.querySelector(`#${id} .disc`); b && b.focus(); b && b.scrollIntoView({ block: 'start' }); return;
+  }
+  const item = t.dataset.item;
+  const texts = {
+    answer: [`Answer on ${item}`, '<p>The existing answer dialog opens here, unchanged.</p>', 'Close'],
+    release: [`Mark ${item} resources released?`, `<p>Only do this after you have stopped them yourself. Docket records that they’re released; it doesn’t stop, move or delete anything.</p><p><strong>Prototype:</strong> nothing is sent.</p>`, 'Close'],
+    remind: [`Remind the coordinator about ${item}?`, '<p>Sends one note to the coordinator. It changes no resource.</p><p><strong>Prototype:</strong> nothing is sent.</p>', 'Close'],
+    ack: [`Acknowledge the ${item} warning?`, `<p>It leaves Needs you and the count drops by 1. The warning stays in ${item}’s Activity, and its resources are not stopped, released or deleted.</p><p><strong>Prototype:</strong> nothing is sent.</p>`, 'Close'],
+    refresh: ['Refresh', '<p>Refetches the counts. Read-only.</p><p><strong>Prototype:</strong> nothing is sent.</p>', 'Close'],
+    retry: ['Try again', '<p>Refetches Needs you. <strong>Prototype:</strong> nothing is sent.</p>', 'Close'],
+  }[t.dataset.demo];
+  if (texts) showDialog(...texts);
+});
+let returnFocus = null;
+function showDialog(title, body, ok) {
+  returnFocus = document.activeElement;
+  $('#dlg-title').textContent = title; $('#dlg-body').innerHTML = body; $('#dlg-ok').textContent = ok;
+  $('#dlg').showModal();
+}
+$('#dlg-cancel').onclick = $('#dlg-ok').onclick = () => $('#dlg').close();
+$('#dlg').addEventListener('close', () => { returnFocus && returnFocus.focus && returnFocus.focus(); });
+$('#scenario').onchange = (e) => load(e.target.value);
+$('#width').onchange = (e) => $('#frame').classList.toggle('narrow', e.target.value === 'narrow');
+$('#theme').onchange = (e) => { e.target.value ? document.documentElement.setAttribute('data-theme', e.target.value) : document.documentElement.removeAttribute('data-theme'); };
+const qs = new URLSearchParams(location.search);
+if (qs.get('width') === 'narrow') { $('#width').value = 'narrow'; $('#frame').classList.add('narrow'); }
+if (qs.get('theme')) { $('#theme').value = qs.get('theme'); document.documentElement.setAttribute('data-theme', qs.get('theme')); }
+if (qs.get('open')) qs.get('open').split(',').forEach((id) => open.add(id));
+const sc = qs.get('scenario') || 'today'; $('#scenario').value = sc;
+load(sc);
+window.NY_MODEL = () => model(current);
+})();
+</script>
+</body>
+</html>
