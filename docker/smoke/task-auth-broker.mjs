@@ -13,6 +13,7 @@ import {
 const PILOT_TASK = 'DKT-10';
 const PILOT_SCOPE = 'docket:sample:pilot';
 const MAX_LEASE_MS = 5 * 60 * 1000;
+const syntheticLaunchers = new WeakMap();
 const STOP_CODES = new Set([
   'STOP_SURFACE_UNKNOWN',
   'STOP_DISPOSABLE_MCP_ROUTE',
@@ -32,6 +33,10 @@ const STOP_CODES = new Set([
   'STOP_FAKE_LEASE_INVALID',
   'STOP_FAKE_LEASE_EXPIRED',
   'STOP_FAKE_CLIENT_EXIT',
+  'STOP_DISPATCH_BINDING',
+  'STOP_SYNTHETIC_LAUNCHER',
+  'STOP_SYNTHETIC_LAUNCH',
+  'STOP_SYNTHETIC_ABORT',
 ]);
 
 function keyName(surface) {
@@ -215,6 +220,200 @@ export async function runFakeBrokeredPilot({
     fake_child_invoked: true,
     real_client_invoked: false,
     // Completion of a provider callback does not prove that a lease was revoked.
+    revoke_call_completed: true,
+  };
+}
+
+function assertSyntheticDispatch(surface, binding) {
+  const orca = surface === 'orca-codex' || surface === 'orca-claude';
+  if (!orca) {
+    if (binding !== null) throw new Error('STOP_DISPATCH_BINDING');
+    return null;
+  }
+  if (
+    !binding ||
+    binding.kind !== 'synthetic' ||
+    binding.taskId !== PILOT_TASK ||
+    binding.surface !== surface ||
+    typeof binding.dispatchId !== 'string' ||
+    !/^ctx_[A-Za-z0-9_-]{1,96}$/.test(binding.dispatchId) ||
+    typeof binding.terminalId !== 'string' ||
+    !/^FAKE_TERMINAL_[A-Za-z0-9_-]{1,80}$/.test(binding.terminalId)
+  ) {
+    throw new Error('STOP_DISPATCH_BINDING');
+  }
+  return Object.freeze({ dispatchId: binding.dispatchId, terminalId: binding.terminalId });
+}
+
+/**
+ * The only launcher this module accepts for its additive pilot seam. It invokes
+ * an exact task-profile Node fixture, never a native Codex, Claude or Orca CLI.
+ */
+export function createSyntheticFixtureLauncher({ script, profile }) {
+  const launcher = Object.freeze({
+    kind: 'synthetic',
+    async launch({ env, dispatch }) {
+      await assertFakeScript(script, profile);
+      const exitCode = await runFakeClient({ script, env });
+      return Object.freeze({ exitCode, dispatchId: dispatch?.dispatchId ?? null });
+    },
+  });
+  syntheticLaunchers.set(launcher, Object.freeze({ script, profile }));
+  return launcher;
+}
+
+/**
+ * Source-only provider/launcher integration. The branded launcher and FAKE key
+ * format make native client or real credential startup unavailable by design.
+ * Caller-supplied Dispatch fields are matched, not independently attested.
+ */
+export async function runSyntheticBrokeredLaunch({
+  provider,
+  launcher,
+  surface,
+  profile,
+  projectRoot,
+  userHome,
+  mcpUrl,
+  manifest,
+  dispatchBinding = null,
+  accountBinding,
+  billingBinding,
+  parentEnv = process.env,
+  clock = Date.now,
+  signal,
+}) {
+  let issue;
+  try {
+    if (provider?.kind === 'fake') issue = provider.issue;
+  } catch {
+    throw new Error('STOP_BROKER_UNAVAILABLE');
+  }
+  if (typeof issue !== 'function')
+    throw new Error('STOP_BROKER_UNAVAILABLE');
+  const fixture = syntheticLaunchers.get(launcher);
+  if (!fixture) throw new Error('STOP_SYNTHETIC_LAUNCHER');
+  if (!syntheticBinding(accountBinding) || !syntheticBinding(billingBinding))
+    throw new Error('STOP_BINDING_UNREVIEWED');
+  if (signal !== undefined && !(signal instanceof AbortSignal))
+    throw new Error('STOP_SYNTHETIC_ABORT');
+  if (signal?.aborted) throw new Error('STOP_SYNTHETIC_ABORT');
+  if (typeof clock !== 'function') throw new Error('STOP_CLOCK_UNKNOWN');
+  let nowMs;
+  try {
+    nowMs = clock();
+  } catch {
+    throw new Error('STOP_CLOCK_UNKNOWN');
+  }
+  if (!Number.isSafeInteger(nowMs) || nowMs <= 0) throw new Error('STOP_CLOCK_UNKNOWN');
+
+  let route;
+  let resource;
+  let env;
+  let before;
+  let dispatch;
+  try {
+    route = await validateRoute({ surface, profile, projectRoot, userHome, mcpUrl });
+    dispatch = assertSyntheticDispatch(surface, dispatchBinding);
+    if (manifest?.kind !== 'fake') throw new Error('STOP_RESOURCE_PROVENANCE');
+    resource = assessDisposable(manifest);
+    env = fixtureEnvironment({ surface, profile, mcpUrl, parentEnv });
+    await assertTaskDirectories(profile, env);
+    if (fixture.profile !== profile) throw new Error('STOP_SYNTHETIC_LAUNCHER');
+    await assertFakeScript(fixture.script, profile);
+    before = await hashOnlySnapshot({ userHome, projectRoot });
+  } catch (error) {
+    throw stop(error);
+  }
+
+  const request = Object.freeze({
+    taskId: PILOT_TASK,
+    surface,
+    scope: PILOT_SCOPE,
+    mcpUrl: PILOT_MCP_URL,
+    accountBinding,
+    billingBinding,
+    dispatchId: dispatch?.dispatchId ?? null,
+    nowMs,
+  });
+  let lease;
+  let failure;
+  let launched = false;
+  let credentialName;
+  try {
+    if (signal?.aborted) throw new Error('STOP_SYNTHETIC_ABORT');
+    try {
+      lease = await issue.call(provider, request);
+    } catch {
+      throw new Error('STOP_FAKE_BROKER_ERROR');
+    }
+    assertFakeLease(lease, request, nowMs);
+    if (lease.dispatchId !== request.dispatchId) throw new Error('STOP_FAKE_LEASE_INVALID');
+    if (signal?.aborted) throw new Error('STOP_SYNTHETIC_ABORT');
+    const credential = lease.fakeKey;
+    if (typeof credential !== 'string' || !/^FAKE_DKT35_[A-Za-z0-9_-]{8,100}$/.test(credential))
+      throw new Error('STOP_FAKE_LEASE_INVALID');
+    credentialName = keyName(surface);
+    env[credentialName] = credential;
+    if (dispatch) {
+      env.DOCKET_DISPATCH_ID = dispatch.dispatchId;
+      env.DOCKET_TASK_ID = PILOT_TASK;
+    }
+    const beforeLaunchMs = clock();
+    if (!Number.isSafeInteger(beforeLaunchMs) || beforeLaunchMs < nowMs || beforeLaunchMs >= lease.expiresAtMs)
+      throw new Error('STOP_FAKE_LEASE_EXPIRED');
+    let launch;
+    try {
+      launched = true;
+      launch = await launcher.launch({ env, dispatch });
+    } catch {
+      throw new Error('STOP_SYNTHETIC_LAUNCH');
+    }
+    if (launch?.exitCode !== 0 || launch.dispatchId !== request.dispatchId)
+      throw new Error('STOP_SYNTHETIC_LAUNCH');
+    const afterMs = clock();
+    if (!Number.isSafeInteger(afterMs) || afterMs < nowMs || afterMs >= lease.expiresAtMs)
+      throw new Error('STOP_FAKE_LEASE_EXPIRED');
+    if (signal?.aborted) throw new Error('STOP_SYNTHETIC_ABORT');
+  } catch (error) {
+    failure = stop(error);
+  } finally {
+    // Do not retain even a synthetic key in the mutable environment after launch.
+    if (credentialName) delete env[credentialName];
+  }
+
+  try {
+    assertNoDrift(before, await hashOnlySnapshot({ userHome, projectRoot }));
+  } catch (error) {
+    failure = stop(error);
+  }
+  try {
+    if (lease && typeof lease.revoke === 'function')
+      await lease.revoke(failure ? 'STOP' : 'RELEASE');
+  } catch {
+    failure = new Error('STOP_FAKE_LEASE_REVOKE');
+  }
+  try {
+    assertNoDrift(before, await hashOnlySnapshot({ userHome, projectRoot }));
+  } catch (error) {
+    // A release callback can itself drift a protected file. Ask it to STOP too.
+    if (!failure && lease && typeof lease.revoke === 'function') {
+      try {
+        await lease.revoke('STOP');
+      } catch {
+        failure = new Error('STOP_FAKE_LEASE_REVOKE');
+      }
+    }
+    failure ??= stop(error);
+  }
+  if (failure) throw failure;
+  return {
+    decision: 'SYNTHETIC_ONLY',
+    surface: route.surface,
+    resource_assessment: resource.decision,
+    fake_child_invoked: launched,
+    real_client_invoked: false,
+    synthetic_dispatch_matched: dispatch !== null,
     revoke_call_completed: true,
   };
 }

@@ -78,8 +78,60 @@ The old task-only Temp `.pre` files remain separate legacy custody items whose
 deletion was rejected by automatic approval review. They are untouched and
 are not a prerequisite or owner cleanup task for a future no-copy pilot.
 
-Official client references: [Codex authentication](https://developers.openai.com/codex/auth),
-[Codex environment variables](https://developers.openai.com/codex/config-file/environment-variables),
+## Additive synthetic launcher seam
+
+`runSyntheticBrokeredLaunch` prepares the same exact route, caller-supplied
+fake disposable manifest, existing task-only directories and hash-only default
+and project snapshot **before** `provider.issue`. Its provider request is frozen
+metadata: DKT-10, one surface, sample scope, exact MCP URL, synthetic account
+and billing bindings, issue time, and a Dispatch ID for an Orca surface.
+`createSyntheticFixtureLauncher` brands the only launcher accepted by this
+entry point. It runs only the task-profile `fixture/fake-client.mjs` through
+the existing Node fixture runner; an arbitrary object claiming to be a
+launcher is rejected. A real provider, credential, executable or CLI has no
+entry point here.
+
+For Orca Codex and Orca Claude, an explicit synthetic binding must name the
+same task and surface, a `ctx_` Dispatch ID and a fake terminal ID. The issued
+lease must repeat that Dispatch ID. The fake child receives the Dispatch and
+task IDs through its isolated environment, and the launcher receipt must
+match. Installed Codex and Claude require a null Dispatch binding. These
+checks demonstrate that the interface can carry an exact binding; caller
+fields and a fixture echo do **not** attest Orca's real terminal, process
+inheritance, or Dispatch. That needs separate action-time proof.
+
+The fake lease is checked against its request, including a positive lifetime
+of no more than five minutes, before the key enters the fixture environment.
+The clock is checked again before launch and after the child exits. A caller
+abort before issue prevents issuance; an abort after issue, an invalid lease,
+launch failure, expiry or hash drift calls `revoke('STOP')`. A clean exit calls
+`revoke('RELEASE')`. The key is removed from the mutable environment after
+launch. Hash custody is checked again after the callback; a release callback
+that changes protected config triggers a second `revoke('STOP')` and fails.
+Only a bounded STOP code or categorical result escapes; the return
+value's `revoke_call_completed` means a callback returned, not that a backend
+proved revocation. This seam has a three-second fixture timeout; it does not
+establish immediate interruption of a native process or descendant on abort.
+
+The DKT-33 owner choice selected dedicated task-only credentials only. The
+DKT-1 broker decision packet still requires the approved provider and issuer,
+OpenAI project and Anthropic workspace/account with billing and spend
+controls, least-privilege runner identity, and lease/revocation protocol.
+No such identity or binding was in DKT-35 v4 at the source checkpoint. Until
+those decisions, independent runtime/security review, installed-version
+canaries and exact Orca process proof exist, **all four real surfaces STOP**.
+
+Current official documentation describes `CODEX_API_KEY` for non-interactive
+Codex Exec/review/SDK and requires an existing `CODEX_HOME`; it does not make
+an interactive CLI credential route from this fixture. Codex's current shell
+policy documents case-insensitive `filters`, automatic exclusions only when
+`ignore_default_excludes = false`, and the legacy `exclude` array. Claude's
+`--restricted` requires v2.1.248 or later, still permits command-capable hooks,
+plugins and MCP servers supplied with flags, and `--tools` does not restrict
+MCP tools. Managed settings and managed MCP precedence remain separate gates.
+
+Official client references: [Codex authentication](https://learn.chatgpt.com/docs/auth),
+[Codex environment variables](https://learn.chatgpt.com/docs/config-file/environment-variables),
 [Codex shell environment policy](https://learn.chatgpt.com/docs/config-file/config-advanced),
 [Codex security guidance](https://learn.chatgpt.com/docs/enterprise/security-cookbook),
 [Claude authentication](https://code.claude.com/docs/en/authentication), and
