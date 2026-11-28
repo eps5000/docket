@@ -6,17 +6,23 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   PILOT_MCP_URL,
+  TASK_DIRECTORIES,
   assessDisposable,
+  assessExactRelease,
+  assessOrcaDispatchBinding,
+  assessSyntheticCanary,
   assertNoDrift,
   authCandidates,
   changedLabels,
   fakeToolEnvironment,
   fixtureEnvironment,
   hashOnlySnapshot,
+  nativeContainmentCandidate,
   preflight,
   runFakeClient,
   runGuardedFakeClient,
   validateRoute,
+  validateTaskLayout,
 } from './auth-route.mjs';
 
 async function fixture(run) {
@@ -75,6 +81,25 @@ test('preflight accepts only the exact disposable MCP route and isolated profile
   });
 });
 
+test('task layout requires every precreated directory and refuses redirected descendants', async () => {
+  await fixture(async ({ userHome, projectRoot, profile }) => {
+    const route = await validateRoute({
+      surface: 'codex',
+      profile,
+      projectRoot,
+      userHome,
+      mcpUrl: PILOT_MCP_URL,
+    });
+    await assert.rejects(validateTaskLayout({ route }), /STOP_TASK_DIRECTORY_ABSENT/);
+    for (const name of TASK_DIRECTORIES) await mkdir(path.join(profile, name));
+    const dirs = await validateTaskLayout({ route });
+    assert.equal(dirs.temp.toLowerCase(), path.join(profile, 'temp').toLowerCase());
+    await rm(path.join(profile, 'temp'), { recursive: true });
+    await writeFile(path.join(profile, 'temp'), 'FAKE_TEST_ONLY');
+    await assert.rejects(validateTaskLayout({ route }), /STOP_TASK_DIRECTORY_UNSAFE/);
+  });
+});
+
 test('snapshot emits hashes and metadata only, and detects default/project drift', async () => {
   await fixture(async ({ userHome, projectRoot }) => {
     const codex = path.join(userHome, '.codex');
@@ -122,6 +147,29 @@ test('fake child hash guard stops on default auth drift without exposing content
       runGuardedFakeClient({ script, env, userHome, projectRoot }),
       /STOP_DEFAULT_OR_PROJECT_DRIFT/,
     );
+  });
+});
+
+test('fake child hash guard also stops on project MCP drift', async () => {
+  await fixture(async ({ root, userHome, projectRoot, profile }) => {
+    const projectMcp = path.join(projectRoot, '.mcp.json');
+    await writeFile(projectMcp, '{"mcpServers":{}}');
+    const script = path.join(root, 'fake-project-drift.mjs');
+    await writeFile(
+      script,
+      `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(projectMcp)}, '{"changed":true}');`,
+    );
+    const env = fixtureEnvironment({
+      surface: 'claude',
+      profile,
+      mcpUrl: PILOT_MCP_URL,
+      parentEnv: process.env,
+    });
+    await assert.rejects(runGuardedFakeClient({ script, env, userHome, projectRoot }), (error) => {
+      assert.equal(error.message, 'STOP_DEFAULT_OR_PROJECT_DRIFT');
+      assert.deepEqual(error.changedLabels, ['project_mcp']);
+      return true;
+    });
   });
 });
 
@@ -189,6 +237,24 @@ test('disposable resource assessment accepts only exact sole-use sample identity
         volumeUsers: [pilot.id],
       }),
     /STOP_RESOURCE_OWNERSHIP/,
+  );
+  const captured = { pilot, live, dev, volumeUsers: [pilot.id] };
+  assert.deepEqual(assessExactRelease({ captured, current: structuredClone(captured) }), {
+    decision: 'RELEASE_CANDIDATE_ONLY',
+    containerId: pilot.id,
+    volume: pilot.volume,
+  });
+  assert.throws(
+    () =>
+      assessExactRelease({
+        captured,
+        current: {
+          ...captured,
+          pilot: { ...pilot, id: 'd'.repeat(64) },
+          volumeUsers: ['d'.repeat(64)],
+        },
+      }),
+    /STOP_RESOURCE_RELEASE_IDENTITY/,
   );
 });
 
@@ -263,6 +329,46 @@ writeFileSync(output, JSON.stringify(observed));`,
         inherited: { codex: true, claude: true },
         stripped: { codex: false, claude: false },
       });
+      const policy = nativeContainmentCandidate({ surface, mcpUrl: PILOT_MCP_URL });
+      assert.equal(policy.mcpServers.docket.url, PILOT_MCP_URL);
+      if (policy.client === 'codex') {
+        assert.equal(policy.shellEnvironmentPolicy.ignore_default_excludes, false);
+        assert.equal(policy.shellEnvironmentPolicy.filters.CODEX_API_KEY, 'exclude');
+      } else {
+        assert.deepEqual(policy.flags, ['--restricted', '--tools', '', '--strict-mcp-config']);
+      }
+      const bounded = {
+        mcpUrl: PILOT_MCP_URL,
+        unfilteredChildCredential: false,
+        childCredential: observed.stripped.codex || observed.stripped.claude,
+        shellTool: false,
+        codeTool: false,
+        fileTool: false,
+        extraMcp: false,
+      };
+      assert.equal(observed.inherited.codex || observed.inherited.claude, true);
+      assert.throws(
+        () => assessSyntheticCanary({ surface, policy, observed: bounded }),
+        /STOP_NATIVE_CANARY/,
+      );
+      bounded.unfilteredChildCredential = true;
+      bounded.childCredential = true;
+      assert.throws(
+        () => assessSyntheticCanary({ surface, policy, observed: bounded }),
+        /STOP_NATIVE_CANARY/,
+      );
+      bounded.childCredential = false;
+      assert.equal(
+        assessSyntheticCanary({ surface, policy, observed: bounded }).decision,
+        'SYNTHETIC_CANDIDATE_ONLY',
+      );
+      if (policy.client === 'claude') {
+        assert.throws(
+          () =>
+            assessSyntheticCanary({ surface, policy, observed: { ...bounded, shellTool: true } }),
+          /STOP_CLAUDE_TOOL_POLICY/,
+        );
+      }
     }
     assert.throws(
       () => fakeToolEnvironment({ DOCKET_MCP_URL: 'http://127.0.0.1:7420/mcp' }),
@@ -271,8 +377,34 @@ writeFileSync(output, JSON.stringify(observed));`,
   });
 });
 
+test('Orca Dispatch canaries are synthetic only and must bind exact terminal and dispatch', () => {
+  for (const surface of ['orca-codex', 'orca-claude']) {
+    const expected = { dispatchId: 'ctx_fake', terminalHandle: 'term_fake' };
+    const observed = { ...expected, taskEnvironmentCanary: true, toolPolicyCanary: true };
+    assert.equal(
+      assessOrcaDispatchBinding({ surface, expected, observed, mode: 'synthetic' }).decision,
+      'SYNTHETIC_BINDING_CANDIDATE_ONLY',
+    );
+    assert.throws(
+      () => assessOrcaDispatchBinding({ surface, expected, observed, mode: 'real' }),
+      /STOP_ORCA_DISPATCH_BINDING_UNPROVEN/,
+    );
+    assert.throws(
+      () =>
+        assessOrcaDispatchBinding({
+          surface,
+          expected,
+          observed: { ...observed, terminalHandle: 'other' },
+          mode: 'synthetic',
+        }),
+      /STOP_ORCA_DISPATCH_BINDING_UNPROVEN/,
+    );
+  }
+});
+
 test('all surfaces remain STOP without an independently reviewed auth/startup source', async () => {
   await fixture(async ({ userHome, projectRoot, profile }) => {
+    for (const name of TASK_DIRECTORIES) await mkdir(path.join(profile, name));
     const result = await preflight(
       ['preflight', '--surface', 'orca-claude', '--profile', profile, '--mcp-url', PILOT_MCP_URL],
       { userHome, projectRoot, env: { ANTHROPIC_API_KEY: 'FAKE_TEST_ONLY' } },

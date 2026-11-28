@@ -5,6 +5,28 @@ This source artifact prepares a DKT-10 pilot; it does not authenticate or start 
 separately reviewed task-only authentication source and Orca process startup route exist.
 Never treat its output as a four-client smoke receipt or an owner verdict.
 
+## Synthetic containment contract
+
+`validateTaskLayout` requires precreated `home`, `roaming`, `local`, `temp`,
+`codex`, and `claude` directories beneath the validated task profile. Each
+must be an actual directory, not a link or redirected path. The fake-process
+environment uses task-only home/profile/temp/XDG paths and drops inherited
+auth names. The harness creates no real profile or credential.
+
+| Surface          | Candidate native policy                                                                                                                                                           | Required real proof                                                                                              |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Installed Codex  | Task-only `CODEX_HOME`; only disposable Docket HTTP MCP; `shell_environment_policy` with `inherit=core`, `ignore_default_excludes=false`, and explicit credential-name exclusions | Effective installed config and overlays, separate execution identity, and a native child canary                  |
+| Installed Claude | Task-only `CLAUDE_CONFIG_DIR`; `--restricted --tools "" --strict-mcp-config`; only disposable Docket MCP                                                                          | Version at least 2.1.248, managed settings/MCP review, and actual absence of command/code/file/extra MCP tools   |
+| Orca Codex       | Installed Codex policy plus exact Orca Dispatch/terminal binding                                                                                                                  | Observe task environment and tool canary in the actual worker process; match exact Dispatch and terminal         |
+| Orca Claude      | Installed Claude policy plus exact Orca Dispatch/terminal binding                                                                                                                 | Observe effective tools/MCP and task environment in the actual worker process; match exact Dispatch and terminal |
+
+`nativeContainmentCandidate` and `assessSyntheticCanary` model those policies
+with synthetic canaries. A fake unfiltered child receives a task-only canary;
+the modelled filtered child does not. The result is
+`SYNTHETIC_CANDIDATE_ONLY`, without canary values. The Orca binding assessor
+accepts exact Dispatch and terminal identifiers only in synthetic mode; real
+mode always returns `STOP_ORCA_DISPATCH_BINDING_UNPROVEN`.
+
 ## Candidate route
 
 - **Installed Codex:** Create an absolute task-only `CODEX_HOME` before launch.
@@ -59,6 +81,13 @@ Codex and Orca Claude need separate proof that their actual Dispatch uses the
 reviewed task-only startup and tool policy; a custom terminal alone is not
 that proof.
 
+DKT-35 owns the separate `provider.issue` and launcher adapter. The agreed
+interface uses frozen task/surface/scope/Docket destination/Dispatch/account/
+billing metadata and a revocable short-lived lease. DKT-34 does not handle
+credential bytes. The broker must validate task layout and hash-only custody
+before issue, then revoke on STOP, drift, or release. Integrate the two source
+branches only after a separate review.
+
 Any task-only broker lease must be short-lived, least-privilege, bound to the
 approved account and billing context, restricted to the intended surface, and
 revoked on STOP, default/project drift, or release. No real key, lease, client,
@@ -86,6 +115,10 @@ Docker resource, or host action is exercised by this harness.
    process route. Stop if auth or
    startup isolation is absent or if any default/project hash changes; do not
    attribute unproved drift to a particular process.
+   `assessExactRelease` compares captured and fresh sole-use manifests and
+   returns only `RELEASE_CANDIDATE_ONLY` for unchanged pilot, live, and dev
+   identities. It never calls Docker or removes a resource. Actual release
+   requires separate action-time inspection and authorization.
 4. Only after review and action-time gates, test each surface separately with
    actual connection, claim, plan, step, check, and release. Observe V1/V6/V7
    directly; mark missing observations **Not verified**. Clean up only the
@@ -97,10 +130,10 @@ untouched; they are not a prerequisite for a new no-copy pilot and are not
 routine owner cleanup work.
 
 Official behavior: [Codex authentication](https://developers.openai.com/codex/auth),
-[Codex environment variables](https://developers.openai.com/codex/config-file/environment-variables),
+[Codex advanced configuration](https://developers.openai.com/codex/config-advanced),
+[Codex configuration reference](https://developers.openai.com/codex/config-reference),
 [Claude authentication](https://code.claude.com/docs/en/authentication),
 [Claude settings](https://code.claude.com/docs/en/settings),
 [Claude CLI reference](https://code.claude.com/docs/en/cli-reference),
-[Codex shell environment policy](https://learn.chatgpt.com/docs/config-file/config-advanced),
 and [Codex security guidance](https://learn.chatgpt.com/docs/enterprise/security-cookbook).
 A DKT-33 reviewer must recheck these before any real invocation.
