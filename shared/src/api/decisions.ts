@@ -9,7 +9,7 @@ import { DECISION_SCOPE_KINDS } from '../enums.js';
 import { cursor, objectId, projectKey, text } from '../mcp/common.js';
 import { LIMITS } from '../mcp/limits.js';
 import { decisionScopeInputSchema } from '../mcp/review.js';
-import { decisionRecordSchema } from '../mcp/types.js';
+import { decisionRecordSchema, ownerGrantSchema } from '../mcp/types.js';
 import {
   expectedVersion,
   input,
@@ -62,6 +62,40 @@ export const withdrawDecisionBody = input({
   expected_version: expectedVersion.optional(),
 });
 
+const exact = z
+  .string()
+  .trim()
+  .min(1)
+  .max(300)
+  .refine((s) => !s.includes('*'), 'Use an exact value.');
+export const confirmGrantBody = input({
+  project: projectKey,
+  scope: z.strictObject({ kind: z.enum(['project', 'epic', 'item']), id: objectId.nullish() }),
+  descendants: z.array(objectId).max(200),
+  source_event_seq: z.number().int().positive(),
+  source_version: z.number().int().positive(),
+  source_ref: objectId,
+  source_kind: z.enum(['decision', 'answer', 'ready', 'instruction']),
+  operation: exact,
+  target: exact,
+  environment: exact,
+  role: exact,
+  required_outcome: text(2000),
+  red_lines: z
+    .array(
+      z.strictObject({ operation: exact, target: exact.optional(), environment: exact.optional() }),
+    )
+    .max(50),
+  delegated_choices: z.array(exact).max(50),
+  owner_only_choices: z.array(exact).max(50),
+  max_uses: z.number().int().min(1).max(100),
+  expires_at: z.iso.datetime(),
+  supersedes_id: objectId.nullish(),
+});
+export const grantResponse = ownerMutationOutput({ grant: ownerGrantSchema });
+export const grantListQuery = input({ item_id: objectId });
+export const grantListResponse = jsonResponse({ grants: z.array(ownerGrantSchema) });
+
 /**
  * *Acknowledge* on Needs you (owner decision 38; B44): keep agents'
  * project-wide records as agent decisions and take them off Needs you. One
@@ -76,6 +110,35 @@ export const acknowledgeDecisionsResponse = ownerMutationOutput({
 });
 
 export const decisionsRoutes = {
+  'grants.list': route({
+    method: 'GET',
+    path: '/api/grants',
+    group: 'decisions',
+    params: noInput,
+    query: grantListQuery,
+    body: null,
+    response: json(grantListResponse),
+  }),
+  'grants.confirm': route({
+    method: 'POST',
+    path: '/api/grants',
+    group: 'decisions',
+    params: noInput,
+    query: noInput,
+    body: confirmGrantBody,
+    response: json(grantResponse),
+    undoable: true,
+  }),
+  'grants.withdraw': route({
+    method: 'POST',
+    path: '/api/grants/:id/withdraw',
+    group: 'decisions',
+    params: decisionParams,
+    query: noInput,
+    body: input({ expected_version: expectedVersion }),
+    response: json(grantResponse),
+    undoable: true,
+  }),
   'decisions.list': route({
     method: 'GET',
     path: '/api/decisions',

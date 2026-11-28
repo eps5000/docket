@@ -263,7 +263,7 @@ RCP-14 Generate shopping list from week plan
 | Any mutation result | 60 |
 | `apply_batch` with n operations (decision 34) | 30 + 25 × n |
 | `list_shared_parts` with 20 parts, 10 of them with an in-flight declaration (decision 36) | 1,100 |
-| `ask_owner` tool definition: description plus input schema (decision 47) | 310 |
+| `ask_owner` tool definition: description plus input schema (DKT-36 typed gap) | 450 |
 
 `onboard_project` is exempt from the mutation budget: its text block carries the whole onboarding guide, verbatim, because a text-only client's model sees nothing else. Its own row (B30) is measured on the bundled `docs/templates/ONBOARDING-guide.md`, set at the measured size plus 20% (1,164 → 1,400), so the guide can't grow unnoticed. `finish_onboarding` is an ordinary mutation (≤ 60). `apply_batch` (§5.13) is exempt from the mutation budget too: its text block holds one line per operation, so its own row scales with n. Measured in B36 on 100 operations (an epic, 60 items, 39 documents) at 1,612 tokens, and on 60 (44 enrichments, 2 step details, 13 links, a failure) at 865. `declare_shared_changes`, `take_lease` and `release_lease` are ordinary mutations (≤ 60); `list_shared_parts` (§5.15) gets its own row, measured in B38 at 908 tokens and set at that plus 20% (908 → 1,100). `get_context`'s `shared` section (decision 36) counts against the `get_context` budget like every other section.
 
@@ -796,12 +796,32 @@ The format for each tool below:
 - **Output:** `{ rounds: [{ packet_id, round, state, stale, built_from_commit, submitted_at, decided_at, items: [{ hr_item_id, text, decision: { kind, note, into, follow, result_ref }|null }] }] }`.
 
 #### `ask_owner`
-**Description:** "Ask the owner what only they can decide, in plain words; IDs, paths and links go in details. Stop the work that depends on it; the answer arrives in get_item. Details: docket-worker reference asking."
-- **Input:** (decision 47) `id`, `question` (one plain sentence ending in `?`), `context` (what is going on, for someone who has not seen this work), `why_it_matters` (what is affected and why it needs the owner), `options` (2 to 4 of `{ label, description, consequences, recommended? }`, with `recommended: true` on exactly one and labels that differ), `recommendation_reason`, `details?` (technical notes, IDs and links). Limits are in §3 Types.
+**Description:** "Supply a validated action gap or explicit non-action class. Covered actions return a grant; uncovered material choices create one question. IDs, paths and links go in details. Answers are bound to the asking run or named coordinator."
+- **Input:** (decision 47, DKT-36) `id`, `question` (one plain sentence ending in `?`), `context` (what is going on, for someone who has not seen this work), `why_it_matters` (what is affected and why it needs the owner), `options` (2 to 4 of `{ label, description, consequences, recommended? }`, with `recommended: true` on exactly one and labels that differ), `recommendation_reason`, `details?` (technical notes, IDs and links), and required `gap`. An action gap names exact `operation`, `target`, `environment`, `role`, and the server-evaluated `uncovered_field`; a non-action gap names its `choice` and `boundary`. Limits are in §3 Types.
 - **Plain-language guard:** every field except `details` is refused if it contains a Docket or tool ID (`dec_…`, `dv_…`, `run_…`, `q_…`, `ctx_…` and the other prefixes), a commit hash of 7 to 40 hex characters, a code path or a link. Ticket keys such as GF-243 are allowed. The check is deterministic and never judges reading level.
-- **Output:** `{ question_id }`.
+- **Output:** `{ question_id }` for an uncovered choice, or `{ covered: { grant_id, version } }` when an exact active grant covers the action.
 - **Errors:** `validation` (a question is already open on this item, and the message says how to withdraw it; a field breaks the contract, named with what to fix). A call in the old single-text shape gets a `validation` error that spells out the new shape.
-- **The answer** arrives in `get_item` `open_question`. `answer` is always readable text; a picked option reads `Chose: <label> (the recommended option). Note: <note>`, so text-only clients see it. Structured clients also get `choice: { option, recommended, note }`, absent for a free-text answer. Questions asked before decision 47 keep their text and have no `choice`.
+- **The answer** arrives in `get_item` `open_question` for the asking run or a registered coordinator. Other reads cannot reveal or consume it. `answer` is readable text; a picked option reads `Chose: <label> (the recommended option). Note: <note>`, so text-only clients see it. Structured clients also get `choice: { option, recommended, note }`, absent for a free-text answer. Questions asked before decision 47 keep their text and have no `choice`.
+
+#### `ack_question_relay`
+**Description:** "Acknowledge the named coordinator answer relay without reading the answer or authorizing an action."
+- **Input:** `question_id`, `coordinator` (the registered recipient).
+- **Output:** `{ question_id, coordinator, acknowledged_at }`.
+
+#### `list_grants`
+**Description:** "List explicit typed owner grants in scope with source provenance, expiry and use count. Historical decision prose is not authority."
+- **Input:** `item_id`.
+- **Output:** `{ grants: OwnerGrant[] }`. Each grant pins the owner source event and version, exact scope, action and expiry.
+
+#### `reserve_grant_action`
+**Description:** "Reserve one exact protected action under a stable action key before acting. An unknown external outcome holds its slot."
+- **Input:** `item_id`, exact `operation`, `target`, `environment`, `role`, and `action_key`.
+- **Output:** `{ reservation_id, grant_id, status, lease_expires_at }`. Replay of the same key returns the same reservation; expiry never proves an external action did not happen.
+
+#### `reconcile_grant_action`
+**Description:** "Record an external receipt or an uncertain outcome for the reserving run. Do not infer a retry from expiry."
+- **Input:** `reservation_id`, `status: 'committed'|'uncertain'`, `receipt?` (required for committed).
+- **Output:** `{ reservation_id, status }`.
 
 ### 5.8 Decisions
 

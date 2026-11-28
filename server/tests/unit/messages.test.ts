@@ -72,7 +72,7 @@ function ask(actor: Actor, id: string, text: string) {
       ...askForm(text),
       run_id: actor.run_id ?? undefined,
     }),
-  );
+  ) as { question_id: string };
 }
 
 const answer = (id: string, questionId: string, text: string) =>
@@ -141,6 +141,7 @@ describe('ask_owner', () => {
     const q = d.row<QuestionRow>("SELECT * FROM questions WHERE item_id = 'DOC-4'");
     answer('DOC-4', q.id, 'Per serving; put 100 g in a footnote.');
     // Answered and read: a new question may be asked.
+    d.sql.prepare("UPDATE projects SET coordinators = ? WHERE key = 'DOC'").run('["codex"]');
     getItem({ id: 'DOC-4' });
     expect(ask(d.agent('codex'), 'DOC-4', 'And for drinks?').question_id).toMatch(/^q_/);
   });
@@ -275,19 +276,19 @@ describe('delivery of an answer: exactly once, and the run back to open', () => 
   });
 
   it('the full view delivers too', () => {
-    const { runId, question_id } = answered();
-    expect(getItem({ id: 'RCP-17', view: 'full' }).open_question?.id).toBe(question_id);
+    const { runId, actor, question_id } = answered();
+    expect(getItem({ id: 'RCP-17', view: 'full' }, actor).open_question?.id).toBe(question_id);
     expect(run(runId).state).toBe('open');
-    expect(getItem({ id: 'RCP-17', view: 'full' }).open_question).toBeNull();
+    expect(getItem({ id: 'RCP-17', view: 'full' }, actor).open_question).toBeNull();
   });
 
   it('the summary view and get_context deliver nothing', () => {
-    const { runId, question_id } = answered();
+    const { runId, actor, question_id } = answered();
     expect(getItem({ id: 'RCP-17', view: 'summary' }).has_open_question).toBe(true);
     d.services.context.getContext(d.read(d.agent('claude')), { id: 'RCP-17' } as In<'get_context'>);
     expect(question(question_id).read_by_agent_at).toBeNull();
     expect(run(runId).state).toBe('needs_input');
-    expect(getItem({ id: 'RCP-17' }).open_question?.answer).toBe('Grams.');
+    expect(getItem({ id: 'RCP-17' }, actor).open_question?.answer).toBe('Grams.');
   });
 
   it('fields without open_question deliver nothing', () => {

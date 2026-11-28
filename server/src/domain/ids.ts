@@ -21,6 +21,9 @@ export const ID_PREFIXES = {
   document_version: 'dv',
   packet: 'pkt',
   decision: 'dec',
+  owner_grant: 'grt',
+  owner_grant_use: 'gru',
+  question_relay: 'qrl',
   /** A run's declared resource (MCP_SPEC §4 Resource; BUILD_SPEC §4 `run_resources`). */
   resource: 'rsc',
   /** An agent's proposed change to an agent file (decision 30; MCP_SPEC §5.10). */

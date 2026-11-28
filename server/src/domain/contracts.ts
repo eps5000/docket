@@ -1013,6 +1013,11 @@ export interface MessagesService {
   ): { id: string; text: string; at: string };
   /** Not an event: sets `read_by_agent_at`, and puts a `needs_input` run back to `open`. */
   markDelivered(r: ReceiptContext, receipt: DeliveryReceipt): void;
+  /** Coordinator notification receipt; the answer itself remains unread. */
+  acknowledgeRelay(
+    w: WriteContext,
+    input: { question_id: string; coordinator: string },
+  ): { question_id: string; coordinator: string; acknowledged_at: string };
 }
 
 /** Documents (§5.10): immutable versions, sha256, limits, preview formats. */

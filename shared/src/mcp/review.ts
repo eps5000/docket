@@ -32,6 +32,7 @@ import {
   decisionRecordSchema,
   eventRowSchema,
   itemSummarySchema,
+  ownerGrantSchema,
   provenanceSchema,
   reviewKindSchema,
 } from './types.js';
@@ -206,6 +207,28 @@ export const getReviewOutput = readOutput({
 
 // ---- ask_owner ----
 
+const exactActionField = z
+  .string()
+  .trim()
+  .min(1)
+  .max(300)
+  .refine((s) => !s.includes('*'));
+export const ownerGapSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('action'),
+    operation: exactActionField,
+    target: exactActionField,
+    environment: exactActionField,
+    role: exactActionField,
+    uncovered_field: z.string().trim().min(1).max(100),
+  }),
+  z.strictObject({
+    kind: z.literal('non_action'),
+    choice: z.string().trim().min(1).max(300),
+    boundary: z.string().trim().min(1).max(500),
+  }),
+]);
+
 export const askOwnerInput = mutationInput({
   id: itemId,
   question: text(QUESTION_FORM.question),
@@ -217,8 +240,47 @@ export const askOwnerInput = mutationInput({
     .max(QUESTION_FORM.options_max),
   recommendation_reason: text(QUESTION_FORM.recommendation_reason),
   details: text(QUESTION_FORM.details).optional(),
+  gap: ownerGapSchema,
 }).superRefine(checkQuestionForm);
-export const askOwnerOutput = mutationOutput({ question_id: z.string() });
+export const askOwnerOutput = mutationOutput({
+  question_id: z.string().optional(),
+  covered: z.object({ grant_id: z.string(), version: z.number().int() }).optional(),
+});
+
+export const listGrantsInput = readInput({ item_id: itemId });
+export const listGrantsOutput = readOutput({ grants: z.array(ownerGrantSchema) });
+export const reserveGrantInput = mutationInput({
+  item_id: itemId,
+  operation: exactActionField,
+  target: exactActionField,
+  environment: exactActionField,
+  role: exactActionField,
+  action_key: exactActionField,
+});
+export const reserveGrantOutput = mutationOutput({
+  reservation_id: z.string(),
+  grant_id: z.string(),
+  status: z.enum(['reserved', 'committed', 'uncertain', 'canceled']),
+  lease_expires_at: z.string(),
+});
+export const reconcileGrantInput = mutationInput({
+  reservation_id: objectId,
+  status: z.enum(['committed', 'uncertain']),
+  receipt: z.string().trim().min(1).max(500).optional(),
+});
+export const reconcileGrantOutput = mutationOutput({
+  reservation_id: z.string(),
+  status: z.enum(['reserved', 'committed', 'uncertain', 'canceled']),
+});
+export const ackQuestionRelayInput = mutationInput({
+  question_id: objectId,
+  coordinator: z.string().trim().min(1).max(100),
+});
+export const ackQuestionRelayOutput = mutationOutput({
+  question_id: z.string(),
+  coordinator: z.string(),
+  acknowledged_at: z.string(),
+});
 
 // ---- publish_decision ----
 

@@ -258,6 +258,17 @@ export const VALID_ARGS: Record<ToolName, Record<string, unknown>> = {
   },
   get_review: { id: 'RCP-12' },
   ask_owner: { id: 'RCP-14', ...askForm('Per serving or per 100 g?') },
+  ack_question_relay: { question_id: 'q_example', coordinator: 'orca' },
+  list_grants: { item_id: 'RCP-14' },
+  reserve_grant_action: {
+    item_id: 'RCP-14',
+    operation: 'install',
+    target: 'RCP-14',
+    environment: 'test',
+    role: 'worker',
+    action_key: 'test-action-1',
+  },
+  reconcile_grant_action: { reservation_id: 'guse_example', status: 'committed' },
   publish_decision: {
     project: 'RCP',
     scope: { kind: 'epic', id: 'RCP-1' },

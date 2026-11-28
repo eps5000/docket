@@ -8,11 +8,37 @@
  * implements the service; registration, schemas and copy stay as they are.
  */
 import { omit, serviceArgs, type ToolHandlers } from '../register.js';
+import { applicableGrants, reserveGrant, reconcileGrant } from '../../domain/owner-grants.js';
 
 export const decisionsHandlers: Pick<
   ToolHandlers,
-  'publish_decision' | 'list_decisions' | 'withdraw_decision'
+  | 'publish_decision'
+  | 'list_decisions'
+  | 'withdraw_decision'
+  | 'list_grants'
+  | 'reserve_grant_action'
+  | 'reconcile_grant_action'
 > = {
+  list_grants: (args, ctx) => ({ grants: applicableGrants(ctx.read, args.item_id) }),
+  reserve_grant_action: (args, ctx) =>
+    ctx.mutate((w) =>
+      reserveGrant(w, {
+        item_id: args.item_id,
+        operation: args.operation,
+        target: args.target,
+        environment: args.environment,
+        role: args.role,
+        idempotency_key: args.action_key,
+      }),
+    ),
+  reconcile_grant_action: (args, ctx) =>
+    ctx.mutate((w) =>
+      reconcileGrant(w, {
+        reservation_id: args.reservation_id,
+        status: args.status,
+        receipt: args.receipt,
+      }),
+    ),
   publish_decision: (args, ctx) => ({
     decision: ctx.mutate((w) =>
       ctx.services.decisions.publish(w, omit(serviceArgs(args), 'run_id')),

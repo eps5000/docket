@@ -15,8 +15,8 @@ beforeEach(() => {
 afterEach(() => d.cleanup());
 
 /** What the get_item MCP handler does (server/src/mcp/tools/read.ts). */
-function getItem(args: Partial<In<'get_item'>> & { id: string }) {
-  const r = d.read(d.agent('codex'));
+function getItem(args: Partial<In<'get_item'>> & { id: string }, actor = d.agent('codex')) {
+  const r = d.read(actor);
   const { item, delivery } = d.services.items.get(r, args as In<'get_item'>);
   if (delivery) d.services.messages.markDelivered(r, delivery);
   return item;
@@ -91,8 +91,8 @@ describe('owner notes', () => {
 describe('an answered question', () => {
   it('is delivered once, and its needs_input run goes back to open', () => {
     const t = d.clock.now().toISOString();
-    const run = d.row<{ id: string }>(
-      "SELECT id FROM runs WHERE item_id = 'RCP-14' AND is_lead = 1 AND state IN ('open', 'needs_input')",
+    const run = d.row<{ id: string; client: string }>(
+      "SELECT id, client FROM runs WHERE item_id = 'RCP-14' AND is_lead = 1 AND state IN ('open', 'needs_input')",
     );
     d.sql.prepare("UPDATE runs SET state = 'needs_input' WHERE id = ?").run(run.id);
     d.sql
@@ -101,7 +101,8 @@ describe('an answered question', () => {
          VALUES ('q_1', 'RCP-14', ?, 'Per serving or per 100 g?', 'codex', 'Per serving.', ?, ?, ?)`,
       )
       .run(run.id, t, t, t);
-    expect(getItem({ id: 'RCP-14' }).open_question).toMatchObject({
+    const actor = d.agent(run.client, { run_id: run.id });
+    expect(getItem({ id: 'RCP-14' }, actor).open_question).toMatchObject({
       id: 'q_1',
       answer: 'Per serving.',
     });
@@ -113,7 +114,7 @@ describe('an answered question', () => {
     expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', run.id).state).toBe(
       'open',
     );
-    expect(getItem({ id: 'RCP-14' }).open_question).toBeNull();
+    expect(getItem({ id: 'RCP-14' }, actor).open_question).toBeNull();
   });
 
   it('an unanswered question is shown but not marked read', () => {

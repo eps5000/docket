@@ -3703,7 +3703,7 @@
   },
   {
     "name": "ask_owner",
-    "description": "Ask the owner what only they can decide, in plain words; IDs, paths and links go in details. Stop the work that depends on it; the answer arrives in get_item. Details: docket-worker reference asking.",
+    "description": "Supply a validated action gap or explicit non-action class. Covered actions return a grant; uncovered material choices create one question. IDs, paths and links go in details. Answers are bound to the asking run or named coordinator.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3761,6 +3761,71 @@
           "type": "string",
           "maxLength": 2000
         },
+        "gap": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "action"
+                },
+                "operation": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "target": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "environment": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "role": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "uncovered_field": {
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "required": [
+                "kind",
+                "operation",
+                "target",
+                "environment",
+                "role",
+                "uncovered_field"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "non_action"
+                },
+                "choice": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "boundary": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              },
+              "required": [
+                "kind",
+                "choice",
+                "boundary"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
         "run_id": {
           "type": "string"
         },
@@ -3770,6 +3835,7 @@
       },
       "required": [
         "context",
+        "gap",
         "id",
         "options",
         "question",
@@ -3787,6 +3853,72 @@
             "question_id": {
               "type": "string"
             },
+            "covered": {
+              "type": "object"
+            },
+            "replayed": {
+              "type": "boolean"
+            },
+            "warnings": {
+              "type": "array"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ]
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "ack_question_relay",
+    "description": "Acknowledge the named coordinator answer relay without reading the answer or authorizing an action.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "question_id": {
+          "type": "string"
+        },
+        "coordinator": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "coordinator",
+        "question_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "question_id": {
+              "type": "string"
+            },
+            "coordinator": {
+              "type": "string"
+            },
+            "acknowledged_at": {
+              "type": "string"
+            },
             "replayed": {
               "type": "boolean"
             },
@@ -3795,7 +3927,218 @@
             }
           },
           "required": [
-            "question_id"
+            "question_id",
+            "coordinator",
+            "acknowledged_at"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ]
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "list_grants",
+    "description": "List explicit typed owner grants in scope with source provenance, expiry and use count. Historical decision prose is not authority.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "item_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "grants": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "grants"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ]
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "reserve_grant_action",
+    "description": "Reserve one exact protected action under a stable action key before acting. An unknown external outcome holds its slot.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "operation": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "target": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "environment": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "role": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "action_key": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action_key",
+        "environment",
+        "item_id",
+        "operation",
+        "role",
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reservation_id": {
+              "type": "string"
+            },
+            "grant_id": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "lease_expires_at": {
+              "type": "string"
+            },
+            "replayed": {
+              "type": "boolean"
+            },
+            "warnings": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "reservation_id",
+            "grant_id",
+            "status",
+            "lease_expires_at"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ]
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "reconcile_grant_action",
+    "description": "Record an external receipt or an uncertain outcome for the reserving run. Do not infer a retry from expiry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "reservation_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "committed",
+            "uncertain"
+          ]
+        },
+        "receipt": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reservation_id",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reservation_id": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "replayed": {
+              "type": "boolean"
+            },
+            "warnings": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "reservation_id",
+            "status"
           ]
         },
         {

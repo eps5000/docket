@@ -807,6 +807,14 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
       if (d.rationale_md) lines.push(...block('why', d.rationale_md, `${I1}    `));
     }
   }
+  if (ctx.grants && ctx.grants.length > 0) {
+    lines.push('typed owner grants:');
+    for (const grant of ctx.grants) {
+      lines.push(
+        `${I1}- ${grant.id} ${grant.operation} in ${grant.environment}; expires ${formatTime(grant.expires_at, now)}; uses ${grant.uses_taken}/${grant.max_uses}`,
+      );
+    }
+  }
   if (ctx.epic) {
     lines.push(`epic ${ctx.epic.id} ${ctx.epic.title}`);
     if (ctx.epic.outcome_md) lines.push(...block('outcome', ctx.epic.outcome_md));
@@ -1507,7 +1515,21 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
     }
     return lines.join('\n');
   },
-  ask_owner: (r, a) => s('ask_owner', { id: str(a.id), question_id: r.question_id }),
+  ask_owner: (r, a) =>
+    r.covered
+      ? `Covered by typed owner grant ${r.covered.grant_id} v${r.covered.version}; recheck at action time.`
+      : s('ask_owner', { id: str(a.id), question_id: r.question_id }),
+  ack_question_relay: (r) => s('ack_question_relay', { question_id: r.question_id }),
+  list_grants: (r) =>
+    [
+      s('list_grants', { count: r.grants.length }),
+      ...r.grants.map(
+        (g) =>
+          `${I1}- ${g.id} ${g.operation} in ${g.environment}; uses ${g.uses_taken}/${g.max_uses}`,
+      ),
+    ].join('\n'),
+  reserve_grant_action: (r) => s('reserve_grant_action', r),
+  reconcile_grant_action: (r) => s('reconcile_grant_action', r),
   publish_decision: (r) =>
     s('publish_decision', {
       decision_id: r.decision.id,

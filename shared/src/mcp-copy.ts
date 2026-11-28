@@ -105,7 +105,15 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   get_review:
     "Read the owner's review decisions, round by round. 'changes' notes became steps or Bugs (result_ref); approved items stay approved; deferred items aren't verified.",
   ask_owner:
-    'Ask the owner what only they can decide, in plain words; IDs, paths and links go in details. Stop the work that depends on it; the answer arrives in get_item. Details: docket-worker reference asking.',
+    'Supply a validated action gap or explicit non-action class. Covered actions return a grant; uncovered material choices create one question. IDs, paths and links go in details. Answers are bound to the asking run or named coordinator.',
+  ack_question_relay:
+    'Acknowledge the named coordinator answer relay without reading the answer or authorizing an action.',
+  list_grants:
+    'List explicit typed owner grants in scope with source provenance, expiry and use count. Historical decision prose is not authority.',
+  reserve_grant_action:
+    'Reserve one exact protected action under a stable action key before acting. An unknown external outcome holds its slot.',
+  reconcile_grant_action:
+    'Record an external receipt or an uncertain outcome for the reserving run. Do not infer a retry from expiry.',
   publish_decision:
     'Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You can supersede an agent decision; only the owner changes owner decisions.',
   list_decisions:
@@ -179,6 +187,10 @@ export const TOOL_SUMMARIES: Record<ToolName, string> = {
   submit_packet: 'Submitted {display_id} round {round} for {id} · {status} · v{version}',
   get_review: '{id} review rounds: {count}',
   ask_owner: 'Asked the owner on {id} · {question_id} · your run needs input',
+  ack_question_relay: 'Coordinator acknowledged answer relay {question_id}',
+  list_grants: 'Typed owner grants: {count}',
+  reserve_grant_action: 'Reserved grant {grant_id} · {reservation_id} · {status}',
+  reconcile_grant_action: 'Grant reservation {reservation_id} · {status}',
   publish_decision: 'Published {decision_id} {title} · {authority}',
   list_decisions: 'Decisions: {count}{more}',
   withdraw_decision: 'Withdrew {decision_id} {title}',

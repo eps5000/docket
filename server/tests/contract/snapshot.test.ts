@@ -85,8 +85,8 @@ describe('initialize', () => {
 });
 
 describe('tools/list: names and descriptions (§5)', () => {
-  it('lists exactly 51 tools, in MCP_SPEC §5 order', () => {
-    expect(tools).toHaveLength(51);
+  it('lists exactly 55 tools, in MCP_SPEC §5 order', () => {
+    expect(tools).toHaveLength(55);
     expect(tools.map((t) => t.name)).toEqual(specDescriptions().map(([name]) => name));
   });
 
@@ -116,6 +116,7 @@ const READ_TOOLS = [
   'get_changes',
   'get_digest',
   'get_review',
+  'list_grants',
   'list_decisions',
   'recovery_report',
   'get_agent_files',
@@ -141,7 +142,7 @@ describe('tools/list: annotations (§3)', () => {
   it('the §3 counts hold: 14 read tools, 36 mutating', () => {
     expect(SPEC).toContain('`true` for the 14 read tools');
     expect(SPEC).toContain('accepted only by the 36 mutating tools');
-    expect(READ_TOOLS).toHaveLength(14);
+    expect(READ_TOOLS).toHaveLength(15);
   });
 });
 
@@ -305,9 +306,16 @@ const INPUTS: Record<string, [string[], string[]]> = {
   ],
   get_review: [['id'], []],
   ask_owner: [
-    ['id', 'question', 'context', 'why_it_matters', 'options', 'recommendation_reason'],
+    ['id', 'question', 'context', 'why_it_matters', 'options', 'recommendation_reason', 'gap'],
     ['details'],
   ],
+  ack_question_relay: [['question_id', 'coordinator'], []],
+  list_grants: [['item_id'], []],
+  reserve_grant_action: [
+    ['item_id', 'operation', 'target', 'environment', 'role', 'action_key'],
+    [],
+  ],
+  reconcile_grant_action: [['reservation_id', 'status'], ['receipt']],
   publish_decision: [
     ['project', 'scope', 'title', 'decision'],
     ['rationale', 'supersedes'],
@@ -391,7 +399,11 @@ const OUTPUTS: Record<string, string[]> = {
   report_commit: ['recorded', 'stale_packets'],
   submit_packet: ['packet_id', 'round', 'display_id', 'item'],
   get_review: ['rounds'],
-  ask_owner: ['question_id'],
+  ask_owner: [],
+  ack_question_relay: ['question_id', 'coordinator', 'acknowledged_at'],
+  list_grants: ['grants'],
+  reserve_grant_action: ['reservation_id', 'grant_id', 'status', 'lease_expires_at'],
+  reconcile_grant_action: ['reservation_id', 'status'],
   publish_decision: ['decision'],
   list_decisions: ['items', 'next_cursor'],
   withdraw_decision: [],
@@ -429,6 +441,7 @@ const OPTIONAL_OUTPUTS: Record<string, string[]> = {
     'inferred_types',
     'resource_inventory',
   ], // decisions 53, 56, 58, 61, 62, 64, 65: only while they apply
+  ask_owner: ['question_id', 'covered'],
   submit_packet: ['held_undeclared', 'held_design'],
   declare_shared_changes: ['design_hold'],
   update_run_status: ['parked_until'], // decision 44: while a coordinator's park holds
@@ -473,7 +486,7 @@ describe('tools/list: input schemas (§3, §5)', () => {
   });
 
   it('every mutating tool accepts idempotency_key and run_id; reads accept run_id only', () => {
-    expect(MUTATING).toHaveLength(36);
+    expect(MUTATING).toHaveLength(39);
     for (const t of tools) {
       const props = input(t.name).properties!;
       expect(props.run_id, t.name).toBeDefined();
@@ -836,7 +849,7 @@ describe('text-only sessions (§3 Results)', () => {
     expect(await t.a.getPrompt(args)).toEqual(await other.getPrompt(args));
   });
 
-  it('lists the same 51 tools, in order, with the §5 descriptions verbatim', () => {
+  it('lists the same 55 tools, in order, with the §5 descriptions verbatim', () => {
     expect(t.b.getServerVersion()?.name).toBe('docket');
     expect(textTools.map((x) => x.name)).toEqual(specDescriptions().map(([name]) => name));
     for (const [name, description] of specDescriptions()) {

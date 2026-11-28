@@ -1722,6 +1722,104 @@ export const decision_records = sqliteTable(
   ],
 );
 
+/** Explicit owner-confirmed authority. Historical prose is never promoted here. */
+export const owner_grants = sqliteTable(
+  'owner_grants',
+  {
+    id: id(),
+    project_key: text('project_key')
+      .notNull()
+      .references(() => projects.key),
+    scope_kind: text('scope_kind', { enum: ['project', 'epic', 'item'] }).notNull(),
+    scope_id: text('scope_id'),
+    descendants: text('descendants').notNull().default('[]'),
+    source_event_seq: integer('source_event_seq').notNull(),
+    source_version: integer('source_version').notNull(),
+    source_ref: text('source_ref').notNull(),
+    source_kind: text('source_kind', {
+      enum: ['decision', 'answer', 'ready', 'instruction'],
+    }).notNull(),
+    operation: text('operation').notNull(),
+    target: text('target').notNull(),
+    environment: text('environment').notNull(),
+    role: text('role').notNull(),
+    required_outcome: text('required_outcome').notNull(),
+    red_lines: text('red_lines').notNull().default('[]'),
+    delegated_choices: text('delegated_choices').notNull().default('[]'),
+    owner_only_choices: text('owner_only_choices').notNull().default('[]'),
+    max_uses: integer('max_uses').notNull(),
+    expires_at: text('expires_at').notNull(),
+    status: text('status', { enum: ['active', 'superseded', 'withdrawn'] })
+      .notNull()
+      .default('active'),
+    supersedes_id: text('supersedes_id'),
+    confirmed_at: text('confirmed_at').notNull(),
+    version: version(),
+    ...timestamps,
+  },
+  (t) => [
+    index('owner_grants_scope').on(t.project_key, t.scope_kind, t.scope_id, t.status),
+    uniqueIndex('owner_grants_source').on(
+      t.source_event_seq,
+      t.operation,
+      t.target,
+      t.environment,
+      t.role,
+    ),
+    check('owner_grants_uses', sql`${t.max_uses} > 0`),
+  ],
+);
+
+/** A reservation counts against the grant until its external outcome is reconciled. */
+export const owner_grant_uses = sqliteTable(
+  'owner_grant_uses',
+  {
+    id: id(),
+    grant_id: text('grant_id')
+      .notNull()
+      .references(() => owner_grants.id),
+    run_id: text('run_id')
+      .notNull()
+      .references(() => runs.id),
+    idempotency_key: text('idempotency_key').notNull(),
+    operation: text('operation').notNull(),
+    target: text('target').notNull(),
+    environment: text('environment').notNull(),
+    role: text('role').notNull(),
+    status: text('status', { enum: ['reserved', 'committed', 'uncertain', 'canceled'] })
+      .notNull()
+      .default('reserved'),
+    lease_expires_at: text('lease_expires_at').notNull(),
+    receipt: text('receipt'),
+    version: version(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('owner_grant_uses_idempotency').on(t.grant_id, t.idempotency_key),
+    index('owner_grant_uses_status').on(t.grant_id, t.status),
+  ],
+);
+
+/** Durable coordinator notification; acknowledging it never consumes the answer. */
+export const question_relays = sqliteTable(
+  'question_relays',
+  {
+    id: id(),
+    question_id: text('question_id')
+      .notNull()
+      .references(() => questions.id),
+    coordinator: text('coordinator').notNull(),
+    state: text('state', { enum: ['pending', 'acknowledged', 'withdrawn'] })
+      .notNull()
+      .default('pending'),
+    attempt_count: integer('attempt_count').notNull().default(0),
+    acknowledged_at: text('acknowledged_at'),
+    version: version(),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex('question_relays_question_coordinator').on(t.question_id, t.coordinator)],
+);
+
 /**
  * Token use, one row per model response (owner decision 48; B63; BUILD_SPEC
  * §5.34). Only numbers, model, session ID, time and working folder: never

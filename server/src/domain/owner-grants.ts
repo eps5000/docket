@@ -1,0 +1,495 @@
+/** Typed owner authority. Decision prose and agent notes never become grants. */
+import { ToolError, type OwnerGrant } from '@docket/shared';
+import type { Db } from '../db/client.js';
+import type { ReadContext } from './contracts.js';
+import { newId } from './ids.js';
+import { assertCallerRun, ms, requireItem } from './model.js';
+import type { WriteContext } from './write.js';
+
+type ScopeKind = 'project' | 'epic' | 'item';
+type SourceKind = 'decision' | 'answer' | 'ready' | 'instruction';
+type GrantStatus = 'active' | 'superseded' | 'withdrawn';
+type UseStatus = 'reserved' | 'committed' | 'uncertain' | 'canceled';
+export type RedLine = { operation: string; target?: string; environment?: string };
+
+interface GrantRow {
+  id: string;
+  project_key: string;
+  scope_kind: ScopeKind;
+  scope_id: string | null;
+  descendants: string;
+  source_event_seq: number;
+  source_version: number;
+  source_ref: string;
+  source_kind: SourceKind;
+  operation: string;
+  target: string;
+  environment: string;
+  role: string;
+  required_outcome: string;
+  red_lines: string;
+  delegated_choices: string;
+  owner_only_choices: string;
+  max_uses: number;
+  expires_at: string;
+  status: GrantStatus;
+  supersedes_id: string | null;
+  confirmed_at: string;
+  version: number;
+}
+
+interface UseRow {
+  id: string;
+  grant_id: string;
+  run_id: string;
+  idempotency_key: string;
+  operation: string;
+  target: string;
+  environment: string;
+  role: string;
+  status: UseStatus;
+  lease_expires_at: string;
+  receipt: string | null;
+}
+
+export interface GrantAction {
+  item_id: string;
+  operation: string;
+  target: string;
+  environment: string;
+  role: string;
+}
+
+export interface ConfirmGrantInput {
+  project: string;
+  scope: { kind: ScopeKind; id?: string | null };
+  descendants: string[];
+  source_event_seq: number;
+  source_version: number;
+  source_ref: string;
+  source_kind: SourceKind;
+  operation: string;
+  target: string;
+  environment: string;
+  role: string;
+  required_outcome: string;
+  red_lines: RedLine[];
+  delegated_choices: string[];
+  owner_only_choices: string[];
+  max_uses: number;
+  expires_at: string;
+  supersedes_id?: string | null;
+}
+
+const parseArray = <T>(json: string): T[] => JSON.parse(json) as T[];
+const grantById = (db: Db, id: string): GrantRow | undefined =>
+  db.sqlite.prepare('SELECT * FROM owner_grants WHERE id = ?').get(id) as GrantRow | undefined;
+const usedCount = (db: Db, id: string): number =>
+  (
+    db.sqlite
+      .prepare(
+        "SELECT count(*) AS n FROM owner_grant_uses WHERE grant_id = ? AND status <> 'canceled'",
+      )
+      .get(id) as { n: number }
+  ).n;
+
+function view(db: Db, row: GrantRow): OwnerGrant {
+  return {
+    id: row.id,
+    project: row.project_key,
+    scope: { kind: row.scope_kind, id: row.scope_id },
+    descendants: parseArray<string>(row.descendants),
+    source_event_seq: row.source_event_seq,
+    source_version: row.source_version,
+    source_ref: row.source_ref,
+    source_kind: row.source_kind,
+    operation: row.operation,
+    target: row.target,
+    environment: row.environment,
+    role: row.role,
+    required_outcome: row.required_outcome,
+    red_lines: parseArray<RedLine>(row.red_lines),
+    delegated_choices: parseArray<string>(row.delegated_choices),
+    owner_only_choices: parseArray<string>(row.owner_only_choices),
+    max_uses: row.max_uses,
+    uses_taken: usedCount(db, row.id),
+    expires_at: row.expires_at,
+    status: row.status,
+    supersedes_id: row.supersedes_id,
+    confirmed_at: row.confirmed_at,
+    version: row.version,
+  };
+}
+
+function sourceValid(
+  db: Db,
+  row: Pick<
+    GrantRow,
+    'source_event_seq' | 'source_version' | 'source_ref' | 'source_kind' | 'project_key'
+  >,
+): boolean {
+  const event = db.sqlite
+    .prepare('SELECT seq, actor_kind, project_key, item_id, type, data FROM events WHERE seq = ?')
+    .get(row.source_event_seq) as
+    | {
+        seq: number;
+        actor_kind: string;
+        project_key: string | null;
+        item_id: string | null;
+        type: string;
+        data: string | null;
+      }
+    | undefined;
+  if (!event || event.actor_kind !== 'owner' || event.project_key !== row.project_key) return false;
+  const data = event.data ? (JSON.parse(event.data) as Record<string, unknown>) : {};
+  if (row.source_kind === 'decision') {
+    if (!['decision.published', 'decision.confirmed'].includes(event.type)) return false;
+    if (data.decision_id !== row.source_ref) return false;
+    const source = db.sqlite
+      .prepare('SELECT authority, status, version FROM decision_records WHERE id = ?')
+      .get(row.source_ref) as { authority: string; status: string; version: number } | undefined;
+    return (
+      source?.authority === 'owner' &&
+      source.status === 'active' &&
+      source.version === row.source_version
+    );
+  }
+  if (row.source_kind === 'answer') {
+    if (event.type !== 'question.answered' || data.question_id !== row.source_ref) return false;
+    const source = db.sqlite
+      .prepare('SELECT answered_at, withdrawn_at FROM questions WHERE id = ?')
+      .get(row.source_ref) as
+      { answered_at: string | null; withdrawn_at: string | null } | undefined;
+    return row.source_version === 1 && !!source?.answered_at && !source.withdrawn_at;
+  }
+  if (row.source_kind === 'ready') {
+    if (
+      event.item_id !== row.source_ref ||
+      event.type !== 'item.status_changed' ||
+      (data.status as { new?: string } | undefined)?.new !== 'ready'
+    )
+      return false;
+    const source = db.sqlite
+      .prepare('SELECT version, status FROM items WHERE id = ?')
+      .get(row.source_ref) as { version: number; status: string } | undefined;
+    return (
+      source?.version === row.source_version &&
+      ['ready', 'progress', 'review'].includes(source.status)
+    );
+  }
+  if (event.type !== 'owner_note.added' || data.note_id !== row.source_ref) return false;
+  return (
+    row.source_version === 1 &&
+    !!db.sqlite.prepare('SELECT id FROM owner_notes WHERE id = ?').get(row.source_ref)
+  );
+}
+
+function scopeMatches(row: GrantRow, item: { id: string; epic_id: string | null }): boolean {
+  if (row.scope_kind === 'project') return true;
+  if (row.scope_kind === 'item')
+    return row.scope_id === item.id || parseArray<string>(row.descendants).includes(item.id);
+  return (
+    row.scope_id === item.epic_id ||
+    row.scope_id === item.id ||
+    parseArray<string>(row.descendants).includes(item.id)
+  );
+}
+
+function candidates(
+  db: Db,
+  itemId: string,
+): { item: { id: string; project_key: string; epic_id: string | null }; rows: GrantRow[] } {
+  const item = requireItem(db, itemId);
+  const rows = db.sqlite
+    .prepare(
+      "SELECT * FROM owner_grants WHERE project_key = ? AND status = 'active' ORDER BY confirmed_at DESC, id DESC",
+    )
+    .all(item.project_key) as GrantRow[];
+  return { item, rows: rows.filter((row) => scopeMatches(row, item)) };
+}
+
+export function applicableGrants(r: ReadContext, itemId: string): OwnerGrant[] {
+  const { rows } = candidates(r.db, itemId);
+  return rows
+    .filter((row) => row.expires_at > r.now && sourceValid(r.db, row))
+    .map((row) => view(r.db, row));
+}
+
+export type GrantEvaluation =
+  | { kind: 'covered'; grant: OwnerGrant }
+  | { kind: 'owner_choice_required'; field: string }
+  | { kind: 'hold_unknown'; reason: string };
+
+export function evaluateGrant(r: ReadContext, action: GrantAction): GrantEvaluation {
+  if (
+    !action.operation ||
+    !action.target ||
+    !action.environment ||
+    !action.role ||
+    [action.operation, action.target, action.environment, action.role].some((s) => s.includes('*'))
+  ) {
+    return {
+      kind: 'hold_unknown',
+      reason: 'Exact operation, target, environment and role are required.',
+    };
+  }
+  const { rows } = candidates(r.db, action.item_id);
+  const active = rows.filter((row) => row.expires_at > r.now && sourceValid(r.db, row));
+  for (const row of active) {
+    const denied = parseArray<RedLine>(row.red_lines).some(
+      (line) =>
+        line.operation === action.operation &&
+        (!line.target || line.target === action.target) &&
+        (!line.environment || line.environment === action.environment),
+    );
+    if (denied || parseArray<string>(row.owner_only_choices).includes(action.operation)) {
+      return { kind: 'owner_choice_required', field: 'owner_only_choice' };
+    }
+  }
+  const matched = active.filter(
+    (row) =>
+      row.operation === action.operation &&
+      row.target === action.target &&
+      row.environment === action.environment &&
+      row.role === action.role,
+  );
+  if (matched.length > 1)
+    return { kind: 'hold_unknown', reason: 'Conflicting applicable owner grants.' };
+  if (matched.length === 0) return { kind: 'owner_choice_required', field: 'exact_grant' };
+  const grant = matched[0]!;
+  if (usedCount(r.db, grant.id) >= grant.max_uses) {
+    return { kind: 'owner_choice_required', field: 'use_limit' };
+  }
+  return { kind: 'covered', grant: view(r.db, grant) };
+}
+
+export function confirmGrant(w: WriteContext, input: ConfirmGrantInput): OwnerGrant {
+  if (w.actor.kind !== 'owner')
+    throw new ToolError('forbidden', 'Only the owner can confirm a grant.');
+  if (input.max_uses < 1 || input.max_uses > 100 || input.expires_at <= w.now) {
+    throw new ToolError('validation', 'A grant needs a future expiry and 1–100 uses.');
+  }
+  if (
+    !input.operation ||
+    !input.target ||
+    !input.environment ||
+    !input.role ||
+    [input.operation, input.target, input.environment, input.role].some((s) => s.includes('*'))
+  ) {
+    throw new ToolError(
+      'validation',
+      'Protected grants require exact operation, target, environment and role.',
+    );
+  }
+  if (
+    (input.scope.kind === 'project') !== !input.scope.id ||
+    new Set(input.descendants).size !== input.descendants.length
+  ) {
+    throw new ToolError('validation', 'Scope and descendants must be explicit and unique.');
+  }
+  const source = {
+    project_key: input.project,
+    source_event_seq: input.source_event_seq,
+    source_version: input.source_version,
+    source_ref: input.source_ref,
+    source_kind: input.source_kind,
+  };
+  if (!sourceValid(w.db, source))
+    throw new ToolError(
+      'conflict',
+      'The owner source event/version is missing, changed or withdrawn.',
+    );
+  if (input.scope.id) {
+    const scoped = requireItem(w.db, input.scope.id);
+    if (scoped.project_key !== input.project)
+      throw new ToolError('validation', 'Scope project mismatch.');
+  }
+  for (const id of input.descendants) {
+    const child = requireItem(w.db, id);
+    if (
+      child.project_key !== input.project ||
+      (input.scope.kind === 'epic' && child.epic_id !== input.scope.id)
+    ) {
+      throw new ToolError('validation', 'A descendant is outside the declared scope.');
+    }
+  }
+  if (input.supersedes_id) {
+    const prior = grantById(w.db, input.supersedes_id);
+    if (!prior || prior.project_key !== input.project || prior.status !== 'active') {
+      throw new ToolError('conflict', 'The grant to supersede is not active in this project.');
+    }
+    w.update('owner_grants', prior.id, { status: 'superseded' });
+  }
+  const id = newId('grt', ms(w.now));
+  w.insert('owner_grants', {
+    id,
+    project_key: input.project,
+    scope_kind: input.scope.kind,
+    scope_id: input.scope.id ?? null,
+    descendants: JSON.stringify(input.descendants),
+    source_event_seq: input.source_event_seq,
+    source_version: input.source_version,
+    source_ref: input.source_ref,
+    source_kind: input.source_kind,
+    operation: input.operation,
+    target: input.target,
+    environment: input.environment,
+    role: input.role,
+    required_outcome: input.required_outcome,
+    red_lines: JSON.stringify(input.red_lines),
+    delegated_choices: JSON.stringify(input.delegated_choices),
+    owner_only_choices: JSON.stringify(input.owner_only_choices),
+    max_uses: input.max_uses,
+    expires_at: input.expires_at,
+    status: 'active',
+    supersedes_id: input.supersedes_id ?? null,
+    confirmed_at: w.now,
+  });
+  w.event({
+    type: 'grant.confirmed',
+    summary: `Owner confirmed typed grant ${id} for ${input.operation}`,
+    project_key: input.project,
+    item_id: input.scope.kind === 'item' ? (input.scope.id ?? null) : null,
+    data: {
+      grant_id: id,
+      source_event_seq: input.source_event_seq,
+      source_version: input.source_version,
+    },
+    objects: [{ kind: 'decision', id }],
+  });
+  return view(w.db, grantById(w.db, id)!);
+}
+
+export function reserveGrant(
+  w: WriteContext,
+  action: GrantAction & { idempotency_key: string },
+): { reservation_id: string; grant_id: string; status: UseStatus; lease_expires_at: string } {
+  const run = assertCallerRun(w.db, w.actor, w.now);
+  if (!run || run.item_id !== action.item_id || run.state !== 'open') {
+    throw new ToolError('forbidden', 'The asking run must be open on this item.');
+  }
+  if (action.role !== 'agent')
+    throw new ToolError('forbidden', 'This tool reserves agent actions only.');
+  // A replay of the same action returns its original reservation even after the
+  // last permitted use has been spent. A new key can never reuse that slot.
+  const prior = w.db.sqlite
+    .prepare('SELECT * FROM owner_grant_uses WHERE run_id = ? AND idempotency_key = ?')
+    .get(run.id, action.idempotency_key) as UseRow | undefined;
+  if (prior) {
+    if (
+      prior.operation !== action.operation ||
+      prior.target !== action.target ||
+      prior.environment !== action.environment ||
+      prior.role !== action.role
+    ) {
+      throw new ToolError('conflict', 'Idempotency key belongs to a different action.');
+    }
+    const grant = grantById(w.db, prior.grant_id);
+    if (
+      prior.status === 'reserved' &&
+      (!grant ||
+        grant.status !== 'active' ||
+        grant.expires_at <= w.now ||
+        prior.lease_expires_at <= w.now ||
+        !sourceValid(w.db, grant))
+    ) {
+      throw new ToolError(
+        'conflict',
+        'Reservation is expired or its owner grant changed; reconcile its external outcome before another action.',
+      );
+    }
+    return {
+      reservation_id: prior.id,
+      grant_id: prior.grant_id,
+      status: prior.status,
+      lease_expires_at: prior.lease_expires_at,
+    };
+  }
+  const result = evaluateGrant({ db: w.db, actor: w.actor, now: w.now }, action);
+  if (result.kind !== 'covered') {
+    throw new ToolError(
+      result.kind === 'hold_unknown' ? 'conflict' : 'forbidden',
+      result.kind === 'hold_unknown' ? result.reason : `Owner choice required: ${result.field}.`,
+    );
+  }
+  const id = newId('gru', ms(w.now));
+  const lease = new Date(Date.parse(w.now) + 5 * 60_000).toISOString();
+  w.insert('owner_grant_uses', {
+    id,
+    grant_id: result.grant.id,
+    run_id: run.id,
+    idempotency_key: action.idempotency_key,
+    operation: action.operation,
+    target: action.target,
+    environment: action.environment,
+    role: action.role,
+    status: 'reserved',
+    lease_expires_at: lease,
+  });
+  w.event({
+    type: 'grant.reserved',
+    summary: `Reserved one use of grant ${result.grant.id}`,
+    project_key: result.grant.project,
+    item_id: action.item_id,
+    data: { grant_id: result.grant.id, reservation_id: id, run_id: run.id },
+    objects: [{ kind: 'run', id: run.id }],
+  });
+  return {
+    reservation_id: id,
+    grant_id: result.grant.id,
+    status: 'reserved',
+    lease_expires_at: lease,
+  };
+}
+
+export function reconcileGrant(
+  w: WriteContext,
+  input: { reservation_id: string; status: 'committed' | 'uncertain'; receipt?: string },
+): { reservation_id: string; status: UseStatus } {
+  const use = w.db.sqlite
+    .prepare('SELECT * FROM owner_grant_uses WHERE id = ?')
+    .get(input.reservation_id) as UseRow | undefined;
+  const run = assertCallerRun(w.db, w.actor, w.now);
+  if (!use || !run || use.run_id !== run.id)
+    throw new ToolError('forbidden', 'Only the reserving run can reconcile this use.');
+  if (use.status === input.status && use.receipt === (input.receipt ?? null)) {
+    return { reservation_id: use.id, status: use.status };
+  }
+  const resolvingUncertain = use.status === 'uncertain' && input.status === 'committed';
+  if (
+    (use.status !== 'reserved' && !resolvingUncertain) ||
+    (input.status === 'committed' && !input.receipt)
+  ) {
+    throw new ToolError('conflict', 'Reservation is already settled or has no external receipt.');
+  }
+  w.update('owner_grant_uses', use.id, { status: input.status, receipt: input.receipt ?? null });
+  const grant = grantById(w.db, use.grant_id)!;
+  w.event({
+    type: 'grant.reconciled',
+    summary: `Grant use ${use.id}: ${input.status}`,
+    project_key: grant.project_key,
+    item_id: run.item_id,
+    data: { grant_id: grant.id, reservation_id: use.id, status: input.status },
+    objects: [{ kind: 'run', id: run.id }],
+  });
+  return { reservation_id: use.id, status: input.status };
+}
+
+export function withdrawGrant(w: WriteContext, id: string, expectedVersion: number): OwnerGrant {
+  if (w.actor.kind !== 'owner')
+    throw new ToolError('forbidden', 'Only the owner can withdraw a grant.');
+  const row = grantById(w.db, id);
+  if (!row || row.status !== 'active') throw new ToolError('conflict', 'Grant is not active.');
+  if (row.version !== expectedVersion)
+    throw new ToolError('conflict', 'Grant version changed; reload before withdrawing.');
+  w.update('owner_grants', id, { status: 'withdrawn' });
+  w.event({
+    type: 'grant.withdrawn',
+    summary: `Owner withdrew typed grant ${id}`,
+    project_key: row.project_key,
+    item_id: row.scope_kind === 'item' ? row.scope_id : null,
+    data: { grant_id: id },
+    objects: [{ kind: 'decision', id }],
+  });
+  return view(w.db, grantById(w.db, id)!);
+}

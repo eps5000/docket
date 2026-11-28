@@ -34,9 +34,12 @@ import {
   type QuestionForm,
 } from '@docket/shared';
 import type { MessagesService, ServiceDeps } from './contracts.js';
+import type { Db } from '../db/client.js';
 import { newId } from './ids.js';
+import { evaluateGrant } from './owner-grants.js';
 import { activeLead, assertCallerRun, callerName, getRun, ms, requireItem } from './model.js';
 import { namesCoordinator, projectCoordinators } from './run-activity.js';
+import type { Actor } from './write.js';
 import { choiceField, parseQuestionForm } from './question-form.js';
 import { onGapsAnswer } from './epic-readiness.js';
 
@@ -54,6 +57,22 @@ interface QuestionRow {
   withdrawn_at: string | null;
   withdrawn_reason: string | null;
   created_at: string;
+}
+
+/** A read by another agent cannot consume or reveal the asking run's answer. */
+export function canDeliverAnswer(
+  db: Db,
+  actor: Actor,
+  q: Pick<QuestionRow, 'run_id' | 'item_id'>,
+): boolean {
+  if (actor.kind !== 'agent') return false;
+  const item = requireItem(db, q.item_id);
+  const run = q.run_id ? getRun(db, q.run_id) : undefined;
+  if (run && actor.run_id === run.id && actor.client === run.client) return true;
+  const name = actor.label ?? actor.client ?? '';
+  return run
+    ? namesCoordinator(db, item.project_key, run, name) || run.producer === name
+    : projectCoordinators(db, item.project_key).includes(name);
 }
 
 const quote = (text: string, max = 80) =>
@@ -113,12 +132,43 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
     askOwner(w, input) {
       const named = assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
+      if (input.gap.kind === 'action') {
+        const evaluated = evaluateGrant(
+          { db: w.db, actor: w.actor, now: w.now },
+          {
+            item_id: item.id,
+            operation: input.gap.operation,
+            target: input.gap.target,
+            environment: input.gap.environment,
+            role: input.gap.role,
+          },
+        );
+        if (evaluated.kind === 'covered') {
+          return { covered: { grant_id: evaluated.grant.id, version: evaluated.grant.version } };
+        }
+        if (evaluated.kind === 'hold_unknown') {
+          throw new ToolError(
+            'conflict',
+            `Cannot ask for approval while authority is unknown: ${evaluated.reason}`,
+          );
+        }
+        if (input.gap.uncovered_field !== evaluated.field) {
+          throw new ToolError(
+            'validation',
+            `Current uncovered field is ${evaluated.field}; refresh the grant evaluation.`,
+          );
+        }
+      }
       const open = w.db.sqlite
         .prepare(
           'SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC LIMIT 1',
         )
         .get(item.id) as QuestionRow | undefined;
       if (open) {
+        const oldGap = open.form ? (JSON.parse(open.form) as { gap?: unknown }).gap : undefined;
+        if (open.text === input.question && JSON.stringify(oldGap) === JSON.stringify(input.gap)) {
+          return { question_id: open.id };
+        }
         throw new ToolError(
           'validation',
           `${item.id} already has an open question: ${quote(open.text)}. Wait for the answer in get_item (open_question), or if it is out of date, retract it with withdraw_decision (question_id, reason).`,
@@ -148,7 +198,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       }
       const id = newId('q', ms(w.now));
       const who = callerName(w.db, w.actor);
-      const form: QuestionForm = {
+      const form: QuestionForm & { gap: typeof input.gap } = {
         context: input.context,
         why_it_matters: input.why_it_matters,
         options: input.options.map(({ label, description, consequences, recommended }) => ({
@@ -159,6 +209,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         })),
         recommendation_reason: input.recommendation_reason,
         details: input.details ?? null,
+        gap: input.gap,
       };
       w.insert('questions', {
         id,
@@ -228,6 +279,31 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         objects: [{ kind: 'question', id: q.id }],
         inverse: [inverse],
       });
+      const askingRun = q.run_id ? getRun(w.db, q.run_id) : undefined;
+      const configured = projectCoordinators(w.db, item.project_key);
+      const orchestrator = askingRun?.orchestrator
+        ? (JSON.parse(askingRun.orchestrator) as { name?: string }).name
+        : undefined;
+      const coordinator = orchestrator ?? askingRun?.producer ?? configured[0];
+      if (coordinator) {
+        const relayId = newId('qrl', ms(w.now));
+        w.insert('question_relays', {
+          id: relayId,
+          question_id: q.id,
+          coordinator,
+          state: 'pending',
+          attempt_count: 0,
+          acknowledged_at: null,
+        });
+        w.event({
+          type: 'question.relayed',
+          summary: `Answer ready for named coordinator ${coordinator}`,
+          item_id: item.id,
+          project_key: item.project_key,
+          data: { question_id: q.id, relay_id: relayId, coordinator, run_id: q.run_id },
+          objects: [{ kind: 'question', id: q.id }],
+        });
+      }
       // Decision 58: "Approve with these gaps" on Docket's question approves them.
       onGapsAnswer(w, deps, item.id, parseQuestionForm(q.form), choice);
       return questionView(w.require('questions', q.id) as unknown as QuestionRow);
@@ -335,6 +411,8 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
             .get(receipt.question_id, receipt.item_id) as
             { id: string; run_id: string | null } | undefined;
           if (q) {
+            if (!canDeliverAnswer(r.db, r.actor, { run_id: q.run_id, item_id: receipt.item_id }))
+              return;
             sql.prepare('UPDATE questions SET read_by_agent_at = ? WHERE id = ?').run(r.now, q.id);
             if (q.run_id) {
               sql
@@ -346,6 +424,47 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           }
         }
       })();
+    },
+
+    acknowledgeRelay(w, input) {
+      if (w.actor.kind !== 'agent' || (w.actor.label ?? w.actor.client) !== input.coordinator) {
+        throw new ToolError('forbidden', 'Only the named coordinator can acknowledge this relay.');
+      }
+      const relay = w.db.sqlite
+        .prepare('SELECT * FROM question_relays WHERE question_id = ? AND coordinator = ?')
+        .get(input.question_id, input.coordinator) as
+        { id: string; state: string; acknowledged_at: string | null } | undefined;
+      if (!relay || relay.state === 'withdrawn')
+        throw new ToolError('not_found', 'No active relay for this coordinator.');
+      if (relay.acknowledged_at)
+        return {
+          question_id: input.question_id,
+          coordinator: input.coordinator,
+          acknowledged_at: relay.acknowledged_at,
+        };
+      const q = w.db.sqlite
+        .prepare('SELECT item_id FROM questions WHERE id = ?')
+        .get(input.question_id) as { item_id: string } | undefined;
+      if (!q) throw new ToolError('not_found', 'Question no longer exists.');
+      const item = requireItem(w.db, q.item_id);
+      w.update('question_relays', relay.id, { state: 'acknowledged', acknowledged_at: w.now });
+      w.event({
+        type: 'question.relay_acknowledged',
+        summary: `${input.coordinator} acknowledged the answer relay`,
+        item_id: item.id,
+        project_key: item.project_key,
+        data: {
+          question_id: input.question_id,
+          relay_id: relay.id,
+          coordinator: input.coordinator,
+        },
+        objects: [{ kind: 'question', id: input.question_id }],
+      });
+      return {
+        question_id: input.question_id,
+        coordinator: input.coordinator,
+        acknowledged_at: w.now,
+      };
     },
   };
 }

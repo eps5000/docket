@@ -157,7 +157,29 @@ export const TOOLS = [
   def('submit_packet', 'review', 'mutating', review.submitPacketInput, review.submitPacketOutput),
   def('get_review', 'review', 'read', review.getReviewInput, review.getReviewOutput),
   def('ask_owner', 'review', 'mutating', review.askOwnerInput, review.askOwnerOutput),
+  def(
+    'ack_question_relay',
+    'review',
+    'mutating',
+    review.ackQuestionRelayInput,
+    review.ackQuestionRelayOutput,
+  ),
   // §5.8 Decisions
+  def('list_grants', 'decisions', 'read', review.listGrantsInput, review.listGrantsOutput),
+  def(
+    'reserve_grant_action',
+    'decisions',
+    'mutating',
+    review.reserveGrantInput,
+    review.reserveGrantOutput,
+  ),
+  def(
+    'reconcile_grant_action',
+    'decisions',
+    'mutating',
+    review.reconcileGrantInput,
+    review.reconcileGrantOutput,
+  ),
   def(
     'publish_decision',
     'decisions',
