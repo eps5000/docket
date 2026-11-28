@@ -213,7 +213,7 @@ describe('answering', () => {
     });
     expect(run(runId).state).toBe('needs_input');
     const answered = eventsOf('question.answered').at(-1);
-    expect(answered!.summary).toBe('You answered claude · orca-w5: “Grams.”');
+    expect(answered!.summary).toBe("You answered claude · orca-w5's question.");
     // No longer in Needs you.
     const needs = d.services.views.needsYou(d.read(OWNER_ACTOR), { scope: 'all' } as never);
     expect(needs.for_you_now.some((r) => r.kind === 'question' && r.item_id === 'RCP-17')).toBe(
@@ -224,9 +224,22 @@ describe('answering', () => {
   it('is undoable: undo puts the question back to open', () => {
     const { actor } = claim();
     const { question_id } = ask(actor, 'RCP-17', 'Which unit?');
+    d.sql.prepare("UPDATE projects SET coordinators = ? WHERE key = 'RCP'").run('["codex"]');
     const { mutation_id } = answer('RCP-17', question_id, 'Grams.');
+    expect(
+      d.row<{ n: number }>(
+        'SELECT count(*) AS n FROM question_relays WHERE question_id = ?',
+        question_id,
+      ).n,
+    ).toBe(1);
     undoMutation(d.server.runtime.write, mutation_id);
     expect(question(question_id)).toMatchObject({ answer: null, answered_at: null });
+    expect(
+      d.row<{ n: number }>(
+        'SELECT count(*) AS n FROM question_relays WHERE question_id = ?',
+        question_id,
+      ).n,
+    ).toBe(0);
   });
 
   it('an already answered question gets conflict', () => {
@@ -239,6 +252,28 @@ describe('answering', () => {
       'conflict',
     );
     expect(question(question_id).answer).toBe('Grams.');
+  });
+
+  it('acknowledges a named relay without consuming the answer or reopening the run', () => {
+    const { runId, actor } = claim();
+    d.sql.prepare("UPDATE projects SET coordinators = ? WHERE key = 'RCP'").run('["codex"]');
+    const { question_id } = ask(actor, 'RCP-17', 'Which unit?');
+    answer('RCP-17', question_id, 'Grams.');
+    const coordinator = d.agent('codex', { label: 'codex' });
+    expect(
+      d.write(coordinator, (w, s) =>
+        s.messages.acknowledgeRelay(w, {
+          question_id,
+          coordinator: 'codex',
+        }),
+      ).coordinator,
+    ).toBe('codex');
+    expect(question(question_id).read_by_agent_at).toBeNull();
+    expect(run(runId).state).toBe('needs_input');
+    expect(getItem({ id: 'RCP-17' }, d.agent('other')).open_question?.answer).toBeNull();
+    expect(question(question_id).read_by_agent_at).toBeNull();
+    expect(getItem({ id: 'RCP-17' }, coordinator).open_question?.answer).toBe('Grams.');
+    expect(run(runId).state).toBe('open');
   });
 
   it('a question on another item, or an unknown one, is not_found', () => {

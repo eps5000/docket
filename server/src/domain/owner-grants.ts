@@ -4,7 +4,7 @@ import type { Db } from '../db/client.js';
 import type { ReadContext } from './contracts.js';
 import { newId } from './ids.js';
 import { assertCallerRun, ms, requireItem } from './model.js';
-import type { WriteContext } from './write.js';
+import type { InverseOp, WriteContext } from './write.js';
 
 type ScopeKind = 'project' | 'epic' | 'item';
 type SourceKind = 'decision' | 'answer' | 'ready' | 'instruction';
@@ -84,13 +84,13 @@ export interface ConfirmGrantInput {
 const parseArray = <T>(json: string): T[] => JSON.parse(json) as T[];
 const grantById = (db: Db, id: string): GrantRow | undefined =>
   db.sqlite.prepare('SELECT * FROM owner_grants WHERE id = ?').get(id) as GrantRow | undefined;
-const usedCount = (db: Db, id: string): number =>
+const usedCount = (db: Db, id: string, excludeUseId = ''): number =>
   (
     db.sqlite
       .prepare(
-        "SELECT count(*) AS n FROM owner_grant_uses WHERE grant_id = ? AND status <> 'canceled'",
+        "SELECT count(*) AS n FROM owner_grant_uses WHERE grant_id = ? AND status <> 'canceled' AND id <> ?",
       )
-      .get(id) as { n: number }
+      .get(id, excludeUseId) as { n: number }
   ).n;
 
 function view(db: Db, row: GrantRow): OwnerGrant {
@@ -129,7 +129,9 @@ function sourceValid(
   >,
 ): boolean {
   const event = db.sqlite
-    .prepare('SELECT seq, actor_kind, project_key, item_id, type, data FROM events WHERE seq = ?')
+    .prepare(
+      'SELECT seq, actor_kind, project_key, item_id, type, data, mutation_id FROM events WHERE seq = ?',
+    )
     .get(row.source_event_seq) as
     | {
         seq: number;
@@ -138,9 +140,16 @@ function sourceValid(
         item_id: string | null;
         type: string;
         data: string | null;
+        mutation_id: string;
       }
     | undefined;
   if (!event || event.actor_kind !== 'owner' || event.project_key !== row.project_key) return false;
+  if (
+    db.sqlite
+      .prepare("SELECT 1 FROM events WHERE json_extract(data, '$.undo_of') = ? LIMIT 1")
+      .get(event.mutation_id)
+  )
+    return false;
   const data = event.data ? (JSON.parse(event.data) as Record<string, unknown>) : {};
   if (row.source_kind === 'decision') {
     if (!['decision.published', 'decision.confirmed'].includes(event.type)) return false;
@@ -170,12 +179,14 @@ function sourceValid(
     )
       return false;
     const source = db.sqlite
-      .prepare('SELECT version, status FROM items WHERE id = ?')
-      .get(row.source_ref) as { version: number; status: string } | undefined;
-    return (
-      source?.version === row.source_version &&
-      ['ready', 'progress', 'review'].includes(source.status)
-    );
+      .prepare('SELECT status FROM items WHERE id = ?')
+      .get(row.source_ref) as { status: string } | undefined;
+    const revisedByOwner = db.sqlite
+      .prepare(
+        "SELECT 1 FROM events WHERE item_id = ? AND seq > ? AND actor_kind = 'owner' AND type IN ('item.updated', 'item.status_changed') LIMIT 1",
+      )
+      .get(row.source_ref, event.seq);
+    return !!source && ['ready', 'progress', 'review'].includes(source.status) && !revisedByOwner;
   }
   if (event.type !== 'owner_note.added' || data.note_id !== row.source_ref) return false;
   return (
@@ -186,13 +197,7 @@ function sourceValid(
 
 function scopeMatches(row: GrantRow, item: { id: string; epic_id: string | null }): boolean {
   if (row.scope_kind === 'project') return true;
-  if (row.scope_kind === 'item')
-    return row.scope_id === item.id || parseArray<string>(row.descendants).includes(item.id);
-  return (
-    row.scope_id === item.epic_id ||
-    row.scope_id === item.id ||
-    parseArray<string>(row.descendants).includes(item.id)
-  );
+  return row.scope_id === item.id || parseArray<string>(row.descendants).includes(item.id);
 }
 
 function candidates(
@@ -220,7 +225,11 @@ export type GrantEvaluation =
   | { kind: 'owner_choice_required'; field: string }
   | { kind: 'hold_unknown'; reason: string };
 
-export function evaluateGrant(r: ReadContext, action: GrantAction): GrantEvaluation {
+export function evaluateGrant(
+  r: ReadContext,
+  action: GrantAction,
+  excludeUseId = '',
+): GrantEvaluation {
   if (
     !action.operation ||
     !action.target ||
@@ -234,6 +243,17 @@ export function evaluateGrant(r: ReadContext, action: GrantAction): GrantEvaluat
     };
   }
   const { rows } = candidates(r.db, action.item_id);
+  const exact = (row: GrantRow) =>
+    row.operation === action.operation &&
+    row.target === action.target &&
+    row.environment === action.environment &&
+    row.role === action.role;
+  if (rows.some((row) => exact(row) && !sourceValid(r.db, row))) {
+    return {
+      kind: 'hold_unknown',
+      reason: 'An applicable grant has stale or withdrawn owner provenance.',
+    };
+  }
   const active = rows.filter((row) => row.expires_at > r.now && sourceValid(r.db, row));
   for (const row of active) {
     const denied = parseArray<RedLine>(row.red_lines).some(
@@ -246,18 +266,17 @@ export function evaluateGrant(r: ReadContext, action: GrantAction): GrantEvaluat
       return { kind: 'owner_choice_required', field: 'owner_only_choice' };
     }
   }
-  const matched = active.filter(
-    (row) =>
-      row.operation === action.operation &&
-      row.target === action.target &&
-      row.environment === action.environment &&
-      row.role === action.role,
-  );
+  const matched = active.filter(exact);
   if (matched.length > 1)
     return { kind: 'hold_unknown', reason: 'Conflicting applicable owner grants.' };
-  if (matched.length === 0) return { kind: 'owner_choice_required', field: 'exact_grant' };
+  if (matched.length === 0) {
+    return {
+      kind: 'owner_choice_required',
+      field: rows.some(exact) ? 'expired_grant' : 'exact_grant',
+    };
+  }
   const grant = matched[0]!;
-  if (usedCount(r.db, grant.id) >= grant.max_uses) {
+  if (usedCount(r.db, grant.id, excludeUseId) >= grant.max_uses) {
     return { kind: 'owner_choice_required', field: 'use_limit' };
   }
   return { kind: 'covered', grant: view(r.db, grant) };
@@ -294,6 +313,12 @@ export function confirmGrant(w: WriteContext, input: ConfirmGrantInput): OwnerGr
     source_ref: input.source_ref,
     source_kind: input.source_kind,
   };
+  if (input.source_kind === 'ready') {
+    const ready = requireItem(w.db, input.source_ref);
+    if (ready.version !== input.source_version) {
+      throw new ToolError('conflict', 'The Ready source version changed before confirmation.');
+    }
+  }
   if (!sourceValid(w.db, source))
     throw new ToolError(
       'conflict',
@@ -308,17 +333,18 @@ export function confirmGrant(w: WriteContext, input: ConfirmGrantInput): OwnerGr
     const child = requireItem(w.db, id);
     if (
       child.project_key !== input.project ||
-      (input.scope.kind === 'epic' && child.epic_id !== input.scope.id)
+      (input.scope.kind !== 'project' && child.epic_id !== input.scope.id)
     ) {
       throw new ToolError('validation', 'A descendant is outside the declared scope.');
     }
   }
+  const inverses: InverseOp[] = [];
   if (input.supersedes_id) {
     const prior = grantById(w.db, input.supersedes_id);
     if (!prior || prior.project_key !== input.project || prior.status !== 'active') {
       throw new ToolError('conflict', 'The grant to supersede is not active in this project.');
     }
-    w.update('owner_grants', prior.id, { status: 'superseded' });
+    inverses.push(w.update('owner_grants', prior.id, { status: 'superseded' }));
   }
   const id = newId('grt', ms(w.now));
   w.insert('owner_grants', {
@@ -345,17 +371,21 @@ export function confirmGrant(w: WriteContext, input: ConfirmGrantInput): OwnerGr
     supersedes_id: input.supersedes_id ?? null,
     confirmed_at: w.now,
   });
+  // An undo leaves the confirmed row withdrawn for audit and for any held
+  // reservation to reconcile. It cannot silently free a use for another action.
+  inverses.push({ op: 'update', table: 'owner_grants', id, set: { status: 'withdrawn' } });
   w.event({
     type: 'grant.confirmed',
     summary: `Owner confirmed typed grant ${id} for ${input.operation}`,
     project_key: input.project,
-    item_id: input.scope.kind === 'item' ? (input.scope.id ?? null) : null,
+    item_id: null,
     data: {
       grant_id: id,
       source_event_seq: input.source_event_seq,
       source_version: input.source_version,
     },
     objects: [{ kind: 'decision', id }],
+    inverse: inverses,
   });
   return view(w.db, grantById(w.db, id)!);
 }
@@ -397,6 +427,15 @@ export function reserveGrant(
         'conflict',
         'Reservation is expired or its owner grant changed; reconcile its external outcome before another action.',
       );
+    }
+    if (prior.status === 'reserved') {
+      const current = evaluateGrant({ db: w.db, actor: w.actor, now: w.now }, action, prior.id);
+      if (current.kind !== 'covered' || current.grant.id !== prior.grant_id) {
+        throw new ToolError(
+          'conflict',
+          'Current owner authority changed; do not execute this reservation before reconciling its outcome.',
+        );
+      }
     }
     return {
       reservation_id: prior.id,
@@ -482,14 +521,15 @@ export function withdrawGrant(w: WriteContext, id: string, expectedVersion: numb
   if (!row || row.status !== 'active') throw new ToolError('conflict', 'Grant is not active.');
   if (row.version !== expectedVersion)
     throw new ToolError('conflict', 'Grant version changed; reload before withdrawing.');
-  w.update('owner_grants', id, { status: 'withdrawn' });
+  const inverse = w.update('owner_grants', id, { status: 'withdrawn' });
   w.event({
     type: 'grant.withdrawn',
     summary: `Owner withdrew typed grant ${id}`,
     project_key: row.project_key,
-    item_id: row.scope_kind === 'item' ? row.scope_id : null,
+    item_id: null,
     data: { grant_id: id },
     objects: [{ kind: 'decision', id }],
+    inverse: [inverse],
   });
   return view(w.db, grantById(w.db, id)!);
 }

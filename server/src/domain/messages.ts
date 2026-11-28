@@ -144,6 +144,17 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           },
         );
         if (evaluated.kind === 'covered') {
+          const unresolved = w.db.sqlite
+            .prepare(
+              'SELECT id FROM questions WHERE item_id = ? AND withdrawn_at IS NULL AND (answered_at IS NULL OR read_by_agent_at IS NULL) LIMIT 1',
+            )
+            .get(item.id) as { id: string } | undefined;
+          if (unresolved) {
+            throw new ToolError(
+              'conflict',
+              'An earlier owner question or answer is unresolved. Deliver or withdraw it before acting on a grant.',
+            );
+          }
           return { covered: { grant_id: evaluated.grant.id, version: evaluated.grant.version } };
         }
         if (evaluated.kind === 'hold_unknown') {
@@ -272,7 +283,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       });
       w.event({
         type: 'question.answered',
-        summary: `You answered ${q.asked_by}: ${quote(answer, 200)}`,
+        summary: `You answered ${q.asked_by}'s question.`,
         item_id: item.id,
         project_key: item.project_key,
         data: { question_id: q.id, run_id: q.run_id },
@@ -287,7 +298,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       const coordinator = orchestrator ?? askingRun?.producer ?? configured[0];
       if (coordinator) {
         const relayId = newId('qrl', ms(w.now));
-        w.insert('question_relays', {
+        const relayInverse = w.insert('question_relays', {
           id: relayId,
           question_id: q.id,
           coordinator,
@@ -302,6 +313,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           project_key: item.project_key,
           data: { question_id: q.id, relay_id: relayId, coordinator, run_id: q.run_id },
           objects: [{ kind: 'question', id: q.id }],
+          inverse: [relayInverse],
         });
       }
       // Decision 58: "Approve with these gaps" on Docket's question approves them.
