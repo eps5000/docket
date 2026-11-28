@@ -59,7 +59,7 @@ import {
 import type { ContextService, ReadContext, ServiceDeps } from './contracts.js';
 import { currentWorkflow } from './agent-files.js';
 import { inScopeOf, labelsOf } from './decisions.js';
-import { applicableGrants } from './owner-grants.js';
+import { applicableGrants, rejectedGrants } from './owner-grants.js';
 import { canDeliverAnswer } from './messages.js';
 import { BlockIndex, activeLead, coordinatorParkOf, currentSteps, requireItem } from './model.js';
 import { contextResolutions } from './problems.js';
@@ -136,6 +136,7 @@ interface Full {
   item: Bundle['item'];
   decisions: Decision[];
   grants: NonNullable<Bundle['grants']>;
+  grant_rejections: NonNullable<Bundle['grant_rejections']>;
   epic: Bundle['epic'];
   labels: Bundle['labels'];
   blockers: Bundle['blockers'];
@@ -327,6 +328,7 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
     },
     decisions: inScopeOf(db, { ...row, labels }),
     grants: applicableGrants(r, id),
+    grant_rejections: rejectedGrants(r, id),
     epic: epicRow ? { id: epicRow.id, title: epicRow.title, outcome_md: epicRow.outcome_md } : null,
     labels: labelRows.map((l) => ({ name: l.name, brief_md: l.brief_md })),
     blockers,
@@ -485,6 +487,7 @@ export function assemble(
     item: full.item,
     decisions: [],
     grants: [],
+    ...(full.grant_rejections.items.length > 0 ? { grant_rejections: full.grant_rejections } : {}),
     epic: null,
     labels: [],
     blockers: [...unresolved],

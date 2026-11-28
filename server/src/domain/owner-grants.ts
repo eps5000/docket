@@ -181,12 +181,12 @@ function sourceValid(
     const source = db.sqlite
       .prepare('SELECT status FROM items WHERE id = ?')
       .get(row.source_ref) as { status: string } | undefined;
-    const revisedByOwner = db.sqlite
+    const revisedSource = db.sqlite
       .prepare(
-        "SELECT 1 FROM events WHERE item_id = ? AND seq > ? AND actor_kind = 'owner' AND type IN ('item.updated', 'item.status_changed') LIMIT 1",
+        "SELECT 1 FROM events WHERE item_id = ? AND seq > ? AND (type = 'item.updated' OR (type = 'item.status_changed' AND NOT (actor_kind = 'agent' AND COALESCE(json_extract(data, '$.status.new'), '') = 'progress'))) LIMIT 1",
       )
       .get(row.source_ref, event.seq);
-    return !!source && ['ready', 'progress', 'review'].includes(source.status) && !revisedByOwner;
+    return !!source && ['ready', 'progress', 'review'].includes(source.status) && !revisedSource;
   }
   if (event.type !== 'owner_note.added' || data.note_id !== row.source_ref) return false;
   return (
@@ -197,7 +197,10 @@ function sourceValid(
 
 function scopeMatches(row: GrantRow, item: { id: string; epic_id: string | null }): boolean {
   if (row.scope_kind === 'project') return true;
-  return row.scope_id === item.id || parseArray<string>(row.descendants).includes(item.id);
+  return (
+    row.scope_id === item.id ||
+    (item.epic_id === row.scope_id && parseArray<string>(row.descendants).includes(item.id))
+  );
 }
 
 function candidates(
@@ -218,6 +221,33 @@ export function applicableGrants(r: ReadContext, itemId: string): OwnerGrant[] {
   return rows
     .filter((row) => row.expires_at > r.now && sourceValid(r.db, row))
     .map((row) => view(r.db, row));
+}
+
+export function rejectedGrants(
+  r: ReadContext,
+  itemId: string,
+): {
+  items: { grant_id: string; reason: 'expired' | 'invalid_source' | 'conflict' }[];
+  truncated: boolean;
+} {
+  const { rows } = candidates(r.db, itemId);
+  const current = rows.filter((row) => row.expires_at > r.now && sourceValid(r.db, row));
+  const keys = new Map<string, number>();
+  for (const row of current) {
+    const key = JSON.stringify([row.operation, row.target, row.environment, row.role]);
+    keys.set(key, (keys.get(key) ?? 0) + 1);
+  }
+  const rejected = rows.flatMap((row) => {
+    let reason: 'expired' | 'invalid_source' | 'conflict' | null = null;
+    if (!sourceValid(r.db, row)) reason = 'invalid_source';
+    else if (row.expires_at <= r.now) reason = 'expired';
+    else if (
+      (keys.get(JSON.stringify([row.operation, row.target, row.environment, row.role])) ?? 0) > 1
+    )
+      reason = 'conflict';
+    return reason ? [{ grant_id: row.id, reason }] : [];
+  });
+  return { items: rejected.slice(0, 8), truncated: rejected.length > 8 };
 }
 
 export type GrantEvaluation =
@@ -344,7 +374,9 @@ export function confirmGrant(w: WriteContext, input: ConfirmGrantInput): OwnerGr
     if (!prior || prior.project_key !== input.project || prior.status !== 'active') {
       throw new ToolError('conflict', 'The grant to supersede is not active in this project.');
     }
-    inverses.push(w.update('owner_grants', prior.id, { status: 'superseded' }));
+    // Undo must not reactivate a predecessor while the replacement may have
+    // an unresolved external use. A fresh owner confirmation is required.
+    w.update('owner_grants', prior.id, { status: 'superseded' });
   }
   const id = newId('grt', ms(w.now));
   w.insert('owner_grants', {

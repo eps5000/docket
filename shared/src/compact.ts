@@ -815,6 +815,13 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
       );
     }
   }
+  if (ctx.grant_rejections && ctx.grant_rejections.items.length > 0) {
+    lines.push('typed grant holds:');
+    for (const hold of ctx.grant_rejections.items)
+      lines.push(`${I1}- ${hold.grant_id}: ${hold.reason}`);
+    if (ctx.grant_rejections.truncated)
+      lines.push(`${I1}- more held grants; read a larger context`);
+  }
   if (ctx.epic) {
     lines.push(`epic ${ctx.epic.id} ${ctx.epic.title}`);
     if (ctx.epic.outcome_md) lines.push(...block('outcome', ctx.epic.outcome_md));

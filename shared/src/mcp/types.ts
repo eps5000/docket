@@ -674,6 +674,20 @@ export const contextBundleSchema = z.object({
   decisions: z.array(decisionRecordSchema),
   /** Active typed grants in scope; historical decision prose never appears here as authority. */
   grants: z.array(ownerGrantSchema).optional(),
+  /** Bounded reasons why an in-scope active record cannot authorize work. */
+  grant_rejections: z
+    .object({
+      items: z
+        .array(
+          z.object({
+            grant_id: z.string(),
+            reason: z.enum(['expired', 'invalid_source', 'conflict']),
+          }),
+        )
+        .max(8),
+      truncated: z.boolean(),
+    })
+    .optional(),
   epic: z.object({ id: z.string(), title: z.string(), outcome_md: z.string() }).nullable(),
   labels: z.array(z.object({ name: z.string(), brief_md: z.string() })),
   blockers: z.array(

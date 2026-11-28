@@ -86,6 +86,10 @@ describe('typed owner grants', () => {
     d.clock.advance(3600_000);
     expect(applicableGrants(d.read(), 'RCP-17')).toEqual([]);
     expect(evaluateGrant(d.read(), action).kind).toBe('owner_choice_required');
+    expect(
+      d.services.context.getContext(d.read(), { id: 'RCP-17', budget: 'medium' }).grant_rejections
+        ?.items,
+    ).toContainEqual({ grant_id: g.id, reason: 'expired' });
   });
 
   it('uses one current owner grant after supersession, withdrawal, or provider change', () => {
@@ -107,9 +111,12 @@ describe('typed owner grants', () => {
       'RCP-17',
     );
     grant({ scope: { kind: 'epic', id: epic_id }, descendants: ['RCP-17'] });
+    expect(evaluateGrant(d.read(), action).kind).toBe('covered');
     expect(evaluateGrant(d.read(), { ...action, item_id: sibling.id }).kind).toBe(
       'owner_choice_required',
     );
+    d.sql.prepare("UPDATE items SET epic_id = NULL WHERE id = 'RCP-17'").run();
+    expect(evaluateGrant(d.read(), action).kind).toBe('owner_choice_required');
     expect(() =>
       grant({ scope: { kind: 'item', id: 'RCP-17' }, descendants: [sibling.id] }),
     ).toThrow(/outside the declared scope/);
@@ -150,6 +157,36 @@ describe('typed owner grants', () => {
     );
     undoMutation(d.server.runtime.write, withdrawal.mutation_id);
     expect(applicableGrants(d.read(), 'RCP-17').map((row) => row.id)).toEqual([next.id]);
+  });
+
+  it('does not revive a superseded grant when the replacement is undone with a held use', () => {
+    const first = grant();
+    const replacement = grant({ supersedes_id: first.id });
+    const agent = d.agent('claude');
+    const { run_id } = d.write(agent, (w, s) =>
+      s.runs.claim(w, { id: 'RCP-17', agent_label: 'grant-worker' }),
+    );
+    const caller = { ...agent, run_id };
+    const use = d.write(caller, (w) =>
+      reserveGrant(w, { ...action, idempotency_key: 'install-1' }),
+    );
+    expect(use.grant_id).toBe(replacement.id);
+    const confirmation = d.row<{ mutation_id: string }>(
+      "SELECT mutation_id FROM events WHERE type = 'grant.confirmed' AND json_extract(data, '$.grant_id') = ?",
+      replacement.id,
+    );
+    undoMutation(d.server.runtime.write, confirmation.mutation_id);
+    expect(applicableGrants(d.read(), 'RCP-17')).toEqual([]);
+    d.fails(
+      caller,
+      (w) => reserveGrant(w, { ...action, idempotency_key: 'install-1' }),
+      'conflict',
+    );
+    d.fails(
+      caller,
+      (w) => reserveGrant(w, { ...action, idempotency_key: 'install-2' }),
+      'forbidden',
+    );
   });
 
   it('reserves the one use atomically, replays its key, and needs a receipt to reconcile', () => {
@@ -310,7 +347,7 @@ describe('typed owner grants', () => {
     d.fails(caller, (w, s) => s.messages.askOwner(w, request), 'conflict');
   });
 
-  it('keeps explicit Ready authority through a normal claim, then holds on owner revision', () => {
+  it('keeps explicit Ready authority through a normal claim, then holds on an agent revision', () => {
     d.write(OWNER_ACTOR, (w) =>
       w.event({
         type: 'item.status_changed',
@@ -333,12 +370,14 @@ describe('typed owner grants', () => {
       source_version: version,
     });
     const agent = d.agent('codex');
-    d.write(agent, (w, s) => s.runs.claim(w, { id: 'RCP-17', agent_label: 'grant-worker' }));
+    const { run_id } = d.write(agent, (w, s) =>
+      s.runs.claim(w, { id: 'RCP-17', agent_label: 'grant-worker' }),
+    );
     expect(evaluateGrant(d.read(), action).kind).toBe('covered');
-    d.write(OWNER_ACTOR, (w) =>
+    d.write({ ...agent, run_id }, (w) =>
       w.event({
         type: 'item.updated',
-        summary: 'Owner revised acceptance',
+        summary: 'Agent revised acceptance',
         item_id: 'RCP-17',
         project_key: 'RCP',
       }),
