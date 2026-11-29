@@ -647,25 +647,17 @@ export class WaitReader {
   }
 }
 
-/** A recorded non-live or stale dispatch is never a relay destination. */
+/** Only a fresh, exact same-run Orca observation permits naming a relay destination. */
 function dispatchNeedsVerification(run: RunRow, dispatchId: string, now: string): boolean {
   const audit = parseJson<OrcaAuditRecord>(run.resource_observation);
-  if (audit?.key === dispatchId && audit.run_id !== run.id) return true;
-  if (audit?.key === dispatchId) {
-    if (!auditFreshAt(audit.observed_at, now, PARKED_AUDIT_FRESH_MS)) return true;
-    if (audit.outcome !== 'in_progress' || audit.liveness !== 'live') return true;
-  }
   const observed = parseJson<{ dispatch_id: string; state: string }>(run.dispatch_observation);
-  return (
-    !!observed &&
-    observed.dispatch_id === dispatchId &&
-    observed.state !== 'live' &&
-    !(
-      audit?.key === dispatchId &&
-      auditFreshAt(audit.observed_at, now, PARKED_AUDIT_FRESH_MS) &&
-      audit.outcome === 'in_progress' &&
-      audit.liveness === 'live'
-    )
+  return !(
+    audit?.key === dispatchId &&
+    audit.run_id === run.id &&
+    auditFreshAt(audit.observed_at, now, PARKED_AUDIT_FRESH_MS) &&
+    audit.outcome === 'in_progress' &&
+    audit.liveness === 'live' &&
+    (!observed || (observed.dispatch_id === dispatchId && observed.state === 'live'))
   );
 }
 

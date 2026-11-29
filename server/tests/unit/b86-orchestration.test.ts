@@ -193,7 +193,66 @@ describe('parked orchestration custody', () => {
         id: gf457,
         budget: 'small',
       }).wait!;
-      expect(handedOff.resumes_when).toContain('relays it to dispatch ctx_verified_handoff');
+      expect(handedOff.resumes_when).toContain('verifies custody of dispatch ctx_verified_handoff');
+      expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', run).state).toBe(
+        'parked',
+      );
+    },
+  );
+
+  it('keeps a parked claim on coordinator verification when no exact Orca audit exists', () => {
+    const gf457 = item('Intentional parked worker');
+    const run = parked(gf457, {
+      orchestrator: true,
+      wake: {
+        actor: 'orca',
+        event: 'named wake',
+        due_at: new Date(d.clock.now().getTime() + 3_600_000).toISOString(),
+      },
+    });
+    const noAudit = d.services.context.getContext(d.read(), { id: gf457, budget: 'small' }).wait!;
+    expect(noAudit.next_owner.name).toBe('orca');
+    expect(noAudit.resumes_when).toContain(`verifies custody of dispatch ctx_${gf457}`);
+    d.write(coordinator, (w, s) =>
+      s.runs.updateStatus(w, {
+        id: gf457,
+        coordinator: 'orca',
+        dispatch_observation: { claimed_run: run, dispatch_id: `ctx_${gf457}`, state: 'live' },
+      }),
+    );
+    const manualLive = d.services.context.getContext(d.read(), {
+      id: gf457,
+      budget: 'small',
+    }).wait!;
+    expect(manualLive.resumes_when).toContain(`verifies custody of dispatch ctx_${gf457}`);
+    expect(manualLive.resumes_when).not.toContain(`relays it to dispatch ctx_${gf457}`);
+  });
+
+  it.each(['wrong key', 'wrong run'] as const)(
+    'rejects an Orca audit with %s for the parked Dispatch',
+    (mismatch) => {
+      const gf457 = item('Mismatched audit');
+      const run = parked(gf457, {
+        orchestrator: true,
+        wake: {
+          actor: 'orca',
+          event: 'named wake',
+          due_at: new Date(d.clock.now().getTime() + 3_600_000).toISOString(),
+        },
+      });
+      d.sql.prepare('UPDATE runs SET resource_observation = ? WHERE id = ?').run(
+        JSON.stringify({
+          key: mismatch === 'wrong key' ? 'ctx_other' : `ctx_${gf457}`,
+          run_id: mismatch === 'wrong run' ? 'run_other' : run,
+          observed_at: d.clock.now().toISOString(),
+          outcome: 'in_progress',
+          liveness: 'live',
+        }),
+        run,
+      );
+      const card = d.services.context.getContext(d.read(), { id: gf457, budget: 'small' }).wait!;
+      expect(card.resumes_when).toContain(`verifies custody of dispatch ctx_${gf457}`);
+      expect(card.resumes_when).not.toContain(`relays it to dispatch ctx_${gf457}`);
       expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', run).state).toBe(
         'parked',
       );
@@ -230,6 +289,22 @@ describe('parked orchestration custody', () => {
       expect(card.resume_ready).toBe(false);
       if (outcome === 'in_progress') {
         expect(card.resumes_when).toContain(`relays it to dispatch ctx_${gf457}`);
+        d.write(coordinator, (w, s) =>
+          s.runs.updateStatus(w, {
+            id: gf457,
+            coordinator: 'orca',
+            dispatch_observation: {
+              claimed_run: run,
+              dispatch_id: `ctx_${gf457}`,
+              state: 'failed',
+            },
+          }),
+        );
+        const contradicted = d.services.context.getContext(d.read(), {
+          id: gf457,
+          budget: 'small',
+        }).wait!;
+        expect(contradicted.resumes_when).toContain(`verifies custody of dispatch ctx_${gf457}`);
         d.clock.advance(5 * 60_000 + 1);
         const stale = d.services.context.getContext(d.read(), { id: gf457, budget: 'small' }).wait!;
         expect(stale.resumes_when).toContain(`verifies custody of dispatch ctx_${gf457}`);
