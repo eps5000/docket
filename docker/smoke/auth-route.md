@@ -16,22 +16,24 @@ The fake-process
 environment uses task-only home/profile/temp/XDG paths and drops inherited
 auth names. The harness creates no real profile or credential.
 
-| Surface          | Candidate native policy                                                                                                                                                           | Required real proof                                                                                                                                          |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Installed Codex  | Task-only `CODEX_HOME`; only disposable Docket HTTP MCP; `shell_environment_policy` with `inherit=core`, `ignore_default_excludes=false`, and explicit credential-name exclusions | Effective installed config and overlays, separate execution identity, and a native child canary                                                              |
-| Installed Claude | Task-only `CLAUDE_CONFIG_DIR`; `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`; `--restricted --tools "" --strict-mcp-config --mcp-config <task-only Docket config>`                         | Version at least 2.1.248, managed settings/MCP/hooks/helpers review, and native canaries for command/code/file/extra MCP and hook/helper subprocess exposure |
-| Orca Codex       | Installed Codex policy plus exact Orca Dispatch/terminal binding                                                                                                                  | Observe task environment and tool canary in the actual worker process; match exact Dispatch and terminal                                                     |
-| Orca Claude      | Installed Claude policy plus exact Orca Dispatch/terminal binding                                                                                                                 | Observe effective tools/MCP and task environment in the actual worker process; match exact Dispatch and terminal                                             |
+| Surface          | Candidate native policy                                                                                                                                                           | Required real proof                                                                                                                                                                 |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Installed Codex  | Task-only `CODEX_HOME`; only disposable Docket HTTP MCP; `shell_environment_policy` with `inherit=core`, `ignore_default_excludes=false`, and explicit credential-name exclusions | Effective installed config and overlays, separate execution identity, managed hooks/notify/stdio MCP review, and native subprocess canaries                                         |
+| Installed Claude | Task-only `CLAUDE_CONFIG_DIR`; `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`; `--restricted --tools "" --strict-mcp-config --mcp-config <task-only Docket config>`                         | Version at least 2.1.251 for the modelled scrub, managed settings/MCP/hooks/helpers review, and native canaries for command/code/file/extra MCP and hook/helper subprocess exposure |
+| Orca Codex       | Installed Codex policy plus exact Orca Dispatch/terminal binding                                                                                                                  | Observe task environment and tool canary in the actual worker process; match exact Dispatch and terminal                                                                            |
+| Orca Claude      | Installed Claude policy plus exact Orca Dispatch/terminal binding                                                                                                                 | Observe effective tools/MCP and task environment in the actual worker process; match exact Dispatch and terminal                                                                    |
 
 `nativeContainmentCandidate` only returns a policy object; it does not install
 or enforce it. `assessSyntheticCanary` checks caller-supplied observations.
 A fake unfiltered child receives a task-only canary; modelled filtered tool,
-hook, and helper children do not. The result is
+hook, helper, notify, and stdio MCP children do not. The result is
 `SYNTHETIC_CANDIDATE_ONLY`, without canary values. The Orca binding assessor
 accepts exact Dispatch and terminal identifiers only in synthetic mode; real
 mode always returns `STOP_ORCA_DISPATCH_BINDING_UNPROVEN`.
 The fake child filter models Claude's documented `CLAUDE_CONFIG_DIR` removal
-and task-only temp/XDG inheritance only; it does not replicate the native scrub.
+from v2.1.251 and task-only temp/XDG inheritance only; it does not replicate
+the native scrub. The modelled Codex shell policy does not establish coverage
+of hooks, notify commands, or stdio MCP servers; each needs real canary proof.
 
 ## Candidate route
 
@@ -75,7 +77,9 @@ For a real Codex pilot, independently review the installed version's
 `ignore_default_excludes=false`, and an explicit API-key exclusion. Prove with
 an artificial canary that commands do not inherit it. This filter alone does
 not prevent reads from credential files or helpers, so the process also needs
-a separate least-privilege execution identity and a task-only profile.
+a separate least-privilege execution identity and a task-only profile. Review
+managed hooks, notify commands, and stdio MCP launch paths and prove with
+separate native subprocess canaries that none inherits a credential.
 
 For a real Claude pilot, `--restricted --tools "" --strict-mcp-config` plus
 `--mcp-config` pointing to a task-only file for the exact Docket route is a
@@ -83,6 +87,10 @@ candidate for removing built-in command, code, and file tools while retaining
 only Docket MCP. Set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`; official docs say it
 strips many credentials from Bash, hook, and stdio MCP subprocess environments,
 but leaves some names and values, including GitHub tokens and proxy settings.
+Require Claude v2.1.251 or later for the modelled scrub: earlier versions
+remove only `ANTHROPIC_API_KEY` and `AWS_SECRET_ACCESS_KEY` from those child
+environments. The task-only Docket MCP entry must specify `type: "http"` and
+the exact `127.0.0.2:7421/mcp` URL.
 Review installed-version behavior, managed settings/MCP, hooks, and helpers,
 and prove actual subprocess canaries are absent. If tool or hook/helper
 containment cannot be proven, STOP that surface. Orca
@@ -96,6 +104,15 @@ billing metadata and a revocable short-lived lease. DKT-34 does not handle
 credential bytes. The broker must validate task layout and hash-only custody
 before issue, then revoke on STOP, drift, or release. Integrate the two source
 branches only after a separate review.
+
+The safe source-only order for the future Claude launcher is: validate an
+empty task layout; acquire the approved lease; write only
+`<profile>/claude/mcp.json` with the exact HTTP Docket entry; verify its
+hash with `verifyTaskMcpConfig`; then start the reviewed native process.
+The empty-layout check is a pre-issue gate and is not repeated after the
+config is written. A task identity and action-time file integrity check must
+protect the gap between these steps. The helper returns only
+`CONFIG_CANDIDATE_ONLY`; it never writes the file or authorizes launch.
 
 Any task-only broker lease must be short-lived, least-privilege, bound to the
 approved account and billing context, restricted to the intended surface, and
@@ -146,6 +163,7 @@ Official behavior: [Codex authentication](https://developers.openai.com/codex/au
 [Claude authentication](https://code.claude.com/docs/en/authentication),
 [Claude settings](https://code.claude.com/docs/en/settings),
 [Claude CLI reference](https://code.claude.com/docs/en/cli-reference),
+[Claude MCP configuration](https://code.claude.com/docs/en/mcp),
 [Claude environment variables](https://code.claude.com/docs/en/env-vars),
 and [Codex security guidance](https://learn.chatgpt.com/docs/enterprise/security-cookbook).
 A DKT-33 reviewer must recheck these before any real invocation.

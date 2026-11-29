@@ -236,22 +236,44 @@ export function nativeContainmentCandidate({ surface, mcpUrl, profile }) {
         ignore_default_excludes: false,
         filters: Object.fromEntries(CLIENT_KEY_NAMES.map((name) => [name, 'exclude'])),
       },
-      gates: ['installed-version-review', 'task-only-identity', 'native-canary'],
+      gates: [
+        'installed-version-review',
+        'task-only-identity',
+        'managed-hook-notify-stdio-review',
+        'native-subprocess-canaries',
+      ],
     };
   }
   const mcpConfigPath = path.join(profile, 'claude', 'mcp.json');
   return {
     client,
-    mcpServers: { docket: { url: PILOT_MCP_URL } },
+    mcpServers: { docket: { type: 'http', url: PILOT_MCP_URL } },
     flags: ['--restricted', '--tools', '', '--strict-mcp-config', '--mcp-config', mcpConfigPath],
     environment: { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1' },
     gates: [
-      'version-at-least-2.1.248',
+      'version-at-least-2.1.251',
       'task-only-mcp-config',
       'managed-hook-helper-review',
       'native-subprocess-canaries',
     ],
   };
+}
+
+/** Hash-only check after the approved launcher writes the exact task-only HTTP config. */
+export async function verifyTaskMcpConfig({ policy, profile }) {
+  const expected = nativeContainmentCandidate({
+    surface: 'claude',
+    mcpUrl: PILOT_MCP_URL,
+    profile,
+  });
+  if (JSON.stringify(policy) !== JSON.stringify(expected))
+    throw new Error('STOP_NATIVE_POLICY_MISMATCH');
+  const expectedBytes = JSON.stringify({ mcpServers: expected.mcpServers });
+  const expectedHash = createHash('sha256').update(expectedBytes).digest('hex');
+  const observed = await fileDigest(expected.flags.at(-1));
+  if (observed.presence !== 'file' || observed.sha256 !== expectedHash)
+    throw new Error('STOP_TASK_MCP_CONFIG_MISMATCH');
+  return { decision: 'CONFIG_CANDIDATE_ONLY', sha256: observed.sha256 };
 }
 
 /** Bounded synthetic evidence only; caller-supplied observations are never runtime proof. */
@@ -269,13 +291,19 @@ export function assessSyntheticCanary({ surface, profile, policy, observed }) {
     throw new Error('STOP_NATIVE_CANARY');
   }
   if (
+    observed.hookCredential !== false ||
+    observed.helperCredential !== false ||
+    observed.notifyCredential !== false ||
+    observed.stdioMcpCredential !== false
+  ) {
+    throw new Error('STOP_NATIVE_SUBPROCESS_POLICY');
+  }
+  if (
     expected.client === 'claude' &&
     (observed.shellTool !== false ||
       observed.codeTool !== false ||
       observed.fileTool !== false ||
-      observed.extraMcp !== false ||
-      observed.hookCredential !== false ||
-      observed.helperCredential !== false)
+      observed.extraMcp !== false)
   ) {
     throw new Error('STOP_CLAUDE_TOOL_POLICY');
   }

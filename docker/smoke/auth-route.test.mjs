@@ -23,6 +23,7 @@ import {
   runGuardedFakeClient,
   validateRoute,
   validateTaskLayout,
+  verifyTaskMcpConfig,
 } from './auth-route.mjs';
 
 async function fixture(run) {
@@ -123,6 +124,38 @@ test('task layout requires every precreated directory and refuses redirected des
       validateTaskLayout({ ...input, route: { ...route, profile: 'relative-profile' } }),
       /STOP_PROFILE_NOT_ABSOLUTE/,
     );
+  });
+});
+
+test('Claude MCP config is written only after empty layout gate and pinned by hash', async () => {
+  await fixture(async ({ userHome, projectRoot, profile }) => {
+    for (const name of TASK_DIRECTORIES) await mkdir(path.join(profile, name));
+    const route = await validateRoute({
+      surface: 'claude',
+      profile,
+      projectRoot,
+      userHome,
+      mcpUrl: PILOT_MCP_URL,
+    });
+    await validateTaskLayout({ route, projectRoot, userHome });
+    const policy = nativeContainmentCandidate({
+      surface: 'claude',
+      mcpUrl: PILOT_MCP_URL,
+      profile,
+    });
+    await assert.rejects(verifyTaskMcpConfig({ policy, profile }), /STOP_TASK_MCP_CONFIG_MISMATCH/);
+    const filename = policy.flags.at(-1);
+    await writeFile(filename, JSON.stringify({ mcpServers: policy.mcpServers }));
+    assert.equal(
+      (await verifyTaskMcpConfig({ policy, profile })).decision,
+      'CONFIG_CANDIDATE_ONLY',
+    );
+    await assert.rejects(
+      validateTaskLayout({ route, projectRoot, userHome }),
+      /STOP_TASK_DIRECTORY_NOT_EMPTY/,
+    );
+    await writeFile(filename, JSON.stringify({ mcpServers: { docket: { url: PILOT_MCP_URL } } }));
+    await assert.rejects(verifyTaskMcpConfig({ policy, profile }), /STOP_TASK_MCP_CONFIG_MISMATCH/);
   });
 });
 
@@ -347,7 +380,7 @@ import { fakeToolEnvironment } from ${JSON.stringify(new URL('./auth-route.mjs',
 const observed = { clientCodex: Object.hasOwn(process.env, 'CODEX_API_KEY'), clientClaude: Object.hasOwn(process.env, 'ANTHROPIC_API_KEY') };
 const childScript = ${JSON.stringify(childScript)};
 const output = ${JSON.stringify(output)};
-for (const [label, env] of [['inherited', process.env], ['stripped', fakeToolEnvironment(process.env)], ['hook', fakeToolEnvironment(process.env)], ['helper', fakeToolEnvironment(process.env)]]) {
+for (const [label, env] of [['inherited', process.env], ['stripped', fakeToolEnvironment(process.env)], ['hook', fakeToolEnvironment(process.env)], ['helper', fakeToolEnvironment(process.env)], ['notify', fakeToolEnvironment(process.env)], ['stdioMcp', fakeToolEnvironment(process.env)]]) {
   const result = spawnSync(process.execPath, [childScript], { env: { ...env, DKT34_TEST_OUTPUT: output }, stdio: 'ignore', windowsHide: true });
   if (result.status !== 0) process.exit(1);
   observed[label] = JSON.parse(readFileSync(output, 'utf8'));
@@ -369,13 +402,17 @@ writeFileSync(output, JSON.stringify(observed));`,
         stripped: { codex: false, claude: false },
         hook: { codex: false, claude: false },
         helper: { codex: false, claude: false },
+        notify: { codex: false, claude: false },
+        stdioMcp: { codex: false, claude: false },
       });
       const policy = nativeContainmentCandidate({ surface, mcpUrl: PILOT_MCP_URL, profile });
       assert.equal(policy.mcpServers.docket.url, PILOT_MCP_URL);
       if (policy.client === 'codex') {
         assert.equal(policy.shellEnvironmentPolicy.ignore_default_excludes, false);
         assert.equal(policy.shellEnvironmentPolicy.filters.CODEX_API_KEY, 'exclude');
+        assert.ok(policy.gates.includes('managed-hook-notify-stdio-review'));
       } else {
+        assert.equal(policy.mcpServers.docket.type, 'http');
         assert.deepEqual(policy.flags, [
           '--restricted',
           '--tools',
@@ -385,6 +422,7 @@ writeFileSync(output, JSON.stringify(observed));`,
           path.join(profile, 'claude', 'mcp.json'),
         ]);
         assert.equal(policy.environment.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, '1');
+        assert.ok(policy.gates.includes('version-at-least-2.1.251'));
       }
       const childEnv = fakeToolEnvironment(env);
       assert.equal(childEnv.TMPDIR, path.join(profile, 'temp'));
@@ -400,6 +438,8 @@ writeFileSync(output, JSON.stringify(observed));`,
         extraMcp: false,
         hookCredential: observed.hook.codex || observed.hook.claude,
         helperCredential: observed.helper.codex || observed.helper.claude,
+        notifyCredential: observed.notify.codex || observed.notify.claude,
+        stdioMcpCredential: observed.stdioMcp.codex || observed.stdioMcp.claude,
       };
       assert.equal(observed.inherited.codex || observed.inherited.claude, true);
       assert.throws(
@@ -428,15 +468,22 @@ writeFileSync(output, JSON.stringify(observed));`,
             }),
           /STOP_CLAUDE_TOOL_POLICY/,
         );
+      }
+      for (const field of [
+        'hookCredential',
+        'helperCredential',
+        'notifyCredential',
+        'stdioMcpCredential',
+      ]) {
         assert.throws(
           () =>
             assessSyntheticCanary({
               surface,
               profile,
               policy,
-              observed: { ...bounded, hookCredential: true },
+              observed: { ...bounded, [field]: true },
             }),
-          /STOP_CLAUDE_TOOL_POLICY/,
+          /STOP_NATIVE_SUBPROCESS_POLICY/,
         );
       }
     }
