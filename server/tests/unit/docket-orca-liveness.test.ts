@@ -496,7 +496,11 @@ describe('scoped Orca supervisor liveness inspection', () => {
     };
     const released = {
       ...worker,
-      dispatch: { ...worker.dispatch, status: 'completed' },
+      dispatch: {
+        ...worker.dispatch,
+        status: 'completed',
+        completedAt: '2026-11-26T19:29:00Z',
+      },
       projection: {
         ...worker.projection,
         outcome: 'succeeded',
@@ -514,6 +518,7 @@ describe('scoped Orca supervisor liveness inspection', () => {
         id: 'wtr_exact',
         ownershipState: 'released',
         releaseState: 'released',
+        releaseRequestedAt: '2026-11-26 19:29:30',
         releaseCompletedAt: '2026-11-26T19:30:00Z',
         releaseError: null,
         retainedReason: null,
@@ -544,6 +549,41 @@ describe('scoped Orca supervisor liveness inspection', () => {
     f.worker({
       ...released,
       terminalResource: { ...released.terminalResource, releaseState: 'retained' },
+    });
+    expect(await f.run()).toMatchObject({ status: 'hold', reason: 'dispatch_custody_unknown' });
+    f.worker({
+      ...released,
+      terminalResource: { ...released.terminalResource, id: undefined },
+      projection: {
+        ...released.projection,
+        resource: { ...released.projection.resource, id: undefined },
+      },
+    });
+    expect(await f.run()).toMatchObject({ status: 'hold', reason: 'dispatch_custody_unknown' });
+    f.worker({
+      ...released,
+      terminalResource: { ...released.terminalResource, releaseCompletedAt: 'not-a-date' },
+    });
+    expect(await f.run()).toMatchObject({ status: 'hold', reason: 'dispatch_custody_unknown' });
+    f.worker({
+      ...released,
+      terminalResource: {
+        ...released.terminalResource,
+        releaseCompletedAt: '2026-11-26T19:28:00Z',
+      },
+    });
+    expect(await f.run()).toMatchObject({ status: 'hold', reason: 'dispatch_custody_unknown' });
+    f.worker({
+      ...released,
+      terminalResource: { ...released.terminalResource, worktreeId: workspaceId },
+    });
+    expect(await f.run()).toMatchObject({ status: 'hold', reason: 'dispatch_custody_unknown' });
+    f.worker({
+      ...released,
+      projection: {
+        ...released.projection,
+        resource: { ...released.projection.resource, releaseState: 'retained' },
+      },
     });
     expect(await f.run()).toMatchObject({ status: 'hold', reason: 'dispatch_custody_unknown' });
     f.worker(released);

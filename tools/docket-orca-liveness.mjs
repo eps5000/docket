@@ -48,6 +48,19 @@ function wakeState(waiting, now) {
   return due < now ? 'overdue_wake' : 'named_wake';
 }
 
+function orcaUtcTime(value) {
+  if (typeof value !== 'string') return NaN;
+  const sqlite = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value);
+  const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value);
+  if (!sqlite && !iso) return NaN;
+  const normalized = sqlite ? `${value.replace(' ', 'T')}Z` : value;
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) &&
+    new Date(parsed).toISOString().slice(0, 19) === normalized.slice(0, 19)
+    ? parsed
+    : NaN;
+}
+
 function dispatchState(target, worker) {
   if (!worker || !verifiedCustody(target, worker)) return 'unknown';
   if (worker.dispatch?.hostScope?.kind !== 'local' || worker.projection?.host?.kind !== 'local')
@@ -65,6 +78,9 @@ function dispatchState(target, worker) {
     return 'exited';
   const resource = worker.terminalResource;
   const projectionResource = worker.projection?.resource;
+  const dispatchCompleted = orcaUtcTime(worker.dispatch?.completedAt);
+  const releaseRequested = orcaUtcTime(resource?.releaseRequestedAt);
+  const releaseCompleted = orcaUtcTime(resource?.releaseCompletedAt);
   if (
     worker.dispatch?.status === 'completed' &&
     worker.projection?.outcome === 'succeeded' &&
@@ -72,13 +88,21 @@ function dispatchState(target, worker) {
     worker.worker?.state === 'succeeded' &&
     resource?.ownershipState === 'released' &&
     resource.releaseState === 'released' &&
-    resource.releaseCompletedAt &&
+    /^wtr_[A-Za-z0-9_-]+$/.test(resource.id ?? '') &&
+    Number.isFinite(dispatchCompleted) &&
+    Number.isFinite(releaseRequested) &&
+    Number.isFinite(releaseCompleted) &&
+    dispatchCompleted <= releaseRequested &&
+    releaseRequested <= releaseCompleted &&
     resource.releaseError === null &&
     resource.retainedReason === null &&
     resource.ownerDispatchId === target.dispatch_id &&
+    resource.worktreeId === worker.projection?.workspace?.id &&
+    resource.worktreeId === worker.worker?.worktreeId &&
     projectionResource?.state === 'released' &&
     projectionResource.releaseState === 'released' &&
     projectionResource.terminalState === 'released' &&
+    /^wtr_[A-Za-z0-9_-]+$/.test(projectionResource.id ?? '') &&
     projectionResource.id === resource.id &&
     projectionResource.ownerDispatchId === target.dispatch_id
   )
