@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+echo "Planted failure (DKT-97 gate proof, never merged)"; exit 1
 # SC-008 (tasks.md T128): replacing the container keeps every item, event and document,
 # and a backup restores identically into a scratch volume.
 #
