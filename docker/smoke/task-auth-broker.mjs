@@ -91,7 +91,12 @@ async function assertFakeScript(script, profile) {
     throw new Error('STOP_FAKE_SCRIPT_PATH');
 }
 
-function snapshotFakeLease(lease) {
+function snapshotFakeLease(lease, revocation) {
+  try {
+    revocation.fn = lease?.revoke;
+  } catch {
+    throw new Error('STOP_FAKE_LEASE_INVALID');
+  }
   try {
     return Object.freeze({
       kind: lease?.kind,
@@ -108,7 +113,7 @@ function snapshotFakeLease(lease) {
       issuedAtMs: lease?.issuedAtMs,
       expiresAtMs: lease?.expiresAtMs,
       fakeKey: lease?.fakeKey,
-      revoke: lease?.revoke,
+      revoke: revocation.fn,
     });
   } catch {
     throw new Error('STOP_FAKE_LEASE_INVALID');
@@ -117,7 +122,6 @@ function snapshotFakeLease(lease) {
 
 function assertFakeLease(lease, request, nowMs) {
   if (
-    !lease ||
     lease.kind !== 'fake' ||
     lease.taskId !== PILOT_TASK ||
     lease.surface !== request.surface ||
@@ -206,6 +210,7 @@ export async function runFakeBrokeredPilot({
 
   let lease;
   let leaseSnapshot;
+  const revocation = { fn: undefined };
   let failure;
   try {
     try {
@@ -214,7 +219,7 @@ export async function runFakeBrokeredPilot({
       // Provider errors are untrusted, including errors that mimic local STOP codes.
       throw new Error('STOP_FAKE_BROKER_ERROR');
     }
-    leaseSnapshot = snapshotFakeLease(lease);
+    leaseSnapshot = snapshotFakeLease(lease, revocation);
     assertFakeLease(leaseSnapshot, request, nowMs);
     env[leaseSnapshot.keyName] = leaseSnapshot.fakeKey;
     const code = await runFakeClient({ script, env });
@@ -232,8 +237,8 @@ export async function runFakeBrokeredPilot({
     failure ??= stop(error);
   }
   try {
-    if (typeof leaseSnapshot?.revoke === 'function') {
-      await leaseSnapshot.revoke.call(lease, failure ? 'STOP' : 'RELEASE');
+    if (typeof revocation.fn === 'function') {
+      await revocation.fn.call(lease, failure ? 'STOP' : 'RELEASE');
     }
   } catch {
     failure ??= new Error('STOP_FAKE_LEASE_REVOKE');
@@ -376,6 +381,7 @@ export async function runSyntheticBrokeredLaunch({
   });
   let lease;
   let leaseSnapshot;
+  const revocation = { fn: undefined };
   let failure;
   let launched = false;
   let credentialName;
@@ -386,7 +392,7 @@ export async function runSyntheticBrokeredLaunch({
     } catch {
       throw new Error('STOP_FAKE_BROKER_ERROR');
     }
-    leaseSnapshot = snapshotFakeLease(lease);
+    leaseSnapshot = snapshotFakeLease(lease, revocation);
     assertFakeLease(leaseSnapshot, request, nowMs);
     if (leaseSnapshot.dispatchId !== request.dispatchId) throw new Error('STOP_FAKE_LEASE_INVALID');
     if (signal?.aborted) throw new Error('STOP_SYNTHETIC_ABORT');
@@ -432,8 +438,8 @@ export async function runSyntheticBrokeredLaunch({
   const releaseAttempted = !failure;
   let releaseRejected = false;
   try {
-    if (typeof leaseSnapshot?.revoke === 'function')
-      await leaseSnapshot.revoke.call(lease, releaseAttempted ? 'RELEASE' : 'STOP');
+    if (typeof revocation.fn === 'function')
+      await revocation.fn.call(lease, releaseAttempted ? 'RELEASE' : 'STOP');
   } catch {
     releaseRejected = releaseAttempted;
     failure ??= new Error('STOP_FAKE_LEASE_REVOKE');
@@ -447,8 +453,7 @@ export async function runSyntheticBrokeredLaunch({
   }
   if (releaseAttempted && (releaseRejected || postRevokeDrift)) {
     try {
-      if (typeof leaseSnapshot?.revoke === 'function')
-        await leaseSnapshot.revoke.call(lease, 'STOP');
+      if (typeof revocation.fn === 'function') await revocation.fn.call(lease, 'STOP');
     } catch {
       failure ??= new Error('STOP_FAKE_LEASE_REVOKE');
     }

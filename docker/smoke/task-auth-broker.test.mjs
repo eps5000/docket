@@ -534,6 +534,31 @@ test('throwing lease proxy yields a bounded STOP without a child', async () => {
   });
 });
 
+test('one throwing lease field retains a callable STOP revoke in both paths', async () => {
+  await fixture(async ({ output, script, options }) => {
+    const launcher = createSyntheticFixtureLauncher({ script, profile: options.profile });
+    for (const property of ['kind', 'fakeKey', 'expiresAtMs']) {
+      for (const run of ['synthetic', 'prior-fake']) {
+        const provider = fakeProvider({
+          changeLease: (lease) =>
+            Object.defineProperty({ ...lease }, property, {
+              get() {
+                throw new Error('FAKE_PROVIDER_DETAIL');
+              },
+            }),
+        });
+        const operation =
+          run === 'synthetic'
+            ? runSyntheticBrokeredLaunch({ ...options, provider, launcher })
+            : runFakeBrokeredPilot({ ...options, provider });
+        await assert.rejects(operation, (error) => error.message === 'STOP_FAKE_LEASE_INVALID');
+        assert.deepEqual(provider.revoked, ['STOP']);
+        await assert.rejects(readFile(output, 'utf8'), { code: 'ENOENT' });
+      }
+    }
+  });
+});
+
 test('synthetic lease mismatch, abort, expiry and child failure revoke on STOP', async () => {
   await fixture(async ({ script, options }) => {
     const launcher = createSyntheticFixtureLauncher({ script, profile: options.profile });
