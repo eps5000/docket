@@ -437,7 +437,7 @@ type EventType =
   | 'claim.granted' | 'claim.rejected' | 'claim.released' | 'run.started' | 'run.ended'
   | 'run.parked' | 'run.resumed' | 'run.unpushed_handled' | 'service.restarted' | 'resource.declared' | 'resource.released'
   | 'packet.submitted' | 'packet.stale' | 'packet.withdrawn' | 'review.decided'
-  | 'question.asked' | 'question.answered' | 'question.withdrawn' | 'owner_note.added' | 'note.added'
+  | 'question.asked' | 'question.answered' | 'question.withdrawn' | 'question.relayed' | 'question.relay_attempted' | 'question.relay_acknowledged' | 'owner_note.added' | 'note.added'
   | 'document.added' | 'commit.reported' | 'artifact.linked'
   | 'link.updated' | 'project.updated'
   | 'decision.published' | 'decision.confirmed' | 'decision.superseded' | 'decision.withdrawn'
@@ -451,7 +451,8 @@ type EventType =
   | 'run.status_updated' | 'run.activity'      // decision 42
   | 'run.park_expired'                         // decision 44
   | 'run.wait_flagged' | 'run.wait_cleared' | 'run.resume_ready'    // decision 45
-  | 'run.finished_partly';                     // decision 61: a run exited with items left
+  | 'run.finished_partly'                       // decision 61: a run exited with items left
+  | 'grant.confirmed' | 'grant.withdrawn' | 'grant.reserved' | 'grant.reconciled' | 'grant.choice_recorded'; // DKT-36
 
 // Decision 36 (§5.15; BUILD_SPEC §5.21).
 type SharedPartKind = 'table'|'model'|'endpoint'|'file'|'other';
@@ -797,7 +798,7 @@ The format for each tool below:
 
 #### `ask_owner`
 **Description:** "Supply a validated action gap or explicit non-action class. Covered actions return a grant; uncovered material choices create one question. IDs, paths and links go in details. Answers are bound to the asking run or named coordinator."
-- **Input:** (decision 47, DKT-36) `id`, `question` (one plain sentence ending in `?`), `context` (what is going on, for someone who has not seen this work), `why_it_matters` (what is affected and why it needs the owner), `options` (2 to 4 of `{ label, description, consequences, recommended? }`, with `recommended: true` on exactly one and labels that differ), `recommendation_reason`, `details?` (technical notes, IDs and links), and required `gap`. An action gap names exact `operation`, `target`, `environment`, `role`, and the server-evaluated `uncovered_field`; a non-action gap names its `choice` and `boundary`. Limits are in §3 Types.
+- **Input:** (decision 47, DKT-36) `id`, `question` (one plain sentence ending in `?`), `context` (what is going on, for someone who has not seen this work), `why_it_matters` (what is affected and why it needs the owner), `options` (2 to 4 of `{ label, description, consequences, recommended? }`, with `recommended: true` on exactly one and labels that differ), `recommendation_reason`, `details?` (technical notes, IDs and links), and required `gap`. An action gap names exact `operation`, `target`, `environment`, `role`, and the server-evaluated `uncovered_field`; a non-action gap names `category` (`product_behavior`, `work_scope`, `priority` or `review_feedback`), `choice` and `boundary`. A non-action answer never creates protected-action authority. Limits are in §3 Types.
 - **Plain-language guard:** every field except `details` is refused if it contains a Docket or tool ID (`dec_…`, `dv_…`, `run_…`, `q_…`, `ctx_…` and the other prefixes), a commit hash of 7 to 40 hex characters, a code path or a link. Ticket keys such as GF-243 are allowed. The check is deterministic and never judges reading level.
 - **Output:** `{ question_id }` for an uncovered choice, or `{ covered: { grant_id, version } }` when an exact active grant covers the action.
 - **Errors:** `validation` (a question is already open on this item, and the message says how to withdraw it; a field breaks the contract, named with what to fix). A call in the old single-text shape gets a `validation` error that spells out the new shape.
@@ -807,6 +808,12 @@ The format for each tool below:
 **Description:** "Acknowledge the named coordinator answer relay without reading the answer or authorizing an action."
 - **Input:** `question_id`, `coordinator` (the registered recipient).
 - **Output:** `{ question_id, coordinator, acknowledged_at }`.
+- **Boundary:** acknowledgment requires a recorded delivery attempt and a currently registered coordinator; it leaves the answer unread and the asking run in `needs_input`.
+
+#### `record_question_relay_attempt`
+**Description:** "Relay sender: record one idempotent delivery attempt before sending a bounded answer pointer. Never carries answer text."
+- **Input:** `relay_id`, stable `attempt_key`, the original Docket `run_id` and its recorded `dispatch_id`. The relay client sends these after resolving the exact coordinator target.
+- **Output:** `{ relay_id, attempt_count, state }`. A repeat with the same key is idempotent; an unrelated run or dispatch is rejected.
 
 #### `list_grants`
 **Description:** "List explicit typed owner grants in scope with source provenance, expiry and use count. Historical decision prose is not authority."
@@ -822,6 +829,11 @@ The format for each tool below:
 **Description:** "Record an external receipt or an uncertain outcome for the reserving run. Do not infer a retry from expiry."
 - **Input:** `reservation_id`, `status: 'committed'|'uncertain'`, `receipt?` (required for committed).
 - **Output:** `{ reservation_id, status }`.
+
+#### `record_delegated_choice`
+**Description:** "Record a reversible choice by index under your current owner grant reservation. The activity names the grant and reason category without private details."
+- **Input:** `reservation_id`, zero-based `choice_index`, `reason_code` (`fit`, `clarity`, `reversibility` or `owner_preference`).
+- **Output:** `{ reservation_id, grant_id, grant_version, choice_index, recorded: true }`. The reservation, owner provenance and grant are rechecked before the event is written.
 
 ### 5.8 Decisions
 

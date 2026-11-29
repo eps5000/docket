@@ -3808,6 +3808,15 @@
                   "type": "string",
                   "const": "non_action"
                 },
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "product_behavior",
+                    "work_scope",
+                    "priority",
+                    "review_feedback"
+                  ]
+                },
                 "choice": {
                   "type": "string",
                   "maxLength": 300
@@ -3819,6 +3828,7 @@
               },
               "required": [
                 "kind",
+                "category",
                 "choice",
                 "boundary"
               ],
@@ -3930,6 +3940,80 @@
             "question_id",
             "coordinator",
             "acknowledged_at"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ]
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "record_question_relay_attempt",
+    "description": "Relay sender: record one idempotent delivery attempt before sending a bounded answer pointer. Never carries answer text.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "relay_id": {
+          "type": "string"
+        },
+        "attempt_key": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "dispatch_id": {
+          "type": "string",
+          "pattern": "^ctx_[A-Za-z0-9_-]{1,96}$"
+        },
+        "idempotency_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attempt_key",
+        "dispatch_id",
+        "relay_id",
+        "run_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "relay_id": {
+              "type": "string"
+            },
+            "attempt_count": {
+              "type": "integer"
+            },
+            "state": {
+              "type": "string"
+            },
+            "replayed": {
+              "type": "boolean"
+            },
+            "warnings": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "relay_id",
+            "attempt_count",
+            "state"
           ]
         },
         {
@@ -4139,6 +4223,93 @@
           "required": [
             "reservation_id",
             "status"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ]
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "record_delegated_choice",
+    "description": "Record a reversible choice by index under your current owner grant reservation. The activity names the grant and reason category without private details.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "reservation_id": {
+          "type": "string"
+        },
+        "choice_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 49
+        },
+        "reason_code": {
+          "type": "string",
+          "enum": [
+            "fit",
+            "clarity",
+            "reversibility",
+            "owner_preference"
+          ]
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "choice_index",
+        "reason_code",
+        "reservation_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reservation_id": {
+              "type": "string"
+            },
+            "grant_id": {
+              "type": "string"
+            },
+            "grant_version": {
+              "type": "integer"
+            },
+            "choice_index": {
+              "type": "integer"
+            },
+            "recorded": {
+              "type": "boolean"
+            },
+            "replayed": {
+              "type": "boolean"
+            },
+            "warnings": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "reservation_id",
+            "grant_id",
+            "grant_version",
+            "choice_index",
+            "recorded"
           ]
         },
         {

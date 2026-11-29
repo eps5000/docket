@@ -13,7 +13,7 @@ Docket runs in a container and can't call the host's `orca` CLI, so this bridges
 
    > GF-243 was updated from the owner side in Docket (acceptance, decision). The implementer, for information only: Docket run r_12, dispatch ctx_34. You're told as its coordinator, and this notice carries no owner authority. Decide whether and when to relay it, under your own gates. Don't call get_item GF-243 on the implementer's behalf, because that uses up its one-time delivery.
 
-It never writes to Docket. It doesn't resume, park, claim, change a status or call MCP `get_item`.
+For an answer relay, it records one bounded, idempotent Docket attempt before the Orca send; that record alone does not prove delivery, and a failed send remains undelivered while transient retries reuse the same request key. It doesn't resume, park, claim, change a status or call MCP `get_item`.
 
 ## Docket producer continuation (DKT-38)
 

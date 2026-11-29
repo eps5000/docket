@@ -1527,6 +1527,7 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
       ? `Covered by typed owner grant ${r.covered.grant_id} v${r.covered.version}; recheck at action time.`
       : s('ask_owner', { id: str(a.id), question_id: r.question_id }),
   ack_question_relay: (r) => s('ack_question_relay', { question_id: r.question_id }),
+  record_question_relay_attempt: (r) => s('record_question_relay_attempt', r),
   list_grants: (r) =>
     [
       s('list_grants', { count: r.grants.length }),
@@ -1537,6 +1538,7 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
     ].join('\n'),
   reserve_grant_action: (r) => s('reserve_grant_action', r),
   reconcile_grant_action: (r) => s('reconcile_grant_action', r),
+  record_delegated_choice: (r) => s('record_delegated_choice', r),
   publish_decision: (r) =>
     s('publish_decision', {
       decision_id: r.decision.id,

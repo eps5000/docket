@@ -11,7 +11,11 @@ import { serviceArgs, type ToolHandlers } from '../register.js';
 
 export const reviewHandlers: Pick<
   ToolHandlers,
-  'submit_packet' | 'get_review' | 'ask_owner' | 'ack_question_relay'
+  | 'submit_packet'
+  | 'get_review'
+  | 'ask_owner'
+  | 'ack_question_relay'
+  | 'record_question_relay_attempt'
 > = {
   submit_packet: (args, ctx) =>
     ctx.mutate((w) => ctx.services.packets.submit(w, serviceArgs(args))),
@@ -22,6 +26,15 @@ export const reviewHandlers: Pick<
       ctx.services.messages.acknowledgeRelay(w, {
         question_id: args.question_id,
         coordinator: args.coordinator,
+      }),
+    ),
+  record_question_relay_attempt: (args, ctx) =>
+    ctx.mutate((w) =>
+      ctx.services.messages.recordRelayAttempt(w, {
+        relay_id: args.relay_id,
+        attempt_key: args.attempt_key,
+        run_id: args.run_id,
+        dispatch_id: args.dispatch_id,
       }),
     ),
 };

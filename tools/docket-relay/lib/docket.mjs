@@ -1,5 +1,5 @@
 /**
- * The two read-only Docket calls the relay makes.
+ * The relay's Docket feed and item reads, plus one bounded attempt write.
  *
  * - `GET /agent/changes/wait`: the long-poll. It asks for every type and
  *   filters here, because the server refuses a type it doesn't know yet.
@@ -7,6 +7,8 @@
  *   without a session. Unlike MCP `get_item` it records no delivery, so the
  *   agent's answer stays unread until the agent reads it. Only the run and
  *   actor fields are kept; the rest of the response is dropped here.
+ * - MCP `record_question_relay_attempt`: an idempotent attempt before any
+ *   Orca send. It carries no answer text and cannot acknowledge delivery.
  */
 
 const PAGE = 200;
@@ -33,6 +35,34 @@ const failure = (response) => {
 
 export function createDocket({ baseUrl, fetchImpl = fetch }) {
   const root = baseUrl.replace(/\/+$/, '');
+
+  const postMcp = async (body, sessionId, signal) => {
+    const timeout = AbortSignal.timeout(15_000);
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    let response;
+    try {
+      response = await fetchImpl(`${root}/mcp`, {
+        method: 'POST',
+        signal: combined,
+        redirect: 'error',
+        headers: {
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+          ...(sessionId ? { 'mcp-session-id': sessionId } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      throw new DocketError('unreachable');
+    }
+    if (!response.ok) throw failure(response);
+    try {
+      return { result: await response.json(), sessionId: response.headers.get('mcp-session-id') };
+    } catch {
+      throw new DocketError('bad_response', response.status);
+    }
+  };
 
   const get = async (path, { signal, timeoutMs }) => {
     const timeout = AbortSignal.timeout(timeoutMs);
@@ -151,6 +181,60 @@ export function createDocket({ baseUrl, fetchImpl = fetch }) {
       };
     },
 
+    /** One idempotent logical send attempt, recorded before Orca receives a pointer. */
+    async recordRelayAttempt({ relayId, attemptKey, runId, dispatchId, signal } = {}) {
+      if (
+        !/^qrl_[A-Za-z0-9_-]{1,96}$/.test(relayId ?? '') ||
+        !/^[A-Za-z0-9_-]{1,100}$/.test(attemptKey ?? '') ||
+        !/^[A-Za-z0-9_-]{1,100}$/.test(runId ?? '') ||
+        !/^ctx_[A-Za-z0-9_-]{1,96}$/.test(dispatchId ?? '')
+      ) {
+        throw new DocketError('invalid_relay_attempt');
+      }
+      const initialized = await postMcp(
+        {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'docket-relay', version: '1.0' },
+          },
+        },
+        null,
+        signal,
+      );
+      if (!initialized.sessionId) throw new DocketError('bad_response');
+      const called = await postMcp(
+        {
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'record_question_relay_attempt',
+            arguments: {
+              relay_id: relayId,
+              attempt_key: attemptKey,
+              run_id: runId,
+              dispatch_id: dispatchId,
+              idempotency_key: attemptKey,
+            },
+          },
+        },
+        initialized.sessionId,
+        signal,
+      );
+      const record = called.result?.result;
+      if (
+        record?.isError ||
+        record?.structuredContent?.relay_id !== relayId ||
+        record.structuredContent.state !== 'pending'
+      ) {
+        throw new DocketError('relay_attempt_rejected');
+      }
+      return record.structuredContent.attempt_count;
+    },
     /** The end of the feed, without waiting. */
     async currentCursor({ signal } = {}) {
       const response = await get('/agent/changes/wait?timeout_s=0&limit=1', {
@@ -204,7 +288,9 @@ export function createDocket({ baseUrl, fetchImpl = fetch }) {
           run_id: run?.run_id,
           is_lead: run?.is_lead,
           run_state: run?.run_state,
-          orchestrator: run?.orchestrator ? { dispatch_id: run.orchestrator.dispatch_id } : null,
+          orchestrator: run?.orchestrator
+            ? { name: run.orchestrator.name, dispatch_id: run.orchestrator.dispatch_id }
+            : null,
           // Decision 61: only whether it finished partly and when, never what it left.
           exit: run?.exit ? { outcome: run.exit.outcome, at: run.exit.at } : null,
         })),

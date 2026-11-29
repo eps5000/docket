@@ -24,6 +24,7 @@ export const askForm = (question: string) => ({
   recommendation_reason: 'Most people cook one recipe at a time and want the amount they eat.',
   gap: {
     kind: 'non_action' as const,
+    category: 'product_behavior' as const,
     choice: 'Choose how the synthetic recipe displays nutrition.',
     boundary: 'This fixture asks for a product choice and grants no external action.',
   },

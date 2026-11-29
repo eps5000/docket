@@ -77,15 +77,20 @@ const detail = async (id: string) =>
 const fetchImpl = (url: string, init: RequestInit) =>
   h!.server.request(url.slice(ORIGIN.length), init);
 
-function makeRelay(sent: Sent[]): Relay {
+function makeRelay(
+  sent: Sent[],
+  sendResult = { ok: true, code: 'sent', transient: false },
+  beforeSend?: () => void,
+): Relay {
   dir ??= tempDir('docket-relay-real-');
   return createRelay({
     docket: createDocket({ baseUrl: ORIGIN, fetchImpl }),
     orca: {
       showDispatch: () => Promise.resolve({ found: true, runId: 'run_home1' }),
       send: (message: Sent) => {
+        beforeSend?.();
         sent.push(message);
-        return Promise.resolve({ ok: true });
+        return Promise.resolve(sendResult);
       },
     },
     store: openStore(dir.dir),
@@ -115,7 +120,7 @@ const claim = async (id = 'RCP-17') =>
 describe('docket-relay on the real server', () => {
   it('tells the coordinator of an answer, which stays unread until the agent reads it', async () => {
     h = await startHarness();
-    await claim();
+    const claimed = await claim();
     const sent: Sent[] = [];
     const relay = makeRelay(sent);
     await relay.pollOnce(undefined, 0);
@@ -136,15 +141,126 @@ describe('docket-relay on the real server', () => {
     expect(sent[0]!.body).toContain('dispatch ctx_real1');
     expect(sent[0]!.body).toContain("Don't call get_item RCP-17");
     expect(JSON.stringify(sent)).not.toContain(SECRET);
+    const attempts = h.server.runtime.db.sqlite
+      .prepare('SELECT attempt_count, state FROM question_relays WHERE question_id = ?')
+      .get(asked.structured.question_id) as { attempt_count: number; state: string };
+    expect(attempts).toEqual({ attempt_count: 1, state: 'pending' });
 
     // The relay's read delivered nothing, and left the run as it was.
     const after = await detail('RCP-17');
     expect(after.answer_unread).toBe(true);
     expect(after.item.runs[0]!.run_state).toBe('needs_input');
 
-    const read = expectOk(await h.call('get_item', { id: 'RCP-17' }));
+    const read = expectOk(
+      await h.call('get_item', { id: 'RCP-17', run_id: claimed.structured.run_id }),
+    );
     expect(read.text).toContain(SECRET);
     expect((await detail('RCP-17')).answer_unread).toBe(false);
+  });
+
+  it('records a failed send attempt without claiming delivery or reading the answer', async () => {
+    h = await startHarness();
+    await claim();
+    const sent: Sent[] = [];
+    const relay = makeRelay(sent, { ok: false, code: 'send_refused', transient: false }, () => {
+      const row = h!.server.runtime.db.sqlite
+        .prepare('SELECT attempt_count AS n FROM question_relays')
+        .get() as { n: number };
+      expect(row.n).toBe(1);
+    });
+    await relay.pollOnce(undefined, 0);
+    const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
+    await api('POST', '/api/items/RCP-17/answer', {
+      question_id: asked.structured.question_id,
+      text: SECRET,
+    });
+    await step(relay);
+    expect(sent).toHaveLength(1);
+    const row = h.server.runtime.db.sqlite
+      .prepare(
+        'SELECT attempt_count, state, acknowledged_at FROM question_relays WHERE question_id = ?',
+      )
+      .get(asked.structured.question_id) as {
+      attempt_count: number;
+      state: string;
+      acknowledged_at: string | null;
+    };
+    expect(row).toEqual({ attempt_count: 1, state: 'pending', acknowledged_at: null });
+    expect((await detail('RCP-17')).answer_unread).toBe(true);
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
+  });
+
+  it('reuses one Docket attempt when an uncertain send retries the same Orca request', async () => {
+    h = await startHarness();
+    await claim();
+    const sent: Sent[] = [];
+    const result = { ok: false, code: 'runtime_unavailable', transient: true };
+    const relay = makeRelay(sent, result);
+    await relay.pollOnce(undefined, 0);
+    const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
+    await api('POST', '/api/items/RCP-17/answer', {
+      question_id: asked.structured.question_id,
+      text: SECRET,
+    });
+    await step(relay);
+    expect(sent).toHaveLength(3);
+    result.ok = true;
+    result.code = 'sent';
+    result.transient = false;
+    h.server.clock.advance(5_000);
+    await relay.flushDue();
+    expect(sent).toHaveLength(4);
+    const count = h.server.runtime.db.sqlite
+      .prepare('SELECT attempt_count AS n FROM question_relays WHERE question_id = ?')
+      .get(asked.structured.question_id) as { n: number };
+    expect(count.n).toBe(1);
+    expect(new Set(sent.map((row) => `${row.to}:${row.subject}:${row.body}`)).size).toBe(1);
+  });
+
+  it('holds a relay when the named coordinator changes before send', async () => {
+    h = await startHarness();
+    await claim();
+    const sent: Sent[] = [];
+    const relay = makeRelay(sent);
+    await relay.pollOnce(undefined, 0);
+    const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
+    await api('POST', '/api/items/RCP-17/answer', {
+      question_id: asked.structured.question_id,
+      text: SECRET,
+    });
+    h.server.runtime.db.sqlite
+      .prepare('UPDATE runs SET orchestrator = ? WHERE item_id = ?')
+      .run(JSON.stringify({ ...ORCHESTRATOR, name: 'different-producer' }), 'RCP-17');
+    await step(relay);
+    expect(sent).toEqual([]);
+    expect(relay.state.hold?.reason).toBe('answer_relay_target_changed');
+    const count = h.server.runtime.db.sqlite
+      .prepare('SELECT attempt_count AS n FROM question_relays WHERE question_id = ?')
+      .get(asked.structured.question_id) as { n: number };
+    expect(count.n).toBe(0);
+    expect((await detail('RCP-17')).answer_unread).toBe(true);
+  });
+
+  it('sends nothing when Docket refuses the record-before-send attempt', async () => {
+    h = await startHarness();
+    await claim();
+    const sent: Sent[] = [];
+    const relay = makeRelay(sent);
+    await relay.pollOnce(undefined, 0);
+    const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
+    await api('POST', '/api/items/RCP-17/answer', {
+      question_id: asked.structured.question_id,
+      text: SECRET,
+    });
+    h.server.runtime.db.sqlite
+      .prepare("UPDATE question_relays SET state = 'withdrawn' WHERE question_id = ?")
+      .run(asked.structured.question_id);
+    await step(relay);
+    expect(sent).toEqual([]);
+    expect(relay.state.undelivered).toContainEqual(
+      expect.objectContaining({ reason: 'send_failed' }),
+    );
+    expect((await detail('RCP-17')).answer_unread).toBe(true);
   });
 
   it('batches an owner note for the coordinator, naming the dispatch as information', async () => {

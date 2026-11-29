@@ -6,6 +6,7 @@ import {
   confirmGrant,
   evaluateGrant,
   reconcileGrant,
+  recordDelegatedChoice,
   reserveGrant,
   withdrawGrant,
   type ConfirmGrantInput,
@@ -68,6 +69,63 @@ const action = {
 };
 
 describe('typed owner grants', () => {
+  it('records only an owner-listed choice under a current reservation without private text', () => {
+    const ownerGrant = grant({ delegated_choices: ['scratch-layout'] });
+    const agent = d.agent('claude');
+    const { run_id } = d.write(agent, (w, s) =>
+      s.runs.claim(w, { id: 'RCP-17', agent_label: 'grant-worker' }),
+    );
+    const caller = { ...agent, run_id };
+    const use = d.write(caller, (w) =>
+      reserveGrant(w, { ...action, idempotency_key: 'install-choice' }),
+    );
+    d.fails(
+      caller,
+      (w) =>
+        recordDelegatedChoice(w, {
+          reservation_id: use.reservation_id,
+          choice_index: 1,
+          reason_code: 'fit',
+        }),
+      'forbidden',
+    );
+    const choice = d.write(caller, (w) =>
+      recordDelegatedChoice(w, {
+        reservation_id: use.reservation_id,
+        choice_index: 0,
+        reason_code: 'fit',
+      }),
+    );
+    expect(choice).toMatchObject({ grant_id: ownerGrant.id, grant_version: ownerGrant.version });
+    expect(
+      d.write(caller, (w) =>
+        recordDelegatedChoice(w, {
+          reservation_id: use.reservation_id,
+          choice_index: 0,
+          reason_code: 'fit',
+        }),
+      ),
+    ).toEqual(choice);
+    const rows = d.rows<{ summary: string; data: string }>(
+      "SELECT summary, data FROM events WHERE type = 'grant.choice_recorded'",
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.summary).not.toContain('scratch-layout');
+    expect(rows[0]!.data).not.toContain('scratch-layout');
+    d.write(caller, (w) =>
+      reconcileGrant(w, { reservation_id: use.reservation_id, status: 'uncertain' }),
+    );
+    d.fails(
+      caller,
+      (w) =>
+        recordDelegatedChoice(w, {
+          reservation_id: use.reservation_id,
+          choice_index: 1,
+          reason_code: 'fit',
+        }),
+      'conflict',
+    );
+  });
   it('requires a pinned owner event and exact action scope', () => {
     const g = grant();
     expect(g.source_kind).toBe('instruction');

@@ -996,6 +996,7 @@ describe('finding the coordinator', () => {
     );
     expect(target).toEqual({
       coordinator: 'run:run_home',
+      coordinatorName: 'producer-x',
       implementer: 'Docket run r_lead1, dispatch ctx_a',
     });
   });

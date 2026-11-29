@@ -257,8 +257,62 @@ describe('answering', () => {
   it('acknowledges a named relay without consuming the answer or reopening the run', () => {
     const { runId, actor } = claim();
     d.sql.prepare("UPDATE projects SET coordinators = ? WHERE key = 'RCP'").run('["codex"]');
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(JSON.stringify({ name: 'codex', dispatch_id: 'ctx_synthetic' }), runId);
     const { question_id } = ask(actor, 'RCP-17', 'Which unit?');
     answer('RCP-17', question_id, 'Grams.');
+    const relay = d.row<{ id: string }>(
+      'SELECT id FROM question_relays WHERE question_id = ?',
+      question_id,
+    );
+    d.fails(
+      d.agent('codex', { label: 'codex' }),
+      (w, s) => s.messages.acknowledgeRelay(w, { question_id, coordinator: 'codex' }),
+      'conflict',
+    );
+    d.fails(
+      d.agent('docket-relay'),
+      (w, s) =>
+        s.messages.recordRelayAttempt(w, {
+          relay_id: relay.id,
+          attempt_key: 'wrong-run',
+          run_id: 'run_other',
+          dispatch_id: 'ctx_synthetic',
+        }),
+      'conflict',
+    );
+    d.fails(
+      d.agent('docket-relay'),
+      (w, s) =>
+        s.messages.recordRelayAttempt(w, {
+          relay_id: relay.id,
+          attempt_key: 'wrong-dispatch',
+          run_id: runId,
+          dispatch_id: 'ctx_other',
+        }),
+      'conflict',
+    );
+    expect(
+      d.write(d.agent('docket-relay'), (w, s) =>
+        s.messages.recordRelayAttempt(w, {
+          relay_id: relay.id,
+          attempt_key: 'attempt-one',
+          run_id: runId,
+          dispatch_id: 'ctx_synthetic',
+        }),
+      ).attempt_count,
+    ).toBe(1);
+    expect(
+      d.write(d.agent('docket-relay'), (w, s) =>
+        s.messages.recordRelayAttempt(w, {
+          relay_id: relay.id,
+          attempt_key: 'attempt-one',
+          run_id: runId,
+          dispatch_id: 'ctx_synthetic',
+        }),
+      ).attempt_count,
+    ).toBe(1);
     const coordinator = d.agent('codex', { label: 'codex' });
     expect(
       d.write(coordinator, (w, s) =>

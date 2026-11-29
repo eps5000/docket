@@ -1018,6 +1018,11 @@ export interface MessagesService {
     w: WriteContext,
     input: { question_id: string; coordinator: string },
   ): { question_id: string; coordinator: string; acknowledged_at: string };
+  /** Relay sender's idempotent, privacy-safe record before an Orca send. */
+  recordRelayAttempt(
+    w: WriteContext,
+    input: { relay_id: string; attempt_key: string; run_id: string; dispatch_id: string },
+  ): { relay_id: string; attempt_count: number; state: 'pending' | 'acknowledged' | 'withdrawn' };
 }
 
 /** Documents (§5.10): immutable versions, sha256, limits, preview formats. */

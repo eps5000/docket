@@ -2387,8 +2387,10 @@
                     "grant.confirmed",
                     "grant.reserved",
                     "grant.reconciled",
+                    "grant.choice_recorded",
                     "grant.withdrawn",
                     "question.relayed",
+                    "question.relay_attempted",
                     "question.relay_acknowledged",
                     "agent_file.updated",
                     "agent_file.reverted",
@@ -2906,6 +2908,44 @@
               ],
               "additionalProperties": false
             }
+          },
+          "grant_rejections": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "grant_id": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "expired",
+                        "invalid_source",
+                        "conflict"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "grant_id",
+                    "reason"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "items",
+              "truncated"
+            ],
+            "additionalProperties": false
           },
           "epic": {
             "anyOf": [
@@ -4474,8 +4514,10 @@
                 "grant.confirmed",
                 "grant.reserved",
                 "grant.reconciled",
+                "grant.choice_recorded",
                 "grant.withdrawn",
                 "question.relayed",
+                "question.relay_attempted",
                 "question.relay_acknowledged",
                 "agent_file.updated",
                 "agent_file.reverted",
@@ -8305,8 +8347,10 @@
               "grant.confirmed",
               "grant.reserved",
               "grant.reconciled",
+              "grant.choice_recorded",
               "grant.withdrawn",
               "question.relayed",
+              "question.relay_attempted",
               "question.relay_acknowledged",
               "agent_file.updated",
               "agent_file.reverted",
@@ -9050,6 +9094,40 @@
     ],
     "additionalProperties": false
   },
+  "record_question_relay_attempt": {
+    "type": "object",
+    "properties": {
+      "relay_id": {
+        "type": "string"
+      },
+      "attempt_count": {
+        "type": "integer"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "acknowledged",
+          "withdrawn"
+        ]
+      },
+      "replayed": {
+        "type": "boolean"
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "relay_id",
+      "attempt_count",
+      "state"
+    ],
+    "additionalProperties": false
+  },
   "list_grants": {
     "type": "object",
     "properties": {
@@ -9291,6 +9369,44 @@
     "required": [
       "reservation_id",
       "status"
+    ],
+    "additionalProperties": false
+  },
+  "record_delegated_choice": {
+    "type": "object",
+    "properties": {
+      "reservation_id": {
+        "type": "string"
+      },
+      "grant_id": {
+        "type": "string"
+      },
+      "grant_version": {
+        "type": "integer"
+      },
+      "choice_index": {
+        "type": "integer"
+      },
+      "recorded": {
+        "type": "boolean",
+        "const": true
+      },
+      "replayed": {
+        "type": "boolean"
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "reservation_id",
+      "grant_id",
+      "grant_version",
+      "choice_index",
+      "recorded"
     ],
     "additionalProperties": false
   },

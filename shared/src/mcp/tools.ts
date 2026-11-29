@@ -164,6 +164,13 @@ export const TOOLS = [
     review.ackQuestionRelayInput,
     review.ackQuestionRelayOutput,
   ),
+  def(
+    'record_question_relay_attempt',
+    'review',
+    'mutating',
+    review.recordQuestionRelayAttemptInput,
+    review.recordQuestionRelayAttemptOutput,
+  ),
   // §5.8 Decisions
   def('list_grants', 'decisions', 'read', review.listGrantsInput, review.listGrantsOutput),
   def(
@@ -179,6 +186,13 @@ export const TOOLS = [
     'mutating',
     review.reconcileGrantInput,
     review.reconcileGrantOutput,
+  ),
+  def(
+    'record_delegated_choice',
+    'decisions',
+    'mutating',
+    review.recordDelegatedChoiceInput,
+    review.recordDelegatedChoiceOutput,
   ),
   def(
     'publish_decision',

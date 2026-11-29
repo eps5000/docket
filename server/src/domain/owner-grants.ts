@@ -546,6 +546,85 @@ export function reconcileGrant(
   return { reservation_id: use.id, status: input.status };
 }
 
+/** Record only an owner-listed reversible choice while its exact action reservation is usable. */
+export function recordDelegatedChoice(
+  w: WriteContext,
+  input: {
+    reservation_id: string;
+    choice_index: number;
+    reason_code: 'fit' | 'clarity' | 'reversibility' | 'owner_preference';
+  },
+): {
+  reservation_id: string;
+  grant_id: string;
+  grant_version: number;
+  choice_index: number;
+  recorded: true;
+} {
+  const run = assertCallerRun(w.db, w.actor, w.now);
+  const use = w.db.sqlite
+    .prepare('SELECT * FROM owner_grant_uses WHERE id = ?')
+    .get(input.reservation_id) as UseRow | undefined;
+  if (!run || !use || use.run_id !== run.id || run.state !== 'open') {
+    throw new ToolError('forbidden', 'Only the open reserving run can record a delegated choice.');
+  }
+  const grant = grantById(w.db, use.grant_id);
+  if (!grant) throw new ToolError('conflict', 'The owner grant is unavailable.');
+  const result = {
+    reservation_id: use.id,
+    grant_id: grant.id,
+    grant_version: grant.version,
+    choice_index: input.choice_index,
+    recorded: true as const,
+  };
+  const existing = w.db.sqlite
+    .prepare(
+      "SELECT 1 FROM events WHERE type = 'grant.choice_recorded' AND json_extract(data, '$.reservation_id') = ? AND json_extract(data, '$.choice_index') = ? LIMIT 1",
+    )
+    .get(use.id, input.choice_index);
+  if (existing) return result;
+  if (
+    use.status !== 'reserved' ||
+    use.lease_expires_at <= w.now ||
+    grant.status !== 'active' ||
+    grant.expires_at <= w.now ||
+    !sourceValid(w.db, grant)
+  ) {
+    throw new ToolError('conflict', 'The reservation or owner grant is no longer usable.');
+  }
+  const choice = parseArray<string>(grant.delegated_choices)[input.choice_index];
+  if (!choice) throw new ToolError('forbidden', 'This choice is not delegated by the owner grant.');
+  const current = evaluateGrant(
+    { db: w.db, actor: w.actor, now: w.now },
+    {
+      item_id: run.item_id,
+      operation: use.operation,
+      target: use.target,
+      environment: use.environment,
+      role: use.role,
+    },
+    use.id,
+  );
+  if (current.kind !== 'covered' || current.grant.id !== grant.id) {
+    throw new ToolError('conflict', 'Current owner authority changed; do not use this choice.');
+  }
+  w.event({
+    type: 'grant.choice_recorded',
+    summary: `Recorded delegated choice ${input.choice_index + 1} under owner grant`,
+    project_key: grant.project_key,
+    item_id: run.item_id,
+    data: {
+      grant_id: grant.id,
+      grant_version: grant.version,
+      reservation_id: use.id,
+      choice_index: input.choice_index,
+      reason_code: input.reason_code,
+    },
+    objects: [{ kind: 'run', id: run.id }],
+  });
+  return result;
+}
+
 export function withdrawGrant(w: WriteContext, id: string, expectedVersion: number): OwnerGrant {
   if (w.actor.kind !== 'owner')
     throw new ToolError('forbidden', 'Only the owner can withdraw a grant.');

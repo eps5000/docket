@@ -224,6 +224,7 @@ export const ownerGapSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('non_action'),
+    category: z.enum(['product_behavior', 'work_scope', 'priority', 'review_feedback']),
     choice: z.string().trim().min(1).max(300),
     boundary: z.string().trim().min(1).max(500),
   }),
@@ -272,9 +273,32 @@ export const reconcileGrantOutput = mutationOutput({
   reservation_id: z.string(),
   status: z.enum(['reserved', 'committed', 'uncertain', 'canceled']),
 });
+export const recordDelegatedChoiceInput = mutationInput({
+  reservation_id: objectId,
+  choice_index: z.number().int().min(0).max(49),
+  reason_code: z.enum(['fit', 'clarity', 'reversibility', 'owner_preference']),
+});
+export const recordDelegatedChoiceOutput = mutationOutput({
+  reservation_id: z.string(),
+  grant_id: z.string(),
+  grant_version: z.number().int(),
+  choice_index: z.number().int(),
+  recorded: z.literal(true),
+});
 export const ackQuestionRelayInput = mutationInput({
   question_id: objectId,
   coordinator: z.string().trim().min(1).max(100),
+});
+export const recordQuestionRelayAttemptInput = mutationInput({
+  relay_id: objectId,
+  attempt_key: z.string().trim().min(1).max(100),
+  run_id: objectId,
+  dispatch_id: z.string().regex(/^ctx_[A-Za-z0-9_-]{1,96}$/),
+});
+export const recordQuestionRelayAttemptOutput = mutationOutput({
+  relay_id: z.string(),
+  attempt_count: z.number().int(),
+  state: z.enum(['pending', 'acknowledged', 'withdrawn']),
 });
 export const ackQuestionRelayOutput = mutationOutput({
   question_id: z.string(),

@@ -85,8 +85,8 @@ describe('initialize', () => {
 });
 
 describe('tools/list: names and descriptions (§5)', () => {
-  it('lists exactly 55 tools, in MCP_SPEC §5 order', () => {
-    expect(tools).toHaveLength(55);
+  it('lists exactly 57 tools, in MCP_SPEC §5 order', () => {
+    expect(tools).toHaveLength(57);
     expect(tools.map((t) => t.name)).toEqual(specDescriptions().map(([name]) => name));
   });
 
@@ -310,12 +310,14 @@ const INPUTS: Record<string, [string[], string[]]> = {
     ['details'],
   ],
   ack_question_relay: [['question_id', 'coordinator'], []],
+  record_question_relay_attempt: [['relay_id', 'attempt_key', 'run_id', 'dispatch_id'], []],
   list_grants: [['item_id'], []],
   reserve_grant_action: [
     ['item_id', 'operation', 'target', 'environment', 'role', 'action_key'],
     [],
   ],
   reconcile_grant_action: [['reservation_id', 'status'], ['receipt']],
+  record_delegated_choice: [['reservation_id', 'choice_index', 'reason_code'], []],
   publish_decision: [
     ['project', 'scope', 'title', 'decision'],
     ['rationale', 'supersedes'],
@@ -401,9 +403,17 @@ const OUTPUTS: Record<string, string[]> = {
   get_review: ['rounds'],
   ask_owner: [],
   ack_question_relay: ['question_id', 'coordinator', 'acknowledged_at'],
+  record_question_relay_attempt: ['relay_id', 'attempt_count', 'state'],
   list_grants: ['grants'],
   reserve_grant_action: ['reservation_id', 'grant_id', 'status', 'lease_expires_at'],
   reconcile_grant_action: ['reservation_id', 'status'],
+  record_delegated_choice: [
+    'reservation_id',
+    'grant_id',
+    'grant_version',
+    'choice_index',
+    'recorded',
+  ],
   publish_decision: ['decision'],
   list_decisions: ['items', 'next_cursor'],
   withdraw_decision: [],
@@ -486,7 +496,7 @@ describe('tools/list: input schemas (§3, §5)', () => {
   });
 
   it('every mutating tool accepts idempotency_key and run_id; reads accept run_id only', () => {
-    expect(MUTATING).toHaveLength(39);
+    expect(MUTATING).toHaveLength(41);
     for (const t of tools) {
       const props = input(t.name).properties!;
       expect(props.run_id, t.name).toBeDefined();
@@ -849,7 +859,7 @@ describe('text-only sessions (§3 Results)', () => {
     expect(await t.a.getPrompt(args)).toEqual(await other.getPrompt(args));
   });
 
-  it('lists the same 55 tools, in order, with the §5 descriptions verbatim', () => {
+  it('lists the same 57 tools, in order, with the §5 descriptions verbatim', () => {
     expect(t.b.getServerVersion()?.name).toBe('docket');
     expect(textTools.map((x) => x.name)).toEqual(specDescriptions().map(([name]) => name));
     for (const [name, description] of specDescriptions()) {

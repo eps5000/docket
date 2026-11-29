@@ -108,12 +108,16 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Supply a validated action gap or explicit non-action class. Covered actions return a grant; uncovered material choices create one question. IDs, paths and links go in details. Answers are bound to the asking run or named coordinator.',
   ack_question_relay:
     'Acknowledge the named coordinator answer relay without reading the answer or authorizing an action.',
+  record_question_relay_attempt:
+    'Relay sender: record one idempotent delivery attempt before sending a bounded answer pointer. Never carries answer text.',
   list_grants:
     'List explicit typed owner grants in scope with source provenance, expiry and use count. Historical decision prose is not authority.',
   reserve_grant_action:
     'Reserve one exact protected action under a stable action key before acting. An unknown external outcome holds its slot.',
   reconcile_grant_action:
     'Record an external receipt or an uncertain outcome for the reserving run. Do not infer a retry from expiry.',
+  record_delegated_choice:
+    'Record a reversible choice by index under your current owner grant reservation. The activity names the grant and reason category without private details.',
   publish_decision:
     'Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You can supersede an agent decision; only the owner changes owner decisions.',
   list_decisions:
@@ -188,9 +192,11 @@ export const TOOL_SUMMARIES: Record<ToolName, string> = {
   get_review: '{id} review rounds: {count}',
   ask_owner: 'Asked the owner on {id} · {question_id} · your run needs input',
   ack_question_relay: 'Coordinator acknowledged answer relay {question_id}',
+  record_question_relay_attempt: 'Answer relay attempt {attempt_count} recorded',
   list_grants: 'Typed owner grants: {count}',
   reserve_grant_action: 'Reserved grant {grant_id} · {reservation_id} · {status}',
   reconcile_grant_action: 'Grant reservation {reservation_id} · {status}',
+  record_delegated_choice: 'Recorded choice {choice_index} under grant {grant_id} v{grant_version}',
   publish_decision: 'Published {decision_id} {title} · {authority}',
   list_decisions: 'Decisions: {count}{more}',
   withdraw_decision: 'Withdrew {decision_id} {title}',

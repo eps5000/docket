@@ -640,8 +640,10 @@ export const EVENT_TYPES = [
   'grant.confirmed',
   'grant.reserved',
   'grant.reconciled',
+  'grant.choice_recorded',
   'grant.withdrawn',
   'question.relayed',
+  'question.relay_attempted',
   'question.relay_acknowledged',
   // Agent setup (decision 29; BUILD_SPEC §5.17)
   'agent_file.updated',
