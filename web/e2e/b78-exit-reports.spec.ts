@@ -84,10 +84,12 @@ test('a partial exit: the truthful run line, the card, the item page, the digest
 }) => {
   const flag = await ready('Synthetic format switch', ['The new format can be switched on']);
   const id = await ready('Synthetic export in the new format', ['Export works', LEFT.text]);
+  const session_id = (await ok('whoami', {})).session_id as string;
+  expect(session_id).toMatch(/^[A-Za-z0-9_-]+$/);
   const claim = await ok('claim_lead', {
     id,
     agent_label: 'e2e-w3',
-    orchestrator: { name: 'e2e-producer', dispatch_id: 'ctx_e2e_b78' },
+    orchestrator: { name: 'e2e-producer', dispatch_id: 'ctx_e2e_b78', session_id },
   });
   const run_id = claim.run_id as string;
   await ok('heartbeat', { run_id, note: 'PR open, CI running, reviewer running' });

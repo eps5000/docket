@@ -59,6 +59,8 @@ import {
 import type { ContextService, ReadContext, ServiceDeps } from './contracts.js';
 import { currentWorkflow } from './agent-files.js';
 import { inScopeOf, labelsOf } from './decisions.js';
+import { applicableGrants, rejectedGrants } from './owner-grants.js';
+import { canDeliverAnswer } from './messages.js';
 import { BlockIndex, activeLead, coordinatorParkOf, currentSteps, requireItem } from './model.js';
 import { contextResolutions } from './problems.js';
 import { knownGapsView } from './epic-readiness.js';
@@ -133,6 +135,8 @@ export function createContextService(deps: ServiceDeps): ContextService {
 interface Full {
   item: Bundle['item'];
   decisions: Decision[];
+  grants: NonNullable<Bundle['grants']>;
+  grant_rejections: NonNullable<Bundle['grant_rejections']>;
   epic: Bundle['epic'];
   labels: Bundle['labels'];
   blockers: Bundle['blockers'];
@@ -165,13 +169,15 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
 
   const question = sql
     .prepare(
-      `SELECT id, text, created_at, answer, answered_at, answer_choice FROM questions
+      `SELECT id, run_id, asked_by, text, created_at, answer, answered_at, answer_choice FROM questions
        WHERE item_id = ? AND withdrawn_at IS NULL AND (answered_at IS NULL OR read_by_agent_at IS NULL)
        ORDER BY created_at DESC LIMIT 1`,
     )
     .get(row.id) as
     | {
         id: string;
+        run_id: string | null;
+        asked_by: string;
         text: string;
         created_at: string;
         answer: string | null;
@@ -307,15 +313,31 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
             id: question.id,
             text: question.text,
             asked_at: question.created_at,
-            answer: question.answer,
+            answer: canDeliverAnswer(db, r.actor, {
+              run_id: question.run_id,
+              item_id: row.id,
+              asked_by: question.asked_by,
+            })
+              ? question.answer
+              : null,
             answered_at: question.answered_at,
-            ...choiceField(question.answer_choice),
+            ...choiceField(
+              canDeliverAnswer(db, r.actor, {
+                run_id: question.run_id,
+                item_id: row.id,
+                asked_by: question.asked_by,
+              })
+                ? question.answer_choice
+                : null,
+            ),
           }
         : null,
       version: row.version,
       unread_owner_notes: notes.n,
     },
     decisions: inScopeOf(db, { ...row, labels }),
+    grants: applicableGrants(r, id),
+    grant_rejections: rejectedGrants(r, id),
     epic: epicRow ? { id: epicRow.id, title: epicRow.title, outcome_md: epicRow.outcome_md } : null,
     labels: labelRows.map((l) => ({ name: l.name, brief_md: l.brief_md })),
     blockers,
@@ -473,6 +495,8 @@ export function assemble(
   const b: Bundle = {
     item: full.item,
     decisions: [],
+    grants: [],
+    ...(full.grant_rejections.items.length > 0 ? { grant_rejections: full.grant_rejections } : {}),
     epic: null,
     labels: [],
     blockers: [...unresolved],
@@ -504,6 +528,11 @@ export function assemble(
     pending.set(
       'decisions',
       `${plural(full.decisions.length, 'decision')} in scope; read them with list_decisions in_scope_of ${id}`,
+    );
+  if (full.grants.length > 0)
+    pending.set(
+      'grants',
+      `${plural(full.grants.length, 'typed grant')} in scope; read them with list_grants ${id}`,
     );
   if (full.epic)
     pending.set('epic', `epic ${full.epic.id} outcome; read it with get_item ${full.epic.id}`);
@@ -603,6 +632,18 @@ export function assemble(
       done('decisions', restMarker(i));
     }
     break;
+  }
+
+  // 3a. The epic's outcome.
+  if (room) pending.delete('grants');
+  for (let i = 0; room && i < full.grants.length; i++) {
+    b.grants!.push(full.grants[i]!);
+    if (fits()) continue;
+    b.grants!.pop();
+    done(
+      'grants',
+      `${i} of ${plural(full.grants.length, 'typed grant')} shown; read them with list_grants ${id}`,
+    );
   }
 
   // 3a. The epic's outcome.

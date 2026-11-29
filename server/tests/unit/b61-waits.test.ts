@@ -92,7 +92,7 @@ const split = (actor: Actor, id: string, extra: Partial<SplitInput>) =>
 const askUnowned = (id: string) =>
   d.write(coordinator, (w, s) =>
     s.messages.askOwner(w, { id, ...askForm('Should this synthetic story ship first?') }),
-  ).question_id;
+  ).question_id!;
 const withdraw = (question_id: string) =>
   d.write(coordinator, (w, s) =>
     s.messages.withdraw(w, { question_id, reason: REASON, coordinator: CO }),
@@ -149,7 +149,7 @@ describe('a withdrawn question and the wait', () => {
       s.messages.askOwner(w, { id, ...askForm('Should this synthetic story ship first?') }),
     );
     park(run, 'Waiting for an answer.', { person: true });
-    withdraw(question_id);
+    withdraw(question_id!);
     expect(getRun(d.server.runtime.db, run)!.state).toBe('parked');
 
     d.write({ ...worker, run_id: run }, (w, s) => s.runs.resume(w, { run_id: run }));

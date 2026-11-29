@@ -618,6 +618,40 @@ export const decisionRecordSchema = z.object({
 });
 export type DecisionRecord = z.infer<typeof decisionRecordSchema>;
 
+/** Explicit owner authority, separate from historical free-form decisions. */
+export const ownerGrantSchema = z.object({
+  id: z.string(),
+  project: z.string(),
+  scope: z.object({ kind: z.enum(['project', 'epic', 'item']), id: z.string().nullable() }),
+  descendants: z.array(z.string()),
+  source_event_seq: z.number().int(),
+  source_version: z.number().int(),
+  source_ref: z.string(),
+  source_kind: z.enum(['decision', 'answer', 'ready', 'instruction']),
+  operation: z.string(),
+  target: z.string(),
+  environment: z.string(),
+  role: z.string(),
+  required_outcome: z.string(),
+  red_lines: z.array(
+    z.object({
+      operation: z.string(),
+      target: z.string().optional(),
+      environment: z.string().optional(),
+    }),
+  ),
+  delegated_choices: z.array(z.string()),
+  owner_only_choices: z.array(z.string()),
+  max_uses: z.number().int(),
+  uses_taken: z.number().int(),
+  expires_at: z.string(),
+  status: z.enum(['active', 'superseded', 'withdrawn']),
+  supersedes_id: z.string().nullable(),
+  confirmed_at: z.string(),
+  version: z.number().int(),
+});
+export type OwnerGrant = z.infer<typeof ownerGrantSchema>;
+
 export const contextBudgetSchema = z.enum(['small', 'medium', 'large']);
 
 export const contextBundleSchema = z.object({
@@ -638,6 +672,22 @@ export const contextBundleSchema = z.object({
     .extend({ unread_owner_notes: z.number().int() }),
   /** Active, in scope; owner first. */
   decisions: z.array(decisionRecordSchema),
+  /** Active typed grants in scope; historical decision prose never appears here as authority. */
+  grants: z.array(ownerGrantSchema).optional(),
+  /** Bounded reasons why an in-scope active record cannot authorize work. */
+  grant_rejections: z
+    .object({
+      items: z
+        .array(
+          z.object({
+            grant_id: z.string(),
+            reason: z.enum(['expired', 'invalid_source', 'conflict']),
+          }),
+        )
+        .max(8),
+      truncated: z.boolean(),
+    })
+    .optional(),
   epic: z.object({ id: z.string(), title: z.string(), outcome_md: z.string() }).nullable(),
   labels: z.array(z.object({ name: z.string(), brief_md: z.string() })),
   blockers: z.array(

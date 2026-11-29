@@ -116,6 +116,7 @@ describe('the service stubs', () => {
       'claim',
       'release',
       'startRun',
+      'recoverSession',
       'heartbeat',
       'finish',
       'recordSignal',
@@ -181,7 +182,15 @@ describe('the service stubs', () => {
     humanReview: ['declare', 'update', 'ownerAdd', 'ownerUpdate', 'ownerRemove'],
     packets: ['submit', 'getReview', 'deferredReviews', 'screen', 'refresh', 'markStale'],
     reviewDecisions: ['decide', 'createFollowUp'],
-    messages: ['markDelivered', 'askOwner', 'answer', 'addOwnerNote', 'withdraw'],
+    messages: [
+      'markDelivered',
+      'askOwner',
+      'answer',
+      'addOwnerNote',
+      'withdraw',
+      'acknowledgeRelay',
+      'recordRelayAttempt',
+    ],
     // US11 (B10, T100).
     recovery: [
       'report',
@@ -208,7 +217,19 @@ describe('the service stubs', () => {
     backup: ['status', 'trouble', 'runNow'],
     diagnostics: ['calls'],
     // US5 (B12, T114).
-    decisions: ['publish', 'list', 'withdraw', 'confirm', 'acknowledge'],
+    decisions: [
+      'publish',
+      'list',
+      'withdraw',
+      'confirm',
+      'acknowledge',
+      'listGrants',
+      'confirmGrant',
+      'withdrawGrant',
+      'reserveGrant',
+      'reconcileGrant',
+      'recordDelegatedChoice',
+    ],
     context: ['getContext'],
     // US7 (B14, T124–T125).
     documents: ['put', 'stage', 'commitUpload', 'content'],

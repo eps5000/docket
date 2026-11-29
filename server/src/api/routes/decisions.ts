@@ -10,6 +10,22 @@ import type { Env, Hono } from 'hono';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 export function decisionsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
+  defineRoute(api, 'grants.list', deps, ({ services, read, query }) => ({
+    grants: services.decisions.listGrants(read, query.item_id),
+  }));
+
+  defineRoute(api, 'grants.confirm', deps, ({ services, mutate, body }) => {
+    const { result, mutation_id } = mutate((w) => services.decisions.confirmGrant(w, body));
+    return { mutation_id, grant: result };
+  });
+
+  defineRoute(api, 'grants.withdraw', deps, ({ services, mutate, params, body }) => {
+    const { result, mutation_id } = mutate((w) =>
+      services.decisions.withdrawGrant(w, params.id, body.expected_version),
+    );
+    return { mutation_id, grant: result };
+  });
+
   defineRoute(api, 'decisions.list', deps, ({ services, read, query }) =>
     services.decisions.list(read, {
       project: query.project,

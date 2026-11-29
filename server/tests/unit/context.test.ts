@@ -339,7 +339,7 @@ describe('read-only: notes counted, never delivered', () => {
     expect(context(item).bundle.item.unread_owner_notes).toBe(2);
   });
 
-  it('shows an answered, unread question with its answer, and leaves it unread', () => {
+  it('redacts an answered, unread question from an unrelated context read', () => {
     const item = create({ title: 'Asked' });
     d.sql
       .prepare(
@@ -348,8 +348,8 @@ describe('read-only: notes counted, never delivered', () => {
       )
       .run(item, T, T, T);
     const { bundle, text } = context(item);
-    expect(bundle.item.open_question).toMatchObject({ id: 'q_1', answer: 'Metric.' });
-    expect(text).toContain('answer: Metric.');
+    expect(bundle.item.open_question).toMatchObject({ id: 'q_1', answer: null });
+    expect(text).not.toContain('answer: Metric.');
     expect(
       d.row<{ r: string | null }>("SELECT read_by_agent_at AS r FROM questions WHERE id = 'q_1'").r,
     ).toBeNull();

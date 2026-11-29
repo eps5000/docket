@@ -54,6 +54,7 @@ import {
   type StoredEvent,
 } from './model.js';
 import { inScopeOf } from './decisions.js';
+import { canDeliverAnswer } from './messages.js';
 import { assertDesignCleared } from './design-review.js';
 import { activeSessionOf } from './onboarding-tag.js';
 import {
@@ -1332,13 +1333,15 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
 
     const openQuestion = sql
       .prepare(
-        `SELECT id, text, created_at, answer, answered_at, answer_choice FROM questions
+        `SELECT id, run_id, asked_by, text, created_at, answer, answered_at, answer_choice FROM questions
          WHERE item_id = ? AND withdrawn_at IS NULL AND (answered_at IS NULL OR read_by_agent_at IS NULL)
          ORDER BY created_at DESC LIMIT 1`,
       )
       .get(row.id) as
       | {
           id: string;
+          run_id: string | null;
+          asked_by: string;
           text: string;
           created_at: string;
           answer: string | null;
@@ -1346,6 +1349,21 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           answer_choice: string | null;
         }
       | undefined;
+    const answerDeliverable =
+      !!openQuestion &&
+      canDeliverAnswer(
+        db,
+        r.actor,
+        {
+          run_id: openQuestion.run_id,
+          item_id: row.id,
+          asked_by: openQuestion.asked_by,
+        },
+        input.coordinator_dispatch_id,
+      );
+    // The owner may revisit the answer they wrote. Only the authenticated
+    // asking agent can receive and consume its one-time delivery receipt.
+    const answerVisible = r.actor.kind === 'owner' || answerDeliverable;
     const notes = sql
       .prepare(
         'SELECT id, text, created_at FROM owner_notes WHERE item_id = ? AND read_by_agent_at IS NULL ORDER BY created_at, id',
@@ -1597,9 +1615,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
             id: openQuestion.id,
             text: openQuestion.text,
             asked_at: openQuestion.created_at,
-            answer: openQuestion.answer,
+            answer: answerVisible ? openQuestion.answer : null,
             answered_at: openQuestion.answered_at,
-            ...choiceField(openQuestion.answer_choice),
+            ...choiceField(answerVisible ? openQuestion.answer_choice : null),
           }
         : null,
       ...(row.split_from ? { split_from: row.split_from } : {}),
@@ -1622,7 +1640,10 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
     // Owner notes and an answer are returned once, then marked read (§5.7): only what was shown.
     const deliveredNotes = wanted('unread_owner_notes') ? notes.map((n) => n.id) : [];
     const deliveredAnswer =
-      wanted('open_question') && openQuestion && openQuestion.answered_at !== null
+      wanted('open_question') &&
+      openQuestion &&
+      openQuestion.answered_at !== null &&
+      answerDeliverable
         ? openQuestion.id
         : null;
     const delivery: DeliveryReceipt | null =
@@ -1631,6 +1652,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
             item_id: row.id,
             owner_note_ids: deliveredNotes,
             question_id: deliveredAnswer,
+            coordinator_dispatch_id: input.coordinator_dispatch_id,
             delivered_to: actorName({ ...r.actor, label: input.agent_label ?? r.actor.label }),
           }
         : null;

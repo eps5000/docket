@@ -78,6 +78,12 @@ test.describe('questions', () => {
       id: 'RCP-17',
       run_id,
       ...askForm('Keep the selected week in the URL or in local storage?'),
+      gap: {
+        kind: 'non_action',
+        category: 'product_behavior',
+        choice: 'Where the selected week is remembered',
+        boundary: 'Owner decision on planner navigation behavior',
+      },
     });
 
     await page.goto('/');

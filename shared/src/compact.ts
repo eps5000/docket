@@ -807,6 +807,21 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
       if (d.rationale_md) lines.push(...block('why', d.rationale_md, `${I1}    `));
     }
   }
+  if (ctx.grants && ctx.grants.length > 0) {
+    lines.push('typed owner grants:');
+    for (const grant of ctx.grants) {
+      lines.push(
+        `${I1}- ${grant.id} ${grant.operation} in ${grant.environment}; expires ${formatTime(grant.expires_at, now)}; uses ${grant.uses_taken}/${grant.max_uses}`,
+      );
+    }
+  }
+  if (ctx.grant_rejections && ctx.grant_rejections.items.length > 0) {
+    lines.push('typed grant holds:');
+    for (const hold of ctx.grant_rejections.items)
+      lines.push(`${I1}- ${hold.grant_id}: ${hold.reason}`);
+    if (ctx.grant_rejections.truncated)
+      lines.push(`${I1}- more held grants; read a larger context`);
+  }
   if (ctx.epic) {
     lines.push(`epic ${ctx.epic.id} ${ctx.epic.title}`);
     if (ctx.epic.outcome_md) lines.push(...block('outcome', ctx.epic.outcome_md));
@@ -1394,6 +1409,7 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
   },
   release_lead: (r) => s('release_lead', r.item),
   start_run: (r, a) => s('start_run', { run_id: r.run_id, id: str(a.id) }),
+  recover_run_session: (r) => s('recover_run_session', r),
   heartbeat: (r, a, now) =>
     s('heartbeat', {
       run_id: str(a.run_id),
@@ -1507,7 +1523,23 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
     }
     return lines.join('\n');
   },
-  ask_owner: (r, a) => s('ask_owner', { id: str(a.id), question_id: r.question_id }),
+  ask_owner: (r, a) =>
+    r.covered
+      ? `Covered by typed owner grant ${r.covered.grant_id} v${r.covered.version}; recheck at action time.`
+      : s('ask_owner', { id: str(a.id), question_id: r.question_id }),
+  ack_question_relay: (r) => s('ack_question_relay', { question_id: r.question_id }),
+  record_question_relay_attempt: (r) => s('record_question_relay_attempt', r),
+  list_grants: (r) =>
+    [
+      s('list_grants', { count: r.grants.length }),
+      ...r.grants.map(
+        (g) =>
+          `${I1}- ${g.id} ${g.operation} in ${g.environment}; uses ${g.uses_taken}/${g.max_uses}`,
+      ),
+    ].join('\n'),
+  reserve_grant_action: (r) => s('reserve_grant_action', r),
+  reconcile_grant_action: (r) => s('reconcile_grant_action', r),
+  record_delegated_choice: (r) => s('record_delegated_choice', r),
   publish_decision: (r) =>
     s('publish_decision', {
       decision_id: r.decision.id,

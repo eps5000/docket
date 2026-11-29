@@ -209,6 +209,11 @@ export const VALID_ARGS: Record<ToolName, Record<string, unknown>> = {
   claim_lead: { id: 'RCP-17', agent_label: 'orca-w3' },
   release_lead: { id: 'RCP-14', run_id: 'run_01JA', reason: 'Stopping before the work is done.' },
   start_run: { id: 'RCP-14', parent_run_id: 'run_01JA', agent_label: 'units-worker' },
+  recover_run_session: {
+    target_run_id: 'run_01JA',
+    previous_session_id: 'old-session',
+    role: 'implementer',
+  },
   heartbeat: { run_id: 'run_01JA' },
   finish_run: { run_id: 'run_01JA', result: 'finished', summary: 'Built the list.' },
   park_run: {
@@ -258,6 +263,32 @@ export const VALID_ARGS: Record<ToolName, Record<string, unknown>> = {
   },
   get_review: { id: 'RCP-12' },
   ask_owner: { id: 'RCP-14', ...askForm('Per serving or per 100 g?') },
+  ack_question_relay: {
+    question_id: 'q_example',
+    coordinator: 'orca',
+    agent_label: 'orca',
+    dispatch_id: 'ctx_example',
+  },
+  record_question_relay_attempt: {
+    relay_id: 'qrl_example',
+    attempt_key: 'attempt-1',
+    dispatch_id: 'ctx_example',
+  },
+  list_grants: { item_id: 'RCP-14' },
+  reserve_grant_action: {
+    item_id: 'RCP-14',
+    operation: 'install',
+    target: 'RCP-14',
+    environment: 'test',
+    role: 'worker',
+    action_key: 'test-action-1',
+  },
+  reconcile_grant_action: { reservation_id: 'guse_example', status: 'committed' },
+  record_delegated_choice: {
+    reservation_id: 'guse_example',
+    choice_index: 0,
+    reason_code: 'fit',
+  },
   publish_decision: {
     project: 'RCP',
     scope: { kind: 'epic', id: 'RCP-1' },

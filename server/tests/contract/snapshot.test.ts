@@ -85,8 +85,8 @@ describe('initialize', () => {
 });
 
 describe('tools/list: names and descriptions (§5)', () => {
-  it('lists exactly 51 tools, in MCP_SPEC §5 order', () => {
-    expect(tools).toHaveLength(51);
+  it('lists exactly 58 tools, in MCP_SPEC §5 order', () => {
+    expect(tools).toHaveLength(58);
     expect(tools.map((t) => t.name)).toEqual(specDescriptions().map(([name]) => name));
   });
 
@@ -116,6 +116,7 @@ const READ_TOOLS = [
   'get_changes',
   'get_digest',
   'get_review',
+  'list_grants',
   'list_decisions',
   'recovery_report',
   'get_agent_files',
@@ -141,7 +142,7 @@ describe('tools/list: annotations (§3)', () => {
   it('the §3 counts hold: 14 read tools, 36 mutating', () => {
     expect(SPEC).toContain('`true` for the 14 read tools');
     expect(SPEC).toContain('accepted only by the 36 mutating tools');
-    expect(READ_TOOLS).toHaveLength(14);
+    expect(READ_TOOLS).toHaveLength(15);
   });
 });
 
@@ -170,7 +171,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
       'limit',
     ],
   ],
-  get_item: [['id'], ['view', 'fields', 'agent_label']],
+  get_item: [['id'], ['view', 'fields', 'agent_label', 'coordinator_dispatch_id']],
   get_context: [['id'], ['budget']],
   dependency_subgraph: [['id'], ['depth', 'direction', 'delay_days']],
   deferred_reviews: [[], ['project', 'cursor', 'limit']],
@@ -244,6 +245,10 @@ const INPUTS: Record<string, [string[], string[]]> = {
     ['id', 'parent_run_id'],
     ['agent_label', 'workspace', 'orchestrator', 'brief', 'brief_document_version_id', 'external'],
   ],
+  recover_run_session: [
+    ['target_run_id', 'previous_session_id', 'role'],
+    ['agent_label', 'dispatch_id'],
+  ],
   heartbeat: [
     ['run_id'],
     ['current_step_id', 'note', 'workspace', 'resources_started', 'resources_released', 'external'],
@@ -305,9 +310,18 @@ const INPUTS: Record<string, [string[], string[]]> = {
   ],
   get_review: [['id'], []],
   ask_owner: [
-    ['id', 'question', 'context', 'why_it_matters', 'options', 'recommendation_reason'],
+    ['id', 'question', 'context', 'why_it_matters', 'options', 'recommendation_reason', 'gap'],
     ['details'],
   ],
+  ack_question_relay: [['question_id', 'coordinator', 'agent_label', 'dispatch_id'], []],
+  record_question_relay_attempt: [['relay_id', 'attempt_key', 'dispatch_id'], []],
+  list_grants: [['item_id'], []],
+  reserve_grant_action: [
+    ['item_id', 'operation', 'target', 'environment', 'role', 'action_key'],
+    [],
+  ],
+  reconcile_grant_action: [['reservation_id', 'status'], ['receipt']],
+  record_delegated_choice: [['reservation_id', 'choice_index', 'reason_code'], []],
   publish_decision: [
     ['project', 'scope', 'title', 'decision'],
     ['rationale', 'supersedes'],
@@ -374,6 +388,7 @@ const OUTPUTS: Record<string, string[]> = {
   claim_lead: ['run_id', 'item', 'lease_expires_at'],
   release_lead: ['item'],
   start_run: ['run_id'],
+  recover_run_session: ['target_run_id', 'role', 'recovered'],
   heartbeat: ['run_state', 'lease_expires_at', 'resources'],
   finish_run: ['run_state'],
   park_run: ['run_state', 'resume_ready'],
@@ -391,7 +406,19 @@ const OUTPUTS: Record<string, string[]> = {
   report_commit: ['recorded', 'stale_packets'],
   submit_packet: ['packet_id', 'round', 'display_id', 'item'],
   get_review: ['rounds'],
-  ask_owner: ['question_id'],
+  ask_owner: [],
+  ack_question_relay: ['question_id', 'coordinator', 'acknowledged_at'],
+  record_question_relay_attempt: ['relay_id', 'attempt_count', 'state'],
+  list_grants: ['grants'],
+  reserve_grant_action: ['reservation_id', 'grant_id', 'status', 'lease_expires_at'],
+  reconcile_grant_action: ['reservation_id', 'status'],
+  record_delegated_choice: [
+    'reservation_id',
+    'grant_id',
+    'grant_version',
+    'choice_index',
+    'recorded',
+  ],
   publish_decision: ['decision'],
   list_decisions: ['items', 'next_cursor'],
   withdraw_decision: [],
@@ -429,6 +456,7 @@ const OPTIONAL_OUTPUTS: Record<string, string[]> = {
     'inferred_types',
     'resource_inventory',
   ], // decisions 53, 56, 58, 61, 62, 64, 65: only while they apply
+  ask_owner: ['question_id', 'covered'],
   submit_packet: ['held_undeclared', 'held_design'],
   declare_shared_changes: ['design_hold'],
   update_run_status: ['parked_until'], // decision 44: while a coordinator's park holds
@@ -450,7 +478,14 @@ describe('tools/list: input schemas (§3, §5)', () => {
     const schema = input(name);
     expect(schema.type).toBe('object');
     expect(schema.additionalProperties, 'strict inputs (B3 resolution 4)').toBe(false);
-    const common = MUTATING.includes(name) ? ['run_id', 'idempotency_key'] : ['run_id'];
+    const common =
+      name === 'recover_run_session'
+        ? []
+        : name === 'record_question_relay_attempt' || name === 'ack_question_relay'
+          ? ['idempotency_key']
+          : MUTATING.includes(name)
+            ? ['run_id', 'idempotency_key']
+            : ['run_id'];
     const props = Object.keys(schema.properties ?? {});
     expect(props.sort()).toEqual([...new Set([...required, ...optional, ...common])].sort());
     expect((schema.required ?? []).sort()).toEqual(required.sort());
@@ -472,13 +507,19 @@ describe('tools/list: input schemas (§3, §5)', () => {
     }
   });
 
-  it('every mutating tool accepts idempotency_key and run_id; reads accept run_id only', () => {
-    expect(MUTATING).toHaveLength(36);
+  it('session recovery and relay bookkeeping reject run_id before the parked-run signal hook', () => {
+    expect(MUTATING).toHaveLength(42);
     for (const t of tools) {
       const props = input(t.name).properties!;
-      expect(props.run_id, t.name).toBeDefined();
+      if (
+        ['record_question_relay_attempt', 'ack_question_relay', 'recover_run_session'].includes(
+          t.name,
+        )
+      )
+        expect(props.run_id).toBeUndefined();
+      else expect(props.run_id, t.name).toBeDefined();
       // Their limits are in §3 and enforced by validation; the definitions stay lean (decision 40).
-      if (MUTATING.includes(t.name))
+      if (MUTATING.includes(t.name) && t.name !== 'recover_run_session')
         expect(props.idempotency_key, t.name).toEqual({ type: 'string' });
       else expect(props.idempotency_key, t.name).toBeUndefined();
     }
@@ -836,7 +877,7 @@ describe('text-only sessions (§3 Results)', () => {
     expect(await t.a.getPrompt(args)).toEqual(await other.getPrompt(args));
   });
 
-  it('lists the same 51 tools, in order, with the §5 descriptions verbatim', () => {
+  it('lists the same 58 tools, in order, with the §5 descriptions verbatim', () => {
     expect(t.b.getServerVersion()?.name).toBe('docket');
     expect(textTools.map((x) => x.name)).toEqual(specDescriptions().map(([name]) => name));
     for (const [name, description] of specDescriptions()) {

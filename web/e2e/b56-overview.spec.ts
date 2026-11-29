@@ -253,10 +253,14 @@ test('a real worktree an agent left: at risk, owned by its coordinator, badge un
   const before = await badgeCount(page);
   const agent = await connectAgent('claude-agent-sdk');
   try {
+    const who = await agent.call('whoami');
+    expect(who.isError, who.text).toBe(false);
+    const session_id = who.structured.session_id as string;
+    expect(session_id).toMatch(/^[A-Za-z0-9_-]+$/);
     const claim = await agent.call('claim_lead', {
       id: 'RCP-17',
       agent_label: 'b56-w1',
-      orchestrator: { name: 'orca', dispatch_id: 'ctx_b56' },
+      orchestrator: { name: 'orca', dispatch_id: 'ctx_b56', session_id },
       workspace: { path: 'C:/work/b56-left', branch: 'b56-left' },
     });
     expect(claim.isError, claim.text).toBe(false);

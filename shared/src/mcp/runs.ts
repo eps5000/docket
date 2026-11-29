@@ -53,6 +53,8 @@ export const orchestratorInput = z.strictObject({
   dispatch_id: objectId.optional(),
   task_id: objectId.optional(),
   run_id: objectId.optional(),
+  /** Server-issued MCP session ID obtained by the coordinator from whoami. */
+  session_id: text(64).optional(),
 });
 
 /** UTF-8 bytes of a value's JSON (no TextEncoder: shared builds without DOM or Node types). */
@@ -232,6 +234,23 @@ export const startRunInput = mutationInput({
   ...recoveryFields,
 }).superRefine(oneBrief);
 export const startRunOutput = mutationOutput({ run_id: z.string() });
+
+// Session recovery does not name `run_id`: the MCP pre-handler must not
+// signal or resume a parked run before the old-session proof is checked.
+export const recoverRunSessionInput = z.strictObject({
+  target_run_id: runIdField,
+  previous_session_id: text(64),
+  role: z.enum(['implementer', 'coordinator']),
+  // Older stored coordinator names may be 100 characters even though new
+  // claims are capped at 40; recovery must preserve their answer path.
+  agent_label: text(100).optional(),
+  dispatch_id: objectId.optional(),
+});
+export const recoverRunSessionOutput = mutationOutput({
+  target_run_id: z.string(),
+  role: z.enum(['implementer', 'coordinator']),
+  recovered: z.literal(true),
+});
 
 // ---- heartbeat ----
 

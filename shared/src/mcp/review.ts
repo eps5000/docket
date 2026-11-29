@@ -13,6 +13,7 @@ import {
 import {
   commitSha,
   cursor,
+  idempotencyKey,
   itemId,
   mutationInput,
   mutationOutput,
@@ -32,6 +33,7 @@ import {
   decisionRecordSchema,
   eventRowSchema,
   itemSummarySchema,
+  ownerGrantSchema,
   provenanceSchema,
   reviewKindSchema,
 } from './types.js';
@@ -206,6 +208,29 @@ export const getReviewOutput = readOutput({
 
 // ---- ask_owner ----
 
+const exactActionField = z
+  .string()
+  .trim()
+  .min(1)
+  .max(300)
+  .refine((s) => !s.includes('*'));
+export const ownerGapSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('action'),
+    operation: exactActionField,
+    target: exactActionField,
+    environment: exactActionField,
+    role: exactActionField,
+    uncovered_field: z.string().trim().min(1).max(100),
+  }),
+  z.strictObject({
+    kind: z.literal('non_action'),
+    category: z.enum(['product_behavior', 'work_scope', 'priority', 'review_feedback']),
+    choice: z.string().trim().min(1).max(300),
+    boundary: z.string().trim().min(1).max(500),
+  }),
+]);
+
 export const askOwnerInput = mutationInput({
   id: itemId,
   question: text(QUESTION_FORM.question),
@@ -217,8 +242,76 @@ export const askOwnerInput = mutationInput({
     .max(QUESTION_FORM.options_max),
   recommendation_reason: text(QUESTION_FORM.recommendation_reason),
   details: text(QUESTION_FORM.details).optional(),
+  gap: ownerGapSchema,
 }).superRefine(checkQuestionForm);
-export const askOwnerOutput = mutationOutput({ question_id: z.string() });
+export const askOwnerOutput = mutationOutput({
+  question_id: z.string().optional(),
+  covered: z.object({ grant_id: z.string(), version: z.number().int() }).optional(),
+});
+
+export const listGrantsInput = readInput({ item_id: itemId });
+export const listGrantsOutput = readOutput({ grants: z.array(ownerGrantSchema) });
+export const reserveGrantInput = mutationInput({
+  item_id: itemId,
+  operation: exactActionField,
+  target: exactActionField,
+  environment: exactActionField,
+  role: exactActionField,
+  action_key: exactActionField,
+});
+export const reserveGrantOutput = mutationOutput({
+  reservation_id: z.string(),
+  grant_id: z.string(),
+  status: z.enum(['reserved', 'committed', 'uncertain', 'canceled']),
+  lease_expires_at: z.string(),
+});
+export const reconcileGrantInput = mutationInput({
+  reservation_id: objectId,
+  status: z.enum(['committed', 'uncertain']),
+  receipt: z.string().trim().min(1).max(500).optional(),
+});
+export const reconcileGrantOutput = mutationOutput({
+  reservation_id: z.string(),
+  status: z.enum(['reserved', 'committed', 'uncertain', 'canceled']),
+});
+export const recordDelegatedChoiceInput = mutationInput({
+  reservation_id: objectId,
+  choice_index: z.number().int().min(0).max(49),
+  reason_code: z.enum(['fit', 'clarity', 'reversibility', 'owner_preference']),
+});
+export const recordDelegatedChoiceOutput = mutationOutput({
+  reservation_id: z.string(),
+  grant_id: z.string(),
+  grant_version: z.number().int(),
+  choice_index: z.number().int(),
+  recorded: z.literal(true),
+});
+// Coordinator acknowledgment also must never signal the implementer run.
+export const ackQuestionRelayInput = z.strictObject({
+  question_id: objectId,
+  coordinator: z.string().trim().min(1).max(100),
+  agent_label: z.string().trim().min(1).max(100),
+  dispatch_id: z.string().regex(/^ctx_[A-Za-z0-9_-]{1,96}$/),
+  idempotency_key: idempotencyKey.optional(),
+});
+// Coordinator bookkeeping must reject run_id: a mutating call naming a parked
+// implementer run would resume it before the tool handler executes.
+export const recordQuestionRelayAttemptInput = z.strictObject({
+  relay_id: objectId,
+  attempt_key: z.string().trim().min(1).max(100),
+  dispatch_id: z.string().regex(/^ctx_[A-Za-z0-9_-]{1,96}$/),
+  idempotency_key: idempotencyKey.optional(),
+});
+export const recordQuestionRelayAttemptOutput = mutationOutput({
+  relay_id: z.string(),
+  attempt_count: z.number().int(),
+  state: z.enum(['pending', 'acknowledged', 'withdrawn']),
+});
+export const ackQuestionRelayOutput = mutationOutput({
+  question_id: z.string(),
+  coordinator: z.string(),
+  acknowledged_at: z.string(),
+});
 
 // ---- publish_decision ----
 
