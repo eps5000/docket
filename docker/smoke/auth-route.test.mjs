@@ -127,7 +127,7 @@ test('task layout requires every precreated directory and refuses redirected des
   });
 });
 
-test('Claude MCP config is written only after empty layout gate and pinned by hash', async () => {
+test('postwrite Claude MCP verification rechecks route, task layout and exact hash', async () => {
   await fixture(async ({ userHome, projectRoot, profile }) => {
     for (const name of TASK_DIRECTORIES) await mkdir(path.join(profile, name));
     const route = await validateRoute({
@@ -141,21 +141,60 @@ test('Claude MCP config is written only after empty layout gate and pinned by ha
     const policy = nativeContainmentCandidate({
       surface: 'claude',
       mcpUrl: PILOT_MCP_URL,
-      profile,
+      profile: route.profile,
     });
-    await assert.rejects(verifyTaskMcpConfig({ policy, profile }), /STOP_TASK_MCP_CONFIG_MISMATCH/);
+    const input = { policy, route, projectRoot, userHome };
+    await assert.rejects(verifyTaskMcpConfig(input), /STOP_TASK_MCP_CONFIG_MISMATCH/);
     const filename = policy.flags.at(-1);
-    await writeFile(filename, JSON.stringify({ mcpServers: policy.mcpServers }));
-    assert.equal(
-      (await verifyTaskMcpConfig({ policy, profile })).decision,
-      'CONFIG_CANDIDATE_ONLY',
-    );
+    const canonical = JSON.stringify({ mcpServers: policy.mcpServers });
+    await writeFile(filename, canonical);
+    assert.equal((await verifyTaskMcpConfig(input)).decision, 'CONFIG_CANDIDATE_ONLY');
     await assert.rejects(
       validateTaskLayout({ route, projectRoot, userHome }),
       /STOP_TASK_DIRECTORY_NOT_EMPTY/,
     );
     await writeFile(filename, JSON.stringify({ mcpServers: { docket: { url: PILOT_MCP_URL } } }));
-    await assert.rejects(verifyTaskMcpConfig({ policy, profile }), /STOP_TASK_MCP_CONFIG_MISMATCH/);
+    await assert.rejects(verifyTaskMcpConfig(input), /STOP_TASK_MCP_CONFIG_MISMATCH/);
+    await writeFile(filename, canonical);
+
+    for (const name of ['.credentials.json', 'settings.json']) {
+      const added = path.join(profile, 'claude', name);
+      await writeFile(added, 'FAKE_TEST_ONLY');
+      await assert.rejects(verifyTaskMcpConfig(input), /STOP_TASK_MCP_CONFIG_MISMATCH/);
+      await rm(added);
+    }
+    const stray = path.join(profile, 'stray');
+    await writeFile(stray, 'FAKE_TEST_ONLY');
+    await assert.rejects(verifyTaskMcpConfig(input), /STOP_TASK_PROFILE_CONTENTS/);
+    await rm(stray);
+    const tempStray = path.join(profile, 'temp', 'stray');
+    await writeFile(tempStray, 'FAKE_TEST_ONLY');
+    await assert.rejects(verifyTaskMcpConfig(input), /STOP_TASK_DIRECTORY_NOT_EMPTY/);
+    await rm(tempStray);
+
+    const defaultClaude = path.join(userHome, '.claude');
+    await mkdir(defaultClaude);
+    await writeFile(path.join(defaultClaude, 'mcp.json'), canonical);
+    await rm(path.join(profile, 'claude'), { recursive: true });
+    await symlink(
+      defaultClaude,
+      path.join(profile, 'claude'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    await assert.rejects(verifyTaskMcpConfig(input), /STOP_TASK_DIRECTORY_UNSAFE/);
+    await rm(path.join(profile, 'claude'));
+    await mkdir(path.join(profile, 'claude'));
+    await writeFile(filename, canonical);
+    assert.equal((await verifyTaskMcpConfig(input)).decision, 'CONFIG_CANDIDATE_ONLY');
+
+    await assert.rejects(
+      verifyTaskMcpConfig({ ...input, route: { ...route, profile: projectRoot } }),
+      /STOP_PROFILE_OVERLAP/,
+    );
+    await assert.rejects(
+      verifyTaskMcpConfig({ ...input, route: { ...route, mcpUrl: 'http://127.0.0.1:7420/mcp' } }),
+      /STOP_DISPOSABLE_MCP_ROUTE/,
+    );
   });
 });
 

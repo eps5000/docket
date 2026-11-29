@@ -69,8 +69,8 @@ export async function validateRoute({ surface, profile, projectRoot, userHome, m
   return { surface, profile: realProfile, mcpUrl };
 }
 
-/** Read-only gate: the operator creates these directories under a task-only identity. */
-export async function validateTaskLayout({ route, projectRoot, userHome }) {
+/** Read-only gate shared by empty preflight and the exact postwrite config check. */
+async function inspectTaskLayout({ route, projectRoot, userHome, allowedClaudeMcpHash }) {
   if (!route) throw new Error('STOP_TASK_LAYOUT_ROUTE');
   const checked = await validateRoute({
     surface: route.surface,
@@ -97,10 +97,36 @@ export async function validateTaskLayout({ route, projectRoot, userHome }) {
     const entries = await readdir(expected).catch(() => {
       throw new Error('STOP_TASK_DIRECTORY_UNREADABLE');
     });
-    if (entries.length !== 0) throw new Error('STOP_TASK_DIRECTORY_NOT_EMPTY');
+    if (name === 'claude' && allowedClaudeMcpHash) {
+      if (entries.length !== 1 || entries[0] !== 'mcp.json')
+        throw new Error('STOP_TASK_MCP_CONFIG_MISMATCH');
+      const filename = path.join(expected, 'mcp.json');
+      const observed = await fileDigest(filename);
+      if (observed.presence !== 'file' || observed.sha256 !== allowedClaudeMcpHash)
+        throw new Error('STOP_TASK_MCP_CONFIG_MISMATCH');
+      const realFile = normalized(
+        await realpath(filename).catch(() => {
+          throw new Error('STOP_TASK_MCP_CONFIG_MISMATCH');
+        }),
+      );
+      const realDirectoryAfter = normalized(
+        await realpath(expected).catch(() => {
+          throw new Error('STOP_TASK_MCP_CONFIG_MISMATCH');
+        }),
+      );
+      if (realFile !== normalized(filename) || realDirectoryAfter !== actual)
+        throw new Error('STOP_TASK_MCP_CONFIG_MISMATCH');
+    } else if (entries.length !== 0) {
+      throw new Error('STOP_TASK_DIRECTORY_NOT_EMPTY');
+    }
     directories[name] = actual;
   }
-  return directories;
+  return { route: checked, directories };
+}
+
+/** Read-only pre-issue gate: every task directory must still be empty. */
+export async function validateTaskLayout({ route, projectRoot, userHome }) {
+  return (await inspectTaskLayout({ route, projectRoot, userHome })).directories;
 }
 
 async function fileDigest(filename) {
@@ -260,20 +286,26 @@ export function nativeContainmentCandidate({ surface, mcpUrl, profile }) {
 }
 
 /** Hash-only check after the approved launcher writes the exact task-only HTTP config. */
-export async function verifyTaskMcpConfig({ policy, profile }) {
-  const expected = nativeContainmentCandidate({
-    surface: 'claude',
-    mcpUrl: PILOT_MCP_URL,
-    profile,
-  });
-  if (JSON.stringify(policy) !== JSON.stringify(expected))
-    throw new Error('STOP_NATIVE_POLICY_MISMATCH');
-  const expectedBytes = JSON.stringify({ mcpServers: expected.mcpServers });
+export async function verifyTaskMcpConfig({ policy, route, projectRoot, userHome }) {
+  if (route?.surface !== 'claude' && route?.surface !== 'orca-claude')
+    throw new Error('STOP_CLAUDE_MCP_CONFIG');
+  const expectedServers = { docket: { type: 'http', url: PILOT_MCP_URL } };
+  const expectedBytes = JSON.stringify({ mcpServers: expectedServers });
   const expectedHash = createHash('sha256').update(expectedBytes).digest('hex');
-  const observed = await fileDigest(expected.flags.at(-1));
-  if (observed.presence !== 'file' || observed.sha256 !== expectedHash)
-    throw new Error('STOP_TASK_MCP_CONFIG_MISMATCH');
-  return { decision: 'CONFIG_CANDIDATE_ONLY', sha256: observed.sha256 };
+  const checked = await inspectTaskLayout({
+    route,
+    projectRoot,
+    userHome,
+    allowedClaudeMcpHash: expectedHash,
+  });
+  const expectedPolicy = nativeContainmentCandidate({
+    surface: checked.route.surface,
+    mcpUrl: checked.route.mcpUrl,
+    profile: checked.route.profile,
+  });
+  if (JSON.stringify(policy) !== JSON.stringify(expectedPolicy))
+    throw new Error('STOP_NATIVE_POLICY_MISMATCH');
+  return { decision: 'CONFIG_CANDIDATE_ONLY', sha256: expectedHash };
 }
 
 /** Bounded synthetic evidence only; caller-supplied observations are never runtime proof. */

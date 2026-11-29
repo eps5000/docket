@@ -109,9 +109,12 @@ The safe source-only order for the future Claude launcher is: validate an
 empty task layout; acquire the approved lease; write only
 `<profile>/claude/mcp.json` with the exact HTTP Docket entry; verify its
 hash with `verifyTaskMcpConfig`; then start the reviewed native process.
-The empty-layout check is a pre-issue gate and is not repeated after the
-config is written. A task identity and action-time file integrity check must
-protect the gap between these steps. The helper returns only
+Build the policy and config path from `validateRoute`'s canonical `route.profile`
+string, including on Windows. `verifyTaskMcpConfig` revalidates the route and
+profile root, rejects links or redirected directories, requires the five other
+task directories to remain empty, and permits exactly the pinned `mcp.json`
+inside `claude/`. If this check or any subsequent identity check fails, the
+broker revokes the lease with STOP before launch. The helper returns only
 `CONFIG_CANDIDATE_ONLY`; it never writes the file or authorizes launch.
 
 Any task-only broker lease must be short-lived, least-privilege, bound to the
