@@ -189,16 +189,18 @@ test('a real-length question: card and dialog at both sizes, axe, the recommenda
   expect(again.structured.item).toMatchObject({ open_question: null });
 });
 
-test('the ticket: keyboard to another option with a note, and a text-only client sees it', async ({
+test('the ticket: keyboard to another option with a note, and the asking text-only client sees it', async ({
   ownerPage: page,
 }) => {
   const textOnly = await connectAgent('claude-code');
   try {
-    // An Inbox item with no lead: asking needs no claim.
-    const asked = await textOnly.call('ask_owner', { id: 'RCP-20', ...LONG });
+    const claim = await textOnly.call('claim_lead', { id: 'RCP-17', agent_label: 'e2e-text-only' });
+    expect(claim.isError, claim.text).toBe(false);
+    const run_id = claim.structured.run_id as string;
+    const asked = await textOnly.call('ask_owner', { id: 'RCP-17', run_id, ...LONG });
     expect(asked.isError, asked.text).toBe(false);
 
-    await page.goto('/items/RCP-20');
+    await page.goto('/items/RCP-17');
     const banner = page.locator('[data-banner="question"]');
     await expect(banner.locator('.q-rec')).toContainText('Use their usual portions');
     await banner.getByRole('button', { name: /^Answer/ }).click();
@@ -213,7 +215,7 @@ test('the ticket: keyboard to another option with a note, and a text-only client
       'Chose: Keep the original portions. Note: Sharing should stay simple.',
     );
 
-    const got = await textOnly.call('get_item', { id: 'RCP-20' });
+    const got = await textOnly.call('get_item', { id: 'RCP-17', run_id });
     expect(got.text).toContain(
       'answer: Chose: Keep the original portions. Note: Sharing should stay simple.',
     );
@@ -223,9 +225,8 @@ test('the ticket: keyboard to another option with a note, and a text-only client
 });
 
 test('Something else: needs text, then goes as a free-text answer', async ({ ownerPage: page }) => {
-  const asked = await codex.call('ask_owner', { id: 'RCP-16', ...LONG });
-  expect(asked.isError, asked.text).toBe(false);
-  await page.goto('/items/RCP-16');
+  const run_id = await ask('RCP-17');
+  await page.goto('/items/RCP-17');
   await page
     .locator('[data-banner="question"]')
     .getByRole('button', { name: /^Answer/ })
@@ -240,7 +241,7 @@ test('Something else: needs text, then goes as a free-text answer', async ({ own
   await dialog.getByLabel('Your answer').fill('Show both amounts side by side.');
   await dialog.getByRole('button', { name: 'Send answer' }).click();
   await expect(page.locator('.callout.answered')).toContainText('Show both amounts side by side.');
-  const got = await codex.call('get_item', { id: 'RCP-16' });
+  const got = await codex.call('get_item', { id: 'RCP-17', run_id });
   const q = (got.structured.item as { open_question: Record<string, unknown> }).open_question;
   expect(q.answer).toBe('Show both amounts side by side.');
   expect(q).not.toHaveProperty('choice');
