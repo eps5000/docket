@@ -413,6 +413,127 @@ test('synthetic Dispatch getter is snapshotted once before request and launch', 
   });
 });
 
+test('lease expiry and revoke getters are snapshotted once before use', async () => {
+  await fixture(async ({ script, options }) => {
+    let expiryReads = 0;
+    let revokeReads = 0;
+    const provider = fakeProvider({
+      changeLease: (lease) => ({
+        ...lease,
+        get expiresAtMs() {
+          return expiryReads++ === 0 ? lease.issuedAtMs + 60_000 : Number.MAX_SAFE_INTEGER;
+        },
+        get revoke() {
+          revokeReads += 1;
+          return lease.revoke;
+        },
+      }),
+    });
+    const launcher = createSyntheticFixtureLauncher({ script, profile: options.profile });
+    let calls = 0;
+    await assert.rejects(
+      runSyntheticBrokeredLaunch({
+        ...options,
+        provider,
+        launcher,
+        clock: () => 1_800_000_000_000 + (calls++ === 0 ? 0 : 600_000),
+      }),
+      /STOP_FAKE_LEASE_EXPIRED/,
+    );
+    assert.equal(expiryReads, 1);
+    assert.equal(revokeReads, 1);
+    assert.deepEqual(provider.revoked, ['STOP']);
+  });
+
+  await fixture(async ({ options }) => {
+    let expiryReads = 0;
+    const provider = fakeProvider({
+      changeLease: (lease) => ({
+        ...lease,
+        get expiresAtMs() {
+          return expiryReads++ === 0 ? lease.issuedAtMs + 60_000 : Number.MAX_SAFE_INTEGER;
+        },
+      }),
+    });
+    let calls = 0;
+    await assert.rejects(
+      runFakeBrokeredPilot({
+        ...options,
+        provider,
+        clock: () => 1_800_000_000_000 + (calls++ === 0 ? 0 : 600_000),
+      }),
+      /STOP_FAKE_LEASE_EXPIRED/,
+    );
+    assert.equal(expiryReads, 1);
+    assert.deepEqual(provider.revoked, ['STOP']);
+  });
+});
+
+test('wrong-profile launcher, aborted signal and throwing binding stop before issue', async () => {
+  await fixture(async ({ script, options }) => {
+    const provider = fakeProvider();
+    const launcher = createSyntheticFixtureLauncher({ script, profile: options.profile });
+    const wrong = createSyntheticFixtureLauncher({ script, profile: options.userHome });
+    await assert.rejects(
+      runSyntheticBrokeredLaunch({ ...options, provider, launcher: wrong }),
+      /STOP_SYNTHETIC_LAUNCHER/,
+    );
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(
+      runSyntheticBrokeredLaunch({ ...options, provider, launcher, signal: controller.signal }),
+      /STOP_SYNTHETIC_ABORT/,
+    );
+    await assert.rejects(
+      runSyntheticBrokeredLaunch({ ...options, provider, launcher, signal: {} }),
+      /STOP_SYNTHETIC_ABORT/,
+    );
+    const throwingBinding = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error('FAKE_DETAIL');
+        },
+      },
+    );
+    await assert.rejects(
+      runSyntheticBrokeredLaunch({
+        ...options,
+        provider,
+        launcher,
+        surface: 'orca-codex',
+        dispatchBinding: throwingBinding,
+      }),
+      /STOP_DISPATCH_BINDING/,
+    );
+    assert.equal(provider.issued.length, 0);
+  });
+});
+
+test('throwing lease proxy yields a bounded STOP without a child', async () => {
+  await fixture(async ({ output, script, options }) => {
+    const provider = fakeProvider({
+      changeLease: () =>
+        new Proxy(
+          {},
+          {
+            get(_target, property) {
+              if (property === 'then') return undefined;
+              throw new Error('FAKE_PROVIDER_DETAIL');
+            },
+          },
+        ),
+    });
+    const launcher = createSyntheticFixtureLauncher({ script, profile: options.profile });
+    await assert.rejects(
+      runSyntheticBrokeredLaunch({ ...options, provider, launcher }),
+      (error) => error.message === 'STOP_FAKE_LEASE_INVALID',
+    );
+    assert.deepEqual(provider.revoked, []);
+    await assert.rejects(readFile(output, 'utf8'), { code: 'ENOENT' });
+  });
+});
+
 test('synthetic lease mismatch, abort, expiry and child failure revoke on STOP', async () => {
   await fixture(async ({ script, options }) => {
     const launcher = createSyntheticFixtureLauncher({ script, profile: options.profile });

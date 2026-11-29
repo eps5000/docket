@@ -106,6 +106,8 @@ inheritance, or Dispatch. That needs separate action-time proof.
 
 The fake lease is checked against its request, including a positive lifetime
 of no more than five minutes, before the key enters the fixture environment.
+Lease fields and the revoke function are read once into a frozen snapshot so
+caller getters cannot change the expiry, key or callback after validation.
 The clock is checked again before launch and after the child exits. A caller
 abort before issue prevents issuance. After issue, abort, invalid lease,
 launch failure, expiry or hash drift requests `revoke('STOP')` **when the
