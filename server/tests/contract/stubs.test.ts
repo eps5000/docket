@@ -103,6 +103,13 @@ export const US1_TOOLS: readonly ToolName[] = [
   'propose_resolution',
   // Decision 40 (B48); content in digest.test.ts.
   'get_digest',
+  // DKT-36 typed owner grants and run-bound answer relays.
+  'ack_question_relay',
+  'record_question_relay_attempt',
+  'list_grants',
+  'reserve_grant_action',
+  'reconcile_grant_action',
+  'record_delegated_choice',
 ];
 const STUB_TOOLS = TOOL_NAMES.filter((n) => !US1_TOOLS.includes(n));
 

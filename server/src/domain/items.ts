@@ -1333,7 +1333,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
 
     const openQuestion = sql
       .prepare(
-        `SELECT id, run_id, text, created_at, answer, answered_at, answer_choice FROM questions
+        `SELECT id, run_id, asked_by, text, created_at, answer, answered_at, answer_choice FROM questions
          WHERE item_id = ? AND withdrawn_at IS NULL AND (answered_at IS NULL OR read_by_agent_at IS NULL)
          ORDER BY created_at DESC LIMIT 1`,
       )
@@ -1341,6 +1341,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       | {
           id: string;
           run_id: string | null;
+          asked_by: string;
           text: string;
           created_at: string;
           answer: string | null;
@@ -1350,10 +1351,16 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       | undefined;
     const answerVisible =
       openQuestion &&
-      canDeliverAnswer(db, r.actor, {
-        run_id: openQuestion.run_id,
-        item_id: row.id,
-      });
+      canDeliverAnswer(
+        db,
+        r.actor,
+        {
+          run_id: openQuestion.run_id,
+          item_id: row.id,
+          asked_by: openQuestion.asked_by,
+        },
+        input.coordinator_dispatch_id,
+      );
     const notes = sql
       .prepare(
         'SELECT id, text, created_at FROM owner_notes WHERE item_id = ? AND read_by_agent_at IS NULL ORDER BY created_at, id',
@@ -1639,6 +1646,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
             item_id: row.id,
             owner_note_ids: deliveredNotes,
             question_id: deliveredAnswer,
+            coordinator_dispatch_id: input.coordinator_dispatch_id,
             delivered_to: actorName({ ...r.actor, label: input.agent_label ?? r.actor.label }),
           }
         : null;

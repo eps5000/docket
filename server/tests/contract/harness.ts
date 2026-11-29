@@ -258,11 +258,15 @@ export const VALID_ARGS: Record<ToolName, Record<string, unknown>> = {
   },
   get_review: { id: 'RCP-12' },
   ask_owner: { id: 'RCP-14', ...askForm('Per serving or per 100 g?') },
-  ack_question_relay: { question_id: 'q_example', coordinator: 'orca' },
+  ack_question_relay: {
+    question_id: 'q_example',
+    coordinator: 'orca',
+    agent_label: 'orca',
+    dispatch_id: 'ctx_example',
+  },
   record_question_relay_attempt: {
     relay_id: 'qrl_example',
     attempt_key: 'attempt-1',
-    run_id: 'run_example',
     dispatch_id: 'ctx_example',
   },
   list_grants: { item_id: 'RCP-14' },

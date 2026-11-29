@@ -105,19 +105,17 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   get_review:
     "Read the owner's review decisions, round by round. 'changes' notes became steps or Bugs (result_ref); approved items stay approved; deferred items aren't verified.",
   ask_owner:
-    'Supply a validated action gap or explicit non-action class. Covered actions return a grant; uncovered material choices create one question. IDs, paths and links go in details. Answers are bound to the asking run or named coordinator.',
-  ack_question_relay:
-    'Acknowledge the named coordinator answer relay without reading the answer or authorizing an action.',
+    'Ask one typed owner question. Covered actions return a grant; answers stay bound to the asking run or recorded coordinator.',
+  ack_question_relay: 'Acknowledge a recorded coordinator relay without reading its answer.',
   record_question_relay_attempt:
-    'Relay sender: record one idempotent delivery attempt before sending a bounded answer pointer. Never carries answer text.',
-  list_grants:
-    'List explicit typed owner grants in scope with source provenance, expiry and use count. Historical decision prose is not authority.',
+    'Relay client: record an idempotent attempt before sending an answer pointer.',
+  list_grants: 'List current typed owner grants and provenance; prose is not authority.',
   reserve_grant_action:
-    'Reserve one exact protected action under a stable action key before acting. An unknown external outcome holds its slot.',
+    'Reserve one exact protected action before execution; uncertain outcomes hold the slot.',
   reconcile_grant_action:
-    'Record an external receipt or an uncertain outcome for the reserving run. Do not infer a retry from expiry.',
+    "Record the reserving run's receipt or uncertain outcome; expiry never permits retry.",
   record_delegated_choice:
-    'Record a reversible choice by index under your current owner grant reservation. The activity names the grant and reason category without private details.',
+    'Record a delegated choice by index and bounded reason under a current reservation.',
   publish_decision:
     'Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You can supersede an agent decision; only the owner changes owner decisions.',
   list_decisions:

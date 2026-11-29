@@ -97,8 +97,8 @@ describe('update_run_status with park_minutes', () => {
     expect(row().state).toBe('open');
   });
 
-  it('keeps the tool count at 51', () => {
-    expect(TOOLS).toHaveLength(51);
+  it('includes the six DKT-36 tools in the catalog', () => {
+    expect(TOOLS).toHaveLength(57);
   });
 });
 

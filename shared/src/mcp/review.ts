@@ -13,6 +13,7 @@ import {
 import {
   commitSha,
   cursor,
+  idempotencyKey,
   itemId,
   mutationInput,
   mutationOutput,
@@ -285,15 +286,21 @@ export const recordDelegatedChoiceOutput = mutationOutput({
   choice_index: z.number().int(),
   recorded: z.literal(true),
 });
-export const ackQuestionRelayInput = mutationInput({
+// Coordinator acknowledgment also must never signal the implementer run.
+export const ackQuestionRelayInput = z.strictObject({
   question_id: objectId,
   coordinator: z.string().trim().min(1).max(100),
+  agent_label: z.string().trim().min(1).max(100),
+  dispatch_id: z.string().regex(/^ctx_[A-Za-z0-9_-]{1,96}$/),
+  idempotency_key: idempotencyKey.optional(),
 });
-export const recordQuestionRelayAttemptInput = mutationInput({
+// Coordinator bookkeeping must reject run_id: a mutating call naming a parked
+// implementer run would resume it before the tool handler executes.
+export const recordQuestionRelayAttemptInput = z.strictObject({
   relay_id: objectId,
   attempt_key: z.string().trim().min(1).max(100),
-  run_id: objectId,
   dispatch_id: z.string().regex(/^ctx_[A-Za-z0-9_-]{1,96}$/),
+  idempotency_key: idempotencyKey.optional(),
 });
 export const recordQuestionRelayAttemptOutput = mutationOutput({
   relay_id: z.string(),

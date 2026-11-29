@@ -242,7 +242,6 @@ export function createRelay({
         await docket.recordRelayAttempt({
           relayId: pending.relay_id,
           attemptKey: pending.request_id,
-          runId: pending.run_id,
           dispatchId: pending.dispatch_id,
           signal,
         });
@@ -367,7 +366,6 @@ export function createRelay({
       ...(relayEvent
         ? {
             relay_id: relayEvent.relay_id,
-            run_id: lead.run_id,
             dispatch_id: lead.orchestrator?.dispatch_id,
           }
         : {}),

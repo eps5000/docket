@@ -26,6 +26,7 @@ export const reviewHandlers: Pick<
       ctx.services.messages.acknowledgeRelay(w, {
         question_id: args.question_id,
         coordinator: args.coordinator,
+        dispatch_id: args.dispatch_id,
       }),
     ),
   record_question_relay_attempt: (args, ctx) =>
@@ -33,7 +34,6 @@ export const reviewHandlers: Pick<
       ctx.services.messages.recordRelayAttempt(w, {
         relay_id: args.relay_id,
         attempt_key: args.attempt_key,
-        run_id: args.run_id,
         dispatch_id: args.dispatch_id,
       }),
     ),

@@ -171,7 +171,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
       'limit',
     ],
   ],
-  get_item: [['id'], ['view', 'fields', 'agent_label']],
+  get_item: [['id'], ['view', 'fields', 'agent_label', 'coordinator_dispatch_id']],
   get_context: [['id'], ['budget']],
   dependency_subgraph: [['id'], ['depth', 'direction', 'delay_days']],
   deferred_reviews: [[], ['project', 'cursor', 'limit']],
@@ -309,8 +309,8 @@ const INPUTS: Record<string, [string[], string[]]> = {
     ['id', 'question', 'context', 'why_it_matters', 'options', 'recommendation_reason', 'gap'],
     ['details'],
   ],
-  ack_question_relay: [['question_id', 'coordinator'], []],
-  record_question_relay_attempt: [['relay_id', 'attempt_key', 'run_id', 'dispatch_id'], []],
+  ack_question_relay: [['question_id', 'coordinator', 'agent_label', 'dispatch_id'], []],
+  record_question_relay_attempt: [['relay_id', 'attempt_key', 'dispatch_id'], []],
   list_grants: [['item_id'], []],
   reserve_grant_action: [
     ['item_id', 'operation', 'target', 'environment', 'role', 'action_key'],
@@ -473,7 +473,12 @@ describe('tools/list: input schemas (§3, §5)', () => {
     const schema = input(name);
     expect(schema.type).toBe('object');
     expect(schema.additionalProperties, 'strict inputs (B3 resolution 4)').toBe(false);
-    const common = MUTATING.includes(name) ? ['run_id', 'idempotency_key'] : ['run_id'];
+    const common =
+      name === 'record_question_relay_attempt' || name === 'ack_question_relay'
+        ? ['idempotency_key']
+        : MUTATING.includes(name)
+          ? ['run_id', 'idempotency_key']
+          : ['run_id'];
     const props = Object.keys(schema.properties ?? {});
     expect(props.sort()).toEqual([...new Set([...required, ...optional, ...common])].sort());
     expect((schema.required ?? []).sort()).toEqual(required.sort());
@@ -495,11 +500,13 @@ describe('tools/list: input schemas (§3, §5)', () => {
     }
   });
 
-  it('every mutating tool accepts idempotency_key and run_id; reads accept run_id only', () => {
+  it('mutations accept idempotency keys; relay bookkeeping rejects run_id before the parked-run signal hook', () => {
     expect(MUTATING).toHaveLength(41);
     for (const t of tools) {
       const props = input(t.name).properties!;
-      expect(props.run_id, t.name).toBeDefined();
+      if (t.name === 'record_question_relay_attempt' || t.name === 'ack_question_relay')
+        expect(props.run_id).toBeUndefined();
+      else expect(props.run_id, t.name).toBeDefined();
       // Their limits are in §3 and enforced by validation; the definitions stay lean (decision 40).
       if (MUTATING.includes(t.name))
         expect(props.idempotency_key, t.name).toEqual({ type: 'string' });

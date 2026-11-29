@@ -60,19 +60,39 @@ interface QuestionRow {
 }
 
 /** A read by another agent cannot consume or reveal the asking run's answer. */
+function recordedCoordinator(run: { orchestrator: string | null } | undefined) {
+  if (!run?.orchestrator) return null;
+  try {
+    const value = JSON.parse(run.orchestrator) as { name?: unknown; dispatch_id?: unknown };
+    return typeof value.name === 'string' &&
+      /^[^\r\n]{1,100}$/.test(value.name) &&
+      typeof value.dispatch_id === 'string' &&
+      /^ctx_[A-Za-z0-9_-]{1,96}$/.test(value.dispatch_id)
+      ? { name: value.name, dispatch_id: value.dispatch_id }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function canDeliverAnswer(
   db: Db,
   actor: Actor,
-  q: Pick<QuestionRow, 'run_id' | 'item_id'>,
+  q: Pick<QuestionRow, 'run_id' | 'item_id' | 'asked_by'>,
+  coordinatorDispatchId?: string,
 ): boolean {
   if (actor.kind !== 'agent') return false;
-  const item = requireItem(db, q.item_id);
   const run = q.run_id ? getRun(db, q.run_id) : undefined;
+  if (q.run_id === null) return callerName(db, actor) === q.asked_by;
+  if (!run || run.item_id !== q.item_id) return false;
   if (run && actor.run_id === run.id && actor.client === run.client) return true;
-  const name = actor.label ?? actor.client ?? '';
-  return run
-    ? namesCoordinator(db, item.project_key, run, name)
-    : projectCoordinators(db, item.project_key).includes(name);
+  const coordinator = recordedCoordinator(run);
+  return (
+    !!coordinator &&
+    actor.run_id === run.id &&
+    actor.label === coordinator.name &&
+    coordinatorDispatchId === coordinator.dispatch_id
+  );
 }
 
 const quote = (text: string, max = 80) =>
@@ -291,27 +311,28 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         inverse: [inverse],
       });
       const askingRun = q.run_id ? getRun(w.db, q.run_id) : undefined;
-      const configured = projectCoordinators(w.db, item.project_key);
-      const orchestrator = askingRun?.orchestrator
-        ? (JSON.parse(askingRun.orchestrator) as { name?: string }).name
-        : undefined;
-      const coordinator = orchestrator ?? configured[0];
+      const coordinator = recordedCoordinator(askingRun);
       if (coordinator) {
         const relayId = newId('qrl', ms(w.now));
         const relayInverse = w.insert('question_relays', {
           id: relayId,
           question_id: q.id,
-          coordinator,
+          coordinator: coordinator.name,
           state: 'pending',
           attempt_count: 0,
           acknowledged_at: null,
         });
         w.event({
           type: 'question.relayed',
-          summary: `Answer relay ${relayId} ready for named coordinator ${coordinator}`,
+          summary: `Answer relay ${relayId} ready for named coordinator ${coordinator.name}`,
           item_id: item.id,
           project_key: item.project_key,
-          data: { question_id: q.id, relay_id: relayId, coordinator, run_id: q.run_id },
+          data: {
+            question_id: q.id,
+            relay_id: relayId,
+            coordinator: coordinator.name,
+            run_id: q.run_id,
+          },
           objects: [{ kind: 'question', id: q.id }],
           inverse: [relayInverse],
         });
@@ -418,12 +439,19 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         if (receipt.question_id) {
           const q = sql
             .prepare(
-              'SELECT id, run_id FROM questions WHERE id = ? AND item_id = ? AND answered_at IS NOT NULL AND read_by_agent_at IS NULL',
+              'SELECT id, run_id, asked_by FROM questions WHERE id = ? AND item_id = ? AND answered_at IS NOT NULL AND read_by_agent_at IS NULL',
             )
             .get(receipt.question_id, receipt.item_id) as
-            { id: string; run_id: string | null } | undefined;
+            { id: string; run_id: string | null; asked_by: string } | undefined;
           if (q) {
-            if (!canDeliverAnswer(r.db, r.actor, { run_id: q.run_id, item_id: receipt.item_id }))
+            if (
+              !canDeliverAnswer(
+                r.db,
+                r.actor,
+                { run_id: q.run_id, item_id: receipt.item_id, asked_by: q.asked_by },
+                receipt.coordinator_dispatch_id,
+              )
+            )
               return;
             sql.prepare('UPDATE questions SET read_by_agent_at = ? WHERE id = ?').run(r.now, q.id);
             if (q.run_id) {
@@ -439,7 +467,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
     },
 
     acknowledgeRelay(w, input) {
-      if (w.actor.kind !== 'agent' || (w.actor.label ?? w.actor.client) !== input.coordinator) {
+      if (w.actor.kind !== 'agent' || w.actor.label !== input.coordinator) {
         throw new ToolError('forbidden', 'Only the named coordinator can acknowledge this relay.');
       }
       const relay = w.db.sqlite
@@ -463,10 +491,10 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       if (!q) throw new ToolError('not_found', 'Question no longer exists.');
       const item = requireItem(w.db, q.item_id);
       const askingRun = q.run_id ? getRun(w.db, q.run_id) : undefined;
+      const coordinator = recordedCoordinator(askingRun);
       if (
-        askingRun
-          ? !namesCoordinator(w.db, item.project_key, askingRun, input.coordinator)
-          : !projectCoordinators(w.db, item.project_key).includes(input.coordinator)
+        coordinator?.name !== input.coordinator ||
+        coordinator.dispatch_id !== input.dispatch_id
       ) {
         throw new ToolError(
           'forbidden',
@@ -521,15 +549,12 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           }
         | undefined;
       const run = q?.run_id ? getRun(w.db, q.run_id) : undefined;
-      const orchestrator = run?.orchestrator
-        ? (JSON.parse(run.orchestrator) as { name?: string; dispatch_id?: string })
-        : null;
+      const orchestrator = recordedCoordinator(run);
       if (
         !q?.answered_at ||
         q.withdrawn_at ||
         orchestrator?.name !== relay.coordinator ||
-        orchestrator.dispatch_id !== input.dispatch_id ||
-        run?.id !== input.run_id
+        orchestrator.dispatch_id !== input.dispatch_id
       ) {
         throw new ToolError('conflict', 'Relay target or answered question is no longer current.');
       }

@@ -26,7 +26,6 @@ const EDIT_KINDS = {
 
 /** Owner events whose type alone says what changed. */
 const BY_TYPE = {
-  'question.answered': 'answer',
   'owner_note.added': 'note',
   'review.decided': 'review',
   'resolution.decided': 'resolution',
@@ -114,7 +113,7 @@ export function classifyEvent(event) {
   // answer text; malformed or ambiguous relay summaries are never delivered.
   if (event.type === 'question.relayed') {
     const match =
-      /^Answer relay (qrl_[A-Za-z0-9_-]{1,96}) ready for named coordinator ([^\r\n]{1,40})$/.exec(
+      /^Answer relay (qrl_[A-Za-z0-9_-]{1,96}) ready for named coordinator ([^\r\n]{1,100})$/.exec(
         summary,
       );
     return match
@@ -132,7 +131,7 @@ export function classifyEvent(event) {
   const kinds = kindsFor(event.type, undone ? summary.slice('Undid: '.length) : summary);
   if (kinds.length === 0) return null;
   if (undone) return { kinds: ['undo'], immediate: false, expect: 'owner' };
-  return { kinds, immediate: event.type === 'question.answered', expect: 'owner' };
+  return { kinds, immediate: false, expect: 'owner' };
 }
 
 export const orderKinds = (kinds) => {

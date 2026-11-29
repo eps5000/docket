@@ -511,7 +511,7 @@ The format for each tool below:
 
 #### `get_item`
 **Description:** "Get one item: description, acceptance, blockers, checklist, runs, question and answer, owner notes, documents, packets, activity. Owner notes and answers are delivered once: read them now. view 'summary' for status only."
-- **Input:** `id`, `view?: 'summary'|'standard'|'full' = 'standard'`, `fields?: string[]`, `agent_label?` (used to attribute delivery).
+- **Input:** `id`, `view?: 'summary'|'standard'|'full' = 'standard'`, `fields?: string[]`, `agent_label?` (used to attribute delivery), `coordinator_dispatch_id?` (required with the original `run_id` and matching `agent_label` when a coordinator reads another run's answer).
 - **Output:** `{ item: Item }`.
 - **Step details** (decision 33; §5.12): `standard` shows each step's `source` and `has_details`, rendered as `· details`, and never the details text, so its budget (§3.2) is unchanged; `full` adds `details_md` and `details_version` to every step and prints the details under it.
 - **Errors:** `not_found`.
@@ -797,41 +797,41 @@ The format for each tool below:
 - **Output:** `{ rounds: [{ packet_id, round, state, stale, built_from_commit, submitted_at, decided_at, items: [{ hr_item_id, text, decision: { kind, note, into, follow, result_ref }|null }] }] }`.
 
 #### `ask_owner`
-**Description:** "Supply a validated action gap or explicit non-action class. Covered actions return a grant; uncovered material choices create one question. IDs, paths and links go in details. Answers are bound to the asking run or named coordinator."
+**Description:** "Ask one typed owner question. Covered actions return a grant; answers stay bound to the asking run or recorded coordinator."
 - **Input:** (decision 47, DKT-36) `id`, `question` (one plain sentence ending in `?`), `context` (what is going on, for someone who has not seen this work), `why_it_matters` (what is affected and why it needs the owner), `options` (2 to 4 of `{ label, description, consequences, recommended? }`, with `recommended: true` on exactly one and labels that differ), `recommendation_reason`, `details?` (technical notes, IDs and links), and required `gap`. An action gap names exact `operation`, `target`, `environment`, `role`, and the server-evaluated `uncovered_field`; a non-action gap names `category` (`product_behavior`, `work_scope`, `priority` or `review_feedback`), `choice` and `boundary`. A non-action answer never creates protected-action authority. Limits are in §3 Types.
 - **Plain-language guard:** every field except `details` is refused if it contains a Docket or tool ID (`dec_…`, `dv_…`, `run_…`, `q_…`, `ctx_…` and the other prefixes), a commit hash of 7 to 40 hex characters, a code path or a link. Ticket keys such as GF-243 are allowed. The check is deterministic and never judges reading level.
 - **Output:** `{ question_id }` for an uncovered choice, or `{ covered: { grant_id, version } }` when an exact active grant covers the action.
 - **Errors:** `validation` (a question is already open on this item, and the message says how to withdraw it; a field breaks the contract, named with what to fix). A call in the old single-text shape gets a `validation` error that spells out the new shape.
-- **The answer** arrives in `get_item` `open_question` for the asking run or a registered coordinator. Other reads cannot reveal or consume it. `answer` is readable text; a picked option reads `Chose: <label> (the recommended option). Note: <note>`, so text-only clients see it. Structured clients also get `choice: { option, recommended, note }`, absent for a free-text answer. Questions asked before decision 47 keep their text and have no `choice`.
+- **The answer** arrives in `get_item` `open_question` for the asking run or its exact recorded coordinator. The coordinator supplies the original `run_id`, matching `agent_label` and `coordinator_dispatch_id`; other reads cannot reveal or consume it. `answer` is readable text; a picked option reads `Chose: <label> (the recommended option). Note: <note>`, so text-only clients see it. Structured clients also get `choice: { option, recommended, note }`, absent for a free-text answer. Questions asked before decision 47 keep their text and have no `choice`.
 
 #### `ack_question_relay`
-**Description:** "Acknowledge the named coordinator answer relay without reading the answer or authorizing an action."
-- **Input:** `question_id`, `coordinator` (the registered recipient).
+**Description:** "Acknowledge a recorded coordinator relay without reading its answer."
+- **Input:** `question_id`, `coordinator`, matching `agent_label` and the original recorded `dispatch_id`. The schema rejects `run_id`, so an acknowledgment cannot resume the implementer run.
 - **Output:** `{ question_id, coordinator, acknowledged_at }`.
 - **Boundary:** acknowledgment requires a recorded delivery attempt and a currently registered coordinator; it leaves the answer unread and the asking run in `needs_input`.
 
 #### `record_question_relay_attempt`
-**Description:** "Relay sender: record one idempotent delivery attempt before sending a bounded answer pointer. Never carries answer text."
-- **Input:** `relay_id`, stable `attempt_key`, the original Docket `run_id` and its recorded `dispatch_id`. The relay client sends these after resolving the exact coordinator target.
+**Description:** "Relay client: record an idempotent attempt before sending an answer pointer."
+- **Input:** `relay_id`, stable `attempt_key` and the original recorded `dispatch_id`. The schema rejects `run_id`, so this bookkeeping write cannot resume a parked run.
 - **Output:** `{ relay_id, attempt_count, state }`. A repeat with the same key is idempotent; an unrelated run or dispatch is rejected.
 
 #### `list_grants`
-**Description:** "List explicit typed owner grants in scope with source provenance, expiry and use count. Historical decision prose is not authority."
+**Description:** "List current typed owner grants and provenance; prose is not authority."
 - **Input:** `item_id`.
 - **Output:** `{ grants: OwnerGrant[] }`. Each grant pins the owner source event and version, exact scope, action and expiry.
 
 #### `reserve_grant_action`
-**Description:** "Reserve one exact protected action under a stable action key before acting. An unknown external outcome holds its slot."
+**Description:** "Reserve one exact protected action before execution; uncertain outcomes hold the slot."
 - **Input:** `item_id`, exact `operation`, `target`, `environment`, `role`, and `action_key`.
 - **Output:** `{ reservation_id, grant_id, status, lease_expires_at }`. Replay of the same key returns the same reservation; expiry never proves an external action did not happen.
 
 #### `reconcile_grant_action`
-**Description:** "Record an external receipt or an uncertain outcome for the reserving run. Do not infer a retry from expiry."
+**Description:** "Record the reserving run's receipt or uncertain outcome; expiry never permits retry."
 - **Input:** `reservation_id`, `status: 'committed'|'uncertain'`, `receipt?` (required for committed).
 - **Output:** `{ reservation_id, status }`.
 
 #### `record_delegated_choice`
-**Description:** "Record a reversible choice by index under your current owner grant reservation. The activity names the grant and reason category without private details."
+**Description:** "Record a delegated choice by index and bounded reason under a current reservation."
 - **Input:** `reservation_id`, zero-based `choice_index`, `reason_code` (`fit`, `clarity`, `reversibility` or `owner_preference`).
 - **Output:** `{ reservation_id, grant_id, grant_version, choice_index, recorded: true }`. The reservation, owner provenance and grant are rechecked before the event is written.
 

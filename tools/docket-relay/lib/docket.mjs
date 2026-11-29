@@ -182,11 +182,10 @@ export function createDocket({ baseUrl, fetchImpl = fetch }) {
     },
 
     /** One idempotent logical send attempt, recorded before Orca receives a pointer. */
-    async recordRelayAttempt({ relayId, attemptKey, runId, dispatchId, signal } = {}) {
+    async recordRelayAttempt({ relayId, attemptKey, dispatchId, signal } = {}) {
       if (
         !/^qrl_[A-Za-z0-9_-]{1,96}$/.test(relayId ?? '') ||
         !/^[A-Za-z0-9_-]{1,100}$/.test(attemptKey ?? '') ||
-        !/^[A-Za-z0-9_-]{1,100}$/.test(runId ?? '') ||
         !/^ctx_[A-Za-z0-9_-]{1,96}$/.test(dispatchId ?? '')
       ) {
         throw new DocketError('invalid_relay_attempt');
@@ -216,7 +215,6 @@ export function createDocket({ baseUrl, fetchImpl = fetch }) {
             arguments: {
               relay_id: relayId,
               attempt_key: attemptKey,
-              run_id: runId,
               dispatch_id: dispatchId,
               idempotency_key: attemptKey,
             },

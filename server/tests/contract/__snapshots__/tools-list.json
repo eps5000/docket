@@ -329,7 +329,11 @@
         },
         "agent_label": {
           "type": "string",
-          "maxLength": 40
+          "maxLength": 100
+        },
+        "coordinator_dispatch_id": {
+          "type": "string",
+          "pattern": "^ctx_[A-Za-z0-9_-]{1,96}$"
         },
         "run_id": {
           "type": "string"
@@ -3703,7 +3707,7 @@
   },
   {
     "name": "ask_owner",
-    "description": "Supply a validated action gap or explicit non-action class. Covered actions return a grant; uncovered material choices create one question. IDs, paths and links go in details. Answers are bound to the asking run or named coordinator.",
+    "description": "Ask one typed owner question. Covered actions return a grant; answers stay bound to the asking run or recorded coordinator.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3890,7 +3894,7 @@
   },
   {
     "name": "ack_question_relay",
-    "description": "Acknowledge the named coordinator answer relay without reading the answer or authorizing an action.",
+    "description": "Acknowledge a recorded coordinator relay without reading its answer.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3901,15 +3905,22 @@
           "type": "string",
           "maxLength": 100
         },
-        "run_id": {
-          "type": "string"
+        "agent_label": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "dispatch_id": {
+          "type": "string",
+          "pattern": "^ctx_[A-Za-z0-9_-]{1,96}$"
         },
         "idempotency_key": {
           "type": "string"
         }
       },
       "required": [
+        "agent_label",
         "coordinator",
+        "dispatch_id",
         "question_id"
       ],
       "additionalProperties": false
@@ -3958,7 +3969,7 @@
   },
   {
     "name": "record_question_relay_attempt",
-    "description": "Relay sender: record one idempotent delivery attempt before sending a bounded answer pointer. Never carries answer text.",
+    "description": "Relay client: record an idempotent attempt before sending an answer pointer.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3968,9 +3979,6 @@
         "attempt_key": {
           "type": "string",
           "maxLength": 100
-        },
-        "run_id": {
-          "type": "string"
         },
         "dispatch_id": {
           "type": "string",
@@ -3983,8 +3991,7 @@
       "required": [
         "attempt_key",
         "dispatch_id",
-        "relay_id",
-        "run_id"
+        "relay_id"
       ],
       "additionalProperties": false
     },
@@ -4032,7 +4039,7 @@
   },
   {
     "name": "list_grants",
-    "description": "List explicit typed owner grants in scope with source provenance, expiry and use count. Historical decision prose is not authority.",
+    "description": "List current typed owner grants and provenance; prose is not authority.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4078,7 +4085,7 @@
   },
   {
     "name": "reserve_grant_action",
-    "description": "Reserve one exact protected action under a stable action key before acting. An unknown external outcome holds its slot.",
+    "description": "Reserve one exact protected action before execution; uncertain outcomes hold the slot.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4170,7 +4177,7 @@
   },
   {
     "name": "reconcile_grant_action",
-    "description": "Record an external receipt or an uncertain outcome for the reserving run. Do not infer a retry from expiry.",
+    "description": "Record the reserving run's receipt or uncertain outcome; expiry never permits retry.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4241,7 +4248,7 @@
   },
   {
     "name": "record_delegated_choice",
-    "description": "Record a reversible choice by index under your current owner grant reservation. The activity names the grant and reason category without private details.",
+    "description": "Record a delegated choice by index and bounded reason under a current reservation.",
     "inputSchema": {
       "type": "object",
       "properties": {

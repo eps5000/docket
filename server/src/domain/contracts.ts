@@ -190,6 +190,7 @@ export interface DeliveryReceipt {
   owner_note_ids: string[];
   /** The answered question whose answer was delivered. */
   question_id: string | null;
+  coordinator_dispatch_id?: string;
   /** Who it was delivered to ("Waiting for <agent> to read it"). */
   delivered_to: string;
 }
@@ -1016,12 +1017,12 @@ export interface MessagesService {
   /** Coordinator notification receipt; the answer itself remains unread. */
   acknowledgeRelay(
     w: WriteContext,
-    input: { question_id: string; coordinator: string },
+    input: { question_id: string; coordinator: string; dispatch_id: string },
   ): { question_id: string; coordinator: string; acknowledged_at: string };
   /** Relay sender's idempotent, privacy-safe record before an Orca send. */
   recordRelayAttempt(
     w: WriteContext,
-    input: { relay_id: string; attempt_key: string; run_id: string; dispatch_id: string },
+    input: { relay_id: string; attempt_key: string; dispatch_id: string },
   ): { relay_id: string; attempt_count: number; state: 'pending' | 'acknowledged' | 'withdrawn' };
 }
 

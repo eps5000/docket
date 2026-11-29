@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { waitCheckOnce } from '../../src/jobs/sweeper.js';
 import { askForm, tempDir, type TempDir } from '../helpers.js';
 import { ORIGIN } from '../integration/harness.js';
-import { expectOk, startHarness, type ContractHarness } from './harness.js';
+import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 const TOOL = join(import.meta.dirname, '..', '..', '..', 'tools', 'docket-relay', 'lib');
 const lib = (name: string) => import(/* @vite-ignore */ pathToFileURL(join(TOOL, name)).href);
@@ -188,6 +188,148 @@ describe('docket-relay on the real server', () => {
     expect(row).toEqual({ attempt_count: 1, state: 'pending', acknowledged_at: null });
     expect((await detail('RCP-17')).answer_unread).toBe(true);
     expect(JSON.stringify(sent)).not.toContain(SECRET);
+  });
+
+  it('records an attempt without resuming the original parked run', async () => {
+    h = await startHarness();
+    const claimed = await claim();
+    const sent: Sent[] = [];
+    const relay = makeRelay(sent);
+    await relay.pollOnce(undefined, 0);
+    const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
+    await api('POST', '/api/items/RCP-17/answer', {
+      question_id: asked.structured.question_id,
+      text: SECRET,
+    });
+    h.server.runtime.db.sqlite
+      .prepare("UPDATE runs SET state = 'parked' WHERE id = ?")
+      .run(claimed.structured.run_id);
+    const qrl = h.server.runtime.db.sqlite
+      .prepare('SELECT id FROM question_relays WHERE question_id = ?')
+      .get(asked.structured.question_id) as { id: string };
+    const relayClient = await h.connect({ name: 'docket-relay', version: '1.0' });
+    expectToolError(
+      await h.call(
+        'record_question_relay_attempt',
+        {
+          relay_id: qrl.id,
+          attempt_key: 'must-reject-run-signal',
+          dispatch_id: 'ctx_real1',
+          run_id: claimed.structured.run_id,
+        },
+        relayClient,
+      ),
+      'validation',
+    );
+    await step(relay);
+    expect(sent).toHaveLength(1);
+    expectToolError(
+      await h.call(
+        'ack_question_relay',
+        {
+          question_id: asked.structured.question_id,
+          coordinator: 'producer-x',
+          agent_label: 'producer-x',
+          dispatch_id: 'ctx_real1',
+          run_id: claimed.structured.run_id,
+        },
+        relayClient,
+      ),
+      'validation',
+    );
+    const state = h.server.runtime.db.sqlite
+      .prepare('SELECT state FROM runs WHERE id = ?')
+      .get(claimed.structured.run_id) as { state: string };
+    expect(state.state).toBe('parked');
+    expect((await detail('RCP-17')).answer_unread).toBe(true);
+  });
+
+  it('delivers a bounded relay for a synthetic 100-character recorded coordinator', async () => {
+    h = await startHarness();
+    const name = 'c'.repeat(100);
+    const claimed = await claim();
+    h.server.runtime.db.sqlite
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(JSON.stringify({ ...ORCHESTRATOR, name }), claimed.structured.run_id);
+    const sent: Sent[] = [];
+    const relay = makeRelay(sent);
+    await relay.pollOnce(undefined, 0);
+    const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
+    await api('POST', '/api/items/RCP-17/answer', {
+      question_id: asked.structured.question_id,
+      text: SECRET,
+    });
+    await step(relay);
+    expect(sent).toHaveLength(1);
+    const coordinator = await h.connect({ name: 'codex-mcp-client', version: '1.0.0' });
+    expectToolError(
+      await h.call(
+        'ack_question_relay',
+        {
+          question_id: asked.structured.question_id,
+          coordinator: name,
+          agent_label: 'wrong',
+          dispatch_id: 'ctx_real1',
+        },
+        coordinator,
+      ),
+      'forbidden',
+    );
+    expectToolError(
+      await h.call(
+        'ack_question_relay',
+        {
+          question_id: asked.structured.question_id,
+          coordinator: name,
+          agent_label: name,
+          dispatch_id: 'ctx_other',
+        },
+        coordinator,
+      ),
+      'forbidden',
+    );
+    expectOk(
+      await h.call(
+        'ack_question_relay',
+        {
+          question_id: asked.structured.question_id,
+          coordinator: name,
+          agent_label: name,
+          dispatch_id: 'ctx_real1',
+        },
+        coordinator,
+      ),
+    );
+    for (const fields of [
+      { run_id: 'run_other', agent_label: name, coordinator_dispatch_id: 'ctx_real1' },
+      {
+        run_id: claimed.structured.run_id,
+        agent_label: name,
+        coordinator_dispatch_id: 'ctx_other',
+      },
+      {
+        run_id: claimed.structured.run_id,
+        agent_label: 'wrong',
+        coordinator_dispatch_id: 'ctx_real1',
+      },
+    ]) {
+      const denied = expectOk(await h.call('get_item', { id: 'RCP-17', ...fields }, coordinator));
+      expect(JSON.stringify(denied.structured)).not.toContain(SECRET);
+      expect(denied.text).not.toContain(SECRET);
+    }
+    const read = expectOk(
+      await h.call(
+        'get_item',
+        {
+          id: 'RCP-17',
+          run_id: claimed.structured.run_id,
+          agent_label: name,
+          coordinator_dispatch_id: 'ctx_real1',
+        },
+        coordinator,
+      ),
+    );
+    expect(read.text).toContain(SECRET);
   });
 
   it('reuses one Docket attempt when an uncertain send retries the same Orca request', async () => {

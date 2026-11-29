@@ -43,7 +43,7 @@ describe('a parked run stays parked through reads (decision 42)', () => {
   it('covers every read-only tool, and get_item', () => {
     expect(READS).toContain('get_item');
     expect(READS).toContain('get_digest');
-    expect(READS.length).toBe(15);
+    expect(READS.length).toBe(16);
   });
 
   it.each(READS)('%s leaves its state, lease and park alone, with no event', async (name) => {

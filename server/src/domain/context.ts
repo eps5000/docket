@@ -169,7 +169,7 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
 
   const question = sql
     .prepare(
-      `SELECT id, run_id, text, created_at, answer, answered_at, answer_choice FROM questions
+      `SELECT id, run_id, asked_by, text, created_at, answer, answered_at, answer_choice FROM questions
        WHERE item_id = ? AND withdrawn_at IS NULL AND (answered_at IS NULL OR read_by_agent_at IS NULL)
        ORDER BY created_at DESC LIMIT 1`,
     )
@@ -177,6 +177,7 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
     | {
         id: string;
         run_id: string | null;
+        asked_by: string;
         text: string;
         created_at: string;
         answer: string | null;
@@ -312,12 +313,20 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
             id: question.id,
             text: question.text,
             asked_at: question.created_at,
-            answer: canDeliverAnswer(db, r.actor, { run_id: question.run_id, item_id: row.id })
+            answer: canDeliverAnswer(db, r.actor, {
+              run_id: question.run_id,
+              item_id: row.id,
+              asked_by: question.asked_by,
+            })
               ? question.answer
               : null,
             answered_at: question.answered_at,
             ...choiceField(
-              canDeliverAnswer(db, r.actor, { run_id: question.run_id, item_id: row.id })
+              canDeliverAnswer(db, r.actor, {
+                run_id: question.run_id,
+                item_id: row.id,
+                asked_by: question.asked_by,
+              })
                 ? question.answer_choice
                 : null,
             ),
