@@ -83,7 +83,19 @@ function fixture() {
     lastRunAt: now - 10 * 60_000,
   };
   let tree = { worktree: { id: workspaceId } };
-  let mapping = {
+  let mapping: {
+    version: number;
+    entries: {
+      epic_id: string;
+      automation_id: string;
+      workspace_id: string;
+      producer_run_id?: string;
+      recorded_dispatch_id?: string;
+      current_producer_dispatch_id?: string;
+      producer_orca_run_id?: string;
+      producer_workspace_id?: string;
+    }[];
+  } = {
     version: 1,
     entries: [
       {
@@ -461,21 +473,55 @@ describe('scoped Orca supervisor liveness inspection', () => {
 
   it('reports a disabled supervisor after an exact successful dispatch settled', async () => {
     const f = fixture();
+    const exactMapping = {
+      version: 1,
+      entries: [
+        {
+          epic_id: 'GF-231',
+          automation_id: 'dfc4d245-d983-4be8-a6e2-5bca12d98c3b',
+          workspace_id: workspaceId,
+          producer_run_id: 'run_claimed',
+          recorded_dispatch_id: 'ctx_exact',
+          current_producer_dispatch_id: 'ctx_exact',
+          producer_orca_run_id: 'run_orca',
+          producer_workspace_id: workerTree,
+        },
+      ],
+    };
+    f.mapping(exactMapping);
     const worker = f.getWorker() as {
       dispatch: Record<string, unknown>;
       projection: Record<string, unknown>;
       worker: Record<string, unknown>;
     };
-    f.worker({
+    const released = {
       ...worker,
       dispatch: { ...worker.dispatch, status: 'completed' },
       projection: {
         ...worker.projection,
         outcome: 'succeeded',
         liveness: { verdict: 'exited' },
+        resource: {
+          state: 'released',
+          id: 'wtr_exact',
+          ownerDispatchId: 'ctx_exact',
+          releaseState: 'released',
+          terminalState: 'released',
+        },
       },
       worker: { ...worker.worker, state: 'succeeded' },
-    });
+      terminalResource: {
+        id: 'wtr_exact',
+        ownershipState: 'released',
+        releaseState: 'released',
+        releaseCompletedAt: '2026-11-26T19:30:00Z',
+        releaseError: null,
+        retainedReason: null,
+        ownerDispatchId: 'ctx_exact',
+        worktreeId: workerTree,
+      },
+    };
+    f.worker(released);
     f.automation({
       id: 'dfc4d245-d983-4be8-a6e2-5bca12d98c3b',
       enabled: false,
@@ -483,13 +529,39 @@ describe('scoped Orca supervisor liveness inspection', () => {
       workspaceMode: 'existing',
       workspaceId,
     });
-    expect(await f.run()).toMatchObject({
+    const observed = await f.run();
+    expect(observed).toMatchObject({
       status: 'problem',
       reason: 'supervisor_disabled',
       dispatch: 'settled',
       suggested_observation: 'supervisor_disabled',
     });
+    expect(JSON.stringify(observed)).not.toContain('ctx_exact');
+    expect(JSON.stringify(observed)).not.toContain(path);
     expect(f.treeReads()).toBe(0);
+    f.worker({ ...released, terminalResource: null });
+    expect(await f.run()).toMatchObject({ status: 'hold', reason: 'dispatch_custody_unknown' });
+    f.worker({
+      ...released,
+      terminalResource: { ...released.terminalResource, releaseState: 'retained' },
+    });
+    expect(await f.run()).toMatchObject({ status: 'hold', reason: 'dispatch_custody_unknown' });
+    f.worker(released);
+    f.mapping({
+      ...exactMapping,
+      entries: [{ ...exactMapping.entries[0]!, producer_run_id: 'run_other' }],
+    });
+    expect(await f.run()).toMatchObject({ status: 'hold', reason: 'supervisor_mapping_unknown' });
+    f.mapping({
+      ...exactMapping,
+      entries: [{ ...exactMapping.entries[0]!, producer_orca_run_id: 'run_other' }],
+    });
+    expect(await f.run()).toMatchObject({ status: 'hold', reason: 'supervisor_mapping_unknown' });
+    f.mapping({
+      ...exactMapping,
+      entries: [{ ...exactMapping.entries[0]!, recorded_dispatch_id: 'ctx_other' }],
+    });
+    expect(await f.run()).toMatchObject({ status: 'hold', reason: 'supervisor_mapping_unknown' });
   });
 
   it('surfaces an overdue scheduler while keeping unknown schedule data as a hold', async () => {

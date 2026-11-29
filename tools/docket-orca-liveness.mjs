@@ -63,11 +63,24 @@ function dispatchState(target, worker) {
     ['succeeded', 'failed'].includes(worker.worker?.state)
   )
     return 'exited';
+  const resource = worker.terminalResource;
+  const projectionResource = worker.projection?.resource;
   if (
     worker.dispatch?.status === 'completed' &&
     worker.projection?.outcome === 'succeeded' &&
     worker.projection?.liveness?.verdict === 'exited' &&
-    worker.worker?.state === 'succeeded'
+    worker.worker?.state === 'succeeded' &&
+    resource?.ownershipState === 'released' &&
+    resource.releaseState === 'released' &&
+    resource.releaseCompletedAt &&
+    resource.releaseError === null &&
+    resource.retainedReason === null &&
+    resource.ownerDispatchId === target.dispatch_id &&
+    projectionResource?.state === 'released' &&
+    projectionResource.releaseState === 'released' &&
+    projectionResource.terminalState === 'released' &&
+    projectionResource.id === resource.id &&
+    projectionResource.ownerDispatchId === target.dispatch_id
   )
     return 'settled';
   if (
@@ -78,7 +91,7 @@ function dispatchState(target, worker) {
   return 'unknown';
 }
 
-function mappedSupervisor(mapping, epicId, automationId, workspaceId) {
+function mappedSupervisor(mapping, epicId, automationId, workspaceId, target, worker, settled) {
   if (mapping?.version !== 1 || !Array.isArray(mapping.entries)) return false;
   if (mapping.entries.length === 0 || mapping.entries.length > 20) return false;
   const epics = new Set();
@@ -100,11 +113,33 @@ function mappedSupervisor(mapping, epicId, automationId, workspaceId) {
     automations.add(entry.automation_id);
     workspaces.add(entry.workspace_id);
   }
-  return mapping.entries.some(
+  const entry = mapping.entries.find(
     (entry) =>
       entry.epic_id === epicId &&
       entry.automation_id === automationId &&
       entry.workspace_id === workspaceId,
+  );
+  if (!entry) return false;
+  const producerFields = [
+    entry.producer_run_id,
+    entry.recorded_dispatch_id,
+    entry.current_producer_dispatch_id,
+    entry.producer_orca_run_id,
+    entry.producer_workspace_id,
+  ];
+  const hasProducer = producerFields.every((value) => typeof value === 'string');
+  if (!hasProducer) return !settled && producerFields.every((value) => value === undefined);
+  return (
+    RUN.test(entry.producer_run_id) &&
+    DISPATCH.test(entry.recorded_dispatch_id) &&
+    DISPATCH.test(entry.current_producer_dispatch_id) &&
+    RUN.test(entry.producer_orca_run_id) &&
+    /^[0-9a-f-]{36}::[A-Za-z]:[\\/]/i.test(entry.producer_workspace_id) &&
+    entry.producer_run_id === target.run_id &&
+    entry.recorded_dispatch_id === target.dispatch_id &&
+    entry.current_producer_dispatch_id === target.dispatch_id &&
+    entry.producer_orca_run_id === worker?.dispatch?.runId &&
+    entry.producer_workspace_id === worker?.projection?.workspace?.id
   );
 }
 
@@ -267,7 +302,17 @@ export async function inspect({
   const project = projects.find((p) => p.key === agent.project);
   const preflight = earlyAssessment({ target, agent, item, project, worker, epicId, now });
   if (preflight) return preflight;
-  if (!mappedSupervisor(mapping, epicId, automationId, workspaceId))
+  if (
+    !mappedSupervisor(
+      mapping,
+      epicId,
+      automationId,
+      workspaceId,
+      target,
+      worker,
+      dispatchState(target, worker) === 'settled',
+    )
+  )
     return hold('supervisor_mapping_unknown');
   let automations;
   try {
