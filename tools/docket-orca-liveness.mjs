@@ -64,6 +64,13 @@ function dispatchState(target, worker) {
   )
     return 'exited';
   if (
+    worker.dispatch?.status === 'completed' &&
+    worker.projection?.outcome === 'succeeded' &&
+    worker.projection?.liveness?.verdict === 'exited' &&
+    worker.worker?.state === 'succeeded'
+  )
+    return 'settled';
+  if (
     worker.projection?.outcome === 'in_progress' &&
     worker.projection?.liveness?.verdict === 'live'
   )
@@ -193,7 +200,7 @@ function earlyAssessment({ target, agent, item, project, worker, epicId, now }) 
   if (dispatch === 'failed' || dispatch === 'exited')
     return { ...problem('dispatch_custody', dispatch), dispatch, wake };
   if (wake === 'missing_wake' || wake === 'overdue_wake') return problem(wake);
-  if (dispatch !== 'live') return hold('dispatch_custody_unknown');
+  if (dispatch !== 'live' && dispatch !== 'settled') return hold('dispatch_custody_unknown');
   return null;
 }
 

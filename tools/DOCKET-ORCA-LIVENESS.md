@@ -1,5 +1,7 @@
 # Scoped Docket and Orca liveness inspection
 
+An exact Dispatch that completed successfully and whose worker was released is `settled`. A parked Docket claim can legitimately outlive that Dispatch. With a named coordinator wake, the inspector may continue to check the mapped supervisor and report `supervisor_disabled` from Orca's current automation record. It never calls this a lost worker. A missing, failed, or unverifiable Dispatch does not become `settled` and still holds or reports its own custody problem under the rules below.
+
 `docket-orca-liveness.mjs` is a read-only, local coordinator check for one Docket lead run, its recorded Orca Dispatch, one selected Epic, and one explicitly mapped Orca supervisor automation. The coordinator supplies an independently reviewed mapping file and the exact automation and workspace IDs. The tool does not infer that an automation belongs to an Epic from its name, prompt text or path.
 
 ```powershell

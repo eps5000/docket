@@ -459,6 +459,39 @@ describe('scoped Orca supervisor liveness inspection', () => {
     expect(await f.run()).toMatchObject({ status: 'problem', reason: 'supervisor_missing_target' });
   });
 
+  it('reports a disabled supervisor after an exact successful dispatch settled', async () => {
+    const f = fixture();
+    const worker = f.getWorker() as {
+      dispatch: Record<string, unknown>;
+      projection: Record<string, unknown>;
+      worker: Record<string, unknown>;
+    };
+    f.worker({
+      ...worker,
+      dispatch: { ...worker.dispatch, status: 'completed' },
+      projection: {
+        ...worker.projection,
+        outcome: 'succeeded',
+        liveness: { verdict: 'exited' },
+      },
+      worker: { ...worker.worker, state: 'succeeded' },
+    });
+    f.automation({
+      id: 'dfc4d245-d983-4be8-a6e2-5bca12d98c3b',
+      enabled: false,
+      executionTargetType: 'local',
+      workspaceMode: 'existing',
+      workspaceId,
+    });
+    expect(await f.run()).toMatchObject({
+      status: 'problem',
+      reason: 'supervisor_disabled',
+      dispatch: 'settled',
+      suggested_observation: 'supervisor_disabled',
+    });
+    expect(f.treeReads()).toBe(0);
+  });
+
   it('surfaces an overdue scheduler while keeping unknown schedule data as a hold', async () => {
     const f = fixture();
     const automation = {
