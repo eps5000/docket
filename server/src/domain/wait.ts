@@ -22,6 +22,7 @@ import {
   WAIT_FLAGS,
   WORKFLOW_KEY,
   type OrchestratorRef,
+  type OrcaAuditRecord,
   type Status,
   type WaitCard,
   type WaitFlagKind,
@@ -31,6 +32,7 @@ import {
 import type { Db } from '../db/client.js';
 import { agingFrom, decisionHold, heldByOwner } from './decision-hold.js';
 import { BlockIndex, actorName, leaseExpired, ms, type RunRow } from './model.js';
+import { auditFreshAt, PARKED_AUDIT_FRESH_MS } from './orca-audit-freshness.js';
 import { pauseLiftedAt, projectPause } from './project-pause.js';
 import { clearedAt, parkInfo, parseJson, waitLink } from './recovery-model.js';
 import { ACTIVITY_EVENTS, projectCoordinators } from './run-activity.js';
@@ -528,8 +530,8 @@ export class WaitReader {
       waited_since: since ?? parkedAt,
       next_owner: { ...who, item_id: held_by ? null : (blocker?.moves.id ?? null), step },
       resumes_when: held_by
-        ? `${HELD_STEP}: ${relayText(run, orchestrator)}.`
-        : resumeSentence(run, open, waiting, orchestrator, info.resume_ready),
+        ? `${HELD_STEP}: ${relayText(run, orchestrator, this.now)}.`
+        : resumeSentence(run, open, waiting, orchestrator, info.resume_ready, this.now),
       resume_ready: info.resume_ready,
       flags: flagsNow,
       held_by,
@@ -645,11 +647,32 @@ export class WaitReader {
   }
 }
 
+/** Only a fresh exact audit newer than any conflicting coordinator report verifies a relay. */
+export function verifiedLiveDispatch(run: RunRow, dispatchId: string, now: string): boolean {
+  const audit = parseJson<OrcaAuditRecord>(run.resource_observation);
+  if (
+    audit?.key !== dispatchId ||
+    audit.run_id !== run.id ||
+    !auditFreshAt(audit.observed_at, now, PARKED_AUDIT_FRESH_MS) ||
+    audit.outcome !== 'in_progress' ||
+    audit.liveness !== 'live'
+  )
+    return false;
+  const observed = parseJson<{ dispatch_id: string; state: string }>(run.dispatch_observation);
+  if (!observed) return true;
+  if (observed.dispatch_id !== dispatchId) return false;
+  if (observed.state === 'live') return true;
+  const reportedAt = Date.parse(parseJson<{ at: string }>(run.dispatch_observation)?.at ?? '');
+  return Number.isFinite(reportedAt) && reportedAt < Date.parse(audit.observed_at);
+}
+
 /** Who tells the run, in words that never imply Docket delivered it. */
-function relayText(run: RunRow, orchestrator: OrchestratorRef | null): string {
+function relayText(run: RunRow, orchestrator: OrchestratorRef | null, now: string): string {
   const holder = actorName({ kind: 'agent', client: run.client, label: run.label });
   const same = `the same run ${run.id} (${holder})`;
   if (!orchestrator?.name) return `a coordinator or the owner tells ${same} to continue`;
+  if (orchestrator.dispatch_id && !verifiedLiveDispatch(run, orchestrator.dispatch_id, now))
+    return `${orchestrator.name} verifies custody of dispatch ${orchestrator.dispatch_id} and identifies a live handoff before telling ${same} to continue; the recorded dispatch is not a verified relay target and the claim stays held`;
   return orchestrator.dispatch_id
     ? `${orchestrator.name} relays it to dispatch ${orchestrator.dispatch_id}, ${same}`
     : `${orchestrator.name} tells ${same} to continue`;
@@ -662,8 +685,9 @@ function resumeSentence(
   waiting: WaitingOn,
   orchestrator: OrchestratorRef | null,
   ready: boolean,
+  now: string,
 ): string {
-  const relay = relayText(run, orchestrator);
+  const relay = relayText(run, orchestrator, now);
   if (ready)
     return `${(waiting.items?.length ?? 0) > 1 ? 'Every listed item cleared. ' : ''}Ready to resume: ${relay}.`;
   const items = open
@@ -707,15 +731,12 @@ export function resumeInstruction(runId: string): string {
 
 /** The digest's short form of a card. */
 export function digestWait(card: WaitCard) {
-  const dispatch = card.orchestrator?.dispatch_id;
   return {
     since: card.waited_since,
     next: `${card.next_owner.name}: ${card.next_owner.step}`,
     flags: card.flags.map((f) => f.kind),
     ...(card.held_by ? { held_by: card.held_by } : {}),
-    ...(card.resume_ready
-      ? { relay: `run ${card.run_id}${dispatch ? ` via dispatch ${dispatch}` : ''}` }
-      : {}),
+    ...(card.resume_ready ? { relay: card.resumes_when } : {}),
   };
 }
 
@@ -887,7 +908,7 @@ export function applyWaitCheck(
         c.resume.items.length > 0 ? `${c.resume.items.join(', ')} cleared` : 'its wait time passed';
       w.event({
         type: 'run.resume_ready',
-        summary: `${run.item_id} can resume: ${what}. ${relayText(run, orchestrator)}. Docket can't message a session`,
+        summary: `${run.item_id} can resume: ${what}. ${relayText(run, orchestrator, w.now)}. Docket can't message a session`,
         item_id: run.item_id,
         project_key: c.project,
         data: {
