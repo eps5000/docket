@@ -163,7 +163,7 @@ describe('the five-hour stall, replayed (decision 45)', () => {
       blockers: [{ id: gf381, status: 'planning', clears_when: 'done' }],
     });
     expect(parked.wait!.resumes_when).toBe(
-      `Resumes when GF-381 is done: ${COORDINATOR} relays it to dispatch ctx_gf243, the same run ${run} (claude · implementer).`,
+      `Resumes when GF-381 is done: ${COORDINATOR} verifies custody of dispatch ctx_gf243 and identifies a live handoff before telling the same run ${run} (claude · implementer) to continue; the recorded dispatch is not a verified relay target and the claim stays held.`,
     );
 
     expect(parked.wait!.scope_hint, 'GF-381 was linked after the claim').toBe(
