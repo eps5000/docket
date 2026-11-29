@@ -5,8 +5,14 @@ name: ci
 # - Mergify queue draft (mergify/merge-queue/*): everything, on the exact code that will land.
 # - push to main: skipped only when a commit with the identical tree already passed everything.
 # .github/ci/plan.mjs decides; .github/ci/gate.mjs turns the results into the checks below.
+#
+# Owner decision 68 (DKT-97): a draft PR runs no job at all, so it costs no runner time and its
+# `build` and `e2e` end skipped (never success), which Mergify won't queue. Marking it ready
+# starts the normal PR run. Mergify's queue drafts are draft PRs too, so every job's `if` exempts
+# the mergify/merge-queue/ head branch: they always run everything.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -27,6 +33,7 @@ env:
 jobs:
   plan:
     name: plan
+    if: (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergify/merge-queue/'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -60,7 +67,7 @@ jobs:
   lint:
     name: lint and typecheck
     needs: plan
-    if: needs.plan.outputs.mode != 'tree-match'
+    if: (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergify/merge-queue/')) && needs.plan.outputs.mode != 'tree-match'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -84,7 +91,7 @@ jobs:
   unit:
     name: shared and web tests
     needs: plan
-    if: needs.plan.outputs.mode != 'tree-match'
+    if: (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergify/merge-queue/')) && needs.plan.outputs.mode != 'tree-match'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -100,7 +107,7 @@ jobs:
   server-unit:
     name: server unit tests
     needs: plan
-    if: needs.plan.outputs.mode != 'tree-match'
+    if: (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergify/merge-queue/')) && needs.plan.outputs.mode != 'tree-match'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -116,7 +123,7 @@ jobs:
   server-integration:
     name: server integration tests
     needs: plan
-    if: needs.plan.outputs.mode != 'tree-match'
+    if: (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergify/merge-queue/')) && needs.plan.outputs.mode != 'tree-match'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -133,7 +140,7 @@ jobs:
   contract:
     name: API and MCP contract
     needs: plan
-    if: needs.plan.outputs.mode != 'tree-match'
+    if: (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergify/merge-queue/')) && needs.plan.outputs.mode != 'tree-match'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -169,7 +176,7 @@ jobs:
   image:
     name: docker image
     needs: plan
-    if: needs.plan.outputs.mode != 'tree-match'
+    if: (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergify/merge-queue/')) && needs.plan.outputs.mode != 'tree-match'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -205,7 +212,7 @@ jobs:
   e2e-shard:
     name: e2e shard ${{ matrix.shard }} of ${{ matrix.of }}
     needs: [plan, image]
-    if: needs.plan.outputs.run_e2e == 'true'
+    if: (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergify/merge-queue/')) && needs.plan.outputs.run_e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -280,7 +287,7 @@ jobs:
   e2e-system:
     name: e2e protected mode and replacement
     needs: [plan, image]
-    if: needs.plan.outputs.run_system == 'true'
+    if: (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergify/merge-queue/')) && needs.plan.outputs.run_system == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -338,11 +345,12 @@ jobs:
           overwrite: true
 
   # Aggregate checks. `always()` makes them report even when a job they need failed, was
-  # cancelled or was skipped; the gate script then fails them.
+  # cancelled or was skipped; the gate script then fails them. On a draft PR (not a queue
+  # draft) they are skipped instead, like every other job.
   build:
     name: build
     needs: [plan, lint, unit, server-unit, server-integration, contract, image]
-    if: always()
+    if: always() && (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergify/merge-queue/'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -358,7 +366,7 @@ jobs:
   e2e:
     name: e2e
     needs: [plan, image, e2e-shard, e2e-system]
-    if: always()
+    if: always() && (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergify/merge-queue/'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -384,7 +392,7 @@ jobs:
   full-suite:
     name: full-suite
     needs: [plan, build, e2e]
-    if: always() && needs.plan.outputs.mode != 'pr'
+    if: always() && (github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergify/merge-queue/')) && needs.plan.outputs.mode != 'pr'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

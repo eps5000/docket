@@ -1,6 +1,6 @@
 /** Unit tests for the CI planner and gates: `node --test .github/ci/ci.test.mjs`. */
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { checkShardCoverage, decideGate, GATE_JOBS } from './gate.mjs';
 import { buildMatrix, classify, findPassedTree } from './plan.mjs';
@@ -394,5 +394,37 @@ describe('tree match', () => {
     const main = run({ event: 'push', head_branch: 'main', head_sha: 'old' });
     const match = await find({ runs: [main], trees: { old: 'T' }, jobs: { 1: passed } });
     assert.deepEqual(match, { runId: 1, sha: 'old' });
+  });
+});
+
+describe('draft pull requests (owner decision 68)', () => {
+  const workflow = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
+  const jobsText = workflow.slice(workflow.indexOf('\njobs:\n'));
+  const jobs = [
+    ...jobsText.matchAll(/^ {2}([a-z0-9-]+):\n([\s\S]*?)(?=^ {2}[a-z0-9-]+:\n|(?![\s\S]))/gm),
+  ];
+  const DRAFT_OK =
+    "(github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergify/merge-queue/'))";
+
+  it('starts a run when a draft is marked ready', () => {
+    assert.match(
+      workflow,
+      /^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened, ready_for_review\]$/m,
+    );
+  });
+
+  it('skips every job on a draft PR but never on a queue draft', () => {
+    assert.ok(jobs.length >= 12, `found ${jobs.length} jobs`);
+    for (const [, name, body] of jobs) {
+      const condition = body.match(/^ {4}if: (.*)$/m)?.[1] ?? '';
+      assert.ok(condition.includes(DRAFT_OK), `${name}: ${condition}`);
+    }
+  });
+
+  it('keeps the aggregates reporting on failure, except on a draft PR', () => {
+    for (const [, name, body] of jobs) {
+      if (!['build', 'e2e', 'full-suite'].includes(name)) continue;
+      assert.match(body, /^ {4}if: always\(\) && \(github\.event\.pull_request\.draft/m, name);
+    }
   });
 });
