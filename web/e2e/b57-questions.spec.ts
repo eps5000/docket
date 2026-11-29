@@ -197,7 +197,10 @@ test('the ticket: keyboard to another option with a note, and the asking text-on
     // The preceding test still holds RCP-17's lead; use another ready item.
     const claim = await textOnly.call('claim_lead', { id: 'RCP-25', agent_label: 'e2e-text-only' });
     expect(claim.isError, claim.text).toBe(false);
-    const run_id = claim.structured.run_id as string;
+    // claude-code has text-only MCP results; it receives no structuredContent.
+    const claimedRun = /\brun_(?!id\b)[0-9A-Za-z]+/.exec(claim.text);
+    expect(claimedRun).not.toBeNull();
+    const run_id = claimedRun![0];
     const asked = await textOnly.call('ask_owner', { id: 'RCP-25', run_id, ...LONG });
     expect(asked.isError, asked.text).toBe(false);
 
