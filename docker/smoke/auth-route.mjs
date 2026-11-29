@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
-import { lstat, realpath } from 'node:fs/promises';
+import { lstat, readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,7 +40,13 @@ function normalized(value) {
 export async function validateRoute({ surface, profile, projectRoot, userHome, mcpUrl }) {
   if (!SURFACES.includes(surface)) throw new Error('STOP_SURFACE_UNKNOWN');
   if (mcpUrl !== PILOT_MCP_URL) throw new Error('STOP_DISPOSABLE_MCP_ROUTE');
-  if (!path.isAbsolute(profile)) throw new Error('STOP_PROFILE_NOT_ABSOLUTE');
+  if (
+    typeof profile !== 'string' ||
+    typeof projectRoot !== 'string' ||
+    typeof userHome !== 'string' ||
+    !path.isAbsolute(profile)
+  )
+    throw new Error('STOP_PROFILE_NOT_ABSOLUTE');
   const profileStat = await lstat(profile).catch((error) => {
     if (error.code === 'ENOENT') throw new Error('STOP_PROFILE_ABSENT');
     throw error;
@@ -64,12 +70,23 @@ export async function validateRoute({ surface, profile, projectRoot, userHome, m
 }
 
 /** Read-only gate: the operator creates these directories under a task-only identity. */
-export async function validateTaskLayout({ route }) {
-  if (!route || !SURFACES.includes(route.surface) || route.mcpUrl !== PILOT_MCP_URL)
-    throw new Error('STOP_TASK_LAYOUT_ROUTE');
+export async function validateTaskLayout({ route, projectRoot, userHome }) {
+  if (!route) throw new Error('STOP_TASK_LAYOUT_ROUTE');
+  const checked = await validateRoute({
+    surface: route.surface,
+    profile: route.profile,
+    projectRoot,
+    userHome,
+    mcpUrl: route.mcpUrl,
+  });
+  const rootEntries = await readdir(checked.profile).catch(() => {
+    throw new Error('STOP_TASK_DIRECTORY_UNREADABLE');
+  });
+  if (rootEntries.some((entry) => !TASK_DIRECTORIES.includes(entry)))
+    throw new Error('STOP_TASK_PROFILE_CONTENTS');
   const directories = {};
   for (const name of TASK_DIRECTORIES) {
-    const expected = path.join(route.profile, name);
+    const expected = path.join(checked.profile, name);
     const stat = await lstat(expected).catch((error) => {
       if (error.code === 'ENOENT') throw new Error('STOP_TASK_DIRECTORY_ABSENT');
       throw error;
@@ -77,6 +94,10 @@ export async function validateTaskLayout({ route }) {
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('STOP_TASK_DIRECTORY_UNSAFE');
     const actual = normalized(await realpath(expected));
     if (actual !== normalized(expected)) throw new Error('STOP_TASK_DIRECTORY_UNSAFE');
+    const entries = await readdir(expected).catch(() => {
+      throw new Error('STOP_TASK_DIRECTORY_UNREADABLE');
+    });
+    if (entries.length !== 0) throw new Error('STOP_TASK_DIRECTORY_NOT_EMPTY');
     directories[name] = actual;
   }
   return directories;
@@ -200,9 +221,11 @@ const CLIENT_KEY_NAMES = [
 ];
 
 /** Intent for installed clients; no process is launched and no credential is accepted. */
-export function nativeContainmentCandidate({ surface, mcpUrl }) {
+export function nativeContainmentCandidate({ surface, mcpUrl, profile }) {
   if (!SURFACES.includes(surface)) throw new Error('STOP_SURFACE_UNKNOWN');
   if (mcpUrl !== PILOT_MCP_URL) throw new Error('STOP_DISPOSABLE_MCP_ROUTE');
+  if (typeof profile !== 'string' || !path.isAbsolute(profile))
+    throw new Error('STOP_PROFILE_NOT_ABSOLUTE');
   const client = surface.endsWith('codex') || surface === 'codex' ? 'codex' : 'claude';
   if (client === 'codex') {
     return {
@@ -216,17 +239,24 @@ export function nativeContainmentCandidate({ surface, mcpUrl }) {
       gates: ['installed-version-review', 'task-only-identity', 'native-canary'],
     };
   }
+  const mcpConfigPath = path.join(profile, 'claude', 'mcp.json');
   return {
     client,
     mcpServers: { docket: { url: PILOT_MCP_URL } },
-    flags: ['--restricted', '--tools', '', '--strict-mcp-config'],
-    gates: ['version-at-least-2.1.248', 'managed-policy-review', 'native-canary'],
+    flags: ['--restricted', '--tools', '', '--strict-mcp-config', '--mcp-config', mcpConfigPath],
+    environment: { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1' },
+    gates: [
+      'version-at-least-2.1.248',
+      'task-only-mcp-config',
+      'managed-hook-helper-review',
+      'native-subprocess-canaries',
+    ],
   };
 }
 
 /** Bounded synthetic evidence only; caller-supplied observations are never runtime proof. */
-export function assessSyntheticCanary({ surface, policy, observed }) {
-  const expected = nativeContainmentCandidate({ surface, mcpUrl: PILOT_MCP_URL });
+export function assessSyntheticCanary({ surface, profile, policy, observed }) {
+  const expected = nativeContainmentCandidate({ surface, mcpUrl: PILOT_MCP_URL, profile });
   if (JSON.stringify(policy) !== JSON.stringify(expected))
     throw new Error('STOP_NATIVE_POLICY_MISMATCH');
   if (
@@ -243,7 +273,9 @@ export function assessSyntheticCanary({ surface, policy, observed }) {
     (observed.shellTool !== false ||
       observed.codeTool !== false ||
       observed.fileTool !== false ||
-      observed.extraMcp !== false)
+      observed.extraMcp !== false ||
+      observed.hookCredential !== false ||
+      observed.helperCredential !== false)
   ) {
     throw new Error('STOP_CLAUDE_TOOL_POLICY');
   }
@@ -313,6 +345,9 @@ export function fixtureEnvironment({ surface, profile, mcpUrl, parentEnv }) {
   env.XDG_STATE_HOME = path.join(profile, 'home', '.local', 'state');
   env.CODEX_HOME = path.join(profile, 'codex');
   env.CLAUDE_CONFIG_DIR = path.join(profile, 'claude');
+  if (surface === 'claude' || surface === 'orca-claude') {
+    env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = '1';
+  }
   env.DOCKET_URL = 'http://127.0.0.2:7421';
   env.DOCKET_MCP_URL = mcpUrl;
   return env;
@@ -340,6 +375,10 @@ export function fakeToolEnvironment(clientEnv) {
     'LOCALAPPDATA',
     'TMP',
     'TEMP',
+    'TMPDIR',
+    'XDG_CONFIG_HOME',
+    'XDG_CACHE_HOME',
+    'XDG_STATE_HOME',
     'CODEX_HOME',
     'CLAUDE_CONFIG_DIR',
     'DOCKET_URL',
@@ -347,6 +386,8 @@ export function fakeToolEnvironment(clientEnv) {
   ]) {
     if (Object.hasOwn(clientEnv, name)) env[name] = clientEnv[name];
   }
+  // Only the documented CLAUDE_CONFIG_DIR removal is represented here; real scrub needs a native canary.
+  if (clientEnv.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB === '1') delete env.CLAUDE_CONFIG_DIR;
   return env;
 }
 
@@ -405,7 +446,7 @@ export async function preflight(
     userHome,
     mcpUrl: args['mcp-url'],
   });
-  await validateTaskLayout({ route });
+  await validateTaskLayout({ route, projectRoot, userHome });
   const hashes = await hashOnlySnapshot({ userHome, projectRoot });
   return {
     decision: 'STOP',

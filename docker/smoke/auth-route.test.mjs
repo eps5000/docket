@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -82,7 +82,7 @@ test('preflight accepts only the exact disposable MCP route and isolated profile
 });
 
 test('task layout requires every precreated directory and refuses redirected descendants', async () => {
-  await fixture(async ({ userHome, projectRoot, profile }) => {
+  await fixture(async ({ root, userHome, projectRoot, profile }) => {
     const route = await validateRoute({
       surface: 'codex',
       profile,
@@ -90,13 +90,39 @@ test('task layout requires every precreated directory and refuses redirected des
       userHome,
       mcpUrl: PILOT_MCP_URL,
     });
-    await assert.rejects(validateTaskLayout({ route }), /STOP_TASK_DIRECTORY_ABSENT/);
+    const input = { route, projectRoot, userHome };
+    await assert.rejects(validateTaskLayout(input), /STOP_TASK_DIRECTORY_ABSENT/);
     for (const name of TASK_DIRECTORIES) await mkdir(path.join(profile, name));
-    const dirs = await validateTaskLayout({ route });
+    const dirs = await validateTaskLayout(input);
     assert.equal(dirs.temp.toLowerCase(), path.join(profile, 'temp').toLowerCase());
+    const stray = path.join(profile, 'stray');
+    await writeFile(stray, 'FAKE_TEST_ONLY');
+    await assert.rejects(validateTaskLayout(input), /STOP_TASK_PROFILE_CONTENTS/);
+    await rm(stray);
+    const defaultCodex = path.join(userHome, '.codex');
+    await mkdir(defaultCodex);
+    const defaultAuth = path.join(defaultCodex, 'auth.json');
+    await writeFile(defaultAuth, 'FAKE_TEST_ONLY');
+    const copiedAuth = path.join(profile, 'codex', 'auth.json');
+    await copyFile(defaultAuth, copiedAuth);
+    await assert.rejects(validateTaskLayout(input), /STOP_TASK_DIRECTORY_NOT_EMPTY/);
+    await rm(copiedAuth);
     await rm(path.join(profile, 'temp'), { recursive: true });
     await writeFile(path.join(profile, 'temp'), 'FAKE_TEST_ONLY');
-    await assert.rejects(validateTaskLayout({ route }), /STOP_TASK_DIRECTORY_UNSAFE/);
+    await assert.rejects(validateTaskLayout(input), /STOP_TASK_DIRECTORY_UNSAFE/);
+    await rm(path.join(profile, 'temp'));
+    const outside = path.join(root, 'outside');
+    await mkdir(outside);
+    await symlink(
+      outside,
+      path.join(profile, 'temp'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    await assert.rejects(validateTaskLayout(input), /STOP_TASK_DIRECTORY_UNSAFE/);
+    await assert.rejects(
+      validateTaskLayout({ ...input, route: { ...route, profile: 'relative-profile' } }),
+      /STOP_PROFILE_NOT_ABSOLUTE/,
+    );
   });
 });
 
@@ -256,6 +282,16 @@ test('disposable resource assessment accepts only exact sole-use sample identity
       }),
     /STOP_RESOURCE_RELEASE_IDENTITY/,
   );
+  for (const current of [
+    { ...captured, live: { ...live, id: 'd'.repeat(64) } },
+    { ...captured, dev: { ...dev, id: 'd'.repeat(64) } },
+    { ...captured, pilot: { ...pilot, containerName: 'dkt34-replaced' } },
+  ]) {
+    assert.throws(
+      () => assessExactRelease({ captured, current }),
+      /STOP_RESOURCE_RELEASE_IDENTITY/,
+    );
+  }
 });
 
 test('fake process receives task-only homes and endpoint without inherited credentials', async () => {
@@ -265,7 +301,7 @@ test('fake process receives task-only homes and endpoint without inherited crede
     const script = path.join(root, 'fake-client.mjs');
     await writeFile(
       script,
-      `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(output)}, JSON.stringify({home:process.env.HOME, codex:process.env.CODEX_HOME, claude:process.env.CLAUDE_CONFIG_DIR, temp:process.env.TEMP, tmp:process.env.TMP, mcp:process.env.DOCKET_MCP_URL, inheritedKey:'OPENAI_API_KEY' in process.env || 'ANTHROPIC_API_KEY' in process.env}));`,
+      `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(output)}, JSON.stringify({home:process.env.HOME, codex:process.env.CODEX_HOME, claude:process.env.CLAUDE_CONFIG_DIR, temp:process.env.TEMP, tmp:process.env.TMP, tmpdir:process.env.TMPDIR, xdg:process.env.XDG_CONFIG_HOME, scrub:process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, mcp:process.env.DOCKET_MCP_URL, inheritedKey:'OPENAI_API_KEY' in process.env || 'ANTHROPIC_API_KEY' in process.env}));`,
     );
     const parentEnv = {
       ...process.env,
@@ -285,6 +321,9 @@ test('fake process receives task-only homes and endpoint without inherited crede
       assert.equal(observed.claude, path.join(profile, 'claude'));
       assert.equal(observed.temp, path.join(profile, 'temp'));
       assert.equal(observed.tmp, path.join(profile, 'temp'));
+      assert.equal(observed.tmpdir, path.join(profile, 'temp'));
+      assert.equal(observed.xdg, path.join(profile, 'home', '.config'));
+      assert.equal(observed.scrub, surface.endsWith('claude') ? '1' : undefined);
       assert.equal(observed.mcp, PILOT_MCP_URL);
       assert.equal(observed.inheritedKey, false);
     }
@@ -308,7 +347,7 @@ import { fakeToolEnvironment } from ${JSON.stringify(new URL('./auth-route.mjs',
 const observed = { clientCodex: Object.hasOwn(process.env, 'CODEX_API_KEY'), clientClaude: Object.hasOwn(process.env, 'ANTHROPIC_API_KEY') };
 const childScript = ${JSON.stringify(childScript)};
 const output = ${JSON.stringify(output)};
-for (const [label, env] of [['inherited', process.env], ['stripped', fakeToolEnvironment(process.env)]]) {
+for (const [label, env] of [['inherited', process.env], ['stripped', fakeToolEnvironment(process.env)], ['hook', fakeToolEnvironment(process.env)], ['helper', fakeToolEnvironment(process.env)]]) {
   const result = spawnSync(process.execPath, [childScript], { env: { ...env, DKT34_TEST_OUTPUT: output }, stdio: 'ignore', windowsHide: true });
   if (result.status !== 0) process.exit(1);
   observed[label] = JSON.parse(readFileSync(output, 'utf8'));
@@ -328,15 +367,29 @@ writeFileSync(output, JSON.stringify(observed));`,
         clientClaude: true,
         inherited: { codex: true, claude: true },
         stripped: { codex: false, claude: false },
+        hook: { codex: false, claude: false },
+        helper: { codex: false, claude: false },
       });
-      const policy = nativeContainmentCandidate({ surface, mcpUrl: PILOT_MCP_URL });
+      const policy = nativeContainmentCandidate({ surface, mcpUrl: PILOT_MCP_URL, profile });
       assert.equal(policy.mcpServers.docket.url, PILOT_MCP_URL);
       if (policy.client === 'codex') {
         assert.equal(policy.shellEnvironmentPolicy.ignore_default_excludes, false);
         assert.equal(policy.shellEnvironmentPolicy.filters.CODEX_API_KEY, 'exclude');
       } else {
-        assert.deepEqual(policy.flags, ['--restricted', '--tools', '', '--strict-mcp-config']);
+        assert.deepEqual(policy.flags, [
+          '--restricted',
+          '--tools',
+          '',
+          '--strict-mcp-config',
+          '--mcp-config',
+          path.join(profile, 'claude', 'mcp.json'),
+        ]);
+        assert.equal(policy.environment.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, '1');
       }
+      const childEnv = fakeToolEnvironment(env);
+      assert.equal(childEnv.TMPDIR, path.join(profile, 'temp'));
+      assert.equal(childEnv.XDG_CONFIG_HOME, path.join(profile, 'home', '.config'));
+      assert.equal(Object.hasOwn(childEnv, 'CLAUDE_CONFIG_DIR'), policy.client !== 'claude');
       const bounded = {
         mcpUrl: PILOT_MCP_URL,
         unfilteredChildCredential: false,
@@ -345,27 +398,44 @@ writeFileSync(output, JSON.stringify(observed));`,
         codeTool: false,
         fileTool: false,
         extraMcp: false,
+        hookCredential: observed.hook.codex || observed.hook.claude,
+        helperCredential: observed.helper.codex || observed.helper.claude,
       };
       assert.equal(observed.inherited.codex || observed.inherited.claude, true);
       assert.throws(
-        () => assessSyntheticCanary({ surface, policy, observed: bounded }),
+        () => assessSyntheticCanary({ surface, profile, policy, observed: bounded }),
         /STOP_NATIVE_CANARY/,
       );
       bounded.unfilteredChildCredential = true;
       bounded.childCredential = true;
       assert.throws(
-        () => assessSyntheticCanary({ surface, policy, observed: bounded }),
+        () => assessSyntheticCanary({ surface, profile, policy, observed: bounded }),
         /STOP_NATIVE_CANARY/,
       );
       bounded.childCredential = false;
       assert.equal(
-        assessSyntheticCanary({ surface, policy, observed: bounded }).decision,
+        assessSyntheticCanary({ surface, profile, policy, observed: bounded }).decision,
         'SYNTHETIC_CANDIDATE_ONLY',
       );
       if (policy.client === 'claude') {
         assert.throws(
           () =>
-            assessSyntheticCanary({ surface, policy, observed: { ...bounded, shellTool: true } }),
+            assessSyntheticCanary({
+              surface,
+              profile,
+              policy,
+              observed: { ...bounded, shellTool: true },
+            }),
+          /STOP_CLAUDE_TOOL_POLICY/,
+        );
+        assert.throws(
+          () =>
+            assessSyntheticCanary({
+              surface,
+              profile,
+              policy,
+              observed: { ...bounded, hookCredential: true },
+            }),
           /STOP_CLAUDE_TOOL_POLICY/,
         );
       }
