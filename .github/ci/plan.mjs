@@ -210,3 +210,5 @@ async function main() {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();
+
+throw new Error('planted failure (DKT-97 gate proof, never merged)');
