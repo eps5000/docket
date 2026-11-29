@@ -1,5 +1,9 @@
 # Scoped Docket and Orca liveness inspection
 
+An exact Dispatch that completed successfully with a succeeded worker and a verified released terminal resource is `settled`. The Orca projection and terminal resource must agree on a nonempty resource ID, owner Dispatch, released state and exact producer worktree. The dispatch completion and release request/completion timestamps must parse as UTC and occur in order. A retained, missing, errored, malformed or mismatched resource stays unknown. A parked Docket claim can legitimately outlive a settled Dispatch. With a named coordinator wake, the inspector may continue to check the mapped supervisor and report `supervisor_disabled` from Orca's current automation record. It never calls this a lost worker.
+
+For a `settled` Dispatch, the selected mapping entry must also name `producer_run_id`, `recorded_dispatch_id`, `current_producer_dispatch_id`, `producer_orca_run_id` and `producer_workspace_id`. These must match the current Docket claim and recorded Dispatch, plus Orca's exact parent Run and worktree. A stale or partial producer mapping holds before the automation read. The three-field legacy mapping remains usable only while the exact producer Dispatch is live.
+
 `docket-orca-liveness.mjs` is a read-only, local coordinator check for one Docket lead run, its recorded Orca Dispatch, one selected Epic, and one explicitly mapped Orca supervisor automation. The coordinator supplies an independently reviewed mapping file and the exact automation and workspace IDs. The tool does not infer that an automation belongs to an Epic from its name, prompt text or path.
 
 ```powershell
