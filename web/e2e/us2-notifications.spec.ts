@@ -132,6 +132,12 @@ test.describe('notifications', () => {
       const asked = await agent.call('ask_owner', {
         id: 'RCP-16',
         ...askForm('Should the card round to whole grams?'),
+        gap: {
+          kind: 'non_action',
+          category: 'product_behavior',
+          choice: 'Whether the card rounds to whole grams',
+          boundary: 'Owner decision on card display behavior',
+        },
       });
       expect(asked.isError, asked.text).toBe(false);
       await expect.poll(async () => (await recordedNotifications(page)).length).toBe(1);
@@ -142,6 +148,12 @@ test.describe('notifications', () => {
       const second = await agent.call('ask_owner', {
         id: 'RCP-16',
         ...askForm('And for drinks?'),
+        gap: {
+          kind: 'non_action',
+          category: 'product_behavior',
+          choice: 'Whether drink values round to whole grams',
+          boundary: 'Owner decision on card display behavior',
+        },
       });
       expect(second.structured).toMatchObject({ code: 'validation' });
       await agent.call('add_note', { id: 'RCP-16', text: 'Still waiting on rounding.' });

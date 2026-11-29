@@ -225,6 +225,12 @@ test('a withdrawn question leaves Needs you, stays in History, and the agent can
     id: 'RCP-17',
     run_id,
     ...askForm('Should the planner remember the last week viewed?'),
+    gap: {
+      kind: 'non_action',
+      category: 'product_behavior',
+      choice: 'Whether the planner remembers the last week viewed',
+      boundary: 'Owner decision on planner behavior',
+    },
   });
   expect(asked.isError, asked.text).toBe(false);
   const question_id = asked.structured.question_id as string;
@@ -253,6 +259,12 @@ test('a withdrawn question leaves Needs you, stays in History, and the agent can
     id: 'RCP-17',
     run_id,
     ...askForm('Should the planner open on today instead?'),
+    gap: {
+      kind: 'non_action',
+      category: 'product_behavior',
+      choice: 'Whether the planner opens on today',
+      boundary: 'Owner decision on planner behavior',
+    },
   });
   expect(next.isError, next.text).toBe(false);
   await page.setViewportSize({ width: 1440, height: 900 });

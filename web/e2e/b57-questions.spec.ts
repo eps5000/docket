@@ -60,6 +60,12 @@ const LONG = {
     'Most shared plans are opened to cook from, so starting with amounts that fit the person saves the most work, and the notice keeps the difference visible.',
   details:
     'Follows dec_01JB7Q. Touches server/src/domain/plans.ts and web/src/routes/plans/SharedPlan.tsx. Last checked at commit 4be1c09.',
+  gap: {
+    kind: 'non_action',
+    category: 'product_behavior',
+    choice: 'Which portions a shared meal plan shows when opened',
+    boundary: 'Owner decision on shared meal plan behavior',
+  },
 };
 
 const VIEWPORTS = [

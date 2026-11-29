@@ -69,6 +69,65 @@ const action = (operation: string, target: string, action_key: string, run_id: s
 });
 
 describe('typed owner grant acceptance replays', () => {
+  it('shows the owner their recorded answer without consuming the asking agent’s one-time delivery', async () => {
+    h = await startHarness();
+    const run_id = expectOk(
+      await h.call('claim_lead', { id: 'RCP-17', agent_label: 'answer-reader' }, h.b),
+    ).structured.run_id as string;
+    const question_id = expectOk(
+      await h.call(
+        'ask_owner',
+        {
+          id: 'RCP-17',
+          run_id,
+          ...askForm('Should the planner remember the selected week?'),
+          gap: {
+            kind: 'non_action',
+            category: 'product_behavior',
+            choice: 'Whether the planner remembers the selected week',
+            boundary: 'Owner decision on planner behavior',
+          },
+        },
+        h.b,
+      ),
+    ).structured.question_id as string;
+    const answered = await h.server.request('/api/items/RCP-17/answer', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ question_id, text: 'Remember it.' }),
+    });
+    expect(answered.status).toBe(200);
+
+    const owner = await h.server.request('/api/items/RCP-17');
+    expect(owner.status).toBe(200);
+    const ownerBody = (await owner.json()) as {
+      item: { open_question: { answer: string | null } | null };
+      answer_unread: boolean;
+    };
+    expect(ownerBody.item.open_question?.answer).toBe('Remember it.');
+    expect(ownerBody.answer_unread).toBe(true);
+    const readAt = () =>
+      (
+        h!.server.runtime.db.sqlite
+          .prepare('SELECT read_by_agent_at FROM questions WHERE id = ?')
+          .get(question_id) as { read_by_agent_at: string | null }
+      ).read_by_agent_at;
+    expect(readAt()).toBeNull();
+
+    const other = expectOk(await h.call('get_item', { id: 'RCP-17', run_id }, h.a));
+    expect(
+      (other.structured.item as { open_question: { answer: string | null } }).open_question.answer,
+    ).toBeNull();
+    expect(readAt()).toBeNull();
+    const askingAgent = expectOk(await h.call('get_item', { id: 'RCP-17', run_id }, h.b));
+    expect(
+      (askingAgent.structured.item as { open_question: { answer: string } }).open_question.answer,
+    ).toBe('Remember it.');
+    expect(readAt()).not.toBeNull();
+    const again = expectOk(await h.call('get_item', { id: 'RCP-17', run_id }, h.b));
+    expect((again.structured.item as { open_question: unknown }).open_question).toBeNull();
+  });
+
   it('GF-231: records a delegated scratch choice and keeps a script mismatch from authorizing install', async () => {
     h = await startHarness();
     const source = await ownerNote('Authorize one synthetic private scratch preparation.');

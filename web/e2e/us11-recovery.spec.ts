@@ -143,6 +143,8 @@ test.describe.serial('US11 recovery', () => {
   test('Work left in a worktree goes to its coordinator; Safe to discard explains itself, and Undo brings it back', async ({
     ownerPage: page,
   }) => {
+    const session_id = (await ok(agent, 'whoami', {})).structured.session_id as string;
+    expect(session_id).toMatch(/^[A-Za-z0-9_-]+$/);
     const claim = await ok(agent, 'claim_lead', {
       id: 'RCP-25',
       agent_label: 'orca-w2',
@@ -151,7 +153,7 @@ test.describe.serial('US11 recovery', () => {
         branch: 'rcp-25-pantry-screens',
         base_ref: 'origin/main',
       },
-      orchestrator: { name: 'orca', dispatch_id: 'ctx_6f2d91', task_id: 'task_25' },
+      orchestrator: { name: 'orca', dispatch_id: 'ctx_6f2d91', task_id: 'task_25', session_id },
       brief: 'Work Docket item RCP-25 using the docket-worker skill.\nWorktree: C:/work/rcp-25.',
     });
     const run_id = (runs.unpushed = claim.structured.run_id as string);

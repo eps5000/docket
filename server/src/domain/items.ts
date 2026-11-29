@@ -1349,8 +1349,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           answer_choice: string | null;
         }
       | undefined;
-    const answerVisible =
-      openQuestion &&
+    const answerDeliverable =
+      !!openQuestion &&
       canDeliverAnswer(
         db,
         r.actor,
@@ -1361,6 +1361,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         },
         input.coordinator_dispatch_id,
       );
+    // The owner may revisit the answer they wrote. Only the authenticated
+    // asking agent can receive and consume its one-time delivery receipt.
+    const answerVisible = r.actor.kind === 'owner' || answerDeliverable;
     const notes = sql
       .prepare(
         'SELECT id, text, created_at FROM owner_notes WHERE item_id = ? AND read_by_agent_at IS NULL ORDER BY created_at, id',
@@ -1637,7 +1640,10 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
     // Owner notes and an answer are returned once, then marked read (§5.7): only what was shown.
     const deliveredNotes = wanted('unread_owner_notes') ? notes.map((n) => n.id) : [];
     const deliveredAnswer =
-      wanted('open_question') && openQuestion && openQuestion.answered_at !== null && answerVisible
+      wanted('open_question') &&
+      openQuestion &&
+      openQuestion.answered_at !== null &&
+      answerDeliverable
         ? openQuestion.id
         : null;
     const delivery: DeliveryReceipt | null =
