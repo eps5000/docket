@@ -300,7 +300,7 @@ describe('the five-hour stall, replayed (decision 45)', () => {
     // Answered, it stays cleared: the decision was asked for.
     at('2026-11-22T21:50:00.000Z');
     d.write(OWNER, (w, s) =>
-      s.messages.answer(w, { id: gf382, question_id, text: 'Use the first option.' }),
+      s.messages.answer(w, { id: gf382, question_id: question_id!, text: 'Use the first option.' }),
     );
     at('2026-11-22T22:30:00.000Z');
     check();
