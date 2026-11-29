@@ -5,6 +5,11 @@
 # they are enough to enter the queue but never to merge. `full-suite` is produced only by a run
 # of everything. Because merge_conditions differ from queue_conditions, Mergify tests every PR on
 # a draft holding the exact combined code, and these checks are read from that draft.
+#
+# Owner decision 68 (DKT-97): up to 3 PRs share one queue draft, so one full-suite run covers the
+# batch; a batch that isn't full starts after 5 minutes. merge-batch lands the batch as one merge
+# commit whose tree is the draft's, so the main run stays tree-match. A failing batch is split
+# until the culprit is found (batch_max_failure_resolution_attempts stays at its default).
 queue_rules:
   - name: default
     queue_conditions:
@@ -14,4 +19,6 @@ queue_rules:
       - check-success=build
       - check-success=e2e
       - check-success=full-suite
-    merge_method: merge
+    batch_size: 3
+    batch_max_wait_time: 5 min
+    merge_method: merge-batch
