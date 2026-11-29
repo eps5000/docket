@@ -230,19 +230,32 @@ function assertSyntheticDispatch(surface, binding) {
     if (binding !== null) throw new Error('STOP_DISPATCH_BINDING');
     return null;
   }
+  let kind;
+  let taskId;
+  let boundSurface;
+  let dispatchId;
+  let terminalId;
+  try {
+    kind = binding?.kind;
+    taskId = binding?.taskId;
+    boundSurface = binding?.surface;
+    dispatchId = binding?.dispatchId;
+    terminalId = binding?.terminalId;
+  } catch {
+    throw new Error('STOP_DISPATCH_BINDING');
+  }
   if (
-    !binding ||
-    binding.kind !== 'synthetic' ||
-    binding.taskId !== PILOT_TASK ||
-    binding.surface !== surface ||
-    typeof binding.dispatchId !== 'string' ||
-    !/^ctx_[A-Za-z0-9_-]{1,96}$/.test(binding.dispatchId) ||
-    typeof binding.terminalId !== 'string' ||
-    !/^FAKE_TERMINAL_[A-Za-z0-9_-]{1,80}$/.test(binding.terminalId)
+    kind !== 'synthetic' ||
+    taskId !== PILOT_TASK ||
+    boundSurface !== surface ||
+    typeof dispatchId !== 'string' ||
+    !/^ctx_[A-Za-z0-9_-]{1,96}$/.test(dispatchId) ||
+    typeof terminalId !== 'string' ||
+    !/^FAKE_TERMINAL_[A-Za-z0-9_-]{1,80}$/.test(terminalId)
   ) {
     throw new Error('STOP_DISPATCH_BINDING');
   }
-  return Object.freeze({ dispatchId: binding.dispatchId, terminalId: binding.terminalId });
+  return Object.freeze({ dispatchId, terminalId });
 }
 
 /**
@@ -289,8 +302,7 @@ export async function runSyntheticBrokeredLaunch({
   } catch {
     throw new Error('STOP_BROKER_UNAVAILABLE');
   }
-  if (typeof issue !== 'function')
-    throw new Error('STOP_BROKER_UNAVAILABLE');
+  if (typeof issue !== 'function') throw new Error('STOP_BROKER_UNAVAILABLE');
   const fixture = syntheticLaunchers.get(launcher);
   if (!fixture) throw new Error('STOP_SYNTHETIC_LAUNCHER');
   if (!syntheticBinding(accountBinding) || !syntheticBinding(billingBinding))
@@ -360,7 +372,11 @@ export async function runSyntheticBrokeredLaunch({
       env.DOCKET_TASK_ID = PILOT_TASK;
     }
     const beforeLaunchMs = clock();
-    if (!Number.isSafeInteger(beforeLaunchMs) || beforeLaunchMs < nowMs || beforeLaunchMs >= lease.expiresAtMs)
+    if (
+      !Number.isSafeInteger(beforeLaunchMs) ||
+      beforeLaunchMs < nowMs ||
+      beforeLaunchMs >= lease.expiresAtMs
+    )
       throw new Error('STOP_FAKE_LEASE_EXPIRED');
     let launch;
     try {
@@ -387,24 +403,28 @@ export async function runSyntheticBrokeredLaunch({
   } catch (error) {
     failure = stop(error);
   }
+  const releaseAttempted = !failure;
+  let releaseRejected = false;
   try {
     if (lease && typeof lease.revoke === 'function')
-      await lease.revoke(failure ? 'STOP' : 'RELEASE');
+      await lease.revoke(releaseAttempted ? 'RELEASE' : 'STOP');
   } catch {
-    failure = new Error('STOP_FAKE_LEASE_REVOKE');
+    releaseRejected = releaseAttempted;
+    failure ??= new Error('STOP_FAKE_LEASE_REVOKE');
   }
+  let postRevokeDrift = false;
   try {
     assertNoDrift(before, await hashOnlySnapshot({ userHome, projectRoot }));
   } catch (error) {
-    // A release callback can itself drift a protected file. Ask it to STOP too.
-    if (!failure && lease && typeof lease.revoke === 'function') {
-      try {
-        await lease.revoke('STOP');
-      } catch {
-        failure = new Error('STOP_FAKE_LEASE_REVOKE');
-      }
-    }
+    postRevokeDrift = true;
     failure ??= stop(error);
+  }
+  if (releaseAttempted && (releaseRejected || postRevokeDrift)) {
+    try {
+      if (lease && typeof lease.revoke === 'function') await lease.revoke('STOP');
+    } catch {
+      failure ??= new Error('STOP_FAKE_LEASE_REVOKE');
+    }
   }
   if (failure) throw failure;
   return {

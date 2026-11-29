@@ -88,8 +88,12 @@ and billing bindings, issue time, and a Dispatch ID for an Orca surface.
 `createSyntheticFixtureLauncher` brands the only launcher accepted by this
 entry point. It runs only the task-profile `fixture/fake-client.mjs` through
 the existing Node fixture runner; an arbitrary object claiming to be a
-launcher is rejected. A real provider, credential, executable or CLI has no
-entry point here.
+launcher is rejected. This module never chooses or invokes a native client.
+The fixture file is caller-controlled test code and inherits `PATH`, so it
+could launch an executable of its own. A provider's `kind: "fake"` is also
+self-declared, not provenance. The fake-key format is a guard against passing
+a normal real credential; trusted fixture content and a reviewed provider
+remain necessary for any future use.
 
 For Orca Codex and Orca Claude, an explicit synthetic binding must name the
 same task and surface, a `ctx_` Dispatch ID and a fake terminal ID. The issued
@@ -103,11 +107,14 @@ inheritance, or Dispatch. That needs separate action-time proof.
 The fake lease is checked against its request, including a positive lifetime
 of no more than five minutes, before the key enters the fixture environment.
 The clock is checked again before launch and after the child exits. A caller
-abort before issue prevents issuance; an abort after issue, an invalid lease,
-launch failure, expiry or hash drift calls `revoke('STOP')`. A clean exit calls
-`revoke('RELEASE')`. The key is removed from the mutable environment after
-launch. Hash custody is checked again after the callback; a release callback
-that changes protected config triggers a second `revoke('STOP')` and fails.
+abort before issue prevents issuance. After issue, abort, invalid lease,
+launch failure, expiry or hash drift requests `revoke('STOP')` **when the
+returned lease provides a callable revoke function**. A clean exit requests
+`revoke('RELEASE')`. If RELEASE rejects or its callback drifts protected
+config, the seam requests STOP once more. Callback failures do not prove
+backend revocation. The first STOP cause is preserved if a later callback
+fails. The key is removed from the mutable environment after launch. Hash
+custody is checked again after the callback.
 Only a bounded STOP code or categorical result escapes; the return
 value's `revoke_call_completed` means a callback returned, not that a backend
 proved revocation. This seam has a three-second fixture timeout; it does not
@@ -129,6 +136,8 @@ policy documents case-insensitive `filters`, automatic exclusions only when
 `--restricted` requires v2.1.248 or later, still permits command-capable hooks,
 plugins and MCP servers supplied with flags, and `--tools` does not restrict
 MCP tools. Managed settings and managed MCP precedence remain separate gates.
+Claude's interactive API-key approval, higher-priority bearer/cloud-provider
+sources, and managed login restrictions also require installed-version review.
 
 Official client references: [Codex authentication](https://learn.chatgpt.com/docs/auth),
 [Codex environment variables](https://learn.chatgpt.com/docs/config-file/environment-variables),

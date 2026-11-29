@@ -360,24 +360,65 @@ test('unbound or mismatched Orca Dispatch and unbranded launcher stop before iss
     const base = { ...options, surface: 'orca-codex', provider, launcher };
     await assert.rejects(runSyntheticBrokeredLaunch(base), /STOP_DISPATCH_BINDING/);
     await assert.rejects(
-      runSyntheticBrokeredLaunch({ ...base, dispatchBinding: {
-        kind: 'synthetic', taskId: 'DKT-10', surface: 'orca-claude',
-        dispatchId: 'ctx_FAKE_one', terminalId: 'FAKE_TERMINAL_one',
-      } }),
+      runSyntheticBrokeredLaunch({
+        ...base,
+        dispatchBinding: {
+          kind: 'synthetic',
+          taskId: 'DKT-10',
+          surface: 'orca-claude',
+          dispatchId: 'ctx_FAKE_one',
+          terminalId: 'FAKE_TERMINAL_one',
+        },
+      }),
       /STOP_DISPATCH_BINDING/,
     );
     await assert.rejects(
-      runSyntheticBrokeredLaunch({ ...options, provider, launcher: { kind: 'synthetic', launch() {} } }),
+      runSyntheticBrokeredLaunch({
+        ...options,
+        provider,
+        launcher: { kind: 'synthetic', launch() {} },
+      }),
       /STOP_SYNTHETIC_LAUNCHER/,
     );
     assert.equal(provider.issued.length, 0);
   });
 });
 
+test('synthetic Dispatch getter is snapshotted once before request and launch', async () => {
+  await fixture(async ({ output, script, options }) => {
+    let reads = 0;
+    const dispatchBinding = {
+      kind: 'synthetic',
+      taskId: 'DKT-10',
+      surface: 'orca-codex',
+      get dispatchId() {
+        return reads++ === 0 ? 'ctx_FAKE_stable' : 'not-a-dispatch';
+      },
+      terminalId: 'FAKE_TERMINAL_stable',
+    };
+    const provider = fakeProvider();
+    const launcher = createSyntheticFixtureLauncher({ script, profile: options.profile });
+    const result = await runSyntheticBrokeredLaunch({
+      ...options,
+      surface: 'orca-codex',
+      provider,
+      launcher,
+      dispatchBinding,
+    });
+    const observed = JSON.parse(await readFile(output, 'utf8'));
+    assert.equal(reads, 1);
+    assert.equal(provider.issued[0].dispatchId, 'ctx_FAKE_stable');
+    assert.equal(observed.dispatch, 'ctx_FAKE_stable');
+    assert.equal(result.synthetic_dispatch_matched, true);
+  });
+});
+
 test('synthetic lease mismatch, abort, expiry and child failure revoke on STOP', async () => {
   await fixture(async ({ script, options }) => {
     const launcher = createSyntheticFixtureLauncher({ script, profile: options.profile });
-    const badLease = fakeProvider({ changeLease: (lease) => ({ ...lease, dispatchId: 'ctx_FAKE_other' }) });
+    const badLease = fakeProvider({
+      changeLease: (lease) => ({ ...lease, dispatchId: 'ctx_FAKE_other' }),
+    });
     await assert.rejects(
       runSyntheticBrokeredLaunch({ ...options, provider: badLease, launcher }),
       /STOP_FAKE_LEASE_INVALID/,
@@ -393,7 +434,12 @@ test('synthetic lease mismatch, abort, expiry and child failure revoke on STOP',
       return lease;
     };
     await assert.rejects(
-      runSyntheticBrokeredLaunch({ ...options, provider: aborted, launcher, signal: controller.signal }),
+      runSyntheticBrokeredLaunch({
+        ...options,
+        provider: aborted,
+        launcher,
+        signal: controller.signal,
+      }),
       /STOP_SYNTHETIC_ABORT/,
     );
     assert.deepEqual(aborted.revoked, ['STOP']);
@@ -402,7 +448,9 @@ test('synthetic lease mismatch, abort, expiry and child failure revoke on STOP',
     let calls = 0;
     await assert.rejects(
       runSyntheticBrokeredLaunch({
-        ...options, provider: expired, launcher,
+        ...options,
+        provider: expired,
+        launcher,
         clock: () => 1_800_000_000_000 + (calls++ === 0 ? 0 : 61_000),
       }),
       /STOP_FAKE_LEASE_EXPIRED/,
@@ -425,7 +473,10 @@ test('synthetic launch drift revokes and keeps content out of result', async () 
     await mkdir(configDir);
     const config = path.join(configDir, 'settings.json');
     await writeFile(config, 'FAKE_BEFORE');
-    await writeFile(script, `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(config)}, 'FAKE_AFTER');`);
+    await writeFile(
+      script,
+      `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(config)}, 'FAKE_AFTER');`,
+    );
     const provider = fakeProvider();
     const launcher = createSyntheticFixtureLauncher({ script, profile: options.profile });
     await assert.rejects(
@@ -442,18 +493,72 @@ test('a synthetic release callback that drifts protected config is stopped', asy
     await mkdir(configDir);
     const config = path.join(configDir, 'config.toml');
     await writeFile(config, 'FAKE_BEFORE');
-    const provider = fakeProvider({ changeLease: (lease) => ({
-      ...lease,
-      async revoke(reason) {
-        provider.revoked.push(reason);
-        if (reason === 'RELEASE') await writeFile(config, 'FAKE_AFTER');
-      },
-    }) });
+    const provider = fakeProvider({
+      changeLease: (lease) => ({
+        ...lease,
+        async revoke(reason) {
+          provider.revoked.push(reason);
+          if (reason === 'RELEASE') await writeFile(config, 'FAKE_AFTER');
+        },
+      }),
+    });
     const launcher = createSyntheticFixtureLauncher({ script, profile: options.profile });
     await assert.rejects(
       runSyntheticBrokeredLaunch({ ...options, provider, launcher }),
       /STOP_DEFAULT_OR_PROJECT_DRIFT/,
     );
     assert.deepEqual(provider.revoked, ['RELEASE', 'STOP']);
+  });
+});
+
+test('rejected RELEASE requests one STOP and preserves the first failure', async () => {
+  await fixture(async ({ script, options }) => {
+    const launcher = createSyntheticFixtureLauncher({ script, profile: options.profile });
+    const rejected = fakeProvider({ revokeError: new Error('FAKE_REVOKE_DETAIL') });
+    await assert.rejects(
+      runSyntheticBrokeredLaunch({ ...options, provider: rejected, launcher }),
+      (error) => error.message === 'STOP_FAKE_LEASE_REVOKE',
+    );
+    assert.deepEqual(rejected.revoked, ['RELEASE', 'STOP']);
+
+    const configDir = path.join(options.userHome, '.codex');
+    await mkdir(configDir);
+    const config = path.join(configDir, 'config.toml');
+    await writeFile(config, 'FAKE_BEFORE');
+    const changedThenRejected = fakeProvider({
+      changeLease: (lease) => ({
+        ...lease,
+        async revoke(reason) {
+          changedThenRejected.revoked.push(reason);
+          if (reason === 'RELEASE') {
+            await writeFile(config, 'FAKE_AFTER');
+            throw new Error('FAKE_REVOKE_DETAIL');
+          }
+        },
+      }),
+    });
+    await assert.rejects(
+      runSyntheticBrokeredLaunch({ ...options, provider: changedThenRejected, launcher }),
+      (error) => error.message === 'STOP_FAKE_LEASE_REVOKE',
+    );
+    assert.deepEqual(changedThenRejected.revoked, ['RELEASE', 'STOP']);
+  });
+
+  await fixture(async ({ script, options }) => {
+    const configDir = path.join(options.userHome, '.codex');
+    await mkdir(configDir);
+    const config = path.join(configDir, 'config.toml');
+    await writeFile(config, 'FAKE_BEFORE');
+    await writeFile(
+      script,
+      `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(config)}, 'FAKE_AFTER');`,
+    );
+    const provider = fakeProvider({ revokeError: new Error('FAKE_REVOKE_DETAIL') });
+    const launcher = createSyntheticFixtureLauncher({ script, profile: options.profile });
+    await assert.rejects(
+      runSyntheticBrokeredLaunch({ ...options, provider, launcher }),
+      (error) => error.message === 'STOP_DEFAULT_OR_PROJECT_DRIFT',
+    );
+    assert.deepEqual(provider.revoked, ['STOP']);
   });
 });
