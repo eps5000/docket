@@ -228,6 +228,50 @@ describe('parked orchestration custody', () => {
     expect(manualLive.resumes_when).not.toContain(`relays it to dispatch ctx_${gf457}`);
   });
 
+  it('warns when a newer succeeded audit contradicts an older live dispatch report', () => {
+    const gf457 = item('Held producer with exited dispatch');
+    const run = parked(gf457, {
+      orchestrator: true,
+      wake: {
+        actor: 'orca',
+        event: 'named external wake',
+        due_at: new Date(d.clock.now().getTime() + 3_600_000).toISOString(),
+      },
+    });
+    d.write(coordinator, (w, s) =>
+      s.runs.updateStatus(w, {
+        id: gf457,
+        coordinator: 'orca',
+        dispatch_observation: { claimed_run: run, dispatch_id: `ctx_${gf457}`, state: 'live' },
+      }),
+    );
+    expect(problems().some((p) => p.kind === 'dispatch_custody')).toBe(false);
+    d.clock.advance(1);
+    d.sql.prepare('UPDATE runs SET resource_observation = ? WHERE id = ?').run(
+      JSON.stringify({
+        key: `ctx_${gf457}`,
+        run_id: run,
+        observed_at: d.clock.now().toISOString(),
+        outcome: 'succeeded',
+        liveness: 'unknown',
+      }),
+      run,
+    );
+    expect(problems()).toContainEqual(
+      expect.objectContaining({
+        kind: 'dispatch_custody',
+        run_id: run,
+        reason: expect.stringContaining('dispatch succeeded, liveness unknown'),
+      }),
+    );
+    const wait = d.services.context.getContext(d.read(), { id: gf457, budget: 'small' }).wait!;
+    expect(wait.resumes_when).toContain(`verifies custody of dispatch ctx_${gf457}`);
+    expect(wait.resumes_when).not.toContain(`relays it to dispatch ctx_${gf457}`);
+    expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', run).state).toBe(
+      'parked',
+    );
+  });
+
   it.each(['wrong key', 'wrong run'] as const)(
     'rejects an Orca audit with %s for the parked Dispatch',
     (mismatch) => {
@@ -336,6 +380,9 @@ describe('parked orchestration custody', () => {
         expect(card.next_owner.name).toBe('orca');
         expect(card.resumes_when).toContain(`verifies custody of dispatch ctx_${gf457}`);
         expect(card.resumes_when).not.toContain(`relays it to dispatch ctx_${gf457}`);
+        expect(problems()).toContainEqual(
+          expect.objectContaining({ kind: 'dispatch_custody', run_id: run }),
+        );
       }
       expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', run).state).toBe(
         'parked',
