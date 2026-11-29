@@ -647,18 +647,23 @@ export class WaitReader {
   }
 }
 
-/** Only a fresh, exact same-run Orca observation permits naming a relay destination. */
-function dispatchNeedsVerification(run: RunRow, dispatchId: string, now: string): boolean {
+/** Only a fresh exact audit newer than any conflicting coordinator report verifies a relay. */
+export function verifiedLiveDispatch(run: RunRow, dispatchId: string, now: string): boolean {
   const audit = parseJson<OrcaAuditRecord>(run.resource_observation);
+  if (
+    audit?.key !== dispatchId ||
+    audit.run_id !== run.id ||
+    !auditFreshAt(audit.observed_at, now, PARKED_AUDIT_FRESH_MS) ||
+    audit.outcome !== 'in_progress' ||
+    audit.liveness !== 'live'
+  )
+    return false;
   const observed = parseJson<{ dispatch_id: string; state: string }>(run.dispatch_observation);
-  return !(
-    audit?.key === dispatchId &&
-    audit.run_id === run.id &&
-    auditFreshAt(audit.observed_at, now, PARKED_AUDIT_FRESH_MS) &&
-    audit.outcome === 'in_progress' &&
-    audit.liveness === 'live' &&
-    (!observed || (observed.dispatch_id === dispatchId && observed.state === 'live'))
-  );
+  if (!observed) return true;
+  if (observed.dispatch_id !== dispatchId) return false;
+  if (observed.state === 'live') return true;
+  const reportedAt = Date.parse(parseJson<{ at: string }>(run.dispatch_observation)?.at ?? '');
+  return Number.isFinite(reportedAt) && reportedAt < Date.parse(audit.observed_at);
 }
 
 /** Who tells the run, in words that never imply Docket delivered it. */
@@ -666,7 +671,7 @@ function relayText(run: RunRow, orchestrator: OrchestratorRef | null, now: strin
   const holder = actorName({ kind: 'agent', client: run.client, label: run.label });
   const same = `the same run ${run.id} (${holder})`;
   if (!orchestrator?.name) return `a coordinator or the owner tells ${same} to continue`;
-  if (orchestrator.dispatch_id && dispatchNeedsVerification(run, orchestrator.dispatch_id, now))
+  if (orchestrator.dispatch_id && !verifiedLiveDispatch(run, orchestrator.dispatch_id, now))
     return `${orchestrator.name} verifies custody of dispatch ${orchestrator.dispatch_id} and identifies a live handoff before telling ${same} to continue; the recorded dispatch is not a verified relay target and the claim stays held`;
   return orchestrator.dispatch_id
     ? `${orchestrator.name} relays it to dispatch ${orchestrator.dispatch_id}, ${same}`

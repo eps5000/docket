@@ -305,6 +305,29 @@ describe('parked orchestration custody', () => {
           budget: 'small',
         }).wait!;
         expect(contradicted.resumes_when).toContain(`verifies custody of dispatch ctx_${gf457}`);
+        expect(problems()).toContainEqual(
+          expect.objectContaining({
+            kind: 'dispatch_custody',
+            run_id: run,
+          }),
+        );
+        d.clock.advance(1);
+        d.sql.prepare('UPDATE runs SET resource_observation = ? WHERE id = ?').run(
+          JSON.stringify({
+            key: `ctx_${gf457}`,
+            run_id: run,
+            observed_at: d.clock.now().toISOString(),
+            outcome: 'in_progress',
+            liveness: 'live',
+          }),
+          run,
+        );
+        const newerAudit = d.services.context.getContext(d.read(), {
+          id: gf457,
+          budget: 'small',
+        }).wait!;
+        expect(newerAudit.resumes_when).toContain(`relays it to dispatch ctx_${gf457}`);
+        expect(problems().some((p) => p.kind === 'dispatch_custody')).toBe(false);
         d.clock.advance(5 * 60_000 + 1);
         const stale = d.services.context.getContext(d.read(), { id: gf457, budget: 'small' }).wait!;
         expect(stale.resumes_when).toContain(`verifies custody of dispatch ctx_${gf457}`);

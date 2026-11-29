@@ -130,7 +130,7 @@ import { epicMidflight, midflightByEpic } from './midflight.js';
 import { explainIdle, idleDay, idleTickets } from './idle.js';
 import { reportedBranches } from './radar.js';
 import { producersByItem, storedActivity, storedStatusUpdate } from './run-activity.js';
-import { WaitReader, openWaitFlags, waitCoordinator } from './wait.js';
+import { WaitReader, openWaitFlags, verifiedLiveDispatch, waitCoordinator } from './wait.js';
 import { UNDO_WINDOW_MS } from './undo.js';
 import { allowedOriginsFor } from '../api/guards.js';
 import {
@@ -472,7 +472,7 @@ function waitingLine(w: WaitingOn): string {
 function runAudit(run: RunRow): OrcaAuditRecord | null {
   const audit = parseJson<OrcaAuditRecord>(run.resource_observation);
   const dispatch = parseJson<{ dispatch_id?: string }>(run.orchestrator)?.dispatch_id;
-  return audit && audit.key === dispatch ? audit : null;
+  return audit && audit.key === dispatch && audit.run_id === run.id ? audit : null;
 }
 
 function freshAudit(run: RunRow, now: string, windowMs: number): OrcaAuditRecord | null {
@@ -697,7 +697,7 @@ function recoveryProblems(
       auditLost ||
       (observation &&
         observation.state !== 'live' &&
-        !(audit && audit.liveness === 'live' && audit.outcome === 'in_progress'));
+        !(audit && verifiedLiveDispatch(run, audit.key, now)));
     const cycle = waitReader.wakeCycle(run);
     const sourceMissing =
       !!waiting.wake?.source_item &&
