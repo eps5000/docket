@@ -29,14 +29,14 @@ const fails = (name: string, args: unknown) => {
 };
 
 describe('the registry', () => {
-  it('has 57 tools with unique names: 15 read, 1 delivering (get_item), 41 mutating', () => {
-    expect(TOOLS).toHaveLength(57);
-    expect(new Set(TOOLS.map((t) => t.name)).size).toBe(57);
+  it('has 58 tools with unique names: 15 read, 1 delivering (get_item), 42 mutating', () => {
+    expect(TOOLS).toHaveLength(58);
+    expect(new Set(TOOLS.map((t) => t.name)).size).toBe(58);
     const kinds = TOOLS.reduce<Record<string, number>>(
       (acc, t) => ({ ...acc, [t.kind]: (acc[t.kind] ?? 0) + 1 }),
       {},
     );
-    expect(kinds).toEqual({ read: 15, delivering: 1, mutating: 41 });
+    expect(kinds).toEqual({ read: 15, delivering: 1, mutating: 42 });
   });
 
   it('groups tools into the thirteen server files', () => {
@@ -60,7 +60,7 @@ describe('the registry', () => {
     expect(groups).toEqual({
       read: 9,
       items: 6,
-      runs: 7,
+      runs: 8,
       checklist: 8,
       evidence: 4,
       review: 5,
@@ -118,10 +118,14 @@ describe('the registry', () => {
 });
 
 describe('common fields', () => {
-  it('every tool except coordinator relay bookkeeping accepts run_id', () => {
+  it('coordinator bookkeeping and session recovery reject run_id before the signal hook', () => {
     for (const t of TOOLS) {
       const fields = Object.keys(inputJsonSchema(t).properties as object);
-      if (['ack_question_relay', 'record_question_relay_attempt'].includes(t.name)) {
+      if (
+        ['ack_question_relay', 'record_question_relay_attempt', 'recover_run_session'].includes(
+          t.name,
+        )
+      ) {
         expect(fields, t.name).not.toContain('run_id');
         // A mutating relay call must not resume the implementer's parked run.
         fails(t.name, { run_id: 'run_A' });
@@ -131,10 +135,12 @@ describe('common fields', () => {
     }
   });
 
-  it('only mutating tools accept idempotency_key', () => {
+  it('mutating tools except session recovery accept idempotency_key', () => {
     for (const t of TOOLS) {
       const props = Object.keys(inputJsonSchema(t).properties as object);
-      expect(props.includes('idempotency_key'), t.name).toBe(t.kind === 'mutating');
+      expect(props.includes('idempotency_key'), t.name).toBe(
+        t.kind === 'mutating' && t.name !== 'recover_run_session',
+      );
     }
   });
 

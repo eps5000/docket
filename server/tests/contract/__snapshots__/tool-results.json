@@ -7101,6 +7101,40 @@
     ],
     "additionalProperties": false
   },
+  "recover_run_session": {
+    "type": "object",
+    "properties": {
+      "target_run_id": {
+        "type": "string"
+      },
+      "role": {
+        "type": "string",
+        "enum": [
+          "implementer",
+          "coordinator"
+        ]
+      },
+      "recovered": {
+        "type": "boolean",
+        "const": true
+      },
+      "replayed": {
+        "type": "boolean"
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "target_run_id",
+      "role",
+      "recovered"
+    ],
+    "additionalProperties": false
+  },
   "heartbeat": {
     "type": "object",
     "properties": {

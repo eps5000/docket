@@ -22,7 +22,12 @@ beforeAll(async () => {
     await h.call('claim_lead', {
       id: 'RCP-17',
       agent_label: 'worker',
-      orchestrator: { name: 'orca', dispatch_id: 'ctx_457' },
+      orchestrator: {
+        name: 'orca',
+        dispatch_id: 'ctx_457',
+        session_id: (expectOk(await h.call('whoami', {}, h.b)).structured as { session_id: string })
+          .session_id,
+      },
     }),
   ).structured.run_id as string;
   expectOk(

@@ -209,6 +209,11 @@ export const VALID_ARGS: Record<ToolName, Record<string, unknown>> = {
   claim_lead: { id: 'RCP-17', agent_label: 'orca-w3' },
   release_lead: { id: 'RCP-14', run_id: 'run_01JA', reason: 'Stopping before the work is done.' },
   start_run: { id: 'RCP-14', parent_run_id: 'run_01JA', agent_label: 'units-worker' },
+  recover_run_session: {
+    target_run_id: 'run_01JA',
+    previous_session_id: 'old-session',
+    role: 'implementer',
+  },
   heartbeat: { run_id: 'run_01JA' },
   finish_run: { run_id: 'run_01JA', result: 'finished', summary: 'Built the list.' },
   park_run: {

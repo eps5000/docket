@@ -100,6 +100,13 @@ export const TOOLS = [
   def('claim_lead', 'runs', 'mutating', runs.claimLeadInput, runs.claimLeadOutput),
   def('release_lead', 'runs', 'mutating', runs.releaseLeadInput, runs.releaseLeadOutput),
   def('start_run', 'runs', 'mutating', runs.startRunInput, runs.startRunOutput),
+  def(
+    'recover_run_session',
+    'runs',
+    'mutating',
+    runs.recoverRunSessionInput,
+    runs.recoverRunSessionOutput,
+  ),
   def('heartbeat', 'runs', 'mutating', runs.heartbeatInput, runs.heartbeatOutput),
   def('finish_run', 'runs', 'mutating', runs.finishRunInput, runs.finishRunOutput),
   def('park_run', 'runs', 'mutating', runs.parkRunInput, runs.parkRunOutput),

@@ -681,6 +681,67 @@ export function createRunsService(deps: ServiceDeps): RunsService {
   }
 
   return {
+    recoverSession(w, input: In<'recover_run_session'>): Out<'recover_run_session'> {
+      const deny = () => {
+        throw new ToolError('forbidden', 'Session recovery proof does not match this active run.');
+      };
+      const run = getRun(w.db, input.target_run_id);
+      const next = w.actor.session_id;
+      if (
+        !run ||
+        !isRunOpen(run.state) ||
+        leaseExpired(run, w.now) ||
+        !next ||
+        next === input.previous_session_id
+      )
+        deny();
+      const active = run!;
+      const item = requireItem(w.db, active.item_id);
+      if (input.role === 'implementer') {
+        if (
+          active.session_id !== input.previous_session_id ||
+          w.actor.client !== active.client ||
+          (input.agent_label ?? null) !== active.label ||
+          input.dispatch_id !== undefined
+        )
+          deny();
+        w.db.sqlite
+          .prepare('UPDATE runs SET session_id = ? WHERE id = ? AND session_id = ?')
+          .run(next, active.id, input.previous_session_id);
+      } else {
+        const coordinator = parseJson<
+          OrchestratorRef & { session_id?: string; session_client?: string }
+        >(active.orchestrator);
+        if (
+          !coordinator ||
+          !coordinator.dispatch_id ||
+          coordinator.session_id !== input.previous_session_id ||
+          !coordinator.session_client ||
+          coordinator.session_client !== w.actor.client ||
+          coordinator.name !== input.agent_label ||
+          coordinator.dispatch_id !== input.dispatch_id
+        )
+          deny();
+        w.db.sqlite
+          .prepare('UPDATE runs SET orchestrator = ? WHERE id = ? AND orchestrator = ?')
+          .run(
+            JSON.stringify({ ...coordinator, session_id: next }),
+            active.id,
+            active.orchestrator,
+          );
+      }
+      // Never put either private session ID in an event or an undo inverse.
+      // Recovery changes no lease, signal, state, or park disposition.
+      w.event({
+        type: 'run.status_updated',
+        summary: `${input.role} MCP session recovered for ${active.id}`,
+        item_id: item.id,
+        project_key: item.project_key,
+        data: { run_id: active.id, role: input.role, session_recovered: true },
+        objects: [{ kind: 'run', id: active.id }],
+      });
+      return { target_run_id: active.id, role: input.role, recovered: true };
+    },
     claim(w, input: In<'claim_lead'>): Out<'claim_lead'> {
       const item = requireItem(w.db, input.id);
       // Decision 53: no new claim in a paused project, including on In progress with no lead.

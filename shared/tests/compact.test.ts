@@ -717,6 +717,9 @@ const SAMPLES: Record<ToolName, { result: unknown; args?: Record<string, unknown
     result: { run_id: 'run_child' },
     args: { id: 'RCP-14', parent_run_id: 'run_01JA…' },
   },
+  recover_run_session: {
+    result: { target_run_id: 'run_child', role: 'implementer', recovered: true },
+  },
   heartbeat: {
     result: {
       run_state: 'live',

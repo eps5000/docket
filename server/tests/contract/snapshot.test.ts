@@ -85,8 +85,8 @@ describe('initialize', () => {
 });
 
 describe('tools/list: names and descriptions (§5)', () => {
-  it('lists exactly 57 tools, in MCP_SPEC §5 order', () => {
-    expect(tools).toHaveLength(57);
+  it('lists exactly 58 tools, in MCP_SPEC §5 order', () => {
+    expect(tools).toHaveLength(58);
     expect(tools.map((t) => t.name)).toEqual(specDescriptions().map(([name]) => name));
   });
 
@@ -245,6 +245,10 @@ const INPUTS: Record<string, [string[], string[]]> = {
     ['id', 'parent_run_id'],
     ['agent_label', 'workspace', 'orchestrator', 'brief', 'brief_document_version_id', 'external'],
   ],
+  recover_run_session: [
+    ['target_run_id', 'previous_session_id', 'role'],
+    ['agent_label', 'dispatch_id'],
+  ],
   heartbeat: [
     ['run_id'],
     ['current_step_id', 'note', 'workspace', 'resources_started', 'resources_released', 'external'],
@@ -384,6 +388,7 @@ const OUTPUTS: Record<string, string[]> = {
   claim_lead: ['run_id', 'item', 'lease_expires_at'],
   release_lead: ['item'],
   start_run: ['run_id'],
+  recover_run_session: ['target_run_id', 'role', 'recovered'],
   heartbeat: ['run_state', 'lease_expires_at', 'resources'],
   finish_run: ['run_state'],
   park_run: ['run_state', 'resume_ready'],
@@ -474,11 +479,13 @@ describe('tools/list: input schemas (§3, §5)', () => {
     expect(schema.type).toBe('object');
     expect(schema.additionalProperties, 'strict inputs (B3 resolution 4)').toBe(false);
     const common =
-      name === 'record_question_relay_attempt' || name === 'ack_question_relay'
-        ? ['idempotency_key']
-        : MUTATING.includes(name)
-          ? ['run_id', 'idempotency_key']
-          : ['run_id'];
+      name === 'recover_run_session'
+        ? []
+        : name === 'record_question_relay_attempt' || name === 'ack_question_relay'
+          ? ['idempotency_key']
+          : MUTATING.includes(name)
+            ? ['run_id', 'idempotency_key']
+            : ['run_id'];
     const props = Object.keys(schema.properties ?? {});
     expect(props.sort()).toEqual([...new Set([...required, ...optional, ...common])].sort());
     expect((schema.required ?? []).sort()).toEqual(required.sort());
@@ -500,15 +507,19 @@ describe('tools/list: input schemas (§3, §5)', () => {
     }
   });
 
-  it('mutations accept idempotency keys; relay bookkeeping rejects run_id before the parked-run signal hook', () => {
-    expect(MUTATING).toHaveLength(41);
+  it('session recovery and relay bookkeeping reject run_id before the parked-run signal hook', () => {
+    expect(MUTATING).toHaveLength(42);
     for (const t of tools) {
       const props = input(t.name).properties!;
-      if (t.name === 'record_question_relay_attempt' || t.name === 'ack_question_relay')
+      if (
+        ['record_question_relay_attempt', 'ack_question_relay', 'recover_run_session'].includes(
+          t.name,
+        )
+      )
         expect(props.run_id).toBeUndefined();
       else expect(props.run_id, t.name).toBeDefined();
       // Their limits are in §3 and enforced by validation; the definitions stay lean (decision 40).
-      if (MUTATING.includes(t.name))
+      if (MUTATING.includes(t.name) && t.name !== 'recover_run_session')
         expect(props.idempotency_key, t.name).toEqual({ type: 'string' });
       else expect(props.idempotency_key, t.name).toBeUndefined();
     }
@@ -866,7 +877,7 @@ describe('text-only sessions (§3 Results)', () => {
     expect(await t.a.getPrompt(args)).toEqual(await other.getPrompt(args));
   });
 
-  it('lists the same 57 tools, in order, with the §5 descriptions verbatim', () => {
+  it('lists the same 58 tools, in order, with the §5 descriptions verbatim', () => {
     expect(t.b.getServerVersion()?.name).toBe('docket');
     expect(textTools.map((x) => x.name)).toEqual(specDescriptions().map(([name]) => name));
     for (const [name, description] of specDescriptions()) {

@@ -25,9 +25,9 @@ describe('mcp-copy matches MCP_SPEC.md', () => {
     expect(SERVER_INSTRUCTIONS).toBe(specInstructions());
   });
 
-  it('the spec defines 57 tools, and the copy has a description for exactly those', () => {
+  it('the spec defines 58 tools, and the copy has a description for exactly those', () => {
     const spec = specDescriptions();
-    expect(spec).toHaveLength(57);
+    expect(spec).toHaveLength(58);
     expect(Object.keys(TOOL_DESCRIPTIONS)).toEqual(spec.map(([name]) => name));
   });
 

@@ -320,6 +320,8 @@ export interface RunsService {
    * is given.
    */
   startRun(w: WriteContext, input: In<'start_run'>): Out<'start_run'>;
+  /** Rebind an unexpired same run using the previous private MCP session as proof. */
+  recoverSession(w: WriteContext, input: In<'recover_run_session'>): Out<'recover_run_session'>;
   /**
    * Not an event: renews the lease, records the signal, and applies the
    * workspace patch, `note`, `current_step_id` and `external`. Returns the

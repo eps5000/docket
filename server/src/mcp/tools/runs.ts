@@ -52,15 +52,17 @@ function firstSignal(ctx: ToolContext, runId: string): void {
 /** A claim may name a coordinator only through a session issued by this MCP hub. */
 function requireCoordinatorSession(
   ctx: ToolContext,
-  orchestrator: { session_id?: string } | undefined,
-): void {
+  orchestrator: { dispatch_id?: string; session_id?: string } | undefined,
+): string | undefined {
   const id = orchestrator?.session_id;
-  if (id && !ctx.runtime.mcp.session(id)) {
+  const session = id ? ctx.runtime.mcp.session(id) : undefined;
+  if ((orchestrator && !id) || (id && (!session || !ctx.runtime.mcp.hasStream(id)))) {
     throw new ToolError(
       'validation',
-      'The coordinator MCP session is unavailable. Connect the coordinator and use its whoami session before starting this run.',
+      'A named coordinator needs an open MCP stream. Connect the coordinator and use its whoami session before starting this run.',
     );
   }
+  return session?.client;
 }
 
 export const runsHandlers: Pick<
@@ -68,13 +70,14 @@ export const runsHandlers: Pick<
   | 'claim_lead'
   | 'release_lead'
   | 'start_run'
+  | 'recover_run_session'
   | 'heartbeat'
   | 'finish_run'
   | 'park_run'
   | 'update_run_status'
 > = {
   claim_lead: (args, ctx) => {
-    requireCoordinatorSession(ctx, args.orchestrator);
+    const coordinatorClient = requireCoordinatorSession(ctx, args.orchestrator);
     // Reporting instructions must never block claiming (decision 30): a reported file
     // whose text looks like a secret keeps its key and hash, and loses its text, before
     // the write check sees the arguments. The text is never stored or logged.
@@ -88,7 +91,13 @@ export const runsHandlers: Pick<
     }
     let out;
     try {
-      out = ctx.mutate((w) => ctx.services.runs.claim(w, serviceArgs(args)));
+      const input = {
+        ...serviceArgs(args),
+        ...(args.orchestrator && coordinatorClient
+          ? { orchestrator: { ...args.orchestrator, session_client: coordinatorClient } }
+          : {}),
+      };
+      out = ctx.mutate((w) => ctx.services.runs.claim(w, input));
     } catch (err) {
       recordRejection(ctx, 'claim_lead', args, err);
       throw err;
@@ -100,10 +109,31 @@ export const runsHandlers: Pick<
     item: ctx.mutate((w) => ctx.services.runs.release(w, serviceArgs(args))),
   }),
   start_run: (args, ctx) => {
-    requireCoordinatorSession(ctx, args.orchestrator);
-    const out = ctx.mutate((w) => ctx.services.runs.startRun(w, serviceArgs(args)));
+    const coordinatorClient = requireCoordinatorSession(ctx, args.orchestrator);
+    const input = {
+      ...serviceArgs(args),
+      ...(args.orchestrator && coordinatorClient
+        ? { orchestrator: { ...args.orchestrator, session_client: coordinatorClient } }
+        : {}),
+    };
+    const out = ctx.mutate((w) => ctx.services.runs.startRun(w, input));
     firstSignal(ctx, out.run_id);
     return out;
+  },
+  recover_run_session: (args, ctx) => {
+    const next = ctx.session?.session_id;
+    if (!next || !ctx.runtime.mcp.session(next) || !ctx.runtime.mcp.hasStream(next)) {
+      throw new ToolError(
+        'forbidden',
+        'Session recovery requires an open authenticated MCP stream.',
+      );
+    }
+    // The former session must no longer be a live stream. The service checks
+    // the private prior ID against the persisted run inside the write transaction.
+    if (ctx.runtime.mcp.hasStream(args.previous_session_id)) {
+      throw new ToolError('forbidden', 'The previous MCP session is still active.');
+    }
+    return ctx.mutate((w) => ctx.services.runs.recoverSession(w, serviceArgs(args)));
   },
   // Heartbeats are not events (contracts/events.md): a receipt write, outside the write path.
   // Declaring or releasing resources is (resource.declared / resource.released), so that part

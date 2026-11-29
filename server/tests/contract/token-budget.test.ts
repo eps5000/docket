@@ -14,16 +14,15 @@ import { PRODUCT_RESULT_MODES, startHarness, tokens, type ContractHarness } from
 export const BEFORE_STRUCTURED = 39_545;
 export const BEFORE_TEXT = 12_990;
 /**
- * DKT-36 adds six typed grant/relay tools. Current main's 51-tool structured
- * catalog was 14,398 tokens; the 57-tool catalog is 15,863 before the
- * coordinator session binding and 15,886 after it. The bounded session field
- * adds 23 tokens across claim_lead and start_run. The original 60% cap is
- * 15,818; allow 82 more tokens (15,900 total, 14 above the measured catalog)
- * for these typed schemas.
- * The text-only cap and 750-token per-tool cap remain unchanged.
+ * Exact reviewed 57-tool head 6457fad: 15,886 structured / 11,800 text-only.
+ * The 58th tool is the bounded authenticated same-run reconnect path. Its
+ * description was shortened and the no-run_id schema excludes an idempotency
+ * key. Exact new catalogs: 16,108 structured / 11,942 text-only, measured from
+ * the old/new tools-list snapshots with JSON.stringify and characters / 4.
+ * Caps leave only 22 / 18 tokens of margin. The per-tool cap is unchanged.
  */
-const STRUCTURED_BUDGET = Math.floor(BEFORE_STRUCTURED * 0.4) + 82;
-const TEXT_BUDGET = 11_800;
+const STRUCTURED_BUDGET = 16_130;
+const TEXT_BUDGET = 11_960;
 const PER_TOOL_CAP = 750;
 
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));

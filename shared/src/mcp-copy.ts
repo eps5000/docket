@@ -71,6 +71,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Give up the lead without finishing; pass exit. The item returns to Ready with your plan; under a producer it waits for the next worker unless you pass release_story.',
   start_run:
     'Start a child run under your lead run for a subagent with its own Docket connection; it passes the child run_id. Without a connection, use log_subagent.',
+  recover_run_session:
+    "Rebind a run's MCP session with its prior private ID and a new live stream; never resumes it.",
   heartbeat:
     "Say you're still working: current step, workspace, resources started or released. Any call with run_id keeps you live; use this only when nothing else applies.",
   finish_run:
@@ -171,6 +173,7 @@ export const TOOL_SUMMARIES: Record<ToolName, string> = {
   claim_lead: 'Claimed {id} · run {run_id} · lease until {lease} · v{version}',
   release_lead: 'Released {id} · {status} · v{version}',
   start_run: 'Started child run {run_id} on {id}',
+  recover_run_session: 'Recovered {role} session for {target_run_id}',
   heartbeat: 'Run {run_id} {run_state} · lease until {lease}{resources}',
   finish_run: 'Run {run_id} {run_state}',
   park_run: 'Parked run {run_id}{waiting} · {ready}',

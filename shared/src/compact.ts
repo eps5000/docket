@@ -1409,6 +1409,7 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
   },
   release_lead: (r) => s('release_lead', r.item),
   start_run: (r, a) => s('start_run', { run_id: r.run_id, id: str(a.id) }),
+  recover_run_session: (r) => s('recover_run_session', r),
   heartbeat: (r, a, now) =>
     s('heartbeat', {
       run_id: str(a.run_id),

@@ -1915,6 +1915,83 @@
     }
   },
   {
+    "name": "recover_run_session",
+    "description": "Rebind a run's MCP session with its prior private ID and a new live stream; never resumes it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target_run_id": {
+          "type": "string"
+        },
+        "previous_session_id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "implementer",
+            "coordinator"
+          ]
+        },
+        "agent_label": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "dispatch_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "previous_session_id",
+        "role",
+        "target_run_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "target_run_id": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            },
+            "recovered": {
+              "type": "boolean"
+            },
+            "replayed": {
+              "type": "boolean"
+            },
+            "warnings": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "target_run_id",
+            "role",
+            "recovered"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ]
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
     "name": "heartbeat",
     "description": "Say you're still working: current step, workspace, resources started or released. Any call with run_id keeps you live; use this only when nothing else applies.",
     "inputSchema": {

@@ -633,7 +633,7 @@ The format for each tool below:
 
 #### `claim_lead`
 **Description:** "Claim an item as its lead before working on it. Pass workspace, branch, brief and docket-check's output as instructions. Returns run_id: pass it on every call. Errors: conflict, seam_conflict, design_review: take other work."
-- **Input:** `id`, `agent_label?` (≤ 40, for example `orca-w3`), `workspace?: { host?, repo?, path?, branch?, base_ref?, base_sha? }`, `orchestrator?: { name, dispatch_id?, task_id?, run_id? }`, `brief?` (text, ≤ 20,000) or `brief_document_version_id?`, `external?` (≤ 2 KB JSON), `instructions?: { install_id?, files: [{ key, sha256, content? }] }` (decision 30: the output of the installed `docket-check` script; `content` ≤ 50,000 only for files that differ from the manifest), `branch?` (decision 36: ≤ 200, the branch the conflict radar trial-merges; defaults to `workspace.branch`), `producer?` (decision 42: ≤ 40, the stable owner of the story across worker handoffs).
+- **Input:** `id`, `agent_label?` (≤ 40, for example `orca-w3`), `workspace?: { host?, repo?, path?, branch?, base_ref?, base_sha? }`, `orchestrator?: { name, dispatch_id?, task_id?, run_id?, session_id }` (the coordinator's server-issued `whoami` ID; its GET stream must be open), `brief?` (text, ≤ 20,000) or `brief_document_version_id?`, `external?` (≤ 2 KB JSON), `instructions?: { install_id?, files: [{ key, sha256, content? }] }` (decision 30: the output of the installed `docket-check` script; `content` ≤ 50,000 only for files that differ from the manifest), `branch?` (decision 36: ≤ 200, the branch the conflict radar trial-merges; defaults to `workspace.branch`), `producer?` (decision 42: ≤ 40, the stable owner of the story across worker handoffs).
 - **`instructions` limits** (B26 resolutions): strict; `files` holds 0–60 entries (0–20 until decision 66 made each skill reference a file of its own; empty, with `install_id`, means every installed file is missing); `key` is `agents_block`, `skill:<name>`, or `skill:<name>--<topic>` for a skill reference (decision 66); `sha256` is 64 hex characters, either case (compared lowercased); `content` is 0–50,000 characters, not trimmed. `start_run` doesn't take it.
 - **`agent_files_update?`** (decision 56; BUILD_SPEC §5.39): one line, only when the install named in `instructions` is behind and the project's main install isn't already current. It says who takes the update and gives the exact command. Workers tell their coordinator.
 - **Output:** `{ run_id, item: ItemSummary, lease_expires_at, branch_hint?, agent_files_update? }`. `branch_hint` (decision 49; BUILD_SPEC §5.35) is the branch to use, such as `<owner>/GF-243-fix-login`, given only when the claim named no branch and the project's naming rule is Warn. Its last segment names the worktree folder. The compact result adds one line: `branch <owner>/GF-243-fix-login · worktree GF-243-fix-login`.
@@ -655,9 +655,15 @@ The format for each tool below:
 
 #### `start_run`
 **Description:** "Start a child run under your lead run for a subagent with its own Docket connection; it passes the child run_id. Without a connection, use log_subagent."
-- **Input:** `id`, `parent_run_id`, `agent_label?`, `workspace?`, `orchestrator?`, `brief?` or `brief_document_version_id?`, `external?` (shapes as for `claim_lead`).
+- **Input:** `id`, `parent_run_id`, `agent_label?`, `workspace?`, `orchestrator?`, `brief?` or `brief_document_version_id?`, `external?` (shapes and live coordinator session rule as for `claim_lead`).
 - **Output:** `{ run_id }`.
 - **Errors:** `validation` (the parent isn't an open lead run on this item).
+
+#### `recover_run_session`
+**Description:** "Rebind a run's MCP session with its prior private ID and a new live stream; never resumes it."
+- **Input:** `target_run_id`, `previous_session_id`, `role: 'implementer'|'coordinator'`, `agent_label?`, `dispatch_id?`. There is deliberately no `run_id` or idempotency key: recovery must not signal or resume a parked run before checking proof. The previous private ID is the one the old client received from `whoami`; never send it to another client or put it in a public report.
+- **Output:** `{ target_run_id, role, recovered: true }`. Neither old nor new session ID is returned, logged, exposed in the run view, or placed in the audit event.
+- **Rules:** The caller needs a server-authenticated new MCP session with an open GET stream, and the former stream must be closed. The prior ID must exactly match the persisted session for this same unexpired run. Implementers must match the recorded client and label; named coordinators must match the recorded name, exact dispatch and server-pinned client from claim/start. A missing or changed private ID or client holds recovery. The call changes only the private session binding; it does not renew the lease, signal, or resume a parked run. A subsequent `get_item` with the new session and exact run/label/dispatch can consume the one-time answer.
 
 #### `heartbeat`
 **Description:** "Say you're still working: current step, workspace, resources started or released. Any call with run_id keeps you live; use this only when nothing else applies."

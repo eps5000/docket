@@ -50,6 +50,7 @@ export const US1_TOOLS: readonly ToolName[] = [
   'claim_lead',
   'release_lead',
   'start_run',
+  'recover_run_session',
   'heartbeat',
   'finish_run',
   'set_plan',
@@ -506,7 +507,13 @@ describe('recovery tools over MCP (B5: park_run, recovery_report and the new fie
       await h.call('claim_lead', {
         id: 'RCP-17',
         workspace: { path: 'C:/work/rcp-17', branch: 'rcp-17', base_ref: 'origin/main' },
-        orchestrator: { name: 'orca', dispatch_id: 'ctx_1' },
+        orchestrator: {
+          name: 'orca',
+          dispatch_id: 'ctx_1',
+          session_id: (
+            expectOk(await h.call('whoami', {}, h.b)).structured as { session_id: string }
+          ).session_id,
+        },
         brief: 'Fix the jump after reload.',
         external: { orca: { worktree_id: 'wt_17' } },
       }),

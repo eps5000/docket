@@ -217,6 +217,8 @@ exports[`every tool has a renderer > record_delegated_choice 1`] = `"Recorded ch
 
 exports[`every tool has a renderer > record_question_relay_attempt 1`] = `"Answer relay attempt 1 recorded"`;
 
+exports[`every tool has a renderer > recover_run_session 1`] = `"Recovered implementer session for run_child"`;
+
 exports[`every tool has a renderer > recovery_report 1`] = `
 "Recovery: 2 interrupted · 0 stale · 1 parked · 2 workspaces · 1 orphaned resources
 interrupted:

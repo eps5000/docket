@@ -5,7 +5,7 @@
  */
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { waitCheckOnce } from '../../src/jobs/sweeper.js';
 import { askForm, tempDir, type TempDir } from '../helpers.js';
 import { ORIGIN } from '../integration/harness.js';
@@ -138,6 +138,33 @@ describe('docket-relay on the real server', () => {
           .get() as { n: number }
       ).n;
     const before = count();
+    expectToolError(
+      await h.call('claim_lead', { id: 'RCP-17', orchestrator: ORCHESTRATOR }),
+      'validation',
+    );
+    expectToolError(
+      await h.call('claim_lead', { id: 'RCP-17', orchestrator: { name: 'producer-x' } }),
+      'validation',
+    );
+    expect(count()).toBe(before);
+    const liveId = (expectOk(await h.call('whoami', {}, h.b)).structured as { session_id: string })
+      .session_id;
+    const originalHasStream = h.server.runtime.mcp.hasStream.bind(h.server.runtime.mcp);
+    const stream = vi
+      .spyOn(h.server.runtime.mcp, 'hasStream')
+      .mockImplementation((id) => (id === liveId ? false : originalHasStream(id)));
+    try {
+      expectToolError(
+        await h.call('claim_lead', {
+          id: 'RCP-17',
+          orchestrator: { ...ORCHESTRATOR, session_id: liveId },
+        }),
+        'validation',
+      );
+      expect(count()).toBe(before);
+    } finally {
+      stream.mockRestore();
+    }
     const unknown = 'unknown-coordinator-session';
     const unknownClaim = await h.call('claim_lead', {
       id: 'RCP-17',
@@ -170,6 +197,14 @@ describe('docket-relay on the real server', () => {
     expect(count()).toBe(before);
 
     const claimed = await claim();
+    expectToolError(
+      await h.call('start_run', {
+        id: 'RCP-17',
+        parent_run_id: claimed.structured.run_id,
+        orchestrator: ORCHESTRATOR,
+      }),
+      'validation',
+    );
     const child = await h.call('start_run', {
       id: 'RCP-17',
       parent_run_id: claimed.structured.run_id,
@@ -185,6 +220,251 @@ describe('docket-relay on the real server', () => {
     expectToolError(closedChild, 'validation');
     expect(JSON.stringify(closedChild)).not.toContain(closedId);
     expect(count()).toBe(before + 1);
+  });
+
+  it('recovers one-time answer only with the prior session proof and a new live stream', async () => {
+    h = await startHarness();
+    const claimed = await claim();
+    const runId = claimed.structured.run_id as string;
+    const oldImplementer = (expectOk(await h.call('whoami')).structured as { session_id: string })
+      .session_id;
+    const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
+    await api('POST', '/api/items/RCP-17/answer', {
+      question_id: asked.structured.question_id,
+      text: SECRET,
+    });
+    const next = await h.connect({ name: 'claude-code', version: '1.0.0' });
+    const readArgs = { id: 'RCP-17', run_id: runId, agent_label: 'orca-w3' };
+    const before = expectOk(await h.call('get_item', readArgs, next));
+    expect(JSON.stringify(before.structured)).not.toContain(SECRET);
+    expect((await detail('RCP-17')).answer_unread).toBe(true);
+    expectToolError(
+      await h.call(
+        'recover_run_session',
+        {
+          target_run_id: runId,
+          previous_session_id: oldImplementer,
+          role: 'implementer',
+          agent_label: 'orca-w3',
+          run_id: runId,
+        },
+        next,
+      ),
+      'validation',
+    );
+    expectToolError(
+      await h.call(
+        'recover_run_session',
+        {
+          target_run_id: runId,
+          previous_session_id: oldImplementer,
+          role: 'implementer',
+          agent_label: 'orca-w3',
+        },
+        next,
+      ),
+      'forbidden',
+    );
+    await h.a.close();
+    const implementerClosed = await h.server.app.request(`${ORIGIN}/mcp`, {
+      method: 'DELETE',
+      headers: {
+        authorization: `Bearer ${h.server.runtime.secrets.agentToken()}`,
+        'Mcp-Session-Id': oldImplementer,
+      },
+    });
+    expect(implementerClosed.ok).toBe(true);
+    expectToolError(
+      await h.call(
+        'recover_run_session',
+        {
+          target_run_id: runId,
+          previous_session_id: 'wrong-session',
+          role: 'implementer',
+          agent_label: 'orca-w3',
+        },
+        next,
+      ),
+      'forbidden',
+    );
+    expectToolError(
+      await h.call(
+        'recover_run_session',
+        {
+          target_run_id: runId,
+          previous_session_id: oldImplementer,
+          role: 'implementer',
+          agent_label: 'wrong',
+        },
+        next,
+      ),
+      'forbidden',
+    );
+    expectToolError(
+      await h.call(
+        'recover_run_session',
+        {
+          target_run_id: runId,
+          previous_session_id: oldImplementer,
+          role: 'implementer',
+          agent_label: 'orca-w3',
+        },
+        h.b,
+      ),
+      'forbidden',
+    );
+    const nextId = (expectOk(await h.call('whoami', {}, next)).structured as { session_id: string })
+      .session_id;
+    const liveStream = h.server.runtime.mcp.hasStream.bind(h.server.runtime.mcp);
+    const noStream = vi
+      .spyOn(h.server.runtime.mcp, 'hasStream')
+      .mockImplementation((id) => (id === nextId ? false : liveStream(id)));
+    try {
+      expectToolError(
+        await h.call(
+          'recover_run_session',
+          {
+            target_run_id: runId,
+            previous_session_id: oldImplementer,
+            role: 'implementer',
+            agent_label: 'orca-w3',
+          },
+          next,
+        ),
+        'forbidden',
+      );
+    } finally {
+      noStream.mockRestore();
+    }
+    const recovered = expectOk(
+      await h.call(
+        'recover_run_session',
+        {
+          target_run_id: runId,
+          previous_session_id: oldImplementer,
+          role: 'implementer',
+          agent_label: 'orca-w3',
+        },
+        next,
+      ),
+    );
+    expect(recovered.structured).toMatchObject({ target_run_id: runId, recovered: true });
+    expect(JSON.stringify(recovered)).not.toContain(oldImplementer);
+    const read = expectOk(await h.call('get_item', readArgs, next));
+    expect(read.text).toContain(SECRET);
+    expect((await detail('RCP-17')).answer_unread).toBe(false);
+  });
+
+  it('recovers a named coordinator without resuming or signaling its parked run', async () => {
+    h = await startHarness();
+    const claimed = await claim();
+    const runId = claimed.structured.run_id as string;
+    const shown = expectOk(await h.call('get_item', { id: 'RCP-17', view: 'full' }));
+    expect(JSON.stringify(shown.structured)).not.toContain(coordinatorSessionId);
+    expect(JSON.stringify(shown.structured)).not.toContain('session_client');
+    const name = 'c'.repeat(100);
+    h.server.runtime.db.sqlite.prepare('UPDATE runs SET orchestrator = ? WHERE id = ?').run(
+      JSON.stringify({
+        ...ORCHESTRATOR,
+        name,
+        session_id: coordinatorSessionId,
+        session_client: 'codex',
+      }),
+      runId,
+    );
+    const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
+    await api('POST', '/api/items/RCP-17/answer', {
+      question_id: asked.structured.question_id,
+      text: SECRET,
+    });
+    expectOk(
+      await h.call('park_run', {
+        run_id: runId,
+        reason: 'Waiting for owner answer',
+        waiting_on: { person: true },
+      }),
+    );
+    const row = () =>
+      h!.server.runtime.db.sqlite
+        .prepare(
+          'SELECT state, lease_expires_at, last_signal_at, orchestrator FROM runs WHERE id = ?',
+        )
+        .get(runId) as {
+        state: string;
+        lease_expires_at: string | null;
+        last_signal_at: string;
+        orchestrator: string;
+      };
+    const before = row();
+    await h.b.close();
+    const coordinatorClosed = await h.server.app.request(`${ORIGIN}/mcp`, {
+      method: 'DELETE',
+      headers: {
+        authorization: `Bearer ${h.server.runtime.secrets.agentToken()}`,
+        'Mcp-Session-Id': coordinatorSessionId,
+      },
+    });
+    expect(coordinatorClosed.ok).toBe(true);
+    const next = await h.connect({ name: 'codex-mcp-client', version: '1.0.0' });
+    const readArgs = {
+      id: 'RCP-17',
+      run_id: runId,
+      agent_label: name,
+      coordinator_dispatch_id: 'ctx_real1',
+    };
+    const denied = expectOk(await h.call('get_item', readArgs, next));
+    expect(JSON.stringify(denied.structured)).not.toContain(SECRET);
+    const wrongClient = await h.connect({ name: 'claude-code', version: '1.0.0' });
+    expectToolError(
+      await h.call(
+        'recover_run_session',
+        {
+          target_run_id: runId,
+          previous_session_id: coordinatorSessionId,
+          role: 'coordinator',
+          agent_label: name,
+          dispatch_id: 'ctx_real1',
+        },
+        wrongClient,
+      ),
+      'forbidden',
+    );
+    expectToolError(
+      await h.call(
+        'recover_run_session',
+        {
+          target_run_id: runId,
+          previous_session_id: coordinatorSessionId,
+          role: 'coordinator',
+          agent_label: name,
+          dispatch_id: 'ctx_wrong',
+        },
+        next,
+      ),
+      'forbidden',
+    );
+    expect(row()).toEqual(before);
+    expectOk(
+      await h.call(
+        'recover_run_session',
+        {
+          target_run_id: runId,
+          previous_session_id: coordinatorSessionId,
+          role: 'coordinator',
+          agent_label: name,
+          dispatch_id: 'ctx_real1',
+        },
+        next,
+      ),
+    );
+    const after = row();
+    expect(after.state).toBe('parked');
+    expect(after.lease_expires_at).toBe(before.lease_expires_at);
+    expect(after.last_signal_at).toBe(before.last_signal_at);
+    expect(JSON.parse(after.orchestrator).session_id).not.toBe(coordinatorSessionId);
+    const read = expectOk(await h.call('get_item', readArgs, next));
+    expect(read.text).toContain(SECRET);
+    expect(row().state).toBe('parked');
   });
 
   it('tells the coordinator of an answer, which stays unread until the agent reads it', async () => {

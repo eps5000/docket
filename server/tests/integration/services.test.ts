@@ -116,6 +116,7 @@ describe('the service stubs', () => {
       'claim',
       'release',
       'startRun',
+      'recoverSession',
       'heartbeat',
       'finish',
       'recordSignal',
