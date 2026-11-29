@@ -136,7 +136,12 @@ export const getItemInput = readInput({
   view: itemViewNameSchema.default('standard'),
   fields: z.array(z.enum(ITEM_FIELDS)).min(1).optional(),
   /** Used to attribute delivery. */
-  agent_label: agentLabel.optional(),
+  agent_label: z.string().trim().min(1).max(100).optional(),
+  /** Exact recorded dispatch when a named coordinator reads another run's answer. */
+  coordinator_dispatch_id: z
+    .string()
+    .regex(/^ctx_[A-Za-z0-9_-]{1,96}$/)
+    .optional(),
 });
 export const getItemOutput = readOutput({ item: itemViewSchema });
 

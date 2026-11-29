@@ -71,6 +71,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Give up the lead without finishing; pass exit. The item returns to Ready with your plan; under a producer it waits for the next worker unless you pass release_story.',
   start_run:
     'Start a child run under your lead run for a subagent with its own Docket connection; it passes the child run_id. Without a connection, use log_subagent.',
+  recover_run_session:
+    "Rebind a run's MCP session with its prior private ID and a new live stream; never resumes it.",
   heartbeat:
     "Say you're still working: current step, workspace, resources started or released. Any call with run_id keeps you live; use this only when nothing else applies.",
   finish_run:
@@ -105,7 +107,17 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   get_review:
     "Read the owner's review decisions, round by round. 'changes' notes became steps or Bugs (result_ref); approved items stay approved; deferred items aren't verified.",
   ask_owner:
-    'Ask the owner what only they can decide, in plain words; IDs, paths and links go in details. Stop the work that depends on it; the answer arrives in get_item. Details: docket-worker reference asking.',
+    'Ask one typed owner question. Covered actions return a grant; answers stay bound to the asking run or recorded coordinator.',
+  ack_question_relay: 'Acknowledge a recorded coordinator relay without reading its answer.',
+  record_question_relay_attempt:
+    'Relay client: record an idempotent attempt before sending an answer pointer.',
+  list_grants: 'List current typed owner grants and provenance; prose is not authority.',
+  reserve_grant_action:
+    'Reserve one exact protected action before execution; uncertain outcomes hold the slot.',
+  reconcile_grant_action:
+    "Record the reserving run's receipt or uncertain outcome; expiry never permits retry.",
+  record_delegated_choice:
+    'Record a delegated choice by index and bounded reason under a current reservation.',
   publish_decision:
     'Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You can supersede an agent decision; only the owner changes owner decisions.',
   list_decisions:
@@ -161,6 +173,7 @@ export const TOOL_SUMMARIES: Record<ToolName, string> = {
   claim_lead: 'Claimed {id} · run {run_id} · lease until {lease} · v{version}',
   release_lead: 'Released {id} · {status} · v{version}',
   start_run: 'Started child run {run_id} on {id}',
+  recover_run_session: 'Recovered {role} session for {target_run_id}',
   heartbeat: 'Run {run_id} {run_state} · lease until {lease}{resources}',
   finish_run: 'Run {run_id} {run_state}',
   park_run: 'Parked run {run_id}{waiting} · {ready}',
@@ -179,6 +192,12 @@ export const TOOL_SUMMARIES: Record<ToolName, string> = {
   submit_packet: 'Submitted {display_id} round {round} for {id} · {status} · v{version}',
   get_review: '{id} review rounds: {count}',
   ask_owner: 'Asked the owner on {id} · {question_id} · your run needs input',
+  ack_question_relay: 'Coordinator acknowledged answer relay {question_id}',
+  record_question_relay_attempt: 'Answer relay attempt {attempt_count} recorded',
+  list_grants: 'Typed owner grants: {count}',
+  reserve_grant_action: 'Reserved grant {grant_id} · {reservation_id} · {status}',
+  reconcile_grant_action: 'Grant reservation {reservation_id} · {status}',
+  record_delegated_choice: 'Recorded choice {choice_index} under grant {grant_id} v{grant_version}',
   publish_decision: 'Published {decision_id} {title} · {authority}',
   list_decisions: 'Decisions: {count}{more}',
   withdraw_decision: 'Withdrew {decision_id} {title}',

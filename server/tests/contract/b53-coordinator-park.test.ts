@@ -48,7 +48,11 @@ beforeEach(async () => {
     await h.call('claim_lead', {
       id: 'RCP-17',
       agent_label: 'worker',
-      orchestrator: { name: CO },
+      orchestrator: {
+        name: CO,
+        session_id: (expectOk(await h.call('whoami', {}, h.b)).structured as { session_id: string })
+          .session_id,
+      },
     }),
   );
   runId = claim.structured.run_id as string;
@@ -97,8 +101,8 @@ describe('update_run_status with park_minutes', () => {
     expect(row().state).toBe('open');
   });
 
-  it('keeps the tool count at 51', () => {
-    expect(TOOLS).toHaveLength(51);
+  it('includes the six DKT-36 tools in the catalog', () => {
+    expect(TOOLS).toHaveLength(58);
   });
 });
 

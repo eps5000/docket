@@ -69,6 +69,7 @@ import {
   type ProposalsResponse,
   type RestoreDriftResponse,
   type DecisionRecord,
+  type OwnerGrant,
   type EventRow,
   type Forecast,
   type HumanReviewItem,
@@ -129,6 +130,12 @@ import type { SplitInput } from './split.js';
 import type { DigestService } from './digest.js';
 import type { FoundProblem, ProblemsService } from './problems.js';
 import type { SyncService } from './sync.js';
+import type {
+  ConfirmGrantInput,
+  reserveGrant,
+  reconcileGrant,
+  recordDelegatedChoice,
+} from './owner-grants.js';
 
 export type { Actor, WriteContext } from './write.js';
 
@@ -190,6 +197,7 @@ export interface DeliveryReceipt {
   owner_note_ids: string[];
   /** The answered question whose answer was delivered. */
   question_id: string | null;
+  coordinator_dispatch_id?: string;
   /** Who it was delivered to ("Waiting for <agent> to read it"). */
   delivered_to: string;
 }
@@ -312,6 +320,8 @@ export interface RunsService {
    * is given.
    */
   startRun(w: WriteContext, input: In<'start_run'>): Out<'start_run'>;
+  /** Rebind an unexpired same run using the previous private MCP session as proof. */
+  recoverSession(w: WriteContext, input: In<'recover_run_session'>): Out<'recover_run_session'>;
   /**
    * Not an event: renews the lease, records the signal, and applies the
    * workspace patch, `note`, `current_step_id` and `external`. Returns the
@@ -970,6 +980,21 @@ export interface SubgraphService {
 
 /** Decision records (§5.14): authority from the actor; owner records are authoritative. */
 export interface DecisionsService {
+  listGrants(r: ReadContext, itemId: string): OwnerGrant[];
+  confirmGrant(w: WriteContext, input: ConfirmGrantInput): OwnerGrant;
+  withdrawGrant(w: WriteContext, id: string, expectedVersion: number): OwnerGrant;
+  reserveGrant(
+    w: WriteContext,
+    input: Parameters<typeof reserveGrant>[1],
+  ): ReturnType<typeof reserveGrant>;
+  reconcileGrant(
+    w: WriteContext,
+    input: Parameters<typeof reconcileGrant>[1],
+  ): ReturnType<typeof reconcileGrant>;
+  recordDelegatedChoice(
+    w: WriteContext,
+    input: Parameters<typeof recordDelegatedChoice>[1],
+  ): ReturnType<typeof recordDelegatedChoice>;
   /** `pausesProject` is set only by the owner's Pause project (decision 53). */
   publish(
     w: WriteContext,
@@ -1013,6 +1038,16 @@ export interface MessagesService {
   ): { id: string; text: string; at: string };
   /** Not an event: sets `read_by_agent_at`, and puts a `needs_input` run back to `open`. */
   markDelivered(r: ReceiptContext, receipt: DeliveryReceipt): void;
+  /** Coordinator notification receipt; the answer itself remains unread. */
+  acknowledgeRelay(
+    w: WriteContext,
+    input: { question_id: string; coordinator: string; dispatch_id: string },
+  ): { question_id: string; coordinator: string; acknowledged_at: string };
+  /** Relay sender's idempotent, privacy-safe record before an Orca send. */
+  recordRelayAttempt(
+    w: WriteContext,
+    input: { relay_id: string; attempt_key: string; dispatch_id: string },
+  ): { relay_id: string; attempt_count: number; state: 'pending' | 'acknowledged' | 'withdrawn' };
 }
 
 /** Documents (§5.10): immutable versions, sha256, limits, preview formats. */

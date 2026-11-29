@@ -26,7 +26,19 @@ test.describe('e2e harness', () => {
     // 48 since decision 36 (B38): declare_shared_changes, list_shared_parts, take_lease, release_lease;
     // 49 since decision 37 (B42): propose_resolution.
     // 51 since decision 42 (B50): update_run_status.
-    expect(tools.length).toBe(51);
+    // 58 with DKT-36: seven run recovery, grant, and question relay tools.
+    expect(tools).toEqual(
+      expect.arrayContaining([
+        'recover_run_session',
+        'list_grants',
+        'reserve_grant_action',
+        'reconcile_grant_action',
+        'record_delegated_choice',
+        'record_question_relay_attempt',
+        'ack_question_relay',
+      ]),
+    );
+    expect(tools.length).toBe(58);
 
     const res = await agent.call('whoami');
     if (res.isError) {

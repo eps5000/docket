@@ -204,6 +204,9 @@ test('known gaps on the item page: the question dialog, approval in the header, 
       .filter({ hasText: `Approved ${viaPage}'s known gaps and moved it to Ready.` }),
   ).toBeVisible();
   await expect(page.locator('[data-banner="question"]')).toHaveCount(0);
+  await expect(page.locator('.callout.answered')).toContainText(
+    'Chose: Approve with these gaps (the recommended option). Note: Approved on the item page.',
+  );
   await expect(page.locator('[data-section="known-gaps"]')).toContainText('approved by you');
 
   // The implementer sees Known gaps to shape, and records how each was settled.

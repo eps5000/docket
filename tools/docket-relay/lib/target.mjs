@@ -52,5 +52,9 @@ export async function resolveCoordinator(run, showDispatch) {
   const names = [];
   if (DOCKET_RUN_ID.test(run?.run_id ?? '')) names.push(`Docket run ${run.run_id}`);
   if (dispatchId) names.push(`dispatch ${dispatchId}`);
-  return { coordinator, implementer: names.length > 0 ? names.join(', ') : 'not recorded' };
+  return {
+    coordinator,
+    coordinatorName: typeof run?.orchestrator?.name === 'string' ? run.orchestrator.name : null,
+    implementer: names.length > 0 ? names.join(', ') : 'not recorded',
+  };
 }

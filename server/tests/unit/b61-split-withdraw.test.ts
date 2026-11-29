@@ -32,7 +32,7 @@ const claim = (id = 'RCP-17', extra: Record<string, unknown> = {}) =>
   d.write(worker, (w, s) => s.runs.claim(w, { id, agent_label: 'worker-1', ...extra })).run_id;
 const as = (run_id: string): Actor => ({ ...worker, run_id });
 const ask = (actor: Actor, id = 'RCP-17', text = 'Should the planner remember the week?') =>
-  d.write(actor, (w, s) => s.messages.askOwner(w, { id, ...askForm(text) })).question_id;
+  d.write(actor, (w, s) => s.messages.askOwner(w, { id, ...askForm(text) })).question_id!;
 const withdraw = (actor: Actor, question_id: string, coordinator?: string) =>
   d.write(actor, (w, s) =>
     s.messages.withdraw(w, {

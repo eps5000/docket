@@ -60,6 +60,12 @@ const LONG = {
     'Most shared plans are opened to cook from, so starting with amounts that fit the person saves the most work, and the notice keeps the difference visible.',
   details:
     'Follows dec_01JB7Q. Touches server/src/domain/plans.ts and web/src/routes/plans/SharedPlan.tsx. Last checked at commit 4be1c09.',
+  gap: {
+    kind: 'non_action',
+    category: 'product_behavior',
+    choice: 'Which portions a shared meal plan shows when opened',
+    boundary: 'Owner decision on shared meal plan behavior',
+  },
 };
 
 const VIEWPORTS = [
@@ -183,16 +189,22 @@ test('a real-length question: card and dialog at both sizes, axe, the recommenda
   expect(again.structured.item).toMatchObject({ open_question: null });
 });
 
-test('the ticket: keyboard to another option with a note, and a text-only client sees it', async ({
+test('the ticket: keyboard to another option with a note, and the asking text-only client sees it', async ({
   ownerPage: page,
 }) => {
   const textOnly = await connectAgent('claude-code');
   try {
-    // An Inbox item with no lead: asking needs no claim.
-    const asked = await textOnly.call('ask_owner', { id: 'RCP-20', ...LONG });
+    // The preceding test still holds RCP-17's lead; use another ready item.
+    const claim = await textOnly.call('claim_lead', { id: 'RCP-25', agent_label: 'e2e-text-only' });
+    expect(claim.isError, claim.text).toBe(false);
+    // claude-code has text-only MCP results; it receives no structuredContent.
+    const claimedRun = /\brun_(?!id\b)[0-9A-Za-z]+/.exec(claim.text);
+    expect(claimedRun).not.toBeNull();
+    const run_id = claimedRun![0];
+    const asked = await textOnly.call('ask_owner', { id: 'RCP-25', run_id, ...LONG });
     expect(asked.isError, asked.text).toBe(false);
 
-    await page.goto('/items/RCP-20');
+    await page.goto('/items/RCP-25');
     const banner = page.locator('[data-banner="question"]');
     await expect(banner.locator('.q-rec')).toContainText('Use their usual portions');
     await banner.getByRole('button', { name: /^Answer/ }).click();
@@ -207,7 +219,7 @@ test('the ticket: keyboard to another option with a note, and a text-only client
       'Chose: Keep the original portions. Note: Sharing should stay simple.',
     );
 
-    const got = await textOnly.call('get_item', { id: 'RCP-20' });
+    const got = await textOnly.call('get_item', { id: 'RCP-25', run_id });
     expect(got.text).toContain(
       'answer: Chose: Keep the original portions. Note: Sharing should stay simple.',
     );
@@ -217,6 +229,8 @@ test('the ticket: keyboard to another option with a note, and a text-only client
 });
 
 test('Something else: needs text, then goes as a free-text answer', async ({ ownerPage: page }) => {
+  // A no-run question is still answerable by the owner, but its answer is
+  // withheld from agent reads without an authenticated asking run.
   const asked = await codex.call('ask_owner', { id: 'RCP-16', ...LONG });
   expect(asked.isError, asked.text).toBe(false);
   await page.goto('/items/RCP-16');
@@ -234,8 +248,16 @@ test('Something else: needs text, then goes as a free-text answer', async ({ own
   await dialog.getByLabel('Your answer').fill('Show both amounts side by side.');
   await dialog.getByRole('button', { name: 'Send answer' }).click();
   await expect(page.locator('.callout.answered')).toContainText('Show both amounts side by side.');
-  const got = await codex.call('get_item', { id: 'RCP-16' });
-  const q = (got.structured.item as { open_question: Record<string, unknown> }).open_question;
+  const hidden = await codex.call('get_item', { id: 'RCP-16' });
+  expect(
+    (hidden.structured.item as { open_question: { answer: string | null } }).open_question.answer,
+  ).toBeNull();
+  const ownerResponse = await page.request.get('/api/items/RCP-16');
+  expect(ownerResponse.ok()).toBe(true);
+  const ownerItem = (await ownerResponse.json()) as {
+    item: { open_question: Record<string, unknown> };
+  };
+  const q = ownerItem.item.open_question;
   expect(q.answer).toBe('Show both amounts side by side.');
   expect(q).not.toHaveProperty('choice');
 });

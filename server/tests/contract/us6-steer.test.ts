@@ -105,6 +105,10 @@ describe('flow §7.5: question round trip', () => {
     const owner = await ownerApi();
     const codex = h.b;
     const runId = leadRunId('DOC-4');
+    const sessionId = (
+      expectOk(await h.call('whoami', {}, codex)).structured as { session_id: string }
+    ).session_id;
+    sql().prepare('UPDATE runs SET session_id = ? WHERE id = ?').run(sessionId, runId);
 
     // The seed already has codex's open question on DOC-4: one open question per item.
     const seeded = (await owner('GET', '/api/needs-you?scope=all')).body;
@@ -191,14 +195,16 @@ describe('flow §7.5: question round trip', () => {
       codex,
     );
     expect(changes.structured.events as unknown[]).toHaveLength(1);
-    const got = await step('get_item', { id: 'DOC-4' }, codex);
+    const got = await step('get_item', { id: 'DOC-4', run_id: runId }, codex);
     expect(openQuestion(got.structured)).toMatchObject({
       id: questionId,
       answer: 'Per serving; put 100 g in a footnote.',
     });
     expect(got.text).toContain('Per serving; put 100 g in a footnote.');
     // Now marked read: delivered exactly once.
-    expect(openQuestion((await step('get_item', { id: 'DOC-4' }, codex)).structured)).toBeNull();
+    expect(
+      openQuestion((await step('get_item', { id: 'DOC-4', run_id: runId }, codex)).structured),
+    ).toBeNull();
     expect((await owner('GET', '/api/items/DOC-4')).body.answer_unread).toBe(false);
   });
 

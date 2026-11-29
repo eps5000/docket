@@ -18,7 +18,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { createServer, type Server, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
@@ -611,9 +611,7 @@ class FakeDocket {
   private waiting = new Set<() => void>();
 
   async start(): Promise<void> {
-    this.server = createServer(
-      (req, res) => void this.handle(req.method ?? '', req.url ?? '', res),
-    );
+    this.server = createServer((req, res) => void this.handle(req, res));
     await new Promise<void>((resolve) => this.server!.listen(this.port, '127.0.0.1', resolve));
     this.port = (this.server.address() as AddressInfo).port;
   }
@@ -653,8 +651,41 @@ class FakeDocket {
     res.end(JSON.stringify(body));
   }
 
-  private async handle(method: string, url: string, res: ServerResponse) {
-    const parsed = new URL(url, 'http://x');
+  private async handle(req: IncomingMessage, res: ServerResponse) {
+    const method = req.method ?? '';
+    const parsed = new URL(req.url ?? '', 'http://x');
+    if (method === 'POST' && parsed.pathname === '/mcp') {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      const request = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+        id: number;
+        method: string;
+        params?: { arguments?: { relay_id?: string; run_id?: string } };
+      };
+      if (request.method === 'initialize') {
+        res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'fake-relay' });
+        res.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: request.id,
+            result: { protocolVersion: '2025-03-26' },
+          }),
+        );
+      } else if (request.method === 'tools/call' && !request.params?.arguments?.run_id) {
+        this.json(res, 200, {
+          jsonrpc: '2.0',
+          id: request.id,
+          result: {
+            structuredContent: {
+              relay_id: request.params?.arguments?.relay_id,
+              attempt_count: 1,
+              state: 'pending',
+            },
+          },
+        });
+      } else this.json(res, 400, { error: { code: 'unexpected_relay_call' } });
+      return;
+    }
     if (method === 'GET' && parsed.pathname === '/agent/changes/wait') {
       const latest = this.rows.length;
       const raw = parsed.searchParams.get('cursor');
@@ -850,7 +881,10 @@ const orchestratorWith = (stored: string | null) => ({
   run_id: stored,
 });
 
-const ANSWER = { type: 'question.answered', summary: `You answered codex: “${SECRET}”` };
+const ANSWER = {
+  type: 'question.relayed',
+  summary: 'Answer relay qrl_fake ready for named coordinator producer-x',
+};
 const ACCEPTANCE = { type: 'item.updated', summary: 'You edited the acceptance criteria' };
 const NOTE = { type: 'owner_note.added', summary: `You left a note: ${SECRET}` };
 
@@ -859,7 +893,11 @@ describe('which events count', () => {
     classifyEvent({ type, summary, actor: 'owner', item_id: 'GF-243', ...extra });
 
   it.each([
-    ['question.answered', 'You answered codex: “x”', ['answer']],
+    [
+      'question.relayed',
+      'Answer relay qrl_fake ready for named coordinator producer-x',
+      ['answer'],
+    ],
     ['owner_note.added', 'You left a note: x', ['note']],
     ['review.decided', 'You reviewed round 1 of GF-243: approved', ['review']],
     ['design_review.decided', "You approved GF-243's design change: x", ['design review']],
@@ -903,6 +941,7 @@ describe('which events count', () => {
     ['link.updated', 'GF-1 blocks GF-243 now clears when done'],
     ['design_review.decided', 'Design review of GF-243 withdrawn: edited'],
     ['question.asked', 'codex asks: x'],
+    ['question.answered', 'You answered codex: “x”'],
   ])('leaves out %s "%s"', (type, summary) => {
     expect(owner(type, summary)).toBeNull();
   });
@@ -932,17 +971,29 @@ describe('which events count', () => {
       kinds: ['undo'],
       immediate: false,
     });
-    expect(owner('question.answered', 'Undid: You answered codex: “x”')).toMatchObject({
-      kinds: ['undo'],
-      immediate: false,
-    });
+    expect(owner('question.answered', 'Undid: You answered codex: “x”')).toBeNull();
     expect(owner('item.updated', 'Undid: You set GF-243 to P2')).toBeNull();
   });
 
-  it('only an answered question is immediate among owner changes', () => {
-    expect(owner('question.answered', 'You answered x')?.immediate).toBe(true);
+  it('only a valid bounded answer relay is immediate among owner changes', () => {
+    expect(owner('question.relayed', ANSWER.summary)?.immediate).toBe(true);
     expect(owner('review.decided', 'You reviewed')?.immediate).toBe(false);
     expect(owner('item.updated', 'You edited the title')?.immediate).toBe(false);
+  });
+
+  it('accepts a 100-character named coordinator and refuses an overlong one', () => {
+    expect(
+      owner(
+        'question.relayed',
+        `Answer relay qrl_fake ready for named coordinator ${'x'.repeat(100)}`,
+      )?.kinds,
+    ).toEqual(['answer']);
+    expect(
+      owner(
+        'question.relayed',
+        `Answer relay qrl_fake ready for named coordinator ${'x'.repeat(101)}`,
+      ),
+    ).toBeNull();
   });
 });
 
@@ -996,6 +1047,7 @@ describe('finding the coordinator', () => {
     );
     expect(target).toEqual({
       coordinator: 'run:run_home',
+      coordinatorName: 'producer-x',
       implementer: 'Docket run r_lead1, dispatch ctx_a',
     });
   });

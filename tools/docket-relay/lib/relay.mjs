@@ -2,8 +2,9 @@
  * The relay (owner decision 46, B55b): watch the feed, batch what concerns each
  * ticket, and send its coordinator a pointer through Orca.
  *
- * It never writes to Docket and never calls MCP `get_item`, so it can't resume,
- * park, claim or use up a one-time delivery. Everything it owes is in the state
+ * It writes only the idempotent answer-relay attempt before an Orca send and
+ * never calls MCP `get_item`, so it can't resume, park, claim or use up a
+ * one-time answer delivery. Everything it owes is in the state
  * file before the cursor moves past it, so a restart neither loses nor repeats
  * it. After a long stop, or when it can't trust its position, it enters
  * `hold_reconcile` (hold.mjs): nothing is sent and the cursor stays put.
@@ -236,6 +237,25 @@ export function createRelay({
 
   async function sendWithRetries(pending, signal) {
     let result = { ok: false, code: 'not_sent', transient: true };
+    if (pending.relay_id) {
+      try {
+        await docket.recordRelayAttempt({
+          relayId: pending.relay_id,
+          attemptKey: pending.request_id,
+          dispatchId: pending.dispatch_id,
+          signal,
+        });
+      } catch (err) {
+        return {
+          ok: false,
+          code:
+            err?.code === 'relay_attempt_rejected'
+              ? 'relay_attempt_rejected'
+              : 'docket_unavailable',
+          transient: err?.code !== 'relay_attempt_rejected',
+        };
+      }
+    }
     for (let attempt = 1; attempt <= opts.sendAttempts; attempt += 1) {
       // A hold or a stop lets the current attempt finish, and starts no other.
       if (attempt > 1 && (blocked() || signal?.aborted)) return result;
@@ -298,6 +318,14 @@ export function createRelay({
       return null;
     }
 
+    const relayEvents = genuine.filter((event) => event.relay_id);
+    const relayIds = new Set(relayEvents.map((event) => event.relay_id));
+    if (relayIds.size > 1) {
+      enterHold('multiple_answer_relays');
+      return null;
+    }
+    const relayEvent = relayEvents[0] ?? null;
+
     // Decision 61: a partial exit goes to the producer of the run that left it, live or ended.
     const partial = genuine.some((event) => event.kinds.includes('partial'));
     const lead = (partial ? partialLead(detail.runs) : null) ?? liveLead(detail.runs);
@@ -320,6 +348,10 @@ export function createRelay({
       undeliver(batch, events, 'no_target');
       return null;
     }
+    if (relayEvent && target.coordinatorName !== relayEvent.coordinator_name) {
+      enterHold('answer_relay_target_changed');
+      return null;
+    }
 
     const kinds = kindsOf(genuine);
     const message = buildMessage({ item, kinds, implementer: target.implementer });
@@ -331,6 +363,12 @@ export function createRelay({
       keys: events.map((event) => event.key),
       newest_ms: Math.max(...genuine.map((event) => event.event_ms)),
       request_id: requestIdFor(batch.id, target.coordinator),
+      ...(relayEvent
+        ? {
+            relay_id: relayEvent.relay_id,
+            dispatch_id: lead.orchestrator?.dispatch_id,
+          }
+        : {}),
     };
   }
 

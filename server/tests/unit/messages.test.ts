@@ -72,7 +72,7 @@ function ask(actor: Actor, id: string, text: string) {
       ...askForm(text),
       run_id: actor.run_id ?? undefined,
     }),
-  );
+  ) as { question_id: string };
 }
 
 const answer = (id: string, questionId: string, text: string) =>
@@ -140,8 +140,12 @@ describe('ask_owner', () => {
     );
     const q = d.row<QuestionRow>("SELECT * FROM questions WHERE item_id = 'DOC-4'");
     answer('DOC-4', q.id, 'Per serving; put 100 g in a footnote.');
+    // The sample run predates this MCP session; bind it to the authenticated
+    // test actor before the one-time answer can be consumed.
+    d.sql.prepare('UPDATE runs SET session_id = ? WHERE id = ?').run('sess-codex', q.run_id);
     // Answered and read: a new question may be asked.
-    getItem({ id: 'DOC-4' });
+    d.sql.prepare("UPDATE projects SET coordinators = ? WHERE key = 'DOC'").run('["codex"]');
+    getItem({ id: 'DOC-4' }, d.agent('codex', { run_id: q.run_id }));
     expect(ask(d.agent('codex'), 'DOC-4', 'And for drinks?').question_id).toMatch(/^q_/);
   });
 
@@ -212,7 +216,7 @@ describe('answering', () => {
     });
     expect(run(runId).state).toBe('needs_input');
     const answered = eventsOf('question.answered').at(-1);
-    expect(answered!.summary).toBe('You answered claude · orca-w5: “Grams.”');
+    expect(answered!.summary).toBe("You answered claude · orca-w5's question.");
     // No longer in Needs you.
     const needs = d.services.views.needsYou(d.read(OWNER_ACTOR), { scope: 'all' } as never);
     expect(needs.for_you_now.some((r) => r.kind === 'question' && r.item_id === 'RCP-17')).toBe(
@@ -221,11 +225,29 @@ describe('answering', () => {
   });
 
   it('is undoable: undo puts the question back to open', () => {
-    const { actor } = claim();
+    const { actor, runId } = claim();
     const { question_id } = ask(actor, 'RCP-17', 'Which unit?');
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(
+        JSON.stringify({ name: 'codex', dispatch_id: 'ctx_synthetic', session_id: 'sess-codex' }),
+        runId,
+      );
     const { mutation_id } = answer('RCP-17', question_id, 'Grams.');
+    expect(
+      d.row<{ n: number }>(
+        'SELECT count(*) AS n FROM question_relays WHERE question_id = ?',
+        question_id,
+      ).n,
+    ).toBe(1);
     undoMutation(d.server.runtime.write, mutation_id);
     expect(question(question_id)).toMatchObject({ answer: null, answered_at: null });
+    expect(
+      d.row<{ n: number }>(
+        'SELECT count(*) AS n FROM question_relays WHERE question_id = ?',
+        question_id,
+      ).n,
+    ).toBe(0);
   });
 
   it('an already answered question gets conflict', () => {
@@ -238,6 +260,184 @@ describe('answering', () => {
       'conflict',
     );
     expect(question(question_id).answer).toBe('Grams.');
+  });
+
+  it('acknowledges a named relay without consuming the answer or reopening the run', () => {
+    const { runId, actor } = claim();
+    d.sql
+      .prepare("UPDATE projects SET coordinators = ? WHERE key = 'RCP'")
+      .run('["codex","other"]');
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(
+        JSON.stringify({ name: 'codex', dispatch_id: 'ctx_synthetic', session_id: 'sess-codex' }),
+        runId,
+      );
+    const { question_id } = ask(actor, 'RCP-17', 'Which unit?');
+    answer('RCP-17', question_id, 'Grams.');
+    const relay = d.row<{ id: string }>(
+      'SELECT id FROM question_relays WHERE question_id = ?',
+      question_id,
+    );
+    d.fails(
+      d.agent('codex', { label: 'codex' }),
+      (w, s) =>
+        s.messages.acknowledgeRelay(w, {
+          question_id,
+          coordinator: 'codex',
+          dispatch_id: 'ctx_synthetic',
+        }),
+      'conflict',
+    );
+    d.fails(
+      d.agent('docket-relay'),
+      (w, s) =>
+        s.messages.recordRelayAttempt(w, {
+          relay_id: relay.id,
+          attempt_key: 'wrong-dispatch',
+          dispatch_id: 'ctx_other',
+        }),
+      'conflict',
+    );
+    expect(
+      d.write(d.agent('docket-relay'), (w, s) =>
+        s.messages.recordRelayAttempt(w, {
+          relay_id: relay.id,
+          attempt_key: 'attempt-one',
+          dispatch_id: 'ctx_synthetic',
+        }),
+      ).attempt_count,
+    ).toBe(1);
+    expect(
+      d.write(d.agent('docket-relay'), (w, s) =>
+        s.messages.recordRelayAttempt(w, {
+          relay_id: relay.id,
+          attempt_key: 'attempt-one',
+          dispatch_id: 'ctx_synthetic',
+        }),
+      ).attempt_count,
+    ).toBe(1);
+    const coordinator = d.agent('codex', { label: 'codex', run_id: runId });
+    d.fails(
+      d.agent('codex', { label: 'other' }),
+      (w, s) =>
+        s.messages.acknowledgeRelay(w, {
+          question_id,
+          coordinator: 'codex',
+          dispatch_id: 'ctx_synthetic',
+        }),
+      'forbidden',
+    );
+    d.fails(
+      coordinator,
+      (w, s) =>
+        s.messages.acknowledgeRelay(w, {
+          question_id,
+          coordinator: 'codex',
+          dispatch_id: 'ctx_other',
+        }),
+      'forbidden',
+    );
+    expect(
+      d.write(coordinator, (w, s) =>
+        s.messages.acknowledgeRelay(w, {
+          question_id,
+          coordinator: 'codex',
+          dispatch_id: 'ctx_synthetic',
+        }),
+      ).coordinator,
+    ).toBe('codex');
+    d.fails(
+      coordinator,
+      (w, s) =>
+        s.messages.acknowledgeRelay(w, {
+          question_id,
+          coordinator: 'codex',
+          dispatch_id: 'ctx_other',
+        }),
+      'forbidden',
+    );
+    const impostor = d.agent('codex', {
+      label: 'codex',
+      run_id: runId,
+      session_id: 'sess-impostor',
+    });
+    d.fails(
+      impostor,
+      (w, s) =>
+        s.messages.acknowledgeRelay(w, {
+          question_id,
+          coordinator: 'codex',
+          dispatch_id: 'ctx_synthetic',
+        }),
+      'forbidden',
+    );
+    expect(question(question_id).read_by_agent_at).toBeNull();
+    expect(
+      getItem({ id: 'RCP-17', coordinator_dispatch_id: 'ctx_synthetic' }, impostor).open_question
+        ?.answer,
+    ).toBeNull();
+    expect(
+      getItem({ id: 'RCP-17' }, d.agent('claude', { run_id: runId, session_id: 'sess-impostor' }))
+        .open_question?.answer,
+    ).toBeNull();
+    d.sql.prepare('UPDATE runs SET session_id = NULL WHERE id = ?').run(runId);
+    expect(getItem({ id: 'RCP-17' }, actor).open_question?.answer).toBeNull();
+    d.sql.prepare('UPDATE runs SET session_id = ? WHERE id = ?').run('sess-claude', runId);
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(JSON.stringify({ name: 'codex', dispatch_id: 'ctx_synthetic' }), runId);
+    expect(
+      getItem({ id: 'RCP-17', coordinator_dispatch_id: 'ctx_synthetic' }, coordinator).open_question
+        ?.answer,
+    ).toBeNull();
+    d.fails(
+      coordinator,
+      (w, s) =>
+        s.messages.acknowledgeRelay(w, {
+          question_id,
+          coordinator: 'codex',
+          dispatch_id: 'ctx_synthetic',
+        }),
+      'forbidden',
+    );
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(
+        JSON.stringify({ name: 'codex', dispatch_id: 'ctx_synthetic', session_id: 'sess-codex' }),
+        runId,
+      );
+    expect(question(question_id).read_by_agent_at).toBeNull();
+    expect(run(runId).state).toBe('needs_input');
+    expect(getItem({ id: 'RCP-17' }, d.agent('other')).open_question?.answer).toBeNull();
+    expect(
+      getItem(
+        { id: 'RCP-17', coordinator_dispatch_id: 'ctx_synthetic' },
+        d.agent('other', { label: 'other', run_id: runId }),
+      ).open_question?.answer,
+    ).toBeNull();
+    expect(
+      getItem(
+        { id: 'RCP-17', coordinator_dispatch_id: 'ctx_synthetic' },
+        d.agent('codex', { label: 'codex', run_id: 'run_other' }),
+      ).open_question?.answer,
+    ).toBeNull();
+    expect(
+      getItem({ id: 'RCP-17', coordinator_dispatch_id: 'ctx_other' }, coordinator).open_question
+        ?.answer,
+    ).toBeNull();
+    expect(
+      getItem(
+        { id: 'RCP-17', coordinator_dispatch_id: 'ctx_synthetic' },
+        d.agent('codex', { label: 'other', run_id: runId }),
+      ).open_question?.answer,
+    ).toBeNull();
+    expect(question(question_id).read_by_agent_at).toBeNull();
+    expect(
+      getItem({ id: 'RCP-17', coordinator_dispatch_id: 'ctx_synthetic' }, coordinator).open_question
+        ?.answer,
+    ).toBe('Grams.');
+    expect(run(runId).state).toBe('open');
   });
 
   it('a question on another item, or an unknown one, is not_found', () => {
@@ -275,19 +475,19 @@ describe('delivery of an answer: exactly once, and the run back to open', () => 
   });
 
   it('the full view delivers too', () => {
-    const { runId, question_id } = answered();
-    expect(getItem({ id: 'RCP-17', view: 'full' }).open_question?.id).toBe(question_id);
+    const { runId, actor, question_id } = answered();
+    expect(getItem({ id: 'RCP-17', view: 'full' }, actor).open_question?.id).toBe(question_id);
     expect(run(runId).state).toBe('open');
-    expect(getItem({ id: 'RCP-17', view: 'full' }).open_question).toBeNull();
+    expect(getItem({ id: 'RCP-17', view: 'full' }, actor).open_question).toBeNull();
   });
 
   it('the summary view and get_context deliver nothing', () => {
-    const { runId, question_id } = answered();
+    const { runId, actor, question_id } = answered();
     expect(getItem({ id: 'RCP-17', view: 'summary' }).has_open_question).toBe(true);
     d.services.context.getContext(d.read(d.agent('claude')), { id: 'RCP-17' } as In<'get_context'>);
     expect(question(question_id).read_by_agent_at).toBeNull();
     expect(run(runId).state).toBe('needs_input');
-    expect(getItem({ id: 'RCP-17' }).open_question?.answer).toBe('Grams.');
+    expect(getItem({ id: 'RCP-17' }, actor).open_question?.answer).toBe('Grams.');
   });
 
   it('fields without open_question deliver nothing', () => {

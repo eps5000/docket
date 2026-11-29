@@ -263,7 +263,7 @@ RCP-14 Generate shopping list from week plan
 | Any mutation result | 60 |
 | `apply_batch` with n operations (decision 34) | 30 + 25 × n |
 | `list_shared_parts` with 20 parts, 10 of them with an in-flight declaration (decision 36) | 1,100 |
-| `ask_owner` tool definition: description plus input schema (decision 47) | 310 |
+| `ask_owner` tool definition: description plus input schema (DKT-36 typed gap) | 450 |
 
 `onboard_project` is exempt from the mutation budget: its text block carries the whole onboarding guide, verbatim, because a text-only client's model sees nothing else. Its own row (B30) is measured on the bundled `docs/templates/ONBOARDING-guide.md`, set at the measured size plus 20% (1,164 → 1,400), so the guide can't grow unnoticed. `finish_onboarding` is an ordinary mutation (≤ 60). `apply_batch` (§5.13) is exempt from the mutation budget too: its text block holds one line per operation, so its own row scales with n. Measured in B36 on 100 operations (an epic, 60 items, 39 documents) at 1,612 tokens, and on 60 (44 enrichments, 2 step details, 13 links, a failure) at 865. `declare_shared_changes`, `take_lease` and `release_lease` are ordinary mutations (≤ 60); `list_shared_parts` (§5.15) gets its own row, measured in B38 at 908 tokens and set at that plus 20% (908 → 1,100). `get_context`'s `shared` section (decision 36) counts against the `get_context` budget like every other section.
 
@@ -437,7 +437,7 @@ type EventType =
   | 'claim.granted' | 'claim.rejected' | 'claim.released' | 'run.started' | 'run.ended'
   | 'run.parked' | 'run.resumed' | 'run.unpushed_handled' | 'service.restarted' | 'resource.declared' | 'resource.released'
   | 'packet.submitted' | 'packet.stale' | 'packet.withdrawn' | 'review.decided'
-  | 'question.asked' | 'question.answered' | 'question.withdrawn' | 'owner_note.added' | 'note.added'
+  | 'question.asked' | 'question.answered' | 'question.withdrawn' | 'question.relayed' | 'question.relay_attempted' | 'question.relay_acknowledged' | 'owner_note.added' | 'note.added'
   | 'document.added' | 'commit.reported' | 'artifact.linked'
   | 'link.updated' | 'project.updated'
   | 'decision.published' | 'decision.confirmed' | 'decision.superseded' | 'decision.withdrawn'
@@ -451,7 +451,8 @@ type EventType =
   | 'run.status_updated' | 'run.activity'      // decision 42
   | 'run.park_expired'                         // decision 44
   | 'run.wait_flagged' | 'run.wait_cleared' | 'run.resume_ready'    // decision 45
-  | 'run.finished_partly';                     // decision 61: a run exited with items left
+  | 'run.finished_partly'                       // decision 61: a run exited with items left
+  | 'grant.confirmed' | 'grant.withdrawn' | 'grant.reserved' | 'grant.reconciled' | 'grant.choice_recorded'; // DKT-36
 
 // Decision 36 (§5.15; BUILD_SPEC §5.21).
 type SharedPartKind = 'table'|'model'|'endpoint'|'file'|'other';
@@ -510,7 +511,7 @@ The format for each tool below:
 
 #### `get_item`
 **Description:** "Get one item: description, acceptance, blockers, checklist, runs, question and answer, owner notes, documents, packets, activity. Owner notes and answers are delivered once: read them now. view 'summary' for status only."
-- **Input:** `id`, `view?: 'summary'|'standard'|'full' = 'standard'`, `fields?: string[]`, `agent_label?` (used to attribute delivery).
+- **Input:** `id`, `view?: 'summary'|'standard'|'full' = 'standard'`, `fields?: string[]`, `agent_label?` (used to attribute delivery), `coordinator_dispatch_id?` (required with the original `run_id` and matching `agent_label` when a coordinator reads another run's answer).
 - **Output:** `{ item: Item }`.
 - **Step details** (decision 33; §5.12): `standard` shows each step's `source` and `has_details`, rendered as `· details`, and never the details text, so its budget (§3.2) is unchanged; `full` adds `details_md` and `details_version` to every step and prints the details under it.
 - **Errors:** `not_found`.
@@ -632,7 +633,7 @@ The format for each tool below:
 
 #### `claim_lead`
 **Description:** "Claim an item as its lead before working on it. Pass workspace, branch, brief and docket-check's output as instructions. Returns run_id: pass it on every call. Errors: conflict, seam_conflict, design_review: take other work."
-- **Input:** `id`, `agent_label?` (≤ 40, for example `orca-w3`), `workspace?: { host?, repo?, path?, branch?, base_ref?, base_sha? }`, `orchestrator?: { name, dispatch_id?, task_id?, run_id? }`, `brief?` (text, ≤ 20,000) or `brief_document_version_id?`, `external?` (≤ 2 KB JSON), `instructions?: { install_id?, files: [{ key, sha256, content? }] }` (decision 30: the output of the installed `docket-check` script; `content` ≤ 50,000 only for files that differ from the manifest), `branch?` (decision 36: ≤ 200, the branch the conflict radar trial-merges; defaults to `workspace.branch`), `producer?` (decision 42: ≤ 40, the stable owner of the story across worker handoffs).
+- **Input:** `id`, `agent_label?` (≤ 40, for example `orca-w3`), `workspace?: { host?, repo?, path?, branch?, base_ref?, base_sha? }`, `orchestrator?: { name, dispatch_id?, task_id?, run_id?, session_id }` (the coordinator's server-issued `whoami` ID; its GET stream must be open), `brief?` (text, ≤ 20,000) or `brief_document_version_id?`, `external?` (≤ 2 KB JSON), `instructions?: { install_id?, files: [{ key, sha256, content? }] }` (decision 30: the output of the installed `docket-check` script; `content` ≤ 50,000 only for files that differ from the manifest), `branch?` (decision 36: ≤ 200, the branch the conflict radar trial-merges; defaults to `workspace.branch`), `producer?` (decision 42: ≤ 40, the stable owner of the story across worker handoffs).
 - **`instructions` limits** (B26 resolutions): strict; `files` holds 0–60 entries (0–20 until decision 66 made each skill reference a file of its own; empty, with `install_id`, means every installed file is missing); `key` is `agents_block`, `skill:<name>`, or `skill:<name>--<topic>` for a skill reference (decision 66); `sha256` is 64 hex characters, either case (compared lowercased); `content` is 0–50,000 characters, not trimmed. `start_run` doesn't take it.
 - **`agent_files_update?`** (decision 56; BUILD_SPEC §5.39): one line, only when the install named in `instructions` is behind and the project's main install isn't already current. It says who takes the update and gives the exact command. Workers tell their coordinator.
 - **Output:** `{ run_id, item: ItemSummary, lease_expires_at, branch_hint?, agent_files_update? }`. `branch_hint` (decision 49; BUILD_SPEC §5.35) is the branch to use, such as `<owner>/GF-243-fix-login`, given only when the claim named no branch and the project's naming rule is Warn. Its last segment names the worktree folder. The compact result adds one line: `branch <owner>/GF-243-fix-login · worktree GF-243-fix-login`.
@@ -654,9 +655,15 @@ The format for each tool below:
 
 #### `start_run`
 **Description:** "Start a child run under your lead run for a subagent with its own Docket connection; it passes the child run_id. Without a connection, use log_subagent."
-- **Input:** `id`, `parent_run_id`, `agent_label?`, `workspace?`, `orchestrator?`, `brief?` or `brief_document_version_id?`, `external?` (shapes as for `claim_lead`).
+- **Input:** `id`, `parent_run_id`, `agent_label?`, `workspace?`, `orchestrator?`, `brief?` or `brief_document_version_id?`, `external?` (shapes and live coordinator session rule as for `claim_lead`).
 - **Output:** `{ run_id }`.
 - **Errors:** `validation` (the parent isn't an open lead run on this item).
+
+#### `recover_run_session`
+**Description:** "Rebind a run's MCP session with its prior private ID and a new live stream; never resumes it."
+- **Input:** `target_run_id`, `previous_session_id`, `role: 'implementer'|'coordinator'`, `agent_label?`, `dispatch_id?`. There is deliberately no `run_id` or idempotency key: recovery must not signal or resume a parked run before checking proof. The previous private ID is the one the old client received from `whoami`; never send it to another client or put it in a public report.
+- **Output:** `{ target_run_id, role, recovered: true }`. Neither old nor new session ID is returned, logged, exposed in the run view, or placed in the audit event.
+- **Rules:** The caller needs a server-authenticated new MCP session with an open GET stream, and the former stream must be closed. The prior ID must exactly match the persisted session for this same unexpired run. Implementers must match the recorded client and label; named coordinators must match the recorded name, exact dispatch and server-pinned client from claim/start. A missing or changed private ID or client holds recovery. The call changes only the private session binding; it does not renew the lease, signal, or resume a parked run. A subsequent `get_item` with the new session and exact run/label/dispatch can consume the one-time answer.
 
 #### `heartbeat`
 **Description:** "Say you're still working: current step, workspace, resources started or released. Any call with run_id keeps you live; use this only when nothing else applies."
@@ -796,12 +803,43 @@ The format for each tool below:
 - **Output:** `{ rounds: [{ packet_id, round, state, stale, built_from_commit, submitted_at, decided_at, items: [{ hr_item_id, text, decision: { kind, note, into, follow, result_ref }|null }] }] }`.
 
 #### `ask_owner`
-**Description:** "Ask the owner what only they can decide, in plain words; IDs, paths and links go in details. Stop the work that depends on it; the answer arrives in get_item. Details: docket-worker reference asking."
-- **Input:** (decision 47) `id`, `question` (one plain sentence ending in `?`), `context` (what is going on, for someone who has not seen this work), `why_it_matters` (what is affected and why it needs the owner), `options` (2 to 4 of `{ label, description, consequences, recommended? }`, with `recommended: true` on exactly one and labels that differ), `recommendation_reason`, `details?` (technical notes, IDs and links). Limits are in §3 Types.
+**Description:** "Ask one typed owner question. Covered actions return a grant; answers stay bound to the asking run or recorded coordinator."
+- **Input:** (decision 47, DKT-36) `id`, `question` (one plain sentence ending in `?`), `context` (what is going on, for someone who has not seen this work), `why_it_matters` (what is affected and why it needs the owner), `options` (2 to 4 of `{ label, description, consequences, recommended? }`, with `recommended: true` on exactly one and labels that differ), `recommendation_reason`, `details?` (technical notes, IDs and links), and required `gap`. An action gap names exact `operation`, `target`, `environment`, `role`, and the server-evaluated `uncovered_field`; a non-action gap names `category` (`product_behavior`, `work_scope`, `priority` or `review_feedback`), `choice` and `boundary`. A non-action answer never creates protected-action authority. Limits are in §3 Types.
 - **Plain-language guard:** every field except `details` is refused if it contains a Docket or tool ID (`dec_…`, `dv_…`, `run_…`, `q_…`, `ctx_…` and the other prefixes), a commit hash of 7 to 40 hex characters, a code path or a link. Ticket keys such as GF-243 are allowed. The check is deterministic and never judges reading level.
-- **Output:** `{ question_id }`.
+- **Output:** `{ question_id }` for an uncovered choice, or `{ covered: { grant_id, version } }` when an exact active grant covers the action.
 - **Errors:** `validation` (a question is already open on this item, and the message says how to withdraw it; a field breaks the contract, named with what to fix). A call in the old single-text shape gets a `validation` error that spells out the new shape.
-- **The answer** arrives in `get_item` `open_question`. `answer` is always readable text; a picked option reads `Chose: <label> (the recommended option). Note: <note>`, so text-only clients see it. Structured clients also get `choice: { option, recommended, note }`, absent for a free-text answer. Questions asked before decision 47 keep their text and have no `choice`.
+- **The answer** arrives in `get_item` `open_question` for the asking run or its exact recorded coordinator. The coordinator supplies the original `run_id`, matching `agent_label` and `coordinator_dispatch_id`; other reads cannot reveal or consume it. `answer` is readable text; a picked option reads `Chose: <label> (the recommended option). Note: <note>`, so text-only clients see it. Structured clients also get `choice: { option, recommended, note }`, absent for a free-text answer. Questions asked before decision 47 keep their text and have no `choice`.
+
+#### `ack_question_relay`
+**Description:** "Acknowledge a recorded coordinator relay without reading its answer."
+- **Input:** `question_id`, `coordinator`, matching `agent_label` and the original recorded `dispatch_id`. The schema rejects `run_id`, so an acknowledgment cannot resume the implementer run.
+- **Output:** `{ question_id, coordinator, acknowledged_at }`.
+- **Boundary:** acknowledgment requires a recorded delivery attempt and a currently registered coordinator; it leaves the answer unread and the asking run in `needs_input`.
+
+#### `record_question_relay_attempt`
+**Description:** "Relay client: record an idempotent attempt before sending an answer pointer."
+- **Input:** `relay_id`, stable `attempt_key` and the original recorded `dispatch_id`. The schema rejects `run_id`, so this bookkeeping write cannot resume a parked run.
+- **Output:** `{ relay_id, attempt_count, state }`. A repeat with the same key is idempotent; an unrelated run or dispatch is rejected.
+
+#### `list_grants`
+**Description:** "List current typed owner grants and provenance; prose is not authority."
+- **Input:** `item_id`.
+- **Output:** `{ grants: OwnerGrant[] }`. Each grant pins the owner source event and version, exact scope, action and expiry.
+
+#### `reserve_grant_action`
+**Description:** "Reserve one exact protected action before execution; uncertain outcomes hold the slot."
+- **Input:** `item_id`, exact `operation`, `target`, `environment`, `role`, and `action_key`.
+- **Output:** `{ reservation_id, grant_id, status, lease_expires_at }`. Replay of the same key returns the same reservation; expiry never proves an external action did not happen.
+
+#### `reconcile_grant_action`
+**Description:** "Record the reserving run's receipt or uncertain outcome; expiry never permits retry."
+- **Input:** `reservation_id`, `status: 'committed'|'uncertain'`, `receipt?` (required for committed).
+- **Output:** `{ reservation_id, status }`.
+
+#### `record_delegated_choice`
+**Description:** "Record a delegated choice by index and bounded reason under a current reservation."
+- **Input:** `reservation_id`, zero-based `choice_index`, `reason_code` (`fit`, `clarity`, `reversibility` or `owner_preference`).
+- **Output:** `{ reservation_id, grant_id, grant_version, choice_index, recorded: true }`. The reservation, owner provenance and grant are rechecked before the event is written.
 
 ### 5.8 Decisions
 

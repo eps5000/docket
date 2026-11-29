@@ -636,6 +636,15 @@ export const EVENT_TYPES = [
   'decision.withdrawn',
   // The owner keeps an agent's project-wide decision without confirming it (decision 38; B44)
   'decision.acknowledged',
+  // Explicit owner grants and before-external-action reservations (DKT-36).
+  'grant.confirmed',
+  'grant.reserved',
+  'grant.reconciled',
+  'grant.choice_recorded',
+  'grant.withdrawn',
+  'question.relayed',
+  'question.relay_attempted',
+  'question.relay_acknowledged',
   // Agent setup (decision 29; BUILD_SPEC §5.17)
   'agent_file.updated',
   'agent_file.reverted',

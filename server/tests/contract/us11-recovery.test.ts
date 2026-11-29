@@ -55,11 +55,17 @@ const minutes = (n: number) => n * 60_000;
 async function step(name: string, args: S, client: Client): Promise<S> {
   const res = (await client.callTool({ name, arguments: args })) as CallToolResult;
   const { structured, text } = expectOk(res);
-  transcript.push(`> ${name} ${JSON.stringify(args)}`, text, '');
+  transcript.push(
+    `> ${name} ${JSON.stringify(args, (key, value) => (key === 'session_id' ? '[private]' : value))}`,
+    text,
+    '',
+  );
   return structured;
 }
 const call = async (client: Client, name: string, args: S) =>
   (await client.callTool({ name, arguments: args })) as CallToolResult;
+const sessionId = async (client: Client) =>
+  (expectOk(await call(client, 'whoami', {})).structured as { session_id: string }).session_id;
 
 /** An owner session on an app, and a JSON request helper. */
 async function ownerApi(app: Hono, ownerKey: string) {
@@ -145,11 +151,20 @@ describe('a Docket restart (owner decision 41)', () => {
       { id: 'RCP-17', parent_run_id: run_id, agent_label: 'orca-w1-sub' },
       h.a,
     )) as { run_id: string };
+    const formerSession = await sessionId(h.a);
     const { runtime, app, kept } = await restart(h);
     expect(kept).toEqual(expect.arrayContaining([run_id, sub.run_id]));
 
     // The same agent reconnects: its next call with the run_id simply continues.
     const agent = await connectTo(app, runtime);
+    expectOk(
+      await call(agent, 'recover_run_session', {
+        target_run_id: run_id,
+        previous_session_id: formerSession,
+        role: 'implementer',
+        agent_label: 'orca-w1',
+      }),
+    );
     expectOk(await call(agent, 'heartbeat', { run_id, workspace: { dirty: false } }));
     // Its child signals inside the window, so it outlives the deadline.
     expectOk(await call(agent, 'heartbeat', { run_id: sub.run_id }));
@@ -194,7 +209,7 @@ describe('§7.12 parking while you wait (MCP_SPEC §10 test 17)', () => {
           base_ref: 'origin/main',
           base_sha: '9a10624',
         },
-        orchestrator: { name: 'orca', dispatch_id: 'ctx_6f2d' },
+        orchestrator: { name: 'orca', dispatch_id: 'ctx_6f2d', session_id: await sessionId(h.b) },
         brief: 'Fix the planner jump after reload. Resume from the checklist; claim_lead first.',
       },
       h.a,
@@ -443,6 +458,7 @@ describe('§7.13 crash recovery and SC-014 (MCP_SPEC §10 test 19)', () => {
     h = await startHarness();
     transcript.push('## §7.13 Crash recovery (SC-014)', '');
     const third = await h.connect({ name: 'gemini-cli', version: '1.0.0' });
+    const coordinatorId = await sessionId(h.b);
     const briefs = {
       'RCP-17':
         'Work Docket item RCP-17 using the docket-worker skill.\nWorktree: C:/work/rcp-17 · branch rcp-17-week-reload · base origin/main @ 9a10624\nClaim with claim_lead, passing this workspace and this brief verbatim. Then get_context.\r\nConstraints: run `pnpm test`; don’t touch docs/. 🚀  ',
@@ -464,7 +480,12 @@ describe('§7.13 crash recovery and SC-014 (MCP_SPEC §10 test 19)', () => {
           base_ref: 'origin/main',
           base_sha: '9a10624',
         },
-        orchestrator: { name: 'orca', dispatch_id: 'ctx_a1', task_id: 'task_17' },
+        orchestrator: {
+          name: 'orca',
+          dispatch_id: 'ctx_a1',
+          task_id: 'task_17',
+          session_id: coordinatorId,
+        },
         brief: briefs['RCP-17'],
         external: { orca: { worktree_id: 'wt_17' } },
       },
@@ -512,7 +533,7 @@ describe('§7.13 crash recovery and SC-014 (MCP_SPEC §10 test 19)', () => {
         id: 'RCP-25',
         agent_label: 'orca-w2',
         workspace: { path: 'C:/work/rcp-25', branch: 'rcp-25-pantry-screens' },
-        orchestrator: { name: 'orca', dispatch_id: 'ctx_b2' },
+        orchestrator: { name: 'orca', dispatch_id: 'ctx_b2', session_id: coordinatorId },
         brief: briefs['RCP-25'],
       },
       h.b,
@@ -534,7 +555,7 @@ describe('§7.13 crash recovery and SC-014 (MCP_SPEC §10 test 19)', () => {
         id: 'RCP-18',
         agent_label: 'orca-w3',
         workspace: { path: 'C:/work/rcp-18', branch: 'rcp-18-import-url' },
-        orchestrator: { name: 'orca', dispatch_id: 'ctx_c3' },
+        orchestrator: { name: 'orca', dispatch_id: 'ctx_c3', session_id: coordinatorId },
         brief: briefs['RCP-18'],
       },
       third,
@@ -667,7 +688,11 @@ describe('§7.13 crash recovery and SC-014 (MCP_SPEC §10 test 19)', () => {
           path: r17.run.workspace.path as string,
           branch: r17.run.workspace.branch as string,
         },
-        orchestrator: { name: 'orca', dispatch_id: 'ctx_a1-retry' },
+        orchestrator: {
+          name: 'orca',
+          dispatch_id: 'ctx_a1-retry',
+          session_id: await sessionId(coordinator),
+        },
         brief_document_version_id: r17.run.brief_document_version_id,
       },
       worker,

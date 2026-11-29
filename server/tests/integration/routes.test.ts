@@ -89,6 +89,9 @@ const B2_ROUTES: readonly RouteId[] = [
   'decisions.create',
   'decisions.confirm',
   'decisions.withdraw',
+  'grants.list',
+  'grants.confirm',
+  'grants.withdraw',
   // US8 (B16, T136): the burn-down card (content in tests/unit/forecast.test.ts and us2-api.test.ts).
   'burndown.get',
   // US6 (B13, T120): steering a ticket (content in the US6 tests).
@@ -272,6 +275,29 @@ const VALID: Record<RouteId, Req> = {
   },
   'decisions.confirm': { params: { id: 'dec_2' }, body: { expected_version: 1 } },
   'decisions.withdraw': { params: { id: 'dec_3' }, body: { reason: 'No longer applies.' } },
+  'grants.list': { query: { item_id: 'RCP-14' } },
+  'grants.confirm': {
+    body: {
+      project: 'RCP',
+      scope: { kind: 'item', id: 'RCP-14' },
+      descendants: [],
+      source_event_seq: 1,
+      source_version: 1,
+      source_ref: 'dec_2',
+      source_kind: 'decision',
+      operation: 'deploy',
+      target: 'image:abc',
+      environment: 'dev',
+      role: 'agent',
+      required_outcome: 'Deploy reviewed build.',
+      red_lines: [],
+      delegated_choices: [],
+      owner_only_choices: [],
+      max_uses: 1,
+      expires_at: '2030-01-01T00:00:00Z',
+    },
+  },
+  'grants.withdraw': { params: { id: 'grt_1' }, body: { expected_version: 1 } },
   'items.answer': {
     params: { id: 'RCP-14' },
     body: { question_id: 'q_1', text: 'Per serving.' },
@@ -668,7 +694,9 @@ describe.each(ROUTE_IDS)('%s', (id) => {
     if (B2_ROUTES.includes(id)) {
       expect(res.status, label).not.toBe(400);
       expect(res.status, label).not.toBe(501);
-      expect([200, 404]).toContain(res.status);
+      // Grant routes are state dependent: a missing pinned source or grant is
+      // a valid conflict after authentication and body validation.
+      expect(id.startsWith('grants.') ? [200, 404, 409] : [200, 404]).toContain(res.status);
       await res.body?.cancel();
       record(id, 'exists', 'yes');
       record(id, 'valid', `${res.status} (implemented)`);

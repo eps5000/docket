@@ -11,8 +11,44 @@ import { omit, serviceArgs, type ToolHandlers } from '../register.js';
 
 export const decisionsHandlers: Pick<
   ToolHandlers,
-  'publish_decision' | 'list_decisions' | 'withdraw_decision'
+  | 'publish_decision'
+  | 'list_decisions'
+  | 'withdraw_decision'
+  | 'list_grants'
+  | 'reserve_grant_action'
+  | 'reconcile_grant_action'
+  | 'record_delegated_choice'
 > = {
+  list_grants: (args, ctx) => ({
+    grants: ctx.services.decisions.listGrants(ctx.read, args.item_id),
+  }),
+  reserve_grant_action: (args, ctx) =>
+    ctx.mutate((w) =>
+      ctx.services.decisions.reserveGrant(w, {
+        item_id: args.item_id,
+        operation: args.operation,
+        target: args.target,
+        environment: args.environment,
+        role: args.role,
+        idempotency_key: args.action_key,
+      }),
+    ),
+  reconcile_grant_action: (args, ctx) =>
+    ctx.mutate((w) =>
+      ctx.services.decisions.reconcileGrant(w, {
+        reservation_id: args.reservation_id,
+        status: args.status,
+        receipt: args.receipt,
+      }),
+    ),
+  record_delegated_choice: (args, ctx) =>
+    ctx.mutate((w) =>
+      ctx.services.decisions.recordDelegatedChoice(w, {
+        reservation_id: args.reservation_id,
+        choice_index: args.choice_index,
+        reason_code: args.reason_code,
+      }),
+    ),
   publish_decision: (args, ctx) => ({
     decision: ctx.mutate((w) =>
       ctx.services.decisions.publish(w, omit(serviceArgs(args), 'run_id')),
