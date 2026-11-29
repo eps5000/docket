@@ -69,6 +69,7 @@ import {
   type ProposalsResponse,
   type RestoreDriftResponse,
   type DecisionRecord,
+  type OwnerGrant,
   type EventRow,
   type Forecast,
   type HumanReviewItem,
@@ -129,6 +130,12 @@ import type { SplitInput } from './split.js';
 import type { DigestService } from './digest.js';
 import type { FoundProblem, ProblemsService } from './problems.js';
 import type { SyncService } from './sync.js';
+import type {
+  ConfirmGrantInput,
+  reserveGrant,
+  reconcileGrant,
+  recordDelegatedChoice,
+} from './owner-grants.js';
 
 export type { Actor, WriteContext } from './write.js';
 
@@ -971,6 +978,21 @@ export interface SubgraphService {
 
 /** Decision records (§5.14): authority from the actor; owner records are authoritative. */
 export interface DecisionsService {
+  listGrants(r: ReadContext, itemId: string): OwnerGrant[];
+  confirmGrant(w: WriteContext, input: ConfirmGrantInput): OwnerGrant;
+  withdrawGrant(w: WriteContext, id: string, expectedVersion: number): OwnerGrant;
+  reserveGrant(
+    w: WriteContext,
+    input: Parameters<typeof reserveGrant>[1],
+  ): ReturnType<typeof reserveGrant>;
+  reconcileGrant(
+    w: WriteContext,
+    input: Parameters<typeof reconcileGrant>[1],
+  ): ReturnType<typeof reconcileGrant>;
+  recordDelegatedChoice(
+    w: WriteContext,
+    input: Parameters<typeof recordDelegatedChoice>[1],
+  ): ReturnType<typeof recordDelegatedChoice>;
   /** `pausesProject` is set only by the owner's Pause project (decision 53). */
   publish(
     w: WriteContext,

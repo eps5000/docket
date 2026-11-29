@@ -63,12 +63,18 @@ interface QuestionRow {
 function recordedCoordinator(run: { orchestrator: string | null } | undefined) {
   if (!run?.orchestrator) return null;
   try {
-    const value = JSON.parse(run.orchestrator) as { name?: unknown; dispatch_id?: unknown };
+    const value = JSON.parse(run.orchestrator) as {
+      name?: unknown;
+      dispatch_id?: unknown;
+      session_id?: unknown;
+    };
     return typeof value.name === 'string' &&
       /^[^\r\n]{1,100}$/.test(value.name) &&
       typeof value.dispatch_id === 'string' &&
-      /^ctx_[A-Za-z0-9_-]{1,96}$/.test(value.dispatch_id)
-      ? { name: value.name, dispatch_id: value.dispatch_id }
+      /^ctx_[A-Za-z0-9_-]{1,96}$/.test(value.dispatch_id) &&
+      typeof value.session_id === 'string' &&
+      /^[A-Za-z0-9_-]{1,128}$/.test(value.session_id)
+      ? { name: value.name, dispatch_id: value.dispatch_id, session_id: value.session_id }
       : null;
   } catch {
     return null;
@@ -83,15 +89,23 @@ export function canDeliverAnswer(
 ): boolean {
   if (actor.kind !== 'agent') return false;
   const run = q.run_id ? getRun(db, q.run_id) : undefined;
-  if (q.run_id === null) return callerName(db, actor) === q.asked_by;
+  // Historical questions without a run have no authenticated session to bind.
+  if (q.run_id === null) return false;
   if (!run || run.item_id !== q.item_id) return false;
-  if (run && actor.run_id === run.id && actor.client === run.client) return true;
+  if (
+    actor.run_id === run.id &&
+    actor.client === run.client &&
+    !!run.session_id &&
+    actor.session_id === run.session_id
+  )
+    return true;
   const coordinator = recordedCoordinator(run);
   return (
     !!coordinator &&
     actor.run_id === run.id &&
     actor.label === coordinator.name &&
-    coordinatorDispatchId === coordinator.dispatch_id
+    coordinatorDispatchId === coordinator.dispatch_id &&
+    actor.session_id === coordinator.session_id
   );
 }
 
@@ -477,14 +491,6 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         | undefined;
       if (!relay || relay.state === 'withdrawn')
         throw new ToolError('not_found', 'No active relay for this coordinator.');
-      if (relay.acknowledged_at)
-        return {
-          question_id: input.question_id,
-          coordinator: input.coordinator,
-          acknowledged_at: relay.acknowledged_at,
-        };
-      if (relay.attempt_count === 0)
-        throw new ToolError('conflict', 'No delivery attempt has been recorded for this relay.');
       const q = w.db.sqlite
         .prepare('SELECT item_id, run_id FROM questions WHERE id = ?')
         .get(input.question_id) as { item_id: string; run_id: string | null } | undefined;
@@ -494,13 +500,23 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       const coordinator = recordedCoordinator(askingRun);
       if (
         coordinator?.name !== input.coordinator ||
-        coordinator.dispatch_id !== input.dispatch_id
+        coordinator.dispatch_id !== input.dispatch_id ||
+        !w.actor.session_id ||
+        coordinator.session_id !== w.actor.session_id
       ) {
         throw new ToolError(
           'forbidden',
           'This name is not a registered coordinator for the question.',
         );
       }
+      if (relay.acknowledged_at)
+        return {
+          question_id: input.question_id,
+          coordinator: input.coordinator,
+          acknowledged_at: relay.acknowledged_at,
+        };
+      if (relay.attempt_count === 0)
+        throw new ToolError('conflict', 'No delivery attempt has been recorded for this relay.');
       w.update('question_relays', relay.id, { state: 'acknowledged', acknowledged_at: w.now });
       w.event({
         type: 'question.relay_acknowledged',

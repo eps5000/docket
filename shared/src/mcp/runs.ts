@@ -53,6 +53,8 @@ export const orchestratorInput = z.strictObject({
   dispatch_id: objectId.optional(),
   task_id: objectId.optional(),
   run_id: objectId.optional(),
+  /** Server-issued MCP session ID obtained by the coordinator from whoami. */
+  session_id: text(64).optional(),
 });
 
 /** UTF-8 bytes of a value's JSON (no TextEncoder: shared builds without DOM or Node types). */

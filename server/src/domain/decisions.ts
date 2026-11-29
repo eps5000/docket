@@ -28,6 +28,14 @@ import type { DecisionsService, ReadContext, ServiceDeps } from './contracts.js'
 import { newId } from './ids.js';
 import { callerName } from './model.js';
 import type { InverseOp, WriteContext } from './write.js';
+import {
+  applicableGrants,
+  confirmGrant,
+  withdrawGrant,
+  reserveGrant,
+  reconcileGrant,
+  recordDelegatedChoice,
+} from './owner-grants.js';
 
 // ---- Rows and the record view ----
 
@@ -332,6 +340,12 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
   }
 
   return {
+    listGrants: applicableGrants,
+    confirmGrant,
+    withdrawGrant,
+    reserveGrant,
+    reconcileGrant,
+    recordDelegatedChoice,
     publish(w, input, opts) {
       const owner = w.actor.kind === 'owner';
       const agent = w.actor.kind === 'agent';

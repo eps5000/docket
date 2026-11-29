@@ -105,6 +105,10 @@ describe('flow §7.5: question round trip', () => {
     const owner = await ownerApi();
     const codex = h.b;
     const runId = leadRunId('DOC-4');
+    const sessionId = (
+      expectOk(await h.call('whoami', {}, codex)).structured as { session_id: string }
+    ).session_id;
+    sql().prepare('UPDATE runs SET session_id = ? WHERE id = ?').run(sessionId, runId);
 
     // The seed already has codex's open question on DOC-4: one open question per item.
     const seeded = (await owner('GET', '/api/needs-you?scope=all')).body;

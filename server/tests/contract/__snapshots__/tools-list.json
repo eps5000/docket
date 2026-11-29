@@ -1541,6 +1541,10 @@
             },
             "run_id": {
               "type": "string"
+            },
+            "session_id": {
+              "type": "string",
+              "maxLength": 64
             }
           },
           "required": [
@@ -1837,6 +1841,10 @@
             },
             "run_id": {
               "type": "string"
+            },
+            "session_id": {
+              "type": "string",
+              "maxLength": 64
             }
           },
           "required": [

@@ -102,6 +102,8 @@ describe('an answered question', () => {
       )
       .run(run.id, t, t, t);
     const actor = d.agent(run.client, { run_id: run.id });
+    expect(getItem({ id: 'RCP-14' }, actor).open_question?.answer).toBeNull();
+    d.sql.prepare('UPDATE runs SET session_id = ? WHERE id = ?').run(actor.session_id, run.id);
     expect(getItem({ id: 'RCP-14' }, actor).open_question).toMatchObject({
       id: 'q_1',
       answer: 'Per serving.',

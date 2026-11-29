@@ -1,5 +1,7 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`every tool has a renderer > ack_question_relay 1`] = `"Coordinator acknowledged answer relay q_2"`;
+
 exports[`every tool has a renderer > add_note 1`] = `"Noted on RCP-14 · 10:58Z"`;
 
 exports[`every tool has a renderer > apply_batch 1`] = `
@@ -170,6 +172,11 @@ dec_1 Units are metric internally; convert on display (owner) · epic RCP-1
   Store g and ml. Convert cups and spoons on import and display."
 `;
 
+exports[`every tool has a renderer > list_grants 1`] = `
+"Typed owner grants: 1
+  - gr_2 test.inspect in test; uses 0/1"
+`;
+
 exports[`every tool has a renderer > list_projects 1`] = `
 "Projects: 1
 RCP Recipes · open 12 · ready_to_start 3 · in_progress 2 · review 1 · blocked 2"
@@ -204,6 +211,12 @@ exports[`every tool has a renderer > publish_decision 1`] = `"Published dec_9 Un
 
 exports[`every tool has a renderer > put_document 1`] = `"Stored pantry-prd.md v2 · dv_b · 2048 bytes"`;
 
+exports[`every tool has a renderer > reconcile_grant_action 1`] = `"Grant reservation gru_2 · committed"`;
+
+exports[`every tool has a renderer > record_delegated_choice 1`] = `"Recorded choice 0 under grant gr_2 v1"`;
+
+exports[`every tool has a renderer > record_question_relay_attempt 1`] = `"Answer relay attempt 1 recorded"`;
+
 exports[`every tool has a renderer > recovery_report 1`] = `
 "Recovery: 2 interrupted · 0 stale · 1 parked · 2 workspaces · 1 orphaned resources
 interrupted:
@@ -231,6 +244,8 @@ exports[`every tool has a renderer > release_lead 1`] = `"Released RCP-14 · rea
 exports[`every tool has a renderer > release_lease 1`] = `"Released lease on model:Token for GF-240"`;
 
 exports[`every tool has a renderer > report_commit 1`] = `"Recorded c71e002 on RCP-19 · pushed · out of date: RCP-19 round 1"`;
+
+exports[`every tool has a renderer > reserve_grant_action 1`] = `"Reserved grant gr_2 · gru_2 · reserved"`;
 
 exports[`every tool has a renderer > search_items 1`] = `
 "Items: 2 · next_cursor cur_2

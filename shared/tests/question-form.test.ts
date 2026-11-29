@@ -28,6 +28,12 @@ const valid = {
   why_it_matters: 'People compare recipes by this number.',
   options: [option('Per serving', true), option('Per 100 g')],
   recommendation_reason: 'Most people want the amount they actually eat.',
+  gap: {
+    kind: 'non_action',
+    category: 'product_behavior',
+    choice: 'Choose how the synthetic recipe card displays nutrition.',
+    boundary: 'This is a display choice and grants no external action.',
+  },
 };
 
 const errorFor = (args: unknown) => {
@@ -45,6 +51,30 @@ describe('ask_owner contract', () => {
       askOwnerInput.safeParse({ ...valid, details: 'See dec_01 and server/src/domain/items.ts' })
         .success,
     ).toBe(true);
+  });
+
+  it('requires a typed gap and accepts an exact action gap', () => {
+    expect(fieldsOf({ ...valid, gap: undefined }).gap).toBeDefined();
+    const actionGap = {
+      kind: 'action',
+      operation: 'test.inspect',
+      target: 'fixture',
+      environment: 'test',
+      role: 'agent',
+      uncovered_field: 'operation',
+    };
+    expect(
+      askOwnerInput.safeParse({
+        ...valid,
+        gap: actionGap,
+      }).success,
+    ).toBe(true);
+    expect(
+      askOwnerInput.safeParse({
+        ...valid,
+        gap: { ...actionGap, operation: '*' },
+      }).success,
+    ).toBe(false);
   });
 
   it.each([
@@ -219,7 +249,21 @@ describe('schema cost', () => {
   it('stays within its token budget (MCP_SPEC §3.2)', () => {
     const schema = JSON.stringify(inputJsonSchema(getTool('ask_owner')!));
     const tokens = Math.ceil((schema.length + TOOL_DESCRIPTIONS.ask_owner.length) / 4);
-    console.log(`ask_owner definition: ${tokens} tokens`);
-    expect(tokens).toBeLessThanOrEqual(310);
+    const withoutGap = JSON.parse(schema) as {
+      properties: Record<string, unknown>;
+      required: string[];
+    };
+    delete withoutGap.properties.gap;
+    withoutGap.required = withoutGap.required.filter((field) => field !== 'gap');
+    const base = Math.ceil(
+      (JSON.stringify(withoutGap).length + TOOL_DESCRIPTIONS.ask_owner.length) / 4,
+    );
+    console.log(
+      `ask_owner definition: ${base} base + ${tokens - base} typed gap = ${tokens} tokens`,
+    );
+    // The required action/non-action union accounts for the growth; retain
+    // the exact field bounds and privacy guards within the spec's 450 cap.
+    expect(tokens - base).toBeLessThanOrEqual(200);
+    expect(tokens).toBeLessThanOrEqual(440);
   });
 });

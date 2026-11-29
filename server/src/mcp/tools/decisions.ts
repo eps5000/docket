@@ -8,12 +8,6 @@
  * implements the service; registration, schemas and copy stay as they are.
  */
 import { omit, serviceArgs, type ToolHandlers } from '../register.js';
-import {
-  applicableGrants,
-  reserveGrant,
-  reconcileGrant,
-  recordDelegatedChoice,
-} from '../../domain/owner-grants.js';
 
 export const decisionsHandlers: Pick<
   ToolHandlers,
@@ -25,10 +19,12 @@ export const decisionsHandlers: Pick<
   | 'reconcile_grant_action'
   | 'record_delegated_choice'
 > = {
-  list_grants: (args, ctx) => ({ grants: applicableGrants(ctx.read, args.item_id) }),
+  list_grants: (args, ctx) => ({
+    grants: ctx.services.decisions.listGrants(ctx.read, args.item_id),
+  }),
   reserve_grant_action: (args, ctx) =>
     ctx.mutate((w) =>
-      reserveGrant(w, {
+      ctx.services.decisions.reserveGrant(w, {
         item_id: args.item_id,
         operation: args.operation,
         target: args.target,
@@ -39,7 +35,7 @@ export const decisionsHandlers: Pick<
     ),
   reconcile_grant_action: (args, ctx) =>
     ctx.mutate((w) =>
-      reconcileGrant(w, {
+      ctx.services.decisions.reconcileGrant(w, {
         reservation_id: args.reservation_id,
         status: args.status,
         receipt: args.receipt,
@@ -47,7 +43,7 @@ export const decisionsHandlers: Pick<
     ),
   record_delegated_choice: (args, ctx) =>
     ctx.mutate((w) =>
-      recordDelegatedChoice(w, {
+      ctx.services.decisions.recordDelegatedChoice(w, {
         reservation_id: args.reservation_id,
         choice_index: args.choice_index,
         reason_code: args.reason_code,

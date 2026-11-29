@@ -831,6 +831,65 @@ const SAMPLES: Record<ToolName, { result: unknown; args?: Record<string, unknown
     },
   },
   ask_owner: { result: { question_id: 'q_2' }, args: { id: 'DOC-4' } },
+  ack_question_relay: {
+    result: {
+      question_id: 'q_2',
+      coordinator: 'producer',
+      acknowledged_at: '2026-11-06T11:02:00.000Z',
+    },
+  },
+  record_question_relay_attempt: {
+    result: { relay_id: 'qrl_2', attempt_count: 1, state: 'pending' },
+  },
+  list_grants: {
+    result: {
+      grants: [
+        {
+          id: 'gr_2',
+          project: 'RCP',
+          scope: { kind: 'item', id: 'RCP-14' },
+          descendants: [],
+          source_event_seq: 2,
+          source_version: 1,
+          source_ref: 'dec_2',
+          source_kind: 'decision',
+          operation: 'test.inspect',
+          target: 'fixture',
+          environment: 'test',
+          role: 'agent',
+          required_outcome: 'Report fixture state.',
+          red_lines: [],
+          delegated_choices: [],
+          owner_only_choices: [],
+          max_uses: 1,
+          uses_taken: 0,
+          expires_at: '2026-11-07T11:00:00.000Z',
+          status: 'active',
+          supersedes_id: null,
+          confirmed_at: '2026-11-06T11:00:00.000Z',
+          version: 1,
+        },
+      ],
+    },
+  },
+  reserve_grant_action: {
+    result: {
+      reservation_id: 'gru_2',
+      grant_id: 'gr_2',
+      status: 'reserved',
+      lease_expires_at: '2026-11-06T11:10:00.000Z',
+    },
+  },
+  reconcile_grant_action: { result: { reservation_id: 'gru_2', status: 'committed' } },
+  record_delegated_choice: {
+    result: {
+      reservation_id: 'gru_2',
+      grant_id: 'gr_2',
+      grant_version: 1,
+      choice_index: 0,
+      recorded: true,
+    },
+  },
   publish_decision: {
     result: { decision: { ...DEC_1, id: 'dec_9', authority: 'agent', author: 'claude' } },
   },

@@ -21,6 +21,7 @@ const { openStore } = await lib('store.mjs');
 
 const SECRET = 'PRIVATE-OWNER-TEXT';
 const ORCHESTRATOR = { name: 'producer-x', dispatch_id: 'ctx_real1', run_id: 'run_home1' };
+let coordinatorSessionId: string;
 
 interface Sent {
   to: string;
@@ -114,10 +115,78 @@ const feedSince = async (cursor: string) =>
     }
   ).events;
 
-const claim = async (id = 'RCP-17') =>
-  expectOk(await h!.call('claim_lead', { id, agent_label: 'orca-w3', orchestrator: ORCHESTRATOR }));
+const claim = async (id = 'RCP-17') => {
+  coordinatorSessionId = (
+    expectOk(await h!.call('whoami', {}, h!.b)).structured as { session_id: string }
+  ).session_id;
+  return expectOk(
+    await h!.call('claim_lead', {
+      id,
+      agent_label: 'orca-w3',
+      orchestrator: { ...ORCHESTRATOR, session_id: coordinatorSessionId },
+    }),
+  );
+};
 
 describe('docket-relay on the real server', () => {
+  it('refuses unknown or closed coordinator sessions before claim or child start', async () => {
+    h = await startHarness();
+    const count = () =>
+      (
+        h!.server.runtime.db.sqlite
+          .prepare("SELECT count(*) AS n FROM runs WHERE item_id = 'RCP-17'")
+          .get() as { n: number }
+      ).n;
+    const before = count();
+    const unknown = 'unknown-coordinator-session';
+    const unknownClaim = await h.call('claim_lead', {
+      id: 'RCP-17',
+      orchestrator: { ...ORCHESTRATOR, session_id: unknown },
+    });
+    expectToolError(unknownClaim, 'validation');
+    expect(JSON.stringify(unknownClaim)).not.toContain(unknown);
+    expect(count()).toBe(before);
+
+    const closedClient = await h.connect({ name: 'codex-mcp-client', version: '1.0.0' });
+    const closedId = (
+      expectOk(await h.call('whoami', {}, closedClient)).structured as { session_id: string }
+    ).session_id;
+    await closedClient.close();
+    const closed = await h.server.app.request(`${ORIGIN}/mcp`, {
+      method: 'DELETE',
+      headers: {
+        authorization: `Bearer ${h.server.runtime.secrets.agentToken()}`,
+        'Mcp-Session-Id': closedId,
+      },
+    });
+    expect(closed.ok, await closed.text()).toBe(true);
+    expect(h.server.runtime.mcp.session(closedId)).toBeUndefined();
+    const closedClaim = await h.call('claim_lead', {
+      id: 'RCP-17',
+      orchestrator: { ...ORCHESTRATOR, session_id: closedId },
+    });
+    expectToolError(closedClaim, 'validation');
+    expect(JSON.stringify(closedClaim)).not.toContain(closedId);
+    expect(count()).toBe(before);
+
+    const claimed = await claim();
+    const child = await h.call('start_run', {
+      id: 'RCP-17',
+      parent_run_id: claimed.structured.run_id,
+      orchestrator: { ...ORCHESTRATOR, session_id: unknown },
+    });
+    expectToolError(child, 'validation');
+    expect(JSON.stringify(child)).not.toContain(unknown);
+    const closedChild = await h.call('start_run', {
+      id: 'RCP-17',
+      parent_run_id: claimed.structured.run_id,
+      orchestrator: { ...ORCHESTRATOR, session_id: closedId },
+    });
+    expectToolError(closedChild, 'validation');
+    expect(JSON.stringify(closedChild)).not.toContain(closedId);
+    expect(count()).toBe(before + 1);
+  });
+
   it('tells the coordinator of an answer, which stays unread until the agent reads it', async () => {
     h = await startHarness();
     const claimed = await claim();
@@ -250,7 +319,10 @@ describe('docket-relay on the real server', () => {
     const claimed = await claim();
     h.server.runtime.db.sqlite
       .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
-      .run(JSON.stringify({ ...ORCHESTRATOR, name }), claimed.structured.run_id);
+      .run(
+        JSON.stringify({ ...ORCHESTRATOR, name, session_id: coordinatorSessionId }),
+        claimed.structured.run_id,
+      );
     const sent: Sent[] = [];
     const relay = makeRelay(sent);
     await relay.pollOnce(undefined, 0);
@@ -261,7 +333,7 @@ describe('docket-relay on the real server', () => {
     });
     await step(relay);
     expect(sent).toHaveLength(1);
-    const coordinator = await h.connect({ name: 'codex-mcp-client', version: '1.0.0' });
+    const coordinator = h.b;
     expectToolError(
       await h.call(
         'ack_question_relay',
@@ -288,17 +360,17 @@ describe('docket-relay on the real server', () => {
       ),
       'forbidden',
     );
-    expectOk(
-      await h.call(
-        'ack_question_relay',
-        {
-          question_id: asked.structured.question_id,
-          coordinator: name,
-          agent_label: name,
-          dispatch_id: 'ctx_real1',
-        },
-        coordinator,
-      ),
+    const ack = {
+      question_id: asked.structured.question_id,
+      coordinator: name,
+      agent_label: name,
+      dispatch_id: 'ctx_real1',
+    };
+    expectOk(await h.call('ack_question_relay', ack, coordinator));
+    expectOk(await h.call('ack_question_relay', ack, coordinator));
+    expectToolError(
+      await h.call('ack_question_relay', { ...ack, dispatch_id: 'ctx_other' }, coordinator),
+      'forbidden',
     );
     for (const fields of [
       { run_id: 'run_other', agent_label: name, coordinator_dispatch_id: 'ctx_real1' },
@@ -317,6 +389,18 @@ describe('docket-relay on the real server', () => {
       expect(JSON.stringify(denied.structured)).not.toContain(SECRET);
       expect(denied.text).not.toContain(SECRET);
     }
+    const otherSession = await h.connect({ name: 'codex-mcp-client', version: '1.0.0' });
+    const spoofed = {
+      id: 'RCP-17',
+      run_id: claimed.structured.run_id,
+      agent_label: name,
+      coordinator_dispatch_id: 'ctx_real1',
+    };
+    const deniedOther = expectOk(await h.call('get_item', spoofed, otherSession));
+    expect(JSON.stringify(deniedOther.structured)).not.toContain(SECRET);
+    expect(deniedOther.text).not.toContain(SECRET);
+    expectToolError(await h.call('ack_question_relay', ack, otherSession), 'forbidden');
+    expect((await detail('RCP-17')).answer_unread).toBe(true);
     const read = expectOk(
       await h.call(
         'get_item',
@@ -370,9 +454,14 @@ describe('docket-relay on the real server', () => {
       question_id: asked.structured.question_id,
       text: SECRET,
     });
-    h.server.runtime.db.sqlite
-      .prepare('UPDATE runs SET orchestrator = ? WHERE item_id = ?')
-      .run(JSON.stringify({ ...ORCHESTRATOR, name: 'different-producer' }), 'RCP-17');
+    h.server.runtime.db.sqlite.prepare('UPDATE runs SET orchestrator = ? WHERE item_id = ?').run(
+      JSON.stringify({
+        ...ORCHESTRATOR,
+        name: 'different-producer',
+        session_id: coordinatorSessionId,
+      }),
+      'RCP-17',
+    );
     await step(relay);
     expect(sent).toEqual([]);
     expect(relay.state.hold?.reason).toBe('answer_relay_target_changed');

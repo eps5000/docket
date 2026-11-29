@@ -15,13 +15,14 @@ export const BEFORE_STRUCTURED = 39_545;
 export const BEFORE_TEXT = 12_990;
 /**
  * DKT-36 adds six typed grant/relay tools. Current main's 51-tool structured
- * catalog was 14,398 tokens; the 57-tool catalog is 15,863 after shortening
- * descriptions and excluding run_id from coordinator bookkeeping. The original
- * 60% cap is 15,818; allow just 46 more tokens (15,864 total, 59.88% below the
- * pre-decision-40 catalog) for the new schemas.
+ * catalog was 14,398 tokens; the 57-tool catalog is 15,863 before the
+ * coordinator session binding and 15,886 after it. The bounded session field
+ * adds 23 tokens across claim_lead and start_run. The original 60% cap is
+ * 15,818; allow 82 more tokens (15,900 total, 14 above the measured catalog)
+ * for these typed schemas.
  * The text-only cap and 750-token per-tool cap remain unchanged.
  */
-const STRUCTURED_BUDGET = Math.floor(BEFORE_STRUCTURED * 0.4) + 46;
+const STRUCTURED_BUDGET = Math.floor(BEFORE_STRUCTURED * 0.4) + 82;
 const TEXT_BUDGET = 11_800;
 const PER_TOOL_CAP = 750;
 

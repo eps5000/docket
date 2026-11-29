@@ -7,7 +7,7 @@
  * `unavailable` ("Not implemented yet: <tool>"). The slice that owns a tool
  * implements the service; registration, schemas and copy stay as they are.
  */
-import { findSecret } from '@docket/shared';
+import { findSecret, ToolError } from '@docket/shared';
 import { runSignal, serviceArgs, type ToolContext, type ToolHandlers } from '../register.js';
 
 /** The write context `ctx.mutate` hands a service (adapters import no domain module). */
@@ -49,6 +49,20 @@ function firstSignal(ctx: ToolContext, runId: string): void {
   });
 }
 
+/** A claim may name a coordinator only through a session issued by this MCP hub. */
+function requireCoordinatorSession(
+  ctx: ToolContext,
+  orchestrator: { session_id?: string } | undefined,
+): void {
+  const id = orchestrator?.session_id;
+  if (id && !ctx.runtime.mcp.session(id)) {
+    throw new ToolError(
+      'validation',
+      'The coordinator MCP session is unavailable. Connect the coordinator and use its whoami session before starting this run.',
+    );
+  }
+}
+
 export const runsHandlers: Pick<
   ToolHandlers,
   | 'claim_lead'
@@ -60,6 +74,7 @@ export const runsHandlers: Pick<
   | 'update_run_status'
 > = {
   claim_lead: (args, ctx) => {
+    requireCoordinatorSession(ctx, args.orchestrator);
     // Reporting instructions must never block claiming (decision 30): a reported file
     // whose text looks like a secret keeps its key and hash, and loses its text, before
     // the write check sees the arguments. The text is never stored or logged.
@@ -85,6 +100,7 @@ export const runsHandlers: Pick<
     item: ctx.mutate((w) => ctx.services.runs.release(w, serviceArgs(args))),
   }),
   start_run: (args, ctx) => {
+    requireCoordinatorSession(ctx, args.orchestrator);
     const out = ctx.mutate((w) => ctx.services.runs.startRun(w, serviceArgs(args)));
     firstSignal(ctx, out.run_id);
     return out;

@@ -140,6 +140,9 @@ describe('ask_owner', () => {
     );
     const q = d.row<QuestionRow>("SELECT * FROM questions WHERE item_id = 'DOC-4'");
     answer('DOC-4', q.id, 'Per serving; put 100 g in a footnote.');
+    // The sample run predates this MCP session; bind it to the authenticated
+    // test actor before the one-time answer can be consumed.
+    d.sql.prepare('UPDATE runs SET session_id = ? WHERE id = ?').run('sess-codex', q.run_id);
     // Answered and read: a new question may be asked.
     d.sql.prepare("UPDATE projects SET coordinators = ? WHERE key = 'DOC'").run('["codex"]');
     getItem({ id: 'DOC-4' }, d.agent('codex', { run_id: q.run_id }));
@@ -226,7 +229,10 @@ describe('answering', () => {
     const { question_id } = ask(actor, 'RCP-17', 'Which unit?');
     d.sql
       .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
-      .run(JSON.stringify({ name: 'codex', dispatch_id: 'ctx_synthetic' }), runId);
+      .run(
+        JSON.stringify({ name: 'codex', dispatch_id: 'ctx_synthetic', session_id: 'sess-codex' }),
+        runId,
+      );
     const { mutation_id } = answer('RCP-17', question_id, 'Grams.');
     expect(
       d.row<{ n: number }>(
@@ -263,7 +269,10 @@ describe('answering', () => {
       .run('["codex","other"]');
     d.sql
       .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
-      .run(JSON.stringify({ name: 'codex', dispatch_id: 'ctx_synthetic' }), runId);
+      .run(
+        JSON.stringify({ name: 'codex', dispatch_id: 'ctx_synthetic', session_id: 'sess-codex' }),
+        runId,
+      );
     const { question_id } = ask(actor, 'RCP-17', 'Which unit?');
     answer('RCP-17', question_id, 'Grams.');
     const relay = d.row<{ id: string }>(
@@ -338,6 +347,66 @@ describe('answering', () => {
         }),
       ).coordinator,
     ).toBe('codex');
+    d.fails(
+      coordinator,
+      (w, s) =>
+        s.messages.acknowledgeRelay(w, {
+          question_id,
+          coordinator: 'codex',
+          dispatch_id: 'ctx_other',
+        }),
+      'forbidden',
+    );
+    const impostor = d.agent('codex', {
+      label: 'codex',
+      run_id: runId,
+      session_id: 'sess-impostor',
+    });
+    d.fails(
+      impostor,
+      (w, s) =>
+        s.messages.acknowledgeRelay(w, {
+          question_id,
+          coordinator: 'codex',
+          dispatch_id: 'ctx_synthetic',
+        }),
+      'forbidden',
+    );
+    expect(question(question_id).read_by_agent_at).toBeNull();
+    expect(
+      getItem({ id: 'RCP-17', coordinator_dispatch_id: 'ctx_synthetic' }, impostor).open_question
+        ?.answer,
+    ).toBeNull();
+    expect(
+      getItem({ id: 'RCP-17' }, d.agent('claude', { run_id: runId, session_id: 'sess-impostor' }))
+        .open_question?.answer,
+    ).toBeNull();
+    d.sql.prepare('UPDATE runs SET session_id = NULL WHERE id = ?').run(runId);
+    expect(getItem({ id: 'RCP-17' }, actor).open_question?.answer).toBeNull();
+    d.sql.prepare('UPDATE runs SET session_id = ? WHERE id = ?').run('sess-claude', runId);
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(JSON.stringify({ name: 'codex', dispatch_id: 'ctx_synthetic' }), runId);
+    expect(
+      getItem({ id: 'RCP-17', coordinator_dispatch_id: 'ctx_synthetic' }, coordinator).open_question
+        ?.answer,
+    ).toBeNull();
+    d.fails(
+      coordinator,
+      (w, s) =>
+        s.messages.acknowledgeRelay(w, {
+          question_id,
+          coordinator: 'codex',
+          dispatch_id: 'ctx_synthetic',
+        }),
+      'forbidden',
+    );
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(
+        JSON.stringify({ name: 'codex', dispatch_id: 'ctx_synthetic', session_id: 'sess-codex' }),
+        runId,
+      );
     expect(question(question_id).read_by_agent_at).toBeNull();
     expect(run(runId).state).toBe('needs_input');
     expect(getItem({ id: 'RCP-17' }, d.agent('other')).open_question?.answer).toBeNull();

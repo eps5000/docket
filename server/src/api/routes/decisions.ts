@@ -8,21 +8,20 @@
 import { LIMITS } from '@docket/shared';
 import type { Env, Hono } from 'hono';
 import { defineRoute, type RouteDeps } from '../define.js';
-import { applicableGrants, confirmGrant, withdrawGrant } from '../../domain/owner-grants.js';
 
 export function decisionsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
-  defineRoute(api, 'grants.list', deps, ({ read, query }) => ({
-    grants: applicableGrants(read, query.item_id),
+  defineRoute(api, 'grants.list', deps, ({ services, read, query }) => ({
+    grants: services.decisions.listGrants(read, query.item_id),
   }));
 
-  defineRoute(api, 'grants.confirm', deps, ({ mutate, body }) => {
-    const { result, mutation_id } = mutate((w) => confirmGrant(w, body));
+  defineRoute(api, 'grants.confirm', deps, ({ services, mutate, body }) => {
+    const { result, mutation_id } = mutate((w) => services.decisions.confirmGrant(w, body));
     return { mutation_id, grant: result };
   });
 
-  defineRoute(api, 'grants.withdraw', deps, ({ mutate, params, body }) => {
+  defineRoute(api, 'grants.withdraw', deps, ({ services, mutate, params, body }) => {
     const { result, mutation_id } = mutate((w) =>
-      withdrawGrant(w, params.id, body.expected_version),
+      services.decisions.withdrawGrant(w, params.id, body.expected_version),
     );
     return { mutation_id, grant: result };
   });
