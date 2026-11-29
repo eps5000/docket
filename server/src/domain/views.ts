@@ -688,11 +688,7 @@ function recoveryProblems(
     const storedAudit = runAudit(run);
     const audit = freshAudit(run, now, PARKED_AUDIT_FRESH_MS);
     const auditLost =
-      storedAudit &&
-      (!audit ||
-        audit.outcome === 'failed' ||
-        audit.liveness === 'lost' ||
-        (audit.outcome === 'unknown' && audit.liveness === 'unknown'));
+      storedAudit && (!audit || audit.outcome !== 'in_progress' || audit.liveness !== 'live');
     const custody =
       auditLost ||
       (observation &&
