@@ -116,6 +116,58 @@ export const PRODUCER_MAX = LIMITS.agent_label;
 export const EXTERNAL_MAX_BYTES = 2_048;
 export const RESOURCE_LABEL_MAX = 120;
 
+// ---- DKT-60 slices 2-4 (migration 0038) ----
+// The value lists the database checks. The tool contracts (DKT-73) hold the
+// same lists in `@docket/shared`; a test pins them equal once both exist.
+
+/** FR-207: how a project came onto Docket's default workflow, recorded at kit approval. */
+export const WORKFLOW_MODES = ['fresh', 'existing'] as const;
+/** FR-201: the bundled templates, editable as the default, never installed, drifted or proposed. */
+export const TEMPLATE_KEYS = [
+  'template:workflow',
+  'template:constitution',
+  'template:agents-paragraph',
+  'template:reconciliation',
+] as const;
+/** FR-305: a readiness check's result. */
+export const READINESS_RESULTS = ['pass', 'gaps'] as const;
+/** FR-401: why a ticket joined its epic after the epic started (feedback-loop §1). */
+export const MIDFLIGHT_REASONS = [
+  'known_gap',
+  'new_scope',
+  'external',
+  'planning_miss',
+  'defect',
+] as const;
+/** FR-403: where a lesson's problem started (feedback-loop §2). */
+export const LESSON_CAUSE_STEPS = [
+  'spec',
+  'clarify',
+  'plan',
+  'breakdown',
+  'readiness_check',
+  'implementation',
+  'review',
+  'release',
+  'coordination',
+  'other',
+] as const;
+/** FR-403: `note` is kept on the postmortem; `project` became a proposal for the project. */
+export const LESSON_ROUTES = ['note', 'project'] as const;
+/** FR-406: how a decision record came about; `relayed` is an agent relaying the owner. */
+export const DECISION_PROVENANCES = ['agent', 'relayed'] as const;
+/** FR-201, FR-209: the X of a "Workflow (Docket default X)" title line. */
+export const DEFAULT_VERSION_MAX = 20;
+/** FR-207: a constitution path in the repo (as an install path). */
+export const CONSTITUTION_PATH_MAX = AGENT_SETUP_LIMITS.install_path;
+/** FR-401: the one-sentence mid-flight note. */
+export const MIDFLIGHT_NOTE_MAX = STEP_TEXT_MAX;
+/** FR-406: who said it, when and where. */
+export const RELAYED_FROM_MAX = 200;
+/** FR-403: a lesson is 1-2 sentences; an epic keeps at most 5. */
+export const LESSON_TEXT_MAX = 400;
+export const LESSONS_MAX = 5;
+
 // ---- CHECK helpers (literals only: CHECK constraints cannot take parameters) ----
 
 const quote = (v: string | number) => (typeof v === 'number' ? String(v) : `'${v}'`);
@@ -182,6 +234,14 @@ export const projects = sqliteTable(
      * code (OVERLAP_HANDLING), so the column needs no table rebuild.
      */
     overlap_handling: text('overlap_handling'),
+    /**
+     * DKT-60 FR-207: recorded when the owner approves the onboarding kit: the
+     * mode (`fresh` or `existing`), when, and the constitution's path in the
+     * repo. All null for a project whose kit was never approved.
+     */
+    workflow_mode: text('workflow_mode', { enum: WORKFLOW_MODES }),
+    kit_approved_at: text('kit_approved_at'),
+    constitution_path: text('constitution_path'),
     version: version(),
     ...timestamps,
   },
@@ -194,6 +254,13 @@ export const projects = sqliteTable(
     ),
     check('projects_default_satisfied_when', oneOf('default_satisfied_when', SATISFIED_WHEN)),
     check('projects_next_seq', sql.raw(`"next_seq" >= 1`)),
+    check('projects_workflow_mode', nullOrOneOf('workflow_mode', WORKFLOW_MODES)),
+    check(
+      'projects_constitution_path',
+      sql.raw(
+        `"constitution_path" IS NULL OR length("constitution_path") BETWEEN 1 AND ${CONSTITUTION_PATH_MAX}`,
+      ),
+    ),
   ],
 );
 
@@ -310,6 +377,13 @@ export const items = sqliteTable(
     producer: text('producer'),
     producer_at: text('producer_at'),
     producer_session: text('producer_session'),
+    /**
+     * DKT-60 FR-401: why a ticket added after its epic started joined it, and
+     * the one-sentence note citing the evidence; both set together, or both
+     * null. Owner corrections are events, not columns.
+     */
+    midflight_reason: text('midflight_reason', { enum: MIDFLIGHT_REASONS }),
+    midflight_note: text('midflight_note'),
     version: version(),
     ...timestamps,
   },
@@ -330,6 +404,13 @@ export const items = sqliteTable(
     check(
       'items_producer',
       sql.raw(`"producer" IS NULL OR length("producer") BETWEEN 1 AND ${PRODUCER_MAX}`),
+    ),
+    check('items_midflight_reason', nullOrOneOf('midflight_reason', MIDFLIGHT_REASONS)),
+    check(
+      'items_midflight_note',
+      sql.raw(
+        `("midflight_note" IS NULL) = ("midflight_reason" IS NULL) AND ("midflight_note" IS NULL OR length("midflight_note") BETWEEN 1 AND ${MIDFLIGHT_NOTE_MAX})`,
+      ),
     ),
   ],
 );
@@ -697,6 +778,116 @@ export const review_moves = sqliteTable(
   ],
 );
 
+/**
+ * DKT-60 FR-305: one readiness result per ticket checked, from an `add_note`
+ * with a readiness result. A note on an epic that names the tickets it covers
+ * stores one row per ticket (`note_item_id` is the epic); the note stays the
+ * readable summary. `item_version` is the ticket's version when it was
+ * checked. The Ready gate (FR-304) reads the newest row. Append-only.
+ */
+export const readiness_results = sqliteTable(
+  'readiness_results',
+  {
+    /** `rdy_…` */
+    id: id(),
+    item_id: itemRef('item_id'),
+    result: text('result', { enum: READINESS_RESULTS }).notNull(),
+    /** The checker's agent label (required: an unlabelled note is refused). */
+    label: text('label').notNull(),
+    client: text('client').notNull(),
+    run_id: text('run_id').references(() => runs.id, { onDelete: 'set null' }),
+    item_version: integer('item_version').notNull(),
+    /** The item the note was written on: the ticket itself, or its epic. */
+    note_item_id: itemRef('note_item_id'),
+    /** The note's `note.added` event. */
+    note_event_seq: integer('note_event_seq'),
+    ...timestamps,
+  },
+  (t) => [
+    index('readiness_results_item').on(t.item_id, t.created_at),
+    index('readiness_results_note_item').on(t.note_item_id),
+    check('readiness_results_result', oneOf('result', READINESS_RESULTS)),
+    check('readiness_results_label', lenBetween('label', 1, LIMITS.agent_label)),
+    check('readiness_results_item_version', sql.raw(`"item_version" >= 1`)),
+  ],
+);
+
+/**
+ * DKT-60 FR-403: an epic's postmortem, one row per epic, written during its
+ * Release run (`update_item { postmortem }`). The mid-flight summary is
+ * filled in from the mid-flight record; `signals` holds counts Docket already
+ * records; `planning_miss_answers` answers each `planning_miss` ticket with a
+ * lesson position or a reason. Its lessons are rows in `epic_lessons`.
+ */
+export const epic_postmortems = sqliteTable(
+  'epic_postmortems',
+  {
+    /** The Epic's item ID. */
+    epic_id: text('epic_id')
+      .primaryKey()
+      .references((): AnySQLiteColumn => items.id, { onDelete: 'cascade' }),
+    project_key: text('project_key')
+      .notNull()
+      .references(() => projects.key, { onDelete: 'cascade' }),
+    /** `{counts: {<reason>: n}, planning_miss: [{item_id, note}]}`. */
+    midflight_summary: text('midflight_summary', { mode: 'json' }).notNull(),
+    coverage_gap_count: integer('coverage_gap_count').notNull().default(0),
+    /** `{refusals: {<code>: n}, partial_exits, readiness_reruns, parked_hours: {...}, send_backs}`. */
+    signals: text('signals', { mode: 'json' }).notNull(),
+    /** `[{item_id, lesson: <position>} | {item_id, reason}]`. */
+    planning_miss_answers: text('planning_miss_answers', { mode: 'json' }).notNull(),
+    /** The actor that last set it. */
+    set_by: text('set_by').notNull(),
+    version: version(),
+    ...timestamps,
+  },
+  (t) => [
+    index('epic_postmortems_project').on(t.project_key, t.updated_at),
+    check('epic_postmortems_coverage_gap_count', sql.raw(`"coverage_gap_count" >= 0`)),
+  ],
+);
+
+/**
+ * DKT-60 FR-403: up to 5 lessons per epic postmortem, at positions 1-5.
+ * Stable lists (`cause_step`, `route`) keep them queryable across epics; tags
+ * and evidence are JSON arrays checked in code. A `project` lesson names the
+ * proposal it became (`propose_agent_file_change`, or a constitution amendment
+ * ticket), checked in code.
+ */
+export const epic_lessons = sqliteTable(
+  'epic_lessons',
+  {
+    /** `lsn_…` */
+    id: id(),
+    epic_id: text('epic_id')
+      .notNull()
+      .references((): AnySQLiteColumn => epic_postmortems.epic_id, { onDelete: 'cascade' }),
+    project_key: text('project_key')
+      .notNull()
+      .references(() => projects.key, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    text: text('text').notNull(),
+    cause_step: text('cause_step', { enum: LESSON_CAUSE_STEPS }).notNull(),
+    /** Up to 3 tags from the fixed list. */
+    tags: text('tags', { mode: 'json' }).notNull(),
+    /** Ticket keys (and earlier epics' lessons) it rests on. */
+    evidence: text('evidence', { mode: 'json' }).notNull(),
+    route: text('route', { enum: LESSON_ROUTES }).notNull(),
+    proposal_id: text('proposal_id'),
+    version: version(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('epic_lessons_epic_position').on(t.epic_id, t.position),
+    index('epic_lessons_project').on(t.project_key, t.created_at),
+    check('epic_lessons_position', sql.raw(`"position" BETWEEN 1 AND ${LESSONS_MAX}`)),
+    check('epic_lessons_text', lenBetween('text', 1, LESSON_TEXT_MAX)),
+    check('epic_lessons_cause_step', oneOf('cause_step', LESSON_CAUSE_STEPS)),
+    check('epic_lessons_route', oneOf('route', LESSON_ROUTES)),
+    check('epic_lessons_proposal', sql.raw(`("route" = 'project') = ("proposal_id" IS NOT NULL)`)),
+  ],
+);
+
 export const packets = sqliteTable(
   'packets',
   {
@@ -928,7 +1119,7 @@ export const agent_files = sqliteTable(
   {
     /** `af_…` */
     id: id(),
-    /** `skill:<name>`, `agents_block` or `guide:onboarding` (B30). */
+    /** `skill:<name>`, `agents_block`, `guide:onboarding` (B30) or a `template:` key (DKT-60). */
     key: text('key').notNull(),
     layer: text('layer', { enum: AGENT_FILE_LAYERS }).notNull(),
     /** Project layer only. */
@@ -958,10 +1149,12 @@ export const agent_files = sqliteTable(
     // B30 (decision 31; contract change): also exactly `guide:onboarding`, the onboarding
     // guide. It is served by onboard_project, never installed, and can't be proposed
     // (agent_file_proposals keeps the narrower check).
+    // DKT-60 FR-201 (migration 0038): also the four `template:` keys, editable as
+    // the default and never installed, drift-checked or proposed.
     check(
       'agent_files_key',
       sql.raw(
-        `"key" = '${AGENTS_BLOCK_KEY}' OR "key" = '${ONBOARDING_GUIDE_KEY}' OR ("key" GLOB 'skill:?*' AND length("key") <= ${6 + AGENT_SETUP_LIMITS.skill_name} AND substr("key", 7) NOT GLOB '*[^a-z0-9-]*')`,
+        `"key" = '${AGENTS_BLOCK_KEY}' OR "key" = '${ONBOARDING_GUIDE_KEY}' OR "key" IN (${TEMPLATE_KEYS.map(quote).join(', ')}) OR ("key" GLOB 'skill:?*' AND length("key") <= ${6 + AGENT_SETUP_LIMITS.skill_name} AND substr("key", 7) NOT GLOB '*[^a-z0-9-]*')`,
       ),
     ),
   ],
@@ -1012,6 +1205,12 @@ export const project_workflows = sqliteTable(
     content_md: text('content_md').notNull(),
     author: text('author').notNull(),
     note: text('note'),
+    /**
+     * DKT-60 FR-205, FR-209: the Docket default this version was based on, as
+     * the X of its "Workflow (Docket default X)" title line ("1.0"); null when
+     * it isn't based on a default. Migration 0038 backfilled it from the title.
+     */
+    default_version: text('default_version'),
     ...timestamps,
   },
   (t) => [
@@ -1021,6 +1220,12 @@ export const project_workflows = sqliteTable(
     check(
       'project_workflows_note',
       sql.raw(`"note" IS NULL OR length("note") <= ${AGENT_SETUP_LIMITS.note}`),
+    ),
+    check(
+      'project_workflows_default_version',
+      sql.raw(
+        `"default_version" IS NULL OR length("default_version") BETWEEN 1 AND ${DEFAULT_VERSION_MAX}`,
+      ),
     ),
   ],
 );
@@ -1778,6 +1983,15 @@ export const decision_records = sqliteTable(
     pauses_project: integer('pauses_project', { mode: 'boolean' }).notNull().default(false),
     /** Decision 53: when the owner lifted this pause; aging restarts from it. */
     pause_lifted_at: text('pause_lifted_at'),
+    /**
+     * DKT-60 FR-406: `relayed` when an agent recorded an owner instruction it
+     * was told, with `relayed_from` (who said it, when and where); `agent` for
+     * an agent's own record. Null for the owner's records and records before
+     * migration 0038. A relayed record stays unconfirmed until the owner
+     * confirms it (`authority`, `confirmed_at`).
+     */
+    provenance: text('provenance', { enum: DECISION_PROVENANCES }),
+    relayed_from: text('relayed_from'),
     version: version(),
     ...timestamps,
   },
@@ -1794,6 +2008,13 @@ export const decision_records = sqliteTable(
     check(
       'decision_records_scope_id',
       sql.raw(`("scope_kind" = 'project') = ("scope_id" IS NULL)`),
+    ),
+    check('decision_records_provenance', nullOrOneOf('provenance', DECISION_PROVENANCES)),
+    check(
+      'decision_records_relayed_from',
+      sql.raw(
+        `("relayed_from" IS NOT NULL) = ("provenance" IS 'relayed') AND ("relayed_from" IS NULL OR length("relayed_from") BETWEEN 1 AND ${RELAYED_FROM_MAX})`,
+      ),
     ),
   ],
 );

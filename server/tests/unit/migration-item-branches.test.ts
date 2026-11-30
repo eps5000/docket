@@ -145,7 +145,7 @@ describe('0012_item_branches', () => {
     const migrated = openDb(copy);
     try {
       migrateDb(migrated);
-      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 38, expected: 38 });
+      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 39, expected: 39 });
       const after = migrated.sqlite.prepare('SELECT * FROM items ORDER BY id').all() as Record<
         string,
         unknown
@@ -166,6 +166,8 @@ describe('0012_item_branches', () => {
               producer: _p,
               producer_at: _pa,
               producer_session: _ps,
+              midflight_reason: _mr,
+              midflight_note: _mn,
               ...row
             }) => row,
           ),
@@ -185,7 +187,7 @@ describe('0012_item_branches', () => {
       expect(migrated.sqlite.pragma('foreign_key_check')).toEqual([]);
       // Migrating again is a no-op.
       migrateDb(migrated);
-      expect(migrationStatus(migrated).applied).toBe(38);
+      expect(migrationStatus(migrated).applied).toBe(39);
     } finally {
       migrated.sqlite.close();
     }
