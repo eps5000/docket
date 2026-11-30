@@ -33,6 +33,15 @@ RUN pnpm -r build
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm --filter @docket/server deploy --prod --store-dir /pnpm/store /out/server
 
+# The release manifest (DKT-100 FR-014, FR-015; docs/RELEASING.md): the version and
+# commit come from the image workflow (git describe; .git isn't in the context), the
+# migration and tool counts from this build. A local build is 0.0.0-local.
+COPY scripts/release-manifest.mjs scripts/release-manifest.mjs
+ARG DOCKET_VERSION=0.0.0-local
+ARG DOCKET_COMMIT=unknown
+RUN node scripts/release-manifest.mjs manifest --version "$DOCKET_VERSION" \
+      --commit "$DOCKET_COMMIT" --out /out/release.json
+
 # ---- runtime ----
 FROM ${NODE_IMAGE} AS runtime
 # The port defaults to 7420 (server/src/config.ts). It isn't set here, so an old
@@ -65,6 +74,12 @@ COPY --chown=root:root docs/templates/WORKFLOW-starter.md /app/docs/templates/WO
 COPY --chown=root:root docs/templates/CONSTITUTION-starter.md /app/docs/templates/CONSTITUTION-starter.md
 COPY --chown=root:root docs/templates/AGENTS-paragraph.md /app/docs/templates/AGENTS-paragraph.md
 COPY --chown=root:root docs/templates/RECONCILIATION.md /app/docs/templates/RECONCILIATION.md
+
+# What this image is (FR-014): read by server/src/version.ts as APP_VERSION. It holds
+# no digest; the GitHub Release copy adds it after the push.
+COPY --from=build --chown=root:root /out/release.json /app/release.json
+ARG DOCKET_VERSION=0.0.0-local
+LABEL org.opencontainers.image.version=$DOCKET_VERSION
 
 # `docket owner-key | agent-token | seed sample` (BUILD_SPEC §3, MCP_SPEC §11).
 RUN printf '#!/bin/sh\nexec node /app/server/dist/cli/index.js "$@"\n' > /usr/local/bin/docket \
