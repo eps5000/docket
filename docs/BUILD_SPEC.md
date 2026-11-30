@@ -348,7 +348,7 @@ Decision 13, H04.
 
 ### 5.7 Questions and owner notes
 - `ask_owner` creates an open question and sets the run to `needs_input`. An item has at most one open question at a time. Since decision 47 it carries a required contract (§5.28).
-- Before storing a new question, `ask_owner` compares its meaningful words with active decisions in the project's, epic's and ticket's scope and with the ticket's or epic's planning document versions current at their last Ready transition. A match returns at most three cited decision IDs or document versions, with short privacy-safe excerpts and a prompt to narrow the remaining choice; it stores no question or event. Existing open or unread-question gates and exact covered grants take precedence. An unrelated question follows the ordinary path (DKT-114 FR-003, DKT-121).
+- Before storing a new question, `ask_owner` compares its meaningful words with active decisions in the project's, epic's and ticket's scope (excluding unconfirmed relayed instructions) and with the ticket's or epic's planning document versions current at their last Ready transition. A match returns at most three cited decision IDs or document versions, with short privacy-safe excerpts and a prompt to narrow the remaining choice; it stores no question or event. Existing open or unread-question gates and exact covered grants take precedence. An unrelated question follows the ordinary path (DKT-114 FR-003, DKT-121).
 - The owner answers in Needs you or on the ticket.
 - The next `get_item` (or `get_changes` event) delivers the answer and sets `read_by_agent_at`. Until then the UI says "Waiting for <agent> to read it". Reading it puts the run back to `open`.
 - Owner notes are delivered the same way and listed under `unread_owner_notes` in `get_item`.

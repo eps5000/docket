@@ -70,6 +70,9 @@ export function settledQuestion(
   // This preflight deliberately excludes label decisions: the producer settled
   // its source scope to project, epic and ticket records.
   for (const decision of inScopeOf(db, { ...item, labels: [] })) {
+    // DKT-90: a relayed owner instruction is unconfirmed for every agent until
+    // the owner confirms it, even though its record is active.
+    if (decision.provenance === 'relayed' && decision.authority !== 'owner') continue;
     const passage = matchingPassage(question, decision.decision_md);
     if (!passage) continue;
     matches.push({
