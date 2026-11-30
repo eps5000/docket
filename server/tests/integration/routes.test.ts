@@ -106,6 +106,8 @@ const B2_ROUTES: readonly RouteId[] = [
   'items.returnToReady',
   // Decision 62 (B79): settling an idle ticket (content in b79-midflight.test.ts).
   'items.settleIdle',
+  // DKT-88: acknowledging a self-readied ticket (content in dkt88-midflight-record.test.ts).
+  'items.acknowledgeSelfReady',
   'steps.add',
   'steps.remove',
   'checks.add',
@@ -705,7 +707,12 @@ describe.each(ROUTE_IDS)('%s', (id) => {
       expect(res.status, label).not.toBe(501);
       // Grant routes are state dependent: a missing pinned source or grant is
       // a valid conflict after authentication and body validation.
-      expect(id.startsWith('grants.') ? [200, 404, 409] : [200, 404]).toContain(res.status);
+      // So is a self-ready acknowledgement: the seed has no self-readied ticket (409).
+      expect(
+        id.startsWith('grants.') || id === 'items.acknowledgeSelfReady'
+          ? [200, 404, 409]
+          : [200, 404],
+      ).toContain(res.status);
       await res.body?.cancel();
       record(id, 'exists', 'yes');
       record(id, 'valid', `${res.status} (implemented)`);
