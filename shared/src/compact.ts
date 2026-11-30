@@ -1246,6 +1246,13 @@ function renderDigest(d: Digest, now: Date): string {
     total: d.owner.total,
     rows: d.owner.rows.map((x) => join([x.item_id, x.kind, clip(x.text)])),
   };
+  const producerNotes = {
+    title: 'producer notes',
+    total: d.producer_notes?.total ?? 0,
+    rows: (d.producer_notes?.rows ?? []).map(
+      (x) => `${x.item_id} ${clip(x.title, 30)}${SEP}${clip(x.text)}`,
+    ),
+  };
   const problems = {
     title: 'problems',
     total: d.problems.total,
@@ -1352,6 +1359,7 @@ function renderDigest(d: Digest, now: Date): string {
     ),
   };
   const rest = [
+    producerNotes,
     partly,
     untriaged,
     nextWork,

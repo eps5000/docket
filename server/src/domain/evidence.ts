@@ -54,12 +54,13 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
       // DKT-60 FR-305: a readiness result, one row per ticket checked (readiness.ts).
       const readiness = readinessTargets(w, item, input);
       const seq = w.event({
-        type: 'note.added',
+        type: input.to === 'producer' ? 'producer_note.added' : 'note.added',
         summary: input.text,
         item_id: item.id,
         project_key: item.project_key,
         data: {
           text: input.text,
+          ...(input.to === 'producer' ? { to: 'producer' } : {}),
           ...(readiness
             ? { readiness: readiness.result, tickets: readiness.tickets.map((t) => t.id) }
             : {}),
