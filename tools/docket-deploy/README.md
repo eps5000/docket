@@ -43,6 +43,78 @@ The default **Update when quiet** waits up to `quietWaitMinutes` (30) for zero o
 
 The updater rechecks the exact published version, commit ancestry, minimum updater version and image digest before invoking the same staged deploy as the manual command. It reports each stage as it starts and ends. Its atomic `stateDir/updater-state.json` journal records the attempt and pre-swap restore point before production changes. After a restart, it replays the journal to whichever Docket database is running; if the updater stopped during the swap, it restores the previous image and pre-swap backup, then reports one rolled-back outcome. A failed recovery reports `rollback_failed` with the restore point and recovery steps. Keep the state file and backup until the result is visible in Settings → Updates.
 
+## Install the host updater
+
+The updater runs **on the Docker host**, never inside the Docket container. Give the
+container no Docker socket or host command mount. The updater executable is copied
+once and **does not self-update**; install a newer updater from a reviewed checkout
+when a release requires it. Node 22, Docker with Compose v2 and buildx, and an
+authenticated `gh` must be available to the service account. Put the host config at
+`%LOCALAPPDATA%\docket-deploy\config.json` on Windows, or pass its absolute path.
+On Linux, use `/etc/docket-updater/config.json` or pass its absolute path. Set
+`composeDir`, `url` and, for isolated targets, `container`, `volume`, `devContainer`,
+`devVolume`, `devPort`, `expectedContainers` and `requiredMounts`.
+The `url` may be a non-default loopback address; a remote address requires HTTPS.
+Install copies the source config into its owned directory and sets `stateDir` to
+an owned `state` subdirectory. Keep the source config private to the service
+account too. The updater writes its stop request and journal to the installed
+state directory. Repeating Install with identical settings changes nothing;
+changing settings stops the updater cooperatively and replaces the owned copy.
+
+**Windows, per-user Scheduled Task.** From a checkout, run in a normal (non-admin)
+PowerShell session:
+
+```powershell
+$manage = '.\tools\docket-deploy\manage.ps1'
+& $manage -Action Install
+& $manage -Action Start
+& $manage -Action Verify -Expect Running
+& $manage -Action Stop
+& $manage -Action Disable
+& $manage -Action Verify -Expect Disabled
+& $manage -Action Remove
+```
+
+Install copies the executable to `%LOCALAPPDATA%\docket-updater\app`, the config
+to `%LOCALAPPDATA%\docket-updater\config.json`, and registers
+`Docket Updater` at **this user's logon**, with a limited principal and five
+one-minute restart attempts on failure. Install proves registration without starting
+it; every other action proves its result. The task action stores the owned config
+path. The Windows log is `%LOCALAPPDATA%\docket-updater\updater.log` (one 10 MiB
+rotation to `.1`). `Stop` asks `docket-deploy stop`, waits for its lock and task to
+exit, and never kills a process. `Remove` unregisters the task and removes its
+owned executable, config and state. It keeps `updater.log` and `.1` for diagnosis,
+and never deletes the source config. An ownership marker guards repeat installs,
+updates and removal. For an isolated proof, pass `-TaskName` and `-Root` to every
+action; `-Config` selects the source config for Install. Never use the production
+name for a proof.
+
+**Linux, systemd.** Create a dedicated service user in the `docker` group, grant it
+read access to the host config, and run from a
+checkout:
+
+```bash
+sudo bash tools/docket-deploy/linux/install.sh install --user docket-updater
+sudo bash tools/docket-deploy/linux/install.sh status
+sudo bash tools/docket-deploy/linux/install.sh stop
+sudo bash tools/docket-deploy/linux/install.sh start
+sudo bash tools/docket-deploy/linux/install.sh remove
+```
+
+The installer copies the tool and config to `/opt/docket-updater`, creates its
+owned state there, writes
+`/etc/systemd/system/docket-updater.service`, enables it for boot and starts it.
+The unit restarts on failure and logs to the journal (`journalctl -u docket-updater`).
+`systemctl stop` runs the updater's own stop command and waits up to 180 seconds;
+systemd uses the updater's handled SIGTERM if that command times out, and never
+sends SIGKILL. Pass the same `--config`, `--app` and `--name`
+values to each install or remove action when using an isolated target. Removal
+deletes the owned config and state; it retains the source config and systemd
+journal. An ownership marker prevents the installer from replacing or removing an
+unrelated unit or app directory. The service user needs
+Docker access on the **host**, including access to its Docker socket, and the Docket
+container must never receive that socket.
+
 Set `url` to the Docket address; local trust needs no credential. Set `updaterCredential` to an optional bearer credential when that mode is available (DKT-21). Remote addresses require HTTPS. `docket-deploy config` masks this setting, including with `--json`. Keep the host config private.
 
 ## Checking releases

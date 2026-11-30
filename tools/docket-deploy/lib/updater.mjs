@@ -332,6 +332,14 @@ export async function serveOnce(sys, cfg, opts = {}) {
 
 /** Long-lived process. SIGINT/SIGTERM stop after the current safe operation. */
 export async function serve(sys, cfg, opts = {}) {
+  // A failing dependency may echo request headers in its error. Keep the host
+  // service log and systemd journal free of the configured bearer credential.
+  const safeSys = cfg.updaterCredential
+    ? {
+        ...sys,
+        out: (line) => sys.out(String(line).replaceAll(cfg.updaterCredential, '<redacted>')),
+      }
+    : sys;
   const unlock = acquireUpdaterLock(cfg);
   clearUpdaterStop(cfg);
   let stopping = false;
@@ -345,33 +353,33 @@ export async function serve(sys, cfg, opts = {}) {
   let presenceAt = 0;
   try {
     while (!shouldStop()) {
-      if (sys.now() - checked >= RELEASE_MS || !checked) {
+      if (safeSys.now() - checked >= RELEASE_MS || !checked) {
         try {
-          const result = await checkReleases(sys, cfg, {
+          const result = await checkReleases(safeSys, cfg, {
             includePrereleases: cfg.includePrereleases,
           });
-          await reportReleaseCheck(sys, cfg, result);
-          checked = sys.now();
+          await reportReleaseCheck(safeSys, cfg, result);
+          checked = safeSys.now();
         } catch (err) {
-          sys.out(JSON.stringify({ stage: 'releases', result: 'hold', detail: message(err) }));
+          safeSys.out(JSON.stringify({ stage: 'releases', result: 'hold', detail: message(err) }));
         }
       }
-      if (!presenceAt || sys.now() - presenceAt >= 60_000) {
+      if (!presenceAt || safeSys.now() - presenceAt >= 60_000) {
         try {
-          await updaterApi(sys, cfg, '/api/updater/report', {
-            updater: { version: UPDATER_VERSION, host: host(sys) },
+          await updaterApi(safeSys, cfg, '/api/updater/report', {
+            updater: { version: UPDATER_VERSION, host: host(safeSys) },
           });
-          presenceAt = sys.now();
+          presenceAt = safeSys.now();
         } catch (err) {
-          sys.out(JSON.stringify({ stage: 'presence', result: 'hold', detail: message(err) }));
+          safeSys.out(JSON.stringify({ stage: 'presence', result: 'hold', detail: message(err) }));
         }
       }
       try {
-        await serveOnce(sys, cfg, { ...opts, shouldStop });
+        await serveOnce(safeSys, cfg, { ...opts, shouldStop });
       } catch (err) {
-        sys.out(JSON.stringify({ stage: 'serve', result: 'hold', detail: message(err) }));
+        safeSys.out(JSON.stringify({ stage: 'serve', result: 'hold', detail: message(err) }));
       }
-      if (!shouldStop()) await sys.sleep(POLL_MS);
+      if (!shouldStop()) await safeSys.sleep(POLL_MS);
     }
     return 0;
   } finally {
