@@ -314,6 +314,7 @@ export function needsYouCount(view: NeedsYouResponse): number {
     (view.resolutions?.length ?? 0) +
     (view.project_decisions?.length ?? 0) +
     (view.project_decision_groups?.length ?? 0) +
+    (view.review_moves?.length ?? 0) +
     (view.self_readied?.length ?? 0)
   );
 }
