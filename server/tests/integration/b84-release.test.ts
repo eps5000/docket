@@ -12,7 +12,14 @@ import { ensureReleases, DOCKET_ACTOR } from '../../src/domain/release-migration
 import { releaseGates } from '../../src/domain/release.js';
 import { BlockIndex } from '../../src/domain/model.js';
 import type { Actor } from '../../src/domain/write.js';
-import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
+import {
+  addProject,
+  declareNone,
+  emptyPostmortem,
+  forceStatus,
+  startDomain,
+  type Domain,
+} from '../us1-helpers.js';
 import { decide, owner, packetArgs } from '../us3-helpers.js';
 
 let d: Domain;
@@ -86,6 +93,8 @@ function epicWithRelease() {
   forceStatus(d, release, 'ready');
   const a = create('Implementation', { epic, status: 'done' });
   const b = create('Implementation', { epic, status: 'done' });
+  // DKT-60 FR-404: nothing to report, so the postmortem gate passes.
+  emptyPostmortem(d, epic);
   return { epic, release, a, b };
 }
 

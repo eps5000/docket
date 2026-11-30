@@ -104,6 +104,10 @@ import {
 import { typeInfoOf } from './ticket-types.js';
 import { clearShaping, markIfUnshaped, ownerShapingRequest } from './shaping.js';
 import { assertEpicTriaged, setMidflightReason } from './midflight.js';
+import { setPostmortem } from './postmortem.js';
+
+/** Fields that write their own event: sent alone, they write no `item.updated`. */
+const OWN_EVENT_FIELDS = new Set(['midflight_reason', 'midflight_note', 'postmortem']);
 
 const knownGapsField = (raw: unknown) => {
   const view = knownGapsView(raw);
@@ -757,11 +761,11 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         });
       }
       // DKT-60 FR-401: why it joined a started epic, with its own event.
-      if (input.midflight_reason !== undefined || input.midflight_note !== undefined) {
+      if (input.midflight_reason !== undefined || input.midflight_note !== undefined)
         setMidflightReason(w, before, input);
-        if (sent.every((k) => k === 'midflight_reason' || k === 'midflight_note'))
-          return summary(w, before.id);
-      }
+      // DKT-60 FR-403: an epic's postmortem, as rows with its own event.
+      if (input.postmortem !== undefined) setPostmortem(w, before, input.postmortem);
+      if (sent.every((k) => OWN_EVENT_FIELDS.has(k))) return summary(w, before.id);
       w.update('items', before.id, set);
       if (typed.becameRelease) dropEpicLinks(w, before, typed.becameRelease);
       const names = Object.keys(changed).map((k) => (k === 'epic_id' ? 'epic' : k));
@@ -896,6 +900,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // DKT-60 FR-401: the owner's reason, a correction when it changes one; its own event.
       if (input.midflight_reason !== undefined || input.midflight_note !== undefined)
         setMidflightReason(w, before, input);
+      // DKT-60 FR-403: the owner edits the postmortem, also after the epic closed.
+      if (input.postmortem !== undefined) setPostmortem(w, before, input.postmortem);
       // Nothing differs: no write and no event (the write path allows an explicit no-op).
       if (!edited && !move) return itemText(w, before.id);
       inverse.push(w.update('items', before.id, set));
