@@ -14,7 +14,8 @@ How to take a change from "the code works" to "it's merged and running", without
 **First, find out what this project has:**
 
 - how CI runs, and which checks are required to merge;
-- whether there's a merge queue, and how merges are made;
+- whether there's a merge queue, whether it batches several PRs into one run, and how merges are made;
+- whether CI runs on draft PRs;
 - how and where it deploys, and who may do it;
 - what else depends on the systems you'd touch.
 
@@ -26,7 +27,8 @@ Rare paths live in reference files: read one only when the table at the end says
 
 - Take your task through tested, merged and deployed, as far as the project allows. An open PR isn't finished work.
 - Don't wait on or coordinate with other implementers unless you truly share a resource, such as one database, test environment or deploy slot.
-- Let the merge queue decide the order. Queue your PR when it's ready. If another lands first, the queue retests yours.
+- **Where there's a merge queue,** let it decide the order. Queue your PR when it's ready. If another lands first, the queue retests yours.
+- **Where the queue batches PRs,** one run covers several. A failing batch may be split to find the culprit while the others merge. If yours is dequeued, read its failure before you queue it again.
 - **No queue?** Merge main into your branch, rerun the required checks, and merge while they're green.
 - CI running is still your work. Stay with it until it has a result, then act on it.
 
@@ -39,7 +41,7 @@ Rare paths live in reference files: read one only when the table at the end says
 
 ## 3. Make CI faster
 
-Before you change how CI runs (splitting jobs, sharding suites, caching, paid capacity), read the ci-speed reference. Measure before and after; keep a change only if it helps.
+Before you change how CI runs (splitting jobs, sharding suites, caching, batching, skipping drafts, paid capacity), read the ci-speed reference. Measure before and after; keep a change only if it helps.
 
 ## 4. Fast feedback, full safety
 
@@ -63,6 +65,7 @@ The gate is whatever actually stops a bad merge.
 
 - Cancel superseded runs on PR branches. **Never cancel merge-queue or main runs:** that can stall other people's work or leave main unverified.
 - Don't retest a merge whose tree is identical to one that already passed. Compare the tree hash, and reuse the result only where the project's CI can do so safely.
+- **Open the PR, or mark it ready, only when the work is ready for review.** Until then, push to the branch freely and run the checks locally. Where CI skips draft PRs, a draft gets no CI feedback, so don't use one as a test bench. Where it doesn't, every push to an open PR starts a run.
 - **Batch fixes before you push,** because each push can restart a long run. Reproduce a failure on its own first when you can.
 - Read the failure before rerunning. Rerun unchanged only for a failure you've identified as infrastructure.
 
@@ -129,6 +132,6 @@ Keep following `docket-worker`: report each commit, stay live while CI runs, and
 
 ## References
 
-| File                                               | Read when                                                                                       | Don't read when                                            |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| [`references/ci-speed.md`](references/ci-speed.md) | CI is slow, you change how CI jobs are split, sharded or cached, or you weigh paid CI capacity. | You only open a PR, wait for its checks or read a failure. |
+| File                                               | Read when                                                                                                                  | Don't read when                                            |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| [`references/ci-speed.md`](references/ci-speed.md) | CI is slow or runs too often, you change how CI jobs are split, sharded, cached or batched, or you weigh paid CI capacity. | You only open a PR, wait for its checks or read a failure. |
