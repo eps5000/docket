@@ -203,6 +203,8 @@ export const workflowVersionSchema = z.object({
    * 1.0"); null when it isn't based on one. Optional until DKT-75 fills it.
    */
   default_version: z.string().nullable().optional(),
+  /** DKT-114: explicit name for the default this historical version used. */
+  based_on_version: z.string().nullable().optional(),
 });
 
 /** A project's Workflow notes: the current version (0 and empty when none) and the history. */
@@ -220,6 +222,8 @@ export const workflowSchema = z.object({
   source: z.enum(['project', 'default']).optional(),
   /** DKT-60 FR-209: the current default's label ("Docket default 1.1"), from `template:workflow`. */
   default_version: z.string().optional(),
+  /** DKT-114: explicit name for the current Docket default. */
+  current_default_version: z.string().optional(),
   /** DKT-60 FR-209: the default is newer than the one the current notes were based on (*Compare*). */
   default_changed: z.boolean().optional(),
   /**

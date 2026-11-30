@@ -28,6 +28,7 @@ export const DIGEST_CAPS = {
   finished_partly: 4,
   needs_shaping: 5,
   untriaged_epics: 3,
+  producer_notes: 4,
   resource_inventory: 6,
 } as const;
 
@@ -202,6 +203,14 @@ export const digestChangeSchema = z.object({
   type: z.string(),
 });
 
+/** DKT-114: an explicitly producer-directed note, with its ticket route. */
+export const digestProducerNoteSchema = z.object({
+  item_id: z.string(),
+  title: z.string().max(DIGEST_TEXT_CHARS),
+  text: z.string().max(DIGEST_TEXT_CHARS),
+  at: z.string(),
+});
+
 export const getDigestInput = readInput({
   project: projectKey,
   /** Only what changed after this change cursor (`cursor` from an earlier digest or get_changes). */
@@ -259,6 +268,13 @@ export const getDigestOutput = readOutput({
     .optional(),
   conflicts: section(digestConflictSchema),
   changed: section(digestChangeSchema),
+  /** DKT-114: only explicit `add_note to: producer` rows; newest first. */
+  producer_notes: z
+    .object({
+      total: z.number().int(),
+      rows: z.array(digestProducerNoteSchema).max(DIGEST_CAPS.producer_notes),
+    })
+    .optional(),
   /** Decision 58: "Started with N unshaped tickets", on full snapshots only; absent when none. */
   unshaped_epics: section(digestUnshapedEpicSchema).optional(),
   /** Decisions 64 and 67: open bugs holding each epic's Release; absent when none. */
