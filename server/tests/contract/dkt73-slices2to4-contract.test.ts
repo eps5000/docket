@@ -54,13 +54,6 @@ const version = (id: string) =>
     }
   ).version;
 
-function notAvailable(err: ToolErrorShape, field: string) {
-  expect(err.message).toBe(
-    `${field} is not available yet. Leave it out for now; nothing was changed.`,
-  );
-  expect(err.details).toEqual({ field });
-}
-
 describe('slices 2-4 codes, kinds, gates and events (MCP_SPEC §6)', () => {
   it('ready_owner_only (403) and readiness_unchecked (400) are listed in the server instructions', () => {
     expect(ERROR_CODES).toEqual(
@@ -286,18 +279,19 @@ describe('slices 2-4 fields answer "not available yet" until their tickets land'
     h = await startHarness();
     const run_id = expectOk(await h.call('claim_lead', { id: 'RCP-17', agent_label: 'w1' }))
       .structured.run_id as string;
-    notAvailable(
-      expectToolError(
-        await h.call('add_note', {
-          id: 'RCP-17',
-          text: 'Readiness check: pass.',
-          readiness: 'pass',
-          run_id,
-        }),
-        'unavailable',
-      ),
-      'add_note readiness',
+    const err = expectToolError(
+      await h.call('add_note', {
+        id: 'RCP-17',
+        text: 'Readiness check: pass.',
+        readiness: 'pass',
+        run_id,
+      }),
+      'unavailable',
     );
+    expect(err.message).toBe(
+      'add_note readiness is not available yet. Leave it out for now; nothing was changed.',
+    );
+    expect(err.details).toEqual({ field: 'add_note readiness' });
     expectToolError(
       await h.call('add_note', { id: 'RCP-17', text: 'x', readiness: 'maybe', run_id }),
       'validation',
