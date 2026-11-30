@@ -16,6 +16,9 @@
  *   from the batch's key and its index, so a retry with the same key replays
  *   what succeeded and runs what didn't.
  * - **`run_id`** is the batch's; an operation carrying one fails.
+ * - **Acceptance set at Ready** (DKT-60 FR-109): an `update_item` whose
+ *   `acceptance` drops or rewords a line stored at Ready refuses the whole
+ *   batch with `acceptance_protected`, before any operation runs.
  */
 import { createHash } from 'node:crypto';
 import {
@@ -28,6 +31,7 @@ import {
   type ToolInput,
   type ToolOutput,
 } from '@docket/shared';
+import { assertAcceptanceKept } from '../../domain/ready-acceptance.js';
 import { toToolError, type ToolContext, type ToolHandler, type ToolHandlers } from '../register.js';
 
 const REF = /^\$([1-9][0-9]{0,2})$/;
@@ -98,9 +102,41 @@ function written(op: BatchOp, args: Record<string, unknown>, out: Record<string,
   }
 }
 
+/**
+ * DKT-60 FR-109: refuse the whole batch when an `update_item` would drop a line
+ * stored at Ready. Each operation still checks itself when it runs; this only
+ * stops the rest from being applied around it. An item an earlier operation
+ * moves lines off (`move_acceptance`) or creates (`$n`) is left to that check.
+ */
+function assertBatchKeepsAcceptance(
+  ctx: ToolContext,
+  operations: ToolInput<'apply_batch'>['operations'],
+): void {
+  const moving = new Set<string>();
+  for (const [i, { op, args }] of operations.entries()) {
+    if (op !== 'update_item') continue;
+    const { id, acceptance, move_acceptance } = args as Record<string, unknown>;
+    if (typeof id !== 'string' || REF.test(id)) continue;
+    if (move_acceptance !== undefined) moving.add(id);
+    if (!Array.isArray(acceptance) || moving.has(id)) continue;
+    if (!acceptance.every((x): x is string => typeof x === 'string')) continue;
+    try {
+      assertAcceptanceKept(ctx.read.db, ctx.actor, id, acceptance);
+    } catch (err) {
+      if (!(err instanceof ToolError)) throw err;
+      throw new ToolError(
+        err.code,
+        `Nothing in this batch was applied. Operation ${i + 1}: ${err.message}`,
+        { details: { ...err.details, operation: i + 1 } },
+      );
+    }
+  }
+}
+
 /** The batch handler, given every tool's handler (index.ts passes them, avoiding an import cycle). */
 export function batchHandler(handlers: () => ToolHandlers): ToolHandler<'apply_batch'> {
   return async (args: ToolInput<'apply_batch'>, ctx: ToolContext) => {
+    assertBatchKeepsAcceptance(ctx, args.operations);
     const ids: (string | null)[] = [];
     const results: BatchResult[] = [];
 
