@@ -714,4 +714,59 @@ describe.each(Object.keys(SHELLS) as ShellName[])('the %s commands', (shell) => 
       expect(existsSync(join(repo, 'CLAUDE.md'))).toBe(false);
     },
   );
+
+  it.skipIf(!SHELLS[shell])(
+    'one-time seeds (DKT-60 FR-208): written only where absent, never in the manifest',
+    async () => {
+      const repo = join(tmp.dir, `seeds-${shell}`);
+      mkdirSync(join(repo, '.git'), { recursive: true });
+      const key = shell === 'bash' ? 'bash' : 'powershell';
+      const constitution = '# Recipes Constitution\n\nMission: recipes. Ünïcödé.';
+      const paragraph = '**Recipes**: a recipe app — read the Workflow notes first.';
+      const install = async () => {
+        const created = await request('POST', '/api/installs', {
+          client: 'claude',
+          target_kind: 'repo',
+          project: 'RCP',
+          method: 'command',
+          seeds: {
+            constitution: { path: 'docs/CONSTITUTION.md', content: constitution },
+            agents_paragraph: { content: paragraph },
+          },
+        });
+        const r = await run(shell, (created.command as Record<string, string>)[key]!, repo);
+        expect(r.status, r.out).toBe(0);
+        return r.out;
+      };
+
+      // A new repo: both seeds are written.
+      transcript.push(`## ${shell}: seeds`);
+      const first = await install();
+      expect(first).toContain(
+        'wrote docs/CONSTITUTION.md (once, from the approved kit; not in the manifest)',
+      );
+      expect(first).toContain('added the project paragraph above the Docket section of CLAUDE.md');
+      expect(readFileSync(join(repo, 'docs/CONSTITUTION.md'), 'utf8')).toBe(`${constitution}\n`);
+      const claude = readFileSync(join(repo, 'CLAUDE.md'), 'utf8');
+      expect(claude.startsWith(`${paragraph}\n\n${DOCKET_BEGIN}\n`)).toBe(true);
+      expect(claude.endsWith(`${DOCKET_END}\n`)).toBe(true);
+      const manifest = readFileSync(join(repo, '.claude/.docket-manifest.json'), 'utf8');
+      expect(manifest).not.toContain('CONSTITUTION');
+      expect(manifest).not.toContain('recipe app');
+
+      // Only the section left: the paragraph goes back above it; the constitution is kept.
+      writeFileSync(join(repo, 'docs/CONSTITUTION.md'), '# Ours now\n');
+      const sectionOnly = claude.slice(claude.indexOf(DOCKET_BEGIN));
+      writeFileSync(join(repo, 'CLAUDE.md'), sectionOnly);
+      const second = await install();
+      expect(second).toContain('kept docs/CONSTITUTION.md (it exists; Docket writes it only once)');
+      expect(readFileSync(join(repo, 'docs/CONSTITUTION.md'), 'utf8')).toBe('# Ours now\n');
+      expect(readFileSync(join(repo, 'CLAUDE.md'), 'utf8')).toBe(claude);
+
+      // Text outside the markers: never written again.
+      const third = await install();
+      expect(third).not.toContain('project paragraph');
+      expect(readFileSync(join(repo, 'CLAUDE.md'), 'utf8')).toBe(claude);
+    },
+  );
 });

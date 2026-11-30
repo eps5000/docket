@@ -343,18 +343,19 @@ describe('the slices 2-4 routes', () => {
     expect((await post('/api/onboarding/onb_1/kit', { mode: 'other' })).status).toBe(400);
   });
 
-  it('an install with seeds (DKT-78) is not available yet; the owner reason correction (DKT-88) is live', async () => {
+  it('an install with seeds (DKT-78) is checked; the owner reason correction (DKT-88) is live', async () => {
     h = await startHarness();
     const install = await post('/api/installs', {
       clients: ['claude'],
       target_kind: 'repo',
       project: 'RCP',
       method: 'command',
-      seeds: { agents_paragraph: { content: '**RCP**: recipes.' } },
+      seeds: { constitution: { path: '../outside.md', content: '# RCP' } },
     });
-    expect(install.status).toBe(HTTP_STATUS.unavailable);
+    // Seeds are live (b36-installs.test.ts has their content); an unsafe path is refused.
+    expect(install.status).toBe(400);
     expect(((await install.json()) as { error: ToolErrorShape }).error.details).toEqual({
-      field: 'seeds',
+      fields: { 'seeds.constitution.path': 'is not a plain repo-relative .md path' },
     });
     const v = version('RCP-17');
     const patch = await h.server.request('/api/items/RCP-17', {
