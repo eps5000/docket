@@ -228,7 +228,7 @@ describe('0004_agent_proposals on a fresh database', () => {
   afterEach(() => t.cleanup());
 
   it('applies every migration, with foreign keys on and the check clean', () => {
-    expect(migrationStatus(t.db)).toEqual({ current: true, applied: 38, expected: 38 });
+    expect(migrationStatus(t.db)).toEqual({ current: true, applied: 39, expected: 39 });
     expect(t.db.sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(t.db.sqlite.pragma('foreign_key_check')).toEqual([]);
   });
@@ -411,7 +411,7 @@ describe('0004_agent_proposals on a main-era database (0000–0003, with data)',
     db = openDb(join(tmp.dir, 'docket.db'));
     // What main's migrateDb produced before B26: 0000 to 0003 only.
     migrate(drizzle(db.sqlite), { migrationsFolder: mainEraMigrations(tmp.dir) });
-    expect(migrationStatus(db)).toEqual({ current: false, applied: 4, expected: 38 });
+    expect(migrationStatus(db)).toEqual({ current: false, applied: 4, expected: 39 });
     for (const table of NEW_TABLES) expect(tables(db)).not.toContain(table);
     insertProject(db, 'RCP');
     insertItem(db, { id: 'RCP-1' });
@@ -452,9 +452,9 @@ describe('0004_agent_proposals on a main-era database (0000–0003, with data)',
 
   it('migrates to current, and migrating again is a no-op', () => {
     migrateDb(db);
-    expect(migrationStatus(db)).toEqual({ current: true, applied: 38, expected: 38 });
+    expect(migrationStatus(db)).toEqual({ current: true, applied: 39, expected: 39 });
     migrateDb(db);
-    expect(migrationStatus(db).applied).toBe(38);
+    expect(migrationStatus(db).applied).toBe(39);
     expect(tables(db)).toEqual(expect.arrayContaining(NEW_TABLES));
   });
 
@@ -465,7 +465,8 @@ describe('0004_agent_proposals on a main-era database (0000–0003, with data)',
       'SELECT * FROM runs',
       'SELECT * FROM agent_files',
       'SELECT * FROM agent_file_versions',
-      'SELECT * FROM project_workflows',
+      // 0038 (DKT-60) adds default_version; its own test covers the backfill.
+      'SELECT id, project_key, version_no, content_md, author, note, created_at, updated_at FROM project_workflows',
       'SELECT * FROM installs',
       'SELECT rowid, * FROM search_fts ORDER BY rowid',
     ];

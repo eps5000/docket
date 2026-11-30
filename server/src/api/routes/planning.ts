@@ -9,6 +9,7 @@
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import type { Env, Hono } from 'hono';
+import { notAvailableYet } from '@docket/shared';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 export function planningRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
@@ -29,9 +30,20 @@ export function planningRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): vo
   });
 
   defineRoute(api, 'items.patch', deps, ({ services, mutate, params, body }) => {
-    const { result, mutation_id } = mutate((w) =>
-      services.items.ownerPatch(w, { id: params.id, ...body }),
-    );
+    const {
+      midflight_reason: midflightReason,
+      midflight_note: midflightNote,
+      postmortem,
+      ...patch
+    } = body;
+    const { result, mutation_id } = mutate((w) => {
+      // DKT-60 FR-401, FR-403 (contract DKT-73): the owner's reason correction is DKT-88's
+      // and the owner's postmortem edit DKT-89's; until then they answer "not available yet".
+      if (midflightReason !== undefined || midflightNote !== undefined)
+        notAvailableYet('midflight_reason');
+      if (postmortem !== undefined) notAvailableYet('postmortem');
+      return services.items.ownerPatch(w, { id: params.id, ...patch });
+    });
     return { mutation_id, item: result };
   });
 

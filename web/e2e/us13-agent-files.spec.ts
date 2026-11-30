@@ -351,12 +351,18 @@ test.describe('Agent files (US13)', () => {
     const wf = page.locator('[data-workflow="RCP"]');
     await expect(wf.getByText(/Rules agents get with every Recipe App item/)).toBeVisible();
     await expect(wf.getByText(/No Workflow notes yet/)).toBeVisible();
+    // DKT-60 FR-103: the rules line agents get, read from the saved notes.
+    await expect(wf.locator('[data-workflow-rules]')).toHaveText(
+      'Rules: none · owner-only defaults apply',
+    );
     await wf.getByRole('button', { name: 'Start from template' }).click();
     const editor = wf.getByLabel('Edit Workflow notes');
+    // DKT-60 FR-104: Docket's default notes 1.0, opening with the Switches block.
+    await expect(editor).toHaveValue(/^# Workflow \(Docket default 1\.0\)\n/);
     await expect(editor).toHaveValue(
-      /## Moving work to Ready\n- Only the owner moves items to Ready\./,
+      /## Switches\n\n.*\n\n- Ready authority: producer\n- Solo mode: off\n- Epic run cap: 4\n/,
     );
-    await expect(editor).toHaveValue(/## Labels/);
+    await expect(editor).toHaveValue(/## Project specifics \(fill in\)/);
     expect(await editor.inputValue()).not.toContain('{{');
     await shoot(page, '4-workflow-template', wf);
     await expectAxeClean(page, 'Agent files: Workflow notes from the template');
@@ -372,6 +378,9 @@ test.describe('Agent files (US13)', () => {
     await wf.getByRole('button', { name: 'Save' }).click();
     await expect(toast(page, /Saved the Workflow notes of Recipe App \(v1\)\./)).toBeVisible();
     await expect(wf.locator('[data-markdown] li')).toHaveCount(3);
+    await expect(wf.locator('[data-workflow-rules]')).toHaveText(
+      'Rules: Workflow notes v1, no Switches block: Docket defaults · Ready by producer · solo off · epic run cap 4',
+    );
     // Let the toast finish fading in: mid-animation, its colours fail contrast.
     await page
       .locator('.toast')

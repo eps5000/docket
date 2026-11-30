@@ -17,6 +17,7 @@ import {
 import { expectedVersion, input, jsonResponse, noInput, ownerMutationOutput } from './common.js';
 import { json, route } from './route.js';
 import { SHAPING_NOTE_MAX } from '../shaping.js';
+import { MIDFLIGHT_REASONS, POSTMORTEM_LIMITS, epicPostmortemInputSchema } from '../postmortem.js';
 import { itemTextSchema, labelSchema } from './types.js';
 
 const itemParams = input({ id: itemId });
@@ -48,6 +49,9 @@ const PATCH_FIELDS = [
   'rollout',
   'request_shaping',
   'producer',
+  'midflight_reason',
+  'midflight_note',
+  'postmortem',
 ] as const;
 
 /**
@@ -84,6 +88,19 @@ export const patchItemBody = input({
   request_shaping: z.strictObject({ note: text(SHAPING_NOTE_MAX).optional() }).optional(),
   /** DKT-60 FR-112, Epic only: set the recorded producer (an agent label), or clear it with null. */
   producer: text(LIMITS.agent_label).nullable().optional(),
+  /**
+   * DKT-60 FR-401: the owner sets or corrects a mid-flight ticket's reason
+   * (recorded as a correction), with its note. Until DKT-88 lands it answers
+   * `unavailable`.
+   */
+  midflight_reason: z.enum(MIDFLIGHT_REASONS).optional(),
+  midflight_note: text(POSTMORTEM_LIMITS.midflight_note).optional(),
+  /**
+   * DKT-60 FR-403, Epic only: the owner edits the postmortem (the only one
+   * who can once the epic is closed). Until DKT-89 lands it answers
+   * `unavailable`.
+   */
+  postmortem: epicPostmortemInputSchema.optional(),
 }).superRefine((v, ctx) => {
   if (v.request_shaping !== undefined && v.status !== undefined) {
     ctx.addIssue({

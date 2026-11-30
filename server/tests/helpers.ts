@@ -189,6 +189,12 @@ export const COLUMNS_0010 = [
   'producer_at',
   'producer_session',
   'built_from_documents',
+  // 0038 (DKT-60 slices 2-4): a project's kit, a ticket's mid-flight reason.
+  'workflow_mode',
+  'kit_approved_at',
+  'constitution_path',
+  'midflight_reason',
+  'midflight_note',
 ] as const;
 
 /**

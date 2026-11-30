@@ -3,7 +3,8 @@
  * Shared contract file (tasks.md, Slice rules).
  */
 import { z } from 'zod';
-import { LINK_TYPES, SPLIT_CARRY_KINDS, SPLIT_RELATIONS } from '../enums.js';
+import { LINK_TYPES, SPLIT_CARRY_KINDS, SPLIT_RELATIONS, STATUS_WARNING_CODES } from '../enums.js';
+import { MIDFLIGHT_REASONS, POSTMORTEM_LIMITS } from '../postmortem.js';
 import {
   date,
   itemId,
@@ -164,6 +165,24 @@ export const updateItemInput = mutationInput({
    * the positions (lean schema: MCP_SPEC §3.2).
    */
   move_acceptance: z.strictObject({ lines: z.array(z.number().int()), to: itemId }).optional(),
+  /**
+   * DKT-60 FR-401: why a ticket added after its epic started joined it
+   * (postmortem.ts MIDFLIGHT_REASON_GUIDANCE: use when, don't use when, and
+   * the tie-break). `midflight_note` is required with it: one sentence naming
+   * the evidence (`known_gap` cites the earlier record). The owner may correct
+   * it. The service checks the pairing (lean schema).
+   */
+  midflight_reason: z.enum(MIDFLIGHT_REASONS).optional(),
+  midflight_note: text(POSTMORTEM_LIMITS.midflight_note).optional(),
+  /**
+   * DKT-60 FR-403, Epic only: the producer's postmortem, up to 5 lessons and
+   * an answer for each planning miss. `{}` when there is nothing to report.
+   * Editable until the epic closes, then owner only. Lean in the tool list
+   * (like apply_batch's operation args): the service validates it against
+   * postmortem.ts `epicPostmortemInputSchema`, and the producer's `lessons`
+   * reference shows the shape and the lists.
+   */
+  postmortem: z.looseObject({}).optional(),
 });
 export const updateItemOutput = mutationOutput({ item: itemSummarySchema });
 
@@ -182,7 +201,22 @@ export const setStatusInput = mutationInput({
   changed_files: changedFilesInput.optional(),
   branch: branchInput.optional(),
 });
-export const setStatusOutput = mutationOutput({ item: itemSummarySchema });
+/**
+ * A coded warning on a successful set_status (DKT-111's Done-without-merged-PR
+ * warning): what to do, and the tickets it concerns. Write-check warnings stay
+ * plain strings, so `warnings` holds either.
+ */
+export const statusWarningSchema = z.object({
+  code: z.enum(STATUS_WARNING_CODES),
+  text: z.string(),
+  items: z.array(z.string()),
+});
+export type StatusWarning = z.infer<typeof statusWarningSchema>;
+
+export const setStatusOutput = mutationOutput({ item: itemSummarySchema }).extend({
+  /** Write-check warnings (§3.4), and coded ones (`{ code, text, items }`; DKT-111). */
+  warnings: z.array(z.union([z.string(), statusWarningSchema])).optional(),
+});
 
 // ---- link_items ----
 

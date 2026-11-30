@@ -35,6 +35,7 @@ import { openPartialExits } from './exit-reports.js';
 import { projectNeedsShaping } from './shaping.js';
 import { midflightByEpic } from './midflight.js';
 import { parseJson } from './recovery-model.js';
+import { workflowProblemProject } from './problems.js';
 import {
   auditFreshAt,
   ENDED_RESOURCE_AUDIT_FRESH_MS,
@@ -49,6 +50,8 @@ export interface DigestService {
 const ACTIVE_RUN_STATES = new Set(['live', 'reported', 'needs_input', 'stale', 'parked']);
 /** Decision 53: problems whose fix is to start or resume work, hidden while paused. */
 const START_WORK_KINDS = new Set(['stale_run', 'failed_run', 'resume_unattended']);
+/** DKT-60: the Workflow notes problems, which the digest shows to agents and the owner. */
+const WORKFLOW_KINDS = new Set(['workflow_missing', 'workflow_switch_unreadable']);
 /** Stale and parked first: those are the runs that need a decision. */
 const RUN_ORDER: Record<string, number> = {
   stale: 0,
@@ -128,6 +131,19 @@ function ownerRows(view: NeedsYouResponse): Digest['owner']['rows'] {
   for (const x of view.onboarding_reviews ?? []) {
     rows.push({ kind: 'onboarding', item_id: null, text: x.id });
   }
+  // DKT-60 FR-105: a project working without Workflow notes, or with a switch Docket can't read.
+  for (const p of view.problems) {
+    const project = WORKFLOW_KINDS.has(p.kind) ? workflowProblemProject(p.id) : null;
+    if (!project) continue;
+    rows.push({
+      kind: p.kind,
+      item_id: null,
+      text:
+        p.kind === 'workflow_missing'
+          ? `${project} has no Workflow notes`
+          : `${project}: a Switches line can't be read`,
+    });
+  }
   return rows;
 }
 
@@ -140,7 +156,9 @@ function problemRows(view: NeedsYouResponse): Digest['problems']['rows'] {
     if (
       p.explanation?.who !== 'agent' &&
       p.kind !== 'wait_missing_wake' &&
-      p.kind !== 'dispatch_custody'
+      p.kind !== 'dispatch_custody' &&
+      // DKT-60 FR-105: the owner fixes these, but coordinators and producers must know.
+      !WORKFLOW_KINDS.has(p.kind)
     )
       continue;
     const id = p.id ?? `${p.kind}:${p.item_id ?? ''}`;

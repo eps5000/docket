@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentFileDetail, AgentFileRow, PushTargetResponse } from '@docket/shared';
+import { parseSwitches, switchValues } from '@docket/shared';
 import {
   INSTALL_STATE_VIEW,
   installButtonLabel,
@@ -186,23 +187,62 @@ describe('Agent files model (B25)', () => {
   });
 });
 
-describe('the Workflow notes starter', () => {
-  it('is bundled, has every topic, and has suggested answers, not placeholders', () => {
+describe('the Workflow notes starter (DKT-53 default notes 1.0; DKT-60 FR-101, FR-104)', () => {
+  it('is the default notes, opening with the Switches block that reads producer, off, 4', () => {
+    const lines = WORKFLOW_STARTER.split(/\r?\n/);
+    expect(lines[0]).toBe('# Workflow (Docket default 1.0)');
+    const sections = lines.filter((l) => l.startsWith('## '));
+    expect(sections[0]).toBe('## Switches');
     for (const heading of [
-      '## Moving work to Ready',
-      '## Planning documents',
-      '## Human review',
-      '## Blockers',
-      '## Branches and commits',
-      '## Checks to run',
-      '## Decisions worth recording',
-      '## Labels',
+      '## Lifecycle and gates',
+      '## What planning produces',
+      '## Acceptance, agent checks and human review',
+      '## Scope and Ready',
+      '## Roles and limits',
+      '## Size and work in progress',
+      '## Parking and waits',
+      '## Epic boundaries and shared changes',
+      '## Evidence',
+      '## Decisions',
+      '## Release and epic close',
+      '## Project specifics (fill in)',
     ]) {
-      expect(WORKFLOW_STARTER).toContain(heading);
+      expect(sections).toContain(heading);
     }
-    expect(WORKFLOW_STARTER).toContain('Only the owner moves items to Ready.');
+    const parsed = parseSwitches(WORKFLOW_STARTER);
+    expect(parsed.block).toBe(true);
+    expect(parsed.unreadable).toEqual([]);
+    expect(switchValues(parsed)).toEqual({
+      ready_authority: 'producer',
+      solo_mode: 'off',
+      epic_run_cap: 4,
+    });
+    for (const k of ['ready_authority', 'solo_mode', 'epic_run_cap'] as const) {
+      expect(parsed[k].source).toBe('notes');
+    }
+    expect(WORKFLOW_STARTER.length).toBeLessThanOrEqual(10_000);
     expect(WORKFLOW_STARTER).not.toContain('{{');
-    expect(WORKFLOW_STARTER.length).toBeLessThan(10_000);
+  });
+
+  it('points its prose to the block and carries the slice-1 lines', () => {
+    expect(WORKFLOW_STARTER).toContain('**Ready authority** (Switches)');
+    expect(WORKFLOW_STARTER).toContain('`Solo mode: on`');
+    expect(WORKFLOW_STARTER).toContain(
+      "at most 4 active runs per epic (parked ones don't count), set by Switches' Epic run cap",
+    );
+    expect(WORKFLOW_STARTER).not.toContain('edit this line');
+    expect(WORKFLOW_STARTER).not.toContain('Edit the cap here');
+    expect(WORKFLOW_STARTER).toContain('sent as a packet naming the document versions to review');
+  });
+
+  it('asks for the merge path, with no-queue defaults until it is filled in', () => {
+    const line = WORKFLOW_STARTER.split(/\r?\n/).find((l) =>
+      l.startsWith('- **Merge and deploy:**'),
+    )!;
+    expect(line).toContain('merge queue or none; batching; CI on draft PRs');
+    expect(line).toContain(
+      'with no queue, merge main in, rerun the required checks, merge while green',
+    );
   });
 });
 
