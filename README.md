@@ -153,6 +153,8 @@ Docket uses [Spec Kit](https://github.com/github/spec-kit) for spec-driven devel
 - [Tasks](specs/001-task-lite-v1/tasks.md): 149 tasks, contracts first, then one user-story slice per batch. Read "How to run the build" before starting. Each batch is one agent session and one PR, so never run `/speckit-implement` across the whole list.
 - [Plan](specs/001-task-lite-v1/plan.md) · [research](specs/001-task-lite-v1/research.md) · [data model](specs/001-task-lite-v1/data-model.md) · [contracts](specs/001-task-lite-v1/contracts/) · [quickstart](specs/001-task-lite-v1/quickstart.md)
 
+How a change reaches `main`: push to your branch freely and open the PR, or mark a draft ready, only when it's ready for review, because draft PRs run no CI. Then queue it with `@mergifyio queue`. The queue tests up to 3 PRs together on the exact combined code, and nothing merges until `full-suite` passes there (BUILD_SPEC decisions 51 and 68).
+
 The detailed design those point to:
 1. [Build spec](docs/BUILD_SPEC.md): architecture, data model, domain rules, MCP tools, UI API, seed data, tests, milestones and the decisions log.
 2. [MCP spec](docs/MCP_SPEC.md): the agent-facing contract (server instructions, every tool's description and schema, errors, worked flows, client setup). Agents are the primary users.
