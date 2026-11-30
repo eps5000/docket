@@ -64,7 +64,6 @@ async function rebuildDev(sys, cfg, ref, archive) {
   const env = {
     DOCKET_DATA_VOLUME: cfg.devVolume,
     DOCKET_ALLOWED_HOSTS: hosts,
-    TASKLITE_ALLOWED_HOSTS: hosts,
     ...cfg.devEnv,
   };
   await must(sys, 'docker', [
