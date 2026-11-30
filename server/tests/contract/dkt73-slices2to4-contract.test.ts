@@ -39,7 +39,6 @@ import {
   type ToolErrorShape,
 } from '@docket/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { syncBundledFiles } from '../../src/jobs/bundled.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness | undefined;
@@ -332,32 +331,7 @@ describe('slices 2-4 fields answer "not available yet" until their tickets land'
     );
   });
 
-  it('finish_onboarding kit (DKT-77)', async () => {
-    h = await startHarness();
-    syncBundledFiles(h.server.runtime);
-    const started = expectOk(await h.call('onboard_project', { key: 'RCP' })).structured as {
-      session_id: string;
-    };
-    notAvailable(
-      expectToolError(
-        await h.call('finish_onboarding', {
-          session_id: started.session_id,
-          summary: 'Surveyed the repo.',
-          kit: { mode: 'fresh', signals: [], constitution_path: 'docs/CONSTITUTION.md' },
-        }),
-        'unavailable',
-      ),
-      'finish_onboarding kit',
-    );
-    expectToolError(
-      await h.call('finish_onboarding', {
-        session_id: started.session_id,
-        summary: 'Surveyed the repo.',
-        kit: { mode: 'other' },
-      }),
-      'validation',
-    );
-  });
+  // finish_onboarding kit landed with DKT-77: us15-onboarding.test.ts covers it.
 });
 
 describe('the slices 2-4 routes', () => {

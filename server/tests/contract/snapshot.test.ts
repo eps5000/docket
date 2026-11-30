@@ -22,14 +22,8 @@
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { McpError, type Prompt, type Tool } from '@modelcontextprotocol/sdk/types.js';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { TOOLS, TOOL_ERROR_JSON_SCHEMA, getTool, resultJsonSchema } from '@docket/shared';
-import {
-  DEFAULT_BUNDLED_ROOT,
-  ONBOARDING_GUIDE_TEMPLATE,
-  syncBundledFiles,
-} from '../../src/jobs/bundled.js';
+import { syncBundledFiles } from '../../src/jobs/bundled.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   SPEC,
@@ -39,7 +33,12 @@ import {
   specPromptDescription,
   specToolPart,
 } from '../../../shared/tests/spec.js';
-import { PRODUCT_RESULT_MODES, startHarness, type ContractHarness } from './harness.js';
+import {
+  PRODUCT_RESULT_MODES,
+  bundledGuide,
+  startHarness,
+  type ContractHarness,
+} from './harness.js';
 
 let h: ContractHarness;
 let tools: Tool[];
@@ -847,9 +846,8 @@ describe('prompts/list and prompts/get (§1, §5.11; decision 31)', () => {
       arguments: { project_key: 'GF', project_name: 'Gameflow' },
     });
     expect(got.description).toBe(specPromptDescription('onboard'));
-    const guide = readFileSync(join(DEFAULT_BUNDLED_ROOT, ONBOARDING_GUIDE_TEMPLATE), 'utf8');
     expect(got.messages).toEqual([
-      { role: 'user', content: { type: 'text', text: guide.replaceAll('{{KEY}}', 'GF') } },
+      { role: 'user', content: { type: 'text', text: bundledGuide('GF') } },
     ]);
     // project_name is optional.
     const keyOnly = await h.a.getPrompt({ name: 'onboard', arguments: { project_key: 'GF' } });
