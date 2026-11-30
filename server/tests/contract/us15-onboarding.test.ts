@@ -18,18 +18,15 @@
  * - Agents can't create projects in Settings, change project settings or
  *   delete projects (FR-140).
  */
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { TOOL_NAMES } from '@docket/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { readContext } from '../../src/domain/contracts.js';
-import {
-  DEFAULT_BUNDLED_ROOT,
-  ONBOARDING_GUIDE_TEMPLATE,
-  syncBundledFiles,
-} from '../../src/jobs/bundled.js';
+import { syncBundledFiles } from '../../src/jobs/bundled.js';
 import { ORIGIN, PROTECTED_MODE, parseSetCookies } from '../integration/harness.js';
 import {
+  bundledGuide,
   expectConflict,
   expectForbidden,
   expectNotFound,
@@ -48,8 +45,6 @@ afterEach(async () => {
 });
 
 type S = Record<string, unknown>;
-
-const BUNDLED_GUIDE = readFileSync(join(DEFAULT_BUNDLED_ROOT, ONBOARDING_GUIDE_TEMPLATE), 'utf8');
 
 async function start(env?: Record<string, string>): Promise<ContractHarness> {
   h = await startHarness({ env });
@@ -118,14 +113,18 @@ describe('onboard_project (MCP_SPEC §5.11)', () => {
     expect(out.project).toEqual({ key: 'GF', name: 'Gameflow', created: true });
     expect(out.session_id).toMatch(/^onb_/);
     expect(out.existing).toEqual({ items: 0, jira_items: 0, documents: 0 });
-    const guide = BUNDLED_GUIDE.replaceAll('{{KEY}}', 'GF');
+    const guide = bundledGuide('GF');
     expect(out.guide).toBe(guide);
     expect(out.guide).not.toContain('{{');
-    // The text block: one header line, then the guide verbatim (a text-only model reads it).
+    // The text block: one header line, the kit line (DKT-60 FR-203), then the guide verbatim
+    // (a text-only model reads it).
     const lines = r.text.split('\n');
     expect(lines[0]).toContain(out.session_id);
     expect(lines[0]).toContain('created');
-    expect(lines.slice(1).join('\n')).toBe(guide);
+    expect(lines[1]).toBe(
+      'kit: Docket default 1.0 · starter 1.0.0 · paragraph 1.0 · no notes · no own copies',
+    );
+    expect(lines.slice(2).join('\n')).toBe(guide);
 
     const project = sql().prepare("SELECT * FROM projects WHERE key = 'GF'").get() as S;
     expect(project).toMatchObject({ name: 'Gameflow', color: '#2b8a3e', created_by: 'claude' });
@@ -175,7 +174,7 @@ describe('onboard_project (MCP_SPEC §5.11)', () => {
       jira_items: 2,
       documents: count("SELECT count(*) AS n FROM documents WHERE project_key = 'RCP'"),
     });
-    expect(out.guide).toBe(BUNDLED_GUIDE.replaceAll('{{KEY}}', 'RCP'));
+    expect(out.guide).toBe(bundledGuide('RCP'));
     expect(eventsOf('project.created')).toEqual([]);
     expect(r.text.split('\n')[0]).toContain('adopted');
   });
@@ -560,7 +559,7 @@ describe('the guide is an agent file (guide:onboarding; FR-137)', () => {
     const gf = await h!.a.getPrompt({ name: 'onboard', arguments: { project_key: 'GF' } });
     expect(gf.messages[0]!.content).toEqual({
       type: 'text',
-      text: BUNDLED_GUIDE.replaceAll('{{KEY}}', 'GF'),
+      text: bundledGuide('GF'),
     });
 
     // Not an installed file: get_agent_files doesn't list it, and it can't be proposed.
@@ -596,5 +595,241 @@ describe('the guide is an agent file (guide:onboarding; FR-137)', () => {
       'unavailable: The onboarding guide is not loaded yet; it loads when Docket starts. Ask the owner to restart Docket.',
     );
     expect(count("SELECT count(*) AS n FROM projects WHERE key = 'GF'")).toBe(0);
+  });
+});
+
+describe('the workflow kit (DKT-60 FR-203, FR-204, FR-206)', () => {
+  const KIT = {
+    mode: 'fresh',
+    signals: [{ kind: 'merge path: mergify', path: '.mergify.yml' }],
+    constitution_path: 'docs/CONSTITUTION.md',
+  };
+  const sessionOf = async (id: string) => {
+    const owner = await ownerApi();
+    const list = await owner('GET', '/api/onboarding');
+    return (list.body.sessions as S[]).find((s) => s.id === id)!;
+  };
+  const begin = async (key = 'GF', name = 'Gameflow') =>
+    (expectOk(await h!.call('onboard_project', { key, name })).structured as S)
+      .session_id as string;
+
+  it('onboard_project reports the default versions, the notes version and the own copies', async () => {
+    await start();
+    const r = expectOk(await h!.call('onboard_project', { key: 'GF', name: 'Gameflow' }));
+    expect((r.structured as S).kit).toEqual({
+      defaults: {
+        workflow: 'Docket default 1.0',
+        constitution: 'starter 1.0.0',
+        agents_paragraph: 'paragraph 1.0',
+      },
+      notes_version: 0,
+      project_copies: [],
+    });
+    // The guide carries the kit steps and Docket's default texts, filled in by the server.
+    const guide = (r.structured as S).guide as string;
+    expect(guide).toContain('## 2. Choose the mode');
+    expect(guide).toContain('## 5. Fill in the kit');
+    expect(guide).toContain('# Workflow (Docket default 1.0)');
+    expect(guide).toContain('Docket starter constitution 1.0.0');
+    expect(guide).not.toContain('Moving work to Ready:** only the owner does');
+  });
+
+  it('adopting a project with notes and its own copies reports them', async () => {
+    await start();
+    const owner = await ownerApi();
+    expect(
+      (
+        await owner('PUT', '/api/projects/RCP/workflow', {
+          content_md: '# RCP rules\n- Squash.\n',
+          expected_version: count(
+            "SELECT count(*) AS n FROM project_workflows WHERE project_key = 'RCP'",
+          ),
+        })
+      ).status,
+    ).toBe(200);
+    const notes = count(
+      "SELECT max(version_no) AS n FROM project_workflows WHERE project_key = 'RCP'",
+    );
+    const copies = (
+      sql()
+        .prepare(
+          "SELECT key FROM agent_files WHERE project_key = 'RCP' AND layer = 'project' AND current_version_id IS NOT NULL ORDER BY key",
+        )
+        .all() as { key: string }[]
+    ).map((c) => c.key);
+    const r = expectOk(await h!.call('onboard_project', { key: 'RCP' }));
+    expect((r.structured as S).kit).toMatchObject({ notes_version: notes, project_copies: copies });
+    expect(r.text.split('\n')[1]).toContain(`notes v${notes}`);
+  });
+
+  it('finish_onboarding stores the kit on the session, with the proposal documents it put', async () => {
+    await start();
+    const session = await begin();
+    expectOk(
+      await h!.call('put_document', {
+        project: 'GF',
+        kind: 'planning',
+        name: 'kit-constitution.md',
+        content_text: '# Gameflow Constitution\n',
+      }),
+    );
+    const done = expectOk(
+      await h!.call('finish_onboarding', { session_id: session, summary: 'Fresh.', kit: KIT }),
+    );
+    expect(done.text).not.toContain('reconciliation');
+    expect((await sessionOf(session)).kit).toEqual({
+      ...KIT,
+      constitution_document_id: expect.stringMatching(/^doc_/),
+      paragraph_document_id: null,
+      reconciliation_item_id: null,
+      approved_at: null,
+    });
+    expect(
+      count("SELECT count(*) AS n FROM items WHERE type = 'Design' AND project_key = 'GF'"),
+    ).toBe(0);
+  });
+
+  it('a session finished without a kit has none', async () => {
+    await start();
+    const session = await begin();
+    expectOk(await h!.call('finish_onboarding', { session_id: session, summary: 'No kit.' }));
+    expect((await sessionOf(session)).kit).toBeUndefined();
+  });
+
+  it('refuses an unknown mode or a signal without a path, and stores nothing', async () => {
+    await start();
+    const session = await begin();
+    expectValidation(
+      await h!.call('finish_onboarding', {
+        session_id: session,
+        summary: 'x',
+        kit: { ...KIT, mode: 'other' },
+      }),
+    );
+    const err = expectValidation(
+      await h!.call('finish_onboarding', {
+        session_id: session,
+        summary: 'x',
+        kit: { ...KIT, signals: [{ kind: 'constitution' }] },
+      }),
+    );
+    expect(err.message).toMatch(
+      /^Invalid arguments for finish_onboarding: kit\.signals\[0\]\.path/,
+    );
+    expect(Object.keys(err.details!.fields as S)).toEqual(['kit.signals[0].path']);
+    expect(
+      sql().prepare('SELECT state FROM onboarding_sessions WHERE id = ?').get(session),
+    ).toEqual({ state: 'in_progress' });
+  });
+
+  it('existing mode: Docket creates the reconciliation ticket and puts the Transition section in the proposed notes', async () => {
+    await start();
+    const session = await begin();
+    const proposal = expectOk(
+      await h!.call('propose_agent_file_change', {
+        project: 'GF',
+        file: 'workflow',
+        content: '# Workflow (Docket default 1.0)\n\n## Switches\n\n- Ready authority: producer\n',
+        reason: 'The default with Gameflow fill-ins.',
+        based_on_version_id: null,
+      }),
+    ).structured as { proposal_id: string };
+    const kit = {
+      mode: 'existing',
+      signals: [
+        { kind: 'constitution', path: '.specify/memory/constitution.md' },
+        { kind: 'merge path: mergify', path: '.mergify.yml' },
+      ],
+      constitution_path: '.specify/memory/constitution.md',
+      inputs: [
+        { path: '.specify/memory/constitution.md', kind: 'constitution', version: '5.0.0' },
+        { path: 'docs/WORKFLOW.md', kind: 'workflow document', version: '4.3' },
+      ],
+    };
+    const done = expectOk(
+      await h!.call('finish_onboarding', { session_id: session, summary: 'Existing.', kit }),
+    );
+    const s = await sessionOf(session);
+    const ticket = (s.kit as S).reconciliation_item_id as string;
+    expect(ticket).toMatch(/^GF-\d+$/);
+    expect(done.text).toContain(`Docket created ${ticket}, the reconciliation ticket, in Planning`);
+    expect(s.kit).toMatchObject({ ...kit, approved_at: null });
+    const item = sql()
+      .prepare(
+        'SELECT type, title, status, priority, epic_id, description_md FROM items WHERE id = ?',
+      )
+      .get(ticket) as S;
+    expect(item).toMatchObject({
+      type: 'Design',
+      title: "Reconcile Gameflow's existing workflow with Docket's default",
+      status: 'planning',
+      priority: 1,
+      epic_id: null,
+    });
+    expect(item.description_md).toContain('`docs/WORKFLOW.md` · workflow document · 4.3');
+    expect(item.description_md).toContain(`Source: onboarding ${session}`);
+    // Docket made it, so the session's counts don't include it.
+    expect(s.changes).toMatchObject({ created: 0 });
+    const notes = (
+      sql()
+        .prepare('SELECT content FROM agent_file_proposals WHERE id = ?')
+        .get(proposal.proposal_id) as {
+        content: string;
+      }
+    ).content;
+    expect(notes).toContain(`## Transition (remove when ${ticket} is decided)`);
+    expect(notes).toContain(
+      `Its existing material is listed on ${ticket}: \`.specify/memory/constitution.md\`, \`docs/WORKFLOW.md\`.`,
+    );
+  });
+
+  it('existing mode without a notes proposal still gets its ticket; an open one is kept on a second onboarding', async () => {
+    await start();
+    const kit = {
+      mode: 'existing',
+      signals: [{ kind: 'role skills', path: '.agents/skills/gameflow-producer' }],
+      constitution_path: 'docs/CONSTITUTION.md',
+    };
+    const first = await begin();
+    expectOk(await h!.call('finish_onboarding', { session_id: first, summary: 'x', kit }));
+    const ticket = ((await sessionOf(first)).kit as S).reconciliation_item_id as string;
+    expect(ticket).toMatch(/^GF-/);
+    const second = await begin();
+    const again = expectOk(
+      await h!.call('finish_onboarding', { session_id: second, summary: 'x', kit }),
+    );
+    expect(again.text).toContain(`already has an open reconciliation ticket, ${ticket}`);
+    expect(((await sessionOf(second)).kit as S).reconciliation_item_id).toBe(ticket);
+    expect(
+      count("SELECT count(*) AS n FROM items WHERE type = 'Design' AND project_key = 'GF'"),
+    ).toBe(1);
+  });
+
+  it('existing mode refuses notes with no room for the Transition section, undoing the finish', async () => {
+    await start();
+    const session = await begin();
+    expectOk(
+      await h!.call('propose_agent_file_change', {
+        project: 'GF',
+        file: 'workflow',
+        content: `# Workflow (Docket default 1.0)\n\n${'x'.repeat(9_900)}\n`,
+        reason: 'Too long.',
+        based_on_version_id: null,
+      }),
+    );
+    const err = expectValidation(
+      await h!.call('finish_onboarding', {
+        session_id: session,
+        summary: 'x',
+        kit: { ...KIT, mode: 'existing' },
+      }),
+    );
+    expect(err.message).toMatch(/Docket adds a Transition section of about \d+ more/);
+    expect(
+      count("SELECT count(*) AS n FROM items WHERE type = 'Design' AND project_key = 'GF'"),
+    ).toBe(0);
+    expect(
+      sql().prepare('SELECT state FROM onboarding_sessions WHERE id = ?').get(session),
+    ).toEqual({ state: 'in_progress' });
   });
 });
