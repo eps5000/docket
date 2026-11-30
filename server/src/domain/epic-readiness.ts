@@ -37,6 +37,7 @@ import { newId } from './ids.js';
 import { activeLead, callerName, ms, type ItemRow } from './model.js';
 import { hasDeclared } from './shared-changes.js';
 import { clearShaping, needsShapingOf } from './shaping.js';
+import { readySnapshot } from './ready-acceptance.js';
 import type { InverseOp, WriteContext } from './write.js';
 
 // ---- Known gaps: storage ----
@@ -336,7 +337,9 @@ export function approveGaps(
   const approved = { decision_id: record.id, at: w.now };
   const moved = opts.move && hasDeclared(w.db, item.id);
   const set: Record<string, unknown> = { known_gaps: { ...gaps, approved } };
-  if (moved) Object.assign(set, { status: 'ready' }, clearShaping(w.db, item.id));
+  if (moved) {
+    Object.assign(set, { status: 'ready' }, clearShaping(w.db, item.id), readySnapshot(w, item.id));
+  }
   const inverse: InverseOp[] = [w.update('items', item.id, set)];
   const how = opts.via === 'question' ? 'in your answer' : 'on the item page';
   w.event({

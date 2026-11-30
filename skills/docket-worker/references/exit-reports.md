@@ -9,7 +9,7 @@
 
 - ask your producer;
 - propose it as a known gap;
-- or move it to the ticket that can do it (`create_item` with `split_from`).
+- or move it to the ticket that can do it (`update_item { move_acceptance: { lines, to } }`, or `create_item` with `split_from`).
 
 **`finished partly:`** in your context lists what the last lead left. Settle those too.
 
@@ -24,7 +24,7 @@ Report how you finished on `finish_run`, `release_lead`, or `park_run` when your
 - `exit: { outcome: "complete" }` when every acceptance item is done;
 - else `outcome: "partial"` with `left: [{ text, why, needs, item? }]`: what's left, why this ticket couldn't do it, and what would finish it (that ticket in `item`).
 
-Your producer hears about a partial exit and resolves each item. Closing as Done is a complete exit: with items left, remove them first (with an `add_note` saying which and why) or move them to the ticket that will do them.
+Your producer hears about a partial exit and resolves each item. Closing as Done is a complete exit: with items left, move them to the ticket that will do them (`move_acceptance` or a split), or report a partial exit. Never delete an acceptance line set at Ready (`acceptance_protected`).
 
 ## Stopping before the work is done
 

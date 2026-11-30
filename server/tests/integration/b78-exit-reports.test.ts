@@ -2,8 +2,8 @@
  * B78, implementers report how they finished (owner decision 61), with
  * synthetic text only: a run's summary once it parks, is released or ends;
  * complete and partial exits on park, release, finish and Done; Done refused
- * while a partial exit's items are left and allowed once they are removed
- * with a note; the digest's Finished partly and its clearing on each kind of
+ * while a partial exit's items are left and allowed once they are moved to
+ * another ticket (DKT-67: never deleted); the digest's Finished partly and its clearing on each kind of
  * action; the owner's card and item page; and the implementer's context.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -291,20 +291,19 @@ describe('Done with items left (decision 61)', () => {
     expect(err.details).toMatchObject({
       reason: 'items_left',
       left: [{ ...FLAG_ITEM, item: null }],
-      ways_forward: ['remove_with_note', 'move', 'link', 'ask_owner'],
+      ways_forward: ['move_acceptance', 'split', 'link', 'ask_owner'],
     });
     expect(status(id)).toBe('progress');
   });
 
-  it('is allowed once the items are removed with a note saying which and why', () => {
+  it('is allowed once the items are moved to the ticket that will do them', () => {
     const { id } = finishedPartly();
+    const other = create('Synthetic switch ticket');
     d.write(producer, (w, s) =>
-      s.items.update(w, { id, expected_version: version(id), acceptance: ['Export works'] }),
-    );
-    d.write(producer, (w, s) =>
-      s.evidence.addNote(w, {
+      s.items.update(w, {
         id,
-        text: `Removed "${FLAG_ITEM.text}": the switch ticket checks it once the switch is on.`,
+        expected_version: version(id),
+        move_acceptance: { lines: [2], to: other },
       }),
     );
     d.write(producer, (w, s) => s.items.setStatus(w, { id, status: 'done' }));

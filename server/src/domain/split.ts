@@ -8,6 +8,8 @@
  *
  * - **No criterion disappears.** A moved row keeps its ID and text and changes
  *   ticket. Everything not moved stays. The original always keeps at least one.
+ *   Moved lines stored when the original was readied go with them: the new
+ *   ticket stores them too (DKT-60 FR-110).
  * - **What stays.** The lead's claim, runs, reviews and decisions stay on the
  *   original. A moved step leaves the original's plan the way `set_plan` removes
  *   one: its row stays in the old plan version for history, and the new ticket
@@ -48,6 +50,7 @@ import {
   type ItemRow,
   type StepRow,
 } from './model.js';
+import { splitSnapshot } from './ready-acceptance.js';
 import { parseJson } from './recovery-model.js';
 import { namesCoordinator } from './run-activity.js';
 import { syncOverlaps, type OverlapLinks } from './shared-changes.js';
@@ -268,6 +271,11 @@ export function splitItem(
 
   // ---- The new ticket ----
   const who = callerName(w.db, w.actor);
+  const stored = splitSnapshot(
+    w.db,
+    source.id,
+    moved.map((m) => m.row.text),
+  );
   const id = allocateItemId(sql, source.project_key);
   const dated = input.planned_start !== undefined || input.planned_end !== undefined;
   const ops: InverseOp[] = [
@@ -288,6 +296,7 @@ export function splitItem(
       effort: input.effort ?? null,
       imported: false,
       split_from: source.id,
+      ...(stored ? { ready_acceptance: stored.created } : {}),
     }),
   ];
   for (const l of sql
@@ -465,7 +474,7 @@ export function splitItem(
     }
   }
 
-  ops.push(w.update('items', source.id, {}));
+  ops.push(w.update('items', source.id, stored ? { ready_acceptance: stored.source } : {}));
 
   // ---- Events: one undo reverses them all, and the last one carries the inverse ----
   const touch: InverseOp[] = [{ op: 'update', table: 'items', id: source.id, set: {} }];
