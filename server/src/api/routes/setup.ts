@@ -65,9 +65,13 @@ export function setupRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void 
     services.installs.list(read, query),
   );
 
-  defineRoute(api, 'installs.state', deps, ({ services, read, query }) =>
-    services.installs.state(read, query),
-  );
+  // DKT-60 FR-202: the dialog warns while the project works from Docket's default notes.
+  defineRoute(api, 'installs.state', deps, async ({ services, read, query }) => {
+    const state = await services.installs.state(read, query);
+    if (!query.project) return state;
+    const notes = services.agentFiles.workflow(read, { key: query.project });
+    return { ...state, workflow: notes.source ?? ('none' as const) };
+  });
 
   defineRoute(api, 'installs.check', deps, ({ services, read, params }) =>
     services.installs.check(read, params),

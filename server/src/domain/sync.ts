@@ -48,7 +48,7 @@ import type { ReadContext, ServiceDeps } from './contracts.js';
 import { keysInBranch, suggestedBranch } from './git-naming.js';
 import { applyHostGitRecords } from './host-git.js';
 import { applyHostRecords, hostProjects, hostRepoPath } from './host-worktrees.js';
-import { manifestRequest } from './install-main.js';
+import { constitutionRequest, manifestRequest } from './install-main.js';
 import { activityRequest } from './run-activity.js';
 import { headRequest } from './worktree-check.js';
 import { requireItem } from './model.js';
@@ -754,6 +754,14 @@ const worktreesHandler: SyncHandler<HostWorktreeRecord> = {
  * left out (so that read stays unknown), and a secret-looking conflicting file
  * is withheld by name, so the count stays true.
  */
+/** DKT-60 FR-207: the constitution path recorded at the kit approval, if any. */
+function constitutionPathOf(db: Db, project: string): string | null {
+  const row = db.sqlite
+    .prepare('SELECT constitution_path FROM projects WHERE key = ?')
+    .get(project) as { constitution_path: string | null } | undefined;
+  return row?.constitution_path ?? null;
+}
+
 const gitHandler: SyncHandler<HostGitRecord> = {
   settings(db, config, now) {
     const commits = activityRequest(db, config, now);
@@ -768,6 +776,8 @@ const gitHandler: SyncHandler<HostGitRecord> = {
           commits: commits.get(p.key) ?? [],
           heads: headRequest(db, p.key, now),
           manifests: manifestRequest(),
+          // DKT-60 FR-209: the constitution's "based on Docket starter X" line, read-only.
+          constitution: constitutionRequest(constitutionPathOf(db, p.key)),
         },
       ];
     });

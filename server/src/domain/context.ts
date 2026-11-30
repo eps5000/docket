@@ -27,7 +27,8 @@
  *    declarations, its leases and radar findings (`get_context.shared`);
  *    rendered after the Workflow notes, cut before them;
  * 5. the project's Workflow notes (decision 29; agent-files.ts), the
- *    current non-empty version: placed after sections 1–4, so it is the
+ *    current non-empty version, else Docket's default labelled as such
+ *    (DKT-60 FR-202, `effectiveNotes`): placed after sections 1–4, so it is the
  *    first of 1–5 to be cut; a cut is marked inline (`…truncated`), and
  *    notes left out entirely get a `…truncated; workflow notes …` line;
  * 6. Markdown planning documents on the item and its epic, newest version
@@ -57,7 +58,7 @@ import {
   type Status,
 } from '@docket/shared';
 import type { ContextService, ReadContext, ServiceDeps } from './contracts.js';
-import { currentWorkflow } from './agent-files.js';
+import { effectiveNotes } from './agent-files.js';
 import { inScopeOf, labelsOf } from './decisions.js';
 import { applicableGrants, rejectedGrants } from './owner-grants.js';
 import { canDeliverAnswer } from './messages.js';
@@ -121,6 +122,13 @@ const firstLine = (text: string) =>
     .split(/\r?\n/)
     .map((l) => l.trim())
     .find((l) => l.length > 0) ?? '';
+
+/** "workflow notes RCP v3", or "workflow notes Docket default 1.0" (DKT-60 FR-202). */
+function notesName(wf: NonNullable<Bundle['workflow']>): string {
+  return wf.source === 'default'
+    ? `workflow notes ${wf.default_version ?? "Docket's default"}`
+    : `workflow notes ${wf.project} v${wf.version_no}`;
+}
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -346,9 +354,19 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
     blockers,
     dependents,
     step,
+    // DKT-60 FR-202: the project's own notes, else Docket's default, labelled.
     workflow: (() => {
-      const wf = currentWorkflow(db, row.project_key);
-      return wf ? { ...wf, truncated: false } : null;
+      const wf = effectiveNotes(db, row.project_key);
+      return wf
+        ? {
+            project: wf.project,
+            version_no: wf.version_no,
+            content_md: wf.content_md,
+            truncated: false,
+            source: wf.source,
+            default_version: wf.default_version,
+          }
+        : null;
     })(),
     shared: deps.services().sharedChanges.contextFor(r, { item_id: id, max_chars: Infinity }),
     // Decision 37: the item's open problems, acknowledged or not, in the owner's words.
@@ -564,11 +582,7 @@ export function assemble(
     pending.set('problems', problemsMarker(full.problems.length, full.resolutions.length));
   const sharedMarker = `shared changes; read them with list_shared_parts ${id.split('-')[0]!}`;
   pending.set('shared', sharedMarker);
-  if (full.workflow)
-    pending.set(
-      'workflow',
-      `workflow notes ${full.workflow.project} v${full.workflow.version_no}${larger}`,
-    );
+  if (full.workflow) pending.set('workflow', `${notesName(full.workflow)}${larger}`);
   if (full.docs.length > 0)
     pending.set(
       'docs',
@@ -810,7 +824,7 @@ export function assemble(
         room = false;
       } else {
         b.workflow = null;
-        done('workflow', `workflow notes ${source.project} v${source.version_no}${larger}`);
+        done('workflow', `${notesName(source)}${larger}`);
       }
     }
   }

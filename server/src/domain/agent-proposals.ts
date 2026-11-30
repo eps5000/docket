@@ -5,8 +5,9 @@
  *
  * **Reading.** `files` lists what a project uses: each agent file in effect
  * (its copy, else the default; agent-files.ts `effectiveAgentFiles`) and the
- * Workflow notes, always listed (no notes yet: `version_id` null, content
- * ""). The listing carries no text (token cost, B26); `file` returns that
+ * Workflow notes, always listed (no notes of its own: Docket's default text,
+ * source `default`, and `version_id` the cleared version or null; DKT-60
+ * FR-202). The listing carries no text (token cost, B26); `file` returns that
  * one file with its full text.
  *
  * **Proposing** stores a pending row and changes nothing else. A target is a
@@ -30,6 +31,7 @@
 import {
   ToolError,
   WORKFLOW_KEY,
+  isTemplateKey,
   mapLegacySkillKey,
   type AgentFileInEffect,
   type Proposal,
@@ -40,6 +42,7 @@ import {
   agentFileName,
   currentTarget,
   effectiveAgentFiles,
+  effectiveNotes,
   isShippedKey,
   isVersionOf,
   saveAgentFileEdit,
@@ -152,13 +155,17 @@ export function createAgentProposalsService(_deps: ServiceDeps): AgentProposalsS
         content: want === e.key ? e.version.content : null,
       }));
       const notes = currentTarget(r.db, WORKFLOW_KEY, input.project);
+      // DKT-60 FR-202: no notes of its own (none, or cleared): Docket's default is what applies.
+      const own = !!notes && notes.content.trim() !== '';
+      const dflt = own ? null : effectiveNotes(r.db, input.project);
+      const text = own ? notes.content : (dflt?.content_md ?? notes?.content ?? '');
       files.push({
         key: WORKFLOW_KEY,
         kind: 'workflow',
         version_id: notes?.id ?? null,
-        sha256: notes?.sha256 ?? sha256(''),
-        source: 'project',
-        content: want === WORKFLOW_KEY ? (notes?.content ?? '') : null,
+        sha256: sha256(text),
+        source: own || !dflt ? 'project' : 'default',
+        content: want === WORKFLOW_KEY ? text : null,
       });
       if (want === undefined) return { project: input.project, files };
       const one = files.find((f) => f.key === want);
@@ -177,6 +184,15 @@ export function createAgentProposalsService(_deps: ServiceDeps): AgentProposalsS
       if (project) requireProject(w.db, project);
       // An old `skill:tasklite-*` key still names its renamed file (B28).
       const key = mapLegacySkillKey(input.file);
+      // DKT-60 FR-201: the kit's templates are the owner's to edit, never proposed. The tool's
+      // input check refuses them too; this holds for every caller.
+      if (isTemplateKey(key)) {
+        throw new ToolError(
+          'validation',
+          `${agentFileName(key)} is a template for new projects: only the owner edits it, on Agent files. Propose changes to a project's Workflow notes (file workflow) instead.`,
+          { details: { field: 'file' } },
+        );
+      }
       if (key !== WORKFLOW_KEY && !isShippedKey(w.db, key)) {
         throw new ToolError(
           'validation',

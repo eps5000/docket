@@ -360,6 +360,28 @@ export const hostGitManifestRecord = z.strictObject({
     .max(200),
 });
 
+/**
+ * DKT-60 FR-209: the project's constitution on the main branch, read-only:
+ * which of the asked paths holds it, and the Docket starter version its
+ * "Based on: Docket starter X" line names (null when it names none). Only
+ * the path Docket asked for and that version leave the host, never the text.
+ */
+export const hostGitConstitutionRecord = z.strictObject({
+  ...base,
+  kind: z.literal('constitution'),
+  state: z.enum(['present', 'absent', 'unknown']),
+  /** The asked path that holds it; null unless `present`. */
+  path: z
+    .string()
+    .regex(/^[A-Za-z0-9._/-]{1,300}$/)
+    .refine((v) => !v.split('/').includes('..') && !v.startsWith('/'))
+    .nullable(),
+  starter: z
+    .string()
+    .regex(/^[0-9]+(?:\.[0-9]+){0,3}$/)
+    .nullable(),
+});
+
 /** Closes one project's pass. What it didn't reach is left out, and so stays as it was. */
 export const hostGitPassRecord = z.strictObject({
   ...base,
@@ -387,6 +409,7 @@ export const hostGitRecord = z.discriminatedUnion('kind', [
   hostGitCommitsRecord,
   hostGitHeadRecord,
   hostGitManifestRecord,
+  hostGitConstitutionRecord,
   hostGitPassRecord,
 ]);
 export type HostGitRecord = z.infer<typeof hostGitRecord>;
@@ -397,6 +420,7 @@ export type HostGitItemRecord = z.infer<typeof hostGitItemRecord>;
 export type HostGitCommitsRecord = z.infer<typeof hostGitCommitsRecord>;
 export type HostGitHeadRecord = z.infer<typeof hostGitHeadRecord>;
 export type HostGitManifestRecord = z.infer<typeof hostGitManifestRecord>;
+export type HostGitConstitutionRecord = z.infer<typeof hostGitConstitutionRecord>;
 
 // ---- Settings → Connections → GitHub ----
 
