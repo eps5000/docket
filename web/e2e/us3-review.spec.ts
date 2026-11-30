@@ -116,9 +116,9 @@ test.describe('the packet screen', () => {
     await expect(submitButton(page)).toBeDisabled();
     await expect(page.getByText('1 of 2 items decided')).toBeVisible();
     await click(radio(page, 2, 'Looks good'));
-    await expect(submitButton(page)).toHaveText('Approve and close ticket');
+    await expect(submitButton(page)).toHaveText('Approve review');
     await expect(page.locator('.decide-callout').first()).toContainText(
-      'Approving records your decision on pkt-',
+      'Records your decision on pkt-',
     );
     await click(submitButton(page));
     expect(clicks).toBeLessThanOrEqual(4);
@@ -178,7 +178,7 @@ test.describe('the packet screen', () => {
     await page.goto('/review/DOC-5');
     await radio(page, 1, 'Looks good').click();
     await radio(page, 2, 'Defer').click();
-    await expect(submitButton(page)).toHaveText('Close ticket (1 deferred)');
+    await expect(submitButton(page)).toHaveText('Record review (1 deferred)');
     await submitButton(page).click();
     await expect(page.getByRole('status')).toContainText('DOC-5 closed with 1 deferred.');
     await page.goto('/review/DOC-5');

@@ -40,6 +40,7 @@ import {
   type MovedAcceptance,
 } from './ready-acceptance.js';
 import { RecoveryReader } from './recovery-model.js';
+import { decidedPacketAwaitsMerge } from './review-merge.js';
 import {
   BlockIndex,
   EVENT_COLUMNS,
@@ -1053,6 +1054,12 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
                 reason: `${plural(undecided.length, 'human review item is', 'human review items are')} undecided: ${list(undecided)}`,
               },
             },
+          );
+        }
+        if (decidedPacketAwaitsMerge(w.db, item.id)) {
+          throw new ToolError(
+            'conflict',
+            `${item.id}'s review is recorded, but its PR has not merged. Link the merged PR or wait for primary GitHub sync, then close the ticket.`,
           );
         }
         // Decisions 36 and 39 (FR-162, FR-181): undeclared parts get the three questions. Safe

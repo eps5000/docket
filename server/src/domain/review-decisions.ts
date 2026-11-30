@@ -52,6 +52,7 @@ import {
   type ItemRow,
 } from './model.js';
 import { openPacketOf } from './packets.js';
+import { linkedCodePacketAwaitsMerge } from './review-merge.js';
 import { designHold } from './design-review.js';
 import { openPartialExit } from './exit-reports.js';
 import { onItemClosed } from './shared-changes.js';
@@ -425,8 +426,20 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
       // Decision 67: a Release isn't closed while one of its gates fails (64's open bugs among them).
       const gates = releaseGates(w.db, item, settlingPartialRunId);
       const releaseHold = gates.length > 0 ? gates : null;
+      // A code packet with a linked PR stays open until the same merged-PR evidence
+      // used by dependency links is recorded. Document-only packets keep their path.
+      const awaitingMerge = linkedCodePacketAwaitsMerge(
+        w.db,
+        item.id,
+        packet.built_from_commit !== null,
+        blockedBefore,
+      );
       const outcome: 'progress' | 'done' =
-        anyChanges || stillDeclared.length > 0 || openChildren.length > 0 || releaseHold
+        anyChanges ||
+        stillDeclared.length > 0 ||
+        openChildren.length > 0 ||
+        releaseHold ||
+        awaitingMerge
           ? 'progress'
           : 'done';
 
@@ -561,7 +574,9 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
                 ? `: ${plural(stillDeclared.length, 'newer review item')} still to come`
                 : releaseHold && openChildren.length === 0
                   ? `: it's the Release of ${item.epic_id ?? ''} and ${releaseHold.map((g) => RELEASE_GATE_LABELS[g.gate].toLowerCase()).join('; ')} ${releaseHold.length === 1 ? 'fails' : 'fail'}`
-                  : `: ${openChildren.join(', ')} still open`;
+                  : awaitingMerge
+                    ? ': waiting for its PR to merge'
+                    : `: ${openChildren.join(', ')} still open`;
         j.event({
           type: 'item.status_changed',
           summary: `You moved ${item.id} from ${from} to ${outcome}${why}`,
