@@ -42,6 +42,7 @@ import { namesCoordinator, projectCoordinators } from './run-activity.js';
 import type { Actor } from './write.js';
 import { choiceField, parseQuestionForm } from './question-form.js';
 import { onGapsAnswer } from './epic-readiness.js';
+import { settledQuestion } from './settled-question.js';
 
 interface QuestionRow {
   id: string;
@@ -234,6 +235,8 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           { details: { question_id: unread.id } },
         );
       }
+      const settled = settledQuestion(w.db, deps, item, input.question);
+      if (settled) return { settled };
       // The asking run: the one the call names (on this item), else the caller's own lead here.
       let runId: string | null = null;
       if (named && named.item_id === item.id) runId = named.id;

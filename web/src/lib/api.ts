@@ -492,6 +492,7 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'question.relay_acknowledged': ['item', 'agents'],
   'owner_note.added': ['item', 'work'],
   'note.added': ['item', 'work'],
+  'producer_note.added': ['item', 'work'],
   'document.added': ['item'],
   // With pushed: true it moves the run's pushed_sha (workspace state, unpushed Problems).
   'commit.reported': ['item', 'review', 'needsYou', 'workspaces'],

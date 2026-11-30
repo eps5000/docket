@@ -118,6 +118,7 @@ export function producersByItem(db: Db): Map<string, { name: string; between_wor
 /** Item events that show real work happened. The park and resume bookkeeping isn't one. */
 export const ACTIVITY_EVENTS = [
   'note.added',
+  'producer_note.added',
   'owner_note.added',
   'commit.reported',
   'artifact.linked',
