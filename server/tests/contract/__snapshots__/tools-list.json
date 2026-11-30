@@ -633,7 +633,7 @@
   },
   {
     "name": "get_digest",
-    "description": "One compact snapshot for coordinators: what to start next, bottlenecks, runs, blockers, what waits on the owner, problems, leases and the change cursor. Pass cursor for only what changed. Read-only.",
+    "description": "One compact snapshot for coordinators: what to start next, bottlenecks, runs, blockers, producer notes, what waits on the owner, problems, leases and the change cursor. Pass cursor for only what changed. Read-only.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -713,6 +713,9 @@
               "type": "object"
             },
             "changed": {
+              "type": "object"
+            },
+            "producer_notes": {
               "type": "object"
             },
             "unshaped_epics": {
@@ -3325,7 +3328,7 @@
   },
   {
     "name": "add_note",
-    "description": "Add a short note to the item's activity: decisions, surprises, anything the owner should know. A sentence or two. readiness: the result of your readiness check (on an epic, tickets: those it covered).",
+    "description": "Add a short note to the item's activity: decisions, surprises, anything the owner should know. A sentence or two. to: producer delivers it to the producer's digest. readiness: the result of your readiness check (on an epic, tickets: those it covered).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3335,6 +3338,10 @@
         "text": {
           "type": "string",
           "maxLength": 4000
+        },
+        "to": {
+          "type": "string",
+          "const": "producer"
         },
         "readiness": {
           "type": "string",
@@ -3897,7 +3904,7 @@
   },
   {
     "name": "ask_owner",
-    "description": "Ask one typed owner question. Covered actions return a grant; answers stay bound to the asking run or recorded coordinator.",
+    "description": "Ask a typed owner question. Settled sources return before storage; covered actions return a grant. Answers stay bound to run or recorded coordinator.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4058,6 +4065,9 @@
               "type": "string"
             },
             "covered": {
+              "type": "object"
+            },
+            "settled": {
               "type": "object"
             },
             "replayed": {

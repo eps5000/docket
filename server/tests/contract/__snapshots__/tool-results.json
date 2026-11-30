@@ -5645,6 +5645,49 @@
         ],
         "additionalProperties": false
       },
+      "producer_notes": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "rows": {
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "item_id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string",
+                  "maxLength": 44
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 44
+                },
+                "at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "item_id",
+                "title",
+                "text",
+                "at"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "total",
+          "rows"
+        ],
+        "additionalProperties": false
+      },
       "unshaped_epics": {
         "type": "object",
         "properties": {
@@ -9522,6 +9565,55 @@
         "required": [
           "grant_id",
           "version"
+        ],
+        "additionalProperties": false
+      },
+      "settled": {
+        "type": "object",
+        "properties": {
+          "matches": {
+            "minItems": 1,
+            "maxItems": 3,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "decision",
+                    "approved_design"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "excerpt": {
+                  "type": "string",
+                  "maxLength": 240
+                }
+              },
+              "required": [
+                "kind",
+                "id",
+                "title",
+                "excerpt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "next": {
+            "type": "string",
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "matches",
+          "next"
         ],
         "additionalProperties": false
       },

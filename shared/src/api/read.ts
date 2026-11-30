@@ -509,6 +509,13 @@ export const itemDetailResponse = jsonResponse({
   plan_history: z.array(planVersionSchema),
   /** The Activity tab, newest first. */
   activity: z.array(activityRowSchema),
+  /** DKT-114: warning only, when an unstarted epic already has active children. */
+  unstarted_active_epic: z
+    .object({
+      active_children: z.number().int().min(1),
+      child_ids: z.array(z.string()).max(5),
+    })
+    .optional(),
   open_packet: z
     .object({
       packet_id: z.string(),
@@ -575,6 +582,18 @@ export const itemDetailResponse = jsonResponse({
   release_hold: releaseHoldSchema.optional(),
 });
 export type ItemDetailResponse = z.infer<typeof itemDetailResponse>;
+
+/** DKT-114: older activity is fetched separately; the existing first page stays intact.
+ * DKT-123 registers GET /api/items/:id/activity with these schemas when its handler lands. */
+export const itemActivityPageQuery = input({
+  cursor: z.string().min(1).max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+});
+export const itemActivityPageResponse = jsonResponse({
+  activity: z.array(activityRowSchema).max(200),
+  next_cursor: z.string().nullable(),
+});
+export type ItemActivityPageResponse = z.infer<typeof itemActivityPageResponse>;
 
 // ---- GET /api/agents ----
 

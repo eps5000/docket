@@ -297,7 +297,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
   ],
   add_note: [
     ['id', 'text'],
-    ['readiness', 'tickets'],
+    ['to', 'readiness', 'tickets'],
   ],
   put_document: [
     ['name', 'kind'],
@@ -476,8 +476,9 @@ const OPTIONAL_OUTPUTS: Record<string, string[]> = {
     'admission',
     'workflow',
     'workflow_default_update',
+    'producer_notes',
   ], // decisions 53, 56, 58, 61, 62, 64, 65; DKT-60: only while they apply
-  ask_owner: ['question_id', 'covered'],
+  ask_owner: ['question_id', 'covered', 'settled'],
   submit_packet: ['held_undeclared', 'held_design'],
   update_human_review: ['review_move'], // DKT-60: only after move_to_check
   declare_shared_changes: ['design_hold'],

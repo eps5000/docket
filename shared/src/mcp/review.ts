@@ -49,6 +49,8 @@ const url = z.url().max(LIMITS.url);
 export const addNoteInput = mutationInput({
   id: itemId,
   text: text(TEXT_LIMITS.note),
+  /** DKT-114: explicitly route a note to the epic producer; omitted is an ordinary note. */
+  to: z.literal('producer').optional(),
   /**
    * DKT-60 FR-305: this note records a readiness check: `pass`, or `gaps`
    * with the findings in `text`. Needs a label (your run's or your
@@ -278,6 +280,23 @@ export const askOwnerInput = mutationInput({
 export const askOwnerOutput = mutationOutput({
   question_id: z.string().optional(),
   covered: z.object({ grant_id: z.string(), version: z.number().int() }).optional(),
+  /** A bounded preflight match; no question was stored. A narrowed question may be retried. */
+  settled: z
+    .object({
+      matches: z
+        .array(
+          z.object({
+            kind: z.enum(['decision', 'approved_design']),
+            id: z.string(),
+            title: z.string().max(120),
+            excerpt: z.string().max(240),
+          }),
+        )
+        .min(1)
+        .max(3),
+      next: z.string().max(160),
+    })
+    .optional(),
 });
 
 export const listGrantsInput = readInput({ item_id: itemId });

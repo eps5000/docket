@@ -53,7 +53,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   get_changes:
     'Read changes since a cursor; without one, returns the latest cursor. To wait, run the installed docket-wait script (no tokens), or pass wait_s (at most 45). Never poll in a sleep loop.',
   get_digest:
-    'One compact snapshot for coordinators: what to start next, bottlenecks, runs, blockers, what waits on the owner, problems, leases and the change cursor. Pass cursor for only what changed. Read-only.',
+    'One compact snapshot for coordinators: what to start next, bottlenecks, runs, blockers, producer notes, what waits on the owner, problems, leases and the change cursor. Pass cursor for only what changed. Read-only.',
   create_item:
     "Create an item in Inbox or Planning; an Epic also gets its Release. Pass outcome_md, acceptance and shared (part keys or 'none'), or it Needs shaping. To split, use split_from with 1-based acceptance positions. An agent's ticket in a started epic lands in Inbox.",
   update_item:
@@ -95,7 +95,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   update_human_review:
     "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added and set-at-Ready items are the owner's: use move_to_check.",
   add_note:
-    "Add a short note to the item's activity: decisions, surprises, anything the owner should know. A sentence or two. readiness: the result of your readiness check (on an epic, tickets: those it covered).",
+    "Add a short note to the item's activity: decisions, surprises, anything the owner should know. A sentence or two. to: producer delivers it to the producer's digest. readiness: the result of your readiness check (on an epic, tickets: those it covered).",
   put_document:
     'Store a document on an item or project; the same name makes a new version. content_text, or content_base64 up to 25 MB (larger: POST to /agent-upload, then pass document_version_id).',
   link_artifact:
@@ -107,7 +107,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   get_review:
     "Read the owner's review decisions, round by round. 'changes' notes became steps or Bugs (result_ref); approved items stay approved; deferred items aren't verified.",
   ask_owner:
-    'Ask one typed owner question. Covered actions return a grant; answers stay bound to the asking run or recorded coordinator.',
+    'Ask a typed owner question. Settled sources return before storage; covered actions return a grant. Answers stay bound to run or recorded coordinator.',
   ack_question_relay: 'Acknowledge a recorded coordinator relay without reading its answer.',
   record_question_relay_attempt:
     'Relay client: record an idempotent attempt before sending an answer pointer.',

@@ -37,9 +37,16 @@ export const BEFORE_TEXT = 12_990;
  * and after: 16,310 → 16,584 structured (+274), 12,136 → 12,378 text-only
  * (+242). Each cap rose by exactly that, keeping the 22 / 18 margin: 436 of
  * the owner's about 500 text-only tokens for DKT-60 are used.
+ *
+ * DKT-114 shared follow-up contract (DKT-119; BUILD_SPEC §14 decision 75):
+ * optional add_note recipient and short digest/ask_owner copy, measured from
+ * the before/after tools/list snapshots: 16,584 → 16,633 structured (+49),
+ * 12,378 → 12,412 text-only (+34). Both caps rose by exactly those deltas,
+ * preserving 22 / 18 tokens of margin. The owner-approved ~64 text tokens
+ * remaining after DKT-60 now have ~30 left for the later DKT-114 tickets.
  */
-const STRUCTURED_BUDGET = 16_606;
-const TEXT_BUDGET = 12_396;
+const STRUCTURED_BUDGET = 16_655;
+const TEXT_BUDGET = 12_430;
 const PER_TOOL_CAP = 750;
 
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));
