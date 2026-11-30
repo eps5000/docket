@@ -25,11 +25,14 @@ Use `declare_human_review`, ideally during Planning or at the latest when you wr
 
 **If an epic ships as one PR,** declare once on the epic. With no human review items, you close the item yourself with `set_status done`.
 
+**Items stay put once the owner relies on them.** Never remove or reword an item set at Ready, one the owner added, or a Release's "Accept or defer this release for real users": `update_human_review` refuses with `review_item_protected`. If an agent check can do what an item asks, propose the move instead: `update_human_review { id, hr_item_id, expected_version, move_to_check: { check, reason } }`. The owner approves it (the item goes, the check is added) or keeps it as review. Before Ready you may still change items you declared yourself.
+
 ## 2. Before you submit
 
 - [ ] Everything is committed, pushed and reported (`report_commit … pushed: true`).
 - [ ] Agent checks pass. A failed check is allowed only with a gap that explains it. Without one, the packet is rejected.
 - [ ] You know the exact commit the packet is built from (`built_from_commit`), and it's been reported.
+  - **No code?** A Design or Exploration ticket, or a Release whose epic changed no code, sends `built_from_documents: [{ name, version }]` instead: the document versions the owner reviews, uploaded with `put_document` to the ticket (or its epic). Its `how` says what to read in each.
 - [ ] Screenshots or recordings are uploaded for anything visual: `put_document { kind: "packet_attachment" }`. Keep the `document_version_id`s.
 - [ ] Nothing is left running for the owner. Give them commands to start what they need, instead of leaving a preview server running after your run ends.
 
