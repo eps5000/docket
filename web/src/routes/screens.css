@@ -1630,6 +1630,39 @@
 .tl .onb-card + .onb-card {
   margin-top: 12px;
 }
+/* DKT-60 FR-207: the Workflow kit on the onboarding card. */
+.tl .onb-card .onb-kit {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.tl .onb-card .onb-kit-title {
+  margin: 10px 0 6px;
+  font-size: 13px;
+}
+.tl .onb-card .onb-kit-rows {
+  display: grid;
+  grid-template-columns: minmax(120px, max-content) minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 0;
+}
+.tl .onb-card .onb-kit-rows dt {
+  color: var(--ink-3);
+}
+.tl .onb-card .onb-kit-rows dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tl .onb-card .onb-kit-rows textarea {
+  width: 100%;
+  margin-top: 6px;
+}
+@media (max-width: 640px) {
+  .tl .onb-card .onb-kit-rows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 
 /* ---------- First run (UI_SPEC §6.0; B32) ---------- */
 .tl .welcome {
