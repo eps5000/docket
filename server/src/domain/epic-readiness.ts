@@ -34,7 +34,15 @@ import {
 import type { Db } from '../db/client.js';
 import type { ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
-import { activeLead, callerName, ms, type ItemRow } from './model.js';
+import {
+  activeLead,
+  callerName,
+  displayRunState,
+  ms,
+  type ItemRow,
+  type RunRow,
+  type RunWindows,
+} from './model.js';
 import { hasDeclared } from './shared-changes.js';
 import { clearShaping, needsShapingOf } from './shaping.js';
 import { readySnapshot } from './ready-acceptance.js';
@@ -476,6 +484,29 @@ export function readinessOf(
 export function epicReadiness(db: Db, epic: Pick<ItemRow, 'id' | 'type' | 'status'>) {
   if (epic.type !== 'Epic') return null;
   return readinessOf(epic, unshapedByEpic(db, [epic.id]).get(epic.id));
+}
+
+/** An inconsistent but recoverable state: work is active before the epic started. */
+export function unstartedActiveEpic(
+  db: Db,
+  epic: Pick<ItemRow, 'id' | 'type' | 'status'>,
+  windows: RunWindows,
+  now: string,
+) {
+  if (epic.type !== 'Epic' || !NOT_STARTED.includes(epic.status)) return null;
+  const rows = db.sqlite
+    .prepare(
+      `SELECT i.id AS child_id, r.* FROM items i JOIN runs r ON r.item_id = i.id
+       WHERE i.epic_id = ? AND i.archived_at IS NULL AND i.status NOT IN ('done', 'canceled')
+         AND r.is_lead = 1 AND r.state IN ('open', 'needs_input', 'parked')
+       ORDER BY i.id`,
+    )
+    .all(epic.id) as (RunRow & { child_id: string })[];
+  const ids = rows
+    .filter((row) => ['live', 'parked'].includes(displayRunState(row, windows, now)))
+    .map((row) => row.child_id);
+  if (ids.length === 0) return null;
+  return { active_children: ids.length, child_ids: ids.slice(0, 5) };
 }
 
 const STATUS_WORD: Record<UnshapedTicket['status'], string> = {
