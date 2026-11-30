@@ -200,6 +200,13 @@ const EXPECTED = [
   'GET /api/items/:id/work/:stepId',
   'GET /api/stream',
   'POST /agent-upload',
+  // DKT-100: updating Docket from its UI (BUILD_SPEC §5.50).
+  'GET /api/updater',
+  'POST /api/updater/request',
+  'POST /api/updater/cancel',
+  'POST /api/updater/acknowledge',
+  'GET /api/updater/next',
+  'POST /api/updater/report',
 ];
 
 const keysOf = (schema: z.ZodType): string[] => {
@@ -215,7 +222,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(134);
+    expect(labels).toHaveLength(140);
   });
 
   it('puts each route in a known group, and every group has a route', () => {
