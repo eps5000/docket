@@ -170,3 +170,6 @@ Install the [agent skills](skills/README.md) from **Agent files** (*Install into
 - [UI design record](docs/UI_DESIGN.md): why the UI is the way it is, and its revision history
 - [Jira capability research](docs/JIRA_RESEARCH.md)
 - [Roadmap and references](docs/ROADMAP.md): the before-pilot checklist, what is deliberately not in V1 and why, and the TERSL/Tourbillon notes
+
+## Licence
+Docket is released under the [MIT License](LICENSE).
