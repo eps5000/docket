@@ -4,6 +4,7 @@ import { Icon, isNotBuilt, type IconName } from '../components/kit';
 import { paths } from '../lib/paths';
 import { useShell } from './ShellState';
 import { useAgentsNow, useBootstrap, useNeedsYouCount } from './useBootstrap';
+import { VersionIndicator } from './VersionIndicator';
 
 /** Which nav item a path belongs to (UI_SPEC §2, §6.4: the packet keeps Overview active). */
 export function navSection(
@@ -284,7 +285,7 @@ function HealthLine() {
 }
 
 /** The 220px sidebar, a 64px icon rail at ≤ 1180px (UI_SPEC §2). */
-export function Sidebar() {
+export function Sidebar({ updatesEnabled = true }: { updatesEnabled?: boolean }) {
   // Decision 41: what the owner can act on on the page, from the page's own response.
   const forYou = useNeedsYouCount();
   // Decision 43: tickets being worked in this project, the Overview card's number.
@@ -324,6 +325,7 @@ export function Sidebar() {
       <NavItem to={paths.settings()} icon="plug" label="Settings" section="settings" />
       <NavItem to={paths.help()} icon="question" label="Help" section="help" />
       <HealthLine />
+      <VersionIndicator enabled={updatesEnabled} />
     </nav>
   );
 }

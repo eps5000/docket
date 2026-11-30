@@ -1,14 +1,14 @@
 /**
  * DKT-108 (DKT-100 US5, US6; UI_SPEC §6.7f): the owner updates Docket from
  * its UI. With no updater, *Update…* is disabled with the install steps. A
- * fake updater reports a newer release: the shell shows the notice and
+ * fake updater reports a newer release: the sidebar shows the indicator and
  * Settings → Updates the versions, the updater and the last check. *Update…*
  * opens the confirm dialog with the runs in flight and *Update when quiet* by
  * default; confirming records the request. The progress view follows each
  * stage live, says Docket is restarting during the swap, survives a reload,
  * and ends with the outcome: the runs the restart ended and the parked runs
  * kept. A rollback shows the failing stage, the reason, the restore point and
- * the lost-writes window, and the notice stays until acknowledged. Axe is
+ * the lost-writes window, and the indicator stays marked until acknowledged. Axe is
  * clean in both themes on each state.
  *
  * Set DOCKET_E2E_SCREENSHOTS to a folder to also capture the evidence.
@@ -45,8 +45,14 @@ async function shoot(page: Page, name: string, target: Locator) {
 
 const V = FAKE_RELEASE.version;
 const card = (page: Page) => page.locator('[data-card="updates"]');
-const notice = (page: Page) => page.getByRole('region', { name: 'Docket update' });
+const indicator = (page: Page) => page.locator('[data-version-indicator]');
+const popup = (page: Page) => page.getByRole('dialog', { name: 'Docket installation and updates' });
 const progress = (page: Page) => page.getByRole('dialog', { name: `Updating Docket to ${V}` });
+
+async function axeThemes(page: Page, label: string, include?: string) {
+  await expectAxeClean(page, label, include ? { include } : {});
+  await setTheme(page, 'light');
+}
 
 /** The run this spec opens, so the census has an agent working (FR-028). */
 let openRun = '';
@@ -77,21 +83,45 @@ test('with no updater, Update… is disabled with its reason and the install ste
   await expect(c.locator('[data-update-blocker]')).toHaveText('Nothing newer is available.');
   await expect(c.getByRole('heading', { name: 'Install the updater' })).toBeVisible();
   await expect(c.getByText(/docket-deploy\\manage\.ps1 -Action Install/).first()).toBeVisible();
-  await expect(notice(page)).toHaveCount(0);
+  await expect(indicator(page)).toHaveAttribute('data-state', 'current');
+  await expect(page.locator('[data-notice="update"]')).toHaveCount(0);
   await expectAxeClean(page, 'Settings → Updates, no updater', {
     include: '[data-card="updates"]',
   });
 });
 
-test('a newer release shows the notice and the Updates card (FR-023)', async ({ page }) => {
+test('a newer release shows the sidebar popup and the Updates card (FR-023)', async ({ page }) => {
   await new FakeUpdater(page.request).found();
   await page.goto('/settings');
-  const n = notice(page);
-  await expect(n).toContainText(`Docket ${V} is available.`);
-  await expect(n.getByRole('link', { name: 'What’s new' })).toHaveAttribute(
+  const n = indicator(page);
+  await expect(n).toHaveAttribute('data-state', 'available');
+  await expect(n.getByRole('button', { name: /Docket .* Update to/ })).toBeVisible();
+  await axeThemes(page, 'the version indicator', 'nav.side');
+  await shoot(page, 'indicator', n);
+  await n.getByRole('button').click();
+  const pop = popup(page);
+  await expect(pop).toBeVisible();
+  await expect(pop).toContainText(`Docket ${V}`);
+  await expect(pop.getByRole('link', { name: 'What’s new' })).toHaveAttribute(
     'href',
     FAKE_RELEASE.notes_url,
   );
+  await expect(pop.getByText('Connected')).toBeVisible();
+  await expect(pop.getByRole('link', { name: 'Settings → Updates' })).toBeVisible();
+  await expect(pop.getByRole('button', { name: 'Update…' })).toBeEnabled();
+  expect(await pop.evaluate((e) => e.contains(document.activeElement))).toBe(true);
+  await axeThemes(page, 'the version popup');
+  await shoot(page, 'popup', pop);
+  await page.keyboard.press('Escape');
+  await expect(pop).toHaveCount(0);
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect(n.getByRole('button', { name: /Docket .* Update to/ })).toBeVisible();
+  await axeThemes(page, 'the collapsed version indicator', 'nav.side');
+  await n.getByRole('button').click();
+  await expect(popup(page)).toBeVisible();
+  await axeThemes(page, 'the collapsed version popup');
+  await shoot(page, 'popup-collapsed', popup(page));
+  await page.keyboard.press('Escape');
   const c = card(page);
   await expect(c.getByText('✓ Connected')).toBeVisible();
   await expect(c.locator('[data-update-newest]')).toContainText(`Docket ${V}`);
@@ -100,7 +130,7 @@ test('a newer release shows the notice and the Updates card (FR-023)', async ({ 
   await expect(c.getByText('None yet')).toBeVisible();
   await expect(c.getByRole('button', { name: 'Update…' })).toBeEnabled();
   await expect(c.locator('[data-updater-steps]')).toHaveCount(0);
-  await expectAxeClean(page, 'the Update notice and the Updates card');
+  await expectAxeClean(page, 'the Updates card');
   await shoot(page, 'updates-card', c);
 });
 
@@ -128,7 +158,8 @@ test('Update… confirms with the runs in flight, Update when quiet by default (
   expect(census.census.open_total).toBeGreaterThan(0);
 
   await page.goto('/settings');
-  await notice(page).getByRole('button', { name: 'Update…' }).click();
+  await indicator(page).getByRole('button').click();
+  await popup(page).getByRole('button', { name: 'Update…' }).click();
   const dialog = page.getByRole('dialog', { name: `Update Docket to ${V}?` });
   await expect(dialog).toBeVisible();
   // Cancel is focused, and focus stays in the dialog.
@@ -164,7 +195,7 @@ test('Update… confirms with the runs in flight, Update when quiet by default (
     request: { version: string; when: string } | null;
   };
   expect(status.request).toMatchObject({ version: V, when: 'quiet' });
-  await expect(notice(page)).toContainText(`Waiting for the updater to start the update to ${V}.`);
+  await expect(indicator(page)).toHaveAttribute('data-state', 'waiting');
 });
 
 test('progress shows each stage live, the restart, survives a reload, and the outcome (FR-025, FR-029)', async ({
@@ -185,7 +216,7 @@ test('progress shows each stage live, the restart, survives a reload, and the ou
   await expect(backup).toContainText('Running');
   await expect(p.locator('[data-update-live]')).toHaveText('Back up: running');
   await expect(p.locator('[data-stage="swap"]')).toContainText('Waiting');
-  await expect(notice(page)).toContainText(`Updating Docket to ${V}…`);
+  await expect(indicator(page)).toHaveAttribute('data-state', 'running');
   await expectAxeClean(page, 'the progress view, running', { include: '[role="dialog"]' });
 
   const restore = { backup: 'docket-e2e-before-99.db', at: new Date().toISOString() };
@@ -225,7 +256,7 @@ test('progress shows each stage live, the restart, survives a reload, and the ou
   await expect(card(page).locator('[data-update-last="updated"]')).toContainText('Updated');
 });
 
-test('a rollback shows the stage, reason, restore point and lost writes; the notice stays until acknowledged (FR-026)', async ({
+test('a rollback shows the stage, reason, restore point and lost writes; the indicator stays until acknowledged (FR-026)', async ({
   page,
 }) => {
   const updater = new FakeUpdater(page.request);
@@ -262,16 +293,17 @@ test('a rollback shows the stage, reason, restore point and lost writes; the not
   await expectAxeClean(page, 'the progress view, rolled back', { include: '[role="dialog"]' });
   await shoot(page, 'progress-rolled-back', p);
 
-  // Closed, the notice keeps the failure, in words, until acknowledged.
+  // Closed, the indicator keeps the failure, in words, until acknowledged.
   await p.locator('footer').getByRole('button', { name: 'Close' }).click();
-  const n = notice(page);
+  const n = indicator(page);
   await expect(n).toHaveAttribute('data-state', 'failed');
   await expect(n).toContainText(`The update to ${V} failed and Docket rolled back.`);
-  await expectAxeClean(page, 'the notice, rolled back');
-  await shoot(page, 'notice-rolled-back', n);
+  await axeThemes(page, 'the failed indicator', 'nav.side');
+  await shoot(page, 'indicator-rolled-back', n);
   await page.reload();
-  await expect(notice(page)).toHaveAttribute('data-state', 'failed');
-  await notice(page).getByRole('button', { name: 'Details' }).click();
+  await expect(indicator(page)).toHaveAttribute('data-state', 'failed');
+  await indicator(page).getByRole('button').click();
+  await popup(page).getByRole('button', { name: 'Details and acknowledge' }).click();
   const acknowledgeResponse = page.waitForResponse((r) =>
     r.url().endsWith('/api/updater/acknowledge'),
   );
@@ -280,7 +312,7 @@ test('a rollback shows the stage, reason, restore point and lost writes; the not
   expect(acknowledged.status()).toBe(200);
   expect(acknowledged.request().headers()['x-docket-csrf']).toBeTruthy();
   await expect(progress(page)).toHaveCount(0);
-  await expect(notice(page)).toHaveAttribute('data-state', 'available');
+  await expect(indicator(page)).toHaveAttribute('data-state', 'available');
   await expect(card(page).locator('[data-update-last="rolled_back"]')).toContainText('Rolled back');
 });
 
