@@ -40,7 +40,7 @@ it('loads older activity and offers recovery after a failed page', async () => {
     notes_unread: 0,
     decisions: [],
   } as unknown as ItemDetailResponse;
-  render(
+  const { rerender } = render(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
         <HistorySection kind="ticket" data={data} />
@@ -54,4 +54,16 @@ it('loads older activity and offers recovery after a failed page', async () => {
   await waitFor(() => expect(screen.getByText('history 1')).toBeTruthy());
   expect(screen.queryByRole('button', { name: 'Load older activity' })).toBeNull();
   expect(fetch.mock.calls[0]?.[0]).toBe('/api/items/RCP-14/activity?cursor=2&limit=100');
+
+  rerender(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <HistorySection
+          kind="ticket"
+          data={{ ...data, activity: Array.from({ length: 200 }, (_, i) => row(202 - i)) }}
+        />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText('history 2')).toBeTruthy();
 });

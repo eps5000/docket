@@ -68,13 +68,16 @@ export function HistorySection({ kind, data }: { kind: ItemKind; data: ItemDetai
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [older, setOlder] = useState<ActivityRow[]>([]);
+  // Keep the first page seen when each older page was loaded. Live updates can
+  // otherwise push its oldest row out of the item detail and leave a gap.
+  const [firstPages, setFirstPages] = useState<ActivityRow[]>([]);
   const [more, setMore] = useState<boolean | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState(false);
   const steer = useSteer(data.item.id);
   const who = kind === 'epic' ? 'agents' : 'agent';
   const seen = new Set<string>();
-  const rows = [...data.activity, ...older].filter((row) => {
+  const rows = [...data.activity, ...firstPages, ...older].filter((row) => {
     if (seen.has(row.cursor)) return false;
     seen.add(row.cursor);
     return true;
@@ -92,6 +95,7 @@ export function HistorySection({ kind, data }: { kind: ItemKind; data: ItemDetai
         params: { id: data.item.id },
         query: { cursor, limit: 100 },
       });
+      setFirstPages((previous) => [...data.activity, ...previous]);
       setOlder((previous) => [...previous, ...page.activity]);
       setMore(page.next_cursor !== null);
     } catch {
