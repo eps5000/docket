@@ -96,8 +96,7 @@ export const patchItemBody = input({
   midflight_note: text(POSTMORTEM_LIMITS.midflight_note).optional(),
   /**
    * DKT-60 FR-403, Epic only: the owner edits the postmortem (the only one
-   * who can once the epic is closed). Until DKT-89 lands it answers
-   * `unavailable`.
+   * who can once the epic is closed; DKT-89).
    */
   postmortem: epicPostmortemInputSchema.optional(),
 }).superRefine((v, ctx) => {

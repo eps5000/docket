@@ -102,6 +102,19 @@ export function forceStatus(d: Domain, id: string, status: string): void {
 export const minutes = (n: number) => n * 60_000;
 
 /**
+ * DKT-60 FR-404: the owner sets an empty postmortem on an epic, so its
+ * Release's `postmortem_incomplete` gate passes (an epic with nothing to report).
+ */
+export function emptyPostmortem(d: Domain, epic: string): void {
+  const { version } = d.sql.prepare('SELECT version FROM items WHERE id = ?').get(epic) as {
+    version: number;
+  };
+  d.write({ kind: 'owner', client: null, label: null, session_id: null, run_id: null }, (w, s) =>
+    s.items.ownerPatch(w, { id: epic, expected_version: version, postmortem: {} }),
+  );
+}
+
+/**
  * Open runs ended the way a restart ended them before decision 41 (B49), for
  * tests of the `service_restart` history that must stay readable.
  */

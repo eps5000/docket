@@ -15,6 +15,7 @@ import { ChecklistTab } from './ChecklistTab';
 import { DependenciesTab } from './DependenciesTab';
 import { DetailsTab } from './DetailsTab';
 import { EpicMapTab } from './EpicMapTab';
+import { EpicPostmortem } from './EpicPostmortem';
 import { ItemBanners } from './ItemBanners';
 import { ItemHeader } from './ItemHeader';
 import { claimConflict } from './activity/LeadAndRunsSection';
@@ -195,7 +196,13 @@ export function ItemPage() {
 function TabBody({ tab, kind, data }: { tab: ItemTab; kind: ItemKind; data: ItemDetailResponse }) {
   switch (tab) {
     case 'details':
-      return <DetailsTab kind={kind} data={data} />;
+      return (
+        <>
+          <DetailsTab kind={kind} data={data} />
+          {/* DKT-60 FR-405: the epic's postmortem, once it started. */}
+          {kind === 'epic' && <EpicPostmortem data={data} />}
+        </>
+      );
     case 'checklist':
       return <ChecklistTab kind={kind} data={data} />;
     case 'deps':
