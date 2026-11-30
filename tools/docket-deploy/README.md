@@ -35,11 +35,21 @@ Run it from any checkout of the repo (it reads the target commit through `gh api
 
 **Skipping the dev stage** is a host setting only (owner decision on DKT-100): `"devStage": "skip"`. The `config` and `dev` lines say so, and the result line records `dev_stage: "skipped (host setting devStage=skip)"`. There is no command-line switch for it.
 
+## Serving owner-requested updates
+
+Run `node tools/docket-deploy/docket-deploy.mjs serve --config <host-config.json>` on the host. It checks releases at startup and at most hourly, reports updater presence, then polls Docket's configured `url` for a request from the owner's browser. `serve` processes one request at a time; `docket-deploy stop --config <host-config.json>` asks it to stop cooperatively after the current operation. DKT-107 installs the host service; `serve` itself does not install one. It never updates `docket-sync`, `docket-relay`, or the updater executable.
+
+The default **Update when quiet** waits up to `quietWaitMinutes` (30) for zero open runs; parked runs do not block. If the wait expires, it reports held without changing production. **Update now** explicitly runs with open runs while still checking the parked set. Neither choice asks an agent to park. The dev copy remains required unless the host config records `"devStage": "skip"`.
+
+The updater rechecks the exact published version, commit ancestry, minimum updater version and image digest before invoking the same staged deploy as the manual command. It reports each stage as it starts and ends. Its atomic `stateDir/updater-state.json` journal records the attempt and pre-swap restore point before production changes. After a restart, it replays the journal to whichever Docket database is running; if the updater stopped during the swap, it restores the previous image and pre-swap backup, then reports one rolled-back outcome. A failed recovery reports `rollback_failed` with the restore point and recovery steps. Keep the state file and backup until the result is visible in Settings → Updates.
+
+Set `url` to the Docket address; local trust needs no credential. Set `updaterCredential` to an optional bearer credential when that mode is available (DKT-21). Remote addresses require HTTPS. `docket-deploy config` masks this setting, including with `--json`. Keep the host config private.
+
 ## Checking releases
 
 `docket-deploy releases --report` runs on the host. It reads the running container's `/app/release.json`, lists published GitHub Releases, reads each eligible release's `release.json` asset and compares its digest with the GHCR version tag. It offers only higher semver versions whose release commit is the running commit or a descendant according to GitHub's compare API. The offers include notes links and are newest first; at most 20 are sent to Docket. `includePrereleases` defaults to `false`; set it to `true` in the proof target's host config to include `-rc.N` releases.
 
-`--report` posts the offers and check time to the configured Docket loopback URL. If GitHub, GHCR or the running manifest cannot be checked, it sends an empty list with a timed error code and exits 2. If Docket cannot receive the report, it exits 2 and says so. Without `--report`, the result is printed but Docket is not changed. The updater's later request handler calls `verifyRequestedRelease` again at action time; unpublished, older, unrelated-commit, prerelease-disabled and digest-mismatched versions are refused with distinct codes. Protected-mode host credentials are outside this ticket and remain gated on DKT-21.
+`--report` posts the offers and check time to the configured Docket URL. If GitHub, GHCR or the running manifest cannot be checked, it sends an empty list with a timed error code and exits 2. If Docket cannot receive the report, it exits 2 and says so. Without `--report`, the result is printed but Docket is not changed. The updater's later request handler calls `verifyRequestedRelease` again at action time; unpublished, older, unrelated-commit, prerelease-disabled and digest-mismatched versions are refused with distinct codes. A protected-mode host credential is available after DKT-21.
 
 ## Exit codes
 

@@ -48,7 +48,10 @@ const msg = (err) => String(err?.message ?? err);
  * `check` runs everything up to and including preflight, and changes nothing.
  */
 export async function runDeploy(sys, cfg, opts = {}) {
-  const { ref, ownRun = '', checkOnly = false, configErrors = [] } = opts;
+  const { ref, ownRun = '', checkOnly = false, configErrors = [], expectedDigest } = opts;
+  const progress = (stage, detail, data) => {
+    if (opts.reportStages) line(stage, 'running', detail, data);
+  };
   const line = (stage, result, detail, data) =>
     sys.out(
       JSON.stringify({
@@ -62,6 +65,8 @@ export async function runDeploy(sys, cfg, opts = {}) {
   const summary = { own_run: ownRun || null, runs_rule: cfg.runsRule, dev_stage: cfg.devStage };
   const hold = (stage, detail, data) => new Stop(EXIT.held, stage, 'hold', detail, data);
   const step = async (stage, fn, onError = (e) => hold(stage, msg(e))) => {
+    if (opts.shouldStop?.()) throw hold(stage, 'updater stop requested before the production swap');
+    progress(stage, `${stage} started`);
     try {
       return await fn();
     } catch (err) {
@@ -71,7 +76,15 @@ export async function runDeploy(sys, cfg, opts = {}) {
 
   let baseline;
   const gate = async (stage) => {
-    const g = await readGates(sys, cfg, { ownRun, baseline });
+    if (opts.shouldStop?.())
+      throw hold(`gate:${stage}`, 'updater stop requested before the production swap');
+    progress('gates', `checking ${stage} gates`);
+    const g = await readGates(sys, cfg, {
+      ownRun,
+      baseline,
+      allowEndedRuns: opts.allowEndedRuns,
+      requireParked: opts.requireParked,
+    });
     if (g.holds.length) throw hold(`gate:${stage}`, g.holds.join('; '), g.facts);
     line(`gate:${stage}`, 'pass', 'gates green', g.facts);
     return g;
@@ -93,7 +106,10 @@ export async function runDeploy(sys, cfg, opts = {}) {
       throw new Stop(EXIT.nothing, 'ci', 'nothing', `CI not finished: ${ci.summary}`);
     line('ci', 'pass', ci.summary);
 
-    const digest = await step('image', () => imageDigest(sys, cfg, sha));
+    // A release version tag can have a different manifest digest than the
+    // commit's sha tag. The updater verified the version tag against the
+    // published release.json at action time; use that exact digest.
+    const digest = expectedDigest ?? (await step('image', () => imageDigest(sys, cfg, sha)));
     if (!digest)
       throw new Stop(
         EXIT.nothing,
@@ -175,10 +191,25 @@ export async function runDeploy(sys, cfg, opts = {}) {
     summary.previous_digest = previous.ref;
     let rb;
     let failedStage = 'swap';
+    if (opts.reportStages)
+      line('recovery', 'ready', 'pre-swap recovery point', {
+        previous_ref: previous.ref,
+        archive: backup.archive,
+        backup_at: summary.backup_at,
+        previous_migrations: previousMigrations,
+        previous_tools: previousTools.length,
+        baseline,
+        override_before: overrideBefore?.toString('base64') ?? null,
+      });
+    if (opts.shouldStop?.())
+      throw hold('swap', 'updater stop requested before the production swap');
     try {
+      progress('swap', 'swapping production');
       await composeUp(sys, cfg, pin);
+      if (opts.shouldStop?.()) throw new Error('updater stop requested after the swap');
       line('swap', 'pass', `compose up with ${pin}`);
       failedStage = 'readback';
+      progress('readback', 'reading back production');
       rb = await readback(sys, cfg, {
         ref: ref_,
         expected,
@@ -186,6 +217,8 @@ export async function runDeploy(sys, cfg, opts = {}) {
         ownRun,
         overrideBefore,
         readOverride: () => readOverride(sys, cfg),
+        allowEndedRuns: opts.allowEndedRuns,
+        requireParked: opts.requireParked,
       });
       if (rb.holds.length) throw new Error(rb.holds.join('; '));
     } catch (failure) {
@@ -207,6 +240,7 @@ export async function runDeploy(sys, cfg, opts = {}) {
         writes_after_backup: `Writes after ${summary.backup_at} (up to ${lostSeconds} seconds) may be lost.`,
       };
       try {
+        progress('rollback', 'restoring previous image and data');
         const receipt = await rollback(sys, cfg, {
           previousRef: previous.ref,
           archive: backup.archive,
@@ -218,6 +252,8 @@ export async function runDeploy(sys, cfg, opts = {}) {
               ownRun,
               overrideBefore,
               readOverride: () => readOverride(sys, cfg),
+              allowEndedRuns: opts.allowEndedRuns,
+              requireParked: opts.requireParked,
             });
             if (old.holds.length) throw new Error(old.holds.join('; '));
             return old.facts;

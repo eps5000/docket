@@ -323,6 +323,28 @@ async function deploy(over: Record<string, unknown> = {}, opts: Record<string, u
 }
 
 describe('deploy: the happy path', () => {
+  it('uses a release.json-verified digest even when the commit tag has a different digest', async () => {
+    const { code, h } = await deploy({ digest: OLD_DIGEST }, { expectedDigest: DIGEST });
+    expect(code).toBe(0);
+    expect(h.calls.some((c: string) => c.includes('buildx imagetools inspect'))).toBe(false);
+    expect(last(h).data?.digest).toBe(DIGEST);
+  });
+
+  it('rolls back after a cooperative stop requested during the production swap', async () => {
+    let stop = false;
+    const { code, h } = await deploy(
+      {
+        onSwap: () => {
+          stop = true;
+        },
+      },
+      { shouldStop: () => stop },
+    );
+    expect(code).toBe(3);
+    expect(lines(h).map((line) => `${line.stage}:${line.result}`)).toContain('rollback:pass');
+    expect(last(h).result).toBe('rolled_back');
+  });
+
   it('backs up, proves the dev copy, swaps by digest and reads back, one line per stage', async () => {
     const { code, h } = await deploy();
     expect(code).toBe(0);
