@@ -404,7 +404,7 @@ describe('draft pull requests (owner decision 68)', () => {
     ...jobsText.matchAll(/^ {2}([a-z0-9-]+):\n([\s\S]*?)(?=^ {2}[a-z0-9-]+:\n|(?![\s\S]))/gm),
   ];
   const DRAFT_OK =
-    "(github.event.pull_request.draft != true || startsWith(github.head_ref, 'mergify/merge-queue/'))";
+    "((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true))";
 
   it('starts a run when a draft is marked ready', () => {
     assert.match(
@@ -413,7 +413,7 @@ describe('draft pull requests (owner decision 68)', () => {
     );
   });
 
-  it('skips every job on a draft PR but never on a queue draft', () => {
+  it('skips every job on a draft PR, and on a queue draft only when it is marked ready', () => {
     assert.ok(jobs.length >= 12, `found ${jobs.length} jobs`);
     for (const [, name, body] of jobs) {
       const condition = body.match(/^ {4}if: (.*)$/m)?.[1] ?? '';
@@ -424,7 +424,7 @@ describe('draft pull requests (owner decision 68)', () => {
   it('keeps the aggregates reporting on failure, except on a draft PR', () => {
     for (const [, name, body] of jobs) {
       if (!['build', 'e2e', 'full-suite'].includes(name)) continue;
-      assert.match(body, /^ {4}if: always\(\) && \(github\.event\.pull_request\.draft/m, name);
+      assert.match(body, /^ {4}if: always\(\) && \(\(startsWith\(github\.head_ref/m, name);
     }
   });
 });
