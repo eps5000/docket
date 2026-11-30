@@ -40,6 +40,8 @@ export const ID_PREFIXES = {
   resolution: 'prs',
   /** Decision 39: the owner's review of a declared change to an approved design. */
   design_review: 'drv',
+  /** DKT-60 FR-107: an agent's proposal to move a human review item to an agent check. */
+  review_move: 'rvm',
   // Internal.
   /** Decision 37: the owner's acknowledgement of a problem. */
   problem_ack: 'pak',

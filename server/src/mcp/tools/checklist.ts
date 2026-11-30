@@ -32,9 +32,21 @@ export const checklistHandlers: Pick<
   declare_human_review: (args, ctx) => ({
     human_review: ctx.mutate((w) => ctx.services.humanReview.declare(w, serviceArgs(args))),
   }),
-  update_human_review: (args, ctx) => ({
-    human_review: ctx.mutate((w) => ctx.services.humanReview.update(w, serviceArgs(args))),
-  }),
+  update_human_review: (args, ctx) => {
+    const human_review = ctx.mutate((w) => ctx.services.humanReview.update(w, serviceArgs(args)));
+    if (!args.move_to_check) return { human_review };
+    // DKT-60 FR-107: move_to_check reports the pending move it filed (the service contract
+    // returns the items only, so it is read back here; one pending move per item).
+    const move = ctx.read.db.sqlite
+      .prepare("SELECT id FROM review_moves WHERE hr_item_id = ? AND state = 'pending'")
+      .get(args.hr_item_id) as { id: string } | undefined;
+    return move
+      ? {
+          human_review,
+          review_move: { id: move.id, hr_item_id: args.hr_item_id, state: 'pending' as const },
+        }
+      : { human_review };
+  },
   // Decision 33 (MCP_SPEC §5.12): a read.
   get_step: (args, ctx) => ctx.services.checklist.getStep(ctx.read, args),
 };
