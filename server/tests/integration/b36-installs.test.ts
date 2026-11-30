@@ -269,6 +269,147 @@ describe('one install for several clients (decision 34)', () => {
   });
 });
 
+describe('one-time seeds from the approved kit (DKT-60 FR-208)', () => {
+  const SEEDS = {
+    constitution: {
+      path: 'docs/CONSTITUTION.md',
+      content: '# Recipes Constitution\n\nMission: recipes. Ünïcödé.',
+    },
+    agents_paragraph: { content: '**Recipes**: a recipe app. Read the Workflow notes first.' },
+  };
+  const push = (api: Awaited<ReturnType<typeof start>>['api'], repo: string, seeds?: unknown) =>
+    api('POST', '/api/installs', {
+      clients: ['claude', 'codex'],
+      target_kind: 'repo',
+      project: 'RCP',
+      method: 'push',
+      path: repo,
+      ...(seeds ? { seeds } : {}),
+    });
+
+  it('a push writes the constitution where absent and the paragraph above the section, outside the manifest', async () => {
+    const { api, repo } = await start();
+    const r = await push(api, repo, SEEDS);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const parts = r.body.clients as ClientPart[];
+    expect(parts[0]!.files.find((f) => f.path === 'docs/CONSTITUTION.md')).toEqual({
+      path: 'docs/CONSTITUTION.md',
+      change: 'created',
+      note: 'once, from the approved kit; not in the manifest',
+    });
+    // The constitution goes with the first client only.
+    expect(parts[1]!.files.some((f) => f.path === 'docs/CONSTITUTION.md')).toBe(false);
+    expect(readFileSync(join(repo, 'docs/CONSTITUTION.md'), 'utf8')).toBe(
+      `${SEEDS.constitution.content}\n`,
+    );
+    for (const [file, part] of [
+      ['CLAUDE.md', parts[0]!],
+      ['AGENTS.md', parts[1]!],
+    ] as const) {
+      const text = readFileSync(join(repo, file), 'utf8');
+      expect(text.startsWith(`${SEEDS.agents_paragraph.content}\n\n${DOCKET_BEGIN}\n`)).toBe(true);
+      expect(part.files.find((f) => f.path === file)!.note).toMatch(/project paragraph/);
+    }
+    for (const m of ['.claude/.docket-manifest.json', '.codex/.docket-manifest.json']) {
+      const manifest = readFileSync(join(repo, m), 'utf8');
+      expect(manifest).not.toContain('CONSTITUTION');
+      expect(manifest).not.toContain('a recipe app');
+    }
+    // The check compares only the manifest's files: the seeds aren't drift.
+    const check = await api('POST', `/api/installs/${parts[0]!.install_id}/check`);
+    expect(check.body.state).toBe('up_to_date');
+  });
+
+  it('a later install never rewrites a seed: the constitution exists, the file has text outside the markers', async () => {
+    const { api, repo } = await start();
+    expect((await push(api, repo, SEEDS)).status).toBe(200);
+    writeFileSync(join(repo, 'docs/CONSTITUTION.md'), '# Ours now\n');
+    const claude = readFileSync(join(repo, 'CLAUDE.md'), 'utf8');
+    const r = await push(api, repo, {
+      ...SEEDS,
+      agents_paragraph: { content: 'A second paragraph.' },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(readFileSync(join(repo, 'docs/CONSTITUTION.md'), 'utf8')).toBe('# Ours now\n');
+    expect(
+      (r.body.clients as ClientPart[])[0]!.files.find((f) => f.path === 'docs/CONSTITUTION.md'),
+    ).toMatchObject({
+      change: 'unchanged',
+      note: expect.stringContaining('only once'),
+    });
+    expect(readFileSync(join(repo, 'CLAUDE.md'), 'utf8')).toBe(claude);
+    expect(readFileSync(join(repo, 'CLAUDE.md'), 'utf8')).not.toContain('A second paragraph.');
+  });
+
+  it('a file with only the Docket section gets the paragraph; one with its own text, or a new CLAUDE.md importing AGENTS.md, does not', async () => {
+    const { api, repo } = await start();
+    expect((await push(api, repo)).status).toBe(200);
+    const sectionOnly = readFileSync(join(repo, 'CLAUDE.md'), 'utf8');
+    writeFileSync(
+      join(repo, 'AGENTS.md'),
+      `# Our rules\n\n${readFileSync(join(repo, 'AGENTS.md'), 'utf8')}`,
+    );
+    expect((await push(api, repo, SEEDS)).status).toBe(200);
+    expect(readFileSync(join(repo, 'CLAUDE.md'), 'utf8')).toBe(
+      `${SEEDS.agents_paragraph.content}\n\n${sectionOnly}`,
+    );
+    expect(readFileSync(join(repo, 'AGENTS.md'), 'utf8')).not.toContain('a recipe app');
+  });
+
+  it('an install without seeds writes no seed; an unsafe path or a marker in the paragraph writes nothing', async () => {
+    const { api, repo } = await start();
+    const bad = await push(api, repo, { constitution: { path: '../outside.md', content: 'x' } });
+    expect(bad.status).toBe(400);
+    expect((bad.body.error as S).message).toMatch(/can't be seeded/);
+    const marker = await push(api, repo, {
+      agents_paragraph: { content: `Hi ${DOCKET_BEGIN}` },
+    });
+    expect(marker.status).toBe(400);
+    expect(() => readFileSync(join(repo, 'CLAUDE.md'))).toThrow();
+    const plain = await push(api, repo);
+    expect(plain.status).toBe(200);
+    const paths = (plain.body.clients as ClientPart[]).flatMap((c) => c.files.map((f) => f.path));
+    expect(paths).not.toContain('docs/CONSTITUTION.md');
+    expect(readFileSync(join(repo, 'CLAUDE.md'), 'utf8').startsWith(DOCKET_BEGIN)).toBe(true);
+  });
+
+  it('a command install carries the seeds in its bundle: the constitution with the first client, the paragraph with each', async () => {
+    const { api, server } = await start(false);
+    const r = await api('POST', '/api/installs', {
+      clients: ['claude', 'codex'],
+      target_kind: 'repo',
+      project: 'RCP',
+      method: 'command',
+      seeds: SEEDS,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const token = /\/install\/([A-Za-z0-9_-]{43})/.exec(
+      (r.body.command as { bash: string }).bash,
+    )![1]!;
+    const files = untar(
+      Buffer.from(await (await server.request(`/install/${token}`)).arrayBuffer()),
+    );
+    expect(files.get('docket-install/claude/seeds.txt')).toBe('docs/CONSTITUTION.md\n');
+    expect(files.get('docket-install/claude/seed/docs/CONSTITUTION.md')).toBe(
+      `${SEEDS.constitution.content}\n`,
+    );
+    expect(files.get('docket-install/claude/seed-paragraph.md')).toBe(
+      SEEDS.agents_paragraph.content,
+    );
+    expect(files.get('docket-install/codex/seed-paragraph.md')).toBe(
+      SEEDS.agents_paragraph.content,
+    );
+    expect(files.has('docket-install/codex/seeds.txt')).toBe(false);
+    // Not in either manifest, and not in the file list the step copies.
+    for (const c of ['claude', 'codex']) {
+      expect(files.get(`docket-install/${c}/files.txt`)).not.toContain('CONSTITUTION');
+      expect(files.get(`docket-install/${c}/files/.${c}/.docket-manifest.json`)).not.toContain(
+        'CONSTITUTION',
+      );
+    }
+  });
+});
+
 describe('install state (decision 34)', () => {
   it('not installed → up to date → update available → changed outside Docket', async () => {
     const { api, repo } = await start();
