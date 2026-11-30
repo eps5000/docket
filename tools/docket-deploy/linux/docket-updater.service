@@ -1,0 +1,23 @@
+[Unit]
+Description=Docket host updater
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=exec
+User=__USER__
+SupplementaryGroups=docker
+WorkingDirectory=__APP__
+ExecStart=__NODE__ __APP__/docket-deploy.mjs serve --config __CONFIG__
+ExecStop=/bin/bash __APP__/linux/stop.sh __NODE__ __APP__/docket-deploy.mjs __CONFIG__ $MAINPID
+Restart=on-failure
+RestartSec=60
+TimeoutStopSec=190
+KillMode=process
+KillSignal=SIGTERM
+SendSIGKILL=no
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
