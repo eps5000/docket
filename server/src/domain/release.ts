@@ -19,7 +19,8 @@
  * **Gates before Review or Done** (`release_gates`): every other ticket Done,
  * canceled or moved out; no open bugs; no unsettled known gaps or partial
  * exits in the epic; its own checklist (work steps and agent checks) done;
- * every ticket added mid-flight has a reason (DKT-60 FR-402).
+ * every ticket added mid-flight has a reason (DKT-60 FR-402); the epic's
+ * postmortem is set and answers every planning miss (FR-404).
  *
  * **The epic closes when its Release is done** (`closeEpicWithRelease`).
  *
@@ -49,6 +50,7 @@ import { ensureReleaseAccept } from './human-review.js';
 import { allocateItemId } from './ids.js';
 import { activeLead, callerName, currentSteps, checkRows, type ItemRow } from './model.js';
 import { unclassifiedOf } from './midflight.js';
+import { postmortemHold } from './postmortem.js';
 import { onItemClosed } from './shared-changes.js';
 import { typeInfoOf, type TypeInfo } from './ticket-types.js';
 import type { StoredShaping } from './shaping.js';
@@ -249,6 +251,9 @@ export function releaseGates(
   if (unclassified.length > 0) {
     failed.push({ gate: 'midflight_unclassified', items: unclassified.sort(compareKeys) });
   }
+  // DKT-60 FR-404: the postmortem is set, and every planning miss is named or answered.
+  const pm = postmortemHold(db, item.epic_id);
+  if (pm) failed.push({ gate: 'postmortem_incomplete', items: [...pm.items].sort(compareKeys) });
   return failed;
 }
 
@@ -284,6 +289,10 @@ export function releaseGatesError(
         return `its own checklist isn't done: ${listed(f.items, 3)}`;
       case 'midflight_unclassified':
         return `${ticketCount(f.items.length)} added mid-flight without a reason: ${listed(f.items)} (set each with update_item midflight_reason and midflight_note)`;
+      case 'postmortem_incomplete':
+        return f.items.length === 0
+          ? `epic ${item.epic_id} has no postmortem yet (write it with update_item { id: ${item.epic_id}, postmortem }; send {} when there is nothing to report)`
+          : `the postmortem doesn't answer ${f.items.length === 1 ? 'a planning miss' : `${f.items.length} planning misses`}: ${listed(f.items)} (name each in a lesson's evidence, or answer it with a reason)`;
     }
   });
   const holds = failed.some((f) => f.gate === 'open_tickets' || f.gate === 'open_bugs');

@@ -129,6 +129,7 @@ import { epicWaits } from './epic-picks.js';
 import { epicReadiness, readinessOf, unshapedByEpic } from './epic-readiness.js';
 import { epicReleases, releaseDetails, releaseHoldOf } from './release.js';
 import { epicMidflight, midflightByEpic, selfReadiedRows } from './midflight.js';
+import { postmortemOf } from './postmortem.js';
 import { explainIdle, idleDay, idleTickets } from './idle.js';
 import { reportedBranches } from './radar.js';
 import { producersByItem, storedActivity, storedStatusUpdate } from './run-activity.js';
@@ -2111,6 +2112,11 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
         row.type === 'Epic' ? epicWaits(r.db, index, [row.id]).get(row.id) : undefined;
       const epicReady = epicReadiness(r.db, row);
       const epicAdded = epicMidflight(r.db, row);
+      // DKT-60 FR-405: the epic's postmortem, or null once it started and before it's written.
+      const postmortem = row.type === 'Epic' ? postmortemOf(r.db, row.id) : undefined;
+      const showPostmortem =
+        postmortem !== undefined &&
+        (postmortem !== null || row.status === 'progress' || row.status === 'review');
       // Decision 67: an epic's Release and what holds it, or what holds a Release.
       const release = row.type === 'Epic' ? releaseDetails(r.db, [row.id]).get(row.id) : undefined;
       const releaseHold = releaseHoldOf(r.db, row);
@@ -2138,6 +2144,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
         ...(itemWait ? { item_wait: itemWait } : {}),
         ...(epicReady ? { epic_readiness: epicReady } : {}),
         ...(epicAdded ? { epic_midflight: epicAdded } : {}),
+        ...(showPostmortem ? { epic_postmortem: postmortem } : {}),
         ...(release ? { release } : {}),
         ...(releaseHold ? { release_hold: releaseHold } : {}),
       };

@@ -230,7 +230,7 @@ describe('templates and the onboarding kit (FR-201, FR-203, FR-207, FR-208)', ()
 });
 
 describe('slices 2-4 fields answer "not available yet" until their tickets land', () => {
-  it('update_item postmortem (DKT-89), also in apply_batch; midflight_reason is live (DKT-88)', async () => {
+  it('update_item midflight_reason (DKT-88) and postmortem (DKT-89) are live, also in apply_batch', async () => {
     h = await startHarness();
     const v = version('RCP-17');
     // DKT-88 landed: a ticket that wasn't added mid-flight has no reason to set.
@@ -243,13 +243,19 @@ describe('slices 2-4 fields answer "not available yet" until their tickets land'
       }),
       'validation',
     );
+    // DKT-89 landed: a postmortem belongs to an Epic, and its shape is checked by the service.
+    expectToolError(
+      await h.call('update_item', { id: 'RCP-17', expected_version: v, postmortem: {} }),
+      'validation',
+    );
     const epic = version('RCP-1');
-    notAvailable(
-      expectToolError(
-        await h.call('update_item', { id: 'RCP-1', expected_version: epic, postmortem: {} }),
-        'unavailable',
-      ),
-      'update_item postmortem',
+    expectToolError(
+      await h.call('update_item', {
+        id: 'RCP-1',
+        expected_version: epic,
+        postmortem: { lessons: [{ text: 'x', cause_step: 'luck', route: 'note' }] },
+      }),
+      'validation',
     );
     const batch = expectOk(
       await h.call('apply_batch', {
@@ -261,10 +267,10 @@ describe('slices 2-4 fields answer "not available yet" until their tickets land'
         ],
       }),
     ).structured as { results: { ok: boolean; error?: ToolErrorShape }[] };
-    expect(batch.results[0]!.ok).toBe(false);
-    expect(batch.results[0]!.error?.code).toBe('unavailable');
-    expect(version('RCP-17')).toBe(v);
+    expect(batch.results[0]!.ok).toBe(true);
+    // The postmortem writes its own event, not the epic's fields.
     expect(version('RCP-1')).toBe(epic);
+    expect(version('RCP-17')).toBe(v);
     // Their shapes are checked first.
     expectToolError(
       await h.call('update_item', {

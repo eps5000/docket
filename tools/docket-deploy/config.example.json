@@ -7,5 +7,6 @@
   "devEnv": { "TZ": "America/Chicago" },
   "minFreeRamGiB": 1.5,
   "runsRule": "quiet",
+  "includePrereleases": false,
   "devStage": "required"
 }

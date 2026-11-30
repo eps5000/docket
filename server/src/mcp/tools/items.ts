@@ -7,7 +7,6 @@
  * `unavailable` ("Not implemented yet: <tool>"). The slice that owns a tool
  * implements the service; registration, schemas and copy stay as they are.
  */
-import { notAvailableYet } from '@docket/shared';
 import { serviceArgs, type ToolHandlers } from '../register.js';
 import { recordRejection } from './runs.js';
 
@@ -19,12 +18,7 @@ export const itemsHandlers: Pick<
     item: ctx.mutate((w) => ctx.services.items.create(w, serviceArgs(args))),
   }),
   update_item: (args, ctx) => ({
-    item: ctx.mutate((w) => {
-      // DKT-60 FR-403 (contract DKT-73): the postmortem is DKT-89's; until it lands the field
-      // answers "not available yet". Here, not in items.ts, so apply_batch refuses it too.
-      if (args.postmortem !== undefined) notAvailableYet('update_item postmortem');
-      return ctx.services.items.update(w, serviceArgs(args));
-    }),
+    item: ctx.mutate((w) => ctx.services.items.update(w, serviceArgs(args))),
   }),
   set_status: (args, ctx) => {
     try {

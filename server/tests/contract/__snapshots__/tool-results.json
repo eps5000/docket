@@ -4036,6 +4036,215 @@
             ],
             "additionalProperties": false
           },
+          "postmortem": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "epic": {
+                    "type": "string"
+                  },
+                  "midflight": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "integer"
+                    }
+                  },
+                  "coverage_gaps": {
+                    "type": "integer"
+                  },
+                  "signals": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "number"
+                    }
+                  },
+                  "lessons": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "string"
+                        },
+                        "cause_step": {
+                          "type": "string",
+                          "enum": [
+                            "spec",
+                            "clarify",
+                            "plan",
+                            "breakdown",
+                            "readiness_check",
+                            "implementation",
+                            "review",
+                            "release",
+                            "coordination",
+                            "other"
+                          ]
+                        },
+                        "tags": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "scope",
+                              "seams",
+                              "sizing",
+                              "dependencies",
+                              "evidence",
+                              "parking",
+                              "roles",
+                              "tooling",
+                              "environment"
+                            ]
+                          }
+                        },
+                        "evidence": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "route": {
+                          "type": "string",
+                          "enum": [
+                            "note",
+                            "project"
+                          ]
+                        },
+                        "proposal_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "proposal_state": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "recurring": {
+                          "type": "boolean"
+                        },
+                        "recurring_in": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "proposal_target": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "text",
+                        "cause_step",
+                        "tags",
+                        "evidence",
+                        "route",
+                        "proposal_id",
+                        "proposal_state",
+                        "recurring"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "answers": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "item": {
+                          "type": "string"
+                        },
+                        "lesson": {
+                          "anyOf": [
+                            {
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "reason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "item",
+                        "lesson",
+                        "reason"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "planning_misses": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "item": {
+                          "type": "string"
+                        },
+                        "note": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "item",
+                        "note"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "unanswered": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "set_by": {
+                    "type": "string"
+                  },
+                  "set_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "epic",
+                  "midflight",
+                  "coverage_gaps",
+                  "signals",
+                  "lessons",
+                  "answers",
+                  "set_by",
+                  "set_at"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "finished_partly": {
             "type": "object",
             "properties": {

@@ -29,7 +29,8 @@ import {
   type WorkStepState,
 } from './enums.js';
 import type { ToolErrorShape } from './errors.js';
-import { untriagedText, type EpicMidflight } from './midflight.js';
+import { midflightReasonWords, untriagedText, type EpicMidflight } from './midflight.js';
+import type { EpicPostmortem } from './postmortem.js';
 import { fillSummary, TOOL_SUMMARIES } from './mcp-copy.js';
 import { LIMITS } from './mcp/limits.js';
 import type { ToolName, ToolOutput } from './mcp/tools.js';
@@ -628,6 +629,52 @@ export function midflightLines(m: EpicMidflight, ticket: string | null): string[
 }
 
 /**
+ * DKT-60 FR-405: an epic's postmortem: mid-flight counts, signals, each
+ * lesson with its proposal state and recurring mark, and the planning misses
+ * nothing answers yet. `null`: started, not written yet.
+ */
+export function postmortemLines(pm: EpicPostmortem | null, epic: string): string[] {
+  if (!pm)
+    return [
+      `${I1}postmortem: not written yet; the Release waits for it (update_item { id: ${epic}, postmortem } in the Release run; {} when there is nothing to report)`,
+    ];
+  const counts = Object.entries(pm.midflight)
+    .filter(([, n]) => n > 0)
+    .map(([r, n]) => `${n} ${r === 'none' ? 'without a reason' : midflightReasonWords(r)}`);
+  const signals = Object.entries(pm.signals).map(([k, n]) => `${k.replace(/_/g, ' ')} ${n}`);
+  const head = [
+    `${I1}postmortem by ${pm.set_by}`,
+    counts.length ? `mid-flight: ${counts.join(', ')}` : 'nothing added mid-flight',
+    `coverage gaps ${pm.coverage_gaps}`,
+    ...(signals.length ? [`signals: ${signals.join(', ')}`] : []),
+  ].join(SEP);
+  const lessons = pm.lessons.map((l, i) => {
+    const tags = l.tags.length ? `; ${l.tags.join(', ')}` : '';
+    const route =
+      l.route === 'project'
+        ? `project ${l.proposal_id} ${l.proposal_state ?? 'not found'}`
+        : 'note';
+    const ev = l.evidence.length ? ` (evidence ${l.evidence.join(', ')})` : '';
+    const rec = l.recurring ? `${SEP}recurring, also in ${(l.recurring_in ?? []).join(', ')}` : '';
+    return `${I1}- lesson ${i + 1} [${l.cause_step}${tags}] ${route}: ${truncate(l.text, 200)}${ev}${rec}`;
+  });
+  const answers = pm.answers.map((a) =>
+    a.lesson ? `${a.item} lesson ${a.lesson}` : `${a.item}: ${truncate(a.reason ?? '', 80)}`,
+  );
+  const left = pm.unanswered ?? [];
+  return [
+    head,
+    ...(pm.lessons.length ? lessons : [`${I1}- no lessons`]),
+    ...(answers.length ? [`${I1}answers: ${answers.join('; ')}`] : []),
+    ...(left.length
+      ? [
+          `${I1}not answered, holding the Release: ${left.join(', ')} (name each in a lesson's evidence or answer it)`,
+        ]
+      : []),
+  ];
+}
+
+/**
  * Decision 65: "needs shaping: no outcome and shared changes not declared ·
  * the owner asked: …", and how to shape it.
  */
@@ -824,6 +871,8 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
   // DKT-60 FR-405: why each ticket joined the started epic.
   if (ctx.midflight)
     lines.push(...midflightLines(ctx.midflight, it.type === 'Epic' ? null : it.id));
+  // DKT-60 FR-405: the epic's postmortem.
+  if (ctx.postmortem !== undefined) lines.push(...postmortemLines(ctx.postmortem, it.id));
   // Decision 61: what the last lead left, never cut.
   if (ctx.finished_partly) {
     const p = ctx.finished_partly;

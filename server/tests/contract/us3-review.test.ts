@@ -643,6 +643,11 @@ describe('packets built from documents (DKT-60 FR-115)', () => {
     h.server.runtime.db.sqlite
       .prepare("UPDATE items SET status = 'ready', shared_none_at = updated_at WHERE id IN (?, ?)")
       .run(epic, release);
+    // DKT-60 FR-404: a design-only epic with nothing to report sets an empty postmortem.
+    const { version } = h.server.runtime.db.sqlite
+      .prepare('SELECT version FROM items WHERE id = ?')
+      .get(epic) as { version: number };
+    expectOk(await h.call('update_item', { id: epic, expected_version: version, postmortem: {} }));
     const rel = ok(await h.call('claim_lead', { id: release, agent_label: 'releaser' })) as {
       run_id: string;
     };

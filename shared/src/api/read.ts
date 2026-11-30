@@ -35,6 +35,7 @@ import { itemWaitSchema } from '../wait-kind.js';
 import { epicReadinessSchema } from '../epic-readiness.js';
 import { releaseDetailSchema, releaseHoldSchema } from '../release.js';
 import { epicMidflightSchema } from '../midflight.js';
+import { epicPostmortemSchema } from '../postmortem.js';
 import { problemAckSchema, problemExplanationSchema, resolutionRowSchema } from './problems.js';
 import { reviewMoveRowSchema } from './review.js';
 import {
@@ -562,6 +563,11 @@ export const itemDetailResponse = jsonResponse({
   epic_readiness: epicReadinessSchema.optional(),
   /** Decision 62 (optional): an open epic's tickets added after it started, and how many are untriaged. */
   epic_midflight: epicMidflightSchema.optional(),
+  /**
+   * DKT-60 FR-405 (DKT-89, optional): on an epic, its postmortem; null once it
+   * started and before the producer writes it.
+   */
+  epic_postmortem: epicPostmortemSchema.nullable().optional(),
   /** Decision 67 (on an epic): its Release, and the open tickets and bugs that hold it. */
   release: releaseDetailSchema.optional(),
   /** Decision 67 (on a Release): the other open tickets and bugs in its epic that hold it. */
