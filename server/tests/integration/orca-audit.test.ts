@@ -989,7 +989,7 @@ describe('Docket dispatch resource reconciliation', () => {
     ).toContainEqual(expect.objectContaining({ protected_hold: true, artifacts: 'private' }));
   });
 
-  it('enforces two active Orca ticket workers per Epic', () => {
+  it('enforces four active ticket workers per Epic, including undispatched claims', () => {
     const epic = d.write(worker, (w, s) =>
       s.items.create(w, {
         project: 'GF',
@@ -1014,21 +1014,16 @@ describe('Docket dispatch resource reconciliation', () => {
       forceStatus(d, other, 'ready');
       return other;
     };
-    const second = next();
-    d.write(worker, (w, s) =>
-      s.runs.claim(w, {
-        id: second,
-        orchestrator: { name: 'orca', dispatch_id: 'ctx_second' },
-      }),
-    );
-    const third = next();
+    for (let n = 0; n < 3; n += 1) {
+      d.write(worker, (w, s) => s.runs.claim(w, { id: next() }));
+    }
+    const fifth = next();
     expect(() =>
       d.write(worker, (w, s) =>
         s.runs.claim(w, {
-          id: third,
-          orchestrator: { name: 'orca', dispatch_id: 'ctx_third' },
+          id: fifth,
         }),
       ),
-    ).toThrow('admission is full');
+    ).toThrow('already has 4 active runs');
   });
 });

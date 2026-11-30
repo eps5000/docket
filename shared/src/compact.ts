@@ -1382,7 +1382,7 @@ function renderDigest(d: Digest, now: Date): string {
     ].join('\n');
   if (parts.every((p) => p.total === 0)) {
     if (d.paused) return top.join('\n');
-    return `${head}\n${d.since === null ? 'Nothing to act on.' : `No changes since ${d.since}.`}`;
+    return `${top.join('\n')}\n${d.since === null ? 'Nothing to act on.' : `No changes since ${d.since}.`}`;
   }
   let text = build();
   while (text.length > DIGEST_MAX_CHARS) {
