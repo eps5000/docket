@@ -54,6 +54,12 @@ describe('CSRF', () => {
     expect(csrfToken('theme=dark')).toBeNull();
     expect(csrfToken('')).toBeNull();
     expect(readCookie('docket_csrf', 'xdocket_csrf=nope; docket_csrf=yes')).toBe('yes');
+    expect(
+      csrfToken(
+        'docket_csrf=old; docket_csrf_7445=right; docket_csrf_7446=other',
+        'docket_csrf_7445',
+      ),
+    ).toBe('right');
   });
 
   it('sends X-Docket-CSRF on mutations, from the cookie', async () => {
@@ -64,6 +70,30 @@ describe('CSRF', () => {
     expect(sent[0]!.url).toBe('/api/items/RCP-3/archive');
     expect(sent[0]!.headers['X-Docket-CSRF']).toBe('abc123-_x');
     expect(sent[0]!.body).toEqual({});
+  });
+
+  it('learns the server-selected CSRF cookie name for Update, cancel, and acknowledge', async () => {
+    const { sent, fetch: record } = fakeFetch(200, {});
+    const fetch = (async (url: string, init: RequestInit) => {
+      await record(url, init);
+      return new Response('{}', {
+        status: 200,
+        headers: { 'X-Docket-CSRF-Cookie': 'docket_csrf_instance_a' },
+      });
+    }) as typeof globalThis.fetch;
+    const client = createApiClient({
+      fetch,
+      cookies: () => 'docket_csrf=legacy; docket_csrf_instance_a=right',
+    });
+    await client['updater.get']({});
+    await client['updater.request']({ body: { version: '99.0.0', when: 'quiet' } });
+    await client['updater.cancel']({});
+    await client['updater.acknowledge']({});
+    expect(sent.slice(1).map((r) => r.headers['X-Docket-CSRF'])).toEqual([
+      'right',
+      'right',
+      'right',
+    ]);
   });
 
   it('sends no CSRF header on reads', async () => {

@@ -440,11 +440,17 @@ function readOrCreate(path: string, generate: () => string): string {
 export class SecretStore {
   private token: string;
   private key: string;
+  private browserId: string;
 
   constructor(private readonly config: Config) {
     ensureDataDirs(config);
     this.token = config.tokenFromEnv ?? readOrCreate(config.paths.agentToken, generateAgentToken);
     this.key = readOrCreate(config.paths.ownerKey, generateOwnerKey);
+    // Non-secret, stable across container replacement; a copied volume is also
+    // separated by its configured primary Host when cookie names are derived.
+    this.browserId = readOrCreate(join(config.paths.secrets, 'browser-instance-id'), () =>
+      randomBytes(16).toString('hex'),
+    );
   }
 
   agentToken(): string {
@@ -453,6 +459,10 @@ export class SecretStore {
 
   ownerKey(): string {
     return this.key;
+  }
+
+  browserInstanceId(): string {
+    return this.browserId;
   }
 
   /** Replace the owner key on disk and in memory. Callers end all owner sessions. */

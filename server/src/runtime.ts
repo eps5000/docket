@@ -91,7 +91,7 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
     bus,
     write,
     changes: new ChangeWaiters(db, bus),
-    sessions: new OwnerSessions({ db, secrets, clock }),
+    sessions: new OwnerSessions({ db, secrets, clock, canonicalHost: config.allowedHosts[0]! }),
     services,
     mcp: new McpHub({
       version: APP_VERSION,
