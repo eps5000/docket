@@ -101,6 +101,20 @@ describe('DKT-121 settled-question preflight', () => {
     }
     expect(countQuestions()).toBe(0);
   });
+
+  it('does not treat an unconfirmed relayed instruction as settled', () => {
+    d.write(d.agent('claude'), (w, s) =>
+      s.decisions.publish(w, {
+        project: 'RCP',
+        scope: { kind: 'item', id: 'RCP-17' },
+        title: 'Retry attempt limit',
+        decision: 'Retry attempts stop after three failures.',
+        provenance: 'relayed',
+        relayed_from: 'Owner message received today.',
+      }),
+    );
+    expect(ask('Which retry attempt limit should we use?').question_id).toMatch(/^q_/);
+  });
 });
 
 describe('DKT-121 producer-directed notes', () => {
