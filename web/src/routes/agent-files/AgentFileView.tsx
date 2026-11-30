@@ -287,13 +287,16 @@ function FileBody({
     setDiff({ from: from.id, to: to.id });
   };
 
-  const usingLine = project
-    ? copy
-      ? `${possessive(pName)} agents use ${possessive(pName)} copy.`
-      : `${possessive(pName)} agents use the default${edited ? ' (edited)' : ''}.`
-    : edited
-      ? 'Every project uses this default, unless it has its own copy.'
-      : 'Every project uses Docket’s version, unless it has its own copy.';
+  const usingLine =
+    d.kind === 'template'
+      ? `Onboarding uses ${edited ? 'this edited default' : 'Docket’s version'} for every new project. Projects edit their own copies after approval.`
+      : project
+        ? copy
+          ? `${possessive(pName)} agents use ${possessive(pName)} copy.`
+          : `${possessive(pName)} agents use the default${edited ? ' (edited)' : ''}.`
+        : edited
+          ? 'Every project uses this default, unless it has its own copy.'
+          : 'Every project uses Docket’s version, unless it has its own copy.';
 
   return (
     <div className="card afv">
@@ -306,7 +309,9 @@ function FileBody({
             ? 'Skill'
             : d.kind === 'guide'
               ? 'Onboarding guide: onboard_project and the onboard prompt send it; it isn’t installed'
-              : 'AGENTS.md / CLAUDE.md block'}
+              : d.kind === 'template'
+                ? 'Template for new projects: onboarding uses it; it isn’t installed'
+                : 'AGENTS.md / CLAUDE.md block'}
         </span>
         {project ? (
           copy ? (

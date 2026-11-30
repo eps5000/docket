@@ -173,6 +173,11 @@ describe('bundled loading (startup)', () => {
       'skill:docket-producer',
       'skill:docket-review-packet',
       'skill:docket-worker',
+      // DKT-60 FR-201: the kit's templates.
+      'template:agents-paragraph',
+      'template:constitution',
+      'template:reconciliation',
+      'template:workflow',
     ]);
     // Decision 66: every reference file is an agent file of its own.
     expect(keys.filter((k) => k.includes('--')).sort()).toEqual(shippedReferences());
@@ -280,7 +285,8 @@ describe('bundled loading (startup)', () => {
       mkdirSync(join(tmp.dir, 'skills', 'no-file'), { recursive: true });
       const { files, problems } = readBundledFiles(tmp.dir);
       expect(files.map((f) => f.key)).toEqual(['skill:good-one']);
-      expect(problems).toHaveLength(3);
+      // Bad_Name, the block, the guide and the kit's four templates (DKT-60 FR-201).
+      expect(problems).toHaveLength(7);
       expect(problems.join('\n')).toMatch(/Bad_Name/);
       expect(problems.join('\n')).toMatch(/AGENTS-docket\.md is missing/);
       expect(problems.join('\n')).toMatch(/ONBOARDING-guide\.md is missing/);
@@ -292,7 +298,7 @@ describe('bundled loading (startup)', () => {
   it('syncBundledFiles loads the checkout into a runtime, then is a no-op', () => {
     const lines: string[] = [];
     const rt = { ...d.server.runtime, log: (l: string) => lines.push(l) };
-    expect(syncBundledFiles(rt).added).toHaveLength(9 + shippedReferences().length);
+    expect(syncBundledFiles(rt).added).toHaveLength(13 + shippedReferences().length);
     expect(syncBundledFiles(rt).added).toEqual([]);
     expect(lines).toEqual([]);
   });

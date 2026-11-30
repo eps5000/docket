@@ -177,6 +177,21 @@ test.describe('Agent files (US13)', () => {
       await expect(fileRow(page, key).getByText('Docket’s version')).toBeVisible();
     }
 
+    // DKT-60 FR-201: the image ships the kit's templates, listed apart with their version labels.
+    const templates = page.getByRole('table', { name: 'Templates for new projects' });
+    await expect(templates.getByRole('row')).toHaveCount(5);
+    for (const [key, name, label] of [
+      ['template:workflow', 'Workflow notes', 'Docket default 1.0'],
+      ['template:constitution', 'Constitution', 'starter 1.0.0'],
+      ['template:agents-paragraph', 'AGENTS.md paragraph', 'paragraph 1.0'],
+      ['template:reconciliation', 'Reconciliation ticket', 'reconciliation 1.0'],
+    ] as const) {
+      const r = fileRow(page, key);
+      await expect(r.getByRole('link', { name })).toBeVisible();
+      await expect(r.locator('[data-template-version]')).toHaveText(label);
+      await expect(r.getByText('Docket’s version')).toBeVisible();
+    }
+
     await fileRow(page, 'skill:docket-worker').getByRole('link', { name: 'docket-worker' }).click();
     await expect(page).toHaveURL(/file=skill%3Adocket-worker/);
     const v = view(page);

@@ -43,9 +43,14 @@ import { createHash } from 'node:crypto';
 import {
   CONNECTION_KEY,
   ONBOARDING_GUIDE_KEY,
+  TEMPLATE_KEYS,
+  TEMPLATE_NAMES,
   ToolError,
   agentFileLabel,
   isScriptKey,
+  isTemplateKey,
+  notesDefaultVersion,
+  templateVersionLabel,
   scriptNameOf,
   skillKeyParts,
   type AgentFileDetail,
@@ -54,6 +59,7 @@ import {
   type AgentFileVersion,
   type AgentFileVersionRef,
   type EditableAgentFileLayer,
+  type TemplateKey,
   type Workflow,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
@@ -109,28 +115,53 @@ const LAYER_NAMES: Record<AgentFileLayer, string> = {
  */
 export function agentFileName(key: string): string {
   if (key === ONBOARDING_GUIDE_KEY) return 'Onboarding guide';
+  if (isTemplateKey(key)) return TEMPLATE_NAMES[key];
   // The project connection file (decision 32): .mcp.json or .codex/config.toml.
   if (key === CONNECTION_KEY) return 'Connection file';
   if (isScriptKey(key)) return scriptNameOf(key);
   return agentFileLabel(key);
 }
 
-const kindOf = (key: string): 'skill' | 'agents_block' | 'guide' =>
-  key.startsWith('skill:') ? 'skill' : key === ONBOARDING_GUIDE_KEY ? 'guide' : 'agents_block';
+const kindOf = (key: string): 'skill' | 'agents_block' | 'guide' | 'template' =>
+  key.startsWith('skill:')
+    ? 'skill'
+    : key === ONBOARDING_GUIDE_KEY
+      ? 'guide'
+      : isTemplateKey(key)
+        ? 'template'
+        : 'agents_block';
 
-const KIND_ORDER = { skill: 0, agents_block: 1, guide: 2 } as const;
+const KIND_ORDER = { skill: 0, agents_block: 1, guide: 2, template: 3 } as const;
 
-/** Skills by name, then the AGENTS.md block, then the onboarding guide. */
+/** Skills by name, then the AGENTS.md block, the onboarding guide, then the templates in their order. */
 function compareKeys(a: string, b: string): number {
-  return KIND_ORDER[kindOf(a)] - KIND_ORDER[kindOf(b)] || (a < b ? -1 : a > b ? 1 : 0);
+  const byKind = KIND_ORDER[kindOf(a)] - KIND_ORDER[kindOf(b)];
+  if (byKind) return byKind;
+  if (isTemplateKey(a) && isTemplateKey(b)) {
+    return TEMPLATE_KEYS.indexOf(a) - TEMPLATE_KEYS.indexOf(b);
+  }
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /**
  * Whether a key is installed into repos. The onboarding guide (decision 31) is
- * served by onboard_project and the `onboard` prompt instead: installs, drift,
- * the check script and get_agent_files leave it out, and it can't be proposed.
+ * served by onboard_project and the `onboard` prompt instead, and the kit's
+ * templates (DKT-60 FR-201) are used by onboarding: installs, drift, the
+ * check script and get_agent_files leave them out, and they can't be proposed.
  */
-export const isInstalledKey = (key: string): boolean => key !== ONBOARDING_GUIDE_KEY;
+export const isInstalledKey = (key: string): boolean =>
+  key !== ONBOARDING_GUIDE_KEY && !isTemplateKey(key);
+
+/** DKT-60 FR-201: a template is edited only as the default, never per project. */
+function refuseTemplateCopy(key: string, project: string | null): void {
+  if (project && isTemplateKey(key)) {
+    throw new ToolError(
+      'validation',
+      `${agentFileName(key)} is a template for new projects, so it has no project copy. Edit the default, or edit ${project}'s own files.`,
+      { details: { field: 'layer' } },
+    );
+  }
+}
 
 /** Who wrote a version: the owner, the system (bundled loads), or an agent's client. */
 function authorOf(actor: Actor): string {
@@ -415,6 +446,7 @@ export function saveAgentFileEdit(
 ): { file_id: string; version: AgentFileVersion; inverse: InverseOp[] } {
   const layer: EditableAgentFileLayer = input.project ? 'project' : 'service';
   if (input.project) requireProject(w.db, input.project);
+  refuseTemplateCopy(input.key, input.project);
   const bundledRow = fileRow(w.db, input.key, 'bundled', null);
   const bundled = versionById(w.db, bundledRow?.current_version_id ?? null);
   if (!bundled) {
@@ -609,6 +641,69 @@ export function currentWorkflow(
   return { project, version_no: row.version_no, content_md: row.content_md };
 }
 
+/**
+ * DKT-60 FR-201: a template's current default (the owner's edit, else Docket's
+ * version) and its version label ("Docket default 1.0", "starter 1.0.0"), or
+ * null when it isn't loaded. Onboarding's kit reports these labels.
+ */
+export function templateDefault(
+  db: Db,
+  key: TemplateKey,
+): { content: string; label: string | null } | null {
+  const content = effectiveText(db, key, null);
+  return content === null ? null : { content, label: templateVersionLabel(key, content) };
+}
+
+/** A project's effective Workflow notes (DKT-60 FR-201, FR-202). */
+export interface EffectiveNotes {
+  project: string;
+  /** `project`: its own non-empty notes; `default`: it has none, so Docket's default applies. */
+  source: 'project' | 'default';
+  content_md: string;
+  /** The project's notes version; 0 for the default. */
+  version_no: number;
+  /**
+   * The default these notes are, or are based on ("Docket default 1.0"): for
+   * the default, `template:workflow`'s label; for a project's notes, the
+   * recorded `default_version`, else their title line; null when they name none.
+   */
+  default_version: string | null;
+}
+
+/**
+ * A project's effective Workflow notes: its own current, non-empty version,
+ * else Docket's default (`template:workflow`, the owner's edit or Docket's
+ * version) with source `default` and its label. Null only when the project
+ * has none and no default is loaded.
+ */
+export function effectiveNotes(db: Db, project: string): EffectiveNotes | null {
+  const row = db.sqlite
+    .prepare(
+      `SELECT version_no, content_md, default_version FROM project_workflows WHERE project_key = ?
+       ORDER BY version_no DESC LIMIT 1`,
+    )
+    .get(project) as
+    { version_no: number; content_md: string; default_version: string | null } | undefined;
+  if (row && row.content_md.trim() !== '') {
+    return {
+      project,
+      source: 'project',
+      content_md: row.content_md,
+      version_no: row.version_no,
+      default_version: row.default_version ?? notesDefaultVersion(row.content_md),
+    };
+  }
+  const dflt = templateDefault(db, 'template:workflow');
+  if (!dflt || dflt.content.trim() === '') return null;
+  return {
+    project,
+    source: 'default',
+    content_md: dflt.content,
+    version_no: 0,
+    default_version: dflt.label,
+  };
+}
+
 function conflict(what: string, current: number, sent: number, state: unknown): ToolError {
   return new ToolError(
     'conflict',
@@ -695,6 +790,7 @@ export function createAgentFilesService(_deps: ServiceDeps): AgentFilesService {
     put(w, input) {
       const project = input.layer === 'project' ? (input.project ?? null) : null;
       if (project) requireProject(w.db, project);
+      refuseTemplateCopy(input.key, project);
       const bundledRow = fileRow(w.db, input.key, 'bundled', null);
       const bundled = versionById(w.db, bundledRow?.current_version_id ?? null);
       if (!bundled) {

@@ -59,6 +59,12 @@ COPY --chown=root:root design/sample-data.json /app/design/sample-data.json
 COPY --chown=root:root skills/ /app/skills/
 COPY --chown=root:root docs/templates/AGENTS-docket.md /app/docs/templates/AGENTS-docket.md
 COPY --chown=root:root docs/templates/ONBOARDING-guide.md /app/docs/templates/ONBOARDING-guide.md
+# The kit's templates (DKT-60 FR-201): bundled agent files template:workflow,
+# template:constitution, template:agents-paragraph and template:reconciliation.
+COPY --chown=root:root docs/templates/WORKFLOW-starter.md /app/docs/templates/WORKFLOW-starter.md
+COPY --chown=root:root docs/templates/CONSTITUTION-starter.md /app/docs/templates/CONSTITUTION-starter.md
+COPY --chown=root:root docs/templates/AGENTS-paragraph.md /app/docs/templates/AGENTS-paragraph.md
+COPY --chown=root:root docs/templates/RECONCILIATION.md /app/docs/templates/RECONCILIATION.md
 
 # `docket owner-key | agent-token | seed sample` (BUILD_SPEC §3, MCP_SPEC §11).
 RUN printf '#!/bin/sh\nexec node /app/server/dist/cli/index.js "$@"\n' > /usr/local/bin/docket \
