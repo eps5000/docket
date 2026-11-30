@@ -11,28 +11,28 @@
  *   gate:swap, swap, readback       production changes; then read it back
  *
  * Gates are re-read before every stage that acts. Exit 0 deployed, 10 nothing to
- * do, 2 held. Until rollback lands (DKT-105) a failed swap or readback also exits
- * 2, with the previous image ID in the result line for a manual return.
+ * do, 2 held, 3 rolled back, or 4 rollback failed.
  */
 import { takeBackup } from './backup.mjs';
 import { baselineOf } from './census.mjs';
 import { devStage } from './dev-stage.mjs';
 import { ciState, expectedAt, imageDigest, resolveCommit } from './expect.mjs';
 import { readGates } from './gates.mjs';
-import { shortSha } from './proc.mjs';
+import { mcpTools, shortSha } from './proc.mjs';
 import { readback } from './readback.mjs';
+import { recoverySteps, rollback } from './rollback.mjs';
 import {
   composeUp,
-  currentImage,
   imageRef,
   liveImageRef,
   preflight,
+  previousImage,
   pullImage,
   readOverride,
   writePin,
 } from './swap.mjs';
 
-export const EXIT = { deployed: 0, nothing: 10, held: 2 };
+export const EXIT = { deployed: 0, nothing: 10, held: 2, rolledBack: 3, rollbackFailed: 4 };
 
 class Stop extends Error {
   constructor(code, stage, result, detail, data) {
@@ -113,6 +113,7 @@ export async function runDeploy(sys, cfg, opts = {}) {
 
     const first = await gate('start');
     baseline = baselineOf(first.census);
+    const previousMigrations = first.census.migrations;
 
     const pin = writePin(sys, cfg, ref_, sha);
     const mounts = await step('preflight', () => preflight(sys, cfg, ref_, pin));
@@ -135,6 +136,7 @@ export async function runDeploy(sys, cfg, opts = {}) {
     await gate('backup');
     const backup = await step('backup', () => takeBackup(sys, cfg));
     summary.backup = backup.archive;
+    summary.backup_at = new Date(sys.now()).toISOString();
     line(
       'backup',
       'pass',
@@ -157,28 +159,79 @@ export async function runDeploy(sys, cfg, opts = {}) {
     }
 
     await gate('swap');
-    const previous = await step('swap', () => currentImage(sys, cfg));
-    summary.previous_image = previous;
-    await step(
-      'swap',
-      () => composeUp(sys, cfg, pin),
-      (e) => new Stop(EXIT.held, 'swap', 'fail', msg(e), { previous_image: previous }),
-    );
-    line('swap', 'pass', `compose up with ${pin}`);
-
-    const rb = await readback(sys, cfg, {
-      ref: ref_,
-      expected,
-      baseline,
-      ownRun,
-      overrideBefore,
-      readOverride: () => readOverride(sys, cfg),
-    });
-    if (rb.holds.length) {
-      throw new Stop(EXIT.held, 'readback', 'fail', rb.holds.join('; '), {
-        ...rb.facts,
-        previous_image: previous,
+    const previous = await step('swap', () => previousImage(sys, cfg));
+    const previousTools = await step('swap', () => mcpTools(sys, cfg.url));
+    summary.previous_image = previous.id;
+    summary.previous_digest = previous.ref;
+    let rb;
+    let failedStage = 'swap';
+    try {
+      await composeUp(sys, cfg, pin);
+      line('swap', 'pass', `compose up with ${pin}`);
+      failedStage = 'readback';
+      rb = await readback(sys, cfg, {
+        ref: ref_,
+        expected,
+        baseline,
+        ownRun,
+        overrideBefore,
+        readOverride: () => readOverride(sys, cfg),
       });
+      if (rb.holds.length) throw new Error(rb.holds.join('; '));
+    } catch (failure) {
+      const reason = msg(failure);
+      const restorePoint = { backup: backup.archive, at: summary.backup_at };
+      line(failedStage, 'fail', reason, {
+        previous_image: previous.id,
+        restore_point: restorePoint,
+      });
+      const lostSeconds = Math.max(
+        0,
+        Math.ceil((sys.now() - Date.parse(summary.backup_at)) / 1000),
+      );
+      const data = {
+        ...summary,
+        failed_stage: failedStage,
+        failing_check: reason,
+        restore_point: restorePoint,
+        writes_after_backup: `Writes after ${summary.backup_at} (up to ${lostSeconds} seconds) may be lost.`,
+      };
+      try {
+        const receipt = await rollback(sys, cfg, {
+          previousRef: previous.ref,
+          archive: backup.archive,
+          verify: async () => {
+            const old = await readback(sys, cfg, {
+              ref: previous.ref,
+              expected: { migrations: previousMigrations, tools: previousTools.length },
+              baseline,
+              ownRun,
+              overrideBefore,
+              readOverride: () => readOverride(sys, cfg),
+            });
+            if (old.holds.length) throw new Error(old.holds.join('; '));
+            return old.facts;
+          },
+        });
+        line('rollback', 'pass', `restored ${previous.ref} from ${backup.archive}`, receipt);
+        throw new Stop(EXIT.rolledBack, 'result', 'rolled_back', reason, {
+          ...data,
+          ...receipt,
+          exit: EXIT.rolledBack,
+        });
+      } catch (err) {
+        if (err instanceof Stop) throw err;
+        const detail = `rollback failed at ${err.stage ?? 'unknown'}: ${msg(err)}`;
+        line('rollback', 'fail', detail, {
+          ...data,
+          recovery_steps: recoverySteps(cfg, previous.ref, backup.archive, err.pin),
+        });
+        throw new Stop(EXIT.rollbackFailed, 'result', 'rollback_failed', detail, {
+          ...data,
+          recovery_steps: recoverySteps(cfg, previous.ref, backup.archive, err.pin),
+          exit: EXIT.rollbackFailed,
+        });
+      }
     }
     line('readback', 'pass', `running ${shortSha(sha)}`, rb.facts);
     line('result', 'deployed', `deployed ${shortSha(sha)} ${digest}`, {
@@ -189,9 +242,11 @@ export async function runDeploy(sys, cfg, opts = {}) {
   } catch (err) {
     if (!(err instanceof Stop)) throw err;
     line(err.stage, err.result, err.detail, err.data);
-    const result =
-      err.code === EXIT.nothing ? 'nothing' : err.result === 'fail' ? 'failed' : 'held';
-    line('result', result, err.detail, { ...summary, stage: err.stage, exit: err.code });
+    if (err.stage !== 'result') {
+      const result =
+        err.code === EXIT.nothing ? 'nothing' : err.result === 'fail' ? 'failed' : 'held';
+      line('result', result, err.detail, { ...summary, stage: err.stage, exit: err.code });
+    }
     return err.code;
   }
 }
