@@ -191,7 +191,7 @@ export function settledOf(
               OR (type = 'link.added' AND json_extract(data, '$.from') = @item)
               OR (item_id = @epic AND type = 'question.asked'))
          AND type IN ('item.updated', 'item.split', 'link.added', 'claim.granted', 'question.asked', 'review.decided',
-                      'note.added', 'owner_note.added', 'item.status_changed')
+                      'note.added', 'producer_note.added', 'owner_note.added', 'item.status_changed')
          AND (run_id IS NULL OR run_id <> @run)
        ORDER BY seq`,
     )
@@ -229,6 +229,7 @@ function settleKind(e: SettleRow, runId: string): ExitSettleKind | null {
     case 'review.decided':
       return e.review_settled_run_id === runId ? 'reviewed' : null;
     case 'note.added':
+    case 'producer_note.added':
     case 'owner_note.added':
       return 'noted';
     case 'item.status_changed':

@@ -709,6 +709,7 @@ export const EVENT_TYPES = [
   'question.withdrawn',
   'owner_note.added',
   'note.added',
+  'producer_note.added',
   // Evidence
   'document.added',
   'commit.reported',
