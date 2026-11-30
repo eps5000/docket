@@ -33,8 +33,6 @@ export const DIGEST_CAPS = {
 
 /** The hard cap on the text block: 1,000 tokens at characters ÷ 4 (MCP_SPEC §3.2). */
 export const DIGEST_MAX_CHARS = 4_000;
-/** Coordinator admission limits for active Orca ticket workers; parked claims do not consume slots. */
-export const ORCA_WORKER_LIMITS = { global: 4, perEpic: 2 } as const;
 /** The longest free text (a title, a question, a fix) on one digest line. */
 export const DIGEST_TEXT_CHARS = 44;
 

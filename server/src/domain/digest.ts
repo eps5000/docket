@@ -12,7 +12,6 @@
 import {
   DIGEST_CAPS,
   LIMITS,
-  ORCA_WORKER_LIMITS,
   ToolError,
   type Digest,
   type ItemSummary,
@@ -37,6 +36,7 @@ import { midflightByEpic } from './midflight.js';
 import { parseJson } from './recovery-model.js';
 import { digestWorkflowLines } from './default-notices.js';
 import { workflowProblemProject } from './problems.js';
+import { runAdmission } from './run-admission.js';
 import {
   auditFreshAt,
   ENDED_RESOURCE_AUDIT_FRESH_MS,
@@ -482,24 +482,29 @@ export function createDigestService(deps: ServiceDeps): DigestService {
           stale,
         });
       }
-      const globalActive = (
-        sql
-          .prepare(
-            `SELECT count(*) AS n FROM runs r JOIN items i ON i.id = r.item_id
-             WHERE r.state IN ('open', 'needs_input') AND i.type != 'Epic'
-               AND json_extract(r.orchestrator, '$.dispatch_id') IS NOT NULL`,
-          )
-          .get() as { n: number }
-      ).n;
+      const admission = runAdmission(r.db, deps.config, input.project, null);
+      const epicCounts = sql
+        .prepare(
+          `SELECT i.epic_id AS epic, count(*) AS active FROM runs r JOIN items i ON i.id = r.item_id
+           WHERE i.project_key = ? AND i.epic_id IS NOT NULL AND i.type != 'Epic'
+             AND r.is_lead = 1 AND r.state IN ('open', 'needs_input')
+           GROUP BY i.epic_id ORDER BY active DESC, i.epic_id`,
+        )
+        .all(input.project) as { epic: string; active: number }[];
+      const shown = epicCounts.slice(0, 4).map(({ epic, active }) => `${epic} ${active} active`);
+      const countText = shown.length
+        ? `${shown.join(' · ')}${epicCounts.length > 4 ? ` · +${epicCounts.length - 4} more` : ''}`
+        : '0 active in epics';
+      const admissionLine = `${admission.per_epic} per epic (${admission.source === 'workflow_notes' ? 'Workflow notes' : 'config'}) · ${admission.global} global (config) · ${countText}`;
       const resourceInventory = resourceRows.length
         ? {
             queued: ready.length,
             active: resourceRows.filter((x) => x.state === 'active').length,
             parked: resourceRows.filter((x) => x.state === 'parked').length,
             completed: resourceRows.filter((x) => x.state === 'completed').length,
-            global_limit: ORCA_WORKER_LIMITS.global,
-            global_active: globalActive,
-            per_epic_limit: ORCA_WORKER_LIMITS.perEpic,
+            global_limit: admission.global,
+            global_active: admission.active_global,
+            per_epic_limit: admission.per_epic,
             // A full-project count can differ from the six displayed rows.
             rows: section(resourceRows, DIGEST_CAPS.resource_inventory),
           }
@@ -586,6 +591,7 @@ export function createDigestService(deps: ServiceDeps): DigestService {
       const inferred = since === null ? inferredTypeCount(r.db, input.project) : 0;
       return {
         project: input.project,
+        admission: admissionLine,
         ...(pause ? { paused: pausedForCoordinators(input.project, pause) } : {}),
         ...(update ? { agent_files_update: update } : {}),
         ...workflowLines,
