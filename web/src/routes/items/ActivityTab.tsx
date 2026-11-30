@@ -12,7 +12,7 @@ export function ActivityTab({ kind, data }: { kind: ItemKind; data: ItemDetailRe
   return (
     <div className="stack1">
       <LeadAndRunsSection data={data} />
-      <HistorySection kind={kind} data={data} />
+      <HistorySection key={data.item.id} kind={kind} data={data} />
     </div>
   );
 }

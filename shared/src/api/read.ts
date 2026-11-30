@@ -710,6 +710,16 @@ export const readRoutes = {
     body: null,
     response: json(itemDetailResponse),
   }),
+  /** DKT-123: stable older pages beyond the item detail's first 200 rows. */
+  'items.activity': route({
+    method: 'GET',
+    path: '/api/items/:id/activity',
+    group: 'read',
+    params: itemParams,
+    query: itemActivityPageQuery,
+    body: null,
+    response: json(itemActivityPageResponse),
+  }),
   'agents.list': route({
     method: 'GET',
     path: '/api/agents',

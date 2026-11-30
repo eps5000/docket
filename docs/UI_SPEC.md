@@ -513,7 +513,7 @@ A `ProgressMap` of the filtered set, titled "Outside this view". When no epic or
 | **Checklist** | Work (summary "n/N done · the agent's plan"; *Checklist history* in the header when there are revisions); Agent review ("n/N passed · what the agent verifies itself"); Human review ("n items · packet ready · what you verify yourself"; *Open packet* in the header when ready) | Same three sections, at epic level | Count: work done/total on tickets; total item count on epics; amber dot when a packet is ready |
 | **Dependencies** (ticket) | A plain card. h3 "Waits on n · unblocks n"; the 1-hop view (§6.3.3); a cycle callout with a *Remove "A blocks B"* button per cycle link; "Relates to (doesn't block): …"; *See it on the epic map →* | — | Count = links; red dot when in a cycle |
 | **Map** (epic) | — | Epic-level review strip (when the epic has human review), then a `ProgressMap` of its children | Count "done/total" |
-| **Activity** | Lead and runs, the full run history (summary "codex · orca-w1 · stale" or "unclaimed"); History (summary "n updates"), with the *note for the agent* box at the top | Lead and runs, including an immediate producer handoff; History with *note for the agents* | Amber dot on stale, failed or claim-conflict runs |
+| **Activity** | Lead and runs, the full run history (summary "codex · orca-w1 · stale" or "unclaimed"); History (summary "n updates shown" while older pages remain), with the *note for the agent* box at the top and *Load older activity* after 200 entries | Lead and runs, including an immediate producer handoff; History with *note for the agents* and the same older-page control | Amber dot on stale, failed or claim-conflict runs |
 
 *+ New item in this epic* sits at the right of an epic's tab row.
 

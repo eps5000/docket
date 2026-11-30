@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { TEXT_LIMITS, type ItemDetailResponse } from '@docket/shared';
+import { TEXT_LIMITS, type ActivityRow, type ItemDetailResponse } from '@docket/shared';
 import { Button, Chip, EmptyState, Section } from '../../../components/kit';
 import { apiClient } from '../../../app/queryClient';
 import { formatAge, isoTitle, plural } from '../../../lib/format';
@@ -67,10 +67,39 @@ export function HistorySection({ kind, data }: { kind: ItemKind; data: ItemDetai
   const ref = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [older, setOlder] = useState<ActivityRow[]>([]);
+  const [more, setMore] = useState<boolean | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState(false);
   const steer = useSteer(data.item.id);
   const who = kind === 'epic' ? 'agents' : 'agent';
-  const rows = data.activity;
+  const seen = new Set<string>();
+  const rows = [...data.activity, ...older].filter((row) => {
+    if (seen.has(row.cursor)) return false;
+    seen.add(row.cursor);
+    return true;
+  });
+  const hasMore = more ?? data.activity.length === 200;
   const unread = data.notes_unread;
+
+  const loadOlder = async () => {
+    const cursor = rows.at(-1)?.cursor;
+    if (!cursor || loadingOlder) return;
+    setLoadingOlder(true);
+    setOlderError(false);
+    try {
+      const page = await apiClient['items.activity']({
+        params: { id: data.item.id },
+        query: { cursor, limit: 100 },
+      });
+      setOlder((previous) => [...previous, ...page.activity]);
+      setMore(page.next_cursor !== null);
+    } catch {
+      setOlderError(true);
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
 
   const add = async () => {
     const note = text.trim();
@@ -92,7 +121,7 @@ export function HistorySection({ kind, data }: { kind: ItemKind; data: ItemDetai
     <Section
       sectionKey="history"
       title="History"
-      summary={plural(rows.length, 'update')}
+      summary={`${plural(rows.length, 'update')}${hasMore ? ' shown' : ''}`}
       extraHead={<HelpLink anchor="item.history" />}
     >
       <div className="row notebox">
@@ -169,6 +198,14 @@ export function HistorySection({ kind, data }: { kind: ItemKind; data: ItemDetai
             </div>
           </div>
         ))
+      )}
+      {hasMore && rows.length > 0 && (
+        <div className="row">
+          <Button size="sm" disabled={loadingOlder} onClick={() => void loadOlder()}>
+            {loadingOlder ? 'Loading…' : 'Load older activity'}
+          </Button>
+          {olderError && <span role="alert">Couldn’t load older activity. Try again.</span>}
+        </div>
       )}
     </Section>
   );
