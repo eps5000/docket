@@ -626,10 +626,12 @@ function workflowOf(db: Db, project: string): Workflow {
       note: r.note,
       created_at: r.created_at,
       default_version: r.default_version,
+      based_on_version: r.default_version ?? basedOnDefault(r.content_md),
     })),
     // DKT-60 FR-202, FR-209: no notes of its own means Docket's default applies (when loaded).
     ...(own ? { source: 'project' as const } : dflt ? { source: 'default' as const } : {}),
     ...(dflt ? { default_version: dflt } : {}),
+    ...(dflt ? { current_default_version: dflt } : {}),
     ...(own
       ? {
           default_changed: defaultIsNewer(

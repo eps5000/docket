@@ -80,6 +80,7 @@ import {
   type InstallStateResponse,
   type InstallsResponse,
   type ItemDetailResponse,
+  type ItemActivityPageResponse,
   type ItemResume,
   type ItemSummary,
   type ItemText,
@@ -991,6 +992,11 @@ export interface ViewsService {
   /** Board, list and map. For `layout=timeline` the `timeline` section comes from `forecast.timeline`. */
   work(r: ReadContext, input: RouteQuery<'work.get'>): WorkResponse;
   itemDetail(r: ReadContext, input: RouteParams<'items.get'>): ItemDetailResponse;
+  /** Older item history in stable event-sequence order. */
+  itemActivity(
+    r: ReadContext,
+    input: RouteParams<'items.activity'> & RouteQuery<'items.activity'>,
+  ): ItemActivityPageResponse;
   /**
    * Decision 37: the open problem with this ID in any project (the owner's,
    * an agent's or one acknowledged), with its project; null when none.
