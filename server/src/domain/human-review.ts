@@ -490,6 +490,9 @@ const norm = (s: string) =>
     .replace(/[.!?:;,\s]+$/, '')
     .trim();
 
+/** An item that already asks the owner to accept or defer: "Accept or defer …", "Owner accepts or defers …". */
+const ACCEPT_OR_DEFER = /\baccepts?\b[^.]*?\bdefers?\b/i;
+
 /** Did the owner remove this Release's accept item? Then Docket doesn't bring it back. */
 function ownerRemovedAccept(db: Db, releaseId: string): boolean {
   return (
@@ -507,6 +510,9 @@ function ownerRemovedAccept(db: Db, releaseId: string): boolean {
 /**
  * Give the Release `releaseId` its one `release_accept` item, in this write:
  * an existing item with the standard text is marked (the first by position),
+ * or failing that the first that already asks the owner to accept or defer
+ * (a Release's own wording, such as "Accept or defer the pilot Release after
+ * DKT-9"), so a Release never carries two accept-or-defer items;
  * otherwise Docket adds one. Nothing happens when it has one, or the owner
  * removed it. Returns what it did.
  */
@@ -518,7 +524,9 @@ export function ensureReleaseAccept(
   if (rows.some((r) => r.kind === 'release_accept')) return 'had';
   if (ownerRemovedAccept(w.db, releaseId)) return 'owner_removed';
   const item = requireItem(w.db, releaseId);
-  const same = rows.find((r) => norm(r.text) === norm(RELEASE_ACCEPT_TEXT));
+  const same =
+    rows.find((r) => norm(r.text) === norm(RELEASE_ACCEPT_TEXT)) ??
+    rows.find((r) => ACCEPT_OR_DEFER.test(r.text));
   if (same) {
     const inverse = w.update('hr_items', same.id, { kind: 'release_accept' });
     w.event({

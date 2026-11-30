@@ -375,18 +375,34 @@ describe('the Release accept item (guardrails.md G2b)', () => {
     const plain = releaseOf(newEpic());
     const withText = releaseOf(newEpic());
     const closed = releaseOf(newEpic());
+    const ownWords = releaseOf(newEpic());
     // As before DKT-60: no kind anywhere; one Release already has the text (as DKT-71 restores it).
-    d.sql.prepare('DELETE FROM hr_items WHERE item_id IN (?, ?, ?)').run(plain, withText, closed);
+    d.sql
+      .prepare('DELETE FROM hr_items WHERE item_id IN (?, ?, ?, ?)')
+      .run(plain, withText, closed, ownWords);
     d.write(planner, (w, s) =>
       s.humanReview.declare(w, {
         id: withText,
         items: ['Run the release smoke test.', 'accept or defer this release for real users.'],
       }),
     );
+    // A Release whose producer wrote its accept item in its own words (as DKT-2's did).
+    d.write(planner, (w, s) =>
+      s.humanReview.declare(w, {
+        id: ownWords,
+        items: ['Accept or defer the pilot Release after RCP-9 and RCP-10 are resolved.'],
+      }),
+    );
     d.sql.prepare("UPDATE items SET status = 'done' WHERE id = ?").run(closed);
 
     const out = backfill();
-    expect(out).toEqual({ added: [plain], marked: [withText] });
+    expect(out).toEqual({ added: [plain], marked: [withText, ownWords] });
+    expect(acceptItems(ownWords)).toEqual([
+      expect.objectContaining({
+        text: expect.stringMatching(/^Accept or defer the pilot Release/),
+      }),
+    ]);
+    expect(hrOf(d, ownWords)).toHaveLength(1);
     expect(acceptItems(plain)).toHaveLength(1);
     expect(acceptItems(withText)).toEqual([
       expect.objectContaining({ text: 'accept or defer this release for real users.' }),
