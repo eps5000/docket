@@ -41,8 +41,9 @@ function useProjectName() {
 }
 
 /**
- * Agents' project-wide decisions on Needs you (owner decision 38; UI_SPEC
- * §6.1): a card each, "New project-wide decision by <agent>: <title>", with
+ * Agents' project-wide decisions and relayed instructions of any scope on
+ * Needs you (owner decision 38; FR-406; UI_SPEC §6.1). Ordinary cards say
+ * "New project-wide decision by <agent>: <title>", with
  * the text and the reason, *Confirm*, *Withdraw…*, *Acknowledge* (keep it as
  * an agent decision) and *Open* (the project Decisions page, at the record).
  * Records from before decision 38 share one card per project, with *Review*
@@ -58,13 +59,209 @@ export function ProjectDecisionCards({
   if (cards.length === 0 && groups.length === 0) return null;
   return (
     <div className="mb shared-qs" data-card="project-decisions">
-      {cards.map((d) => (
-        <DecisionCard key={d.id} record={d} />
-      ))}
+      {cards.map((d) =>
+        d.provenance === 'relayed' && d.authority === 'agent' ? (
+          <RelayedDecisionCard key={d.id} record={d} />
+        ) : (
+          <DecisionCard key={d.id} record={d} />
+        ),
+      )}
       {groups.map((g) => (
         <GroupCard key={g.project} group={g} />
       ))}
     </div>
+  );
+}
+
+function RelayedDecisionCard({ record: d }: { record: DecisionRecord }) {
+  const { busy, run } = useRun();
+  const projectName = useProjectName();
+  const [action, setAction] = useState<'withdraw' | 'supersede' | null>(null);
+  const [reason, setReason] = useState('');
+  const [title, setTitle] = useState(d.title);
+  const [decision, setDecision] = useState(d.decision_md);
+  const [rationale, setRationale] = useState(d.rationale_md ?? '');
+  const ids = {
+    heading: useId(),
+    reason: useId(),
+    title: useId(),
+    decision: useId(),
+    rationale: useId(),
+  };
+  const scope =
+    d.scope.kind === 'project' ? (
+      projectName(d.project)
+    ) : d.scope.kind === 'label' ? (
+      <Link to={paths.label(d.project, d.scope.id!)}>#{d.scope.id}</Link>
+    ) : (
+      <Link to={paths.item(d.scope.id!)}>
+        {d.scope.kind === 'epic' ? '◆ ' : ''}
+        {d.scope.id}
+      </Link>
+    );
+  const supersede = async () => {
+    if (!title.trim() || !decision.trim()) return;
+    const result = await run(
+      () =>
+        apiClient['decisions.create']({
+          body: {
+            project: d.project,
+            scope:
+              d.scope.kind === 'project'
+                ? { kind: 'project' }
+                : { kind: d.scope.kind, id: d.scope.id! },
+            title: title.trim(),
+            decision: decision.trim(),
+            ...(rationale.trim() ? { rationale: rationale.trim() } : {}),
+            supersedes: d.id,
+          },
+        }),
+      `Recorded “${title.trim()}” as your decision. “${d.title}” is superseded.`,
+    );
+    if (result) setAction(null);
+  };
+  const withdraw = async () => {
+    const result = await run(
+      () =>
+        apiClient['decisions.withdraw']({
+          params: { id: d.id },
+          body: { reason: reason.trim() || "That's not what I said", expected_version: d.version },
+        }),
+      `Withdrew “${d.title}”.`,
+    );
+    if (result) setAction(null);
+  };
+  return (
+    <Card className="sq-card pdec-card" data-project-decision-card={d.id}>
+      <CardHeader
+        title={
+          <span id={ids.heading}>Relayed owner instruction: is this what you said? {d.title}</span>
+        }
+        extra={<HelpLink anchor="needs-you.project-decisions" />}
+      />
+      <div className="pad" style={{ paddingTop: 0 }}>
+        <p className="src" style={{ margin: '0 0 6px' }} title={isoTitle(d.created_at)}>
+          {scope} · {formatDay(d.created_at)}
+        </p>
+        <p className="pdec-text">{d.decision_md}</p>
+        <p className="src">
+          Relayed by {d.author} · {formatDay(d.created_at)}
+        </p>
+        <p className="src">Says it came from: {d.relayed_from}</p>
+        {action === 'supersede' ? (
+          <form
+            className="decform"
+            aria-label="Supersede relayed instruction"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void supersede();
+            }}
+          >
+            <label className="f" htmlFor={ids.title}>
+              Title
+            </label>
+            <input
+              id={ids.title}
+              className="input"
+              maxLength={120}
+              required
+              autoFocus
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+            <label className="f" htmlFor={ids.decision}>
+              Decision
+            </label>
+            <textarea
+              id={ids.decision}
+              maxLength={4000}
+              required
+              rows={3}
+              value={decision}
+              onChange={(e) => setDecision(e.target.value)}
+            />
+            <label className="f" htmlFor={ids.rationale}>
+              Why (optional)
+            </label>
+            <textarea
+              id={ids.rationale}
+              maxLength={4000}
+              rows={2}
+              value={rationale}
+              onChange={(e) => setRationale(e.target.value)}
+            />
+            <div className="row wrap" style={{ gap: 6 }}>
+              <Button size="sm" onClick={() => setAction(null)}>
+                Cancel
+              </Button>
+              <Button size="sm" variant="primary" type="submit" disabled={busy}>
+                Save owner decision
+              </Button>
+            </div>
+          </form>
+        ) : action === 'withdraw' ? (
+          <div className="row wrap" style={{ gap: 6 }}>
+            <label className="sr" htmlFor={ids.reason}>
+              Reason for withdrawing (optional)
+            </label>
+            <input
+              id={ids.reason}
+              className="input grow"
+              maxLength={1000}
+              placeholder="That's not what I said"
+              autoFocus
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+            <Button size="sm" onClick={() => setAction(null)}>
+              Keep it
+            </Button>
+            <Button size="sm" variant="danger-text" disabled={busy} onClick={() => void withdraw()}>
+              Withdraw
+            </Button>
+          </div>
+        ) : (
+          <div className="row wrap" style={{ gap: 6 }}>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={busy}
+              aria-describedby={ids.heading}
+              onClick={() =>
+                void run(
+                  () =>
+                    apiClient['decisions.confirm']({
+                      params: { id: d.id },
+                      body: { expected_version: d.version },
+                    }),
+                  `Confirmed “${d.title}”. It is now an owner decision.`,
+                )
+              }
+            >
+              Yes, confirm
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              aria-describedby={ids.heading}
+              onClick={() => setAction('supersede')}
+            >
+              Supersede…
+            </Button>
+            <Button
+              size="sm"
+              variant="danger-text"
+              disabled={busy}
+              aria-describedby={ids.heading}
+              onClick={() => setAction('withdraw')}
+            >
+              Withdraw…
+            </Button>
+          </div>
+        )}
+      </div>
+    </Card>
   );
 }
 
