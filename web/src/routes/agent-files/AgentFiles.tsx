@@ -6,6 +6,8 @@ import {
   AGENT_FILE_KEY_RE,
   LAUNCH_SNIPPETS,
   PROJECT_KEY_RE,
+  isTemplateKey,
+  templateVersionLabel,
   type AgentFileRow,
   type Drift,
   type InstallClient,
@@ -90,6 +92,8 @@ export function AgentFiles() {
 
   const rawFile = params.get('file');
   const file = rawFile && AGENT_FILE_KEY_RE.test(rawFile) ? rawFile : null;
+  // A template (DKT-60 FR-201) has no project copy: it always opens as the default.
+  const fileProject = file && isTemplateKey(file) ? null : project;
   const open = (location.state ?? {}) as OpenState;
   const openFile = (key: string, mode: FileViewMode = 'view') => {
     const next = new URLSearchParams(params);
@@ -169,7 +173,7 @@ export function AgentFiles() {
               <EmptyState text="No agent files loaded yet. They load when Docket starts." />
             ) : project ? (
               <ProjectTable
-                files={d.files}
+                files={d.files.filter((f) => f.kind !== 'template')}
                 project={project}
                 projectName={projectName!}
                 selected={file}
@@ -178,14 +182,20 @@ export function AgentFiles() {
                 drifted={drifted}
               />
             ) : (
-              <DefaultsTable
-                files={d.files}
-                projects={projects}
-                selected={file}
-                onOpen={openFile}
-                proposals={counts}
-                drifted={drifted}
-              />
+              <>
+                <DefaultsTable
+                  files={d.files.filter((f) => f.kind !== 'template')}
+                  projects={projects}
+                  selected={file}
+                  onOpen={openFile}
+                  proposals={counts}
+                  drifted={drifted}
+                />
+                <TemplatesTable
+                  files={d.files.filter((f) => f.kind === 'template')}
+                  selected={file}
+                />
+              </>
             )
           }
         </QueryState>
@@ -193,10 +203,10 @@ export function AgentFiles() {
 
       {file && (
         <AgentFileView
-          key={`${file}|${project ?? ''}|${open.n ?? ''}`}
+          key={`${file}|${fileProject ?? ''}|${open.n ?? ''}`}
           fileKey={file}
-          project={project}
-          projectName={projectName}
+          project={fileProject}
+          projectName={fileProject ? projectName : null}
           mode={open.mode ?? 'view'}
           onClose={closeFile}
         />
@@ -512,6 +522,90 @@ function DefaultsTable({
           })}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+/**
+ * All projects: "Templates for new projects" (DKT-60 FR-201; UI_SPEC §6.7b):
+ * the kit's templates, each with its version label and whether the default
+ * is Docket's version or edited (*Reset*). Edited only as the default: no
+ * project copy, install, drift or proposals.
+ */
+function TemplatesTable({
+  files,
+  selected,
+}: {
+  files: readonly AgentFileRow[];
+  selected: string | null;
+}) {
+  const reset = useResetDefault();
+  // The label is read from each template's text ("Docket default 1.0"), so an edit that keeps it keeps it.
+  const details = useQueries({
+    queries: files.map((f) => ({
+      queryKey: queryKeys.agentFile(f.key),
+      queryFn: () => apiClient['agentFiles.get']({ params: { key: f.key }, query: {} }),
+    })),
+  });
+  if (files.length === 0) return null;
+  const labelOf = (i: number, f: AgentFileRow): string | null => {
+    const d = details[i]?.data;
+    if (!d || !isTemplateKey(f.key)) return null;
+    const layer = d.layers[d.effective_layer];
+    const text = layer?.versions.find((v) => v.version_no === layer.current_version_no)?.content;
+    return text === undefined ? null : templateVersionLabel(f.key, text);
+  };
+  return (
+    <div className="aftemplates" data-templates="">
+      <h2 id="aftemplates-title">Templates for new projects</h2>
+      <p className="src">
+        Onboarding uses these for every new project. Projects edit their own copies after approval.
+      </p>
+      <div className="tablewrap">
+        <table aria-labelledby="aftemplates-title" className="aftable">
+          <thead>
+            <tr>
+              <th scope="col">Template</th>
+              <th scope="col">Version</th>
+              <th scope="col">Default</th>
+            </tr>
+          </thead>
+          <tbody>
+            {files.map((f, i) => {
+              const edit = f.layers.service;
+              const label = labelOf(i, f);
+              return (
+                <tr
+                  key={f.key}
+                  data-agent-file={f.key}
+                  data-default={edit ? 'edited' : 'task-lite'}
+                  aria-current={f.key === selected || undefined}
+                >
+                  <td>
+                    <Link to={{ search: `?file=${encodeURIComponent(f.key)}` }}>{f.name}</Link>
+                  </td>
+                  <td data-template-version="">{label ?? <span className="src">—</span>}</td>
+                  <td>
+                    {edit ? (
+                      <span className="row" style={{ gap: 6 }}>
+                        <Chip kind="info">Edited</Chip>
+                        <span className="src" title={isoTitle(edit.created_at)}>
+                          {formatAgo(edit.created_at)}
+                        </span>
+                        <Button size="sm" variant="ghost" onClick={() => void reset(f)}>
+                          Reset<span className="sr"> {f.name} to Docket’s version</span>
+                        </Button>
+                      </span>
+                    ) : (
+                      <span>Docket’s version</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
