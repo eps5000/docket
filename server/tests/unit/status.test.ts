@@ -8,8 +8,10 @@ import type { Actor } from '../../src/domain/write.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import {
   addProject,
+  allowAgentReady,
   declareNone,
   forceStatus,
+  readinessPass,
   startDomain,
   withoutRelease,
   type Domain,
@@ -22,6 +24,8 @@ let codex: Actor;
 beforeEach(() => {
   d = startDomain({ seed: false });
   addProject(d, 'TST');
+  // DKT-60 FR-304: agents move work to Ready here, after someone else's readiness check.
+  allowAgentReady(d, 'TST');
   claude = d.agent('claude');
   codex = d.agent('codex');
 });
@@ -51,6 +55,7 @@ function create(
 }
 
 function move(id: string, status: Status, actor: Actor = claude, reason?: string) {
+  if (status === 'ready' && current(id) === 'planning') readinessPass(d, id);
   return d.write(actor, (w, s) => s.items.setStatus(w, { id, status, reason }));
 }
 
@@ -84,6 +89,8 @@ function itemIn(status: Status, title = `In ${status}`): string {
   return id;
 }
 
+const current = (id: string) =>
+  d.row<{ status: string }>('SELECT status FROM items WHERE id = ?', id).status;
 const status = (id: string) =>
   d.row<{ status: string }>('SELECT status FROM items WHERE id = ?', id).status;
 

@@ -46,7 +46,8 @@ function shaped(by: Actor = planner) {
   return { id, hr };
 }
 
-const ready = (id: string, by: Actor = planner) =>
+/** DKT-60 FR-303: with no Workflow notes, only the owner moves work to Ready. */
+const ready = (id: string, by: Actor = OWNER_ACTOR) =>
   d.write(by, (w, s) => s.items.setStatus(w, { id, status: 'ready' } as In<'set_status'>));
 
 type Fn = Parameters<Domain['write']>[1];

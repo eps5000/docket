@@ -1,0 +1,230 @@
+/**
+ * The readiness gate before Ready (DKT-60 FR-303, FR-304, FR-305, FR-307;
+ * guardrails.md G3a, G3b and G3c's triage fix; BUILD_SPEC §5.49).
+ *
+ * - **Who may move to Ready.** The Workflow notes' `Ready authority` switch
+ *   (`workflow-switches.ts`). With `owner`, and for a project with no notes,
+ *   an agent's move from Planning to Ready is refused with `ready_owner_only`.
+ * - **The readiness result.** `add_note { readiness, tickets? }` records a
+ *   check: one `readiness_results` row per ticket at its current version. On
+ *   an epic, `tickets` names the tickets it covered and the note stays the
+ *   readable summary. A result needs a label (the call's, else its run's),
+ *   because an unlabelled one can't be told apart from the creator.
+ * - **The check.** With `producer` or `planners`, an agent's move needs the
+ *   ticket's newest result to be `pass`, recorded after the ticket's last
+ *   change to outcome, acceptance, type, known gaps or shared declaration,
+ *   by a label other than both its creator's and the mover's. Otherwise
+ *   `readiness_unchecked` with `why`. Docket checks that the result exists,
+ *   is current and comes from someone else, never what it says. No switch
+ *   turns it off; the owner's moves are never checked.
+ * - **Mid-flight creates.** An agent's ticket created (or split, or batch
+ *   created) with `status: 'planning'` into an epic that has started is
+ *   stored in Inbox for triage, so a producer can't skip triage by creating
+ *   straight into Planning (`midflight.ts` defines "started").
+ */
+import { ToolError, type ReadinessResult, type ReadinessWhy } from '@docket/shared';
+import type { Db } from '../db/client.js';
+import { normaliseLabel } from './epic-producer.js';
+import { newId } from './ids.js';
+import { epicStartedAt } from './midflight.js';
+import { ms, requireItem, type ItemRow } from './model.js';
+import { resolveSwitches } from './workflow-switches.js';
+import type { WriteContext } from './write.js';
+
+/** What the reply says when a mid-flight agent create is stored in Inbox. */
+export const MIDFLIGHT_INBOX_NOTE = 'added mid-flight: stored in Inbox for triage';
+
+/** The caller's agent label: the call's, else its run's; null for the owner or an unlabelled agent. */
+export function callerLabel(db: Db, actor: WriteContext['actor']): string | null {
+  if (actor.kind !== 'agent') return null;
+  if (actor.label && actor.label.trim() !== '') return actor.label;
+  if (!actor.run_id) return null;
+  const run = db.sqlite.prepare('SELECT label FROM runs WHERE id = ?').get(actor.run_id) as
+    { label: string | null } | undefined;
+  return run?.label && run.label.trim() !== '' ? run.label : null;
+}
+
+const invalid = (field: string, message: string, why: string): ToolError =>
+  new ToolError('validation', message, { details: { fields: { [field]: why } } });
+
+/**
+ * FR-305: validate an `add_note` readiness result before its note is written.
+ * Returns the label and the tickets to record, or null for a plain note.
+ */
+export function readinessTargets(
+  w: WriteContext,
+  item: ItemRow,
+  input: { readiness?: ReadinessResult | undefined; tickets?: string[] | undefined },
+): { result: ReadinessResult; label: string; tickets: ItemRow[] } | null {
+  if (input.readiness === undefined) {
+    if (input.tickets !== undefined)
+      throw invalid('tickets', 'tickets goes with readiness: pass or gaps.', 'needs readiness');
+    return null;
+  }
+  const label = callerLabel(w.db, w.actor);
+  if (!label) {
+    throw invalid(
+      'readiness',
+      "A readiness result needs a label, so Docket can tell it isn't the ticket's creator. Record it with your run's run_id.",
+      'needs a label',
+    );
+  }
+  if (input.tickets === undefined || input.tickets.length === 0) {
+    if (input.tickets !== undefined)
+      throw invalid('tickets', 'Name at least one ticket, or leave tickets out.', 'empty');
+    return { result: input.readiness, label: label.slice(0, 40), tickets: [item] };
+  }
+  if (item.type !== 'Epic') {
+    throw invalid(
+      'tickets',
+      `${item.id} isn't an epic. Record the result on the ticket itself, without tickets.`,
+      'epic notes only',
+    );
+  }
+  const tickets: ItemRow[] = [];
+  for (const id of [...new Set(input.tickets)]) {
+    const t = requireItem(w.db, id);
+    if (t.epic_id !== item.id) {
+      throw invalid(
+        'tickets',
+        `${t.id} isn't in ${item.id}. Name only ${item.id}'s tickets, or record ${t.id}'s result on it.`,
+        `${t.id} is outside the epic`,
+      );
+    }
+    tickets.push(t);
+  }
+  return { result: input.readiness, label: label.slice(0, 40), tickets };
+}
+
+/** FR-305: one result per ticket at its current version, pointing at the note. */
+export function recordReadiness(
+  w: WriteContext,
+  note: { item: ItemRow; seq: number },
+  targets: { result: ReadinessResult; label: string; tickets: ItemRow[] },
+): void {
+  for (const t of targets.tickets) {
+    w.insert('readiness_results', {
+      id: newId('rdy', ms(w.now)),
+      item_id: t.id,
+      result: targets.result,
+      label: targets.label,
+      client: w.actor.client ?? 'unknown',
+      run_id: w.actor.run_id ?? null,
+      item_version: t.version,
+      note_item_id: note.item.id,
+      note_event_seq: note.seq,
+    });
+  }
+}
+
+interface LatestResult {
+  result: ReadinessResult;
+  label: string;
+  created_at: string;
+  note_event_seq: number | null;
+}
+
+/** An agent event's label: the call's, else its run's. */
+const LABEL_OF = `coalesce(e.label, (SELECT r.label FROM runs r WHERE r.id = e.run_id))`;
+
+/**
+ * The newest event that changed what a readiness check reads: outcome,
+ * acceptance (an edit, or lines moved off by a split), type, known gaps or the
+ * shared declaration. Its sequence number; 0 when none.
+ */
+function lastShapeChange(db: Db, itemId: string): number {
+  const row = db.sqlite
+    .prepare(
+      `SELECT max(e.seq) AS seq FROM events e WHERE e.item_id = ? AND (
+         e.type = 'shared.declared'
+         OR (e.type = 'item.updated' AND (
+              json_extract(e.data, '$.changed.outcome_md') IS NOT NULL
+           OR json_extract(e.data, '$.changed.acceptance') IS NOT NULL
+           OR json_extract(e.data, '$.changed.type') IS NOT NULL
+           OR json_extract(e.data, '$.changed.known_gaps') IS NOT NULL))
+         OR (e.type = 'item.split' AND json_array_length(json_extract(e.data, '$.moved')) > 0))`,
+    )
+    .get(itemId) as { seq: number | null };
+  return row.seq ?? 0;
+}
+
+/**
+ * FR-303, FR-304: an agent's move of `item` from Planning to Ready. Throws
+ * `ready_owner_only` or `readiness_unchecked`; the owner is never checked.
+ */
+export function assertReadyAllowed(w: WriteContext, item: ItemRow): void {
+  if (w.actor.kind !== 'agent') return;
+  const sw = resolveSwitches(w.db, item.project_key);
+  const authority = sw.ready_authority.value;
+  if (authority === 'owner') {
+    throw new ToolError(
+      'ready_owner_only',
+      `Only the owner moves tickets to Ready in ${item.project_key}. Leave ${item.id} in Planning and add a note that it's ready for review; it shows in the owner's Planning queue.`,
+      {
+        details: {
+          authority,
+          source: sw.ready_authority.source,
+          ways_forward: ['add_note', 'ask_owner'],
+        },
+      },
+    );
+  }
+  const latest = w.db.sqlite
+    .prepare(
+      `SELECT result, label, created_at, note_event_seq FROM readiness_results
+       WHERE item_id = ? ORDER BY coalesce(note_event_seq, 0) DESC, created_at DESC, id DESC LIMIT 1`,
+    )
+    .get(item.id) as LatestResult | undefined;
+  const why = whyUnchecked(w, item, latest);
+  if (!why) return;
+  throw new ToolError(
+    'readiness_unchecked',
+    `${item.id} has no passing readiness check by someone other than its creator since it last changed. Have a read-only verifier check it and record add_note with readiness: pass, then move it.`,
+    {
+      details: {
+        latest: latest ? { by: latest.label, at: latest.created_at, result: latest.result } : null,
+        why,
+        authority,
+      },
+    },
+  );
+}
+
+function whyUnchecked(
+  w: WriteContext,
+  item: ItemRow,
+  latest: LatestResult | undefined,
+): ReadinessWhy | null {
+  if (!latest) return 'missing';
+  if (latest.result !== 'pass') return 'gaps';
+  if ((latest.note_event_seq ?? 0) <= lastShapeChange(w.db, item.id)) return 'stale';
+  const creator = w.db.sqlite
+    .prepare(
+      `SELECT ${LABEL_OF} AS label FROM events e WHERE e.item_id = ? AND e.type = 'item.created'
+         AND e.actor_kind = 'agent' ORDER BY e.seq LIMIT 1`,
+    )
+    .get(item.id) as { label: string | null } | undefined;
+  const mover = callerLabel(w.db, w.actor);
+  const checker = normaliseLabel(latest.label);
+  for (const other of [creator?.label ?? null, mover]) {
+    if (other && normaliseLabel(other) === checker) return 'same_actor';
+  }
+  return null;
+}
+
+/**
+ * FR-307: the status an agent's new ticket is stored with. `planning` into an
+ * epic that has started becomes `inbox`, with the reply's note; anything else
+ * is kept. The owner's creates are never changed.
+ */
+export function midflightStatus(
+  w: WriteContext,
+  epicId: string | null | undefined,
+  status: 'inbox' | 'planning' | undefined,
+): 'inbox' | 'planning' {
+  const wanted = status ?? 'inbox';
+  if (wanted !== 'planning' || w.actor.kind !== 'agent' || !epicId) return wanted;
+  if (epicStartedAt(w.db, epicId) === null) return wanted;
+  w.warn(MIDFLIGHT_INBOX_NOTE);
+  return 'inbox';
+}

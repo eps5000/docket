@@ -78,6 +78,11 @@ function startedEpics(db: Db, epicIds?: readonly string[]): Map<string, string> 
   );
 }
 
+/** When `epicId` started (DKT-60 FR-307: agents' new tickets there land in Inbox); null if it hasn't. */
+export function epicStartedAt(db: Db, epicId: string): string | null {
+  return startedEpics(db, [epicId]).get(epicId) ?? null;
+}
+
 /**
  * Each started epic's tickets added after it started, oldest addition first.
  * Decision 67: never its Release, which a migration may create in a running epic.
