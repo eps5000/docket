@@ -9,7 +9,6 @@
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import type { Env, Hono } from 'hono';
-import { notAvailableYet } from '@docket/shared';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 export function planningRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
@@ -30,13 +29,9 @@ export function planningRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): vo
   });
 
   defineRoute(api, 'items.patch', deps, ({ services, mutate, params, body }) => {
-    const { postmortem, ...patch } = body;
-    const { result, mutation_id } = mutate((w) => {
-      // DKT-60 FR-403 (contract DKT-73): the owner's postmortem edit is DKT-89's; until then it
-      // answers "not available yet". The owner's mid-flight reason goes to ownerPatch (DKT-88).
-      if (postmortem !== undefined) notAvailableYet('postmortem');
-      return services.items.ownerPatch(w, { id: params.id, ...patch });
-    });
+    const { result, mutation_id } = mutate((w) =>
+      services.items.ownerPatch(w, { id: params.id, ...body }),
+    );
     return { mutation_id, item: result };
   });
 

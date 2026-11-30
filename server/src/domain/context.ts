@@ -67,6 +67,7 @@ import { contextResolutions } from './problems.js';
 import { knownGapsView } from './epic-readiness.js';
 import { releaseHoldOf } from './release.js';
 import { epicMidflight, midflightByEpic } from './midflight.js';
+import { postmortemOf } from './postmortem.js';
 import { openPartialExit } from './exit-reports.js';
 import { pausedForAgents, projectPause } from './project-pause.js';
 import { resolveSwitches } from './workflow-switches.js';
@@ -166,6 +167,8 @@ interface Full {
   release_hold?: NonNullable<Bundle['release_hold']>;
   /** DKT-60 FR-405: the epic's mid-flight tickets with their reasons, or the ticket's own. */
   midflight?: NonNullable<Bundle['midflight']>;
+  /** DKT-60 FR-405: on a started or closed epic, its postmortem; null while not written. */
+  postmortem?: Bundle['postmortem'];
   finished_partly?: NonNullable<Bundle['finished_partly']>;
   waiting_runs?: NonNullable<Bundle['waiting_runs']>;
   /** Decision 53: the line an agent reads while the owner has this project paused. */
@@ -401,6 +404,7 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
     ...knownGapsSection(row.known_gaps),
     ...releaseHoldSection(r, row),
     ...midflightSection(r, row),
+    ...postmortemSection(r, row),
     ...finishedPartlySection(r, row.id),
   };
 }
@@ -442,6 +446,17 @@ function midflightSection(
   const m = midflightByEpic(r.db, [row.epic_id]).get(row.epic_id);
   const own = m?.added.find((t) => t.id === row.id);
   return m && own ? { midflight: { ...m, added: [own] } } : {};
+}
+
+/** DKT-60 FR-405: an epic's postmortem once it started; null while it isn't written. */
+function postmortemSection(
+  r: ReadContext,
+  row: { id: string; type: Bundle['item']['type']; status: Bundle['item']['status'] },
+): Pick<Full, 'postmortem'> {
+  if (row.type !== 'Epic') return {};
+  const pm = postmortemOf(r.db, row.id);
+  if (pm) return { postmortem: pm };
+  return row.status === 'progress' || row.status === 'review' ? { postmortem: null } : {};
 }
 
 /** Decision 58: the ticket's known gaps, for the implementer to shape. */
@@ -561,6 +576,8 @@ export function assemble(
     ...(full.release_hold ? { release_hold: full.release_hold } : {}),
     // DKT-60 FR-405: why each ticket joined the started epic; bounded, never cut.
     ...(full.midflight ? { midflight: full.midflight } : {}),
+    // DKT-60 FR-405: the epic's postmortem, counts and lessons with proposal states; never cut.
+    ...(full.postmortem !== undefined ? { postmortem: full.postmortem } : {}),
     // Decision 61: what the last lead left, never cut.
     ...(full.finished_partly ? { finished_partly: full.finished_partly } : {}),
     ...(full.waiting_runs ? { waiting_runs: full.waiting_runs } : {}),

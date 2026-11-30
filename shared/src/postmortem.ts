@@ -279,6 +279,10 @@ export const postmortemLessonSchema = z.object({
   proposal_state: z.string().nullable(),
   /** An earlier epic's lesson is in its evidence. */
   recurring: z.boolean(),
+  /** DKT-89: the earlier epics (with lessons) its evidence names. */
+  recurring_in: z.array(z.string()).optional(),
+  /** DKT-89: what the proposal changes (`workflow`, `skill:<name>`, `agents_block`), or `ticket`. */
+  proposal_target: z.string().nullable().optional(),
 });
 export type PostmortemLesson = z.infer<typeof postmortemLessonSchema>;
 
@@ -297,6 +301,10 @@ export const epicPostmortemSchema = z.object({
       reason: z.string().nullable(),
     }),
   ),
+  /** DKT-89: the `planning_miss` tickets with their notes, from the record. */
+  planning_misses: z.array(z.object({ item: z.string(), note: z.string() })).optional(),
+  /** DKT-89: planning misses with no lesson naming them and no answer: what holds the Release. */
+  unanswered: z.array(z.string()).optional(),
   set_by: z.string(),
   set_at: z.string(),
 });

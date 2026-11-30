@@ -12,6 +12,7 @@ import { WAIT_KINDS } from '../wait-kind.js';
 import { knownGapsSchema } from '../epic-readiness.js';
 import { releaseHoldSchema } from '../release.js';
 import { epicMidflightSchema } from '../midflight.js';
+import { epicPostmortemSchema } from '../postmortem.js';
 import { needsShapingSchema } from '../shaping.js';
 import {
   ADDED_BY,
@@ -794,6 +795,12 @@ export const contextBundleSchema = z.object({
    * own entry. Bounded, never cut.
    */
   midflight: epicMidflightSchema.optional(),
+  /**
+   * DKT-60 FR-405 (DKT-89): on an epic, its postmortem with the mid-flight
+   * counts, signals and each lesson's proposal state and recurring mark; null
+   * on a started epic whose postmortem isn't written yet. Never cut.
+   */
+  postmortem: epicPostmortemSchema.nullable().optional(),
   /**
    * Decision 61: the last lead's partial exit, while nobody has acted on it:
    * what it left, why, and what would finish each. Never cut.
