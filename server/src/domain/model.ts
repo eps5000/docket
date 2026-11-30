@@ -401,6 +401,13 @@ export class BlockIndex {
       .all() as { item_id: string }[]) {
       this.merged.add(a.item_id);
     }
+    for (const pr of sql
+      .prepare(
+        "SELECT DISTINCT l.item_id FROM github_pr_links l JOIN github_prs p ON p.id = l.pr_id WHERE l.kind = 'primary' AND p.state = 'merged'",
+      )
+      .all() as { item_id: string }[]) {
+      this.merged.add(pr.item_id);
+    }
     for (const r of sql
       .prepare(
         "SELECT item_id, count(*) AS total, sum(state = 'approved') AS approved FROM hr_items GROUP BY item_id",
@@ -447,6 +454,10 @@ export class BlockIndex {
   rule(link: LinkRow): SatisfiedWhen {
     const project = this.items.get(link.to_id)?.project_key;
     return link.satisfied_when ?? (project ? this.defaults.get(project) : undefined) ?? 'done';
+  }
+
+  hasMergedPr(id: string): boolean {
+    return this.merged.has(id);
   }
 
   /** What an unresolved blocker waits for, or null when it is cleared. */

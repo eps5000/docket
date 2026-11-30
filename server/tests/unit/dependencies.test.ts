@@ -93,6 +93,23 @@ function reportPr(id: string, state: string) {
   );
 }
 
+function syncPr(id: string, state: 'open' | 'merged', kind: 'primary' | 'related' = 'primary') {
+  const now = d.clock.now().toISOString();
+  const prId = `synthetic#${id}`;
+  d.sql
+    .prepare(
+      `INSERT INTO github_prs (id, repo, number, title, head_branch, state, draft, ci, opened_at, remote_updated_at, created_at, updated_at)
+       VALUES (?, 'synthetic/repo', 1, 'Synthetic PR', ?, ?, 0, 'passed', ?, ?, ?, ?)`,
+    )
+    .run(prId, `dev/${id}`, state, now, now, now, now);
+  d.sql
+    .prepare(
+      `INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(`${prId}|${id}`, prId, id, kind, now, now);
+}
+
 const block = (id: string) => d.services.links.blockState(d.read(), { ids: [id] })[id]!;
 
 const readyToStart = () =>
@@ -162,6 +179,20 @@ describe('satisfied_when: done', () => {
 // ---- merged ----
 
 describe('satisfied_when: merged', () => {
+  it('only a primary synced merged PR or a merged artifact clears a done blocker', () => {
+    const { a, b } = pair('merged');
+    finish(a);
+    expect(block(b).waiting_for[a]).toBe('merge');
+    syncPr(a, 'open');
+    expect(block(b).waiting_for[a]).toBe('merge');
+    d.sql.prepare("UPDATE github_prs SET state = 'merged'").run();
+    expect(block(b).blocked).toBe(false);
+    d.sql.prepare("UPDATE github_pr_links SET kind = 'related'").run();
+    expect(block(b).waiting_for[a]).toBe('merge');
+    reportPr(a, 'merged');
+    expect(block(b).blocked).toBe(false);
+  });
+
   it('done without a merged PR still blocks ("needs merge"); a reported merge clears it', () => {
     const { a, b } = pair('merged');
     finish(a);
