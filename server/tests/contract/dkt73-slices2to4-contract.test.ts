@@ -231,20 +231,18 @@ describe('templates and the onboarding kit (FR-201, FR-203, FR-207, FR-208)', ()
 });
 
 describe('slices 2-4 fields answer "not available yet" until their tickets land', () => {
-  it('update_item midflight_reason (DKT-88) and postmortem (DKT-89), also in apply_batch', async () => {
+  it('update_item postmortem (DKT-89), also in apply_batch; midflight_reason is live (DKT-88)', async () => {
     h = await startHarness();
     const v = version('RCP-17');
-    notAvailable(
-      expectToolError(
-        await h.call('update_item', {
-          id: 'RCP-17',
-          expected_version: v,
-          midflight_reason: 'planning_miss',
-          midflight_note: 'The plan missed the units seam.',
-        }),
-        'unavailable',
-      ),
-      'update_item midflight_reason',
+    // DKT-88 landed: a ticket that wasn't added mid-flight has no reason to set.
+    expectToolError(
+      await h.call('update_item', {
+        id: 'RCP-17',
+        expected_version: v,
+        midflight_reason: 'planning_miss',
+        midflight_note: 'The plan missed the units seam.',
+      }),
+      'validation',
     );
     const epic = version('RCP-1');
     notAvailable(
@@ -259,12 +257,7 @@ describe('slices 2-4 fields answer "not available yet" until their tickets land'
         operations: [
           {
             op: 'update_item',
-            args: {
-              id: 'RCP-17',
-              expected_version: v,
-              midflight_reason: 'defect',
-              midflight_note: 'n',
-            },
+            args: { id: 'RCP-1', expected_version: epic, postmortem: {} },
           },
         ],
       }),
@@ -368,14 +361,15 @@ describe('the slices 2-4 routes', () => {
       body: JSON.stringify(body),
     });
 
-  it('Approve and install (DKT-78) and the self-ready acknowledgement (DKT-88) answer 501', async () => {
+  it('Approve and install (DKT-78) answers 501; the self-ready acknowledgement (DKT-88) is live', async () => {
     h = await startHarness();
     expect((await post('/api/onboarding/onb_1/kit', { mode: 'existing' })).status).toBe(501);
-    expect((await post('/api/items/RCP-17/self-ready/acknowledge', {})).status).toBe(501);
+    // RCP-17 wasn't added mid-flight and readied by its creator: nothing to acknowledge.
+    expect((await post('/api/items/RCP-17/self-ready/acknowledge', {})).status).toBe(409);
     expect((await post('/api/onboarding/onb_1/kit', { mode: 'other' })).status).toBe(400);
   });
 
-  it('an install with seeds (DKT-78) and the owner reason correction (DKT-88) are not available yet', async () => {
+  it('an install with seeds (DKT-78) is not available yet; the owner reason correction (DKT-88) is live', async () => {
     h = await startHarness();
     const install = await post('/api/installs', {
       clients: ['claude'],
@@ -394,7 +388,7 @@ describe('the slices 2-4 routes', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ expected_version: v, midflight_reason: 'external' }),
     });
-    expect(patch.status).toBe(HTTP_STATUS.unavailable);
+    expect(patch.status).toBe(400);
     expect(version('RCP-17')).toBe(v);
   });
 });

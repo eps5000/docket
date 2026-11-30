@@ -20,11 +20,8 @@ export const itemsHandlers: Pick<
   }),
   update_item: (args, ctx) => ({
     item: ctx.mutate((w) => {
-      // DKT-60 FR-401, FR-403 (contract DKT-73): mid-flight reasons are DKT-88's and the
-      // postmortem DKT-89's; until each lands its field answers "not available yet". Here,
-      // not in items.ts, so apply_batch (which calls this handler) refuses them too.
-      if (args.midflight_reason !== undefined || args.midflight_note !== undefined)
-        notAvailableYet('update_item midflight_reason');
+      // DKT-60 FR-403 (contract DKT-73): the postmortem is DKT-89's; until it lands the field
+      // answers "not available yet". Here, not in items.ts, so apply_batch refuses it too.
       if (args.postmortem !== undefined) notAvailableYet('update_item postmortem');
       return ctx.services.items.update(w, serviceArgs(args));
     }),

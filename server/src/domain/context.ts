@@ -65,6 +65,7 @@ import { BlockIndex, activeLead, coordinatorParkOf, currentSteps, requireItem } 
 import { contextResolutions } from './problems.js';
 import { knownGapsView } from './epic-readiness.js';
 import { releaseHoldOf } from './release.js';
+import { epicMidflight, midflightByEpic } from './midflight.js';
 import { openPartialExit } from './exit-reports.js';
 import { pausedForAgents, projectPause } from './project-pause.js';
 import { resolveSwitches } from './workflow-switches.js';
@@ -155,6 +156,8 @@ interface Full {
   known_gaps?: NonNullable<Bundle['known_gaps']>;
   /** Decision 64: on the finish line, the open bugs in its epic. */
   release_hold?: NonNullable<Bundle['release_hold']>;
+  /** DKT-60 FR-405: the epic's mid-flight tickets with their reasons, or the ticket's own. */
+  midflight?: NonNullable<Bundle['midflight']>;
   finished_partly?: NonNullable<Bundle['finished_partly']>;
   waiting_runs?: NonNullable<Bundle['waiting_runs']>;
   /** Decision 53: the line an agent reads while the owner has this project paused. */
@@ -379,6 +382,7 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
     rules: resolveSwitches(db, row.project_key).rules,
     ...knownGapsSection(row.known_gaps),
     ...releaseHoldSection(r, row),
+    ...midflightSection(r, row),
     ...finishedPartlySection(r, row.id),
   };
 }
@@ -405,6 +409,21 @@ function releaseHoldSection(
 ): Pick<Full, 'release_hold'> {
   const hold = releaseHoldOf(r.db, row);
   return hold ? { release_hold: hold } : {};
+}
+
+/** DKT-60 FR-405: on a started epic, every ticket added mid-flight; on such a ticket, its own. */
+function midflightSection(
+  r: ReadContext,
+  row: { id: string; epic_id: string | null; type: Bundle['item']['type'] },
+): Pick<Full, 'midflight'> {
+  if (row.type === 'Epic') {
+    const m = epicMidflight(r.db, row);
+    return m ? { midflight: m } : {};
+  }
+  if (!row.epic_id) return {};
+  const m = midflightByEpic(r.db, [row.epic_id]).get(row.epic_id);
+  const own = m?.added.find((t) => t.id === row.id);
+  return m && own ? { midflight: { ...m, added: [own] } } : {};
 }
 
 /** Decision 58: the ticket's known gaps, for the implementer to shape. */
@@ -522,6 +541,8 @@ export function assemble(
     ...(full.known_gaps ? { known_gaps: full.known_gaps } : {}),
     // Decision 64: what holds the release, for the finish line's implementer; never cut.
     ...(full.release_hold ? { release_hold: full.release_hold } : {}),
+    // DKT-60 FR-405: why each ticket joined the started epic; bounded, never cut.
+    ...(full.midflight ? { midflight: full.midflight } : {}),
     // Decision 61: what the last lead left, never cut.
     ...(full.finished_partly ? { finished_partly: full.finished_partly } : {}),
     ...(full.waiting_runs ? { waiting_runs: full.waiting_runs } : {}),
