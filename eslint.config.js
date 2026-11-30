@@ -16,7 +16,6 @@ export default tseslint.config(
       'docs/**',
       'design/**',
       'specs/**',
-      '.specify/**',
       '.claude/**',
     ],
   },

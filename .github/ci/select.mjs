@@ -8,7 +8,6 @@ import { posix } from 'node:path';
 const NO_BROWSER_IMPACT = [
   /^docs\/(?!help\/|templates\/)/,
   /^specs\//,
-  /^\.specify\//,
   /^\.claude\//,
   /^design\/(?!sample-data\.json$)/,
   /^[^/]+\.md$/,

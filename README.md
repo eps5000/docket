@@ -147,11 +147,9 @@ pnpm sweep -- --base http://127.0.0.1:7421 --items 10   # another instance, more
 It prints a table with each screen's load time and any sideways scroll, element spilling out of its box, empty progress bar, accessibility (axe) problem or console error, and exits non-zero when something failed. In protected mode, set `DOCKET_OWNER_KEY` first. [docker/smoke/OWNER-CHECKLIST.md](docker/smoke/OWNER-CHECKLIST.md) says what to do with a failure.
 
 ## Start here (builders)
-Docket uses [Spec Kit](https://github.com/github/spec-kit) for spec-driven development. Agents get its skills (`/speckit-implement`, `/speckit-analyze` and the rest) from `.claude/skills/`.
-- [Constitution](.specify/memory/constitution.md): the non-negotiable principles every PR is checked against.
-- [Requirements of record](specs/001-task-lite-v1/spec.md): user stories, acceptance scenarios, functional requirements and success criteria.
-- [Tasks](specs/001-task-lite-v1/tasks.md): 149 tasks, contracts first, then one user-story slice per batch. Read "How to run the build" before starting. Each batch is one agent session and one PR, so never run `/speckit-implement` across the whole list.
-- [Plan](specs/001-task-lite-v1/plan.md) · [research](specs/001-task-lite-v1/research.md) · [data model](specs/001-task-lite-v1/data-model.md) · [contracts](specs/001-task-lite-v1/contracts/) · [quickstart](specs/001-task-lite-v1/quickstart.md)
+Docket work is planned and tracked in Docket. Read the project's Workflow notes from `get_context`, then use the installed [Docket skills](skills/README.md) for planning and delivery.
+- [Constitution](docs/CONSTITUTION.md): the principles every PR is checked against.
+- [V1 planning history](specs/README.md): the original requirements, plan, tasks and supporting artifacts, retained for reference.
 
 How a change reaches `main`: push to your branch freely and open the PR, or mark a draft ready, only when it's ready for review, because draft PRs run no CI. Then queue it with `@mergifyio queue`. The queue tests up to 3 PRs together on the exact combined code, and nothing merges until `full-suite` passes there (BUILD_SPEC decisions 51 and 68).
 
