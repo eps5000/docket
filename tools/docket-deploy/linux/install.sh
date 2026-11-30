@@ -6,18 +6,22 @@ read_owner() {
   local marker=$1
   [[ -f $marker && ! -L $marker ]] || return 1
   mapfile -t owner < "$marker"
-  [[ ${owner[0]:-} == docket-updater:v1 && ${#owner[@]} == 8 ]]
+  [[ ${owner[0]:-} == docket-updater:v2 && ${#owner[@]} == 9 &&
+     ${owner[8]:-} =~ ^[a-f0-9]{64}$ ]]
 }
 
 assert_owned() {
+  [[ ! -L $app ]] || { echo "Refusing linked app $app." >&2; return 1; }
   if ! read_owner "$app/.docket-updater-owner"; then
     echo "Refusing unowned installation at $app." >&2; return 1
   fi
   [[ ${owner[1]} == "$name" && ${owner[6]} == "$app" && ${owner[7]} == "$unit" ]] || {
     echo 'Ownership marker does not match this service.' >&2; return 1;
   }
-  if [[ -e $unit ]] && ! grep -Fq "$app/docket-deploy.mjs" "$unit"; then
-    echo "Refusing unowned unit $unit." >&2; return 1
+  if [[ -e $unit || -L $unit ]]; then
+    if [[ ! -f $unit || -L $unit || $(sha256sum "$unit" | cut -d' ' -f1) != "${owner[8]}" ]]; then
+      echo "Refusing unowned or changed unit $unit." >&2; return 1
+    fi
   fi
 }
 
@@ -59,6 +63,7 @@ remove_app() {
 
 run_install() {
   local action=${1:-} source_dir node_path source_hash unit_text service_group
+  local resolved_config resolved_app unit_hash
   shift || true
   local service_user= config=/etc/docket-updater/config.json
   app=/opt/docket-updater name=docket-updater
@@ -87,10 +92,15 @@ run_install() {
       id -nG "$service_user" | tr ' ' '\n' | grep -qx docker || { echo 'Service user must belong to docker group.' >&2; return 2; }
       service_group=$(id -gn "$service_user")
       [[ -r $config ]] || { echo "Config unreadable: $config" >&2; return 2; }
+      resolved_config=$(realpath -e -- "$config")
+      resolved_app=$(realpath -m -- "$app")
+      if [[ $resolved_config == "$resolved_app" || $resolved_config == "$resolved_app/"* ]]; then
+        echo 'Source config must be outside the owned install app.' >&2; return 2
+      fi
       runuser -u "$service_user" -- test -r "$config" || { echo 'Service user cannot read source config.' >&2; return 2; }
       "$node_path" "$source_dir/docket-deploy.mjs" config --config "$config" >/dev/null
       source_hash=$(sha256sum "$config" | cut -d' ' -f1)
-      if [[ -e $app || -e $unit ]]; then
+      if [[ -e $app || -L $app || -e $unit || -L $unit ]]; then
         assert_owned
         [[ -e $app && -e $unit ]] || { echo 'Owned installation is incomplete; remove it before reinstalling.' >&2; return 1; }
         if [[ ${owner[2]} == "$service_user" && ${owner[3]} == "$config" &&
@@ -119,8 +129,6 @@ run_install() {
         printf 'lib/%s\n' "$lib_name" >> "$app/installed-files.txt"
       done
       install -m 0644 "$source_dir/linux/stop.sh" "$app/linux/stop.sh"
-      printf 'docket-updater:v1\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
-        "$name" "$service_user" "$config" "$source_hash" "$node_path" "$app" "$unit" > "$app/.docket-updater-owner"
       unit_text=$(<"$source_dir/linux/docket-updater.service")
       unit_text=${unit_text//__USER__/$service_user}
       unit_text=${unit_text//__APP__/$app}
@@ -129,6 +137,9 @@ run_install() {
       printf '%s\n' "$unit_text" > "$unit"
       chmod 0644 "$unit"
       systemd-analyze verify "$unit"
+      unit_hash=$(sha256sum "$unit" | cut -d' ' -f1)
+      printf 'docket-updater:v2\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
+        "$name" "$service_user" "$config" "$source_hash" "$node_path" "$app" "$unit" "$unit_hash" > "$app/.docket-updater-owner"
       systemctl daemon-reload
       systemctl enable --now "$name.service"
       [[ $(systemctl is-enabled "$name.service") == enabled ]]
@@ -152,7 +163,7 @@ run_install() {
       systemctl status --no-pager "$name.service"
       ;;
     remove)
-      if [[ ! -e $app && ! -e $unit ]]; then echo "PROVEN: $name already removed."; return 0; fi
+      if [[ ! -e $app && ! -L $app && ! -e $unit && ! -L $unit ]]; then echo "PROVEN: $name already removed."; return 0; fi
       assert_owned
       if [[ -e $unit ]]; then
         systemctl stop "$name.service"

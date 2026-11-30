@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -10,12 +11,15 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const tool = join(root, 'tools', 'docket-deploy');
 const psHarness = join(root, 'server', 'tests', 'fixtures', 'docket-updater-manage-harness.ps1');
+const loadTool = (path: string) => import(/* @vite-ignore */ pathToFileURL(join(tool, path)).href);
+const { serve } = await loadTool('lib/updater.mjs');
+const { requestUpdaterStop } = await loadTool('lib/state.mjs');
 
 function isolated(test: (dir: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), 'docket updater install '));
@@ -64,6 +68,28 @@ function powershell(action: string, env: Record<string, string>, expect = 'Insta
   return { code: result.status, output: result.stdout + result.stderr };
 }
 
+function launch(configPath: string, log: string, fakeNode: string) {
+  const executable = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
+  const result = spawnSync(
+    executable,
+    [
+      '-NoProfile',
+      ...(process.platform === 'win32' ? ['-ExecutionPolicy', 'Bypass'] : []),
+      '-File',
+      join(tool, 'launch.ps1'),
+      '-Node',
+      fakeNode,
+      '-Config',
+      configPath,
+      '-Log',
+      log,
+    ],
+    { encoding: 'utf8' },
+  );
+  if (result.error) throw result.error;
+  return { code: result.status, output: result.stdout + result.stderr };
+}
+
 function shell(path: string, contents: string) {
   writeFileSync(path, contents, { mode: 0o755 });
 }
@@ -82,54 +108,114 @@ function linux(action: string, env: Record<string, string>, args: string[]) {
 }
 
 describe('updater installation with fake service commands', () => {
-  it('Windows owns a copied config and state, updates changed settings, and retains only logs', () =>
+  it(
+    'Windows owns a copied config and state, updates changed settings, and retains only logs',
+    () =>
+      isolated((dir) => {
+        const source = join(dir, 'source config.json');
+        const app = join(dir, 'install with spaces');
+        const task = join(dir, 'fake-task.json');
+        const calls = join(dir, 'calls.txt');
+        config(source);
+        writeFileSync(calls, '');
+        const env = {
+          INSTALL_ROOT: app,
+          SOURCE_CONFIG: source,
+          FAKE_TASK_STATE: task,
+          FAKE_CALLS: calls,
+        };
+
+        const first = powershell('Install', env);
+        expect(first.code, first.output).toBe(0);
+        expect(first.output).not.toContain('test-secret-token');
+        const installed = jsonFile(join(app, 'config.json'));
+        expect(installed.stateDir).toBe(join(app, 'state'));
+        expect(readFileSync(source, 'utf8')).toContain('test-secret-token');
+        expect(powershell('Install', env).output).toContain('no changes');
+        expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(1);
+        expect(powershell('Status', env)).toMatchObject({ code: 0 });
+
+        const inside = join(app, 'state', 'source config.json');
+        config(inside);
+        const insideInstall = powershell('Install', { ...env, SOURCE_CONFIG: inside });
+        expect(insideInstall.code).toBe(1);
+        expect(insideInstall.output).toContain('outside the owned install root');
+        expect(existsSync(inside)).toBe(true);
+        expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(1);
+
+        writeFileSync(join(app, 'state', 'stale.json'), '{}');
+        writeFileSync(join(app, 'updater.log'), 'safe log line\n');
+        config(source, 'http://127.0.0.1:7439');
+        const updated = powershell('Install', env);
+        expect(updated.code).toBe(0);
+        expect(updated.output).not.toContain('test-secret-token');
+        expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(2);
+        expect(jsonFile(join(app, 'config.json')).url).toBe('http://127.0.0.1:7439');
+        expect(existsSync(join(app, 'state', 'stale.json'))).toBe(false);
+
+        const failedStatus = powershell('Status', { ...env, FAKE_STATUS_FAIL: '1' });
+        expect(failedStatus.code).toBe(1);
+        expect(failedStatus.output).toContain('scheduler unavailable');
+        expect(powershell('Disable', env).code).toBe(0);
+        expect(powershell('Remove', env).code).toBe(0);
+        expect(powershell('Verify', env, 'Removed').code).toBe(0);
+        expect(existsSync(task)).toBe(false);
+        expect(existsSync(join(app, 'config.json'))).toBe(false);
+        expect(existsSync(join(app, 'state'))).toBe(false);
+        expect(readFileSync(join(app, 'updater.log'), 'utf8')).toBe('safe log line\n');
+        expect(readFileSync(source, 'utf8')).toContain('test-secret-token');
+        expect(powershell('Remove', env).code).toBe(0);
+      }),
+    30_000,
+  );
+
+  it('Windows launcher redacts a configured credential from a failing dependency', () =>
     isolated((dir) => {
       const source = join(dir, 'source config.json');
-      const app = join(dir, 'install with spaces');
-      const task = join(dir, 'fake-task.json');
-      const calls = join(dir, 'calls.txt');
+      const log = join(dir, 'updater.log');
+      const fakeNode = join(dir, process.platform === 'win32' ? 'fake node.cmd' : 'fake node');
       config(source);
-      writeFileSync(calls, '');
-      const env = {
-        INSTALL_ROOT: app,
-        SOURCE_CONFIG: source,
-        FAKE_TASK_STATE: task,
-        FAKE_CALLS: calls,
-      };
-
-      const first = powershell('Install', env);
-      expect(first.code, first.output).toBe(0);
-      expect(first.output).not.toContain('test-secret-token');
-      const installed = jsonFile(join(app, 'config.json'));
-      expect(installed.stateDir).toBe(join(app, 'state'));
-      expect(readFileSync(source, 'utf8')).toContain('test-secret-token');
-      expect(powershell('Install', env).output).toContain('no changes');
-      expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(1);
-      expect(powershell('Status', env)).toMatchObject({ code: 0 });
-
-      writeFileSync(join(app, 'state', 'stale.json'), '{}');
-      writeFileSync(join(app, 'updater.log'), 'safe log line\n');
-      config(source, 'http://127.0.0.1:7439');
-      const updated = powershell('Install', env);
-      expect(updated.code).toBe(0);
-      expect(updated.output).not.toContain('test-secret-token');
-      expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(2);
-      expect(jsonFile(join(app, 'config.json')).url).toBe('http://127.0.0.1:7439');
-      expect(existsSync(join(app, 'state', 'stale.json'))).toBe(false);
-
-      const failedStatus = powershell('Status', { ...env, FAKE_STATUS_FAIL: '1' });
-      expect(failedStatus.code).toBe(1);
-      expect(failedStatus.output).toContain('scheduler unavailable');
-      expect(powershell('Disable', env).code).toBe(0);
-      expect(powershell('Remove', env).code).toBe(0);
-      expect(powershell('Verify', env, 'Removed').code).toBe(0);
-      expect(existsSync(task)).toBe(false);
-      expect(existsSync(join(app, 'config.json'))).toBe(false);
-      expect(existsSync(join(app, 'state'))).toBe(false);
-      expect(readFileSync(join(app, 'updater.log'), 'utf8')).toBe('safe log line\n');
-      expect(readFileSync(source, 'utf8')).toContain('test-secret-token');
-      expect(powershell('Remove', env).code).toBe(0);
+      shell(
+        fakeNode,
+        process.platform === 'win32'
+          ? '@echo off\r\necho dependency failed: test-secret-token 1>&2\r\nexit /b 2\r\n'
+          : '#!/bin/sh\necho "dependency failed: test-secret-token" >&2\nexit 2\n',
+      );
+      const result = launch(source, log, fakeNode);
+      expect(result.code, result.output).toBe(2);
+      expect(readFileSync(log, 'utf8')).toContain('dependency failed: <redacted>');
+      expect(readFileSync(log, 'utf8')).not.toContain('test-secret-token');
     }));
+
+  it('serve redacts a configured credential from the captured journal stream', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'docket updater journal '));
+    try {
+      const journal = join(dir, 'journal.log');
+      const cfg = {
+        stateDir: join(dir, 'state'),
+        url: 'http://127.0.0.1:7431',
+        container: 'docket-proof',
+        githubRepo: 'eps5000/docket',
+        updaterCredential: 'test-secret-token',
+      };
+      const sys = {
+        platform: 'linux',
+        now: () => Date.now(),
+        run: async () => ({ code: 1, stdout: '', stderr: 'fake failure: test-secret-token' }),
+        http: async () => {
+          throw new Error('fake HTTP failure: test-secret-token');
+        },
+        out: (line: string) => appendFileSync(journal, line + '\n'),
+        sleep: async () => requestUpdaterStop(cfg),
+      };
+      expect(await serve(sys, cfg)).toBe(0);
+      const captured = readFileSync(journal, 'utf8');
+      expect(captured).toContain('fake HTTP failure: <redacted>');
+      expect(captured).not.toContain('test-secret-token');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it('Windows refuses an unowned task or directory', () =>
     isolated((dir) => {
@@ -239,8 +325,36 @@ esac
         expect(readFileSync(calls, 'utf8').match(/enable --now/g)).toHaveLength(1);
         expect(linux('status', env, args).code).toBe(0);
 
-        writeFileSync(join(app, 'state', 'stale.json'), '{}');
+        const inside = join(app, 'state', 'source config.json');
+        config(inside);
+        const insideArgs = [...args];
+        insideArgs[insideArgs.indexOf('--config') + 1] = inside;
+        const insideInstall = linux('install', env, insideArgs);
+        expect(insideInstall.code).toBe(2);
+        expect(insideInstall.output).toContain('outside the owned install app');
+        expect(existsSync(inside)).toBe(true);
+        expect(readFileSync(calls, 'utf8').match(/enable --now/g)).toHaveLength(1);
+
+        const unitPath = join(units, 'docket-updater-test.service');
+        const unitText = readFileSync(unitPath, 'utf8');
+        writeFileSync(
+          unitPath,
+          `# ${app}/docket-deploy.mjs\n[Unit]\nDescription=foreign service\n`,
+        );
+        const callsBeforeForeign = readFileSync(calls, 'utf8');
+        const foreignRemove = linux('remove', env, args);
+        expect(foreignRemove.code).toBe(1);
+        expect(foreignRemove.output).toContain('unowned or changed unit');
+        expect(existsSync(join(app, 'config.json'))).toBe(true);
+        expect(readFileSync(calls, 'utf8')).toBe(callsBeforeForeign);
         config(source, 'http://127.0.0.1:7439');
+        const foreignUpdate = linux('install', env, args);
+        expect(foreignUpdate.code).toBe(1);
+        expect(foreignUpdate.output).toContain('unowned or changed unit');
+        expect(readFileSync(calls, 'utf8')).toBe(callsBeforeForeign);
+        writeFileSync(unitPath, unitText);
+
+        writeFileSync(join(app, 'state', 'stale.json'), '{}');
         const updated = linux('install', env, args);
         expect(updated.code).toBe(0);
         expect(updated.output).not.toContain('test-secret-token');

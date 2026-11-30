@@ -90,7 +90,7 @@ action; `-Config` selects the source config for Install. Never use the productio
 name for a proof.
 
 **Linux, systemd.** Create a dedicated service user in the `docker` group, grant it
-read access to the host config and write access to `stateDir`, and run from a
+read access to the host config, and run from a
 checkout:
 
 ```bash
