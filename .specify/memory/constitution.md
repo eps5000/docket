@@ -1,6 +1,14 @@
 # Docket (formerly Task Lite) Constitution
 
+## Mission
+
+Docket is the local, private work record that one owner and their AI agents work through: what work exists, what is eligible to start, who holds it, which decisions apply and what the owner must verify, enforced by the server so the owner can supervise many agents without wading.
+
+Use the mission as the guiding star for product and feature decisions. `docs/BUILD_SPEC.md` §1 and `ROADMAP.md` own product scope; Docket's epics own current goals and release scope.
+
 ## Core Principles
+
+Principles I-VIII are Docket's product principles.
 
 ### I. Coordinator, Not Dispatcher
 Docket is the enforced source of truth that agents work through. It is not an agent runner.
@@ -93,6 +101,74 @@ contract.
 
 Rationale: the fastest way to never ship is to build the control plane before the tracker works.
 
+## Delivery Principles
+
+Principles IX-XXIV are the delivery principles of Docket starter constitution 1.0.0, kept in the starter's wording so later starter versions apply cleanly. Starter numbering: IX-XI are starter I-III, XII-XVI are starter V-IX, XVII is starter X, and XVIII-XXIV are starter XII-XVIII. Starter IV and XI are left out (see the 2.0.0 entry under Governance).
+
+### IX. One Reviewable Outcome at a Time
+
+Each epic MUST state a bounded user outcome and its acceptance checks. Split a broad goal into separately valuable epics when one would gather unrelated outcomes or decisions. An epic is delivered as Docket tickets, each a thin vertical slice owned end to end by one implementer and closing named acceptance criteria in its own pull request. Every merge MUST leave the main branch deployable; incomplete user-visible behavior stays hidden or switched off. Docket MUST show which tickets are ready, blocked, merged and awaiting an owner decision. Steps inside a ticket are its checklist, not tickets. A small change MAY be a single short PR when its outcome and checks are clear from the PR.
+
+### X. Validate Uncertain Experiences Before Implementation
+
+For a new or uncertain interaction, the epic MUST name the user task, the risky assumption and the intended outcome. Sketch or prototype when that answers a material question; observe representative use when feasible and record the finding before calling the flow validated. When representative users are unavailable, an owner walkthrough MAY pick a provisional flow, with the unvalidated assumption and its later review trigger kept visible. Include empty, failure and recovery states. A consequential choice that is costly to reverse needs an explicit owner decision before dependent work starts.
+
+### XI. One Owner for Each Decision
+
+Every fact and decision has one home. Docket owns work status, priority, dependencies, owner decisions, checklists and review packets. The repository owns code, standards and shared architecture records. GitHub (or the project's code host) owns diffs, checks and deployment evidence. Each epic owns its outcome, decisions and ticket order; each PR owns only its own change and evidence. Do not keep a second live task list or merge a temporary plan file. A merged PR or closed ticket MAY remain as history without upkeep.
+
+### XII. Test Behavior, Not Implementation
+
+Every behavior change MUST have focused verification of its acceptance criteria, including failure paths that carry material risk. Add automated checks at the lowest boundary that can prove the behavior. A small low-risk change MAY rely on existing checks plus a focused observation, stated in the PR. A bug fix MUST include a regression check when the failure reproduces reliably. Tests MUST assert observable behavior and MUST NOT be weakened, bypassed or rewritten merely to make an implementation pass.
+
+### XIII. Write Clear, Safe Code
+
+Code MUST use descriptive names, explicit contracts at boundaries and error handling that gives callers a defined result. Changes MUST pass the repository's formatting and static checks and MUST NOT suppress a warning or failure without a recorded reason. A reviewer MUST be able to trace the main path and the relevant failure paths through a few clearly responsible components.
+
+### XIV. Keep Changes Maintainable
+
+Each module MUST have a clear responsibility and a deliberate interface. When a slice exposes duplication or a confusing boundary in code it touches, simplify it or record a bounded follow-up with a reason. New abstractions and dependencies MUST serve a current requirement and state their tradeoff. Update affected contracts and documentation in the same change. Keep reusable scripts, fixtures and tools in the repository with usage instructions.
+
+### XV. Bring the Pain Forward
+
+When a defect or design problem is found, the change MUST identify its responsible cause and fix that cause durably rather than patch around symptoms. If a complete fix does not fit, record the remaining risk, its owner and a bounded next step in Docket before acceptance. Invest in the contract, migration or regression check now when deferring it would make later repair substantially harder, without expanding the change into unrelated work.
+
+### XVI. Maximize Liberties
+
+Designs MUST identify choices that are costly to reverse, especially data contracts, public interfaces and dependencies between features. When several approaches meet the current need, prefer the one that keeps plausible future options open without adding speculative machinery. If a design closes a likely option, record the reason, the tradeoff and the migration path.
+
+### XVII. Tests Must Prove Themselves
+
+A new or changed test MUST be shown to fail for the intended reason before it is accepted. Follow and record BASELINE (relevant checks before the change), EXPECTED RED (the check fails against the old behavior or a controlled fault), GREEN (it passes after the fix) and REGRESSION GREEN (the relevant suite still passes). A failure caused by setup, an unrelated defect or a wrong assertion is not valid RED evidence.
+
+### XVIII. Tests Must Be Deterministic and Independent
+
+Tests MUST NOT depend on execution order, state left by other tests, fixed delays or uncontrolled assumptions. Synchronize on observable conditions. Failure output SHOULD distinguish product, test, environment and performance causes. Flaky tests are defects; retries MUST NOT hide instability.
+
+### XIX. Tests Are Constraints, Not Obstacles
+
+Investigate a failing test through Observe, Reproduce, Isolate, Hypothesize and Verify. Do not delete coverage, weaken assertions, raise timeouts, add retries or change unrelated behavior without evidence. Fix the smallest responsible cause durably. File unrelated problems found along the way as their own tickets instead of fixing them opportunistically.
+
+### XX. Automate Repeatable Work Deterministically
+
+When work is likely to recur, agents MUST look for an existing deterministic tool and try to create or extend one if none fits, with explicit inputs, checkable outputs and defined failure behavior. Verify a new tool with a representative run and keep it in the repository. If a tool is not feasible, record why.
+
+### XXI. Carry Authorized Work Through Completion
+
+When the owner authorizes a bounded outcome, agents MUST ask material questions early, record the durable answers in Docket, and continue through implementation, verification, review and delivery without a second document-approval round. Resolve routine choices from owner decisions, existing evidence, architecture and standards. A progress report is not a stopping point while authorized work remains. Ask only when a material gap, an irreversible decision or required human review blocks dependent work, and finish independent work while waiting. For external services, try a purpose-built integration first, then an authorized API or CLI, before driving a user interface; retry plausible transient failures within a bounded limit before declaring access unavailable. Never bypass access controls or handle a user's credentials.
+
+### XXII. Match Evidence Gates to Readiness
+
+Each epic MUST state the evidence it can achieve now: functional behavior, integrated behavior in a shared environment, or external validation and release. A later-stage study MAY stay open and linked. Do not turn a broad research target into a prerequisite for unrelated work; a study needs a named question, participant source, decision owner and trigger before it can be required. Unperformed outcomes remain unvalidated, never passed by walkthrough, automation or silence.
+
+### XXIII. Separate Asking, Building and Checking
+
+Whoever adds scope does not approve it alone, and whoever builds does not certify their own readiness. The owner owns scope; a producer coordinates an epic and does not implement its tickets; an implementer owns one ticket; a read-only verifier checks work it did not write and reports to the person accountable for it. Rules that must never break are enforced by Docket, not left to memory.
+
+### XXIV. Measure Before Adding Process
+
+Add a rule, review round or receipt only when measured delivery shows the need: verified completions per day, claim-to-Done time, wait time and tokens per completion. Scale evidence and review to the stakes. Ceremony that repeats what Docket or CI already shows slows delivery and MUST NOT be added.
+
 ## Technology and Operational Constraints
 
 - **Stack** (owner decision 14): Node 22 LTS with TypeScript (strict), a pnpm workspace with
@@ -115,9 +191,13 @@ Rationale: the fastest way to never ship is to build the control plane before th
   `specs/001-task-lite-v1/spec.md`. `docs/REQUIREMENTS_DRAFT.md` keeps the history of owner
   decisions.
 
-## Development Workflow and Quality Gates
+## Delivery and Review Gates
 
-- **Contracts first.** Shared contracts are built and merged before any feature slice:
+Follow the project's Workflow notes: frame a bounded outcome, ask material questions, settle shared changes and ticket order on the epic, then deliver ready tickets in parallel as PRs through the project's merge path. Review changes to data ownership, authorization, deployment and migrations with an independent verifier. A ticket is complete only when its checks pass and any required human review has a recorded owner result. A Release keeps its owner accept-or-defer decision. Production release needs its own verified environment, secrets, backup and rollback plan.
+
+Before asking the owner to review, put a review packet on the owning Docket ticket: scope, steps and expected results, direct links the owner can open, known limits, the decision requested and what it blocks. Never link a local-only file. Agent-run evidence MUST NOT be presented as human review. An unperformed human review stays visibly pending; it is not deferred, waived or passed without an explicit owner decision. A waiver is not a passed check.
+
+- **Contracts first.** Shared contracts are changed before the slices that use them:
   - MCP tool schemas, descriptions and renderers;
   - API route schemas;
   - the database schema;
@@ -126,37 +206,60 @@ Rationale: the fastest way to never ship is to build the control plane before th
   - the typed client;
   - the UI kit and screen shells.
 
-  A slice MUST NOT change a shared contract file (the list is under "Slice rules" in tasks.md).
-  A needed change ships first as its own small "contract:" PR that updates the governing document,
-  the shared code and the snapshot tests.
-- **One batch per agent session, branch and PR,** as listed under "How to run the build" in
-  `specs/001-task-lite-v1/tasks.md`. Never run `/speckit-implement` over the whole task list.
-  PRs merge through the Mergify merge queue, only with CI green and after the owner's review.
+  Each shared contract file belongs to the one ticket that owns it in its epic's plan (the
+  epic's shared-changes ticket, merged before the slices). A slice MUST NOT change a shared
+  contract file it doesn't own. A needed change ships first as its own small "contract:" PR, or
+  through the owning ticket, and updates the governing document, the shared code and the snapshot
+  tests.
 - A PR that changes a rule, a tool contract or a screen MUST update the governing document
   (BUILD_SPEC, MCP_SPEC or UI_SPEC) in the same PR. A PR that changes a decision MUST add a row to
   BUILD_SPEC §14.
 - MCP description strings live in `shared/mcp-copy.ts`, and they change only together with
   MCP_SPEC.md.
-- **Before a feature is called done:**
-  - its acceptance scenarios in `spec.md` pass;
-  - its tasks are checked off in `tasks.md`;
-  - the cross-artifact analysis (`/speckit-analyze`) reports no critical issues.
+- **Before a feature is called done,** its acceptance criteria pass with evidence on its Docket
+  ticket (for the V1 features, the acceptance scenarios in `specs/001-task-lite-v1/spec.md`).
 - **Before the pilot:** the checklist in ROADMAP.md §1 is complete.
 
 ## Governance
 
 This constitution supersedes other practices in this repository. Where a design document conflicts
 with a principle, the principle wins until the document is fixed or the constitution is amended.
+The Workflow notes apply it day to day and must not contradict it. The owner's current
+instructions and recorded owner decisions govern any conflict; resolve drift before dependent work
+continues.
 
-- **Amendments:** a PR that edits this file. It states the change, the reason and the version bump,
-  and updates any affected design documents and templates in the same PR. Changes to Principle I or
-  VI need explicit owner approval in the PR.
+- **Amendments** are proposed by any agent or person as a PR that edits this file. It states the
+  change, the reason and the version bump, and updates any conflicting Workflow notes, design
+  documents and templates in the same PR. Only the owner approves them; changes to Principle I or
+  VI need explicit owner approval in the PR. An owner instruction relayed by an agent is recorded
+  as a decision before it is applied.
 - **Versioning:** semantic versioning.
-  - MAJOR: removing or redefining a principle.
+  - MAJOR: removing or redefining a principle or governing rule.
   - MINOR: adding a principle or section, or materially expanding guidance.
   - PATCH: wording and clarifications.
-- **Compliance:** every PR review checks the principles it touches. `/speckit-analyze` treats
-  constitution conflicts as CRITICAL. Complexity that bends a principle MUST be justified in the
-  plan's Complexity Tracking table.
 
-**Version**: 1.2.0 | **Ratified**: 2026-11-14 | **Last Amended**: 2026-11-18 (Principle VI: local trust by default, decision 32)
+  Each amendment adds a one-line entry under "Amendments" below saying what changed and why.
+- **Docket defaults:** this text is based on Docket starter 1.0.0. When Docket publishes a new
+  starter, this project takes it through its own amendment PR, keeping its edits.
+- **Lessons:** at each epic close, lessons that change how work should run are proposed as
+  amendments here or to the Workflow notes.
+- **Compliance:** every PR review checks the principles it touches. Complexity that bends a
+  principle MUST be justified in the epic's plan (for Spec Kit features, the plan's Complexity
+  Tracking table).
+
+### Amendments
+
+- **2.0.0** (2026-11-30, DKT-71): Docket now runs on Docket's default workflow, with its work
+  tracked in Docket, so the V1 build rules are retired: one batch per agent session, branch and PR
+  (with merging only after the owner's review), `tasks.md` check-offs and the `/speckit-analyze`
+  gates (owner decision dec_01M8MQCFHR8N0446FSWGH1ZNBN). "Contracts first" and "governing documents
+  in the same PR" stay, rewritten without `tasks.md`. Adds the mission, the starter's delivery
+  principles (IX-XXIV) and its delivery and review gates, and its governance (amendment log,
+  defaults, lessons). Starter IV (private data boundaries) is left out because Principle VI covers
+  Docket's data; starter XI (page objects) is left out because Docket's browser specs don't use
+  page objects, and adopting them is a separate decision.
+- **1.2.0** (2026-11-18): Principle VI, local trust by default (owner decision 32).
+- **1.1.0** (2026-11-15): the build runs contracts first, with the batch run plan.
+- **1.0.0** (2026-11-14): ratified with the V1 Spec Kit build.
+
+**Version**: 2.0.0 | **Based on**: Docket starter 1.0.0 | **Ratified**: 2026-11-14 | **Last Amended**: 2026-11-30
