@@ -185,7 +185,7 @@ Add a rule, review round or receipt only when measured delivery shows the need: 
   1. `docs/BUILD_SPEC.md` (rules);
   2. `docs/MCP_SPEC.md` (agent contract);
   3. `docs/UI_SPEC.md` (screens);
-  4. the Spec Kit artifacts in `specs/`.
+  4. the V1 artifacts in `specs/`, as history for V1 requirements only.
 
   `design/prototype.html` is the visual reference. The requirements of record are
   `specs/001-task-lite-v1/spec.md`. `docs/REQUIREMENTS_DRAFT.md` keeps the history of owner
@@ -244,11 +244,12 @@ continues.
 - **Lessons:** at each epic close, lessons that change how work should run are proposed as
   amendments here or to the Workflow notes.
 - **Compliance:** every PR review checks the principles it touches. Complexity that bends a
-  principle MUST be justified in the epic's plan (for Spec Kit features, the plan's Complexity
+  principle MUST be justified in the epic's plan (for V1 features, the plan's Complexity
   Tracking table).
 
 ### Amendments
 
+- **2.0.1** (2026-11-30, DKT-96): moved the unchanged 2.0.0 principles to `docs/CONSTITUTION.md` and marked V1 artifacts as history when Docket retired its own Spec Kit install.
 - **2.0.0** (2026-11-30, DKT-71): Docket now runs on Docket's default workflow, with its work
   tracked in Docket, so the V1 build rules are retired: one batch per agent session, branch and PR
   (with merging only after the owner's review), `tasks.md` check-offs and the `/speckit-analyze`
@@ -262,4 +263,4 @@ continues.
 - **1.1.0** (2026-11-15): the build runs contracts first, with the batch run plan.
 - **1.0.0** (2026-11-14): ratified with the V1 Spec Kit build.
 
-**Version**: 2.0.0 | **Based on**: Docket starter 1.0.0 | **Ratified**: 2026-11-14 | **Last Amended**: 2026-11-30
+**Version**: 2.0.1 | **Based on**: Docket starter 1.0.0 | **Ratified**: 2026-11-14 | **Last Amended**: 2026-11-30

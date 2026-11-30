@@ -58,8 +58,8 @@ export function readMainManifests(
 /**
  * DKT-60 FR-209: where the project's constitution is, in the order the helper
  * tries them on main: the path recorded at the kit approval, else
- * `docs/CONSTITUTION.md`, else Spec Kit's `.specify/memory/constitution.md`
- * (DKT's until DKT-96 moves it).
+ * `docs/CONSTITUTION.md` (also DKT's own path since DKT-96), else the legacy
+ * `.specify/memory/constitution.md` for other projects.
  */
 export const CONSTITUTION_FALLBACK_PATHS = [
   'docs/CONSTITUTION.md',

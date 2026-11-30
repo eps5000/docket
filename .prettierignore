@@ -1,8 +1,8 @@
-# Design documents and Spec Kit artifacts are hand-formatted; never reflow them.
+# Design documents and V1 planning history are hand-formatted; never reflow them.
 docs/
 design/
 specs/
-.specify/
+server/tests/fixtures/onboarding/specs-repo/.specify/
 .claude/
 README.md
 
