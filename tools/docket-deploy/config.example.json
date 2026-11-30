@@ -1,0 +1,11 @@
+{
+  "$comment": "Copy to %LOCALAPPDATA%\\docket-deploy\\config.json (Windows) or ~/.config/docket-deploy/config.json (Linux). Every key is optional except composeDir; README.md lists the defaults. Keys starting with $ are ignored.",
+  "composeDir": "C:\\Users\\you\\Docket\\docker",
+  "composeFiles": ["compose.yaml", "compose.override.yaml"],
+  "overrideFile": "compose.override.yaml",
+  "requiredMounts": ["/host-code"],
+  "devEnv": { "TZ": "America/Chicago" },
+  "minFreeRamGiB": 1.5,
+  "runsRule": "quiet",
+  "devStage": "required"
+}

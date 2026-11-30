@@ -1,0 +1,112 @@
+# docket-deploy
+
+The staged deploy of Docket on its host (DKT-100, US1). One command backs up production, proves the new image on a dev copy of that backup, swaps production to the image by digest and reads back what runs. It replaces the scratchpad scripts (`deploy_latest_staged.py`, `make_deploy_live_staged.py`, `dev_stage.py`, `dev_docket.py`, `deploy_<sha>.py`, `post_deploy_watch.py`) and keeps every gate they applied.
+
+Node 22, no dependencies, Windows and Linux. It runs on the host, never in the container (`tools/` is in `.dockerignore`). It needs `docker` (with Compose v2 and buildx) and an authenticated `gh` on the PATH.
+
+```
+node tools/docket-deploy/docket-deploy.mjs deploy [--sha <commit>] [--own-run <run_id>] [--config <file>]
+node tools/docket-deploy/docket-deploy.mjs check  [--sha <commit>] [--own-run <run_id>] [--config <file>]
+node tools/docket-deploy/docket-deploy.mjs config [--config <file>] [--json]
+node tools/docket-deploy/docket-deploy.mjs watch  [--seconds <n>] [--config <file>]
+```
+
+## How the producer runs a staged deploy
+
+Run it from any checkout of the repo (it reads the target commit through `gh api`, not from the checkout).
+
+1. **Once per host:** copy `config.example.json` to `%LOCALAPPDATA%\docket-deploy\config.json` (Linux: `~/.config/docket-deploy/config.json`) and set `composeDir` to the folder that holds production's `compose.yaml` and `compose.override.yaml`. Check it with `docket-deploy config`.
+2. **In a quiet window**, look first: `docket-deploy check`. It runs every gate and the compose preflight and changes nothing. Exit 0 means a deploy would start; read any hold below.
+3. **Deploy:** `docket-deploy deploy`. With no `--sha` it deploys the head of `main` once `ci` and `image` are green for it. The stages run in this order, each printing one JSON line:
+   - `target`, `ci`, `image`, `expect`: the commit, its CI, its published digest (`sha-<short>` resolved to `sha256:…`), and the expected migration and tool counts read from that commit;
+   - `gate:start`, `preflight`: the gates, then compose must resolve only to the digest and mount the data volume and required mounts;
+   - `gate:pull`, `pull`: pull by digest and verify it;
+   - `gate:backup`, `backup`: a verified `docket backup now`, every earlier backup still present;
+   - `gate:dev`, `dev`: **the dev-copy stage**. The backup is restored into `docket-dev` (its own volume `docket-dev-data` and port 7421, no code mounts, no helpers) on the **same digest**, then smoked: migrations and tools as expected, items within 5 of production, bootstrap lists projects, `/` and `/healthz` answer 200, no error-level log lines, no restarts. Only the dev container and dev volume are replaced. If it fails, production is untouched;
+   - `gate:swap`, `swap`: a compose pin by digest with `pull_policy: never`, then `compose up -d --no-build`;
+   - `readback`: ready within 90 s, the running image is the digest, tools, required tools and migrations as expected, running with 0 restarts, the parked runs unchanged, no run newly ended with `service_restart`, the override file byte-identical;
+   - `result`: `deployed`, `nothing`, `held` or `failed`, with the exit code, commit, digest, backup name, dev stage outcome and previous image.
+4. **Then watch:** `docket-deploy watch` samples `/healthz` every 0.5 s for 3 minutes and prints samples, failures, p50 and max, then times `/`, `/api/bootstrap` and `/api/workspaces` and counts runs. Exit 0 healthy, 1 not.
+
+**Deploying from your own claimed run:** pass `--own-run <run_id>` (the `run_…` ID `claim_lead` gave you). The census then ignores that one run, its part leases and its own writes; every other open run still holds. The readback proves the run survived the restart (still open, needing input or parked); if it didn't, the readback fails.
+
+**A busy project:** with `"runsRule": "live"` (the owner-approved variant of 2026-11-24) open and parked runs, leases, agent writes and heavy processes don't hold. CI, the digest, containers, free RAM, `/readyz`, the backup, the dev stage, migrations, tools and "no run ended by the restart" still do.
+
+**Skipping the dev stage** is a host setting only (owner decision on DKT-100): `"devStage": "skip"`. The `config` and `dev` lines say so, and the result line records `dev_stage: "skipped (host setting devStage=skip)"`. There is no command-line switch for it.
+
+## Exit codes
+
+| Code | Meaning                                                                                                                                                                                                                                               |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | Deployed and read back (`check`: would deploy)                                                                                                                                                                                                        |
+| 10   | Nothing to do: CI still running, the image not published yet, or production already runs the digest. Try again later                                                                                                                                 |
+| 2    | Held: a gate was red or unreadable, and production is unchanged. Exception until DKT-105 adds rollback: a `fail` at `swap` or `readback` also exits 2, after production changed; its line carries `previous_image` (see "When the readback fails") |
+
+## What each hold means
+
+Every hold names its stage. A `gate:<stage>` hold is one of the gates re-read before that stage; **a gate that can't be read is a red gate** (`gate could not be read: …`).
+
+| Stage                 | Detail                                                                 | Meaning and what to do                                                                                                                                                |
+| --------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config`              | `unknown setting …`, `… must be …`, `devVolume must differ from volume` | The config file is wrong; fix it (`docket-deploy config` shows each error)                                                                                            |
+| `config`              | `composeDir is not set`                                                | Set it in the host config                                                                                                                                             |
+| `target`              | `… exited 1: …`                                                        | `gh` couldn't resolve the commit: not signed in, offline, or a bad `--sha`                                                                                            |
+| `ci`                  | `CI failed for …`                                                      | `ci` or `image` failed on the commit. Don't deploy it                                                                                                                 |
+| `expect`              | `could not read the tool count …`, journal errors                      | The expected migration or tool count can't be read from the commit, so the readback would have nothing to check against. Fix the reader before deploying             |
+| `gate:*`              | `containers missing: …`                                                | A container in `expectedContainers` isn't running                                                                                                                     |
+| `gate:*`              | `free RAM X GiB is below 1.5 GiB`                                      | Not enough memory for the dev copy and the swap. Free memory or wait                                                                                                  |
+| `gate:*`              | `heavy processes running: …`                                           | A build or headless browser from `heavyProcesses` is running. Let it finish                                                                                           |
+| `gate:*`              | `open runs …`                                                          | Agents are working (rule `quiet`). Wait for a quiet window, pass `--own-run` if one is yours, or use rule `live` where the owner allows                               |
+| `gate:start`          | `parked set is not one lead per item`                                  | The parked runs are inconsistent; look before restarting Docket                                                                                                       |
+| `gate:*`              | `parked set changed`, `parked run IDs changed`, `… versions changed`   | A parked run moved during the deploy: someone is working. Rerun when quiet                                                                                           |
+| `gate:*`              | `live part leases …`, `agent writes in the last window`                | Work is happening right now (window `agentWriteWindowS`, 30 s). Wait                                                                                                  |
+| `gate:*`              | `readyz is not ready`                                                  | Production isn't healthy before the deploy; fix that first                                                                                                            |
+| `gate:*`              | `own run … not found`, `own run … is ended`                            | The `--own-run` ID isn't a live run in this Docket                                                                                                                    |
+| `preflight`           | `compose does not resolve only to the digest`, `… does not mount …`    | The compose files plus the pin don't give exactly the pinned image with `docket-data:/data` and `requiredMounts`. Check the override                                  |
+| `preflight`           | `ENOENT` on the override                                               | `overrideFile` doesn't exist; set it to `""` if there is none                                                                                                         |
+| `pull`                | `pull failed`, `pulled digest mismatch`                                | GHCR unreachable or a partial download. Nothing changed; rerun                                                                                                        |
+| `backup`              | `backup failed`, `receipt not clean`, `earlier backups no longer present` | No verified backup, so no change. Check disk space and `/data/backups/status.json`                                                                                    |
+| `dev`                 | `dev migrations …`, `dev tools …`, `dev items …`, `errors in the dev log`, `dev restarted …`, `dev copy not ready` | The candidate failed on the copy of production's data. **Production is untouched.** Investigate on `docket-dev` (it stays up on its port) |
+
+### When the readback fails
+
+A `fail` at `swap` or `readback` means production changed and the new version isn't right. Until DKT-105 adds automatic rollback, the line carries `previous_image` (the image ID production ran before) and the result carries `backup` (taken just before). To return by hand: point compose back at the previous image (remove the pin from the command, or pin `previous_image`), `docker compose up -d --no-build`, and if the data is suspect, stop the service and run `docket restore <backup>` with `docker compose run --rm`.
+
+## Settings
+
+`docket-deploy config` prints each effective value and its source (`default` or the file). Keys starting with `$` are ignored; any other unknown key is an error. `--config <file>` or `DOCKET_DEPLOY_CONFIG` picks another file (the proof target uses its own).
+
+| Setting              | Default                                                                                      | What it controls                                                         |
+| -------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `composeDir`         | (none; required)                                                                             | Folder with production's compose files                                   |
+| `composeFiles`       | `["compose.yaml", "compose.override.yaml"]`                                                  | Files passed to compose, before the pin                                  |
+| `overrideFile`       | `compose.override.yaml`                                                                      | File that must be byte-identical after the swap (`""`: none)             |
+| `service`            | `docket`                                                                                     | Compose service name                                                     |
+| `container`          | `docket`                                                                                     | Production container                                                     |
+| `volume`             | `docket-data`                                                                                | Volume that must be mounted at `/data`                                   |
+| `url`                | `http://127.0.0.1:7420`                                                                      | Production's address (readyz, MCP, health)                               |
+| `expectedContainers` | `["docket"]`                                                                                 | Containers that must be running                                          |
+| `requiredMounts`     | `["/host-code"]`                                                                             | Mount targets compose must keep                                          |
+| `imageRepo`          | `ghcr.io/eps5000/docket`                                                                     | Image repository (`:sha-<short>` tags)                                   |
+| `githubRepo`         | `eps5000/docket`                                                                             | Repository for CI and the expected counts                                |
+| `branch`             | `main`                                                                                       | Branch deployed when `--sha` is absent                                   |
+| `devStage`           | `required`                                                                                   | `skip` skips the dev copy (recorded in the result)                       |
+| `devContainer`       | `docket-dev`                                                                                 | Dev copy container (must differ from `container`)                        |
+| `devVolume`          | `docket-dev-data`                                                                            | Dev copy volume (must differ from `volume`)                              |
+| `devPort`            | `7421`                                                                                       | Dev copy port on loopback                                                |
+| `devEnv`             | `{}`                                                                                         | Extra environment for the dev copy, such as `TZ`                         |
+| `minFreeRamGiB`      | `1.5`                                                                                        | Free-RAM gate (owner-approved value)                                     |
+| `heavyProcesses`     | Windows: `dotnet`, `MSBuild`, `VBCSCompiler`, `chrome-headless-shell`, `chrome --headless`; Linux: none | Processes that hold; `name args` also needs the argument in the command line |
+| `runsRule`           | `quiet`                                                                                      | `quiet` or `live` (see above)                                            |
+| `quietWaitMinutes`   | `30`                                                                                         | For the updater's "when quiet" wait (DKT-106); unused by `deploy`        |
+| `agentWriteWindowS`  | `30`                                                                                         | Agent writes this recent hold (rule `quiet`)                             |
+| `readyTimeoutS`      | `90`                                                                                         | Readback ready timeout                                                   |
+| `devReadyTimeoutS`   | `120`                                                                                        | Dev copy ready timeout                                                   |
+| `itemsTolerance`     | `5`                                                                                          | Dev items may be at most this far below production                       |
+| `requiredTools`      | `["get_digest", "propose_resolution"]`                                                       | Tools the readback requires by name                                      |
+| `watchSeconds`       | `180`                                                                                        | `watch` duration                                                         |
+| `stateDir`           | `%LOCALAPPDATA%\docket-deploy` or `~/.config/docket-deploy`                                   | Pin files and the temporary backup copy                                  |
+
+## Proving changes to this tool
+
+Unit tests (`server/tests/unit/docket-deploy.test.ts`) run every stage against a fake Docker, GitHub and Docket. Real-host proofs use a disposable target, never `docket` or `docket-dev`: `docket-proof` on port 7431 with volume `docket-proof-data` (seeded from a copy of a backup), and its dev copy `docket-proof-dev` on 7432, set by a proof config file (`container`, `service`, `volume`, `url`, `expectedContainers`, `requiredMounts: []`, `devContainer`, `devVolume`, `devPort`, `composeDir`, `stateDir`).
