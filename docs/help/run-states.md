@@ -53,7 +53,7 @@ When an agent stops, it says how it finished: **complete** (everything in the ac
 
 - **The run's line tells the truth.** Once a run parks, is released or ends, its line says why ("Parked: waiting for RCP-12", "Released: out of time"), never what it was doing before.
 - **A partial finish** shows on the card as "Finished partly: 1 item left", and on the ticket each item with its reason and what would finish it. The agent that dispatched the work is told, and resolves each item: it moves it to the ticket that can do it, links that ticket, starts more work, or asks you. Once it does, the ticket says how it was settled.
-- **Closing it as Done** waits until the items are dealt with: an agent has to remove them from the acceptance criteria, with a note saying which and why, or move them first. You can always close it yourself.
+- **Closing it as Done** waits until the items are dealt with: an agent has to move them to the ticket that will do them, link that ticket, or ask you first. Acceptance set when the ticket was readied is never deleted by an agent. You can always close it yourself.
 
 ## Leases
 

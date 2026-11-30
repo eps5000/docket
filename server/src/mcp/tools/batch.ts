@@ -18,7 +18,8 @@
  * - **`run_id`** is the batch's; an operation carrying one fails.
  * - **Acceptance set at Ready** (DKT-60 FR-109): an `update_item` whose
  *   `acceptance` drops or rewords a line stored at Ready refuses the whole
- *   batch with `acceptance_protected`, before any operation runs.
+ *   batch with `acceptance_protected`, before any operation runs (each such
+ *   update is rehearsed first in a write that rolls back).
  */
 import { createHash } from 'node:crypto';
 import {
@@ -31,8 +32,13 @@ import {
   type ToolInput,
   type ToolOutput,
 } from '@docket/shared';
-import { assertAcceptanceKept } from '../../domain/ready-acceptance.js';
-import { toToolError, type ToolContext, type ToolHandler, type ToolHandlers } from '../register.js';
+import {
+  serviceArgs,
+  toToolError,
+  type ToolContext,
+  type ToolHandler,
+  type ToolHandlers,
+} from '../register.js';
 
 const REF = /^\$([1-9][0-9]{0,2})$/;
 
@@ -102,28 +108,40 @@ function written(op: BatchOp, args: Record<string, unknown>, out: Record<string,
   }
 }
 
+/** Thrown inside a rehearsal so its write rolls back. */
+const REHEARSED = new Error('rehearsed');
+
 /**
  * DKT-60 FR-109: refuse the whole batch when an `update_item` would drop a line
- * stored at Ready. Each operation still checks itself when it runs; this only
- * stops the rest from being applied around it. An item an earlier operation
- * moves lines off (`move_acceptance`) or creates (`$n`) is left to that check.
+ * stored at Ready. Each such operation is first rehearsed through the items
+ * service in a write that always rolls back; only its `acceptance_protected`
+ * counts here, and any other error is left to the operation itself when it
+ * runs. An item an earlier operation moves lines off (`move_acceptance`) or
+ * creates (`$n`) is left to the operation's own check.
  */
-function assertBatchKeepsAcceptance(
-  ctx: ToolContext,
-  operations: ToolInput<'apply_batch'>['operations'],
-): void {
+function assertBatchKeepsAcceptance(ctx: ToolContext, args: ToolInput<'apply_batch'>): void {
   const moving = new Set<string>();
-  for (const [i, { op, args }] of operations.entries()) {
-    if (op !== 'update_item') continue;
-    const { id, acceptance, move_acceptance } = args as Record<string, unknown>;
-    if (typeof id !== 'string' || REF.test(id)) continue;
-    if (move_acceptance !== undefined) moving.add(id);
-    if (!Array.isArray(acceptance) || moving.has(id)) continue;
-    if (!acceptance.every((x): x is string => typeof x === 'string')) continue;
+  for (const [i, operation] of args.operations.entries()) {
+    if (operation.op !== 'update_item') continue;
+    const raw = operation.args as Record<string, unknown>;
+    if (typeof raw.id !== 'string' || REF.test(raw.id)) continue;
+    if (raw.move_acceptance !== undefined) moving.add(raw.id);
+    if (raw.acceptance === undefined || moving.has(raw.id)) continue;
+    const parsed = getTool('update_item').input.safeParse({
+      ...raw,
+      ...(args.run_id ? { run_id: args.run_id } : {}),
+    });
+    if (!parsed.success) continue;
     try {
-      assertAcceptanceKept(ctx.read.db, ctx.actor, id, acceptance);
+      ctx.runtime.write.run(
+        { actor: ctx.actor, operation: 'update_item', args: {}, idempotencyKey: null },
+        (w) => {
+          ctx.services.items.update(w, serviceArgs(parsed.data as ToolInput<'update_item'>));
+          throw REHEARSED;
+        },
+      );
     } catch (err) {
-      if (!(err instanceof ToolError)) throw err;
+      if (!(err instanceof ToolError) || err.code !== 'acceptance_protected') continue;
       throw new ToolError(
         err.code,
         `Nothing in this batch was applied. Operation ${i + 1}: ${err.message}`,
@@ -136,7 +154,7 @@ function assertBatchKeepsAcceptance(
 /** The batch handler, given every tool's handler (index.ts passes them, avoiding an import cycle). */
 export function batchHandler(handlers: () => ToolHandlers): ToolHandler<'apply_batch'> {
   return async (args: ToolInput<'apply_batch'>, ctx: ToolContext) => {
-    assertBatchKeepsAcceptance(ctx, args.operations);
+    assertBatchKeepsAcceptance(ctx, args);
     const ids: (string | null)[] = [];
     const results: BatchResult[] = [];
 
