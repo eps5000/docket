@@ -27,11 +27,17 @@ import {
   type ItemsService,
   type ReadContext,
   type ServiceDeps,
-  notAvailableYet,
 } from './contracts.js';
 import { setEpicProducer } from './epic-producer.js';
 import { LEASE_EXPIRED_SUMMARY, assertNoItemsLeft, recordExit } from './exit-reports.js';
 import { allocateItemId, newId } from './ids.js';
+import {
+  assertAcceptanceKept,
+  moveAcceptance,
+  ownerSnapshot,
+  readySnapshot,
+  type MovedAcceptance,
+} from './ready-acceptance.js';
 import { RecoveryReader } from './recovery-model.js';
 import {
   BlockIndex,
@@ -654,11 +660,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       ) as unknown as ItemRow;
       requireItem(w.db, input.id);
       assertCallerRun(w.db, w.actor, w.now);
-      // DKT-60 slice 1 (contract DKT-63): `producer` is DKT-68's (epic-producer.ts) and
-      // `move_acceptance` is DKT-67's; both answer "not available yet" until they land.
+      // DKT-60 slice 1 (contract DKT-63): `producer` is DKT-68's (epic-producer.ts).
       if (input.producer !== undefined)
         setEpicProducer(w, { id: input.id, producer: input.producer });
-      if (input.move_acceptance !== undefined) notAvailableYet('update_item move_acceptance');
       const set: Record<string, unknown> = {};
       const changed: Record<string, { old: unknown; new: unknown }> = {};
       const field = (key: keyof ItemRow, value: unknown) => {
@@ -712,7 +716,22 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         const now = currentLabels(w, before.id);
         if (now.join(',') !== old.join(',')) changed.labels = { old, new: now };
       }
+      // DKT-60 FR-109, FR-110: lines stored at Ready are kept, or moved with move_acceptance.
+      let moved: MovedAcceptance | null = null;
+      if (input.move_acceptance !== undefined) {
+        if (input.acceptance !== undefined) {
+          throw new ToolError(
+            'validation',
+            'Send move_acceptance or acceptance, not both: move the lines first, then edit.',
+            { details: { fields: { move_acceptance: 'not with acceptance' } } },
+          );
+        }
+        moved = moveAcceptance(w, before, input.move_acceptance);
+        Object.assign(set, moved.set);
+        changed.acceptance = moved.changed;
+      }
       if (input.acceptance !== undefined) {
+        assertAcceptanceKept(w.db, w.actor, before.id, input.acceptance);
         const old = acceptanceOf(w.db, before.id);
         setAcceptance(w, before.id, input.acceptance);
         if (old.join('\n') !== input.acceptance.join('\n'))
@@ -753,10 +772,14 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           : '';
       w.event({
         type: 'item.updated',
-        summary: `${callerName(w.db, w.actor)} updated ${before.id}: ${names.length > 0 ? names.join(', ') : 'no changes'}${bugLeft}`,
+        summary: `${callerName(w.db, w.actor)} updated ${before.id}: ${names.length > 0 ? names.join(', ') : 'no changes'}${bugLeft}${moved ? ` (${moved.data.lines.length} moved to ${moved.data.to})` : ''}`,
         item_id: before.id,
         project_key: before.project_key,
-        data: { changed, labels_created: labelsCreated },
+        data: {
+          changed,
+          labels_created: labelsCreated,
+          ...(moved ? { moved_acceptance: moved.data } : {}),
+        },
       });
       return summary(w, before.id);
     },
@@ -857,6 +880,12 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       for (const key of ['title', 'description_md', 'outcome_md', 'acceptance'] as const) {
         if (changed[key]) texts.push(TEXT_NAMES[key]);
       }
+      // DKT-60 FR-109: the owner readying stores the lines, edits replace them, Planning clears them.
+      const snapshot = ownerSnapshot(w, before.id, {
+        to: move?.to ?? null,
+        edited: changed.acceptance !== undefined,
+      });
+      if (snapshot !== undefined) set.ready_acceptance = snapshot;
       if (asked) changed.shaping = { old: before.shaping ?? null, new: asked.set.shaping };
       const edited =
         texts.length > 0 ||
@@ -1140,6 +1169,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       if (to === 'planning') Object.assign(set, clearApproval(w.db, item.id));
       // Decision 65: Ready ends any request to shape it.
       if (to === 'ready') Object.assign(set, clearShaping(w.db, item.id));
+      // DKT-60 FR-109: Ready stores the lines; only the owner moving it back clears them.
+      if (from === 'planning' && to === 'ready') Object.assign(set, readySnapshot(w, item.id));
+      if (to === 'planning' && !agent) set.ready_acceptance = null;
       if (to === 'done') {
         set.closed_by = w.actor.kind === 'owner' ? 'owner' : 'agent';
         set.closed_at = w.now;
@@ -1262,7 +1294,11 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         );
       }
       for (const id of ids) {
-        const inverse = w.update('items', id, { status: 'ready', ...clearShaping(w.db, id) });
+        const inverse = w.update('items', id, {
+          status: 'ready',
+          ...clearShaping(w.db, id),
+          ...readySnapshot(w, id),
+        });
         w.event({
           type: 'item.status_changed',
           summary: `You moved ${id} from planning to ready (#${input.name})`,

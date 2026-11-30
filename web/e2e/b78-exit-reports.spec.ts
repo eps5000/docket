@@ -8,8 +8,9 @@
  * - The run's line is its park, not "PR open, CI running"; the card says
  *   "Finished partly: 1 item left"; the item page lists the item with why and
  *   what would finish it.
- * - The producer's digest lists it; an agent's Done is refused; a note
- *   settles it, and the item page says so.
+ * - The producer's digest lists it; an agent's Done is refused; a note alone
+ *   doesn't settle an item set at Ready (DKT-67); moving it to the ticket that
+ *   will do it (move_acceptance) does, and the item page says so.
  * - axe in both themes, no horizontal overflow, and screenshots at
  *   1440 x 900 and 1024 px (DOCKET_E2E_SCREENSHOTS).
  */
@@ -148,14 +149,23 @@ test('a partial exit: the truthful run line, the card, the item page, the digest
     await expect(row).not.toContainText('PR open, CI running');
   }
 
-  // The producer closes it with a note: the digest clears and the item page says how.
-  await ok('add_note', { id, text: `Moved the check to ${flag}, which turns the switch on.` });
+  // A note alone doesn't settle a line set at Ready (DKT-67): it is moved, never deleted.
+  await ok('add_note', { id, text: `The check belongs to ${flag}, which turns the switch on.` });
+  expect((await ok('get_digest', { project: 'RCP' })).finished_partly).toMatchObject({ total: 1 });
+  // The producer moves it to the ticket that will do it: the digest clears and the item page says how.
+  const version = ((await ok('get_item', { id, view: 'summary' })).item as { version: number })
+    .version;
+  await ok('update_item', {
+    id,
+    expected_version: version,
+    move_acceptance: { lines: [2], to: flag },
+  });
   const after = await ok('get_digest', { project: 'RCP' });
   expect(after.finished_partly).toBeUndefined();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/items/${id}`);
   const settled = page.locator('[data-finished-partly-block="settled"]');
-  await expect(settled).toContainText('Settled: closed with a note');
+  await expect(settled).toContainText('Settled: the items were moved');
   await shots(page, 'settled-1440');
   await expectAxeClean(page, 'settled', { include: '[data-section="header"]' });
 });

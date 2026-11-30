@@ -70,7 +70,7 @@ describe('slice 1 error codes (MCP_SPEC §6)', () => {
 });
 
 describe('slice 1 fields answer "not available yet" until their tickets land', () => {
-  it('update_item producer (DKT-68) and move_acceptance (DKT-67)', async () => {
+  it('update_item producer (DKT-68); move_acceptance (DKT-67) checks its shape', async () => {
     h = await startHarness();
     const epic = version('RCP-1');
     notAvailable(
@@ -85,20 +85,8 @@ describe('slice 1 fields answer "not available yet" until their tickets land', (
       'update_item producer',
     );
     const v = version('RCP-17');
-    notAvailable(
-      expectToolError(
-        await h.call('update_item', {
-          id: 'RCP-17',
-          expected_version: v,
-          move_acceptance: { lines: [1], to: 'RCP-16' },
-        }),
-        'unavailable',
-      ),
-      'update_item move_acceptance',
-    );
     // Nothing was written.
     expect(version('RCP-1')).toBe(epic);
-    expect(version('RCP-17')).toBe(v);
     // Their shapes are checked first.
     expectValidation(
       await h.call('update_item', {

@@ -9,7 +9,8 @@
  * up, holding `skills/<name>/SKILL.md` (with any `skills/<name>/references/<topic>.md`,
  * decision 66), `docs/templates/AGENTS-docket.md` and
  * `docs/templates/ONBOARDING-guide.md` (the onboarding guide, agent file
- * `guide:onboarding`; decision 31, B30). The Dockerfile copies them into `/app`.
+ * `guide:onboarding`; decision 31, B30), and the kit's four templates
+ * (`TEMPLATE_SOURCES`; DKT-60 FR-201). The Dockerfile copies them into `/app`.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -20,7 +21,9 @@ import {
   ONBOARDING_GUIDE_KEY,
   SKILL_PART_RE,
   SKILL_REFERENCES_DIR,
+  TEMPLATE_KEYS,
   skillReferenceKey,
+  type TemplateKey,
 } from '@docket/shared';
 import type { BundledAgentFile, Services } from '../domain/contracts.js';
 import { SYSTEM_ACTOR, type WritePath } from '../domain/write.js';
@@ -32,9 +35,22 @@ export const AGENTS_TEMPLATE = join('docs', 'templates', 'AGENTS-docket.md');
 export const ONBOARDING_GUIDE_TEMPLATE = join('docs', 'templates', 'ONBOARDING-guide.md');
 
 /**
+ * DKT-60 FR-201: where each kit template ships. They are never installed,
+ * drift-checked or proposed (agent-files.ts `isInstalledKey`); the owner
+ * edits them as the default on Agent files.
+ */
+export const TEMPLATE_SOURCES: Readonly<Record<TemplateKey, string>> = {
+  'template:workflow': join('docs', 'templates', 'WORKFLOW-starter.md'),
+  'template:constitution': join('docs', 'templates', 'CONSTITUTION-starter.md'),
+  'template:agents-paragraph': join('docs', 'templates', 'AGENTS-paragraph.md'),
+  'template:reconciliation': join('docs', 'templates', 'RECONCILIATION.md'),
+};
+
+/**
  * Every shipped agent file under `root`: each `skills/<name>/SKILL.md` whose
  * name is a valid key, each of its `references/<topic>.md` (decision 66, as
- * `skill:<name>--<topic>`), the AGENTS.md block and the onboarding guide.
+ * `skill:<name>--<topic>`), the AGENTS.md block, the onboarding guide and the
+ * kit's templates.
  * Missing files are skipped, with a line in `problems`.
  */
 export function readBundledFiles(root: string): { files: BundledAgentFile[]; problems: string[] } {
@@ -88,6 +104,11 @@ export function readBundledFiles(root: string): { files: BundledAgentFile[]; pro
   const guide = join(root, ONBOARDING_GUIDE_TEMPLATE);
   if (existsSync(guide)) add(ONBOARDING_GUIDE_KEY, guide);
   else problems.push(`${guide} is missing; no bundled onboarding guide loaded.`);
+  for (const key of TEMPLATE_KEYS) {
+    const path = join(root, TEMPLATE_SOURCES[key]);
+    if (existsSync(path)) add(key, path);
+    else problems.push(`${path} is missing; no bundled ${key} loaded.`);
+  }
   return { files, problems };
 }
 

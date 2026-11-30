@@ -7,11 +7,13 @@
  *
  * A **partial** exit waits on the producer until someone acts on the ticket
  * after it. That is derived from the ticket's own record, never stored, so it
- * can't drift: an acceptance edit or a split (`moved`), a new link (`linked`),
- * a new lead (`started`), a question to the owner on the ticket or its epic
- * (`asked`), a note (`noted`), approval of its one remaining review item
- * (`reviewed`), or the ticket closed (`closed`). The run's own
- * later writes don't count.
+ * can't drift: an acceptance edit, `move_acceptance` or a split (`moved`), a
+ * new link (`linked`), a new lead (`started`), a question to the owner on the
+ * ticket or its epic (`asked`), a note (`noted`), approval of its one remaining
+ * review item (`reviewed`), or the ticket closed (`closed`). The run's own
+ * later writes don't count. A note alone doesn't settle an exit naming lines
+ * stored when the ticket was readied (DKT-60 FR-110): those are moved, never
+ * deleted.
  *
  * While it waits, `get_digest` lists it as *Finished partly*, the card and
  * the item page say "Finished partly: N items left", and an agent can't
@@ -30,6 +32,7 @@ import {
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { actorName, type RunRow } from './model.js';
+import { namesStoredLines } from './ready-acceptance.js';
 import type { WriteContext } from './write.js';
 
 /** The summary of a run whose lease ran out, in place of its last "doing" line. */
@@ -43,6 +46,12 @@ export interface StoredExit {
   at: string;
   /** The seq of the event that recorded it: what happened after it can settle it. */
   seq: number;
+  /**
+   * DKT-60 FR-110: a partial exit naming lines stored when the ticket was
+   * readied, as they were when it was reported, so a note never settles it
+   * even after the lines move. Absent on older exits: the current lines decide.
+   */
+  ready_lines?: boolean;
 }
 
 /** The `exit` argument park_run, release_lead and finish_run take. */
@@ -122,6 +131,9 @@ export function recordExit(
     });
   }
   const stored: StoredExit = { outcome: input.outcome, left: input.left, via, at: w.now, seq: at };
+  if (input.outcome === 'partial' && namesStoredLines(w.db, item.id, input.left)) {
+    stored.ready_lines = true;
+  }
   w.update('runs', run.id, { exit_report: stored });
   return stored;
 }
@@ -184,9 +196,11 @@ export function settledOf(
        ORDER BY seq`,
     )
     .all({ seq: exit.seq, item: run.item_id, epic: epic ?? '', run: run.id }) as SettleRow[];
+  // DKT-60 FR-110: lines stored at Ready are moved, so a note doesn't settle them.
+  const noteSettles = !(exit.ready_lines ?? namesStoredLines(db, run.item_id, exit.left));
   for (const e of rows) {
     const how = settleKind(e, run.id);
-    if (!how) continue;
+    if (!how || (how === 'noted' && !noteSettles)) continue;
     return {
       how,
       at: e.at,
@@ -286,13 +300,13 @@ export function assertNoItemsLeft(db: Db, item: { id: string }, callerRunId?: st
   const n = open.exit.left.length;
   throw new ToolError(
     'validation',
-    `Can't close ${item.id} as Done: ${finishedPartlyText(n).toLowerCase()} by ${actorName({ kind: 'agent', client: open.run.client, label: open.run.label })} (${open.exit.left.map((x) => x.text).join('; ')}). Remove ${n === 1 ? 'it' : 'them'} from the acceptance criteria with update_item and add_note saying which and why, or move ${n === 1 ? 'it' : 'them'} to the ticket that can do ${n === 1 ? 'it' : 'them'} (split, or link that ticket); then close.`,
+    `Can't close ${item.id} as Done: ${finishedPartlyText(n).toLowerCase()} by ${actorName({ kind: 'agent', client: open.run.client, label: open.run.label })} (${open.exit.left.map((x) => x.text).join('; ')}). Move ${n === 1 ? 'it' : 'them'} to the ticket that will do ${n === 1 ? 'it' : 'them'} (update_item move_acceptance, or split), link that ticket, or ask the owner; then close.`,
     {
       details: {
         reason: 'items_left',
         run_id: open.run.id,
         left: open.exit.left,
-        ways_forward: ['remove_with_note', 'move', 'link', 'ask_owner'],
+        ways_forward: ['move_acceptance', 'split', 'link', 'ask_owner'],
       },
     },
   );

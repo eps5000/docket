@@ -141,7 +141,8 @@ describe('agent files over the owner API (T153)', () => {
     const added = syncBundledFiles(runtime).added;
     // Decision 66: each skill's references are agent files of their own.
     const refs = added.filter((k) => k.includes('--'));
-    expect(added).toHaveLength(9 + refs.length);
+    // DKT-60 FR-201: plus the kit's four templates.
+    expect(added).toHaveLength(13 + refs.length);
     expect(refs).toContain('skill:docket-worker--exit-reports');
 
     const list = await owner('GET', '/api/agent-files');
@@ -157,6 +158,10 @@ describe('agent files over the owner API (T153)', () => {
       'skill:docket-worker',
       'agents_block',
       'guide:onboarding',
+      'template:workflow',
+      'template:constitution',
+      'template:agents-paragraph',
+      'template:reconciliation',
     ]);
     // Each reference is listed right after its skill, named by its path.
     const keys = files.map((f) => f.key as string);
@@ -170,7 +175,11 @@ describe('agent files over the owner API (T153)', () => {
       kind: 'skill',
       name: 'docket-worker/references/exit-reports.md',
     });
-    expect(files.at(-1)).toMatchObject({ kind: 'guide', name: 'Onboarding guide' });
+    expect(files.find((f) => f.key === 'guide:onboarding')).toMatchObject({
+      kind: 'guide',
+      name: 'Onboarding guide',
+    });
+    expect(files.at(-1)).toMatchObject({ kind: 'template', name: 'Reconciliation ticket' });
     expect(files.every((f) => f.effective_layer === 'bundled' && f.bundled_updated === false)).toBe(
       true,
     );
