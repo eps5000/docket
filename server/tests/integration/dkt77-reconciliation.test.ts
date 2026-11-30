@@ -8,6 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { reconciliationTicket } from '../../src/domain/default-notices.js';
 import {
   createReconciliationTicket,
   parseReconciliationTemplate,
@@ -123,6 +124,18 @@ describe('the ticket (FR-204)', () => {
       ),
     ).toEqual({ actor_kind: 'system', label: 'Docket' });
     expect(reconciliations('GF')).toEqual([{ id, status: 'planning', source: 'onboarding' }]);
+    // DKT-75 finds it by its type_info marker, not only by its title.
+    expect(
+      d.row<{ type_info: string; version: number }>(
+        'SELECT type_info, version FROM items WHERE id = ?',
+        id,
+      ),
+    ).toEqual({
+      type_info: '{"kind":"reconciliation"}',
+      version: 1,
+    });
+    d.sql.prepare("UPDATE items SET title = 'Renamed by the owner' WHERE id = ?").run(id);
+    expect(reconciliationTicket(d.server.runtime.db, 'GF')).toBe(id);
   });
 });
 

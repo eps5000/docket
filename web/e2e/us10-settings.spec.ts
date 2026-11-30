@@ -208,6 +208,11 @@ test.describe('Settings', () => {
     await page.goto('/settings');
     const health = card(page, 'service-health');
     await expect(health.getByText('✓ ready')).toHaveCount(2);
+    // The running version is the image's own release.json (DKT-100 FR-014).
+    const release = JSON.parse(
+      execFileSync('docker', ['exec', CONTAINER, 'cat', '/app/release.json'], { encoding: 'utf8' }),
+    ) as { version: string };
+    await expect(health.locator('[data-version]')).toHaveText(release.version);
     await expect(health.locator('[data-backup="extra-help"]')).toHaveText(
       'Mount a host folder and set DOCKET_BACKUP_EXTRA_DIR; see the README.',
     );

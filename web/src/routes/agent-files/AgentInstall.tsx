@@ -194,12 +194,21 @@ export function InstallDialog({
     queryFn: () =>
       apiClient['agentFiles.get']({ params: { key: AGENTS_BLOCK_KEY }, query: filesQuery }),
   });
-  // DKT-60 FR-105: a project without Workflow notes works with owner-only defaults. Never blocks.
+  // DKT-60 FR-105, FR-202: a project without Workflow notes works from Docket's default, with
+  // owner-only switches. Never blocks.
   const workflow = useQuery({
     queryKey: queryKeys.workflow(project),
     queryFn: () => apiClient['workflow.get']({ params: { key: project } }),
   });
   const noNotes = !!workflow.data && workflow.data.content_md.trim() === '';
+  // DKT-60 FR-202: *Review the kit* opens the onboarding card when one waits, else Agent files.
+  const onboardingQuery = { project, state: 'ready_for_review' as const };
+  const onboarding = useQuery({
+    queryKey: queryKeys.onboarding(onboardingQuery),
+    queryFn: () => apiClient['onboarding.list']({ query: onboardingQuery }),
+    enabled: noNotes,
+  });
+  const kitCard = onboarding.data?.sessions[0] ?? null;
   // The warning fires only when a `{{…}}` is actually left; `{{KEY}}` is filled for a repo install.
   const placeholders = useMemo(() => {
     const d = block.data;
@@ -461,17 +470,24 @@ export function InstallDialog({
           {noNotes && (
             <Callout tone="warn" role="status">
               <div data-no-rules-warning="">
-                {name} has no Workflow notes, so owner-only defaults apply.
+                {workflow.data?.source === 'default'
+                  ? `${name} has no Workflow notes of its own. Agents will follow Docket’s default until you approve its own.`
+                  : `${name} has no Workflow notes, so owner-only defaults apply.`}
               </div>
               <div className="row" style={{ gap: 8, marginTop: 8 }}>
                 <Button
                   size="sm"
+                  data-review-kit={kitCard ? 'onboarding' : 'agent-files'}
                   onClick={() => {
                     onClose();
-                    void navigate(paths.agentFiles({ project }));
+                    void navigate(
+                      kitCard
+                        ? `${paths.needsYou()}#onb-${kitCard.id}`
+                        : paths.agentFiles({ project }),
+                    );
                   }}
                 >
-                  Open Workflow notes
+                  Review the kit
                 </Button>
               </div>
             </Callout>

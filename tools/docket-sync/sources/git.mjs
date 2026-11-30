@@ -9,14 +9,16 @@
  * - branch discovery for an item with no reported branch;
  * - commits on a run's branches since a time (commit activity);
  * - where a worktree's commit stands (the worktree check);
- * - Docket's own install manifest on the main branch.
+ * - Docket's own install manifest on the main branch;
+ * - which Docket starter the project's constitution on main is based on.
  *
  * **Read-only** (lib/git.mjs): no fetch, no checkout, no lazy fetch, no
  * optional locks, nothing written to the repository. A trial merge writes its
  * trees into a throwaway object folder, removed after the pass.
  *
  * **Privacy.** What leaves this file: branch names, SHAs, times, counts,
- * booleans, Docket's own manifest identifiers, and one kind of file name: the
+ * booleans, Docket's own manifest identifiers, the constitution path Docket asked
+ * for and the starter version its "Based on" line names, and one kind of file name: the
  * conflicting files a trial merge reports (`merge-tree --name-only`), only for
  * a real conflict, at most 50 per merge and 300 characters each. The files a
  * branch changed are read to decide which pairs to merge, and never kept past
@@ -60,6 +62,7 @@ export const DEFAULT_LIMITS = Object.freeze({
   maxMatches: 20,
   commitsPerRef: 50,
   maxManifestBytes: 256 * 1024,
+  maxConstitutionBytes: 512 * 1024,
 });
 
 const SHA = /^[0-9a-f]{40,64}$/i;
@@ -118,6 +121,19 @@ export function conflictFiles(stdout, limits = DEFAULT_LIMITS) {
   const usable = names.filter((n) => n.length <= limits.maxPath && !hasControl(n));
   const files = usable.slice(0, limits.maxFiles);
   return { files, more: files.length < names.length };
+}
+
+/**
+ * DKT-60 FR-209: the Docket starter version a constitution says it's based on,
+ * from its governance line ("**Based on**: Docket starter 1.0.0"); null when it
+ * names none. Only this version leaves the host, never the text.
+ */
+export function constitutionStarter(text) {
+  const m =
+    /Based on\W{0,6}Docket starter(?: constitution)? ([0-9]+(?:\.[0-9]+){0,3})(?![0-9.]*[0-9])/i.exec(
+      text,
+    );
+  return m ? m[1] : null;
 }
 
 /** Docket's install manifest, reduced to its identifiers and hashes; null if it isn't one. */
@@ -260,6 +276,7 @@ async function readProject(git, project, limits, signal, deadline, nowMs) {
     await readCommits();
     await readHeads();
     await readManifests();
+    await readConstitution();
   } finally {
     await rm(tmp, { recursive: true, force: true, maxRetries: 2 });
   }
@@ -574,6 +591,41 @@ async function readProject(git, project, limits, signal, deadline, nowMs) {
         if (!(err instanceof NoAnswer)) throw err;
         records.push(record);
       }
+    }
+  }
+
+  // ---- The constitution's starter on main (DKT-60 FR-209) ----
+  async function readConstitution() {
+    const asked = project.constitution;
+    if (!asked || typeof asked !== 'object') return;
+    const usable = strings(asked.paths, 4).filter(
+      (p) => MANIFEST_PATH.test(p) && !p.split('/').includes('..') && !p.startsWith('/'),
+    );
+    const record = { ...base('constitution'), state: 'unknown', path: null, starter: null };
+    // origin's copy first: it's what has landed.
+    const ref = mainRefs.find((r) => r.startsWith('refs/remotes/')) ?? mainRefs[0] ?? null;
+    if (!ref || usable.length === 0) {
+      records.push(record);
+      return;
+    }
+    try {
+      let found = { ...record, state: 'absent' };
+      for (const path of usable) {
+        const r = await read(['show', `${ref}:${path}`]);
+        if (r.status !== 0) continue;
+        found = {
+          ...record,
+          state: 'present',
+          path,
+          starter:
+            r.stdout.length <= limits.maxConstitutionBytes ? constitutionStarter(r.stdout) : null,
+        };
+        break;
+      }
+      records.push(found);
+    } catch (err) {
+      if (!(err instanceof NoAnswer)) throw err;
+      records.push(record);
     }
   }
 }

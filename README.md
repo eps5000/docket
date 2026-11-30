@@ -116,7 +116,7 @@ Docket was called Task Lite until B28. Nothing you already set up stops working,
 
 ### Updating from the published image
 
-Every merge to `main` publishes a ready-built image to `ghcr.io/eps5000/docket` (tags `main` and `sha-<commit>`), built on GitHub's runners. A merge-queue batch lands as one merge commit, so it publishes one image. To update without building on your machine, which is useful when the machine is busy, point the service at it once in `docker/compose.override.yaml`:
+Every merge to `main` publishes a ready-built image to `ghcr.io/eps5000/docket` (tags `main` and `sha-<commit>`), built on GitHub's runners. A merge-queue batch lands as one merge commit, so it publishes one image. Releases are also published under their version (`0.1.0` and `0.1`), each with a GitHub Release, its notes and a `release.json` manifest; Settings → Service health shows the version you run. [docs/RELEASING.md](docs/RELEASING.md) says how releases are cut. To update without building on your machine, which is useful when the machine is busy, point the service at it once in `docker/compose.override.yaml`:
 
 ```yaml
 services:

@@ -8,8 +8,9 @@
  *   Docket's version) with the project filled in. Standalone (no epic),
  *   priority 1, in Planning, with its acceptance, agent checks, the owner's
  *   human review, `shared: none` and the `reconciliation.md` skeleton as its
- *   planning document. It is written as Docket (`docket`), so its creator
- *   never readies it: the owner's kit approval does.
+ *   planning document, and `type_info.kind: 'reconciliation'` (DKT-75 reads it).
+ *   It is written as Docket (`docket`), so its creator never readies it: the
+ *   owner's kit approval does.
  * - **Where from.** `finish_onboarding` in existing mode (`onboarding`), or the
  *   one-time startup step for a live project whose notes aren't based on a
  *   default (`upgrade`). Its `item.created` event carries `data.reconciliation`,
@@ -25,6 +26,7 @@ import type { Db } from '../db/client.js';
 import { effectiveNotes, templateDefault } from './agent-files.js';
 import type { In, Services } from './contracts.js';
 import { DOCKET_ACTOR } from './release-migration.js';
+import type { TypeInfo } from './ticket-types.js';
 import type { EventInput, WriteContext } from './write.js';
 
 /** Why Docket made the ticket: at onboarding, or on upgrade (the startup step). */
@@ -240,6 +242,11 @@ export function createReconciliationTicket(
     shared: 'none',
   } as In<'create_item'>);
   const id = created.id;
+  // DKT-75 finds the ticket by this marker (default-notices.ts). Written in the same
+  // transaction as the insert, so the new ticket's version stays 1.
+  w.db.sqlite
+    .prepare('UPDATE items SET type_info = ? WHERE id = ?')
+    .run(JSON.stringify({ kind: 'reconciliation' } satisfies TypeInfo), id);
   if (parsed.checks.length > 0) {
     services.checklist.setChecks(dw, {
       id,

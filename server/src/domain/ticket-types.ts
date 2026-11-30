@@ -12,6 +12,8 @@ export interface TypeInfo {
   inferred?: true;
   original?: string;
   generated?: true;
+  /** DKT-77: the reconciliation ticket Docket creates for an existing project. */
+  kind?: 'reconciliation';
 }
 
 export function typeInfoOf(raw: unknown): TypeInfo | null {

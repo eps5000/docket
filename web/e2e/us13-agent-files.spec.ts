@@ -12,8 +12,9 @@
  * 3. pick Recipe App in the switcher: *Customize for Recipe App*, the
  *    project's copy, "Customized in" on All projects, *Use default* and Undo,
  *    and *Compare with* the default;
- * 4. Workflow notes: *Start from template* loads the starter unsaved; then
- *    the notes are saved, and `get_context` for an RCP item delivers them;
+ * 4. Workflow notes: "Using Docket's default 1.0" (DKT-75), *Make it Recipe
+ *    App's* loads the default unsaved; then the notes are saved, and
+ *    `get_context` for an RCP item delivers them;
  * 5. an upgrade changes Docket's version of the file (the image's copy is
  *    edited and the container restarted): the edited default and RCP's copy
  *    are both flagged, with their comparisons, and both are kept.
@@ -358,19 +359,22 @@ test.describe('Agent files (US13)', () => {
     await expect(view(page).getByText('Recipe App’s agents use Recipe App’s copy.')).toBeVisible();
   });
 
-  test('4. Workflow notes: Start from template (unsaved), then saved notes reach get_context', async ({
+  test('4. Workflow notes: Using Docket’s default, Make it Recipe App’s (unsaved), then saved notes reach get_context', async ({
     ownerPage: page,
     agent,
   }) => {
     await page.goto('/agent-files?project=RCP');
     const wf = page.locator('[data-workflow="RCP"]');
     await expect(wf.getByText(/Rules agents get with every Recipe App item/)).toBeVisible();
-    await expect(wf.getByText(/No Workflow notes yet/)).toBeVisible();
-    // DKT-60 FR-103: the rules line agents get, read from the saved notes.
+    // DKT-60 FR-202 (DKT-75): no notes of its own, so agents get Docket's default.
+    await expect(wf.getByText('Using Docket’s default 1.0')).toBeVisible();
+    // DKT-60 FR-103: the rules line agents get; the default's switches don't apply.
     await expect(wf.locator('[data-workflow-rules]')).toHaveText(
-      'Rules: none · owner-only defaults apply',
+      'Rules: Docket default 1.0 (no notes of its own) · owner-only until the kit is approved · Ready by owner · solo off · epic run cap 4',
     );
-    await wf.getByRole('button', { name: 'Start from template' }).click();
+    await shoot(page, '4-workflow-default', wf);
+    await expectAxeClean(page, 'Agent files: Using Docket’s default');
+    await wf.getByRole('button', { name: 'Make it Recipe App’s' }).click();
     const editor = wf.getByLabel('Edit Workflow notes');
     // DKT-60 FR-104: Docket's default notes 1.0, opening with the Switches block.
     await expect(editor).toHaveValue(/^# Workflow \(Docket default 1\.0\)\n/);
@@ -385,9 +389,9 @@ test.describe('Agent files (US13)', () => {
     await wf.getByRole('button', { name: 'Cancel' }).click();
     const discard = page.getByRole('button', { name: 'Discard' });
     if (await discard.isVisible().catch(() => false)) await discard.click();
-    await expect(wf.getByText(/No Workflow notes yet/)).toBeVisible();
+    await expect(wf.getByText('Using Docket’s default 1.0')).toBeVisible();
 
-    await wf.getByRole('button', { name: 'Edit' }).click();
+    await wf.getByRole('button', { name: 'Make it Recipe App’s' }).click();
     await wf.getByLabel('Edit Workflow notes').fill(NOTES);
     await wf.getByLabel('Note (optional)').fill('First notes.');
     await wf.getByRole('button', { name: 'Save' }).click();
@@ -414,9 +418,15 @@ test.describe('Agent files (US13)', () => {
       version_no: 1,
       content_md: NOTES,
       truncated: false,
+      source: 'project',
+      default_version: null,
     });
-    // Another project's item doesn't get them.
-    expect((await agent.call('get_context', { id: 'DOC-4' })).text).not.toContain('workflow:');
+    // Another project's item doesn't get them: it works from Docket's default (DKT-75).
+    const doc = (await agent.call('get_context', { id: 'DOC-4' })).text;
+    expect(doc).not.toContain('workflow: RCP');
+    expect(doc).toContain(
+      'workflow: Docket default 1.0 (DOC has no notes of its own; owner-only switches until the kit is approved)',
+    );
     // Agents can't write agent files or Workflow notes: since decision 30 (B26) they
     // can only read them and propose a change (FR-130).
     expect(

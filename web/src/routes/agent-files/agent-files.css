@@ -211,6 +211,23 @@
 .tl .afwfhist {
   margin-top: 10px;
 }
+/* DKT-60 FR-209: Compare, the default's own change beside the project's notes. */
+.tl .afwfcompare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.tl .afwfcompare section {
+  min-width: 0;
+}
+.tl .afwfcompare h4 {
+  margin: 0 0 6px;
+}
+.tl .afwfcompare > p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
 
 /* Install and check (B24; UI_SPEC §6.7b): the dialog, the install log, the push folder. */
 .tl .ingrid {
