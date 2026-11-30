@@ -64,7 +64,9 @@ const version = (id: string) =>
 const status = (id: string) =>
   d.row<{ status: Status }>('SELECT status FROM items WHERE id = ?', id).status;
 const claim = (id: string, actor = worker) =>
-  d.write(actor, (w, s) => s.runs.claim(w, { id, agent_label: 'worker' })).run_id;
+  // Each claims under its own label: the epic's lead is its producer, which doesn't lead
+  // tickets (DKT-60 FR-113).
+  d.write(actor, (w, s) => s.runs.claim(w, { id, agent_label: actor.label ?? 'worker' })).run_id;
 const detail = (id: string) => d.services.views.itemDetail(d.read(), { id });
 const lastMutation = () =>
   d.row<{ mutation_id: string }>('SELECT mutation_id FROM events ORDER BY seq DESC LIMIT 1')

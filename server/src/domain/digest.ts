@@ -23,7 +23,7 @@ import {
 } from '@docket/shared';
 import { activityText, type WaitKind } from '@docket/shared';
 import type { ReadContext, ServiceDeps } from './contracts.js';
-import { BlockIndex, getRun } from './model.js';
+import { BlockIndex, OPEN_STORED_SQL, getRun } from './model.js';
 import { nextWorkOf } from './next-work.js';
 import { pausedForCoordinators, projectPause } from './project-pause.js';
 import { WaitReader, digestWait } from './wait.js';
@@ -145,6 +145,34 @@ function ownerRows(view: NeedsYouResponse): Digest['owner']['rows'] {
     });
   }
   return rows;
+}
+
+/**
+ * DKT-60 FR-114: tickets claimed from a recorded producer's session under
+ * another label, while that lead is still open. Allowed (an in-process
+ * subagent may be a fresh-context implementer), but the owner sees each one.
+ */
+function producerSessionRows(r: ReadContext, project: string): Digest['owner']['rows'] {
+  const rows = r.db.sqlite
+    .prepare(
+      `SELECT e.item_id, json_extract(e.data, '$.producer_session_epic') AS epic, e.client, e.label
+       FROM events e JOIN runs ru ON ru.id = json_extract(e.data, '$.run_id')
+       WHERE e.project_key = ? AND e.type = 'claim.granted'
+         AND json_extract(e.data, '$.producer_session') = 1
+         AND ru.is_lead = 1 AND ru.state IN ${OPEN_STORED_SQL}
+       ORDER BY e.seq`,
+    )
+    .all(project) as {
+    item_id: string;
+    epic: string | null;
+    client: string | null;
+    label: string | null;
+  }[];
+  return rows.map((x) => ({
+    kind: 'producer_session',
+    item_id: x.item_id,
+    text: `claimed from ${x.epic ?? 'an epic'}'s producer session${x.label ? ` as ${x.label}` : ''}`,
+  }));
 }
 
 /** Problems an agent can act on: the agents' own, and any whose fix isn't the owner's. */
@@ -354,7 +382,9 @@ export function createDigestService(deps: ServiceDeps): DigestService {
       }
 
       const view = deps.services().views.needsYou(r, { scope: input.project });
-      const owner = ownerRows(view).filter((x) => since === null || keep(x.item_id));
+      const owner = [...ownerRows(view), ...producerSessionRows(r, input.project)].filter(
+        (x) => since === null || keep(x.item_id),
+      );
       const problems = problemRows(view).filter(
         (x) => (since === null || keep(x.item_id)) && !(pause && START_WORK_KINDS.has(x.kind)),
       );
