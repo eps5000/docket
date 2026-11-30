@@ -35,9 +35,15 @@ export function tally(items: readonly { hr_item_id: string }[], drafts: Drafts) 
 }
 
 /** The primary button names the outcome (UI_SPEC §6.4 table). */
-export function submitLabel(t: ReturnType<typeof tally>, agent: string): string {
+export function submitLabel(
+  t: ReturnType<typeof tally>,
+  agent: string,
+  codePacket = false,
+): string {
   if (!t.complete) return 'Decide every item first';
   if (t.changes > 0) return `Send back to ${agent}`;
+  if (codePacket)
+    return t.deferred > 0 ? `Record review (${t.deferred} deferred)` : 'Approve review';
   if (t.deferred > 0) return `Close ticket (${t.deferred} deferred)`;
   return 'Approve and close ticket';
 }
@@ -46,13 +52,16 @@ export function submitLabel(t: ReturnType<typeof tally>, agent: string): string 
 export function outcomeCallout(
   t: ReturnType<typeof tally>,
   data: Pick<ReviewResponse, 'item' | 'unblocks'> & {
-    packet: Pick<ReviewResponse['packet'], 'display_id' | 'round'>;
+    packet: Pick<ReviewResponse['packet'], 'display_id' | 'round'> & { built_from_commit?: string };
   },
 ): string | null {
   if (!t.complete) return null;
   const id = data.item.id;
   if (t.changes > 0) {
     return `Each finding becomes a checklist item or a bug. ${id} goes back to In progress and you’ll get a round ${data.packet.round + 1} packet.${t.deferred > 0 ? ' Deferred items stay deferred.' : ''}`;
+  }
+  if (data.packet.built_from_commit) {
+    return `Records your decision on ${data.packet.display_id}. If the PR has not merged, ${id} stays open until its merge is recorded.${t.deferred > 0 ? ` ${t.deferred} ${t.deferred === 1 ? 'item is' : 'items are'} deferred, not verified.` : ''}`;
   }
   if (t.deferred > 0) {
     return `Closes ${id}. ${t.deferred === 1 ? '1 item is' : `${t.deferred} items are`} recorded as deferred, not verified; nothing is marked approved that you didn’t check.`;
@@ -118,5 +127,5 @@ export function decidedMessage(
     const bugs = res.created.filter((c) => c.kind === 'bug').map((c) => c.id);
     return `Sent ${id} back to ${agent}${bugs.length ? `; created ${bugs.join(', ')}` : ''}.`;
   }
-  return `Round recorded. ${id} stays open: there is more to review.`;
+  return `Round recorded. ${id} stays open until its remaining gate clears.`;
 }

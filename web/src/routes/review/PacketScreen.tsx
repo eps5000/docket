@@ -822,7 +822,7 @@ function DecisionPanel({
           onClick={() => void submit()}
           data-action="submit-decision"
         >
-          {submitLabel(t, agent)}
+          {submitLabel(t, agent, !!data?.packet.built_from_commit)}
         </Button>
         {callout && (
           <Callout tone="info" className="decide-callout">

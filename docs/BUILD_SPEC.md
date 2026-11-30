@@ -338,7 +338,7 @@ Decision 13, H04.
   - **defer:** `note` optional. The item becomes `deferred`. With `follow=ticket`, the server creates a Task in Inbox (the parent's project, epic and priority) titled `Verify: <item text, truncated to 60 characters>`. The Task carries a copy of the item as `declared`, `from_review` points back, a `relates` link joins the two, and the parent stores `follow_up_item_id`.
   - **Outcome:**
     - any `changes` → status `progress`, packet `decided`;
-    - otherwise → status `done`, `closed_by=owner`.
+    - otherwise → status `done`, `closed_by=owner`, unless an existing Done gate holds. A code packet with a linked PR stays In progress until a merged PR is known from an artifact or primary GitHub sync (§5.2). The approved packet remains decided; `set_status done` also holds it until merge evidence arrives, when the agent may close the ticket. A packet built from documents keeps its existing close path.
   - **Approvals carry forward:** approved items stay approved in later rounds. If a commit is reported after an approval, the UI shows "code changed since", and nothing re-opens.
 - **Stale packet:** an open packet is stale when a commit is reported for the item after the packet was created with a SHA different from `built_from_commit`. For an epic-level packet, a commit on any child counts.
   - Needs you and the packet show "out of date".
@@ -1119,6 +1119,8 @@ A display and wording change. The stored status, `claim_lead` (any open blocker 
 A ticket fully shaped with no open gaps moves to Ready as before, with no owner step.
 
 **The epic start check.** Starting an epic is its lead claim while it is Ready or Planning, or `set_status` Ready → In progress. Either is refused with `epic_not_ready` (409) while any non-archived ticket in it is in Inbox or Planning, listing them (`details: { epic, unshaped: [{ id, title, status }], ways_forward }`) and the four ways forward: finish shaping, propose known gaps for the owner's approval, move the ticket to the epic it belongs in, or take it out. An empty epic starts. The check runs after the pause, lead, producer-hold and design checks and before the status check, so a Planning epic with unshaped tickets hears `epic_not_ready` first.
+
+**Active work before epic start (DKT-122).** The epic detail shows a warning when an Inbox, Planning or Ready epic has a non-archived, open child with an active or parked lead run. It gives the total and up to five child IDs. It changes no status and never bypasses the start check.
 
 - **Already started.** An epic In progress (or in Review) is never blocked: resuming its claim works. An epic that went back to Ready (released, or its lease expired with no producer hold) is starting again and is checked.
 - **Ordinary tickets** are unchanged.

@@ -26,6 +26,17 @@ const d = (kinds: (string | undefined)[], extra: Partial<typeof EMPTY_DRAFT> = {
   );
 
 describe('the primary button names the outcome (UI_SPEC §6.4)', () => {
+  it('does not promise to close a code packet before its merge', () => {
+    expect(submitLabel(tally(items, d(['approve', 'approve'])), 'codex', true)).toBe(
+      'Approve review',
+    );
+    expect(
+      outcomeCallout(tally(items, d(['approve', 'approve'])), {
+        ...data,
+        packet: { ...data.packet, built_from_commit: 'abc1234' },
+      }),
+    ).toContain('stays open until its merge is recorded');
+  });
   it.each([
     [[undefined, undefined], 'Decide every item first'],
     [['approve', undefined], 'Decide every item first'],

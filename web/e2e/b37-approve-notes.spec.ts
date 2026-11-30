@@ -123,7 +123,7 @@ test.describe('approve with notes', () => {
     await shoot(page, 'keep-it-for');
 
     const submit = page.locator('[data-action="submit-decision"]');
-    await expect(submit).toHaveText('Approve and close ticket');
+    await expect(submit).toHaveText('Approve review');
     await submit.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('status')).toContainText('RCP-17 closed.');

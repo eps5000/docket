@@ -264,6 +264,24 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
         )}
         {epic && data?.epic_waits && <EpicDepsLine waits={data.epic_waits} />}
         {epic && data?.epic_readiness && <EpicReadinessLine readiness={data.epic_readiness} />}
+        {epic && data?.unstarted_active_epic && (
+          <div className="src epicready not_ready" data-unstarted-active-epic>
+            Epic has not started, but {data.unstarted_active_epic.active_children} child{' '}
+            {data.unstarted_active_epic.active_children === 1 ? 'ticket has' : 'tickets have'}{' '}
+            active or parked work:{' '}
+            {data.unstarted_active_epic.child_ids.map((childId, index) => (
+              <span key={childId}>
+                {index > 0 ? ', ' : ''}
+                <Link className="mono" to={paths.item(childId)}>
+                  {childId}
+                </Link>
+              </span>
+            ))}
+            {data.unstarted_active_epic.active_children >
+              data.unstarted_active_epic.child_ids.length &&
+              ` and ${data.unstarted_active_epic.active_children - data.unstarted_active_epic.child_ids.length} more`}
+          </div>
+        )}
         {epic && data?.epic_midflight && (
           <EpicMidflightLine
             midflight={data.epic_midflight}
