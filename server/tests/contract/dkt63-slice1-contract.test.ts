@@ -3,7 +3,9 @@
  * are accepted by their tools' schemas and answer `unavailable` "<field> is not
  * available yet" without changing anything, until the ticket that owns each
  * rule lands (DKT-66, DKT-67, DKT-68). The three error codes, the Problem kinds
- * and the review-move routes are in the shared contract.
+ * and the review-move routes are in the shared contract. DKT-66 landed
+ * built_from_documents first (its behaviour is tested in us3-review.test.ts);
+ * its shape stays checked here.
  */
 import {
   ERROR_CODES,
@@ -146,7 +148,7 @@ describe('slice 1 fields answer "not available yet" until their tickets land', (
     expectValidation(await h.call('update_human_review', base));
   });
 
-  it('submit_packet built_from_documents (DKT-66), else built_from_commit', async () => {
+  it('submit_packet takes built_from_documents or built_from_commit (DKT-66 landed it)', async () => {
     h = await startHarness();
     const run_id = expectOk(await h.call('claim_lead', { id: 'RCP-17', agent_label: 'w1' }))
       .structured.run_id as string;
@@ -160,16 +162,6 @@ describe('slice 1 fields answer "not available yet" until their tickets land', (
       how: ['Read design.md v2.'],
       checked: [],
     };
-    notAvailable(
-      expectToolError(
-        await h.call('submit_packet', {
-          ...packet,
-          built_from_documents: [{ name: 'design.md', version: 2 }],
-        }),
-        'unavailable',
-      ),
-      'submit_packet built_from_documents',
-    );
     expectValidation(await h.call('submit_packet', packet));
     expectValidation(
       await h.call('submit_packet', {
