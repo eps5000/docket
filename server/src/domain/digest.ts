@@ -104,7 +104,7 @@ function waitingText(on: WaitingOn): string | null {
 }
 
 /** What waits on the owner, as one list: packets and questions first. */
-function ownerRows(view: NeedsYouResponse): Digest['owner']['rows'] {
+function ownerRows(view: NeedsYouResponse, now: string): Digest['owner']['rows'] {
   const rows: Digest['owner']['rows'] = view.for_you_now.map((x) =>
     x.kind === 'packet'
       ? { kind: 'packet', item_id: x.item_id, text: x.stale ? `stale · ${x.title}` : x.title }
@@ -127,7 +127,15 @@ function ownerRows(view: NeedsYouResponse): Digest['owner']['rows'] {
     rows.push({ kind: 'resolution', item_id: x.item_id, text: x.kind });
   }
   for (const x of view.project_decisions ?? []) {
-    rows.push({ kind: 'decision', item_id: null, text: x.title });
+    const overdue =
+      x.provenance === 'relayed' &&
+      x.authority === 'agent' &&
+      Date.parse(now) - Date.parse(x.created_at) > 24 * 60 * 60 * 1000;
+    rows.push({
+      kind: overdue ? 'relayed_decision' : 'decision',
+      item_id: null,
+      text: overdue ? `Relayed instruction waiting for your confirmation: ${x.title}` : x.title,
+    });
   }
   for (const x of view.onboarding_reviews ?? []) {
     rows.push({ kind: 'onboarding', item_id: null, text: x.id });
@@ -391,7 +399,7 @@ export function createDigestService(deps: ServiceDeps): DigestService {
       }
 
       const view = deps.services().views.needsYou(r, { scope: input.project });
-      const owner = [...ownerRows(view), ...producerSessionRows(r, input.project)].filter(
+      const owner = [...ownerRows(view, r.now), ...producerSessionRows(r, input.project)].filter(
         (x) => since === null || keep(x.item_id),
       );
       const problems = problemRows(view).filter(
