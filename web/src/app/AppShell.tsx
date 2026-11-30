@@ -16,6 +16,7 @@ import { useShell } from './ShellState';
 import { isPaletteShortcut } from './shortcuts';
 import { Sidebar } from './Sidebar';
 import { TabStrip } from './TabStrip';
+import { UpdateDialogsHost, UpdateNotice } from './UpdateNotice';
 import { useBootstrap, useNeedsYouCount } from './useBootstrap';
 import { useLiveStream } from './useLiveStream';
 import './shell.css';
@@ -29,7 +30,8 @@ export function itemIdFromPath(pathname: string): string | null {
 /**
  * The app shell (UI_SPEC §2): sidebar (rail at ≤ 1180px), header, open-item
  * tab strip, and the view. It also owns the session gate (any 401 goes to
- * /unlock), the live stream, the palette shortcut and the toast region.
+ * /unlock), the live stream, the palette shortcut, the toast region and the
+ * Update notice and dialogs (DKT-100).
  */
 export function AppShell() {
   const location = useLocation();
@@ -128,6 +130,8 @@ export function AppShell() {
         <Sidebar />
         <div className="mainwrap">
           <Header />
+          {/* DKT-100: a newer release, an update in flight, or a failed one to acknowledge. */}
+          <UpdateNotice enabled={unlocked} />
           {/* B56: not on Overview. The tabs stay in ShellState, so they're back on the next page. */}
           {location.pathname !== paths.overview() && <TabStrip activeId={activeId} />}
           <main className="view" id="main" ref={viewRef} tabIndex={-1}>
@@ -150,6 +154,7 @@ export function AppShell() {
       <PaletteHost />
       <QuickCaptureHost />
       <ProjectDialogsHost />
+      <UpdateDialogsHost enabled={unlocked} />
       <ToastRegion toasts={toastList} onDismiss={toasts.dismiss} />
     </>
   );
