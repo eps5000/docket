@@ -90,8 +90,7 @@ export const patchItemBody = input({
   producer: text(LIMITS.agent_label).nullable().optional(),
   /**
    * DKT-60 FR-401: the owner sets or corrects a mid-flight ticket's reason
-   * (recorded as a correction), with its note. Until DKT-88 lands it answers
-   * `unavailable`.
+   * (recorded as a correction), with its note (DKT-88).
    */
   midflight_reason: z.enum(MIDFLIGHT_REASONS).optional(),
   midflight_note: text(POSTMORTEM_LIMITS.midflight_note).optional(),

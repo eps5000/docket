@@ -103,7 +103,7 @@ import {
 } from './release.js';
 import { typeInfoOf } from './ticket-types.js';
 import { clearShaping, markIfUnshaped, ownerShapingRequest } from './shaping.js';
-import { assertEpicTriaged } from './midflight.js';
+import { assertEpicTriaged, setMidflightReason } from './midflight.js';
 
 const knownGapsField = (raw: unknown) => {
   const view = knownGapsView(raw);
@@ -756,6 +756,12 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           details: { fields: {} },
         });
       }
+      // DKT-60 FR-401: why it joined a started epic, with its own event.
+      if (input.midflight_reason !== undefined || input.midflight_note !== undefined) {
+        setMidflightReason(w, before, input);
+        if (sent.every((k) => k === 'midflight_reason' || k === 'midflight_note'))
+          return summary(w, before.id);
+      }
       w.update('items', before.id, set);
       if (typed.becameRelease) dropEpicLinks(w, before, typed.becameRelease);
       const names = Object.keys(changed).map((k) => (k === 'epic_id' ? 'epic' : k));
@@ -887,6 +893,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         changed.type !== undefined ||
         changed.rollout !== undefined ||
         asked !== null;
+      // DKT-60 FR-401: the owner's reason, a correction when it changes one; its own event.
+      if (input.midflight_reason !== undefined || input.midflight_note !== undefined)
+        setMidflightReason(w, before, input);
       // Nothing differs: no write and no event (the write path allows an explicit no-op).
       if (!edited && !move) return itemText(w, before.id);
       inverse.push(w.update('items', before.id, set));

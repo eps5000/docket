@@ -143,7 +143,7 @@ test('a bug and a story added mid-flight are untriaged in the digest, marked eve
     const line = page.locator('.epicmid-line');
     await expect(line).toContainText('Added since it started: 2 tickets · 2 untriaged');
     await expect(line.getByRole('link', { name: bug })).toBeVisible();
-    await expect(line).toContainText(`${story} (untriaged)`);
+    await expect(line).toContainText(`${story} (untriaged · no reason yet)`);
     await shots(page, `epic-${vp.name}`);
     await expectAxeClean(page, `epic page ${vp.name}`, { include: '[data-section="header"]' });
 

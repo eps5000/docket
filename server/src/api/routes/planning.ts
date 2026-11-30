@@ -30,17 +30,10 @@ export function planningRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): vo
   });
 
   defineRoute(api, 'items.patch', deps, ({ services, mutate, params, body }) => {
-    const {
-      midflight_reason: midflightReason,
-      midflight_note: midflightNote,
-      postmortem,
-      ...patch
-    } = body;
+    const { postmortem, ...patch } = body;
     const { result, mutation_id } = mutate((w) => {
-      // DKT-60 FR-401, FR-403 (contract DKT-73): the owner's reason correction is DKT-88's
-      // and the owner's postmortem edit DKT-89's; until then they answer "not available yet".
-      if (midflightReason !== undefined || midflightNote !== undefined)
-        notAvailableYet('midflight_reason');
+      // DKT-60 FR-403 (contract DKT-73): the owner's postmortem edit is DKT-89's; until then it
+      // answers "not available yet". The owner's mid-flight reason goes to ownerPatch (DKT-88).
       if (postmortem !== undefined) notAvailableYet('postmortem');
       return services.items.ownerPatch(w, { id: params.id, ...patch });
     });

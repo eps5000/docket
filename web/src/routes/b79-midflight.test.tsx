@@ -130,8 +130,8 @@ describe('tickets added after the epic started (decision 62)', () => {
     expect(within(line).getByRole('link', { name: 'TST-9' }).getAttribute('href')).toBe(
       '/items/TST-9',
     );
-    expect(line.textContent).toContain('TST-9 (untriaged)');
-    expect(line.textContent).toContain('TST-10 (Ready)');
+    expect(line.textContent).toContain('TST-9 (untriaged · no reason yet)');
+    expect(line.textContent).toContain('TST-10 (Ready · no reason yet)');
   });
 
   it('the map card marks a ticket added mid-flight, in words', () => {

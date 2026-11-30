@@ -128,7 +128,7 @@ import { parseQuestionForm } from './question-form.js';
 import { epicWaits } from './epic-picks.js';
 import { epicReadiness, readinessOf, unshapedByEpic } from './epic-readiness.js';
 import { epicReleases, releaseDetails, releaseHoldOf } from './release.js';
-import { epicMidflight, midflightByEpic } from './midflight.js';
+import { epicMidflight, midflightByEpic, selfReadiedRows } from './midflight.js';
 import { explainIdle, idleDay, idleTickets } from './idle.js';
 import { reportedBranches } from './radar.js';
 import { producersByItem, storedActivity, storedStatusUpdate } from './run-activity.js';
@@ -1570,6 +1570,8 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
     );
     // Decision 38: agents' project-wide decisions wait for the owner's review.
     const reviews = projectReviews(r.db, scope);
+    // DKT-60 FR-306: tickets added mid-flight and readied by their creator, until acknowledged.
+    const selfReadied = selfReadiedRows(r.db, scope);
     return {
       for_you_now: forYouRows(s, att),
       problems,
@@ -1593,6 +1595,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
       radar_findings: shared.radar_findings,
       project_decisions: reviews.cards,
       project_decision_groups: reviews.groups,
+      ...(selfReadied.length > 0 ? { self_readied: selfReadied } : {}),
     };
   }
 

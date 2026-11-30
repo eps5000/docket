@@ -2295,6 +2295,10 @@
 .tl .epicmid-line {
   margin-top: 6px;
 }
+/* DKT-60 FR-401: a mid-flight ticket without a reason holds the Release. */
+.tl .epicmid-line .midreason.none {
+  color: var(--warn);
+}
 /* Decision 58: the epic's unshaped tickets, each a link. */
 .tl .epicready-line {
   margin-top: 6px;

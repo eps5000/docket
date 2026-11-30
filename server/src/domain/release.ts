@@ -18,7 +18,8 @@
  *
  * **Gates before Review or Done** (`release_gates`): every other ticket Done,
  * canceled or moved out; no open bugs; no unsettled known gaps or partial
- * exits in the epic; its own checklist (work steps and agent checks) done.
+ * exits in the epic; its own checklist (work steps and agent checks) done;
+ * every ticket added mid-flight has a reason (DKT-60 FR-402).
  *
  * **The epic closes when its Release is done** (`closeEpicWithRelease`).
  *
@@ -47,6 +48,7 @@ import { openPartialExit } from './exit-reports.js';
 import { ensureReleaseAccept } from './human-review.js';
 import { allocateItemId } from './ids.js';
 import { activeLead, callerName, currentSteps, checkRows, type ItemRow } from './model.js';
+import { unclassifiedOf } from './midflight.js';
 import { onItemClosed } from './shared-changes.js';
 import { typeInfoOf, type TypeInfo } from './ticket-types.js';
 import type { StoredShaping } from './shaping.js';
@@ -242,6 +244,11 @@ export function releaseGates(
       items: [...steps.map((s) => `step: ${s.text}`), ...checks.map((c) => `check: ${c.text}`)],
     });
   }
+  // DKT-60 FR-402: every ticket added mid-flight carries a reason, stored or default.
+  const unclassified = unclassifiedOf(db, item.epic_id);
+  if (unclassified.length > 0) {
+    failed.push({ gate: 'midflight_unclassified', items: unclassified.sort(compareKeys) });
+  }
   return failed;
 }
 
@@ -275,6 +282,8 @@ export function releaseGatesError(
         return `unsettled known gaps or partial exits on ${listed(f.items)} (record how each gap was settled with update_item known_gaps; settle each partial exit)`;
       case 'checklist':
         return `its own checklist isn't done: ${listed(f.items, 3)}`;
+      case 'midflight_unclassified':
+        return `${ticketCount(f.items.length)} added mid-flight without a reason: ${listed(f.items)} (set each with update_item midflight_reason and midflight_note)`;
     }
   });
   const holds = failed.some((f) => f.gate === 'open_tickets' || f.gate === 'open_bugs');

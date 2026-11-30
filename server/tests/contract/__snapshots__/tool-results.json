@@ -3948,6 +3948,94 @@
             ],
             "additionalProperties": false
           },
+          "midflight": {
+            "type": "object",
+            "properties": {
+              "started_at": {
+                "type": "string"
+              },
+              "added": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "added_at": {
+                      "type": "string"
+                    },
+                    "untriaged": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "known_gap",
+                        "new_scope",
+                        "external",
+                        "planning_miss",
+                        "defect"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "reason_default": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "self_readied": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "readied_at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "readied_at"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "type",
+                    "status",
+                    "added_at",
+                    "untriaged"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "untriaged": {
+                "type": "integer"
+              },
+              "unclassified": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "started_at",
+              "added",
+              "untriaged"
+            ],
+            "additionalProperties": false
+          },
           "finished_partly": {
             "type": "object",
             "properties": {

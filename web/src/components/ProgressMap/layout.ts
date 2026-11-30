@@ -28,6 +28,8 @@ export type MapItem = ItemSummary & {
   wait?: ItemWait;
   /** Decision 62: it joined its epic after the epic started. */
   added_midflight?: boolean;
+  /** DKT-60 FR-405: why, in words ("planning miss"), on the epic's Map tab. */
+  midflight_reason?: string;
 };
 
 /** Decision 57: the server's kind; an item it didn't classify counts as Blocked while blocked. */
