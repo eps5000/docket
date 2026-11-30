@@ -771,7 +771,7 @@ The format for each tool below:
 **Description:** "Add a short note to the item's activity: decisions, surprises, anything the owner should know. A sentence or two. readiness: the result of your readiness check (on an epic, tickets: those it covered)."
 - **Input:** `id`, `text` (≤ 4,000), `readiness?: 'pass'|'gaps'` and `tickets?: string[]` (≤ 100; DKT-60 FR-305, §5.18).
 - **Output:** `{ event: EventRow }`.
-- **A readiness result** (DKT-60 FR-305; §5.18): `readiness` records this note as a readiness check, `pass` or `gaps` with the findings in `text`. It needs a label (your run's, or `agent_label` in your session), or it is `validation`. On an epic, `tickets` names the tickets the check covered; Docket stores one result per ticket at its current version, and the note stays the readable summary. Until DKT-83 lands it answers `unavailable` "add_note readiness is not available yet".
+- **A readiness result** (DKT-60 FR-305; §5.18): `readiness` records this note as a readiness check, `pass` or `gaps` with the findings in `text`. It needs a label (your run's, or `agent_label` in your session), or it is `validation`. On an epic, `tickets` names the tickets the check covered; Docket stores one result per ticket at its current version, and the note stays the readable summary.
 
 #### `put_document`
 **Description:** "Store a document on an item or project; the same name makes a new version. content_text, or content_base64 up to 25 MB (larger: POST to /agent-upload, then pass document_version_id)."

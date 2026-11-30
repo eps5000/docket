@@ -33,7 +33,7 @@ import { hostGitFactsFor } from '../../src/domain/host-git.js';
 import { RADAR_OFF_UNREADABLE } from '../../src/domain/radar.js';
 import { gitSettings, hostGitPass } from '../host-git.js';
 import { insertItem, insertProject, tempDir } from '../helpers.js';
-import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import { ORIGIN, ownerReady, parseSetCookies } from '../integration/harness.js';
 import {
   CONTRACT_NOW,
   expectOk,
@@ -533,7 +533,7 @@ async function started(title: string, client = h!.a, parts?: string[]) {
         : { id, none: true },
     ),
   );
-  expectOk(await h!.call('set_status', { id, status: 'ready' }, client));
+  ownerReady(h!.server.runtime, id); // DKT-60 FR-303: no notes, so the owner readies it
   const claim = expectOk(await h!.call('claim_lead', { id }, client));
   return { id, run_id: claim.structured.run_id as string };
 }
@@ -559,9 +559,10 @@ describe('the Ready gate (FR-159)', () => {
     );
     expect(status(id)).toBe('planning');
     expectOk(await declare({ id, none: true }));
-    expect(
-      (expectOk(await h.call('set_status', { id, status: 'ready' })).structured.item as S).status,
-    ).toBe('ready');
+    // Declared, it passes this gate and meets the next: with no notes only the owner readies.
+    expectToolError(await h.call('set_status', { id, status: 'ready' }), 'ready_owner_only');
+    ownerReady(h.server.runtime, id);
+    expect(status(id)).toBe('ready');
 
     // The owner too, without a reason.
     const api = await owner();
@@ -1795,7 +1796,7 @@ describe('B41: several branches per item', () => {
     );
     const id = (created.structured.item as { id: string }).id;
     expectOk(await declare({ id, none: true, branches: ['rcp-a'] }));
-    expectOk(await h.call('set_status', { id, status: 'ready' }));
+    ownerReady(h.server.runtime, id);
     expectOk(await h.call('claim_lead', { id, branch: 'rcp-b' }));
     expect(await names(id)).toEqual(['rcp-a', 'rcp-b']);
     const reported = ((await api('GET', `/api/items/${id}/shared`)).body.branches as Branches)
@@ -1827,7 +1828,7 @@ describe('B41: several branches per item', () => {
     );
     const closedId = (other.structured.item as { id: string }).id;
     expectOk(await declare({ id: closedId, none: true }));
-    expectOk(await h.call('set_status', { id: closedId, status: 'ready' }));
+    ownerReady(h.server.runtime, closedId);
     expectOk(await h.call('claim_lead', { id: closedId, workspace: { branch: 'rcp-ws' } }));
     expect(await names(closedId)).toEqual(['rcp-ws']);
     expectOk(await h.call('set_status', { id: closedId, status: 'done', branch: 'rcp-done' }));
@@ -1885,7 +1886,7 @@ describe('B41: several branches per item', () => {
     );
     const fullId = (third.structured.item as { id: string }).id;
     expectOk(await declare({ id: fullId, none: true, branches: ten }));
-    expectOk(await h.call('set_status', { id: fullId, status: 'ready' }));
+    ownerReady(h.server.runtime, fullId);
     expectOk(await h.call('claim_lead', { id: fullId, branch: 'rcp-new' }));
     expect(await names(fullId)).toEqual([...ten.slice(1), 'rcp-new']);
   });
@@ -1921,7 +1922,7 @@ describe('SC-023: unattended agents never start overlapping work without an owne
             : { id, none: true },
         ),
       );
-      expectOk(await h.call('set_status', { id, status: 'ready' }));
+      ownerReady(h.server.runtime, id); // DKT-60 FR-303: no notes, so the owner readies it
       ids.push(id);
     }
     const [units, source] = ids as [string, string];

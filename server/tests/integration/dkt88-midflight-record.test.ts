@@ -14,8 +14,10 @@ import { undoMutation } from '../../src/domain/undo.js';
 import type { Actor } from '../../src/domain/write.js';
 import {
   addProject,
+  allowAgentReady,
   declareNone,
   forceStatus,
+  readinessPass,
   readyRelease,
   startDomain,
   type Domain,
@@ -31,6 +33,8 @@ let worker: Actor;
 beforeEach(() => {
   d = startDomain({ seed: false, now: new Date('2026-11-24T08:00:00.000Z') });
   addProject(d, 'TST');
+  // DKT-60 FR-304 (G3 test 8): agents ready work here after a verifier's readiness check.
+  allowAgentReady(d, 'TST');
   producer = d.agent('claude', { label: 'tst-producer' });
   planner = d.agent('claude', { label: 'tst-planner' });
   worker = d.agent('codex', { label: 'worker' });
@@ -65,6 +69,7 @@ const claim = (id: string, actor = worker, label = 'worker') =>
   d.write(actor, (w, s) => s.runs.claim(w, { id, agent_label: label })).run_id;
 const ready = (id: string, by = producer) => {
   d.write(by, (w, s) => s.items.setStatus(w, { id, status: 'planning' }));
+  readinessPass(d, id, 'tst-verifier');
   d.write(by, (w, s) => s.items.setStatus(w, { id, status: 'ready' }));
 };
 const midflight = (epic: string) =>
@@ -177,6 +182,7 @@ describe('self-readied mid-flight tickets (FR-306, G3 test 8)', () => {
     expect(
       refusal(() => d.write(OWNER, (w, s) => s.archive.acknowledgeSelfReady(w, { id: t }))).code,
     ).toBe('conflict');
+    readinessPass(d, t, 'tst-verifier');
     d.write(producer, (w, s) => s.items.setStatus(w, { id: t, status: 'ready' }));
     expect(entry(epic, t).self_readied?.label).toBe('tst-producer');
   });

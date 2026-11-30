@@ -83,7 +83,8 @@ describe('the 11-27 replay (guardrails.md G2 test 2)', () => {
       d.write(by, (w, s) => s.humanReview.declare(w, { id, items: texts }));
       declareNone(d, id);
       d.clock.advance(60_000);
-      d.write(producer, (w, s) =>
+      // DKT-60 FR-303: no notes, so the owner readies it.
+      d.write(OWNER_ACTOR, (w, s) =>
         s.items.setStatus(w, { id, status: 'ready' } as In<'set_status'>),
       );
     }

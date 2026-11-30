@@ -36,10 +36,17 @@ export function newTicket(
       ...(opts.epic ? { epic: opts.epic } : {}),
     } as In<'create_item'>),
   );
+  // DKT-60 FR-307: created in a started epic, it waits in Inbox; triage it to Planning.
+  if (item.status === 'inbox') {
+    d.write(plain, (w, s) =>
+      s.items.setStatus(w, { id: item.id, status: 'planning' } as In<'set_status'>),
+    );
+  }
   declareNone(d, item.id); // the Ready gate (decision 36)
   // Decision 67: an epic starts only with its Release Ready, shaped here.
   if (opts.type === 'Epic') readyRelease(d, item.id);
-  d.write(plain, (w, s) =>
+  // DKT-60 FR-303: with no Workflow notes, only the owner moves work to Ready.
+  d.write(OWNER_ACTOR, (w, s) =>
     s.items.setStatus(w, { id: item.id, status: 'ready' } as In<'set_status'>),
   );
   const { run_id } = d.write(plain, (w, s) => s.runs.claim(w, { id: item.id } as In<'claim_lead'>));

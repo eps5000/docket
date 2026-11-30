@@ -104,6 +104,7 @@ import {
 import { typeInfoOf } from './ticket-types.js';
 import { clearShaping, markIfUnshaped, ownerShapingRequest } from './shaping.js';
 import { assertEpicTriaged, setMidflightReason } from './midflight.js';
+import { assertReadyAllowed, midflightStatus } from './readiness.js';
 import { setPostmortem } from './postmortem.js';
 
 /** Fields that write their own event: sent alone, they write no `item.updated`. */
@@ -582,6 +583,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       }
       const id = allocateItemId(w.db.sqlite, input.project);
       const who = callerName(w.db, w.actor);
+      // DKT-60 FR-307: an agent's ticket into a started epic waits in Inbox for triage.
+      const status = midflightStatus(w, input.epic, input.status);
       const dated = input.planned_start !== undefined || input.planned_end !== undefined;
       // Decision 67: an epic has one Release; a generated placeholder gives way.
       if (type === 'Release') makeRoomForRelease(w, input.epic!, { id });
@@ -593,7 +596,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         title: input.title,
         description_md: input.description_md ?? '',
         outcome_md: input.outcome_md ?? '',
-        status: input.status ?? 'inbox',
+        status,
         priority: input.priority ?? 2,
         epic_id: input.epic ?? null,
         planned_start: input.planned_start ?? null,
@@ -612,7 +615,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         summary: `${who} created ${type.toLowerCase()} ${id} ${input.title}`,
         item_id: id,
         project_key: input.project,
-        data: { status: input.status ?? 'inbox', labels_created: createdLabels },
+        data: { status, labels_created: createdLabels },
       });
       if (alias) w.warn(aliasNote(alias, id));
       for (const blocker of blockers) {
@@ -1004,6 +1007,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         assertReadyGate(w.db, item);
         // Decision 58: open known gaps need the owner's approval; the refusal asks for it.
         if (w.actor.kind !== 'owner') assertGapsApproved(w, item);
+        // DKT-60 FR-303, FR-304: the Ready switch, then a current pass by someone else.
+        assertReadyAllowed(w, item);
       }
       // Decision 39: an unapproved change to an approved design pauses this item.
       if (to === 'done') assertDesignCleared(w.db, item, 'close', !agent);

@@ -51,6 +51,7 @@ import {
   type StepRow,
 } from './model.js';
 import { splitSnapshot } from './ready-acceptance.js';
+import { midflightStatus } from './readiness.js';
 import { parseJson } from './recovery-model.js';
 import { namesCoordinator } from './run-activity.js';
 import { syncOverlaps, type OverlapLinks } from './shared-changes.js';
@@ -277,6 +278,8 @@ export function splitItem(
     moved.map((m) => m.row.text),
   );
   const id = allocateItemId(sql, source.project_key);
+  // DKT-60 FR-307: an agent's split into a started epic waits in Inbox for triage.
+  const status = midflightStatus(w, source.epic_id, input.status);
   const dated = input.planned_start !== undefined || input.planned_end !== undefined;
   const ops: InverseOp[] = [
     w.insert('items', {
@@ -286,7 +289,7 @@ export function splitItem(
       title: input.title,
       description_md: input.description_md ?? '',
       outcome_md: input.outcome_md ?? '',
-      status: input.status ?? 'inbox',
+      status,
       priority: input.priority ?? source.priority,
       epic_id: source.epic_id,
       planned_start: input.planned_start ?? null,
@@ -522,7 +525,7 @@ export function splitItem(
     summary: `${who} created ${input.type.toLowerCase()} ${id} ${input.title}, split from ${source.id}`,
     item_id: id,
     project_key: project,
-    data: { status: input.status ?? 'inbox', labels_created: [], split_from: source.id },
+    data: { status, labels_created: [], split_from: source.id },
     objects: [{ kind: 'item', id: source.id }],
     inverse: touch,
   });

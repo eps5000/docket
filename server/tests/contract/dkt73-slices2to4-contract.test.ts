@@ -282,29 +282,6 @@ describe('slices 2-4 fields answer "not available yet" until their tickets land'
     );
   });
 
-  it('add_note readiness and tickets (DKT-83)', async () => {
-    h = await startHarness();
-    const run_id = expectOk(await h.call('claim_lead', { id: 'RCP-17', agent_label: 'w1' }))
-      .structured.run_id as string;
-    notAvailable(
-      expectToolError(
-        await h.call('add_note', {
-          id: 'RCP-17',
-          text: 'Readiness check: pass.',
-          readiness: 'pass',
-          run_id,
-        }),
-        'unavailable',
-      ),
-      'add_note readiness',
-    );
-    expectToolError(
-      await h.call('add_note', { id: 'RCP-17', text: 'x', readiness: 'maybe', run_id }),
-      'validation',
-    );
-    expectOk(await h.call('add_note', { id: 'RCP-17', text: 'A plain note still works.', run_id }));
-  });
-
   it('publish_decision provenance relayed and relayed_from (DKT-90)', async () => {
     h = await startHarness();
     const base = {
