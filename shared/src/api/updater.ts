@@ -6,7 +6,7 @@
  *
  * Owner routes (Settings → Updates, the Update notice):
  * - `GET /api/updater`: running version, releases, updater presence, the
- *   pending request, the current or last attempt and the runs census;
+ *   pending request, the current or last attempt, full history and runs census;
  * - `POST /api/updater/request`: the owner's request, from the browser only;
  * - `POST /api/updater/cancel`: withdraws a request the updater hasn't started;
  * - `POST /api/updater/acknowledge`: dismisses a finished attempt that failed.
@@ -35,8 +35,6 @@ export const UPDATE_STALLED_MS = 60 * 60_000;
 export const UPDATE_RELEASES_MAX = 20;
 /** Runs listed in each half of the census. */
 export const UPDATE_CENSUS_MAX = 50;
-/** Stage reports kept on one attempt. */
-export const UPDATE_STAGES_MAX = 100;
 
 // ---- Enums ----
 
@@ -194,6 +192,8 @@ export type UpdateCensus = z.infer<typeof updateCensusSchema>;
 export const updateRequestSchema = z.object({
   id: z.string(),
   version: z.string(),
+  from_version: z.string().nullable(),
+  requested_by: z.literal('owner').nullable(),
   when: z.enum(UPDATE_WHEN),
   requested_at: z.string(),
   expires_at: z.string(),
@@ -215,6 +215,8 @@ export type UpdateStageReport = z.infer<typeof updateStageReportSchema>;
 export const updateAttemptSchema = z.object({
   id: z.string(),
   version: z.string(),
+  from_version: z.string().nullable(),
+  requested_by: z.literal('owner').nullable(),
   when: z.enum(UPDATE_WHEN).nullable(),
   requested_at: z.string().nullable(),
   started_at: z.string(),
@@ -258,6 +260,8 @@ export const updaterStatusResponse = jsonResponse({
   updater: updaterPresenceSchema.nullable(),
   request: updateRequestSchema.nullable(),
   attempt: updateAttemptSchema.nullable(),
+  /** Every attempt, newest first, including the current attempt. */
+  history: z.array(updateAttemptSchema),
   census: updateCensusSchema,
 });
 export type UpdaterStatusResponse = z.infer<typeof updaterStatusResponse>;
@@ -312,6 +316,10 @@ export const updaterReportBody = input({
   check: updateCheckSchema.optional(),
   attempt_id: attemptId.optional(),
   version: semver.optional(),
+  from_version: semver.optional(),
+  requested_by: z.literal('owner').optional(),
+  requested_at: isoTime.optional(),
+  reported_at: isoTime.optional(),
   when: z.enum(UPDATE_WHEN).optional(),
   seq: z.number().int().min(1).max(100_000).optional(),
   stage: z.enum(UPDATE_STAGES).optional(),
@@ -325,6 +333,10 @@ export const updaterReportBody = input({
   const attemptFields = ['version', 'seq', 'stage', 'state'] as const;
   const later = [
     'when',
+    'from_version',
+    'requested_by',
+    'requested_at',
+    'reported_at',
     'detail',
     'outcome',
     'restore_point',

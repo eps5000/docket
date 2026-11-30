@@ -13,6 +13,10 @@ const { readState, saveState } = await load('state.mjs');
 const { updaterApi } = await load('updater.mjs');
 const { censusHolds } = await load('census.mjs');
 type Report = {
+  attempt_id?: string;
+  requested_by?: string;
+  from_version?: string;
+  requested_at?: string;
   seq: number;
   stage: string;
   state: string;
@@ -340,5 +344,50 @@ describe('docket-deploy serve', () => {
       },
     });
     expect([...h.reports.values()].filter((r) => r.outcome)).toHaveLength(1);
+  });
+
+  it('retains every host attempt and re-reports a rolled-back attempt after database restore', async () => {
+    const h = setup();
+    const first = request('upd_first123');
+    const second = request('upd_second123');
+    const third = request('upd_third123');
+    for (const item of [first, second, third]) {
+      await serveOnce(h.sys, h.cfg, {
+        deps: {
+          next: async () => ({
+            request: { ...item, requested_by: 'owner', from_version: '0.1.0' },
+            running: { version: '0.1.0' },
+            census: census(),
+          }),
+          report: h.report,
+          verify: h.verify,
+          status: async () => ({ attempt: null, history: [] }),
+          deploy: async () => (item === third ? 3 : 0),
+        },
+      });
+    }
+    const state = readState(h.cfg);
+    expect(state.history.map((a: { id: string }) => a.id)).toEqual([first.id, second.id]);
+    expect(state.id).toBe(third.id);
+    const replay: Report[] = [];
+    await serveOnce(h.sys, h.cfg, {
+      deps: {
+        next: async () => ({ request: null }),
+        status: async () => ({ attempt: null, history: [] }),
+        report: async (body: Report) => {
+          replay.push(body);
+          return { recorded: true };
+        },
+      },
+    });
+    expect(replay.at(-1)).toMatchObject({
+      attempt_id: third.id,
+      requested_by: 'owner',
+      from_version: '0.1.0',
+      requested_at: third.requested_at,
+      outcome: 'rolled_back',
+    });
+    expect(replay.some((r) => r.attempt_id === first.id)).toBe(true);
+    expect(replay.some((r) => r.attempt_id === second.id)).toBe(true);
   });
 });
