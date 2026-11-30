@@ -108,6 +108,8 @@ const B2_ROUTES: readonly RouteId[] = [
   'items.settleIdle',
   // DKT-88: acknowledging a self-readied ticket (content in dkt88-midflight-record.test.ts).
   'items.acknowledgeSelfReady',
+  // DKT-78: Approve and install on the onboarding kit (content in dkt78-kit-approve.test.ts).
+  'onboarding.kit',
   'steps.add',
   'steps.remove',
   'checks.add',
@@ -275,7 +277,7 @@ const VALID: Record<RouteId, Req> = {
   // DKT-60 FR-107: the owner's review-move card (DKT-66).
   'reviewMoves.decide': { params: { moveId: 'rvm_a' }, body: { decision: 'keep' } },
   'reviewMoves.approveAll': { params: { key: 'RCP' }, body: { move_ids: ['rvm_a'] } },
-  // DKT-60 FR-207, FR-306 (contract DKT-73): DKT-78 and DKT-88 implement these; until then 501.
+  // DKT-60 FR-207, FR-306 (contract DKT-73): built by DKT-78 and DKT-88.
   'onboarding.kit': { params: { id: 'onb_a' }, body: { mode: 'fresh' } },
   'items.acknowledgeSelfReady': { params: { id: 'RCP-12' }, body: {} },
   'links.delete': { params: { linkId: 'lnk_1' }, body: {} },

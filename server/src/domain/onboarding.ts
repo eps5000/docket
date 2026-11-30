@@ -40,9 +40,10 @@ import {
 import { z } from 'zod';
 import type { Db } from '../db/client.js';
 import { currentWorkflow, effectiveText, templateDefault } from './agent-files.js';
-import { notImplemented, type OnboardingService, type ServiceDeps } from './contracts.js';
+import type { OnboardingService, ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import { callerName } from './model.js';
+import { approveKit, type KitHelpers } from './onboarding-kit.js';
 import { insertProject } from './projects.js';
 import {
   createReconciliationTicket,
@@ -179,15 +180,8 @@ interface StoredKit extends OnboardingKitInput {
  * reported none.
  */
 export function sessionKit(db: Db, sessionId: string): OnboardingSessionKit | undefined {
-  const finished = db.sqlite
-    .prepare(
-      `SELECT json_extract(data, '$.kit') AS kit FROM events
-        WHERE type = 'onboarding.finished' AND json_extract(data, '$.onboarding_session') = ?
-        ORDER BY seq DESC LIMIT 1`,
-    )
-    .get(sessionId) as { kit: string | null } | undefined;
-  if (!finished?.kit) return undefined;
-  const stored = JSON.parse(finished.kit) as StoredKit;
+  const stored = storedKit(db, sessionId);
+  if (!stored) return undefined;
   const docs = db.sqlite
     .prepare(
       `SELECT d.id, d.name FROM events e JOIN documents d ON d.id = json_extract(e.data, '$.document_id')
@@ -197,22 +191,38 @@ export function sessionKit(db: Db, sessionId: string): OnboardingSessionKit | un
     )
     .all({ id: sessionId, ...KIT_DOCUMENTS }) as { id: string; name: string }[];
   const doc = (name: string) => docs.find((d) => d.name === name)?.id ?? null;
+  // DKT-78: the approval records the mode it was approved in, and the ticket after any switch.
   const approved = db.sqlite
     .prepare(
-      `SELECT at FROM events WHERE type = 'onboarding.kit_approved'
+      `SELECT at, json_extract(data, '$.mode') AS mode,
+              json_extract(data, '$.reconciliation_item_id') AS ticket
+         FROM events WHERE type = 'onboarding.kit_approved'
         AND json_extract(data, '$.onboarding_session') = ? ORDER BY seq DESC LIMIT 1`,
     )
-    .get(sessionId) as { at: string } | undefined;
+    .get(sessionId) as
+    { at: string; mode: OnboardingKitInput['mode'] | null; ticket: string | null } | undefined;
   return {
-    mode: stored.mode,
+    mode: approved?.mode ?? stored.mode,
     signals: stored.signals,
     constitution_path: stored.constitution_path,
     ...(stored.inputs ? { inputs: stored.inputs } : {}),
     constitution_document_id: doc(KIT_DOCUMENTS.constitution),
     paragraph_document_id: doc(KIT_DOCUMENTS.paragraph),
-    reconciliation_item_id: stored.reconciliation_item_id,
+    reconciliation_item_id: approved ? approved.ticket : stored.reconciliation_item_id,
     approved_at: approved?.at ?? null,
   };
+}
+
+/** The kit as `finish_onboarding` stored it, before any switch; undefined without one. */
+function storedKit(db: Db, sessionId: string): StoredKit | undefined {
+  const finished = db.sqlite
+    .prepare(
+      `SELECT json_extract(data, '$.kit') AS kit FROM events
+        WHERE type = 'onboarding.finished' AND json_extract(data, '$.onboarding_session') = ?
+        ORDER BY seq DESC LIMIT 1`,
+    )
+    .get(sessionId) as { kit: string | null } | undefined;
+  return finished?.kit ? (JSON.parse(finished.kit) as StoredKit) : undefined;
 }
 
 function toSession(db: Db, row: SessionRow): OnboardingSession {
@@ -396,6 +406,18 @@ function addTransition(
   if (next !== p.content) w.update('agent_file_proposals', p.id, { content: next });
   return p.id;
 }
+
+/** What the kit approval (onboarding-kit.ts) reads and writes through. */
+const kitHelpers: KitHelpers = {
+  session: (db, id) => sessionRow(db, id),
+  kit: sessionKit,
+  stored: storedKit,
+  workflowProposal: (db, session) => changesOf(db, session).workflow_proposal_id,
+  addTransition: (w, proposalId, ticket, paths) => {
+    addTransition(w, proposalId, ticket, paths);
+  },
+  toSession: (db, id) => toSession(db, sessionRow(db, id)!),
+};
 
 function requireAgent(w: WriteContext, what: string): string {
   if (w.actor.kind !== 'agent' || !w.actor.client) {
@@ -599,8 +621,10 @@ export function createOnboardingService(deps: ServiceDeps): OnboardingService {
       return { sessions: rows.map((row) => toSession(r.db, row)) };
     },
 
-    // DKT-60 FR-207 (contract DKT-73): DKT-78 builds Approve and install.
-    approveKit: notImplemented('onboarding.approveKit'),
+    // DKT-60 FR-207: Approve and install (onboarding-kit.ts).
+    approveKit(w, input) {
+      return approveKit(w, deps, kitHelpers, input);
+    },
 
     markReviewed(w, input) {
       if (w.actor.kind !== 'owner') {

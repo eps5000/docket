@@ -23,6 +23,7 @@ import {
   type InstallClient,
   type InstallStateResponse,
   type InstallRow,
+  type InstallSeeds,
   type InstallTargetKind,
   type PushTargetResponse,
 } from '@docket/shared';
@@ -113,12 +114,20 @@ function whyCommand(
 
 // ---- The Install dialog ----
 
+/** Whether the kit's prefill carries any seed to write. */
+const hasSeeds = (s: InstallSeeds): boolean => !!(s.constitution || s.agents_paragraph);
+
 export interface InstallDialogProps {
   /** The project whose files to install into its repo (decision 50: installs are per project). */
   project: string;
   projectName: string | null;
   /** The clients to tick (a state row's *Install*, *Update* or *Reinstall*); else the defaults. */
   initialClients?: readonly InstallClient[];
+  /**
+   * DKT-60 FR-208: one-time seeds from the approved kit (the onboarding card's
+   * *Approve and install*): written only where absent, never in the manifest.
+   */
+  seeds?: InstallSeeds;
   onClose: () => void;
 }
 
@@ -144,6 +153,7 @@ export function InstallDialog({
   project,
   projectName,
   initialClients,
+  seeds,
   onClose,
 }: InstallDialogProps) {
   const qc = useQueryClient();
@@ -257,6 +267,7 @@ export function InstallDialog({
           method,
           project,
           ...(path ? { path } : {}),
+          ...(seeds && hasSeeds(seeds) ? { seeds } : {}),
         },
       });
       setResult(out);
@@ -411,6 +422,24 @@ export function InstallDialog({
               </>
             )}
           </div>
+          {seeds && hasSeeds(seeds) && (
+            <p className="src" data-install-seeds="" style={{ margin: 0 }}>
+              From the approved kit, once:{' '}
+              {seeds.constitution && (
+                <>
+                  <code>{seeds.constitution.path}</code> (only if it doesn’t exist)
+                  {seeds.agents_paragraph && ' and '}
+                </>
+              )}
+              {seeds.agents_paragraph && (
+                <>
+                  the project paragraph above the Docket section of {instructionFiles}, where the
+                  file has no text of its own
+                </>
+              )}
+              . Neither is in the manifest, so later installs and updates never change them.
+            </p>
+          )}
           {ticked.length > 0 && (
             <details className="inwhat" data-install-what="">
               <summary>What will be written</summary>
