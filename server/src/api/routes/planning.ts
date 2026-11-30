@@ -9,7 +9,7 @@
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import type { Env, Hono } from 'hono';
-import { notAvailableYet } from '../../domain/contracts.js';
+import { notAvailableYet } from '@docket/shared';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 export function planningRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {

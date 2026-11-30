@@ -33,6 +33,7 @@
  *
  * Shared contract file (tasks.md, Slice rules).
  */
+import { notAvailableYet as sharedNotAvailableYet } from '@docket/shared';
 import {
   ToolError,
   type UnpushedOutcome,
@@ -186,11 +187,7 @@ export function isNotImplemented(err: unknown): err is NotImplementedError {
  * with the tool's name. Nothing is written: the throw rolls the write back.
  */
 export function notAvailableYet(field: string): never {
-  throw new ToolError(
-    'unavailable',
-    `${field} is not available yet. Leave it out for now; nothing was changed.`,
-    { details: { field } },
-  );
+  return sharedNotAvailableYet(field);
 }
 
 /** A stub method: throws `NotImplementedError` for `service.method`. */

@@ -7,7 +7,7 @@
  * `unavailable` ("Not implemented yet: <tool>"). The slice that owns a tool
  * implements the service; registration, schemas and copy stay as they are.
  */
-import { notAvailableYet } from '../../domain/contracts.js';
+import { notAvailableYet } from '@docket/shared';
 import { serviceArgs, type ToolHandlers } from '../register.js';
 import { recordRejection } from './runs.js';
 

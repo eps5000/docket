@@ -100,6 +100,20 @@ export class ToolError extends Error {
   }
 }
 
+/**
+ * DKT-60: a field whose contract landed before its behaviour answers
+ * `unavailable` "<field> is not available yet", naming the field. Nothing is
+ * written: the throw rolls the write back. Shared so the MCP and REST
+ * adapters, which reach the domain only through contracts.ts, can use it.
+ */
+export function notAvailableYet(field: string): never {
+  throw new ToolError(
+    'unavailable',
+    `${field} is not available yet. Leave it out for now; nothing was changed.`,
+    { details: { field } },
+  );
+}
+
 export function isToolError(value: unknown): value is ToolError {
   return value instanceof ToolError;
 }
