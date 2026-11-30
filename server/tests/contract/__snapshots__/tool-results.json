@@ -2443,7 +2443,10 @@
                     "run.resume_ready",
                     "run.finished_partly",
                     "sync.ingested",
-                    "github.settings_changed"
+                    "github.settings_changed",
+                    "update.requested",
+                    "update.canceled",
+                    "update.finished"
                   ]
                 },
                 "summary": {
@@ -4694,7 +4697,10 @@
                 "run.resume_ready",
                 "run.finished_partly",
                 "sync.ingested",
-                "github.settings_changed"
+                "github.settings_changed",
+                "update.requested",
+                "update.canceled",
+                "update.finished"
               ]
             },
             "summary": {
@@ -8644,7 +8650,10 @@
               "run.resume_ready",
               "run.finished_partly",
               "sync.ingested",
-              "github.settings_changed"
+              "github.settings_changed",
+              "update.requested",
+              "update.canceled",
+              "update.finished"
             ]
           },
           "summary": {

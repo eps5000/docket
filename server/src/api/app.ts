@@ -41,6 +41,7 @@ import { steerRoutes } from './routes/steer.js';
 import { syncRoutes } from './routes/sync.js';
 import { timelineRoutes } from './routes/timeline.js';
 import { undoRoutes } from './routes/undo.js';
+import { updaterRoutes } from './routes/updater.js';
 import { usageRoutes, usageSyncRoutes } from './routes/usage.js';
 import {
   requireCsrf,
@@ -141,6 +142,8 @@ export function createApiApp(deps: ApiDeps): Hono<ApiEnv> {
   sharedRoutes(api, routeDeps);
   syncRoutes(api, routeDeps);
   usageRoutes(api, routeDeps);
+  // DKT-100: the owner's update request and the host updater's polls and reports.
+  updaterRoutes(api, routeDeps);
 
   return api;
 }

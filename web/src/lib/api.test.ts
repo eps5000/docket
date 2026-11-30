@@ -225,6 +225,8 @@ describe('event → query-key invalidation (contracts/events.md)', () => {
       if (type === 'project.created' || type.startsWith('onboarding.')) continue;
       // A registry change (decision 36) touches a part, never one item.
       if (type === 'shared_part.saved') continue;
+      // Updating Docket (DKT-100) touches the service, never one item.
+      if (type.startsWith('update.')) continue;
       expect(INVALIDATION[type], type).toContain('item');
     }
   });

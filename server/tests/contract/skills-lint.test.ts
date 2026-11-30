@@ -435,7 +435,8 @@ describe('skills lint (T148)', () => {
         'Never report green from memory',
       ],
       'docket-producer': [
-        "**The project's rules come first.**",
+        "**The project's Workflow notes decide what this project allows;**",
+        "**You don't implement tickets yourself:**",
         '**This skill grants no authority.**',
         "don't co-produce",
         'Never leave it for the owner to find blank.',
@@ -558,10 +559,23 @@ describe('skills lint (T148)', () => {
     });
 
     it('stays subordinate to the project and grants no authority', () => {
-      expect(producer()).toContain("**The project's rules come first.**");
+      // DKT-60 fix 10: the Workflow notes decide, starting from Docket's default.
+      expect(producer()).toContain(
+        "**The project's Workflow notes decide what this project allows;**",
+      );
+      expect(producer()).toContain("they start as Docket's default");
       expect(producer()).toContain('its own workflow skills override everything here');
       expect(producer()).toContain('**This skill grants no authority.**');
       expect(producer()).toContain('**Any orchestrator, or none.**');
+    });
+
+    // DKT-60 fixes 3 and 4 (FR-113, FR-116; guardrails.md G1).
+    it('records itself on the epic and works tickets itself only in solo mode', () => {
+      expect(producer()).toContain('`update_item { id: <epic>, producer: <your label> }`');
+      expect(producer()).toContain('`producer_cannot_lead`');
+      expect(producer()).toContain('`Solo mode: on`');
+      expect(producer()).toContain('ask the owner (`ask_owner`) whether to turn it on');
+      expect(producer()).not.toContain("If you can't start agents, work the tickets yourself");
     });
 
     it('stays short and points to the mechanics instead of copying them', () => {

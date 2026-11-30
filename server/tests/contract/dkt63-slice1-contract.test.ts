@@ -2,7 +2,7 @@
  * DKT-60 slice 1 contract (DKT-63; MCP_SPEC §5.17, §6): the four new fields
  * are accepted by their tools' schemas and answer `unavailable` "<field> is not
  * available yet" without changing anything, until the ticket that owns each
- * rule lands (DKT-67, DKT-68). The three error codes, the Problem kinds and the
+ * rule lands; DKT-67 and DKT-68 have landed theirs. The three error codes, the Problem kinds and the
  * review-move routes are in the shared contract. DKT-66 landed move_to_check,
  * built_from_documents and the review-move routes (their behaviour is tested in
  * dkt66-review-items.test.ts and us3-review.test.ts); their shapes stay checked here.
@@ -13,16 +13,9 @@ import {
   PROBLEM_KINDS,
   SERVER_INSTRUCTIONS,
   ToolError,
-  type ToolErrorShape,
 } from '@docket/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  expectOk,
-  expectToolError,
-  expectValidation,
-  startHarness,
-  type ContractHarness,
-} from './harness.js';
+import { expectOk, expectValidation, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness | undefined;
 afterEach(async () => {
@@ -36,13 +29,6 @@ const version = (id: string) =>
       version: number;
     }
   ).version;
-
-function notAvailable(err: ToolErrorShape, field: string) {
-  expect(err.message).toBe(
-    `${field} is not available yet. Leave it out for now; nothing was changed.`,
-  );
-  expect(err.details).toEqual({ field });
-}
 
 describe('slice 1 error codes (MCP_SPEC §6)', () => {
   it('exist with their HTTP statuses and are listed in the server instructions', () => {
@@ -70,24 +56,12 @@ describe('slice 1 error codes (MCP_SPEC §6)', () => {
 });
 
 describe('slice 1 fields answer "not available yet" until their tickets land', () => {
-  it('update_item producer (DKT-68); move_acceptance (DKT-67) checks its shape', async () => {
+  // update_item producer landed with DKT-68 (dkt68-producer-cannot-lead.test.ts) and
+  // move_acceptance with DKT-67; both still check their shapes first.
+  it('update_item producer and move_acceptance check their shapes', async () => {
     h = await startHarness();
     const epic = version('RCP-1');
-    notAvailable(
-      expectToolError(
-        await h.call('update_item', {
-          id: 'RCP-1',
-          expected_version: epic,
-          producer: 'rcp-1-producer',
-        }),
-        'unavailable',
-      ),
-      'update_item producer',
-    );
     const v = version('RCP-17');
-    // Nothing was written.
-    expect(version('RCP-1')).toBe(epic);
-    // Their shapes are checked first.
     expectValidation(
       await h.call('update_item', {
         id: 'RCP-1',
@@ -102,6 +76,9 @@ describe('slice 1 fields answer "not available yet" until their tickets land', (
         move_acceptance: { lines: ['1'], to: 'RCP-16' },
       }),
     );
+    // Nothing was written.
+    expect(version('RCP-1')).toBe(epic);
+    expect(version('RCP-17')).toBe(v);
   });
 
   it('update_human_review takes one of text, remove or move_to_check (DKT-66 landed it)', async () => {
