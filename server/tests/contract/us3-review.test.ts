@@ -646,7 +646,14 @@ describe('packets built from documents (DKT-60 FR-115)', () => {
     const rel = ok(await h.call('claim_lead', { id: release, agent_label: 'releaser' })) as {
       run_id: string;
     };
-    // The Release carries its accept item (FR-108); with code in the epic it needs a commit.
+    expectOk(
+      await h.call('declare_human_review', {
+        id: release,
+        items: ['Accept or defer the design-only epic.'],
+        run_id: rel.run_id,
+      }),
+    );
+    // With code in the epic, its Release needs a commit.
     const side = (
       ok(
         await h.call('create_item', {
