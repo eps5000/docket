@@ -24,6 +24,35 @@ const problem = (
 });
 
 describe('Needs you actor counts', () => {
+  it('counts pending review moves when they are the only owner actions', () => {
+    const empty: NeedsYouResponse = {
+      for_you_now: [],
+      problems: [],
+      deferred: [],
+      planning_queue: [],
+      agent_counts: {},
+    };
+    const move = {
+      id: 'rvm_1',
+      project: 'DKT',
+      item_id: 'DKT-1',
+      item_title: 'Work',
+      hr_item_id: 'hri_1',
+      step: 'Review the result',
+      check: 'Run the focused test',
+      reason: 'An agent can do this',
+      state: 'pending' as const,
+      requested_by: 'codex',
+      requested_at: '2026-11-30T00:00:00.000Z',
+      version: 1,
+    };
+    expect(needsYouCount(empty)).toBe(0);
+    expect(needsYouCount({ ...empty, review_moves: [move] })).toBe(1);
+    expect(ownerNeedsYouCount({ ...empty, review_moves: [move, { ...move, id: 'rvm_2' }] })).toBe(
+      2,
+    );
+  });
+
   it('reconciles the approved 83 snapshot while the badge counts 17 owner actions', () => {
     const dispatch = [
       ...Array.from({ length: 57 }, () =>
