@@ -889,10 +889,10 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       const who = actorName({ kind: 'agent', client: w.actor.client, label });
       const minutes = Math.round(deps.config.leaseMs / 60_000);
       const granted = hold
-          ? `${who} took over from ${hold.last_worker} under producer ${hold.producer} (${minutes} min lease)`
-          : status === 'ready'
-            ? `${who} claimed lead (${minutes} min lease)`
-            : `${who} claimed lead to resume (${minutes} min lease)`;
+        ? `${who} took over from ${hold.last_worker} under producer ${hold.producer} (${minutes} min lease)`
+        : status === 'ready'
+          ? `${who} claimed lead (${minutes} min lease)`
+          : `${who} claimed lead to resume (${minutes} min lease)`;
       w.event({
         type: 'claim.granted',
         summary: producerSession

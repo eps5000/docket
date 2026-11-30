@@ -104,7 +104,9 @@ export function epicProducer(db: Db, epicId: string): EpicProducer | null {
        ORDER BY r.created_at DESC, r.id DESC LIMIT 1`,
     )
     .get(epicId) as { producer: string } | undefined;
-  return ticket ? { epic: epicId, name: ticket.producer, source: 'ticket_run', session: null } : null;
+  return ticket
+    ? { epic: epicId, name: ticket.producer, source: 'ticket_run', session: null }
+    : null;
 }
 
 /** The producers of every open, unarchived epic in the project, oldest epic first. */
@@ -196,7 +198,8 @@ export function setEpicProducer(w: WriteContext, input: SetEpicProducerInput): v
 
   let how: 'recorded' | 'refreshed' | 'taken_over' = 'recorded';
   if (epic.producer !== null) {
-    if (owner) how = normaliseLabel(epic.producer) === normaliseLabel(next) ? 'refreshed' : 'recorded';
+    if (owner)
+      how = normaliseLabel(epic.producer) === normaliseLabel(next) ? 'refreshed' : 'recorded';
     else if (normaliseLabel(epic.producer) === normaliseLabel(next)) how = 'refreshed';
     else {
       const seen = lastSeen(w.db, epic, w.now);
