@@ -53,6 +53,18 @@
 .tl .afv {
   padding: 14px 16px;
 }
+/* Templates for new projects (DKT-60 FR-201), under the defaults in the same card. */
+.tl .aftemplates {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.tl .aftemplates > h2,
+.tl .aftemplates > p {
+  margin: 0 16px 6px;
+}
+.tl .aftemplates > h2 {
+  font-size: 16px;
+}
 .tl .afvhead h2 {
   margin: 0;
   font-size: 16px;

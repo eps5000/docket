@@ -122,7 +122,9 @@ export const kindLabel = (kind: AgentFileRow['kind']) =>
     ? 'skill'
     : kind === 'guide'
       ? 'served by onboard_project, not installed'
-      : 'AGENTS.md / CLAUDE.md';
+      : kind === 'template'
+        ? 'template for new projects'
+        : 'AGENTS.md / CLAUDE.md';
 
 const norm = (p: string) => p.trim().replace(/\\/g, '/').replace(/\/+$/, '');
 

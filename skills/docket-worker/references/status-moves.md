@@ -31,4 +31,4 @@ Hand off for review with `submit_packet`, not `set_status`.
 
 ## Closing as done
 
-Pass `changed_files` (every file changed: `git diff --name-only <main>...HEAD`) and `branch`. Closing ends your run and your leases. A Done item with acceptance items left is refused until you remove or move them (see the exit-reports reference).
+Pass `changed_files` (every file changed: `git diff --name-only <main>...HEAD`) and `branch`. Closing ends your run and your leases. A Done item with acceptance items left is refused until they are moved to another ticket, or you report a partial exit (see the exit-reports reference).

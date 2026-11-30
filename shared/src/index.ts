@@ -24,6 +24,7 @@ export * from './shaping.js';
 export * from './midflight.js';
 export * from './postmortem.js';
 export * from './workflow-switches.js';
+export * from './kit-templates.js';
 export * from './install.js';
 export * from './legacy.js';
 export * from './connection.js';
