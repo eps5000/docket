@@ -117,17 +117,18 @@ describe('migration 0038 on a database from 0037 (DKT-60 slices 2-4)', () => {
     db = openDb(join(tmp.dir, 'docket.db'));
     migrate(drizzle(db.sqlite), { migrationsFolder: before0038(tmp.dir) });
     expect(migrationStatus(db)).toMatchObject({ current: false, applied: 38 });
-    for (const key of ['DKT', 'GF', 'RCP', 'EMP']) insertProject(db, key);
+    for (const key of ['DKT', 'GF', 'RCP', 'EMP', 'TRL']) insertProject(db, key);
     insertItem(db, { id: 'DKT-1', project: 'DKT' });
     // DKT: version 1 empty, version 2 on the default (as DKT-71 writes it).
     notes(db, 'wf_d1', 'DKT', 1, '');
     notes(db, 'wf_d2', 'DKT', 2, '# Workflow (Docket default 1.0)\n\nThese are DKT rules.\n');
     // GF: its own notes, which mention the default only below the title line.
     notes(db, 'wf_g1', 'GF', 1, '# Gameflow workflow\n\nBased on Workflow (Docket default 1.0).\n');
-    // RCP: a later default, with blank lines and spaces before an unhashed title.
-    notes(db, 'wf_r1', 'RCP', 1, '\n\n  Workflow (Docket default 1.1) · Recipe App  \r\nRules.\n');
-    // EMP: a title that names no version.
+    // RCP: a later default, with blank lines, spaces and CRLF around the title.
+    notes(db, 'wf_r1', 'RCP', 1, '\n\n  ## Workflow (Docket default 1.1-rc.2)  \r\nRules.\n');
+    // EMP: a title that names no version; TRL: more text after the title.
     notes(db, 'wf_e1', 'EMP', 1, '## Workflow (Docket default )\n');
+    notes(db, 'wf_t1', 'TRL', 1, '# Workflow (Docket default 1.0) for Trail\n');
     agentFile(db, 'af_1', 'agents_block', 'bundled', null);
     agentFile(db, 'af_2', 'skill:docket-worker', 'service', null);
     agentFile(db, 'af_3', 'guide:onboarding', 'project', 'GF');
@@ -158,10 +159,11 @@ describe('migration 0038 on a database from 0037 (DKT-60 slices 2-4)', () => {
   it('backfills default_version only from a "Workflow (Docket default X)" title line', () => {
     expect(all(db, 'SELECT id, default_version FROM project_workflows ORDER BY id')).toEqual([
       { id: 'wf_d1', default_version: null },
-      { id: 'wf_d2', default_version: '1.0' },
+      { id: 'wf_d2', default_version: 'Docket default 1.0' },
       { id: 'wf_e1', default_version: null },
       { id: 'wf_g1', default_version: null },
-      { id: 'wf_r1', default_version: '1.1' },
+      { id: 'wf_r1', default_version: 'Docket default 1.1-rc.2' },
+      { id: 'wf_t1', default_version: null },
     ]);
   });
 
@@ -259,7 +261,7 @@ describe('migration 0038 constraints (DKT-60 slices 2-4)', () => {
     );
   });
 
-  it('project_workflows.default_version is null or 1-20 characters', () => {
+  it('project_workflows.default_version is null or a "Docket default X" label', () => {
     const v = (no: number, dv: string | null) =>
       exec(
         `INSERT INTO project_workflows (id, project_key, version_no, content_md, author, default_version, created_at, updated_at)
@@ -270,10 +272,11 @@ describe('migration 0038 constraints (DKT-60 slices 2-4)', () => {
         ts,
         ts,
       );
-    v(1, '1.0');
+    v(1, 'Docket default 1.0');
     v(2, null);
-    expect(() => v(3, '')).toThrow(/CHECK/);
-    expect(() => v(4, 'x'.repeat(21))).toThrow(/CHECK/);
+    expect(() => v(3, '1.0')).toThrow(/CHECK/);
+    expect(() => v(4, 'Docket default ')).toThrow(/CHECK/);
+    expect(() => v(5, `Docket default 1${'0'.repeat(20)}`)).toThrow(/CHECK/);
   });
 
   it('items: a mid-flight reason comes with its note, from the fixed list', () => {

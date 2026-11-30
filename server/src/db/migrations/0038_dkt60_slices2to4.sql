@@ -20,9 +20,11 @@
 -- existing row is NULL there, so `items` keeps its search and producer-hold triggers. The
 -- schema declares the same checks as table checks with the same names and conditions.
 --
--- The backfill (FR-205): a notes version whose title line, its first non-blank line with
--- leading `#` and spaces removed, starts with "Workflow (Docket default X)" was based on
--- default X. Every other version, and every empty one, stays NULL.
+-- The backfill (FR-205), the rule `notesDefaultVersion` in `@docket/shared` applies at run
+-- time: a notes version whose title line (its first non-blank line, without leading `#`s
+-- and spaces) is exactly "Workflow (Docket default X)", where X starts with a digit and is
+-- up to 20 letters, digits, dots or hyphens, was based on "Docket default X". Every other
+-- version, and every empty one, stays NULL.
 CREATE TABLE `epic_postmortems` (
 	`epic_id` text PRIMARY KEY NOT NULL,
 	`project_key` text NOT NULL,
@@ -108,7 +110,7 @@ CREATE INDEX `agent_files_project` ON `agent_files` (`project_key`);--> statemen
 ALTER TABLE `projects` ADD `workflow_mode` text CONSTRAINT "projects_workflow_mode" CHECK("workflow_mode" IS NULL OR "workflow_mode" IN ('fresh', 'existing'));--> statement-breakpoint
 ALTER TABLE `projects` ADD `kit_approved_at` text;--> statement-breakpoint
 ALTER TABLE `projects` ADD `constitution_path` text CONSTRAINT "projects_constitution_path" CHECK("constitution_path" IS NULL OR length("constitution_path") BETWEEN 1 AND 1000);--> statement-breakpoint
-ALTER TABLE `project_workflows` ADD `default_version` text CONSTRAINT "project_workflows_default_version" CHECK("default_version" IS NULL OR length("default_version") BETWEEN 1 AND 20);--> statement-breakpoint
+ALTER TABLE `project_workflows` ADD `default_version` text CONSTRAINT "project_workflows_default_version" CHECK("default_version" IS NULL OR ("default_version" GLOB 'Docket default [0-9]*' AND length("default_version") <= 35));--> statement-breakpoint
 ALTER TABLE `items` ADD `midflight_reason` text CONSTRAINT "items_midflight_reason" CHECK("midflight_reason" IS NULL OR "midflight_reason" IN ('known_gap', 'new_scope', 'external', 'planning_miss', 'defect'));--> statement-breakpoint
 ALTER TABLE `items` ADD `midflight_note` text CONSTRAINT "items_midflight_note" CHECK(("midflight_note" IS NULL) = ("midflight_reason" IS NULL) AND ("midflight_note" IS NULL OR length("midflight_note") BETWEEN 1 AND 500));--> statement-breakpoint
 ALTER TABLE `decision_records` ADD `provenance` text CONSTRAINT "decision_records_provenance" CHECK("provenance" IS NULL OR "provenance" IN ('agent', 'relayed'));--> statement-breakpoint
@@ -116,9 +118,9 @@ ALTER TABLE `decision_records` ADD `relayed_from` text CONSTRAINT "decision_reco
 WITH body AS (
 	SELECT "id", ltrim("content_md", ' ' || char(9, 10, 13)) AS c FROM `project_workflows`
 ), title AS (
-	SELECT "id", ltrim(rtrim(CASE WHEN instr(c, char(10)) > 0 THEN substr(c, 1, instr(c, char(10)) - 1) ELSE c END, ' ' || char(9, 13)), '# ') AS t FROM body
+	SELECT "id", ltrim(rtrim(CASE WHEN instr(c, char(10)) > 0 THEN substr(c, 1, instr(c, char(10)) - 1) ELSE c END, ' ' || char(9, 13)), '# ' || char(9)) AS t FROM body
 ), based AS (
-	SELECT "id", trim(substr(t, 26, instr(substr(t, 26), ')') - 1)) AS x FROM title WHERE t GLOB 'Workflow (Docket default *)*'
+	SELECT "id", substr(t, 26, length(t) - 26) AS x FROM title WHERE t GLOB 'Workflow (Docket default *)'
 )
-UPDATE `project_workflows` SET "default_version" = (SELECT x FROM based WHERE based."id" = `project_workflows`."id")
-WHERE "id" IN (SELECT "id" FROM based WHERE length(x) BETWEEN 1 AND 20);
+UPDATE `project_workflows` SET "default_version" = 'Docket default ' || (SELECT x FROM based WHERE based."id" = `project_workflows`."id")
+WHERE "id" IN (SELECT "id" FROM based WHERE length(x) BETWEEN 1 AND 20 AND x GLOB '[0-9]*' AND x NOT GLOB '*[^0-9A-Za-z.-]*');

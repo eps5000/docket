@@ -156,8 +156,12 @@ export const LESSON_CAUSE_STEPS = [
 export const LESSON_ROUTES = ['note', 'project'] as const;
 /** FR-406: how a decision record came about; `relayed` is an agent relaying the owner. */
 export const DECISION_PROVENANCES = ['agent', 'relayed'] as const;
-/** FR-201, FR-209: the X of a "Workflow (Docket default X)" title line. */
-export const DEFAULT_VERSION_MAX = 20;
+/**
+ * FR-205, FR-209: a notes version's default, stored as its label, "Docket
+ * default X" (X up to 20 characters), as `notesDefaultVersion` in
+ * `@docket/shared` reads it from a "Workflow (Docket default X)" title line.
+ */
+export const DEFAULT_VERSION_MAX = 35;
 /** FR-207: a constitution path in the repo (as an install path). */
 export const CONSTITUTION_PATH_MAX = AGENT_SETUP_LIMITS.install_path;
 /** FR-401: the one-sentence mid-flight note. */
@@ -829,12 +833,12 @@ export const epic_postmortems = sqliteTable(
     project_key: text('project_key')
       .notNull()
       .references(() => projects.key, { onDelete: 'cascade' }),
-    /** `{counts: {<reason>: n}, planning_miss: [{item_id, note}]}`. */
+    /** Mid-flight tickets by reason, from the record: `{<reason>: n}`. */
     midflight_summary: text('midflight_summary', { mode: 'json' }).notNull(),
     coverage_gap_count: integer('coverage_gap_count').notNull().default(0),
     /** `{refusals: {<code>: n}, partial_exits, readiness_reruns, parked_hours: {...}, send_backs}`. */
     signals: text('signals', { mode: 'json' }).notNull(),
-    /** `[{item_id, lesson: <position>} | {item_id, reason}]`. */
+    /** `[{item, lesson: <position> | null, reason: <text> | null}]`. */
     planning_miss_answers: text('planning_miss_answers', { mode: 'json' }).notNull(),
     /** The actor that last set it. */
     set_by: text('set_by').notNull(),
@@ -1207,8 +1211,8 @@ export const project_workflows = sqliteTable(
     note: text('note'),
     /**
      * DKT-60 FR-205, FR-209: the Docket default this version was based on, as
-     * the X of its "Workflow (Docket default X)" title line ("1.0"); null when
-     * it isn't based on a default. Migration 0038 backfilled it from the title.
+     * its label ("Docket default 1.0"); null when it isn't based on a default.
+     * Migration 0038 backfilled it from each version's title line.
      */
     default_version: text('default_version'),
     ...timestamps,
@@ -1224,7 +1228,7 @@ export const project_workflows = sqliteTable(
     check(
       'project_workflows_default_version',
       sql.raw(
-        `"default_version" IS NULL OR length("default_version") BETWEEN 1 AND ${DEFAULT_VERSION_MAX}`,
+        `"default_version" IS NULL OR ("default_version" GLOB 'Docket default [0-9]*' AND length("default_version") <= ${DEFAULT_VERSION_MAX})`,
       ),
     ),
   ],

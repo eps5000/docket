@@ -5200,7 +5200,7 @@
         },
         "project_workflows_default_version": {
           "name": "project_workflows_default_version",
-          "value": "\"default_version\" IS NULL OR length(\"default_version\") BETWEEN 1 AND 20"
+          "value": "\"default_version\" IS NULL OR (\"default_version\" GLOB 'Docket default [0-9]*' AND length(\"default_version\") <= 35)"
         }
       }
     },
