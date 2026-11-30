@@ -79,6 +79,7 @@ import {
 import { assertEpicReady } from './epic-readiness.js';
 import { WaitReader } from './wait.js';
 import { assertDesignCleared } from './design-review.js';
+import { checkProducerClaim, setProducerGraceMs } from './epic-producer.js';
 import { settleClaim } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { claimBranchHint } from './project-git.js';
@@ -216,6 +217,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
   }
 
   /** Decision 42: how long a story waits for its producer's next worker. */
+  setProducerGraceMs(deps.config.producerGraceMs);
   const holdUntil = (now: string) => isoPlus(now, deps.config.producerGraceMs);
 
   /**
@@ -800,6 +802,10 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         );
       }
 
+      // DKT-60 FR-113, FR-114: the producer of an open epic doesn't lead its project's tickets
+      // (unless solo mode is on); a claim from a recorded producer's session is flagged.
+      const producerSession = checkProducerClaim(w, item, input);
+
       // Decision 39: an unapproved change to an approved design pauses this item, at any claim.
       assertDesignCleared(w.db, item, 'claim');
       const status = requireItem(w.db, item.id).status;
@@ -882,13 +888,16 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       }
       const who = actorName({ kind: 'agent', client: w.actor.client, label });
       const minutes = Math.round(deps.config.leaseMs / 60_000);
-      w.event({
-        type: 'claim.granted',
-        summary: hold
+      const granted = hold
           ? `${who} took over from ${hold.last_worker} under producer ${hold.producer} (${minutes} min lease)`
           : status === 'ready'
             ? `${who} claimed lead (${minutes} min lease)`
-            : `${who} claimed lead to resume (${minutes} min lease)`,
+            : `${who} claimed lead to resume (${minutes} min lease)`;
+      w.event({
+        type: 'claim.granted',
+        summary: producerSession
+          ? `${granted}, from ${producerSession.epic}'s producer session (${producerSession.producer})`
+          : granted,
         item_id: item.id,
         project_key: item.project_key,
         data: {
@@ -898,6 +907,9 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           ...(input.branch ? { branch: input.branch } : {}),
           ...(input.producer ? { producer: input.producer } : {}),
           ...(hold ? { handoff: true, from_run_id: hold.run_id } : {}),
+          ...(producerSession
+            ? { producer_session: true, producer_session_epic: producerSession.epic }
+            : {}),
         },
         objects: [{ kind: 'run', id: runId }],
       });
