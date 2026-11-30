@@ -15,6 +15,8 @@ import { reportReleaseCheck } from './lib/docket-api.mjs';
 import { createSys } from './lib/proc.mjs';
 import { checkReleases } from './lib/releases.mjs';
 import { watch } from './lib/watch.mjs';
+import { serve } from './lib/updater.mjs';
+import { requestUpdaterStop } from './lib/state.mjs';
 
 const HELP = `docket-deploy: deploy Docket on this host through the dev copy, gate by gate.
 
@@ -28,6 +30,9 @@ const HELP = `docket-deploy: deploy Docket on this host through the dev copy, ga
            Exit 0 healthy, 1 not.
   releases Check published newer releases; --report sends the result to Docket.
            Exit 0 checked, 2 check or report failed.
+  serve    Poll Docket for an owner-requested release, apply it and report progress.
+           Stop cooperatively with Ctrl+C or 'stop'.
+  stop     Ask a running serve process to stop after its current operation.
   help     Show this.
 
   --sha <commit>     Deploy this commit instead of the head of the branch setting.
@@ -73,7 +78,16 @@ export async function main(argv, sys = createSys()) {
   }
   const config = loadConfig(sys, { path: opts.config });
   if (command === 'config') {
-    if (opts.json) sys.out(JSON.stringify(config));
+    if (opts.json)
+      sys.out(
+        JSON.stringify({
+          ...config,
+          values: {
+            ...config.values,
+            updaterCredential: config.values.updaterCredential ? '<configured>' : '',
+          },
+        }),
+      );
     else for (const l of describeConfig(config)) sys.out(l);
     return config.errors.length ? 2 : 0;
   }
@@ -99,6 +113,22 @@ export async function main(argv, sys = createSys()) {
       JSON.stringify({ stage: 'releases', result: result.check.ok ? 'pass' : 'hold', ...result }),
     );
     return result.check.ok ? 0 : 2;
+  }
+  if (command === 'serve') {
+    if (config.errors.length) {
+      sys.out(JSON.stringify({ stage: 'serve', result: 'hold', detail: config.errors.join('; ') }));
+      return 2;
+    }
+    return serve(sys, config.values);
+  }
+  if (command === 'stop') {
+    if (config.errors.length) {
+      sys.out(JSON.stringify({ stage: 'stop', result: 'hold', detail: config.errors.join('; ') }));
+      return 2;
+    }
+    requestUpdaterStop(config.values);
+    sys.out(JSON.stringify({ stage: 'stop', result: 'requested' }));
+    return 0;
   }
   if (command === 'deploy' || command === 'check') {
     return runDeploy(sys, config.values, {

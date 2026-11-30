@@ -9,12 +9,18 @@ import { mcpTools, must, waitReady } from './proc.mjs';
 export async function readback(
   sys,
   cfg,
-  { ref, expected, baseline, ownRun, overrideBefore, readOverride },
+  { ref, expected, baseline, ownRun, overrideBefore, readOverride, allowEndedRuns, requireParked },
 ) {
   if (!(await waitReady(sys, cfg.url, cfg.readyTimeoutS * 1000))) {
     return { holds: [`not ready within ${cfg.readyTimeoutS} s`], facts: {} };
   }
-  const gates = await readGates(sys, cfg, { ownRun, baseline, phase: 'readback' });
+  const gates = await readGates(sys, cfg, {
+    ownRun,
+    baseline,
+    phase: 'readback',
+    allowEndedRuns,
+    requireParked,
+  });
   if (!gates.census) return { holds: gates.holds, facts: gates.facts };
   const holds = [...gates.holds];
   const facts = { ...gates.facts };
@@ -56,5 +62,13 @@ export async function readback(
   if (overrideBefore && !overrideBefore.equals(readOverride()))
     holds.push('the override file changed');
   if (ownRun) facts.own_run = gates.census.own?.state ?? 'missing';
+  if (baseline) {
+    facts.runs_ended = gates.census.restarted
+      .filter((r) => !baseline.restarted.includes(r.id))
+      .map((r) => r.id);
+    facts.parked_kept = baseline.parkedIds.every((id) =>
+      gates.census.parked.some((r) => r.id === id),
+    );
+  }
   return { holds, facts };
 }

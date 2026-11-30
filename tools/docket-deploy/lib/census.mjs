@@ -50,7 +50,10 @@ export function baselineOf(census) {
  * Reasons to hold, from one census. `baseline` is absent for the first read;
  * `phase` is 'readback' after the swap (versions may move then).
  */
-export function censusHolds(census, { rule, ownRun, baseline, phase, now }) {
+export function censusHolds(
+  census,
+  { rule, ownRun, baseline, phase, now, allowEndedRuns = false, requireParked = false },
+) {
   const holds = [];
   const quiet = rule !== 'live';
   if (ownRun) {
@@ -62,9 +65,9 @@ export function censusHolds(census, { rule, ownRun, baseline, phase, now }) {
       );
     }
   }
-  if (quiet) {
+  if (quiet || requireParked) {
     const open = census.open.filter((r) => r.id !== ownRun);
-    if (open.length) holds.push(`open runs ${open.map((r) => r.item_id).join(', ')}`);
+    if (quiet && open.length) holds.push(`open runs ${open.map((r) => r.item_id).join(', ')}`);
     if (!baseline) {
       const items = new Set(census.parked.map((r) => r.item_id));
       if (
@@ -88,15 +91,15 @@ export function censusHolds(census, { rule, ownRun, baseline, phase, now }) {
       }
     }
     const live = census.leases.filter((l) => Date.parse(l.expires_at) > now && l.run_id !== ownRun);
-    if (live.length)
+    if (quiet && live.length)
       holds.push(`live part leases ${live.map((l) => `${l.part_key}@${l.item_id}`).join(', ')}`);
     const writes = census.writes.filter((w) => w.run_id !== ownRun);
-    if (writes.length)
+    if (quiet && writes.length)
       holds.push(`agent writes in the last window (${writes.map((w) => w.type).join(', ')})`);
   }
   if (baseline) {
     const ended = census.restarted.filter((r) => !baseline.restarted.includes(r.id));
-    if (ended.length)
+    if (ended.length && !allowEndedRuns)
       holds.push(`runs ended by the restart: ${ended.map((r) => r.item_id).join(', ')}`);
   }
   return holds;

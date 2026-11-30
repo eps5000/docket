@@ -22,6 +22,7 @@ export function defaults(platform, env) {
     container: 'docket',
     volume: 'docket-data',
     url: 'http://127.0.0.1:7420',
+    updaterCredential: '',
     expectedContainers: ['docket'],
     requiredMounts: ['/host-code'],
     imageRepo: 'ghcr.io/eps5000/docket',
@@ -137,7 +138,9 @@ export function loadConfig(sys, { path } = {}) {
 export function describeConfig({ values, sources, path, errors }) {
   const lines = [`config file: ${path}`];
   for (const key of Object.keys(values)) {
-    lines.push(`${key} = ${JSON.stringify(values[key])}  (${sources[key]})`);
+    const shown =
+      key === 'updaterCredential' && values[key] ? '<configured>' : JSON.stringify(values[key]);
+    lines.push(`${key} = ${shown}  (${sources[key]})`);
   }
   for (const e of errors) lines.push(`ERROR: ${e}`);
   return lines;
