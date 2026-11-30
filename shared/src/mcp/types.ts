@@ -23,6 +23,7 @@ import {
   END_REASONS,
   EVENT_TYPES,
   HUMAN_REVIEW_STATES,
+  HR_ITEM_KINDS,
   ITEM_TYPES,
   ITEM_TYPE_ALIASES,
   ITEM_TYPE_INPUTS,
@@ -208,6 +209,8 @@ export const humanReviewItemSchema = z.object({
     })
     .nullable(),
   follow_up_item_id: z.string().nullable(),
+  /** DKT-60 FR-108: `release_accept` on a Release's accept item; absent otherwise. */
+  kind: z.enum(HR_ITEM_KINDS).optional(),
 });
 export type HumanReviewItem = z.infer<typeof humanReviewItemSchema>;
 
@@ -657,6 +660,12 @@ export const contextBudgetSchema = z.enum(['small', 'medium', 'large']);
 export const contextBundleSchema = z.object({
   /** Decision 53: one line, only while the owner has this project paused. */
   paused: z.string().optional(),
+  /**
+   * DKT-60 FR-103: the Workflow switches and where they came from, the text
+   * after `rules: ` (workflow-switches.ts `rulesLine`). In the always-kept
+   * header, never cut by the budget. Optional: absent until DKT-65 fills it.
+   */
+  rules: z.string().optional(),
   item: itemSchema
     .pick({
       id: true,

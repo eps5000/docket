@@ -979,7 +979,7 @@
   },
   {
     "name": "update_item",
-    "description": "Edit an item's fields; pass expected_version. Status goes through set_status, the plan through set_plan. known_gaps: what implementation will settle.",
+    "description": "Edit an item's fields; pass expected_version. Status goes through set_status, the plan through set_plan. known_gaps: what implementation will settle. producer: record yourself on an Epic. move_acceptance: move lines set at Ready.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1118,6 +1118,29 @@
         },
         "rollout": {
           "type": "boolean"
+        },
+        "producer": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "move_acceptance": {
+          "type": "object",
+          "properties": {
+            "lines": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "lines",
+            "to"
+          ],
+          "additionalProperties": false
         },
         "run_id": {
           "type": "string"
@@ -1486,7 +1509,7 @@
   },
   {
     "name": "claim_lead",
-    "description": "Claim an item as its lead before working on it. Pass workspace, branch, brief and docket-check's output as instructions. Returns run_id: pass it on every call. Errors: conflict, seam_conflict, design_review: take other work.",
+    "description": "Claim an item as its lead before working on it. Pass workspace, branch, brief and docket-check's output as instructions. Returns run_id: pass it on every call. Errors: conflict, seam_conflict, design_review, producer_cannot_lead: take other work.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3181,7 +3204,7 @@
   },
   {
     "name": "update_human_review",
-    "description": "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added items are the owner's.",
+    "description": "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added and set-at-Ready items are the owner's: use move_to_check.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3202,6 +3225,24 @@
         "remove": {
           "type": "boolean",
           "const": true
+        },
+        "move_to_check": {
+          "type": "object",
+          "properties": {
+            "check": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 500
+            }
+          },
+          "required": [
+            "check",
+            "reason"
+          ],
+          "additionalProperties": false
         },
         "run_id": {
           "type": "string"
@@ -3225,6 +3266,9 @@
           "properties": {
             "human_review": {
               "type": "array"
+            },
+            "review_move": {
+              "type": "object"
             },
             "replayed": {
               "type": "boolean"
@@ -3575,7 +3619,7 @@
   },
   {
     "name": "submit_packet",
-    "description": "Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must be able to verify without asking you. Details: docket-review-packet.",
+    "description": "Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must be able to verify without asking you. No code: built_from_documents. Details: docket-review-packet.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3584,6 +3628,26 @@
         },
         "built_from_commit": {
           "type": "string"
+        },
+        "built_from_documents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "version"
+            ],
+            "additionalProperties": false
+          }
         },
         "estimate": {
           "type": "string",
@@ -3684,7 +3748,6 @@
         }
       },
       "required": [
-        "built_from_commit",
         "checked",
         "estimate",
         "how",

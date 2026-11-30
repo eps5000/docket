@@ -47,6 +47,8 @@ export const PROBLEM_TITLES: Record<Problem['kind'], string> = {
   agent_files_drift: 'Agent files changed outside Docket',
   radar_conflict: 'Heading for a merge conflict',
   idle_ticket: 'In progress, but nobody is on it',
+  workflow_missing: 'No Workflow notes',
+  workflow_switch_unreadable: "A switch Docket can't read",
 };
 
 /** The banner's warning icon: an exclamation with an accessible name (decision 37). */

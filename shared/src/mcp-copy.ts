@@ -32,7 +32,7 @@ export const SERVER_INSTRUCTIONS = [
   "- After any pause, call get_item: it delivers the owner's notes, answers and review decisions, each once.",
   '- Send only what changes. update_item, set_plan and set_checks patch: whatever you leave out stays as it is. Use get_item view "summary" when you only need status.',
   '',
-  'Errors are structured (code: validation | conflict | not_found | forbidden | unavailable | internal | seam_conflict | not_declared | lease_held | design_review | project_paused | epic_not_ready | release_gates). On conflict, read the current state in the error and retry only if your change still makes sense.',
+  'Errors are structured (code: validation | conflict | not_found | forbidden | unavailable | internal | seam_conflict | not_declared | lease_held | design_review | project_paused | epic_not_ready | release_gates | producer_cannot_lead | review_item_protected | acceptance_protected). On conflict, read the current state in the error and retry only if your change still makes sense.',
 ].join('\n');
 
 /** MCP_SPEC §5: the exact `description` registered for each tool. */
@@ -57,7 +57,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   create_item:
     "Create an item in Inbox or Planning; an Epic also gets its Release. Pass outcome_md, acceptance and shared (part keys or 'none'), or it Needs shaping. To split, use split_from with 1-based acceptance positions.",
   update_item:
-    "Edit an item's fields; pass expected_version. Status goes through set_status, the plan through set_plan. known_gaps: what implementation will settle.",
+    "Edit an item's fields; pass expected_version. Status goes through set_status, the plan through set_plan. known_gaps: what implementation will settle. producer: record yourself on an Epic. move_acceptance: move lines set at Ready.",
   set_status:
     'Move an item. Docket enforces the allowed moves and their gates (not_declared, design_review, release_gates). Closing as done: pass changed_files and branch. Hand off for review with submit_packet. Details: docket-worker reference status-moves.',
   link_items:
@@ -66,7 +66,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   upsert_label:
     'Create a label or update its brief: an initiative across epics, with its shared decisions.',
   claim_lead:
-    "Claim an item as its lead before working on it. Pass workspace, branch, brief and docket-check's output as instructions. Returns run_id: pass it on every call. Errors: conflict, seam_conflict, design_review: take other work.",
+    "Claim an item as its lead before working on it. Pass workspace, branch, brief and docket-check's output as instructions. Returns run_id: pass it on every call. Errors: conflict, seam_conflict, design_review, producer_cannot_lead: take other work.",
   release_lead:
     'Give up the lead without finishing; pass exit. The item returns to Ready with your plan; under a producer it waits for the next worker unless you pass release_story.',
   start_run:
@@ -93,7 +93,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   declare_human_review:
     'Declare what the owner must verify by hand before the item can close, one plain instruction each, early. For one PR across an epic, declare on the epic. Details: docket-review-packet.',
   update_human_review:
-    "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added items are the owner's.",
+    "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added and set-at-Ready items are the owner's: use move_to_check.",
   add_note:
     "Add a short note to the item's activity: decisions, surprises, anything the owner should know. A sentence or two.",
   put_document:
@@ -103,7 +103,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   report_commit:
     'Report every commit for its item, and set pushed true once it is on the remote. A packet built from an older commit is marked out of date.',
   submit_packet:
-    'Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must be able to verify without asking you. Details: docket-review-packet.',
+    'Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must be able to verify without asking you. No code: built_from_documents. Details: docket-review-packet.',
   get_review:
     "Read the owner's review decisions, round by round. 'changes' notes became steps or Bugs (result_ref); approved items stay approved; deferred items aren't verified.",
   ask_owner:

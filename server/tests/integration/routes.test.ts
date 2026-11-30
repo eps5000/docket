@@ -260,6 +260,9 @@ const VALID: Record<RouteId, Req> = {
   },
   'review.refresh': { params: { id: 'RCP-12' }, body: { packet_id: 'pkt_1' } },
   'deferred.followUp': { params: { hrId: 'hr_a' }, body: {} },
+  // DKT-60 FR-107 (contract DKT-63): DKT-66 implements these; until then they answer 501.
+  'reviewMoves.decide': { params: { moveId: 'rvm_a' }, body: { decision: 'keep' } },
+  'reviewMoves.approveAll': { params: { key: 'RCP' }, body: { move_ids: ['rvm_a'] } },
   'links.delete': { params: { linkId: 'lnk_1' }, body: {} },
   'projects.patch': { params: { key: 'RCP' }, body: { default_satisfied_when: 'merged' } },
   'decisions.list': {

@@ -101,6 +101,8 @@ import {
   type Question,
   type Resource,
   type ReviewResponse,
+  type ReviewMoveDecideResponse,
+  type ReviewMovesApproveAllResponse,
   type RouteBody,
   type RouteParams,
   type RouteQuery,
@@ -173,6 +175,21 @@ export class NotImplementedError extends ToolError {
 
 export function isNotImplemented(err: unknown): err is NotImplementedError {
   return err instanceof NotImplementedError;
+}
+
+/**
+ * DKT-60 slice 1: a field whose contract has landed before its behaviour
+ * (the contract ticket DKT-63 adds the schema; the ticket that owns the rule
+ * replaces the call). Answers `unavailable` "<field> is not available yet",
+ * naming the field, unlike a stub method, whose message the adapter replaces
+ * with the tool's name. Nothing is written: the throw rolls the write back.
+ */
+export function notAvailableYet(field: string): never {
+  throw new ToolError(
+    'unavailable',
+    `${field} is not available yet. Leave it out for now; nothing was changed.`,
+    { details: { field } },
+  );
 }
 
 /** A stub method: throws `NotImplementedError` for `service.method`. */
@@ -885,6 +902,20 @@ export interface HumanReviewService {
     w: WriteContext,
     input: RouteParams<'humanReview.remove'> & RouteBody<'humanReview.remove'>,
   ): void;
+  /**
+   * DKT-60 FR-107: the owner's *Approve* (remove the item as the owner and add
+   * the check as a pending agent check, one undoable write) or *Keep as review*
+   * on a pending move. A stub until DKT-66.
+   */
+  decideMove(
+    w: WriteContext,
+    input: RouteParams<'reviewMoves.decide'> & RouteBody<'reviewMoves.decide'>,
+  ): OwnerOut<ReviewMoveDecideResponse>;
+  /** DKT-60 FR-107: *Approve all*: every listed pending move in the project, one write. A stub until DKT-66. */
+  approveAllMoves(
+    w: WriteContext,
+    input: RouteParams<'reviewMoves.approveAll'> & RouteBody<'reviewMoves.approveAll'>,
+  ): OwnerOut<ReviewMovesApproveAllResponse>;
 }
 
 /** Packets (§5.6): submit, rounds, staleness, deferred reviews, the packet screen. */

@@ -1135,6 +1135,12 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "release_accept"
+                      ]
                     }
                   },
                   "required": [
@@ -2344,6 +2350,7 @@
                     "item.archived",
                     "item.unarchived",
                     "item.split",
+                    "item.producer_recorded",
                     "link.added",
                     "link.removed",
                     "link.updated",
@@ -2357,6 +2364,8 @@
                     "human_review.declared",
                     "human_review.updated",
                     "human_review.removed",
+                    "review_move.filed",
+                    "review_move.decided",
                     "claim.granted",
                     "claim.rejected",
                     "claim.released",
@@ -2498,6 +2507,9 @@
         "type": "object",
         "properties": {
           "paused": {
+            "type": "string"
+          },
+          "rules": {
             "type": "string"
           },
           "item": {
@@ -4471,6 +4483,7 @@
                 "item.archived",
                 "item.unarchived",
                 "item.split",
+                "item.producer_recorded",
                 "link.added",
                 "link.removed",
                 "link.updated",
@@ -4484,6 +4497,8 @@
                 "human_review.declared",
                 "human_review.updated",
                 "human_review.removed",
+                "review_move.filed",
+                "review_move.decided",
                 "claim.granted",
                 "claim.rejected",
                 "claim.released",
@@ -8153,6 +8168,12 @@
                 "string",
                 "null"
               ]
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "release_accept"
+              ]
             }
           },
           "required": [
@@ -8277,6 +8298,12 @@
                 "string",
                 "null"
               ]
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "release_accept"
+              ]
             }
           },
           "required": [
@@ -8292,6 +8319,31 @@
           ],
           "additionalProperties": false
         }
+      },
+      "review_move": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "hr_item_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "kept"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "hr_item_id",
+          "state"
+        ],
+        "additionalProperties": false
       },
       "replayed": {
         "type": "boolean"
@@ -8338,6 +8390,7 @@
               "item.archived",
               "item.unarchived",
               "item.split",
+              "item.producer_recorded",
               "link.added",
               "link.removed",
               "link.updated",
@@ -8351,6 +8404,8 @@
               "human_review.declared",
               "human_review.updated",
               "human_review.removed",
+              "review_move.filed",
+              "review_move.decided",
               "claim.granted",
               "claim.rejected",
               "claim.released",

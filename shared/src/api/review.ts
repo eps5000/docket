@@ -3,8 +3,15 @@
  * contracts/ui-api.md US3). Shared contract file (tasks.md, Slice rules).
  */
 import { z } from 'zod';
-import { PACKET_STATES, REVIEW_FOLLOW, REVIEW_INTO, REVIEW_KEEP } from '../enums.js';
-import { itemId, objectId, text } from '../mcp/common.js';
+import {
+  PACKET_STATES,
+  REVIEW_FOLLOW,
+  REVIEW_INTO,
+  REVIEW_KEEP,
+  REVIEW_MOVE_DECISIONS,
+  REVIEW_MOVE_STATES,
+} from '../enums.js';
+import { itemId, objectId, projectKey, text } from '../mcp/common.js';
 import { TEXT_LIMITS } from '../mcp/limits.js';
 import {
   humanReviewStateSchema,
@@ -40,6 +47,13 @@ export const reviewVerdictSchema = z.object({
   decided_at: z.string(),
 });
 
+/** DKT-60 FR-115: a document version a commitless packet was built from. */
+export const packetDocumentSchema = z.object({
+  name: z.string(),
+  version: z.number().int(),
+  document_version_id: z.string(),
+});
+
 export const packetViewSchema = z.object({
   packet_id: z.string(),
   /** `pkt-9c0e`. */
@@ -50,6 +64,12 @@ export const packetViewSchema = z.object({
   /** Decision 48: a split moved acceptance criteria after this packet was built. */
   criteria_changed: z.boolean().optional(),
   built_from_commit: z.string(),
+  /**
+   * DKT-60 FR-115: the document versions a commitless packet was built from
+   * (Design, Exploration, or a Release whose epic changed no code); then
+   * `built_from_commit` is empty. Optional: absent for commit packets.
+   */
+  built_from_documents: z.array(packetDocumentSchema).optional(),
   estimate: z.string(),
   /** `codex · orca-w3`. */
   created_by: z.string(),
@@ -189,6 +209,65 @@ export const followUpResponse = ownerMutationOutput({
   item: itemSummarySchema,
 });
 
+// ---- Review moves (DKT-60 FR-107) ----
+
+/**
+ * An agent's pending move of a human review item to an agent check, as the
+ * owner's Needs you card shows it: the step, the replacement check and the
+ * reason, with Approve, Keep as review and (several pending in a project)
+ * Approve all.
+ */
+export const reviewMoveRowSchema = z.object({
+  /** `rvm_…` */
+  id: z.string(),
+  project: z.string(),
+  item_id: z.string(),
+  item_title: z.string(),
+  hr_item_id: z.string(),
+  /** The review step as it reads now. */
+  step: z.string(),
+  /** The agent check that replaces it. */
+  check: z.string(),
+  reason: z.string(),
+  state: z.enum(REVIEW_MOVE_STATES),
+  /** `codex · dkt-3-producer`. */
+  requested_by: z.string(),
+  requested_at: z.string(),
+  version: z.number().int(),
+});
+export type ReviewMoveRow = z.infer<typeof reviewMoveRowSchema>;
+
+// ---- POST /api/review-moves/:moveId/decision ----
+
+export const reviewMoveParams = input({ moveId: objectId });
+/**
+ * Approve: remove the item as the owner and add the check as a pending agent
+ * check, in one undoable write. Keep: leave it as review.
+ */
+export const reviewMoveDecideBody = input({
+  decision: z.enum(REVIEW_MOVE_DECISIONS),
+  expected_version: z.number().int().min(1).optional(),
+});
+export const reviewMoveDecideResponse = ownerMutationOutput({
+  move: reviewMoveRowSchema,
+  item: itemSummarySchema,
+  /** The agent check Approve added; null for Keep. */
+  check_id: z.string().nullable(),
+});
+export type ReviewMoveDecideResponse = z.infer<typeof reviewMoveDecideResponse>;
+
+// ---- POST /api/projects/:key/review-moves/approve-all ----
+
+export const reviewMovesProjectParams = input({ key: projectKey });
+/** Approve every listed pending move in one undoable write (the ones the card showed). */
+export const reviewMovesApproveAllBody = input({
+  move_ids: z.array(objectId).min(1).max(100),
+});
+export const reviewMovesApproveAllResponse = ownerMutationOutput({
+  approved: z.array(z.object({ move_id: z.string(), item_id: z.string(), check_id: z.string() })),
+});
+export type ReviewMovesApproveAllResponse = z.infer<typeof reviewMovesApproveAllResponse>;
+
 export const reviewRoutes = {
   'review.get': route({
     method: 'GET',
@@ -227,6 +306,26 @@ export const reviewRoutes = {
     query: noInput,
     body: noInput,
     response: json(followUpResponse),
+    undoable: true,
+  }),
+  'reviewMoves.decide': route({
+    method: 'POST',
+    path: '/api/review-moves/:moveId/decision',
+    group: 'review',
+    params: reviewMoveParams,
+    query: noInput,
+    body: reviewMoveDecideBody,
+    response: json(reviewMoveDecideResponse),
+    undoable: true,
+  }),
+  'reviewMoves.approveAll': route({
+    method: 'POST',
+    path: '/api/projects/:key/review-moves/approve-all',
+    group: 'review',
+    params: reviewMovesProjectParams,
+    query: noInput,
+    body: reviewMovesApproveAllBody,
+    response: json(reviewMovesApproveAllResponse),
     undoable: true,
   }),
 } as const;

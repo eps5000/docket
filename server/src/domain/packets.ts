@@ -22,7 +22,7 @@
 import { createHash } from 'node:crypto';
 import { ToolError, type ReviewResponse } from '@docket/shared';
 import type { Db } from '../db/client.js';
-import type { PacketsService, ServiceDeps } from './contracts.js';
+import { notAvailableYet, type PacketsService, type ServiceDeps } from './contracts.js';
 import { hrRows } from './human-review.js';
 import { newId } from './ids.js';
 import {
@@ -255,6 +255,10 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
     submit(w, input) {
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
+      // DKT-60 FR-115 (contract DKT-63): DKT-66 builds the commitless packet.
+      if (input.built_from_documents !== undefined)
+        notAvailableYet('submit_packet built_from_documents');
+      const builtFrom = input.built_from_commit!;
       const open = openPacketOf(w.db, item.id);
       if (open) {
         throw new ToolError(
@@ -349,7 +353,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       });
 
       // The commit it was built from, recorded if this is the first we hear of it.
-      const sha = input.built_from_commit.toLowerCase();
+      const sha = builtFrom.toLowerCase();
       if (!commitsFor(w.db, item).some((c) => sameSha(c.sha, sha))) {
         deps.services().evidence.reportCommit(w, { id: item.id, sha, pushed: false });
       }

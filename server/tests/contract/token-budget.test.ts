@@ -20,9 +20,17 @@ export const BEFORE_TEXT = 12_990;
  * key. Exact new catalogs: 16,108 structured / 11,942 text-only, measured from
  * the old/new tools-list snapshots with JSON.stringify and characters / 4.
  * Caps leave only 22 / 18 tokens of margin. The per-tool cap is unchanged.
+ *
+ * DKT-60 slice 1 (DKT-63; BUILD_SPEC §14 decision 70): update_item `producer`
+ * and `move_acceptance`, update_human_review `move_to_check`, submit_packet
+ * `built_from_documents` and their copy, measured from the tools-list snapshots
+ * before and after: 16,108 → 16,310 structured (+202), 11,942 → 12,136
+ * text-only (+194). Each cap rose by exactly that, keeping the 22 / 18 margin;
+ * the owner approved at most about 500 text-only tokens for all of DKT-60
+ * (dec_01M8MQCFHR8N0446FSWGH1ZNBN), so about 306 remain for DKT-73.
  */
-const STRUCTURED_BUDGET = 16_130;
-const TEXT_BUDGET = 11_960;
+const STRUCTURED_BUDGET = 16_332;
+const TEXT_BUDGET = 12_154;
 const PER_TOOL_CAP = 750;
 
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));

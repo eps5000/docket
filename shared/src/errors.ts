@@ -25,6 +25,11 @@ export const ERROR_CODES = [
   'epic_not_ready',
   // Decision 67: an epic's Release can't reach Review or Done until its gates pass.
   'release_gates',
+  // DKT-60 slice 1 (MCP_SPEC §6): the producer of an open epic doesn't lead its tickets; an
+  // agent can't remove or reword a human review item or acceptance line the owner relies on.
+  'producer_cannot_lead',
+  'review_item_protected',
+  'acceptance_protected',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -59,6 +64,9 @@ export const HTTP_STATUS: Record<ErrorCode, number> = {
   project_paused: 409,
   epic_not_ready: 409,
   release_gates: 409,
+  producer_cannot_lead: 403,
+  review_item_protected: 403,
+  acceptance_protected: 400,
 };
 
 export class ToolError extends Error {

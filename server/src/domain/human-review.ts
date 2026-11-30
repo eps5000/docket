@@ -17,7 +17,12 @@
  */
 import { ToolError, type HumanReviewItem } from '@docket/shared';
 import type { Db } from '../db/client.js';
-import type { HumanReviewService, ServiceDeps } from './contracts.js';
+import {
+  notAvailableYet,
+  notImplemented,
+  type HumanReviewService,
+  type ServiceDeps,
+} from './contracts.js';
 import { newId } from './ids.js';
 import { addedBy, assertCallerRun, callerName, ms, requireItem, type ItemRow } from './model.js';
 import type { InverseOp, WriteContext } from './write.js';
@@ -231,6 +236,8 @@ export function createHumanReviewService(_deps: ServiceDeps): HumanReviewService
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
       const h = requireHr(w, item.id, input.hr_item_id, input.expected_version);
+      // DKT-60 FR-107 (contract DKT-63): DKT-66 builds the pending move.
+      if (input.move_to_check !== undefined) notAvailableYet('update_human_review move_to_check');
       if (h.added_by === 'owner') {
         throw new ToolError(
           'forbidden',
@@ -274,5 +281,9 @@ export function createHumanReviewService(_deps: ServiceDeps): HumanReviewService
       if (h.state !== 'declared') throw decidedError(h);
       removeItem(w, item, h, 'You');
     },
+
+    // DKT-60 FR-107 (contract DKT-63): DKT-66 builds the owner's review-move decisions.
+    decideMove: notImplemented('humanReview.decideMove'),
+    approveAllMoves: notImplemented('humanReview.approveAllMoves'),
   };
 }

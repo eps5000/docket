@@ -39,6 +39,7 @@ import {
   DECISION_STATUSES,
   DOC_KINDS,
   END_REASONS,
+  HR_ITEM_KINDS,
   HUMAN_REVIEW_STATES,
   ITEM_TYPES,
   LINK_TYPES,
@@ -65,6 +66,7 @@ import {
   UNDECLARED_HOLD_VIA,
   RESOLUTION_KINDS,
   RESOLUTION_STATES,
+  REVIEW_MOVE_STATES,
   USAGE_CLIENTS,
   USAGE_LINKS,
 } from '@docket/shared';
@@ -108,6 +110,8 @@ export const LABEL_NAME_MAX = 40;
 /** Decision record: title ≤ 120, decision ≤ 4,000 (BUILD_SPEC §5.14). */
 export const DECISION_TITLE_MAX = 120;
 export const DECISION_MD_MAX = 4_000;
+/** DKT-60 FR-112: an epic's recorded producer, an agent label (MCP_SPEC §3 `agent_label`). */
+export const PRODUCER_MAX = LIMITS.agent_label;
 /** Recovery (BUILD_SPEC §5.16): `runs.external` ≤ 2 KB of JSON; resource label ≤ 120. */
 export const EXTERNAL_MAX_BYTES = 2_048;
 export const RESOURCE_LABEL_MAX = 120;
@@ -290,6 +294,22 @@ export const items = sqliteTable(
      * a planner from a refused Move to Ready. Null otherwise; cleared at Ready.
      */
     shaping: text('shaping', { mode: 'json' }),
+    /**
+     * DKT-60 FR-109: the acceptance lines as they were at the latest move from
+     * Planning to Ready, as JSON `{lines: string[], by, at}`; null until the
+     * ticket is first readied. An agent may add or reorder lines but not drop
+     * or reword these; the owner's edits replace it. Going back to Planning
+     * keeps it unless the owner moved the ticket.
+     */
+    ready_acceptance: text('ready_acceptance', { mode: 'json' }),
+    /**
+     * DKT-60 FR-112, on an Epic: its recorded producer's name (an agent label),
+     * when it was recorded, and a fingerprint of the MCP session that recorded
+     * it (null for the owner). Null: none recorded, so the fallbacks apply.
+     */
+    producer: text('producer'),
+    producer_at: text('producer_at'),
+    producer_session: text('producer_session'),
     version: version(),
     ...timestamps,
   },
@@ -307,6 +327,10 @@ export const items = sqliteTable(
     check('items_closed_by', oneOf('closed_by', CLOSED_BY)),
     check('items_epic_not_self', sql.raw(`"epic_id" <> "id"`)),
     check('items_findings_md', maxLen('findings_md', MARKDOWN_MAX)),
+    check(
+      'items_producer',
+      sql.raw(`"producer" IS NULL OR length("producer") BETWEEN 1 AND ${PRODUCER_MAX}`),
+    ),
   ],
 );
 
@@ -617,6 +641,8 @@ export const hr_items = sqliteTable(
     follow_up_item_id: text('follow_up_item_id').references((): AnySQLiteColumn => items.id, {
       onDelete: 'set null',
     }),
+    /** DKT-60 FR-108: `release_accept` for a Release's accept item; null for every other item. */
+    kind: text('kind', { enum: HR_ITEM_KINDS }),
     version: version(),
     ...timestamps,
   },
@@ -624,6 +650,50 @@ export const hr_items = sqliteTable(
     index('hr_items_item').on(t.item_id, t.position),
     check('hr_items_text', lenBetween('text', 1, STEP_TEXT_MAX)),
     check('hr_items_state', oneOf('state', HUMAN_REVIEW_STATES)),
+    check('hr_items_kind', nullOrOneOf('kind', HR_ITEM_KINDS)),
+    // One accept item per Release.
+    uniqueIndex('hr_items_one_release_accept')
+      .on(t.item_id)
+      .where(sql.raw(`"kind" = 'release_accept'`)),
+  ],
+);
+
+/**
+ * DKT-60 FR-107: an agent's proposal to move a human review item to an agent
+ * check (`update_human_review` `move_to_check`), decided by the owner on Needs
+ * you. Approve removes the item as the owner and adds `check_text` as a
+ * pending agent check (`check_id`) in one write; Keep leaves it. At most one
+ * pending move per item. The review item's text is copied, so the card still
+ * reads after Approve removes it.
+ */
+export const review_moves = sqliteTable(
+  'review_moves',
+  {
+    /** `rvm_…` */
+    id: id(),
+    item_id: itemRef('item_id'),
+    /** Null once Approve removed the review item. */
+    hr_item_id: text('hr_item_id').references(() => hr_items.id, { onDelete: 'set null' }),
+    step_text: text('step_text').notNull(),
+    check_text: text('check_text').notNull(),
+    reason: text('reason').notNull(),
+    state: text('state', { enum: REVIEW_MOVE_STATES }).notNull().default('pending'),
+    /** The agent actor that filed it. */
+    requested_by: text('requested_by').notNull(),
+    decided_at: text('decided_at'),
+    /** The agent check Approve added. */
+    check_id: text('check_id').references(() => agent_checks.id, { onDelete: 'set null' }),
+    version: version(),
+    ...timestamps,
+  },
+  (t) => [
+    index('review_moves_item').on(t.item_id),
+    index('review_moves_state').on(t.state),
+    uniqueIndex('review_moves_one_pending').on(t.hr_item_id).where(sql.raw(`"state" = 'pending'`)),
+    check('review_moves_state', oneOf('state', REVIEW_MOVE_STATES)),
+    check('review_moves_step_text', lenBetween('step_text', 1, STEP_TEXT_MAX)),
+    check('review_moves_check_text', lenBetween('check_text', 1, STEP_TEXT_MAX)),
+    check('review_moves_reason', lenBetween('reason', 1, STEP_TEXT_MAX)),
   ],
 );
 
@@ -653,6 +723,12 @@ export const packets = sqliteTable(
     held_undeclared: text('held_undeclared', { mode: 'json' }),
     /** Decision 48 (B61): a split moved acceptance criteria after this packet was built. */
     criteria_changed_at: text('criteria_changed_at'),
+    /**
+     * DKT-60 FR-115: a commitless packet's document versions, as a JSON array
+     * of `{name, version, document_version_id}` (Design, Exploration, or a
+     * Release whose epic changed no code); null for a commit packet.
+     */
+    built_from_documents: text('built_from_documents', { mode: 'json' }),
     version: version(),
     ...timestamps,
   },

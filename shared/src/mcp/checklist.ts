@@ -24,7 +24,7 @@ import {
   workStepSchema,
   workStepStateSchema,
 } from './types.js';
-import { SUBAGENT_PROVENANCES } from '../enums.js';
+import { REVIEW_MOVE_STATES, SUBAGENT_PROVENANCES } from '../enums.js';
 
 const patchMode = z.enum(['patch', 'replace']).default('patch');
 
@@ -157,15 +157,28 @@ export const updateHumanReviewInput = mutationInput({
   expected_version: z.number().int().min(0),
   text: text(TEXT_LIMITS.step).optional(),
   remove: z.literal(true).optional(),
+  /**
+   * DKT-60 FR-107: propose moving the item to an agent check: the check that
+   * replaces it and why. The owner approves or keeps it on Needs you.
+   */
+  move_to_check: z
+    .strictObject({ check: text(TEXT_LIMITS.step), reason: text(TEXT_LIMITS.step) })
+    .optional(),
 }).superRefine((value, ctx) => {
-  if ((value.text === undefined) === (value.remove === undefined)) {
+  const given = [value.text, value.remove, value.move_to_check].filter((v) => v !== undefined);
+  if (given.length !== 1) {
     ctx.addIssue({
       code: 'custom',
       path: ['text'],
-      message: 'Pass text to edit the item or remove: true to remove it (one of the two).',
+      message:
+        'Pass one of text (edit it), remove: true (remove it) or move_to_check (propose a check).',
     });
   }
 });
 export const updateHumanReviewOutput = mutationOutput({
   human_review: z.array(humanReviewItemSchema),
+  /** DKT-60 FR-107: the pending move `move_to_check` filed. */
+  review_move: z
+    .object({ id: z.string(), hr_item_id: z.string(), state: z.enum(REVIEW_MOVE_STATES) })
+    .optional(),
 });
