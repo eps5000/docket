@@ -116,7 +116,7 @@ Docket was called Task Lite until B28. Nothing you already set up stops working,
 
 ### Updating from the published image
 
-Every merge to `main` publishes a ready-built image to `ghcr.io/eps5000/docket` (tags `main` and `sha-<commit>`), built on GitHub's runners. To update without building on your machine, which is useful when the machine is busy, point the service at it once in `docker/compose.override.yaml`:
+Every merge to `main` publishes a ready-built image to `ghcr.io/eps5000/docket` (tags `main` and `sha-<commit>`), built on GitHub's runners. A merge-queue batch lands as one merge commit, so it publishes one image. To update without building on your machine, which is useful when the machine is busy, point the service at it once in `docker/compose.override.yaml`:
 
 ```yaml
 services:
@@ -161,7 +161,7 @@ The detailed design those point to:
 5. [Sample data](design/sample-data.json): the seed dataset, exported from the prototype.
 
 ## Using it in a project
-Install the [agent skills](skills/README.md) from **Agent files** (*Install into <project>'s repo*): `docket-worker` for every agent, and `docket-coordinator` for whatever dispatches them (Orca, a script, or you). The coordinator skill covers dispatching, parking, pruning safely and recovering after a crash. Three optional skills cover planning, review packets and subagents. The same install puts the [AGENTS.md block](docs/templates/AGENTS-docket.md) into the repo's `AGENTS.md` or `CLAUDE.md`: a short, generic section that points agents at Docket, the worker skill and the rules every agent keeps. Each project's own rules (who moves work to Ready, when human review is required, which planning docs are expected, branches, checks) go in its **Workflow notes**, which agents get with every item in `get_context`; the [starter](docs/templates/WORKFLOW-starter.md) has a suggested answer for each. Connect your agents ([MCP spec §11](docs/MCP_SPEC.md#11-client-setup)).
+Install the [agent skills](skills/README.md) from **Agent files** (*Install into <project>'s repo*): `docket-worker` for every agent, and `docket-coordinator` for whatever dispatches them (Orca, a script, or you). The coordinator skill covers dispatching, parking, pruning safely and recovering after a crash. Three optional skills cover planning, review packets and subagents. `docket-delivery` takes work through PR, CI, merge and deploy in any stack, and the optional `docket-producer` is for a session that owns one epic and dispatches its implementers. The same install puts the [AGENTS.md block](docs/templates/AGENTS-docket.md) into the repo's `AGENTS.md` or `CLAUDE.md`: a short, generic section that points agents at Docket, the worker skill and the rules every agent keeps. Each project's own rules (who moves work to Ready, when human review is required, which planning docs are expected, branches, checks) go in its **Workflow notes**, which agents get with every item in `get_context`; the [starter](docs/templates/WORKFLOW-starter.md) has a suggested answer for each. Connect your agents ([MCP spec §11](docs/MCP_SPEC.md#11-client-setup)).
 
 ## Background
 - [Requirements and owner decisions](docs/REQUIREMENTS_DRAFT.md)
