@@ -158,6 +158,7 @@ function fakeHost(over: Record<string, unknown> = {}) {
     if (cmd === 'docker') {
       const [a0, a1] = args;
       if (a0 === 'buildx') return h.digest ? ok(`"${h.digest}"\n`) : fail('not found');
+      if (a0 === 'ps' && a1 === '--filter') return ok();
       if (a0 === 'ps' && a1 === '--format') return ok(h.containers.join('\n'));
       if (a0 === 'ps' && a1 === '-a') return ok(h.containers.join('\n'));
       if (a0 === 'volume' && a1 === 'ls') return ok('docket-data\ndocket-dev-data\n');
@@ -165,6 +166,7 @@ function fakeHost(over: Record<string, unknown> = {}) {
       if (a0 === 'inspect') {
         const [, name, , fmt] = args;
         if (name === 'docket-dev') return ok(h.devRestarts + '\n');
+        if (fmt === '{{.State.Running}} {{.State.Status}}') return ok('false exited\n');
         if (fmt === '{{.Config.Image}}') return ok((h.swapped ? h.afterImage : h.live) + '\n');
         if (fmt === '{{.Image}}') return ok('sha256:oldimageid\n');
         return ok(
@@ -181,6 +183,7 @@ function fakeHost(over: Record<string, unknown> = {}) {
       if (a0 === 'pull') return h.pullOk ? ok() : fail('network');
       if (a0 === 'logs') return ok(h.devLog);
       if (a0 === 'run') {
+        if (args.includes('--entrypoint') && args.includes('node')) return ok('{"exists":false}\n');
         if (args.includes('--entrypoint') && args.includes('/app/release.json'))
           return h.imageManifest
             ? ok(JSON.stringify(h.imageManifest))

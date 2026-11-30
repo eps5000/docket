@@ -29,13 +29,22 @@ const cfg = {
 function host(failAt = '') {
   const calls: string[] = [];
   const files: Record<string, string> = {};
+  let now = 1_796_000_000_000;
   const sys = {
-    now: () => 1_796_000_000_000,
+    now: () => now,
+    sleep: async (ms: number) => {
+      now += ms;
+    },
     mkdirp: () => {},
     writeFile: (p: string, value: string) => {
       files[p] = value;
     },
     run: async (cmd: string, args: string[]) => {
+      calls.push(`${cmd} ${args.join(' ')}`);
+      if (args[0] === 'inspect') return { code: 0, stdout: 'false exited 137\n', stderr: '' };
+      if (args[0] === 'ps') return { code: 0, stdout: '', stderr: '' };
+      if (args[0] === 'run' && args.includes('node'))
+        return { code: 0, stdout: '{"exists":false}\n', stderr: '' };
       const action = args.includes('stop')
         ? 'stop'
         : args.includes('restore')
@@ -43,7 +52,6 @@ function host(failAt = '') {
           : args.includes('up')
             ? 'start'
             : '';
-      calls.push(`${cmd} ${args.join(' ')}`);
       return action === failAt
         ? { code: 1, stdout: '', stderr: `${action} failed` }
         : { code: 0, stdout: '', stderr: '' };
@@ -82,11 +90,13 @@ describe('rollback with the previous digest', () => {
       },
     });
     expect(
-      h.calls.map((s: string) =>
-        s.includes(' stop ') ? 'stop' : s.includes(' restore ') ? 'restore' : 'start',
-      ),
+      h.calls
+        .filter((s: string) => s.includes('compose'))
+        .map((s: string) =>
+          s.includes(' stop ') ? 'stop' : s.includes(' restore ') ? 'restore' : 'start',
+        ),
     ).toEqual(['stop', 'restore', 'start']);
-    expect(h.calls[1]).toContain(
+    expect(h.calls.find((s: string) => s.includes(' restore '))).toContain(
       '--entrypoint docket docket-proof restore /data/backups/before.tar.gz',
     );
     expect(h.calls[0]).toContain('docket-proof');
@@ -113,11 +123,88 @@ describe('rollback with the previous digest', () => {
       expect(h.calls.some((s: string) => s.includes('volume rm') || s.includes('backup rm'))).toBe(
         false,
       );
-      expect(h.calls.length).toBe(
+      expect(h.calls.filter((s: string) => s.includes('compose')).length).toBe(
         ['stop', 'restore', 'start', 'verify'].indexOf(failed) + (failed === 'verify' ? 0 : 1),
       );
     });
   }
+
+  it('waits out a fresh lock after an exit 137 before restoring the backup', async () => {
+    const h = host();
+    const stoppedAt = h.sys.now();
+    const steps: string[] = [];
+    const sys = {
+      ...h.sys,
+      sleep: async (ms: number) => {
+        steps.push(`wait ${ms}`);
+        await h.sys.sleep(ms);
+      },
+      run: async (cmd: string, args: string[]) => {
+        if (args[0] === 'run' && args.includes('node')) {
+          steps.push('lock probe');
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              exists: true,
+              heartbeat_at: new Date(stoppedAt).toISOString(),
+            }),
+            stderr: '',
+          };
+        }
+        if (args.includes('restore')) steps.push('restore');
+        return h.sys.run(cmd, args);
+      },
+    };
+    await rollback(sys, cfg, {
+      previousRef: old,
+      archive: 'before.tar.gz',
+      verify: async () => {},
+    });
+    expect(sys.now() - stoppedAt).toBeGreaterThanOrEqual(60_000);
+    expect(sys.now() - stoppedAt).toBeLessThanOrEqual(70_000);
+    expect(steps.indexOf('restore')).toBeGreaterThan(steps.lastIndexOf('lock probe'));
+    expect(steps.some((s) => s.startsWith('wait '))).toBe(true);
+  });
+
+  it('holds if a lock stays fresh beyond the bound and never restores while another container uses the volume', async () => {
+    const h = host();
+    const sys = {
+      ...h.sys,
+      run: async (cmd: string, args: string[]) => {
+        if (args[0] === 'run' && args.includes('node'))
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              exists: true,
+              heartbeat_at: new Date(h.sys.now()).toISOString(),
+            }),
+            stderr: '',
+          };
+        return h.sys.run(cmd, args);
+      },
+    };
+    await expect(
+      rollback(sys, cfg, { previousRef: old, archive: 'before.tar.gz', verify: async () => {} }),
+    ).rejects.toThrow(/server\.lock.*fresh.*70/);
+    expect(h.sys.now() - 1_796_000_000_000).toBeLessThanOrEqual(70_000);
+    expect(h.calls.some((s) => s.includes(' restore ') || s.includes(' up '))).toBe(false);
+
+    const occupied = host();
+    await expect(
+      rollback(
+        {
+          ...occupied.sys,
+          run: async (cmd: string, args: string[]) =>
+            args[0] === 'ps'
+              ? { code: 0, stdout: 'other-docket\n', stderr: '' }
+              : occupied.sys.run(cmd, args),
+        },
+        cfg,
+        { previousRef: old, archive: 'before.tar.gz', verify: async () => {} },
+      ),
+    ).rejects.toThrow(/running container.*docket-proof-data/);
+    expect(occupied.calls.some((s) => s.includes(' restore ') || s.includes(' up '))).toBe(false);
+  });
 
   it('gives bounded manual recovery actions with the exact restore point', () => {
     expect(recoverySteps(cfg, old, 'before.tar.gz').join(' ')).toContain(

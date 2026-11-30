@@ -93,6 +93,8 @@ A `fail` at `swap` or `readback` starts rollback without a prompt or retry of th
 
 Exit 3 reports the failing check, the pre-swap backup name and completion time (`restore_point`), and the window of writes that may be lost since that backup. The owner accepted this data window (about two minutes). Exit 4 reports the first failed rollback stage (`pin`, `stop`, `restore`, `start` or `verify`) and exact `recovery_steps` using the previous digest and backup. Keep every backup until recovery is complete.
 
+After stopping the candidate, rollback confirms that no running container still mounts the data volume. A hard stop can leave a fresh `server.lock`; rollback waits for it to clear or age past the server's 60-second lock lifetime, with a 10-second bound margin, before restoring. If the lock stays fresh or another container still uses the volume, rollback reports `rollback_failed` with the reason and leaves the images and backup in place for recovery.
+
 ## Settings
 
 `docket-deploy config` prints each effective value and its source (`default` or the file). Keys starting with `$` are ignored; any other unknown key is an error. `--config <file>` or `DOCKET_DEPLOY_CONFIG` picks another file (the proof target uses its own).
