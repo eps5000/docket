@@ -127,6 +127,48 @@ describe('GET /api/updater (FR-023)', () => {
     advance(4 * 60_000);
     expect((await get('/api/updater')).body.updater.connected).toBe(false);
   });
+
+  it('keeps every attempt with requester, versions, ordered stages and outcome', async () => {
+    await withReleases();
+    for (let n = 0; n < 4; n++) {
+      const asked = (await ask('99.0.0')).body.request;
+      expect(asked).toMatchObject({ requested_by: 'owner', from_version: APP_VERSION });
+      await report({
+        attempt_id: asked.id,
+        version: asked.version,
+        seq: 2,
+        stage: 'backup',
+        state: 'passed',
+      });
+      await report({
+        attempt_id: asked.id,
+        version: asked.version,
+        seq: 1,
+        stage: 'verify',
+        state: 'passed',
+      });
+      await report({
+        attempt_id: asked.id,
+        version: asked.version,
+        seq: 3,
+        stage: 'readback',
+        state: 'passed',
+        outcome: 'updated',
+      });
+    }
+    const history = (await get('/api/updater')).body.history as J[];
+    expect(history).toHaveLength(4);
+    expect(new Set(history.map((a) => a.id)).size).toBe(4);
+    for (const a of history) {
+      expect(a).toMatchObject({
+        requested_by: 'owner',
+        from_version: APP_VERSION,
+        version: '99.0.0',
+        outcome: 'updated',
+      });
+      expect(a.stages.map((s: J) => s.seq)).toEqual([1, 2, 3]);
+    }
+  });
 });
 
 describe('POST /api/updater/request (FR-018, FR-024)', () => {
@@ -349,15 +391,37 @@ describe('POST /api/updater/report (FR-016, FR-020, SC-005)', () => {
 
   it('after a database restore, the final report for an unknown attempt is still recorded once', async () => {
     h = await startHarness();
-    const final = {
+    const base = {
       attempt_id: 'upd_01JRESTOREDATTEMPT0001',
       version: '99.0.0',
       when: 'now',
+      from_version: '0.1.0',
+      requested_by: 'owner',
+      requested_at: '2026-11-06T10:59:00.000Z',
+    };
+    await report({
+      ...base,
+      seq: 1,
+      stage: 'backup',
+      state: 'passed',
+      reported_at: '2026-11-06T11:00:00.000Z',
+    });
+    await report({
+      ...base,
+      seq: 2,
+      stage: 'readback',
+      state: 'failed',
+      detail: 'migrations not as expected',
+      reported_at: '2026-11-06T11:01:00.000Z',
+    });
+    const final = {
+      ...base,
       seq: 9,
       stage: 'rollback',
       state: 'passed',
       outcome: 'rolled_back',
       detail: 'migrations not as expected',
+      reported_at: '2026-11-06T11:02:00.000Z',
     };
     const r = await report(final);
     expect(r.body.recorded).toBe(true);
@@ -365,9 +429,19 @@ describe('POST /api/updater/report (FR-016, FR-020, SC-005)', () => {
       id: final.attempt_id,
       version: '99.0.0',
       when: 'now',
-      requested_at: null,
+      from_version: '0.1.0',
+      requested_by: 'owner',
+      requested_at: '2026-11-06T10:59:00.000Z',
       outcome: 'rolled_back',
+      started_at: '2026-11-06T11:00:00.000Z',
+      finished_at: '2026-11-06T11:02:00.000Z',
     });
+    expect(r.body.attempt.stages.map((s: J) => [s.seq, s.stage, s.state])).toEqual([
+      [1, 'backup', 'passed'],
+      [2, 'readback', 'failed'],
+      [9, 'rollback', 'passed'],
+    ]);
+    expect((await get('/api/updater')).body.history).toHaveLength(1);
     expect((await report(final)).body.recorded).toBe(false);
     expect(events('update.finished')).toHaveLength(1);
   });

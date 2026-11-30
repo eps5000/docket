@@ -173,6 +173,50 @@ function UpdatesBody({ d }: { d: UpdaterStatusResponse }) {
           )}
         </Row>
       </dl>
+      <section aria-labelledby="upd-history-heading" data-update-history="">
+        <h4 className="github-h4" id="upd-history-heading">
+          Update history
+        </h4>
+        {d.history.length ? (
+          <ol aria-label="Update history" className="upd-history">
+            {d.history.map((entry) => (
+              <li key={entry.id}>
+                <span>
+                  Docket {entry.from_version ?? 'unknown'} → {entry.version}
+                  {' · '}
+                  {entry.requested_by ?? 'Requester unknown'}
+                  {' · '}
+                  <span title={isoTitle(entry.requested_at ?? entry.started_at)}>
+                    {formatStamp(entry.requested_at ?? entry.started_at)}
+                  </span>
+                </span>
+                {entry.outcome ? (
+                  <Chip kind={OUTCOME_CHIP[entry.outcome].kind}>
+                    {OUTCOME_CHIP[entry.outcome].label}
+                  </Chip>
+                ) : entry.stalled ? (
+                  <Chip kind="warn">Stalled</Chip>
+                ) : (
+                  <Chip kind="info">Running</Chip>
+                )}
+                <details>
+                  <summary>Stages</summary>
+                  <ol>
+                    {entry.stages.map((stage) => (
+                      <li key={stage.seq}>
+                        {stage.stage.replaceAll('_', ' ')}: {stage.state}
+                        {stage.detail ? ` · ${stage.detail}` : ''}
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="src">No attempts yet.</p>
+        )}
+      </section>
       {request && (
         <div className="upd-request" data-update-request={request.state}>
           <p>

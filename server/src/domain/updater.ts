@@ -9,6 +9,7 @@
  * Storage, no migration:
  * - `settings` `updater.request`: the pending request (one at a time);
  * - `settings` `updater.attempt`: the current or last attempt and its stages;
+ * - `settings` `updater.history`: every attempt, without a cap;
  * - `settings` `updater.available`: the updater's last release check;
  * - `sync_sources` row `updater`: presence (last report, version, host).
  *
@@ -27,7 +28,6 @@ import {
   assertNoSecrets,
   UPDATE_CENSUS_MAX,
   UPDATE_REQUEST_TTL_MS,
-  UPDATE_STAGES_MAX,
   UPDATE_STALLED_MS,
   UPDATER_CONNECTED_MS,
   compareSemver,
@@ -52,6 +52,7 @@ import { SYSTEM_ACTOR, type WriteContext } from './write.js';
 
 export const UPDATER_REQUEST_KEY = 'updater.request';
 export const UPDATER_ATTEMPT_KEY = 'updater.attempt';
+export const UPDATER_HISTORY_KEY = 'updater.history';
 export const UPDATER_AVAILABLE_KEY = 'updater.available';
 export const UPDATER_SOURCE = 'updater';
 
@@ -62,12 +63,28 @@ const ulid = monotonicFactory();
 interface StoredRequest {
   id: string;
   version: string;
+  from_version: string;
+  requested_by: 'owner';
   when: UpdateWhen;
   requested_at: string;
   expires_at: string;
 }
 
 type StoredAttempt = Omit<UpdateAttempt, 'stalled'>;
+
+function attemptHistory(db: Db): StoredAttempt[] {
+  const history = readSetting<StoredAttempt[]>(db, UPDATER_HISTORY_KEY);
+  if (Array.isArray(history)) return history;
+  // Existing installations have only the last attempt; keep it when upgrading.
+  const previous = readSetting<StoredAttempt>(db, UPDATER_ATTEMPT_KEY);
+  return previous ? [previous] : [];
+}
+
+function upsertAttempt(history: StoredAttempt[], attempt: StoredAttempt): StoredAttempt[] {
+  const index = history.findIndex((entry) => entry.id === attempt.id);
+  if (index < 0) return [...history, attempt];
+  return history.map((entry, position) => (position === index ? attempt : entry));
+}
 
 interface StoredAvailable {
   releases: UpdateRelease[];
@@ -117,11 +134,15 @@ const isExpired = (r: StoredRequest, now: string) => Date.parse(r.expires_at) <=
 
 const requestView = (r: StoredRequest, now: string): UpdateRequest => ({
   ...r,
+  from_version: r.from_version ?? null,
+  requested_by: r.requested_by ?? null,
   state: isExpired(r, now) ? 'expired' : 'pending',
 });
 
 const attemptView = (a: StoredAttempt, now: string): UpdateAttempt => ({
   ...a,
+  from_version: a.from_version ?? null,
+  requested_by: a.requested_by ?? null,
   stalled: a.outcome === null && Date.parse(now) - Date.parse(a.last_report_at) > UPDATE_STALLED_MS,
 });
 
@@ -217,14 +238,18 @@ function attemptFor(
 ): StoredAttempt {
   const stored = readSetting<StoredAttempt>(db, UPDATER_ATTEMPT_KEY);
   if (stored?.id === body.attempt_id) return stored;
+  const historical = attemptHistory(db).find((a) => a.id === body.attempt_id);
+  if (historical) return historical;
   const request = readSetting<StoredRequest>(db, UPDATER_REQUEST_KEY);
   const fromRequest = request?.id === body.attempt_id ? request : null;
   return {
     id: body.attempt_id,
     version: fromRequest?.version ?? body.version,
+    from_version: fromRequest?.from_version ?? body.from_version ?? null,
+    requested_by: fromRequest?.requested_by ?? body.requested_by ?? null,
     when: fromRequest?.when ?? body.when ?? null,
-    requested_at: fromRequest?.requested_at ?? null,
-    started_at: now,
+    requested_at: fromRequest?.requested_at ?? body.requested_at ?? null,
+    started_at: body.reported_at ?? now,
     last_report_at: now,
     stages: [],
     outcome: null,
@@ -258,6 +283,9 @@ export function createUpdaterService(deps: ServiceDeps): UpdaterService {
         updater: presence(r.db, r.now),
         request: pendingRequest(r.db, r.now),
         attempt: attempt ? attemptView(attempt, r.now) : null,
+        history: attemptHistory(r.db)
+          .map((a) => attemptView(a, r.now))
+          .reverse(),
         census: census(r.db),
       };
     },
@@ -313,6 +341,8 @@ export function createUpdaterService(deps: ServiceDeps): UpdaterService {
       const request: StoredRequest = {
         id: `upd_${ulid(Date.parse(now))}`,
         version: input.version,
+        from_version: running,
+        requested_by: 'owner',
         when: input.when,
         requested_at: now,
         expires_at: new Date(Date.parse(now) + UPDATE_REQUEST_TTL_MS).toISOString(),
@@ -361,7 +391,11 @@ export function createUpdaterService(deps: ServiceDeps): UpdaterService {
       }
       if (attempt.acknowledged_at === null) {
         attempt.acknowledged_at = r.now;
-        putSettingRaw(r.db, UPDATER_ATTEMPT_KEY, attempt, r.now);
+        const history = upsertAttempt(attemptHistory(r.db), attempt);
+        r.db.sqlite.transaction(() => {
+          putSettingRaw(r.db, UPDATER_ATTEMPT_KEY, attempt, r.now);
+          putSettingRaw(r.db, UPDATER_HISTORY_KEY, history, r.now);
+        })();
       }
       return { attempt: attemptView(attempt, r.now) };
     },
@@ -427,11 +461,9 @@ export function createUpdaterService(deps: ServiceDeps): UpdaterService {
           stage: report.stage,
           state: report.state,
           detail: report.detail ?? null,
-          at: now,
+          at: report.reported_at ?? now,
         },
-      ]
-        .sort((a, b) => a.seq - b.seq)
-        .slice(-UPDATE_STAGES_MAX);
+      ].sort((a, b) => a.seq - b.seq);
       attempt.last_report_at = now;
       if (report.restore_point) attempt.restore_point = report.restore_point;
       if (report.runs_ended) attempt.runs_ended = [...new Set(report.runs_ended)];
@@ -439,11 +471,19 @@ export function createUpdaterService(deps: ServiceDeps): UpdaterService {
 
       const request = readSetting<StoredRequest>(db, UPDATER_REQUEST_KEY);
       const startsRequest = request?.id === attempt.id;
+      const latest = readSetting<StoredAttempt>(db, UPDATER_ATTEMPT_KEY);
+      const isLatest =
+        !latest ||
+        latest.id === attempt.id ||
+        Date.parse(attempt.requested_at ?? attempt.started_at) >=
+          Date.parse(latest.requested_at ?? latest.started_at);
 
       if (report.outcome === undefined) {
         // A stage report: bookkeeping. The request becomes the attempt on its first report.
+        const history = upsertAttempt(attemptHistory(db), attempt);
         db.sqlite.transaction(() => {
-          putSettingRaw(db, UPDATER_ATTEMPT_KEY, attempt, now);
+          if (isLatest) putSettingRaw(db, UPDATER_ATTEMPT_KEY, attempt, now);
+          putSettingRaw(db, UPDATER_HISTORY_KEY, history, now);
           if (startsRequest) deleteSettingRaw(db, UPDATER_REQUEST_KEY);
         })();
         out = { recorded: true, attempt: attemptView(attempt, now) };
@@ -452,8 +492,9 @@ export function createUpdaterService(deps: ServiceDeps): UpdaterService {
 
       // The final report: one `update.finished`, as the system (the updater's report).
       attempt.outcome = report.outcome;
-      attempt.finished_at = now;
+      attempt.finished_at = report.reported_at ?? now;
       attempt.detail = report.detail ?? null;
+      const history = upsertAttempt(attemptHistory(db), attempt);
       write.run(
         {
           actor: SYSTEM_ACTOR,
@@ -466,7 +507,8 @@ export function createUpdaterService(deps: ServiceDeps): UpdaterService {
           },
         },
         (w) => {
-          putSetting(w, UPDATER_ATTEMPT_KEY, attempt);
+          if (isLatest) putSetting(w, UPDATER_ATTEMPT_KEY, attempt);
+          putSetting(w, UPDATER_HISTORY_KEY, history);
           if (startsRequest) w.remove('settings', UPDATER_REQUEST_KEY);
           w.event({
             type: 'update.finished',
