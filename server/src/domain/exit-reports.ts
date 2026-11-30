@@ -46,6 +46,12 @@ export interface StoredExit {
   at: string;
   /** The seq of the event that recorded it: what happened after it can settle it. */
   seq: number;
+  /**
+   * DKT-60 FR-110: a partial exit naming lines stored when the ticket was
+   * readied, as they were when it was reported, so a note never settles it
+   * even after the lines move. Absent on older exits: the current lines decide.
+   */
+  ready_lines?: boolean;
 }
 
 /** The `exit` argument park_run, release_lead and finish_run take. */
@@ -125,6 +131,9 @@ export function recordExit(
     });
   }
   const stored: StoredExit = { outcome: input.outcome, left: input.left, via, at: w.now, seq: at };
+  if (input.outcome === 'partial' && namesStoredLines(w.db, item.id, input.left)) {
+    stored.ready_lines = true;
+  }
   w.update('runs', run.id, { exit_report: stored });
   return stored;
 }
@@ -188,7 +197,7 @@ export function settledOf(
     )
     .all({ seq: exit.seq, item: run.item_id, epic: epic ?? '', run: run.id }) as SettleRow[];
   // DKT-60 FR-110: lines stored at Ready are moved, so a note doesn't settle them.
-  const noteSettles = !namesStoredLines(db, run.item_id, exit.left);
+  const noteSettles = !(exit.ready_lines ?? namesStoredLines(db, run.item_id, exit.left));
   for (const e of rows) {
     const how = settleKind(e, run.id);
     if (!how || (how === 'noted' && !noteSettles)) continue;

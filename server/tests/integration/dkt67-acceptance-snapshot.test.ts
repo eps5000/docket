@@ -369,6 +369,25 @@ describe('partial exits and the close refusal (FR-111)', () => {
     expect(err.details).toMatchObject({ reason: 'items_left' });
   });
 
+  it('a note, then the move: the exit reads as settled by the move', () => {
+    const id = create();
+    const other = create();
+    ownerReady(id);
+    const run = finishPartly(id, LINES[2]!);
+    d.write(producer(), (w, s) => s.evidence.addNote(w, { id, text: 'Belongs elsewhere.' }));
+    d.write(producer(), (w, s) =>
+      s.items.update(w, {
+        id,
+        expected_version: version(id),
+        move_acceptance: { lines: [3], to: other },
+      }),
+    );
+    const exit = d.services.views
+      .itemDetail(d.read(), { id })
+      .item.runs.find((r) => r.run_id === run)?.exit;
+    expect(exit?.settled).toMatchObject({ how: 'moved' });
+  });
+
   it('a partial exit naming a line that was never stored is still settled by a note', () => {
     const id = create();
     ownerReady(id);
