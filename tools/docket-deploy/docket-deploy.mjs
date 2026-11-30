@@ -17,7 +17,8 @@ import { watch } from './lib/watch.mjs';
 const HELP = `docket-deploy: deploy Docket on this host through the dev copy, gate by gate.
 
   deploy   Back up, prove the image on the dev copy, swap by digest, read it back.
-           Exit 0 deployed, 10 nothing to do, 2 held (see README for each hold).
+           Exit 0 deployed, 10 nothing to do, 2 held, 3 rolled back,
+           4 rollback failed (see README for recovery steps).
   check    Every gate and the compose preflight, changing nothing. Exit 0 would
            deploy, 10 nothing to do, 2 held.
   config   Each effective setting and where it came from.

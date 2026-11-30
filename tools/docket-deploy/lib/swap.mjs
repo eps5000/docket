@@ -80,6 +80,23 @@ export async function liveImageRef(sys, cfg) {
   ).trim();
 }
 
+/** Resolve the running image to a repository digest before changing the service. */
+export async function previousImage(sys, cfg) {
+  const id = await currentImage(sys, cfg);
+  const live = await liveImageRef(sys, cfg);
+  if (live.startsWith(`${cfg.imageRepo}@sha256:`)) return { id, ref: live };
+  const raw = await must(sys, 'docker', [
+    'image',
+    'inspect',
+    id,
+    '--format',
+    '{{json .RepoDigests}}',
+  ]);
+  const ref = JSON.parse(raw).find((v) => v.startsWith(`${cfg.imageRepo}@sha256:`));
+  if (!ref) throw new Error(`previous image ${id} has no ${cfg.imageRepo} digest`);
+  return { id, ref };
+}
+
 export async function composeUp(sys, cfg, pin) {
   const u = await sys.run('docker', [...composeArgs(cfg, pin), 'up', '-d', '--no-build'], {
     cwd: cfg.composeDir,
