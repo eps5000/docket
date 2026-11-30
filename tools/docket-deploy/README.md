@@ -25,7 +25,7 @@ Run it from any checkout of the repo (it reads the target commit through `gh api
    - `gate:dev`, `dev`: **the dev-copy stage**. The backup is restored into `docket-dev` (its own volume `docket-dev-data` and port 7421, no code mounts, no helpers) on the **same digest**, then smoked: migrations and tools as expected, items within 5 of production, bootstrap lists projects, `/` and `/healthz` answer 200, no error-level log lines, no restarts. Only the dev container and dev volume are replaced. If it fails, production is untouched;
    - `gate:swap`, `swap`: a compose pin by digest with `pull_policy: never`, then `compose up -d --no-build`;
    - `readback`: ready within 90 s, the running image is the digest, tools, required tools and migrations as expected, running with 0 restarts, the parked runs unchanged, no run newly ended with `service_restart`, the override file byte-identical;
-   - `result`: `deployed`, `nothing`, `held` or `failed`, with the exit code, commit, digest, backup name, dev stage outcome and previous image.
+   - `result`: `deployed`, `nothing`, `held`, `rolled_back` or `rollback_failed`, with the exit code, commit, digest, backup name and time, dev stage outcome and previous image.
 4. **Then watch:** `docket-deploy watch` samples `/healthz` every 0.5 s for 3 minutes and prints samples, failures, p50 and max, then times `/`, `/api/bootstrap` and `/api/workspaces` and counts runs. Exit 0 healthy, 1 not.
 
 **Deploying from your own claimed run:** pass `--own-run <run_id>` (the `run_…` ID `claim_lead` gave you). The census then ignores that one run, its part leases and its own writes; every other open run still holds. The readback proves the run survived the restart (still open, needing input or parked); if it didn't, the readback fails.
@@ -40,7 +40,9 @@ Run it from any checkout of the repo (it reads the target commit through `gh api
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | Deployed and read back (`check`: would deploy)                                                                                                                                                                                                        |
 | 10   | Nothing to do: CI still running, the image not published yet, or production already runs the digest. Try again later                                                                                                                                 |
-| 2    | Held: a gate was red or unreadable, and production is unchanged. Exception until DKT-105 adds rollback: a `fail` at `swap` or `readback` also exits 2, after production changed; its line carries `previous_image` (see "When the readback fails") |
+| 2    | Held: a gate was red or unreadable before the swap; production is unchanged |
+| 3    | Swap or readback failed; the previous image and pre-swap backup were restored and verified |
+| 4    | Rollback failed; stop and follow `recovery_steps` in the result line. Every backup remains in place |
 
 ## What each hold means
 
@@ -70,7 +72,9 @@ Every hold names its stage. A `gate:<stage>` hold is one of the gates re-read be
 
 ### When the readback fails
 
-A `fail` at `swap` or `readback` means production changed and the new version isn't right. Until DKT-105 adds automatic rollback, the line carries `previous_image` (the image ID production ran before) and the result carries `backup` (taken just before). To return by hand: point compose back at the previous image (remove the pin from the command, or pin `previous_image`), `docker compose up -d --no-build`, and if the data is suspect, stop the service and run `docket restore <backup>` with `docker compose run --rm`.
+A `fail` at `swap` or `readback` starts rollback without a prompt or retry of the candidate. Before the swap, the tool records the previous image ID, its immutable repository digest and the previous migration and tool counts. It stops the candidate container, runs `docket restore` offline on the previous image against the same data volume, pins that digest and starts it. The rollback readback checks `/readyz`, the digest, migrations, tools, required tools, restart count, runs and the unchanged override file.
+
+Exit 3 reports the failing check, the pre-swap backup name and completion time (`restore_point`), and the window of writes that may be lost since that backup. The owner accepted this data window (about two minutes). Exit 4 reports the first failed rollback stage (`pin`, `stop`, `restore`, `start` or `verify`) and exact `recovery_steps` using the previous digest and backup. Keep every backup until recovery is complete.
 
 ## Settings
 
