@@ -162,6 +162,10 @@ describe('0012_item_branches', () => {
               known_gaps: _k,
               finish_line: _f,
               shaping: _sh,
+              ready_acceptance: _ra,
+              producer: _p,
+              producer_at: _pa,
+              producer_session: _ps,
               ...row
             }) => row,
           ),
