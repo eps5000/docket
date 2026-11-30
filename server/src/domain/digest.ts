@@ -333,6 +333,40 @@ export function createDigestService(deps: ServiceDeps): DigestService {
             }[]);
       const touched = new Set(events.flatMap((e) => (e.item_id ? [e.item_id] : [])));
       const keep = (id: string | null) => since === null || (id !== null && touched.has(id));
+      // Only explicit recipient events reach the producer. A cursor selects new
+      // notes, not every old producer note on a ticket touched for another reason.
+      const producerWhere = `e.project_key = ? AND e.type = 'producer_note.added'
+        AND json_extract(e.data, '$.to') = 'producer' AND (? IS NULL OR e.seq > ?)`;
+      const producerArgs = [input.project, since, since];
+      const producerTotal = (
+        sql
+          .prepare(`SELECT count(*) AS n FROM events e WHERE ${producerWhere}`)
+          .get(...producerArgs) as { n: number }
+      ).n;
+      const producerNotes =
+        producerTotal === 0
+          ? null
+          : {
+              total: producerTotal,
+              rows: (
+                sql
+                  .prepare(
+                    `SELECT e.item_id, i.title, json_extract(e.data, '$.text') AS text, e.at
+           FROM events e JOIN items i ON i.id = e.item_id
+           WHERE ${producerWhere} ORDER BY e.seq DESC LIMIT ?`,
+                  )
+                  .all(...producerArgs, DIGEST_CAPS.producer_notes) as {
+                  item_id: string;
+                  title: string;
+                  text: string;
+                  at: string;
+                }[]
+              ).map((row) => ({
+                ...row,
+                title: row.title.slice(0, 44),
+                text: row.text.slice(0, 44),
+              })),
+            };
 
       // Decision 53: nothing can start in a paused project, so nothing is offered.
       const pause = projectPause(r.db, input.project);
@@ -606,6 +640,7 @@ export function createDigestService(deps: ServiceDeps): DigestService {
         ...(pause ? { paused: pausedForCoordinators(input.project, pause) } : {}),
         ...(update ? { agent_files_update: update } : {}),
         ...workflowLines,
+        ...(producerNotes ? { producer_notes: producerNotes } : {}),
         ...(unshaped.length > 0
           ? { unshaped_epics: section(unshaped, DIGEST_CAPS.unshaped_epics) }
           : {}),

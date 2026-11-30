@@ -77,6 +77,7 @@ const ENRICHING = new Set([
   'human_review.declared',
   'decision.published',
   'note.added',
+  'producer_note.added',
 ]);
 
 export interface SessionChanges {
