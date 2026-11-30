@@ -12,7 +12,7 @@
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { LEGACY_DB_FILE, withLegacyEnv } from '@docket/shared';
+import { EPIC_RUN_CAP_RANGE, LEGACY_DB_FILE, withLegacyEnv } from '@docket/shared';
 
 export interface Config {
   dataDir: string;
@@ -28,6 +28,18 @@ export interface Config {
    * (decision 36; BUILD_SPEC §5.21): DOCKET_LEASE_MINUTES, default 120.
    */
   partLeaseMs: number;
+  /**
+   * DKT-60 FR-407: the per-epic run cap when the project's Workflow notes don't
+   * set one (`Epic run cap`): DOCKET_EPIC_RUN_CAP, a whole number 1-20, default 4.
+   * It counts active runs (parked ones don't) on every agent lead claim on a
+   * non-Epic ticket; the owner is never capped.
+   */
+  epicRunCap: number;
+  /**
+   * DKT-60 FR-407: Docket's global run admission limit for Orca dispatches:
+   * DOCKET_RUN_ADMISSION, a whole number 1-100, default 4 (raise it for a bigger host).
+   */
+  runAdmission: number;
   /** A run parked longer than this shows under Problems; it keeps its claim (§5.16). */
   parkMaxMs: number;
   /**
@@ -111,6 +123,9 @@ export interface Config {
   legacyDbFile: boolean;
 }
 
+/** DKT-60 FR-407: `DOCKET_RUN_ADMISSION`, Docket's global run admission limit for Orca. */
+export const RUN_ADMISSION_RANGE = { min: 1, max: 100 } as const;
+
 export const DEFAULTS = {
   DOCKET_PORT: '7420',
   DOCKET_ALLOWED_HOSTS: '127.0.0.1:7420,localhost:7420',
@@ -127,6 +142,8 @@ export const DEFAULTS = {
   DOCKET_RESTART_GRACE_MINUTES: '15',
   // Decision 42: a story between workers stays with its producer this long.
   DOCKET_PRODUCER_GRACE: '30m',
+  DOCKET_EPIC_RUN_CAP: '4',
+  DOCKET_RUN_ADMISSION: '4',
   DOCKET_RESUME_UNATTENDED: '30m',
   DOCKET_ORPHAN_AFTER: '15m',
   DOCKET_DRIFT_CHECK_INTERVAL: '15m',
@@ -292,6 +309,28 @@ export function loadConfig(
     );
   }
 
+  const epicRunCap = Number(get('DOCKET_EPIC_RUN_CAP'));
+  if (
+    !Number.isInteger(epicRunCap) ||
+    epicRunCap < EPIC_RUN_CAP_RANGE.min ||
+    epicRunCap > EPIC_RUN_CAP_RANGE.max
+  ) {
+    throw new ConfigError(
+      `DOCKET_EPIC_RUN_CAP must be a whole number from ${EPIC_RUN_CAP_RANGE.min} to ${EPIC_RUN_CAP_RANGE.max} (got "${get('DOCKET_EPIC_RUN_CAP')}")`,
+    );
+  }
+
+  const runAdmission = Number(get('DOCKET_RUN_ADMISSION'));
+  if (
+    !Number.isInteger(runAdmission) ||
+    runAdmission < RUN_ADMISSION_RANGE.min ||
+    runAdmission > RUN_ADMISSION_RANGE.max
+  ) {
+    throw new ConfigError(
+      `DOCKET_RUN_ADMISSION must be a whole number from ${RUN_ADMISSION_RANGE.min} to ${RUN_ADMISSION_RANGE.max} (got "${get('DOCKET_RUN_ADMISSION')}")`,
+    );
+  }
+
   const protectedValue = get('DOCKET_PROTECTED_MODE').toLowerCase();
   if (!['on', 'off', 'true', 'false'].includes(protectedValue)) {
     throw new ConfigError(
@@ -314,6 +353,8 @@ export function loadConfig(
     agentProblemGraceMs: graceHours * 3_600_000,
     overlapGraceMs: overlapGraceHours * 3_600_000,
     restartGraceMs: restartGraceMinutes * 60_000,
+    epicRunCap,
+    runAdmission,
     producerGraceMs: parseDuration(get('DOCKET_PRODUCER_GRACE'), 'DOCKET_PRODUCER_GRACE'),
     resumeUnattendedMs: parseDuration(get('DOCKET_RESUME_UNATTENDED'), 'DOCKET_RESUME_UNATTENDED'),
     orphanAfterMs: parseDuration(get('DOCKET_ORPHAN_AFTER'), 'DOCKET_ORPHAN_AFTER'),
