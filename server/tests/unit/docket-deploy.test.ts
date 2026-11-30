@@ -115,6 +115,7 @@ function fakeHost(over: Record<string, unknown> = {}) {
     devReady: true,
     upOk: true,
     swapped: false,
+    rollingBack: false,
     afterImage: REF,
     afterRestarts: '0',
     afterTools: TOOLS,
@@ -125,6 +126,7 @@ function fakeHost(over: Record<string, unknown> = {}) {
     ...over,
   };
   hostRef.h = h;
+  const preSwapCensus = structuredClone(h.census);
 
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
   const fail = (stderr = 'boom') => ({ code: 1, stdout: '', stderr });
@@ -158,10 +160,16 @@ function fakeHost(over: Record<string, unknown> = {}) {
         if (name === 'docket-dev') return ok(h.devRestarts + '\n');
         if (fmt === '{{.Config.Image}}') return ok((h.swapped ? h.afterImage : h.live) + '\n');
         if (fmt === '{{.Image}}') return ok('sha256:oldimageid\n');
-        return ok(`${h.afterImage}|sha256:newimageid|running|${h.afterRestarts}\n`);
+        return ok(
+          `${h.swapped ? h.afterImage : h.live}|sha256:${h.swapped ? 'newimageid' : 'oldimageid'}|running|${h.swapped ? h.afterRestarts : '0'}\n`,
+        );
       }
       if (a0 === 'image' && a1 === 'inspect') {
-        return ok(args[args.length - 1] === '{{.Id}}' ? 'sha256:newimageid\n' : h.repoDigests);
+        return ok(
+          args[args.length - 1] === '{{.Id}}'
+            ? `sha256:${args[2] === h.live ? 'oldimageid' : 'newimageid'}\n`
+            : h.repoDigests,
+        );
       }
       if (a0 === 'pull') return h.pullOk ? ok() : fail('network');
       if (a0 === 'logs') return ok(h.devLog);
@@ -170,14 +178,23 @@ function fakeHost(over: Record<string, unknown> = {}) {
         return ok();
       }
       if (a0 === 'compose') {
+        if (args.includes('stop')) {
+          h.rollingBack = true;
+          return ok();
+        }
+        if (args.includes('restore')) {
+          h.census = structuredClone(preSwapCensus);
+          h.ready = true;
+          return ok();
+        }
         if (args.includes('--images')) return ok(h.composeImages + '\n');
         if (args.includes('json')) {
           return ok(JSON.stringify({ services: { docket: { volumes: h.composeVolumes } } }));
         }
         if (args.includes('up')) {
-          if (!h.upOk) return fail('compose up failed');
-          h.swapped = true;
-          h.onSwap();
+          if (!h.upOk && !h.rollingBack) return fail('compose up failed');
+          h.swapped = !h.rollingBack;
+          if (!h.rollingBack) h.onSwap();
           return ok();
         }
       }
@@ -235,7 +252,7 @@ function fakeHost(over: Record<string, unknown> = {}) {
       const msg = JSON.parse(init.body ?? '{}');
       if (msg.method === 'initialize') return res(200, '', { 'mcp-session-id': 'sid' });
       if (msg.method === 'tools/list') {
-        const tools = dev ? h.devTools : h.afterTools;
+        const tools = dev ? h.devTools : h.swapped ? h.afterTools : TOOLS;
         return res(
           200,
           `event: message\ndata: ${JSON.stringify({ result: { tools: tools.map((name) => ({ name })) } })}\n`,
@@ -630,12 +647,12 @@ describe('deploy: the dev-copy stage', () => {
 describe('deploy: readback after the swap', () => {
   const fails = async (over: Record<string, unknown>, text: string, opts = {}) => {
     const { code, h } = await deploy(over, opts);
-    expect(code).toBe(2);
+    expect(code).toBe(3);
     const f = lines(h).find((l) => l.result === 'fail')!;
     expect(f.stage).toBe('readback');
     expect(f.detail).toContain(text);
     expect(f.data).toMatchObject({ previous_image: 'sha256:oldimageid' });
-    expect(last(h)).toMatchObject({ result: 'failed' });
+    expect(last(h)).toMatchObject({ result: 'rolled_back' });
   };
   it('wrong tool count', () => fails({ afterTools: TOOLS.slice(2) }, 'tools 56, expected 58'));
   it('required tool missing', () =>
@@ -655,11 +672,13 @@ describe('deploy: readback after the swap', () => {
       },
       'runs ended by the restart: GF-5',
     ));
-  it('the override file changed', () =>
-    fails(
-      { onSwap: () => (hostRef.h!.files[`${COMPOSE_DIR}/compose.override.yaml`] = 'changed') },
-      'override file changed',
-    ));
+  it('the override file changed and rollback cannot verify it', async () => {
+    const { code, h } = await deploy({
+      onSwap: () => (hostRef.h!.files[`${COMPOSE_DIR}/compose.override.yaml`] = 'changed'),
+    });
+    expect(code).toBe(4);
+    expect(last(h).data?.recovery_steps).toBeDefined();
+  });
   it('parked run versions may move after the restart', async () => {
     const { code } = await deploy({
       onSwap: () => {
@@ -672,7 +691,7 @@ describe('deploy: readback after the swap', () => {
   });
   it('compose up fails: reports the previous image', async () => {
     const { code, h } = await deploy({ upOk: false });
-    expect(code).toBe(2);
+    expect(code).toBe(3);
     expect(lines(h).find((l) => l.result === 'fail')).toMatchObject({
       stage: 'swap',
       data: { previous_image: 'sha256:oldimageid' },
@@ -721,7 +740,7 @@ describe('deploy: --own-run and the runs rule', () => {
       { census: own(), onSwap: () => (hostRef.h!.census = own('ended', 'service_restart')) },
       { ownRun: OWN },
     );
-    expect(code).toBe(2);
+    expect(code).toBe(3);
     expect(lines(h).find((l) => l.result === 'fail')!.detail).toContain(
       'is ended (service_restart)',
     );
@@ -756,7 +775,7 @@ describe('deploy: --own-run and the runs rule', () => {
       onSwap: () =>
         (hostRef.h!.census = { ...busy, restarted: [{ item_id: 'GF-9', id: 'run_X' }] }),
     });
-    expect(ended.code).toBe(2);
+    expect(ended.code).toBe(3);
   });
 });
 
