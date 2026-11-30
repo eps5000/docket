@@ -7,11 +7,12 @@
 
 **Park only when the work itself stops:** waiting on another item, the coordinator or a person. Running CI or tests, or reviewing their results, is still work in progress: stay live and log a short note ("PR checks running") instead of parking.
 
-| Waiting for                       | Call                                                      |
-| --------------------------------- | --------------------------------------------------------- |
-| Another item to land              | `park_run { reason, waiting_on: { items: [...] } }`       |
-| The coordinator to send more work | `park_run { reason, waiting_on: { orchestrator: true } }` |
-| A person's answer                 | `ask_owner` first; the run shows needs input              |
+| Waiting for   | Use when                                                                                  | Don't use when                                            | Call                                                      |
+| ------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------- |
+| Items         | Named Docket items must settle before this work can continue.                             | A person or external event owes the next step.            | `park_run { reason, waiting_on: { items: [...] } }`       |
+| Coordinator   | Your coordinator must assign or relay a next step.                                        | A ticket or owner decision is the actual blocker.         | `park_run { reason, waiting_on: { orchestrator: true } }` |
+| Owner         | A genuine owner decision is needed under the project's delegated bounds.                  | Existing decisions settle it or independent work remains. | `ask_owner` first; then park only the dependent work.     |
+| External wake | A named outside actor or event must occur, with a deadline and source item if applicable. | A Docket item or owner question can represent the wait.   | `park_run { reason, waiting_on: { wake: ... } }`          |
 
 **Say what you wait on and who owes it:** "waiting for the schema ticket's merge, owed by its implementer", not "waiting". Ending your session too? Add `exit` (see the exit-reports reference).
 
