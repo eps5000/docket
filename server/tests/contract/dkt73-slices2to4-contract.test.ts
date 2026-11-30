@@ -341,9 +341,10 @@ describe('the slices 2-4 routes', () => {
       body: JSON.stringify(body),
     });
 
-  it('Approve and install (DKT-78) answers 501; the self-ready acknowledgement (DKT-88) is live', async () => {
+  it('Approve and install (DKT-78) and the self-ready acknowledgement (DKT-88) are live', async () => {
     h = await startHarness();
-    expect((await post('/api/onboarding/onb_1/kit', { mode: 'existing' })).status).toBe(501);
+    // No such session: the route is implemented (dkt78-kit-approve.test.ts has its content).
+    expect((await post('/api/onboarding/onb_1/kit', { mode: 'existing' })).status).toBe(404);
     // RCP-17 wasn't added mid-flight and readied by its creator: nothing to acknowledge.
     expect((await post('/api/items/RCP-17/self-ready/acknowledge', {})).status).toBe(409);
     expect((await post('/api/onboarding/onb_1/kit', { mode: 'other' })).status).toBe(400);
