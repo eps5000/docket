@@ -102,8 +102,10 @@ describe('get_digest', () => {
     expect(quiet.d.since).toBe(first.d.cursor);
     expect(quiet.d.ready.total).toBe(0);
     expect(quiet.d.changed.total).toBe(0);
+    expect(quiet.text.split('\n')[1]).toMatch(/^admission:/);
     expect(quiet.text).toContain(`No changes since ${first.d.cursor}.`);
-    expect(tokens(quiet.text)).toBeLessThan(40);
+    // The always-present admission line adds the cap and its source to a quiet delta.
+    expect(tokens(quiet.text)).toBeLessThan(50);
 
     const target = first.d.ready.rows[0]!.id;
     expectOk(await h.call('claim_lead', { id: target, agent_label: 'orca-w3' }));
@@ -113,7 +115,8 @@ describe('get_digest', () => {
     expect(next.d.runs.rows.map((r) => r.item_id)).toEqual([target]);
     expect(next.d.ready.total).toBe(0);
     expect(next.d.blocked.rows.every((r) => r.id === target)).toBe(true);
-    expect(next.text.split('\n')[1]).toMatch(/^changed \d+:/);
+    expect(next.text.split('\n')[1]).toMatch(/^admission:/);
+    expect(next.text.split('\n')[2]).toMatch(/^changed \d+:/);
     expect(tokens(next.text)).toBeLessThan(tokens(first.text));
   });
 
