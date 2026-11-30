@@ -40,8 +40,7 @@ export function callerLabel(db: Db, actor: WriteContext['actor']): string | null
   if (actor.label && actor.label.trim() !== '') return actor.label;
   if (!actor.run_id) return null;
   const run = db.sqlite.prepare('SELECT label FROM runs WHERE id = ?').get(actor.run_id) as
-    | { label: string | null }
-    | undefined;
+    { label: string | null } | undefined;
   return run?.label && run.label.trim() !== '' ? run.label : null;
 }
 

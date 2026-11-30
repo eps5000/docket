@@ -14,7 +14,7 @@
  * - An agent's create or split with status planning into a started epic is
  *   stored in Inbox, counts as untriaged and says so.
  */
-import { ToolError, type ErrorCode } from '@docket/shared';
+import type { ToolError, ErrorCode } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Services } from '../../src/domain/contracts.js';
 import type { Actor, WriteContext } from '../../src/domain/write.js';
@@ -43,7 +43,13 @@ beforeEach(() => {
 afterEach(() => d.cleanup());
 
 const create = (
-  opts: { by?: Actor; epic?: string; status?: 'inbox' | 'planning'; type?: string } = {},
+  opts: {
+    by?: Actor;
+    epic?: string;
+    status?: 'inbox' | 'planning';
+    type?: string;
+    acceptance?: string[];
+  } = {},
 ) => {
   const { id } = d.write(opts.by ?? producer, (w, s) =>
     s.items.create(w, {
@@ -51,7 +57,7 @@ const create = (
       type: (opts.type ?? 'Task') as 'Task',
       title: 'Synthetic export ticket',
       outcome_md: 'Exports work.',
-      acceptance: ['One file per synthetic project'],
+      acceptance: opts.acceptance ?? ['One file per synthetic project'],
       priority: 2,
       status: opts.status ?? 'planning',
       ...(opts.epic ? { epic: opts.epic } : {}),
@@ -279,9 +285,13 @@ describe('the readiness result (FR-305)', () => {
       s.runs.claim(w, { id: other, agent_label: 'run-verifier' }),
     );
     note(d.agent('codex', { run_id }), { id, readiness: 'pass' });
-    expect(
-      d.row('SELECT item_id, result, label, client, run_id FROM readiness_results'),
-    ).toEqual({ item_id: id, result: 'pass', label: 'run-verifier', client: 'codex', run_id });
+    expect(d.row('SELECT item_id, result, label, client, run_id FROM readiness_results')).toEqual({
+      item_id: id,
+      result: 'pass',
+      label: 'run-verifier',
+      client: 'codex',
+      run_id,
+    });
   });
 
   it('on an epic, one result per named ticket at its current version; the note is the summary', () => {
@@ -416,7 +426,14 @@ describe('mid-flight agent creates land in Inbox (FR-307)', () => {
     expect(owned.result.status).toBe('planning');
     expect(owned.warnings).not.toContain('added mid-flight: stored in Inbox for triage');
     const inbox = run(producer, (w, s) =>
-      s.items.create(w, { project: 'TST', type: 'Task', title: 'Idea', priority: 2, epic }),
+      s.items.create(w, {
+        project: 'TST',
+        type: 'Task',
+        title: 'Idea',
+        priority: 2,
+        status: 'inbox',
+        epic,
+      }),
     );
     expect(inbox.result.status).toBe('inbox');
     expect(inbox.warnings).not.toContain('added mid-flight: stored in Inbox for triage');
@@ -427,7 +444,11 @@ describe('mid-flight agent creates land in Inbox (FR-307)', () => {
 
   it("an agent's split with status planning in a started epic is stored in Inbox", () => {
     const epic = startedEpic();
-    const source = create({ by: OWNER_ACTOR, epic });
+    const source = create({
+      by: OWNER_ACTOR,
+      epic,
+      acceptance: ['Split this criterion', 'Keep this criterion'],
+    });
     const out = run(producer, (w, s) =>
       s.items.create(w, {
         project: 'TST',
@@ -446,7 +467,11 @@ describe('mid-flight agent creates land in Inbox (FR-307)', () => {
     expect(out.result.status).toBe('inbox');
     expect(out.warnings).toContain('added mid-flight: stored in Inbox for triage');
     // The owner's split is unchanged.
-    const other = create({ by: OWNER_ACTOR, epic });
+    const other = create({
+      by: OWNER_ACTOR,
+      epic,
+      acceptance: ['Split this criterion', 'Keep this criterion'],
+    });
     const owned = run(OWNER_ACTOR, (w, s) =>
       s.items.split(w, {
         id: other,

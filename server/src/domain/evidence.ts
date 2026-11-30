@@ -13,11 +13,7 @@
  *   called when the item, or its epic, has an open packet; until US3
  *   implements it, no packet is reported stale.
  */
-import {
-  isNotImplemented,
-  type EvidenceService,
-  type ServiceDeps,
-} from './contracts.js';
+import { isNotImplemented, type EvidenceService, type ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import {
   EVENT_COLUMNS,
