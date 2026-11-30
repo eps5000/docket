@@ -13,6 +13,7 @@ import {
   type ProjectDecisionGroup,
   type ResolutionRow,
   type ReviewMoveRow,
+  type SelfReadiedRow,
   type UndeclaredHoldRow,
   type WorkspaceRow,
 } from '@docket/shared';
@@ -34,6 +35,7 @@ import { PlanningQueueCard } from '../needs-you/PlanningQueueCard';
 import { ProjectDecisionCards } from '../needs-you/ProjectDecisionCards';
 import { ResolutionCards } from '../needs-you/ResolutionCards';
 import { ReviewMoveCards } from '../needs-you/ReviewMoveCards';
+import { SelfReadyCards } from '../needs-you/SelfReadyCards';
 import { SharedQuestions } from '../needs-you/SharedQuestions';
 import { Welcome } from '../needs-you/Welcome';
 import { CompletedChart } from './CompletedChart';
@@ -284,6 +286,7 @@ function NeedsYouSection({
           />
           <ResolutionCards resolutions={data.resolutions ?? NO_RESOLUTIONS} />
           <ReviewMoveCards moves={data.review_moves ?? NO_REVIEW_MOVES} />
+          <SelfReadyCards rows={data.self_readied ?? NO_SELF_READIED} />
           <ProjectDecisionCards
             cards={data.project_decisions ?? NO_DECISIONS}
             groups={data.project_decision_groups ?? NO_GROUPS}
@@ -296,6 +299,7 @@ function NeedsYouSection({
 }
 
 const NO_WORKSPACES: readonly WorkspaceRow[] = [];
+const NO_SELF_READIED: readonly SelfReadiedRow[] = [];
 const NO_OVERLAPS: readonly OverlapRow[] = [];
 const NO_HOLDS: readonly UndeclaredHoldRow[] = [];
 const NO_DESIGN_REVIEWS: readonly DesignReviewRow[] = [];

@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import type { ItemDetailResponse } from '@docket/shared';
+import { midflightReasonWords, type ItemDetailResponse } from '@docket/shared';
 import { Link } from 'react-router';
 import { Card, EmptyState } from '../../components/kit';
 import type { MapZoom } from '../../components/ProgressMap';
@@ -29,10 +29,19 @@ export function EpicMapTab({ data }: { data: ItemDetailResponse }) {
   // Decision 62: mark the tickets added after the epic started.
   const midflight = data.epic_midflight;
   const children = useMemo(() => {
-    const added = new Set(midflight?.added.map((t) => t.id));
+    // DKT-60 FR-405: with each one's reason.
+    const added = new Map(midflight?.added.map((t) => [t.id, t.reason]));
     return added.size === 0
       ? data.children
-      : data.children.map((c) => (added.has(c.id) ? { ...c, added_midflight: true } : c));
+      : data.children.map((c) => {
+          if (!added.has(c.id)) return c;
+          const reason = added.get(c.id);
+          return {
+            ...c,
+            added_midflight: true,
+            ...(reason ? { midflight_reason: midflightReasonWords(reason) } : {}),
+          };
+        });
   }, [data.children, midflight]);
   const releaseId = data.release?.id ?? null;
   const openBugs = data.release?.open_bugs.length ?? 0;

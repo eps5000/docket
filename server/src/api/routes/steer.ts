@@ -66,7 +66,7 @@ export function steerRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void 
   });
 
   // Decision 62: the owner settles an idle ticket from its problem.
-  // DKT-60 FR-306: acknowledge a self-readied mid-flight ticket. A stub answers 501 until DKT-88.
+  // DKT-60 FR-306: the owner acknowledges a self-readied mid-flight ticket (DKT-88).
   defineRoute(api, 'items.acknowledgeSelfReady', deps, ({ services, mutate, params, body }) => {
     const { result, mutation_id } = mutate((w) =>
       services.archive.acknowledgeSelfReady(w, { id: params.id, ...body }),

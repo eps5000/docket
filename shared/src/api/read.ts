@@ -161,6 +161,10 @@ export const selfReadiedRowSchema = z.object({
   label: z.string(),
   readied_at: z.string(),
   version: z.number().int(),
+  /** Its status now: it never blocks a claim, so it may already be In progress. */
+  status: z.string().optional(),
+  /** The client of the agent working on it, when one is. */
+  lead: z.string().nullable().optional(),
 });
 export type SelfReadiedRow = z.infer<typeof selfReadiedRowSchema>;
 

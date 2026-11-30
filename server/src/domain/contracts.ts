@@ -1119,7 +1119,6 @@ export interface ArchiveService {
   /**
    * DKT-60 FR-306: the owner acknowledges a ticket added mid-flight and
    * readied by its creator (event `item.self_ready_acknowledged`, undoable).
-   * A stub until DKT-88.
    */
   acknowledgeSelfReady(
     w: WriteContext,

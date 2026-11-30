@@ -43,7 +43,7 @@ import {
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { storedGaps } from './epic-readiness.js';
-import { callerName, requireItem, type ItemRow } from './model.js';
+import { activeLead, callerName, requireItem, type ItemRow } from './model.js';
 import type { WriteContext } from './write.js';
 
 /**
@@ -301,6 +301,8 @@ export function selfReadiedRows(db: Db, scope: 'all' | string): SelfReadiedRow[]
         label: t.self_readied.label,
         readied_at: t.self_readied.readied_at,
         version: item.version,
+        status: item.status,
+        lead: activeLead(db, t.id)?.client ?? null,
       });
     }
   }

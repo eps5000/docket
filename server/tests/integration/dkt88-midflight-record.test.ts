@@ -213,7 +213,7 @@ describe('mid-flight reasons (FR-401, feedback-loop tests 2-4)', () => {
     const ctx = (id: string) =>
       renderResult(
         'get_context',
-        { context: d.services.context.getContext(d.read(producer), { id }) },
+        { context: d.services.context.getContext(d.read(producer), { id, budget: 'medium' }) },
         { now: d.clock.now() },
       );
     const epicText = ctx(epic);
