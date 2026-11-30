@@ -7,7 +7,7 @@ description: Work one Docket item end to end through the docket MCP server. Cove
 
 Docket enforces claims, dependencies and review gates for you. This skill is the **efficient order of calls** and the habits that keep your runs cheap and recoverable. Rare paths live in reference files: read one only when the table at the end says so.
 
-The project has its own rules: who moves work to Ready, when human review is needed, the branch naming, the checks to run. They're in the project's **Workflow notes**, which `get_context` gives you as its `workflow:` section; the repo's `AGENTS.md` / `CLAUDE.md` (the Docket section, installed from Agent files) points you there. Where they differ from this skill, they win.
+The project's **Workflow notes** decide what this project allows (who moves work to Ready, human review, branch naming, the checks to run); they start as Docket's default. `get_context` gives them as `workflow:`, and the switches in force as `rules:`; the repo's `AGENTS.md` / `CLAUDE.md` points you there. Where they differ from this skill, they decide.
 
 **Asked to onboard a repo or set up a project?** That isn't item work: call `onboard_project` and follow the guide it returns.
 
@@ -20,7 +20,7 @@ The project has its own rules: who moves work to Ready, when human review is nee
 2. **Claim it:** `claim_lead`, with:
    - `agent_label`: your worker name, if you have one;
    - `workspace`: `repo`, `path` (your worktree), `branch`, `base_ref`, `base_sha`;
-   - `branch`: the branch you'll work on, so the conflict radar can trial-merge it. Name it `<owner>/GF-243-short-description`, with this one ticket's key, and name the worktree folder the same;
+   - `branch`: the branch you'll work on, so the conflict radar can trial-merge it. Name it `<owner>/ABC-12-short-description`, with this one ticket's key, and name the worktree folder the same;
    - `brief` and `orchestrator`: if a coordinator dispatched you, the brief text exactly as you received it, plus its IDs;
    - `instructions`: the output of the installed `docket-check`. Run it once per session, before your first claim: `bash .claude/docket-check.sh` (`.codex/` for Codex; on Windows without bash, `powershell -NoProfile -ExecutionPolicy Bypass -File .claude/docket-check.ps1`). Pass its one line of JSON as it is. No script there? Skip it. If the claim returns an `update:` line, tell your coordinator and keep working; don't update installed files yourself.
 

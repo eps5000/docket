@@ -47,12 +47,15 @@ import {
   type ProblemExplanation,
   type RadarFindingRow,
   type ResolutionRow,
+  type SwitchKey,
+  STRICT_SWITCHES,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import type { ReadContext, ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import { callerName, leaseExpired, ms, requireItem, type RunRow } from './model.js';
 import { OVERLAP_REASON_TEXT } from './overlap-policy.js';
+import { resolveSwitches } from './workflow-switches.js';
 import type { WriteContext } from './write.js';
 
 // ---- Words ----
@@ -359,6 +362,29 @@ export const explain = {
           : `The backup due at ${f.due} hasn't run, and Docket hasn't been able to catch up. ${newest}`,
       fix: 'Check free space on the data volume in Settings, then take one now: docker compose exec docket docket backup now. This clears on the next good backup.',
       ...you('your backups'),
+    };
+  },
+
+  /** DKT-60 FR-105: a project working with no Workflow notes. */
+  workflow_missing(f: { project: string; working: number }): ProblemExplanation {
+    return {
+      what: `${f.project} has ${f.working} ${f.working === 1 ? 'ticket' : 'tickets'} Ready or In progress but no Workflow notes, so owner-only defaults apply: only you move work to Ready, solo mode is off, and agents get no project rules.`,
+      fix: "Open Workflow notes in Agent files and save them, starting from Docket's default. Acknowledging this quiets it until the notes are emptied again.",
+      ...you('your Workflow notes'),
+    };
+  },
+
+  /** DKT-60 FR-101: a Switches line whose value Docket can't read. */
+  workflow_switch_unreadable(f: {
+    project: string;
+    line_no: number;
+    line: string;
+    strict: string;
+  }): ProblemExplanation {
+    return {
+      what: `Line ${f.line_no} of ${f.project}'s Workflow notes, "${f.line}", can't be read, so ${f.strict}.`,
+      fix: 'Fix the line in Agent files: Ready authority is owner, producer or planners; Solo mode is off or on; Epic run cap is a whole number from 1 to 20.',
+      ...you('your Workflow notes'),
     };
   },
 
@@ -970,3 +996,91 @@ export function createProblemsService(deps: ServiceDeps) {
 }
 
 export type ProblemsService = ReturnType<typeof createProblemsService>;
+
+// ---- Workflow notes (DKT-60 FR-101, FR-105) ----
+
+/** What a switch falls back to when its line can't be read (the strict default). */
+const STRICT_WORDS: Record<SwitchKey, string> = {
+  ready_authority: 'only you move work to Ready',
+  solo_mode: 'solo mode stays off',
+  epic_run_cap: `the epic run cap is ${STRICT_SWITCHES.epic_run_cap}`,
+};
+
+/** `workflow_missing:RCP:v0`: the notes version the problem is about (0: never saved). */
+export const workflowProblemProject = (id: string | undefined): string | null =>
+  id && /^workflow_(missing|switch_unreadable):/.test(id) ? (id.split(':')[1] ?? null) : null;
+
+/**
+ * The Workflow notes problems of the live projects in scope (owner problems,
+ * `item_id` null):
+ * - `workflow_missing` when a project has no non-empty notes and a ticket
+ *   (not an Epic) Ready or In progress. Its ID carries the notes version, so an
+ *   acknowledgement holds until the notes are saved and then emptied again;
+ *   saving notes clears it.
+ * - `workflow_switch_unreadable` for each Switches line the parser can't read,
+ *   naming the line; its ID carries the version and line.
+ */
+export function workflowProblems(db: Db, inScope: (project: string | null) => boolean): Problem[] {
+  const projects = (
+    db.sqlite.prepare('SELECT key FROM projects WHERE deleted_at IS NULL ORDER BY key').all() as {
+      key: string;
+    }[]
+  ).filter((p) => inScope(p.key));
+  if (projects.length === 0) return [];
+  const working = new Map(
+    (
+      db.sqlite
+        .prepare(
+          `SELECT project_key, count(*) AS n FROM items WHERE status IN ('ready', 'progress')
+           AND type <> 'Epic' AND archived_at IS NULL GROUP BY project_key`,
+        )
+        .all() as { project_key: string; n: number }[]
+    ).map((r) => [r.project_key, r.n]),
+  );
+  const base = { related: [], link_id: null, run_id: null, resource_ids: [] };
+  const out: Problem[] = [];
+  for (const { key } of projects) {
+    const sw = resolveSwitches(db, key);
+    if (sw.notes === 'none') {
+      const n = working.get(key) ?? 0;
+      if (n === 0) continue;
+      const version = latestNotesVersion(db, key);
+      out.push({
+        ...base,
+        kind: 'workflow_missing',
+        id: `workflow_missing:${key}:v${version}`,
+        item_id: null,
+        title: null,
+        reason: `${key} has no Workflow notes, so owner-only defaults apply`,
+        explanation: explain.workflow_missing({ project: key, working: n }),
+      });
+      continue;
+    }
+    for (const u of sw.unreadable) {
+      const strict = STRICT_WORDS[u.key];
+      out.push({
+        ...base,
+        kind: 'workflow_switch_unreadable',
+        id: `workflow_switch_unreadable:${key}:v${sw.notes_version}:${u.line_no}`,
+        item_id: null,
+        title: null,
+        reason: `Line ${u.line_no} of ${key}'s Workflow notes, "${u.line}", can't be read; ${strict}`,
+        explanation: explain.workflow_switch_unreadable({
+          project: key,
+          line_no: u.line_no,
+          line: u.line,
+          strict,
+        }),
+      });
+    }
+  }
+  return out;
+}
+
+/** The newest saved notes version, empty or not (0: never saved). */
+function latestNotesVersion(db: Db, project: string): number {
+  const row = db.sqlite
+    .prepare('SELECT max(version_no) AS v FROM project_workflows WHERE project_key = ?')
+    .get(project) as { v: number | null };
+  return row.v ?? 0;
+}
