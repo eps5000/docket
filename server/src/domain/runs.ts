@@ -24,7 +24,6 @@ import {
   COORDINATOR_PARK,
   jsonBytes,
   LIMITS,
-  ORCA_WORKER_LIMITS,
   type ItemSummary,
   type OrchestratorRef,
   type ResourceKind,
@@ -83,6 +82,7 @@ import { checkProducerClaim, setProducerGraceMs } from './epic-producer.js';
 import { settleClaim } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { claimBranchHint } from './project-git.js';
+import { runAdmission } from './run-admission.js';
 import {
   LEASE_EXPIRED_SUMMARY,
   checkExit,
@@ -832,22 +832,21 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         );
       }
 
-      if (input.orchestrator?.dispatch_id && item.type !== 'Epic') {
-        const occupied = w.db.sqlite
-          .prepare(
-            `SELECT i.epic_id FROM runs r JOIN items i ON i.id = r.item_id
-           WHERE r.state IN ('open', 'needs_input') AND i.type != 'Epic'
-             AND json_extract(r.orchestrator, '$.dispatch_id') IS NOT NULL`,
-          )
-          .all() as { epic_id: string | null }[];
-        if (
-          occupied.length >= ORCA_WORKER_LIMITS.global ||
-          (item.epic_id &&
-            occupied.filter((r) => r.epic_id === item.epic_id).length >= ORCA_WORKER_LIMITS.perEpic)
-        ) {
+      if (w.actor.kind === 'agent' && item.type !== 'Epic') {
+        const admission = runAdmission(w.db, deps.config, item.project_key, item.epic_id);
+        if (item.epic_id && admission.active_epic >= admission.per_epic) {
+          const from = admission.source === 'workflow_notes' ? 'the Workflow notes' : 'config';
           throw new ToolError(
             'conflict',
-            `Orca worker admission is full (${occupied.length}/${ORCA_WORKER_LIMITS.global} globally, at most ${ORCA_WORKER_LIMITS.perEpic} per Epic). Keep this dispatch queued or parked; the coordinator must reconcile Orca resources before another claim.`,
+            `${item.epic_id} already has ${admission.active_epic} active runs (cap ${admission.per_epic}, from ${from}). Keep this ticket queued; it can start when a run parks or finishes.`,
+            { details: { admission } },
+          );
+        }
+        if (input.orchestrator?.dispatch_id && admission.active_global >= admission.global) {
+          throw new ToolError(
+            'conflict',
+            `Orca worker admission is full (${admission.active_global}/${admission.global} globally, from config). Keep this dispatch queued; it can start when a run parks or finishes.`,
+            { details: { admission } },
           );
         }
       }
