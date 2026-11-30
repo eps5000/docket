@@ -7,7 +7,7 @@ description: Turn a goal into well-shaped Docket work. Covers epics and items wi
 
 Good planning is what makes `ready_to_start` trustworthy. Workers then pick up items that are unblocked, clear and checkable, with no guessing.
 
-**Planning belongs to the owner.** You draft, and the project's `AGENTS.md` says whether you may move items to Ready. If it doesn't say so, finish with `add_note` "Ready for your review in Planning", and stop.
+**Planning belongs to the owner.** You draft; the Workflow notes' Ready authority switch says who may move items to Ready. If it is absent, the owner readies. Never ready tickets you planned without an independent readiness pass on their current versions.
 
 Rare paths live in reference files: read one only when the table at the end says so.
 
@@ -75,7 +75,7 @@ If the owner must check something by hand, `declare_human_review` during Plannin
 
 ## 5. Planning documents and decisions
 
-- **Planning docs:** add them as the project's `AGENTS.md` expects for the risk level, with `put_document { item_id, kind: "planning" }`. For example a short PRD for user-facing features, or a TDD for data-model changes. Uploading again under the same name makes a new version.
+- **Planning an epic:** use its separately claimed planning ticket; its checklist holds spec, clarify, plan, breakdown and readiness hand-off. Read those four gated references in order, then hand the readiness check to a verifier who did not plan it. A single added ticket needs the breakdown reference. Planning docs use `put_document { item_id, kind: "planning" }` (`spec.md`, `plan.md`); uploading again makes a new version.
 - **Conventions:** record conventions that the epic's workers must share (units, API shapes, naming) with `publish_decision`, scoped to the epic or label. That way every worker gets them through `get_context`.
 
 **Forecast decisions while shaping.** In the planning document, separate the owner's expected outcomes, constraints and review points from choices the agents may make to reach them. Read the owner-expectations reference when shaping a new goal or when the approved boundary is unclear. Ask about genuine gaps and record the answer; don't turn every predicted choice into a question.
@@ -113,7 +113,7 @@ When a breakdown or an onboarding runs to dozens of items, documents or links, s
 
 1. Add one `add_note` on the epic: how you broke it down, what's blocked on what, and any open questions.
 2. If a material choice remains outside the documented owner expectations or delegated bounds, `ask_owner` on the epic, with options and your recommendation. An approved design already settles choices within its stated bounds.
-3. Move items to Ready (`set_status { status: "ready" }`) **only if the project allows it**. Even then, only items with acceptance criteria, the expected planning docs, their shared changes declared, and no open questions. Open known gaps go to the owner instead (§7).
+3. Tell the producer the epic is ready for its readiness check. Move tickets to Ready (`set_status { status: "ready" }`) **only if the project allows it** through the Workflow notes' Ready authority switch and the independent check passed on their current versions. Open known gaps go to the owner (§7).
 
 ## Don't
 
@@ -124,11 +124,17 @@ When a breakdown or an onboarding runs to dozens of items, documents or links, s
 
 ## References
 
-| File                                                                   | Read when                                                                                                        | Don't read when                                                                                  |
-| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| [`references/shared-changes.md`](references/shared-changes.md)         | You declare an item's shared changes, register a part, set design impact, or a problem needs a new plan.         | The item is declared and nothing about its parts has changed.                                    |
-| [`references/needs-shaping.md`](references/needs-shaping.md)           | A producer sends you a ticket that needs shaping.                                                                | You're creating tickets yourself with an outcome, acceptance and `shared`.                       |
-| [`references/batch-writes.md`](references/batch-writes.md)             | You send more than a handful of writes in one go with `apply_batch`, or add details to steps imported from Jira. | You make a few single calls.                                                                     |
-| [`references/ticket-types.md`](references/ticket-types.md)             | You choose a ticket type, shape an epic's Release, or find a shared-environment rollout in acceptance.           | You only edit the checklist of an already typed ticket.                                          |
-| [`references/owner-expectations.md`](references/owner-expectations.md) | You shape a new goal or cannot tell which choices the owner delegated.                                           | The approved design already states the outcome, constraints, review points and delegated bounds. |
-| [`references/reconciliation.md`](references/reconciliation.md)         | You hold a reconciliation ticket ("Reconcile <Project>'s existing workflow with Docket's default").              | You're shaping or planning any other ticket.                                                     |
+| File                                                                     | Read when                                                                                                        | Don't read when                                                                                  |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| [`references/shared-changes.md`](references/shared-changes.md)           | You declare an item's shared changes, register a part, set design impact, or a problem needs a new plan.         | The item is declared and nothing about its parts has changed.                                    |
+| [`references/needs-shaping.md`](references/needs-shaping.md)             | A producer sends you a ticket that needs shaping.                                                                | You're creating tickets yourself with an outcome, acceptance and `shared`.                       |
+| [`references/batch-writes.md`](references/batch-writes.md)               | You send more than a handful of writes in one go with `apply_batch`, or add details to steps imported from Jira. | You make a few single calls.                                                                     |
+| [`references/ticket-types.md`](references/ticket-types.md)               | You choose a ticket type, shape an epic's Release, or find a shared-environment rollout in acceptance.           | You only edit the checklist of an already typed ticket.                                          |
+| [`references/owner-expectations.md`](references/owner-expectations.md)   | You shape a new goal or cannot tell which choices the owner delegated.                                           | The approved design already states the outcome, constraints, review points and delegated bounds. |
+| [`references/reconciliation.md`](references/reconciliation.md)           | You hold a reconciliation ticket ("Reconcile <Project>'s existing workflow with Docket's default").              | You're shaping or planning any other ticket.                                                     |
+| [`references/planning-spec.md`](references/planning-spec.md)             | You start an epic or required ticket spec, or the owner changes its outcome.                                     | You only add, split or reshape tickets in an epic with a spec.                                   |
+| [`references/planning-clarify.md`](references/planning-clarify.md)       | Spec markers remain, or a material gap would change the plan.                                                    | Owner expectations settle the gaps, or it is a build choice.                                     |
+| [`references/planning-plan.md`](references/planning-plan.md)             | The spec is clarified and you write or revise the epic plan.                                                     | You only shape an added or split ticket; update the plan's map.                                  |
+| [`references/planning-breakdown.md`](references/planning-breakdown.md)   | You break down an epic or shape an added or split ticket.                                                        | You only edit an already shaped ticket's checklist.                                              |
+| [`references/readiness-check.md`](references/readiness-check.md)         | You independently verify readiness or pre-Release coverage.                                                      | You wrote the tickets being checked, or are implementing.                                        |
+| [`references/third-party-notices.md`](references/third-party-notices.md) | You need the licence terms for text adapted from other projects.                                                 | You are planning or checking work; nothing here changes how.                                     |
