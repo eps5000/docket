@@ -189,8 +189,10 @@ describe('flow trends', () => {
 
   it('does not touch the Needs you badge', () => {
     start();
+    // DKT-60: Ready tickets in a project without Workflow notes are a problem of their own.
+    const ids = Array.from({ length: 6 }, (_, k) => ticket(`Parked ${k}`, 'ready'));
     const before = needsYouCount(d.services.views.needsYou(d.read(), { scope: 'OV' }));
-    for (let k = 0; k < 6; k++) parkEvent(ticket(`Parked ${k}`, 'ready'));
+    for (const id of ids) parkEvent(id);
     flow();
     expect(needsYouCount(d.services.views.needsYou(d.read(), { scope: 'OV' }))).toBe(before);
   });

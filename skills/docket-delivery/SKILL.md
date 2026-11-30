@@ -7,7 +7,7 @@ description: Get finished work tested, merged and deployed quickly and safely, i
 
 How to take a change from "the code works" to "it's merged and running", without waiting on people you don't need and without weakening the checks that protect the main branch.
 
-**The project's rules come first.** Its Workflow notes (the `workflow:` section of `get_context`), its `AGENTS.md` / `CLAUDE.md`, its required approvals and its protected-environment rules override everything here.
+**The project's Workflow notes decide what this project allows;** they start as Docket's default (the `workflow:` section of `get_context`). They, its `AGENTS.md` / `CLAUDE.md`, its required approvals and its protected-environment rules override everything here.
 
 **This skill grants no authority.** It never gives you permission to merge, deploy or touch production. Where the project allows a step, do it yourself and go all the way through. Where it doesn't, or you can't tell, stop at the last step you're sure of, say exactly what's left, and ask with `ask_owner`.
 
@@ -123,6 +123,8 @@ When you hand off or finish, say:
 - **what was verified only on fixtures** or mocks;
 - **what only the real environment can prove,** and who can check it;
 - **what was deployed:** where, the version you read back, and how to roll it back.
+
+**Evidence lives in Docket or on your code host** (checks, notes, documents; the PR and its CI runs), never in a local or temporary path. Record each fact once: no repeated receipts or read-backs.
 
 Never report green from memory, from an old run or from a different commit. A skipped check is not a passed check.
 
