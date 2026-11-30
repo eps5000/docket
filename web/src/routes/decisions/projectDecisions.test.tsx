@@ -85,6 +85,12 @@ beforeEach(() => {
       if (route === '/api/decisions' && method === 'GET') {
         return json(200, { items: pageRecords, next_cursor: null });
       }
+      if (route === '/api/decisions' && method === 'POST') {
+        return json(200, {
+          mutation_id: 'mut_3',
+          decision: rec('dec_replacement', { authority: 'owner' }),
+        });
+      }
       const confirm = /^\/api\/decisions\/([^/]+)\/confirm$/.exec(route ?? '');
       if (confirm) {
         return json(200, {
@@ -94,6 +100,12 @@ beforeEach(() => {
       }
       if (route === '/api/decisions/acknowledge') {
         return json(200, { mutation_id: 'mut_2', decisions: [] });
+      }
+      if (/^\/api\/decisions\/[^/]+\/withdraw$/.test(route ?? '')) {
+        return json(200, {
+          mutation_id: 'mut_4',
+          decision: rec('dec_relay', { status: 'withdrawn' }),
+        });
       }
       if (route?.startsWith('/api/mutations/')) return json(200, { undone: true });
       return json(501, { error: { code: 'unavailable', message: `No fake for ${route}` } });
@@ -362,6 +374,57 @@ describe('the project Decisions page', () => {
 });
 
 describe('Needs you: agents’ project-wide decisions', () => {
+  it('an epic relayed instruction asks for confirmation or correction without acknowledgement', async () => {
+    const user = userEvent.setup();
+    wrap(
+      <ProjectDecisionCards
+        cards={[
+          rec('dec_relay', {
+            scope: { kind: 'epic', id: 'RCP-1' },
+            title: 'Keep review',
+            provenance: 'relayed',
+            relayed_from: 'owner in chat, 2026-11-27',
+          }),
+        ]}
+        groups={[]}
+      />,
+    );
+    const card = document.querySelector('[data-project-decision-card="dec_relay"]') as HTMLElement;
+    const c = within(card);
+    expect(
+      c.getByRole('heading', { name: /Relayed owner instruction: is this what you said\?/ }),
+    ).toBeTruthy();
+    expect(c.getByText('Says it came from: owner in chat, 2026-11-27')).toBeTruthy();
+    expect(c.getByRole('link', { name: '◆ RCP-1' }).getAttribute('href')).toBe('/items/RCP-1');
+    expect(c.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
+    await user.click(c.getByRole('button', { name: 'Supersede…' }));
+    expect(c.getByRole('form', { name: 'Supersede relayed instruction' })).toBeTruthy();
+    expect(c.getByLabelText('Decision')).toHaveProperty('value', 'Text of dec_relay.');
+    await user.click(c.getByRole('button', { name: 'Save owner decision' }));
+    await waitFor(() =>
+      expect(
+        calls.find((x) => x.path === '/api/decisions' && x.method === 'POST')?.body,
+      ).toMatchObject({
+        scope: { kind: 'epic', id: 'RCP-1' },
+        supersedes: 'dec_relay',
+        decision: 'Text of dec_relay.',
+      }),
+    );
+    await user.click(c.getByRole('button', { name: 'Yes, confirm' }));
+    await waitFor(() =>
+      expect(calls.find((x) => x.path === '/api/decisions/dec_relay/confirm')?.body).toEqual({
+        expected_version: 1,
+      }),
+    );
+    await user.click(c.getByRole('button', { name: 'Withdraw…' }));
+    await user.click(c.getByRole('button', { name: 'Withdraw' }));
+    await waitFor(() =>
+      expect(calls.find((x) => x.path === '/api/decisions/dec_relay/withdraw')?.body).toMatchObject(
+        { reason: "That's not what I said" },
+      ),
+    );
+  });
+
   it('a card per new decision: the text, the reason, Confirm, Withdraw…, Acknowledge and Open', async () => {
     const user = userEvent.setup();
     wrap(

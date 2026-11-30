@@ -864,7 +864,7 @@ The format for each tool below:
 **Description:** "Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You can supersede an agent decision; only the owner changes owner decisions. An owner instruction you pass on: provenance relayed, with relayed_from."
 - **Input:** `project`, `scope: { kind: 'project'|'epic'|'label'|'item', id? }` (`id` is required except for `project`), `title` (≤ 120), `decision` (≤ 4,000, Markdown), `rationale?` (≤ 4,000), `supersedes?: decision_id`, `provenance?: 'agent'|'relayed'` and `relayed_from?` (≤ 200; DKT-60 FR-406, §5.18).
 - **Output:** `{ decision: DecisionRecord }` (`authority: 'agent'`).
-- **Relayed** (DKT-60 FR-406; §5.18): `provenance: 'relayed'` records an owner instruction you pass on, and `relayed_from` (required with it) says who said it, when and where ("owner in chat to the coordinator, 2026-11-27"). Any scope goes to the owner's decision cards; `get_context` and `list_decisions` show it `(relayed, unconfirmed)` until the owner confirms it, and it never unlocks a protected action. Until DKT-90 lands it answers `unavailable` "publish_decision provenance relayed is not available yet".
+- **Relayed** (DKT-60 FR-406; §5.18): `provenance: 'relayed'` records an owner instruction you pass on, and `relayed_from` (required with it) says who said it, when and where ("owner in chat to the coordinator, 2026-11-27"). Any scope goes to the owner's decision cards; `get_context` and `list_decisions` show it `(relayed, unconfirmed)` until the owner confirms it, and it never unlocks a protected action.
 - **Errors:**
   - `forbidden` (superseding an owner decision);
   - `validation` (scope doesn't exist or is in another project; limits; a secret);

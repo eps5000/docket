@@ -16,20 +16,14 @@
  *   `.withdrawn` and (decision 38) `.acknowledged`, on the scope item (epic
  *   or item scope) or on the project. Each carries its inverse, so every
  *   owner action is undoable (§5.11).
- * - **Needs you (decision 38; B44):** an active agent record of project scope
- *   is a card until the owner confirms, withdraws, supersedes or
- *   acknowledges it (`projectReviews`). Records that predate the card
- *   (`review_grouped`, set by migration 0014) share one card per project.
- *   Item, epic and label records never raise attention.
+ * - **Needs you (decision 38; B44; FR-406):** active agent project records
+ *   and relayed records of any scope are cards (`projectReviews`). Only
+ *   ordinary project records can be acknowledged. Older project records
+ *   (`review_grouped`, migration 0014) share one card per project.
  */
 import { ToolError, type DecisionRecord, type DecisionScopeKind, LIMITS } from '@docket/shared';
 import type { Db } from '../db/client.js';
-import {
-  notAvailableYet,
-  type DecisionsService,
-  type ReadContext,
-  type ServiceDeps,
-} from './contracts.js';
+import { type DecisionsService, type ReadContext, type ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import { callerName } from './model.js';
 import type { InverseOp, WriteContext } from './write.js';
@@ -58,6 +52,8 @@ interface DecisionDbRow {
   supersedes_id: string | null;
   superseded_by_id: string | null;
   confirmed_at: string | null;
+  provenance: DecisionRecord['provenance'] | null;
+  relayed_from: string | null;
   acknowledged_at: string | null;
   review_grouped: number;
   /** Decision 53: 1 on the record that pauses its project. */
@@ -87,6 +83,8 @@ export function recordView(d: DecisionDbRow): DecisionRecord {
     superseded_by_id: d.superseded_by_id,
     created_at: d.created_at,
     confirmed_at: d.confirmed_at,
+    ...(d.provenance ? { provenance: d.provenance } : {}),
+    ...(d.relayed_from ? { relayed_from: d.relayed_from } : {}),
     version: d.version,
   };
 }
@@ -173,9 +171,10 @@ export function ofScope(
 
 // ---- Needs you: agents' project-wide records to review (decision 38) ----
 
-/** Agent records of project scope, active, not yet acknowledged: what Needs you reviews. */
-const TO_REVIEW = `d.scope_kind = 'project' AND d.authority = 'agent' AND d.status = 'active'
-  AND d.acknowledged_at IS NULL AND d.project_key IN (SELECT key FROM projects WHERE deleted_at IS NULL)`;
+/** Agent project records and relayed records of any scope needing owner review. */
+const TO_REVIEW = `d.authority = 'agent' AND d.status = 'active'
+  AND (d.provenance = 'relayed' OR (d.scope_kind = 'project' AND d.acknowledged_at IS NULL))
+  AND d.project_key IN (SELECT key FROM projects WHERE deleted_at IS NULL)`;
 
 /**
  * Needs you's project-decision cards in scope: one per new agent record
@@ -193,7 +192,7 @@ export function projectReviews(
   const cards = (
     db.sqlite
       .prepare(
-        `${SELECT} WHERE ${TO_REVIEW} AND d.review_grouped = 0 ${inScope}
+        `${SELECT} WHERE ${TO_REVIEW} AND (d.review_grouped = 0 OR d.provenance = 'relayed') ${inScope}
          ORDER BY d.created_at DESC, d.id DESC`,
       )
       .all(...args) as DecisionDbRow[]
@@ -201,7 +200,7 @@ export function projectReviews(
   const grouped = db.sqlite
     .prepare(
       `SELECT d.id, d.project_key, d.title, d.author FROM decision_records d
-       WHERE ${TO_REVIEW} AND d.review_grouped = 1 ${inScope}
+       WHERE ${TO_REVIEW} AND d.review_grouped = 1 AND d.provenance IS NOT 'relayed' ${inScope}
        ORDER BY d.project_key, d.created_at DESC, d.id DESC`,
     )
     .all(...args) as { id: string; project_key: string; title: string; author: string }[];
@@ -358,9 +357,24 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
         throw new ToolError('forbidden', 'Only the owner or an agent can record a decision.');
       }
       requireProject(w.db, input.project);
-      // DKT-60 FR-406 (contract DKT-73): relayed provenance is DKT-90's.
-      if (input.provenance === 'relayed' || input.relayed_from !== undefined)
-        notAvailableYet('publish_decision provenance relayed');
+      const provenance = input.provenance ?? 'agent';
+      const relayedFrom = input.relayed_from?.trim();
+      if (provenance === 'relayed' && (!agent || !relayedFrom || relayedFrom.length > 200)) {
+        throw validation(
+          'A relayed owner instruction needs relayed_from of at most 200 characters from an agent.',
+          {
+            relayed_from: 'required when provenance is relayed; 1 to 200 characters',
+          },
+        );
+      }
+      if (provenance !== 'relayed' && input.relayed_from !== undefined) {
+        throw validation(
+          'relayed_from is only for provenance relayed. Remove it or choose relayed.',
+          {
+            relayed_from: 'only with provenance relayed',
+          },
+        );
+      }
       const scopeId = checkScope(w.db, input.project, input.scope);
       const author = owner ? 'owner' : callerName(w.db, w.actor);
       const inverse: InverseOp[] = [];
@@ -409,6 +423,8 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
           status: 'active',
           supersedes_id: old?.id ?? null,
           confirmed_at: null,
+          provenance: agent ? provenance : null,
+          relayed_from: provenance === 'relayed' ? relayedFrom : null,
           acknowledged_at: null,
           review_grouped: 0,
           pauses_project: opts?.pausesProject || old?.pauses_project === 1 ? 1 : 0,
@@ -444,6 +460,7 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
         data: {
           decision_id: id,
           authority: owner ? 'owner' : 'agent',
+          ...(agent ? { provenance } : {}),
           scope: { kind: input.scope.kind, id: scopeId },
           ...(old ? { supersedes: old.id } : {}),
         },
@@ -585,6 +602,13 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
       const rows = ids.map((id) => {
         const row = load(w, id);
         mustBeActive(w.db, row, 'acknowledged');
+        if (row.provenance === 'relayed') {
+          throw new ToolError(
+            'conflict',
+            `${row.id} relays an owner instruction. Confirm, supersede or withdraw it instead of acknowledging it.`,
+            { current: decisionById(w.db, row.id) },
+          );
+        }
         if (row.scope_kind !== 'project' || row.authority !== 'agent') {
           throw new ToolError(
             'conflict',
