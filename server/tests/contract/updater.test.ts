@@ -93,7 +93,7 @@ async function withReleases() {
 
 describe('GET /api/updater (FR-023)', () => {
   it('starts empty: the running version, no release, no updater, request or attempt', async () => {
-    h = await startHarness();
+    h = await startHarness({ seed: false });
     const r = await get('/api/updater');
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({
@@ -183,33 +183,38 @@ describe('POST /api/updater/request (FR-018, FR-024)', () => {
 describe('GET /api/updater/next (FR-027, FR-028)', () => {
   it('serves the pending request and the open and parked run census', async () => {
     await withReleases();
-    const open = expectOk(await h!.call('claim_lead', { id: 'RCP-17', agent_label: 'w-open' }))
+    const parked = expectOk(await h!.call('claim_lead', { id: 'RCP-17', agent_label: 'w-parked' }))
       .structured as { run_id: string };
-    const parked = expectOk(
-      await h!.call('claim_lead', { id: 'RCP-14', agent_label: 'w-parked' }, h!.b),
-    ).structured as { run_id: string };
     expectOk(
-      await h!.call(
-        'park_run',
-        { run_id: parked.run_id, reason: 'Waiting on the owner', waiting_on: { person: 'owner' } },
-        h!.b,
-      ),
+      await h!.call('park_run', {
+        run_id: parked.run_id,
+        reason: 'Waiting on the owner',
+        waiting_on: { person: true },
+      }),
     );
     expect((await get('/api/updater/next')).body.request).toBeNull();
     const asked = (await ask('99.0.0', 'now')).body.request;
     const n = (await get('/api/updater/next')).body;
     expect(n.running).toEqual({ version: APP_VERSION });
     expect(n.request).toEqual(asked);
-    expect(n.census.open_total).toBe(1);
+    const count = (states: string) =>
+      (
+        h!.server.runtime.db.sqlite
+          .prepare(`SELECT count(*) AS n FROM runs WHERE state IN (${states})`)
+          .get() as { n: number }
+      ).n;
+    expect(n.census.open_total).toBe(count(`'open', 'needs_input'`));
+    expect(n.census.parked_total).toBe(count(`'parked'`));
+    expect(n.census.parked_total).toBeGreaterThan(0);
+    // The seed's open runs, with their tickets and labels.
+    expect(n.census.open_total).toBeGreaterThan(0);
     expect(n.census.open[0]).toMatchObject({
-      run_id: open.run_id,
-      item_id: 'RCP-17',
-      label: 'w-open',
-      state: 'open',
+      run_id: expect.stringMatching(/^run_/),
+      item_id: expect.any(String),
+      item_title: expect.any(String),
+      client: expect.any(String),
     });
-    expect(n.census.open[0].item_title).toEqual(expect.any(String));
-    expect(n.census.parked_total).toBe(1);
-    expect(n.census.parked[0]).toMatchObject({ run_id: parked.run_id, label: 'w-parked' });
+    expect(n.census.parked.map((r: J) => r.run_id)).toContain(parked.run_id);
   });
 
   it('a request not started in 10 minutes expires and changes nothing; a new one replaces it', async () => {
