@@ -132,7 +132,7 @@ describe('0010_shared_changes', () => {
     const migrated = openDb(copy);
     try {
       migrateDb(migrated);
-      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 37, expected: 37 });
+      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 38, expected: 38 });
 
       // Every existing row is unchanged, plus the new columns at their defaults (0032, decision
       // 67, made the Tasks Implementation, inferred: before0032 undoes that).
@@ -156,6 +156,11 @@ describe('0010_shared_changes', () => {
           finish_line: null,
           // 0031 (decision 65): nobody asked for shaping.
           shaping: null,
+          // 0037 (DKT-60): no Ready snapshot, no recorded producer.
+          ready_acceptance: null,
+          producer: null,
+          producer_at: null,
+          producer_session: null,
         })),
       );
       expect(all(migrated, 'packets')).toEqual(
@@ -165,6 +170,8 @@ describe('0010_shared_changes', () => {
           branch: null,
           held_undeclared: null,
           criteria_changed_at: null,
+          // 0037 (DKT-60): a commit packet.
+          built_from_documents: null,
         })),
       );
       expect(all(migrated, 'projects')).toEqual(
@@ -334,7 +341,7 @@ describe('0010_shared_changes', () => {
 
       // Migrating again is a no-op.
       migrateDb(migrated);
-      expect(migrationStatus(migrated).applied).toBe(37);
+      expect(migrationStatus(migrated).applied).toBe(38);
     } finally {
       migrated.sqlite.close();
     }

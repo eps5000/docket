@@ -33,4 +33,19 @@ export function reviewRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void
     );
     return { mutation_id, item: result };
   });
+
+  // DKT-60 FR-107: the owner's review-move card. Stubs answer 501 until DKT-66.
+  defineRoute(api, 'reviewMoves.decide', deps, ({ services, mutate, params, body }) => {
+    const { result, mutation_id } = mutate((w) =>
+      services.humanReview.decideMove(w, { ...params, ...body }),
+    );
+    return { mutation_id, ...result };
+  });
+
+  defineRoute(api, 'reviewMoves.approveAll', deps, ({ services, mutate, params, body }) => {
+    const { result, mutation_id } = mutate((w) =>
+      services.humanReview.approveAllMoves(w, { ...params, ...body }),
+    );
+    return { mutation_id, ...result };
+  });
 }

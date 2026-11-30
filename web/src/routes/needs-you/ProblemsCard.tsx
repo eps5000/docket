@@ -183,6 +183,20 @@ export const PROBLEM_ROWS: Record<
     tone: 'warn',
     actions: [{ label: 'Open', kind: 'link', to: onBanner('activity'), banner: true }],
   },
+  // DKT-60 FR-101, FR-105: the project's Workflow notes are missing, or a switch can't be read.
+  // Both open Agent files, where the owner saves the notes.
+  workflow_missing: {
+    help: 'problems.workflow_missing',
+    icon: 'doc',
+    tone: 'warn',
+    actions: [{ label: 'Open Workflow notes', kind: 'link', to: () => paths.agentFiles() }],
+  },
+  workflow_switch_unreadable: {
+    help: 'problems.workflow_switch_unreadable',
+    icon: 'doc',
+    tone: 'warn',
+    actions: [{ label: 'Open Workflow notes', kind: 'link', to: () => paths.agentFiles() }],
+  },
   agent_files_drift: {
     help: 'problems.agent_files_drift',
     icon: 'doc',

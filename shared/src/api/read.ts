@@ -36,6 +36,7 @@ import { epicReadinessSchema } from '../epic-readiness.js';
 import { releaseDetailSchema, releaseHoldSchema } from '../release.js';
 import { epicMidflightSchema } from '../midflight.js';
 import { problemAckSchema, problemExplanationSchema, resolutionRowSchema } from './problems.js';
+import { reviewMoveRowSchema } from './review.js';
 import {
   designReviewRowSchema,
   overlapRowSchema,
@@ -142,6 +143,10 @@ export const PROBLEM_KINDS = [
   'dispatch_resources',
   // An In progress ticket nobody has worked on for days (decision 62; B79)
   'idle_ticket',
+  // DKT-60 FR-101, FR-105: a project working with no Workflow notes, and a Switches line the
+  // server can't read
+  'workflow_missing',
+  'workflow_switch_unreadable',
 ] as const;
 
 export const problemSchema = z.object({
@@ -262,6 +267,11 @@ export const needsYouResponse = jsonResponse({
   project_decisions: z.array(decisionRecordSchema).optional(),
   /** Decision 38 (B44; optional): the older ones, one card per project (counted as for you). */
   project_decision_groups: z.array(projectDecisionGroupSchema).optional(),
+  /**
+   * DKT-60 FR-107 (optional): agents' pending moves of human review items to
+   * agent checks, a card each, with Approve all when a project has several.
+   */
+  review_moves: z.array(reviewMoveRowSchema).optional(),
 });
 export type NeedsYouResponse = z.infer<typeof needsYouResponse>;
 

@@ -214,6 +214,8 @@ const INPUTS: Record<string, [string[], string[]]> = {
       'known_gaps',
       'type',
       'rollout',
+      'producer',
+      'move_acceptance',
     ],
   ],
   set_status: [
@@ -289,7 +291,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
   declare_human_review: [['id', 'items'], []],
   update_human_review: [
     ['id', 'hr_item_id', 'expected_version'],
-    ['text', 'remove'],
+    ['text', 'remove', 'move_to_check'],
   ],
   add_note: [['id', 'text'], []],
   put_document: [
@@ -305,8 +307,16 @@ const INPUTS: Record<string, [string[], string[]]> = {
     ['branch', 'message', 'pr_url', 'pushed'],
   ],
   submit_packet: [
-    ['id', 'built_from_commit', 'estimate', 'how', 'checked'],
-    ['hr_item_ids', 'gaps', 'attachments', 'changed_files', 'branch'],
+    ['id', 'estimate', 'how', 'checked'],
+    [
+      'built_from_commit',
+      'built_from_documents',
+      'hr_item_ids',
+      'gaps',
+      'attachments',
+      'changed_files',
+      'branch',
+    ],
   ],
   get_review: [['id'], []],
   ask_owner: [
@@ -458,6 +468,7 @@ const OPTIONAL_OUTPUTS: Record<string, string[]> = {
   ], // decisions 53, 56, 58, 61, 62, 64, 65: only while they apply
   ask_owner: ['question_id', 'covered'],
   submit_packet: ['held_undeclared', 'held_design'],
+  update_human_review: ['review_move'], // DKT-60: only after move_to_check
   declare_shared_changes: ['design_hold'],
   update_run_status: ['parked_until'], // decision 44: while a coordinator's park holds
   park_run: ['wait'], // decision 45: left out only on a replay stored before it
@@ -753,6 +764,9 @@ describe('tools/list: output schemas (§4, §5, §6)', () => {
       'project_paused',
       'epic_not_ready',
       'release_gates',
+      'producer_cannot_lead',
+      'review_item_protected',
+      'acceptance_protected',
     ]);
   });
 

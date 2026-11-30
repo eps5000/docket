@@ -866,7 +866,7 @@ describe('shared changes (MCP_SPEC §5.15; decision 36; B38)', () => {
   it('the output schemas carry the new error codes and the optional fields', () => {
     const err = (TOOL_ERROR_JSON_SCHEMA as { properties: { code: { enum: string[] } } }).properties
       .code.enum;
-    expect(err.slice(-7)).toEqual([
+    expect(err.slice(-10)).toEqual([
       'seam_conflict',
       'not_declared',
       'lease_held',
@@ -874,6 +874,10 @@ describe('shared changes (MCP_SPEC §5.15; decision 36; B38)', () => {
       'project_paused',
       'epic_not_ready',
       'release_gates',
+      // DKT-60 slice 1 (MCP_SPEC §6).
+      'producer_cannot_lead',
+      'review_item_protected',
+      'acceptance_protected',
     ]);
     const packet = getTool('submit_packet').output;
     expect(

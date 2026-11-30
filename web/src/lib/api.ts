@@ -422,6 +422,8 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'item.unarchived': ['item', 'work', 'labels', 'burndown', 'settings'],
   // Decision 48: a split changes two tickets, their links and possibly a packet.
   'item.split': [...ITEM_VIEWS, 'review', 'needsYou', 'bootstrap', 'itemShared'],
+  // DKT-60: an epic's recorded producer shows on the epic and in Needs you.
+  'item.producer_recorded': ['item', 'needsYou'],
   'link.added': ['item', 'work', 'needsYou', 'bootstrap'],
   'link.removed': ['item', 'work', 'needsYou', 'bootstrap'],
   'link.updated': ['item', 'work', 'needsYou', 'bootstrap'],
@@ -436,6 +438,8 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'human_review.declared': ['item', 'work', 'labels'],
   'human_review.updated': ['item', 'work', 'labels'],
   'human_review.removed': ['item', 'work', 'labels'],
+  'review_move.filed': ['item', 'needsYou'],
+  'review_move.decided': ['item', 'work', 'labels', 'needsYou'],
   // B41: a claim's branch joins the item's reported branches (Shared changes).
   'claim.granted': [...RUNS, 'itemShared'],
   'claim.rejected': ['item'],

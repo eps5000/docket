@@ -53,7 +53,7 @@ Workflow: Inbox → Planning → Ready → In progress → Review → Done.
 - After any pause, call get_item: it delivers the owner's notes, answers and review decisions, each once.
 - Send only what changes. update_item, set_plan and set_checks patch: whatever you leave out stays as it is. Use get_item view "summary" when you only need status.
 
-Errors are structured (code: validation | conflict | not_found | forbidden | unavailable | internal | seam_conflict | not_declared | lease_held | design_review | project_paused | epic_not_ready | release_gates). On conflict, read the current state in the error and retry only if your change still makes sense.
+Errors are structured (code: validation | conflict | not_found | forbidden | unavailable | internal | seam_conflict | not_declared | lease_held | design_review | project_paused | epic_not_ready | release_gates | producer_cannot_lead | review_item_protected | acceptance_protected). On conflict, read the current state in the error and retry only if your change still makes sense.
 ```
 
 ---
@@ -388,7 +388,8 @@ type HumanReviewItem = { id: string; text: string; state: 'declared'|'ready'|'ap
   added_by: 'owner'|'agent'; added_by_client: string|null;   // the agent client that declared it; null for the owner. Rendered "by <client>" or "by owner" (B3 resolution 9)
   locked: boolean; version: number;
   last_decision: { kind: 'approve'|'changes'|'defer'; note: string|null; round: number; at: string; result_ref: string|null } | null;
-  follow_up_item_id: string|null };
+  follow_up_item_id: string|null;
+  kind?: 'release_accept' };   // DKT-60 FR-108: a Release's accept item, which agents can't edit, remove or move
 type Run = { run_id: string; parent_run_id: string|null; client: string; label: string|null; is_lead: boolean;
   run_state: RunState; started_at: string; last_signal_at: string; lease_expires_at: string|null;
   current_step_id: string|null; summary: string|null; error: string|null;
@@ -452,7 +453,8 @@ type EventType =
   | 'run.park_expired'                         // decision 44
   | 'run.wait_flagged' | 'run.wait_cleared' | 'run.resume_ready'    // decision 45
   | 'run.finished_partly'                       // decision 61: a run exited with items left
-  | 'grant.confirmed' | 'grant.withdrawn' | 'grant.reserved' | 'grant.reconciled' | 'grant.choice_recorded'; // DKT-36
+  | 'grant.confirmed' | 'grant.withdrawn' | 'grant.reserved' | 'grant.reconciled' | 'grant.choice_recorded' // DKT-36
+  | 'item.producer_recorded' | 'review_move.filed' | 'review_move.decided';   // DKT-60 slice 1 (§5.17)
 
 // Decision 36 (§5.15; BUILD_SPEC §5.21).
 type SharedPartKind = 'table'|'model'|'endpoint'|'file'|'other';
@@ -585,12 +587,14 @@ The format for each tool below:
   - It adds no gate: Ready still needs only the declaration (decision 36) and approved known gaps (decision 58).
 
 #### `update_item`
-**Description:** "Edit an item's fields; pass expected_version. Status goes through set_status, the plan through set_plan. known_gaps: what implementation will settle."
-- **Input:** `id`, `expected_version`, and any of `title`, `description_md`, `outcome_md`, `acceptance`, `priority`, `epic` (`null` clears it), `labels` (replaces the set), `add_labels`, `remove_labels`, `planned_start`, `planned_end` (`null` clears), `effort` (`null` clears), `known_gaps` (decision 58: up to 6 of `{ gap, settled? }`; see below), `type` (clears an inferred mark), `rollout` (Implementation only). Fields you leave out are unchanged (§3.3).
+**Description:** "Edit an item's fields; pass expected_version. Status goes through set_status, the plan through set_plan. known_gaps: what implementation will settle. producer: record yourself on an Epic. move_acceptance: move lines set at Ready."
+- **Input:** `id`, `expected_version`, and any of `title`, `description_md`, `outcome_md`, `acceptance`, `priority`, `epic` (`null` clears it), `labels` (replaces the set), `add_labels`, `remove_labels`, `planned_start`, `planned_end` (`null` clears), `effort` (`null` clears), `known_gaps` (decision 58: up to 6 of `{ gap, settled? }`; see below), `type` (clears an inferred mark), `rollout` (Implementation only), `producer` (Epic only, ≤ 40; DKT-60, §5.17; the owner clears it on the epic page), `move_acceptance: { lines: number[], to }` (DKT-60, §5.17). Fields you leave out are unchanged (§3.3).
 - **Output:** `{ item: ItemSummary }`.
 - **`known_gaps`** (decision 58; BUILD_SPEC §5.41): up to 6 of `{ gap (≤ 200), settled? (≤ 500) }`, things implementation will settle. In Inbox or Planning it replaces the list; changing a gap clears the owner's approval, and `[]` clears them all. A gap with `settled` counts as shaped. Past Planning the gaps are fixed: send the same gaps in order, adding `settled` to record how each was settled (a `settled` left out keeps its note). Adding gaps to a ticket that is already Ready is refused: move it back to Planning first.
 - **Types and rollout** (decision 67; BUILD_SPEC §5.47): `type` chooses Epic, Exploration, Design, Implementation, Bug or Release; an Epic and its mandatory Release cannot be retyped while open. `rollout` marks an Implementation ticket that changes a shared environment other tickets depend on. Story and Task inputs are accepted temporarily, stored as inferred Implementation, and named in the reply.
-- **Errors:** `conflict` (version), `validation`.
+- **Acceptance set at Ready** (DKT-60 FR-109, FR-110; §5.17): an agent's `acceptance` that drops or rewords a line stored when the ticket moved to Ready is refused with `acceptance_protected`; adding and reordering lines pass. `move_acceptance` moves those lines (1-based positions, as `get_item` shows them) and their snapshot to another open ticket in the project.
+- **`producer`** (DKT-60 FR-112; §5.17): on an Epic, records you as its producer, with the time and your session.
+- **Errors:** `conflict` (version; or another producer is recorded and live), `validation`, `acceptance_protected`.
 
 #### `set_status`
 **Description:** "Move an item. Docket enforces the allowed moves and their gates (not_declared, design_review, release_gates). Closing as done: pass changed_files and branch. Hand off for review with submit_packet. Details: docket-worker reference status-moves."
@@ -632,7 +636,7 @@ The format for each tool below:
 ### 5.4 Claiming and runs
 
 #### `claim_lead`
-**Description:** "Claim an item as its lead before working on it. Pass workspace, branch, brief and docket-check's output as instructions. Returns run_id: pass it on every call. Errors: conflict, seam_conflict, design_review: take other work."
+**Description:** "Claim an item as its lead before working on it. Pass workspace, branch, brief and docket-check's output as instructions. Returns run_id: pass it on every call. Errors: conflict, seam_conflict, design_review, producer_cannot_lead: take other work."
 - **Input:** `id`, `agent_label?` (≤ 40, for example `orca-w3`), `workspace?: { host?, repo?, path?, branch?, base_ref?, base_sha? }`, `orchestrator?: { name, dispatch_id?, task_id?, run_id?, session_id }` (the coordinator's server-issued `whoami` ID; its GET stream must be open), `brief?` (text, ≤ 20,000) or `brief_document_version_id?`, `external?` (≤ 2 KB JSON), `instructions?: { install_id?, files: [{ key, sha256, content? }] }` (decision 30: the output of the installed `docket-check` script; `content` ≤ 50,000 only for files that differ from the manifest), `branch?` (decision 36: ≤ 200, the branch the conflict radar trial-merges; defaults to `workspace.branch`), `producer?` (decision 42: ≤ 40, the stable owner of the story across worker handoffs).
 - **`instructions` limits** (B26 resolutions): strict; `files` holds 0–60 entries (0–20 until decision 66 made each skill reference a file of its own; empty, with `install_id`, means every installed file is missing); `key` is `agents_block`, `skill:<name>`, or `skill:<name>--<topic>` for a skill reference (decision 66); `sha256` is 64 hex characters, either case (compared lowercased); `content` is 0–50,000 characters, not trimmed. `start_run` doesn't take it.
 - **`agent_files_update?`** (decision 56; BUILD_SPEC §5.39): one line, only when the install named in `instructions` is behind and the project's main install isn't already current. It says who takes the update and gives the exact command. Workers tell their coordinator.
@@ -644,6 +648,7 @@ The format for each tool below:
   - `design_review` (decision 39; §5.15) with `details: { review_id, state, parts }`: the item changes an approved design and the owner hasn't approved it. Pause this item and take other work.
   - `project_paused` (decision 53; BUILD_SPEC §5.37) with `details: { project, reason, decision_id, paused_by, paused_at, ask }`: the owner paused this project, including for resuming a claim on an In progress item with no lead. Ask the owner, or take work from another project.
   - `epic_not_ready` (decision 58; BUILD_SPEC §5.41) with `details: { epic, unshaped: [{ id, title, status }], ways_forward: ['shape', 'known_gaps', 'move', 'remove'] }`: claiming an epic that is Ready or Planning while any of its non-archived tickets is in Inbox or Planning. The message names them and the four ways forward: finish shaping, propose known gaps for the owner's approval, move the ticket to the epic it belongs in, or take it out of the epic. Canceled tickets don't count. Resuming a claim on an epic already In progress is never refused for this, and claiming an ordinary ticket is unchanged.
+  - `producer_cannot_lead` (DKT-60 FR-113; §5.17) with `details: { epic, producer, matched_by: 'label'|'self_named', ways_forward: ['dispatch', 'ask_owner_solo_mode'] }`: you are the producer of an open epic in this project and the ticket isn't an Epic or Release. Start a separate implementer with `producer: <your name>`, or ask the owner to turn on solo mode.
   - `seam_conflict` (decisions 36 and 39; §5.15) with `details: { with: string[], parts: string[], outcome?: 'sequence' }`: the item's declared parts collide with another item in flight. The item stays Ready. With `outcome: 'sequence'`, Docket queued it behind those items with a `merged` blocker; without it, the owner is asked once per pair. Overlaps that can safely run together don't refuse the claim.
 
 #### `release_lead`
@@ -744,10 +749,11 @@ The format for each tool below:
 - **Output:** `{ human_review: HumanReviewItem[] }`.
 
 #### `update_human_review`
-**Description:** "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added items are the owner's."
-- **Input:** `id`, `hr_item_id`, `expected_version`, `text?` or `remove?: true`.
-- **Output:** `{ human_review: HumanReviewItem[] }`.
-- **Errors:** `forbidden` (owner-added or locked), `conflict`.
+**Description:** "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added and set-at-Ready items are the owner's: use move_to_check."
+- **Input:** `id`, `hr_item_id`, `expected_version`, and one of `text?`, `remove?: true` or `move_to_check?: { check, reason }` (each ≤ 500; DKT-60, §5.17).
+- **Output:** `{ human_review: HumanReviewItem[], review_move? }`. `review_move: { id, hr_item_id, state }` is the pending move `move_to_check` filed.
+- **`move_to_check`** (DKT-60 FR-107; §5.17): proposes moving the item to the agent check `check`, for the owner to approve on Needs you. Approval removes the item and adds the check as a pending agent check, as the owner, in one undoable write. Refused for a Release's accept item.
+- **Errors:** `forbidden` (owner-added or locked), `review_item_protected` (DKT-60 FR-106: set at Ready, owner-added, or a Release's accept item), `conflict`.
 
 ### 5.6 Evidence
 
@@ -777,9 +783,9 @@ The format for each tool below:
 ### 5.7 Review and the owner
 
 #### `submit_packet`
-**Description:** "Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must be able to verify without asking you. Details: docket-review-packet."
+**Description:** "Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must be able to verify without asking you. No code: built_from_documents. Details: docket-review-packet."
 - **Input:**
-  - `id`, `built_from_commit` (recorded with `report_commit` if not already), `estimate` (for example `"10 min"`);
+  - `id`, `built_from_commit` (recorded with `report_commit` if not already) or `built_from_documents: [{ name, version }]` (DKT-60 FR-115, §5.17: document versions on the item, for a Design or Exploration ticket or a Release whose epic changed no code), `estimate` (for example `"10 min"`);
   - `hr_item_ids?` (defaults to every declared item);
   - `how: string[]` (1–15 steps);
   - `checked: [{ text, provenance, evidence }]`;
@@ -1129,6 +1135,24 @@ Every problem says what's wrong, what fixes it and who acts, in the words the ow
 
 > **Decision 48 (B60):** the critical path and worktree cleanup views are owner UI reads (BUILD_SPEC §5.31, §5.32). They add no MCP tool or field, so the tool list and its token budgets are unchanged.
 
+### 5.17 The default workflow's guardrails, slice 1 (DKT-60)
+
+The rules the default workflow says a project "may not override" are enforced by the server (DKT-60 FR-101–FR-115; DKT-57 guardrails.md; BUILD_SPEC §5.48). No tool is added: four fields, three error codes and two Problem kinds. The contract landed first (DKT-63); until each rule's ticket lands, its field answers `unavailable` "<field> is not available yet" and changes nothing.
+
+**Workflow switches** (FR-101, FR-102, FR-103). The server reads only a `## Switches` block in the project's saved Workflow notes: `Ready authority: owner|producer|planners`, `Solo mode: off|on`, `Epic run cap: 1–20`. Only lines under the first such heading count, keys match without regard to case, unknown keys are ignored, and a key left out takes Docket's default. Notes without the block take Docket's default (producer, off, 4); no notes take owner-only defaults (owner, off, and the configured cap); an unreadable value takes the strict default (owner, off, 4) and raises the owner Problem `workflow_switch_unreadable`, naming the line. Only the owner saves notes, so a proposal changes nothing until approved. `get_context` prints the switches and their source on one always-kept line, `rules: Workflow notes v3 · Ready by producer · solo off · epic run cap 4`, or `rules: none · owner-only defaults apply`; a key left out is marked `(default)` and an unreadable one `(line N unreadable)`.
+
+**No Workflow notes** (FR-105): the owner Problem `workflow_missing` is raised once the project has a ticket Ready or In progress and no non-empty notes. An acknowledgement holds until the notes become empty again; saving notes clears it.
+
+**Human review items stay put** (FR-106, FR-107, FR-108). An agent's `update_human_review` `remove` or `text` is refused with `review_item_protected` when the item is a Release's accept item (`why: 'release_accept'`), existed when its ticket moved to Ready (`set_at_ready`), or was added by the owner (`owner_added`). Before Ready, an agent may still change items it declared itself, matched by client and label. `move_to_check: { check, reason }` files a pending move instead, which the owner approves, keeps, or approves together with the project's other pending moves; events `review_move.filed` and `review_move.decided`. Every Release has one item `kind: 'release_accept'`, "Accept or defer this release for real users", added by Docket; only the owner can remove it.
+
+**Acceptance set at Ready** (FR-109, FR-110). Every move from Planning to Ready stores the acceptance lines. An agent's `update_item` that drops or rewords one (ignoring case, spacing and trailing punctuation) is refused with `acceptance_protected`, and an `apply_batch` holding one is refused whole. `update_item { move_acceptance: { lines, to } }` moves lines and their snapshot to another open ticket in the project and settles a matching partial exit as `moved`; a split carries the moved lines' snapshot. The owner's edits are free and replace the snapshot.
+
+**The producer doesn't implement** (FR-112, FR-113, FR-114). `update_item { id: <epic>, producer }` records the epic's producer with the time and the caller's session (event `item.producer_recorded`). An agent may set it while it is empty, when it names itself again, or once the recorded producer's session has been silent past the producer grace; otherwise `conflict` names the current producer. The owner may always set or clear it. With solo mode off, `claim_lead` on a ticket that isn't an Epic or Release is refused with `producer_cannot_lead` when the claimant is the producer of any open epic in the project, by label (ignoring case, `-` and `_`) or by naming itself as its own `producer`; a claim from the recorded producer's session under another label is allowed and its `claim.granted` event carries `producer_session: true`. The owner's claims and unlabelled claims are never refused.
+
+**Commitless packets** (FR-115). `submit_packet` takes `built_from_documents: [{ name, version }]` instead of `built_from_commit` for a Design or Exploration ticket, or a Release whose epic changed no code. The owner sees the named document versions on the packet and decides each item as usual.
+
+**Tool list.** The four fields and their copy added 194 text-only tokens (11,942 → 12,136) and 202 structured (16,108 → 16,310); each cap rose by exactly that (dec_01M8MQCFHR8N0446FSWGH1ZNBN; BUILD_SPEC §14 decision 70).
+
 ## 6. Errors
 
 Every error is returned as a tool result: `isError: true`, a `text` block holding the message, and `structuredContent: ToolError`. Messages are one or two sentences: what happened, then what to do.
@@ -1147,6 +1171,9 @@ Every error is returned as a tool result: `isError: true`, a `text` block holdin
 | `design_review` | Decision 39: claiming, starting or closing an item whose change to an approved design the owner hasn't approved (§5.15) | "GF-312 changes an approved design (Decision 12) and is waiting for the owner. Don't claim it: pause this item's work and pick other work. Other items aren't affected." | `details.review_id`, `details.state`, `details.parts` |
 | `project_paused` | Decision 53: a new claim, a coordinator's resume, or new work under a parked run while the owner has the project paused (BUILD_SPEC §5.37) | "The owner paused RCP: waiting on legal. Nothing new can start here until the owner resumes it, so ask the owner or take work from another project." | `details: { project, reason, decision_id, paused_by, paused_at, ask }` |
 | `epic_not_ready` | Decision 58: claiming an epic that is Ready or Planning, or moving it to In progress, while any of its tickets is in Inbox or Planning (BUILD_SPEC §5.41) | "Epic GF-1 can't start: 2 of its tickets aren't Ready yet: GF-3 (Planning), GF-5 (Inbox). Every ticket must be at least Ready before an epic starts. For each one: finish shaping it and move it to Ready; or propose its known gaps for the owner's approval (update_item known_gaps, then set_status ready); or move it to the epic it belongs in (update_item epic); or take it out of this epic (update_item epic: null)." | `details: { epic, unshaped, ways_forward }` |
+| `producer_cannot_lead` | DKT-60 FR-113: the producer of an open epic in the project claims a ticket that isn't an Epic or Release, with solo mode off (§5.17). HTTP 403 | "You are DKT-3's producer, so you don't lead DKT-38 yourself. Start a separate implementer for it with producer: dkt-3-producer. If nothing can start agents in this project, ask the owner to turn on solo mode in the Workflow notes." | `details: { epic, producer, matched_by, ways_forward }` |
+| `review_item_protected` | DKT-60 FR-106: an agent removes, rewords or moves a human review item that is a Release's accept item, existed when its ticket moved to Ready, or was added by the owner (§5.17). HTTP 403 | "hr_… on DKT-4 was set when the ticket was readied, so only the owner can remove it. To propose moving it, pass move_to_check with the agent check that replaces it." | `details: { hr_item_id, why, ways_forward }` (`why`: `release_accept`, `set_at_ready` or `owner_added`) |
+| `acceptance_protected` | DKT-60 FR-109: an agent's `update_item` (or an `apply_batch` holding one) drops or rewords an acceptance line stored when the ticket moved to Ready (§5.17). HTTP 400 | "DKT-12's acceptance line "…" was set when it was readied, so it can't be deleted. Move it to the ticket that will do it (move_acceptance or split), or report a partial exit." | `details: { missing, ways_forward }` |
 | `release_gates` | Decision 67: a Release cannot move to Review or Done until every other epic ticket, bug, gap, partial exit and Release checklist item is settled (BUILD_SPEC §5.47) | "GF-12 is the Release of epic GF-1, so it can't move to Done yet: 2 bugs open: GF-20, GF-21. For each open ticket: finish it; or move it out of the epic; or cancel it with a reason." | `details: { epic, release, gates, ways_forward? }` |
 
 JSON-RPC protocol errors (malformed requests, unknown tool) follow the MCP spec and are separate from these.

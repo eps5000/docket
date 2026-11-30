@@ -142,7 +142,7 @@ describe('0009_step_details', () => {
     const migrated = openDb(copy);
     try {
       migrateDb(migrated);
-      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 37, expected: 37 });
+      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 38, expected: 38 });
       const after = steps(migrated);
       expect(after).toEqual(
         before.map((row) => ({ ...row, details_md: null, source: null, details_version: 0 })),
@@ -186,6 +186,11 @@ describe('0009_step_details', () => {
                 known_gaps: _kg,
                 finish_line: _fl,
                 shaping: _sh,
+                ready_acceptance: _ra,
+                producer: _dkt60Producer,
+                producer_at: _dkt60ProducerAt,
+                producer_session: _dkt60ProducerSession,
+                built_from_documents: _bd,
                 criteria_changed_at: _cc,
                 withdrawn_at: _wa,
                 withdrawn_by: _wb,
@@ -222,7 +227,7 @@ describe('0009_step_details', () => {
 
       // Migrating again is a no-op.
       migrateDb(migrated);
-      expect(migrationStatus(migrated).applied).toBe(37);
+      expect(migrationStatus(migrated).applied).toBe(38);
     } finally {
       migrated.sqlite.close();
     }

@@ -24,6 +24,8 @@ anchors:
   - problems.agent_files_drift
   - problems.radar_conflict
   - problems.idle_ticket
+  - problems.workflow_missing
+  - problems.workflow_switch_unreadable
   - needs-you.shared-questions
   - needs-you.agent-problems
   - needs-you.resolutions
@@ -96,6 +98,8 @@ Each choice reaches the agent as a note from you, and in its context. Each also 
 | Out of date with main | An agent | Rebase onto main, or split into short story PRs. If the branch is an old draft, use **Not an active branch**. |
 | Heading for a merge conflict (two items' branches) | An agent | Neither stops. Docket says which merges first, and the other rebases on it. Pairs that only conflict because a branch is out of date with main aren't listed: fixing that fixes them. |
 | In progress, but nobody is on it | You | A ticket has been In progress for 3 days with no agent, no run and no activity. **Decide…**: move it to Ready so any agent can pick it up, to Planning to reshape it, or to Inbox; cancel it; or clear its old branches and keep it In progress. Meanwhile the conflict radar ignores its branches, and conflicts it had clear with "the other ticket is idle". Any agent working on it again makes it live. |
+| No Workflow notes | You | The project has a ticket Ready or In progress but no Workflow notes, so owner-only defaults apply: only you move work to Ready, producers don't implement, and review items and Ready criteria stay. **Open Workflow notes** and save them, starting from Docket's default. Acknowledging it quiets Needs you until the notes are emptied again. |
+| A switch Docket can't read | You | A line in the notes' **Switches** block has a value Docket can't read, so that switch takes its strict default (Ready by you, solo mode off, epic run cap 4). Fix the line it names: Ready authority is owner, producer or planners; Solo mode is off or on; Epic run cap is a whole number from 1 to 20. |
 | Lead agent silent (stale) | You or your coordinator | Check whether the agent is still running. If it stopped, release its claim. See [Run states](/help/run-states). |
 | Lead run failed | You or your coordinator | Read the error in Activity, then restart the work or move it back to Ready. |
 | Parked a long time | Your coordinator first | Check it's still waiting for something real; resume it or release its claim. |

@@ -257,6 +257,27 @@ export type HumanReviewState = (typeof HUMAN_REVIEW_STATES)[number];
 export const ADDED_BY = ['owner', 'agent'] as const;
 export type AddedBy = (typeof ADDED_BY)[number];
 
+/**
+ * DKT-60 FR-108: a human review item's kind. `release_accept` is the one item
+ * every Release gets from Docket; agents can't edit, remove or move it. Null
+ * (stored) for every other item.
+ */
+export const HR_ITEM_KINDS = ['release_accept'] as const;
+export type HrItemKind = (typeof HR_ITEM_KINDS)[number];
+
+/** DKT-60 FR-108: the text of a Release's accept item. */
+export const RELEASE_ACCEPT_TEXT = 'Accept or defer this release for real users';
+
+/**
+ * DKT-60 FR-107: an agent's proposal to move a human review item to an agent
+ * check. `pending` waits on the owner's Needs you; `approved` removed the item
+ * and added the check; `kept` left it as review.
+ */
+export const REVIEW_MOVE_STATES = ['pending', 'approved', 'kept'] as const;
+export type ReviewMoveState = (typeof REVIEW_MOVE_STATES)[number];
+export const REVIEW_MOVE_DECISIONS = ['approve', 'keep'] as const;
+export type ReviewMoveDecision = (typeof REVIEW_MOVE_DECISIONS)[number];
+
 // ---- Packets and review ----
 
 export const PACKET_STATES = ['open', 'decided', 'withdrawn'] as const;
@@ -586,6 +607,8 @@ export const EVENT_TYPES = [
   'item.unarchived',
   // Decision 48 (B61): a ticket was split; recorded on the original
   'item.split',
+  // DKT-60 FR-112: an epic's producer was recorded, refreshed, taken over or cleared
+  'item.producer_recorded',
   // Links and projects
   'link.added',
   'link.removed',
@@ -601,6 +624,9 @@ export const EVENT_TYPES = [
   'human_review.declared',
   'human_review.updated',
   'human_review.removed',
+  // DKT-60 FR-107: an agent filed a move of a review item to an agent check; the owner decided it
+  'review_move.filed',
+  'review_move.decided',
   // Claims and runs (heartbeats are not events)
   'claim.granted',
   'claim.rejected',
@@ -768,6 +794,8 @@ export const OBJECT_KINDS = [
   'resolution',
   /** Decision 39: the owner's review of a declared change to an approved design. */
   'design_review',
+  /** DKT-60 FR-107: a pending move of a human review item to an agent check. */
+  'review_move',
 ] as const;
 export type ObjectKind = (typeof OBJECT_KINDS)[number];
 

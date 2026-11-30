@@ -260,6 +260,13 @@
       "when": 1795832864452,
       "tag": "0036_owner_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1796001890078,
+      "tag": "0037_dkt60_slice1",
+      "breakpoints": true
     }
   ]
 }
