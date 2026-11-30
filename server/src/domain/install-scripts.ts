@@ -231,7 +231,7 @@ done
 # absent, and never in the manifest, so later edits are the project's own.
 if [ -f "$here/seeds.txt" ]; then
   while IFS= read -r f; do
-    case $f in ''|/*|*..*|*[!A-Za-z0-9._/-]*|.claude/*|.codex/*|.agents/*|.git/*) continue ;; esac
+    case $f in ''|/*|../*|*/../*|./*|*/./*|*[!A-Za-z0-9._/-]*|.claude/*|.codex/*|.agents/*|.git/*) continue ;; esac
     if [ -e "$base/$f" ]; then
       echo "  kept $f (it exists; Docket writes it only once)"
     else
@@ -527,7 +527,7 @@ foreach ($p in $rkeep) {
 $st = Join-Path $Here 'seeds.txt'
 if (Test-Path -LiteralPath $st -PathType Leaf) {
   foreach ($f in [IO.File]::ReadAllLines($st)) {
-    if ($f -cnotmatch '^[A-Za-z0-9._/-]+$' -or $f.Contains('..') -or $f -cmatch '^(\\.claude|\\.codex|\\.agents|\\.git)/') { continue }
+    if ($f -cnotmatch '^[A-Za-z0-9._/-]+$' -or $f -cmatch '(^|/)\\.\\.?(/|$)' -or $f -cmatch '^(\\.claude|\\.codex|\\.agents|\\.git)/') { continue }
     $dst = Join-Path $Base $f
     if (Test-Path -LiteralPath $dst) { "  kept $f (it exists; Docket writes it only once)"; continue }
     $sd = Split-Path -Parent $dst
