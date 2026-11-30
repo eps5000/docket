@@ -485,10 +485,13 @@ export function createDigestService(deps: ServiceDeps): DigestService {
       const admission = runAdmission(r.db, deps.config, input.project, null);
       const epicCounts = sql
         .prepare(
-          `SELECT i.epic_id AS epic, count(*) AS active FROM runs r JOIN items i ON i.id = r.item_id
-           WHERE i.project_key = ? AND i.epic_id IS NOT NULL AND i.type != 'Epic'
-             AND r.is_lead = 1 AND r.state IN ('open', 'needs_input')
-           GROUP BY i.epic_id ORDER BY active DESC, i.epic_id`,
+          `SELECT e.id AS epic, count(r.id) AS active FROM items e
+           LEFT JOIN items i ON i.epic_id = e.id AND i.type != 'Epic'
+           LEFT JOIN runs r ON r.item_id = i.id AND r.is_lead = 1
+             AND r.state IN ('open', 'needs_input')
+           WHERE e.project_key = ? AND e.type = 'Epic' AND e.archived_at IS NULL
+             AND e.status NOT IN ('done', 'canceled')
+           GROUP BY e.id ORDER BY active DESC, e.id`,
         )
         .all(input.project) as { epic: string; active: number }[];
       const shown = epicCounts.slice(0, 4).map(({ epic, active }) => `${epic} ${active} active`);

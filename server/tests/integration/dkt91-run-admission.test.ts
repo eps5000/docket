@@ -152,4 +152,11 @@ describe('DKT-91 run admission', () => {
       );
     }
   });
+
+  it('names an open epic with zero active runs in the admission line', () => {
+    const e = epic();
+    expect(d.services.digest.get(d.read(), { project: 'RCP' }).admission).toBe(
+      `3 per epic (config) · 2 global (config) · ${e} 0 active`,
+    );
+  });
 });
