@@ -1,29 +1,4 @@
-/* Updating Docket from its UI (DKT-100; UI_SPEC §6.7f): the notice, the card and the dialogs. */
-
-/* The notice: a slim bar under the header. */
-.tl .updnotice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-  padding: 6px 20px;
-  font-size: 12.5px;
-  background: var(--info-soft);
-  color: var(--info);
-  border-bottom: 1px solid var(--line);
-}
-.tl .updnotice a {
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.tl .updnotice .btn {
-  color: var(--ink);
-}
-.tl .updnotice.upd-notice-failed {
-  background: var(--bad-soft);
-  color: var(--bad);
-}
+/* Updating Docket from its UI (DKT-100; UI_SPEC §6.7f): the card and dialogs. */
 
 /* The card. */
 .tl [data-card='updates'] .kv {
