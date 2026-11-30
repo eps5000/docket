@@ -54,3 +54,42 @@ export function readMainManifests(
   }
   return out;
 }
+
+/**
+ * DKT-60 FR-209: where the project's constitution is, in the order the helper
+ * tries them on main: the path recorded at the kit approval, else
+ * `docs/CONSTITUTION.md`, else Spec Kit's `.specify/memory/constitution.md`
+ * (DKT's until DKT-96 moves it).
+ */
+export const CONSTITUTION_FALLBACK_PATHS = [
+  'docs/CONSTITUTION.md',
+  '.specify/memory/constitution.md',
+] as const;
+
+const CONSTITUTION_PATH_RE = /^[A-Za-z0-9._/-]{1,300}$/;
+
+export function constitutionRequest(recorded: string | null): { paths: string[] } {
+  const own =
+    recorded && CONSTITUTION_PATH_RE.test(recorded) && !recorded.split('/').includes('..')
+      ? recorded.replace(/^\.\//, '')
+      : null;
+  return { paths: own ? [own] : [...CONSTITUTION_FALLBACK_PATHS] };
+}
+
+/** The constitution on main as the helper last read it; `unknown` without fresh facts. */
+export type MainConstitution =
+  | { state: 'unknown' }
+  | { state: 'absent' }
+  | { state: 'present'; path: string; starter: string | null };
+
+export function readMainConstitution(
+  db: Db,
+  project: { key: string; repo_path: string | null; main_branch: string },
+  now: string,
+): MainConstitution {
+  if (!project.repo_path || !validBranch(project.main_branch)) return { state: 'unknown' };
+  const c = freshHostGit(db, project, now)?.constitution;
+  if (!c || c.state === 'unknown') return { state: 'unknown' };
+  if (c.state === 'absent' || !c.path) return { state: 'absent' };
+  return { state: 'present', path: c.path, starter: c.starter };
+}

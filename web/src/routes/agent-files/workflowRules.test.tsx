@@ -110,7 +110,7 @@ describe('the install dialog (FR-105)', () => {
     expect(warning.textContent).toBe(
       'Recipe App has no Workflow notes, so owner-only defaults apply.',
     );
-    expect(screen.getByRole('button', { name: 'Open Workflow notes' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Review the kit' })).toBeTruthy();
   });
 
   it("doesn't warn once the project has notes", async () => {
