@@ -54,6 +54,7 @@ import {
   type ForYouRow,
   type Item,
   type ItemDetailResponse,
+  type ItemActivityPageResponse,
   type ItemSummary,
   type LeadParked,
   type LinkEdge,
@@ -167,6 +168,25 @@ function keptDecisions(kept: string | null): { decision_ids?: string[] } {
   } catch {
     return {};
   }
+}
+/** One activity page, newest first; the sequence is stable while newer events arrive. */
+function activityRows(db: Db, itemId: string, limit: number, before?: number): ActivityRow[] {
+  const cursorFilter = before === undefined ? '' : ' AND e.seq < ?';
+  const args = before === undefined ? [itemId, limit] : [itemId, before, limit];
+  return (
+    db.sqlite
+      .prepare(
+        `SELECT ${EVENT_COLUMNS}, e.project_key, json_extract(e.data, '$.kept') AS kept
+         FROM ${EVENT_FROM} WHERE e.item_id = ?${cursorFilter} ORDER BY e.seq DESC LIMIT ?`,
+      )
+      .all(...args) as (StoredEvent & { project_key: string | null; kept: string | null })[]
+  ).map((e) => ({
+    ...eventRow(e),
+    type: e.type as EventType,
+    actor_kind: e.actor_kind,
+    project: e.project_key,
+    ...keptDecisions(e.kept),
+  }));
 }
 /** Ended runs and subagent log entries the Agents table shows, newest first. */
 export const AGENTS_ENDED_LIMIT = 50;
@@ -2019,22 +2039,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
         return { ...v, changes };
       });
 
-      const activity: ActivityRow[] = (
-        sql
-          .prepare(
-            `SELECT ${EVENT_COLUMNS}, e.project_key, json_extract(e.data, '$.kept') AS kept FROM ${EVENT_FROM} WHERE e.item_id = ? ORDER BY e.seq DESC LIMIT ?`,
-          )
-          .all(row.id, ACTIVITY_LIMIT) as (StoredEvent & {
-          project_key: string | null;
-          kept: string | null;
-        })[]
-      ).map((e) => ({
-        ...eventRow(e),
-        type: e.type as EventType,
-        actor_kind: e.actor_kind,
-        project: e.project_key,
-        ...keptDecisions(e.kept),
-      }));
+      const activity = activityRows(r.db, row.id, ACTIVITY_LIMIT);
 
       const packet = item.packets.find((p) => p.state === 'open');
       const open_packet = packet
@@ -2148,6 +2153,25 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
         ...(release ? { release } : {}),
         ...(releaseHold ? { release_hold: releaseHold } : {}),
       };
+    },
+
+    itemActivity(r, input): ItemActivityPageResponse {
+      const row = requireItem(r.db, input.id);
+      const cursor = input.cursor;
+      let before: number | undefined;
+      if (cursor !== undefined) {
+        before = Number(cursor);
+        if (!/^[1-9]\d*$/.test(cursor) || !Number.isSafeInteger(before)) {
+          throw new ToolError(
+            'validation',
+            'Activity cursor must be a positive event number; use a cursor from the previous page.',
+          );
+        }
+      }
+      const rows = activityRows(r.db, row.id, input.limit + 1, before);
+      const hasMore = rows.length > input.limit;
+      const activity = rows.slice(0, input.limit);
+      return { activity, next_cursor: hasMore ? activity.at(-1)!.cursor : null };
     },
 
     agents(r, input): AgentsResponse {

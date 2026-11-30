@@ -40,6 +40,9 @@ export function readRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
   defineRoute(api, 'items.get', deps, ({ services, read, params }) =>
     services.views.itemDetail(read, params),
   );
+  defineRoute(api, 'items.activity', deps, ({ services, read, params, query }) =>
+    services.views.itemActivity(read, { ...params, ...query }),
+  );
 
   // Decision 48: the longest chain of open blockers to a goal.
   defineRoute(api, 'items.criticalPath', deps, ({ services, read, params }) =>

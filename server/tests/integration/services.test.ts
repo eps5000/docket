@@ -170,6 +170,7 @@ describe('the service stubs', () => {
       'brief',
       'work',
       'itemDetail',
+      'itemActivity',
       'agents',
       'runCustody',
       'settings',
