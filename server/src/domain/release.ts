@@ -21,6 +21,10 @@
  * exits in the epic; its own checklist (work steps and agent checks) done.
  *
  * **The epic closes when its Release is done** (`closeEpicWithRelease`).
+ *
+ * **Its accept-or-defer item** (DKT-60 FR-108): a Release gets its one
+ * `release_accept` human review item when it is created here or a ticket is
+ * retyped into it (`ensureReleaseAccept`); the startup backfill covers the rest.
  */
 import {
   OPEN_STATUSES,
@@ -40,6 +44,7 @@ import {
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { openPartialExit } from './exit-reports.js';
+import { ensureReleaseAccept } from './human-review.js';
 import { allocateItemId } from './ids.js';
 import { activeLead, callerName, currentSteps, checkRows, type ItemRow } from './model.js';
 import { onItemClosed } from './shared-changes.js';
@@ -340,6 +345,8 @@ export function createReleaseFor(
     data: { status: 'inbox', release_of: epic.id, labels_created: [] },
     objects: [{ kind: 'item', id: epic.id }],
   });
+  // DKT-60 FR-108: every Release carries one accept-or-defer item for the owner.
+  ensureReleaseAccept(w, id);
   return id;
 }
 
@@ -354,6 +361,9 @@ export function makeRoomForRelease(
   epicId: string,
   item: { id?: string },
 ): string | null {
+  // DKT-60 FR-108: a ticket retyped into the Release gets its accept item (a new ticket's
+  // row doesn't exist yet; the startup backfill gives it one).
+  if (item.id && w.get('items', item.id)) ensureReleaseAccept(w, item.id);
   const current = releaseOf(w.db, epicId);
   if (!current || current.id === item.id) return null;
   const info = typeInfoOf(current.type_info);

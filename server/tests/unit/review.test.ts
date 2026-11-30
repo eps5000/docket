@@ -90,7 +90,7 @@ describe('human review items', () => {
     );
   });
 
-  it('agents get forbidden on owner-added items; the owner may change agent-added ones', () => {
+  it('owner-added items are protected from agents; the owner may change agent-added ones', () => {
     const t = newTicket(d);
     const [agentItem] = declare(d, t, [TWO[0]!]);
     const ownerItem = owner<{ id: string }>(d, (w, s) =>
@@ -105,9 +105,10 @@ describe('human review items', () => {
           expected_version: 1,
           text: 'x',
         }),
-      'forbidden',
+      'review_item_protected',
     );
     expect(err.message).toContain('only the owner can change it');
+    expect(err.details).toMatchObject({ why: 'owner_added' });
     owner(d, (w, s) =>
       s.humanReview.ownerUpdate(w, {
         id: t.id,

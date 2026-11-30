@@ -14,6 +14,7 @@ import { parseSetCookies } from '../integration/harness.js';
 import {
   expectConflict,
   expectForbidden,
+  expectToolError,
   expectNotFound,
   expectOk,
   expectValidation,
@@ -380,7 +381,7 @@ describe('review tool errors (FR-026)', () => {
     expectNotFound(await h.call('submit_packet', { ...base, id: 'RCP-99', run_id: undefined }));
   });
 
-  it('update_human_review: forbidden on owner-added and locked items, conflict on a stale version', async () => {
+  it('update_human_review: protected owner-added items, forbidden locked ones, conflict on a stale version', async () => {
     h = await startHarness();
     const api = await ownerApi(h);
     const added = await api('POST', '/api/items/RCP-14/human-review', {
@@ -389,16 +390,18 @@ describe('review tool errors (FR-026)', () => {
     expect(added.status).toBe(200);
     const ownerItem = added.body.hr_item as { id: string; version: number; added_by: string };
     expect(ownerItem.added_by).toBe('owner');
-    expect(
-      expectForbidden(
-        await h.call('update_human_review', {
-          id: 'RCP-14',
-          hr_item_id: ownerItem.id,
-          expected_version: 1,
-          text: 'x',
-        }),
-      ).message,
-    ).toContain('owner');
+    // DKT-60 FR-106: an owner-added item is protected, and the refusal says why.
+    const protectedErr = expectToolError(
+      await h.call('update_human_review', {
+        id: 'RCP-14',
+        hr_item_id: ownerItem.id,
+        expected_version: 1,
+        text: 'x',
+      }),
+      'review_item_protected',
+    );
+    expect(protectedErr.message).toContain('added by the owner');
+    expect(protectedErr.details).toMatchObject({ why: 'owner_added' });
     const own = (
       (ok(await h.call('declare_human_review', { id: 'RCP-14', items: ['Read the export.'] })) as S)
         .human_review as { id: string; text: string }[]

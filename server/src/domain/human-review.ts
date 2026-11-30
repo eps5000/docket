@@ -14,17 +14,43 @@
  *   it and it later gets approved" (§5.6) happens.
  * - An item that was in an earlier packet round can be edited but not
  *   removed: removing it would delete that round's record (FR-054).
+ *
+ * DKT-60 (FR-106-FR-108; BUILD_SPEC §5.48; MCP_SPEC §5.17): review items stay put.
+ * - An agent's remove or text edit is refused with `review_item_protected`
+ *   when the item is its Release's accept item (`release_accept`), existed
+ *   when its ticket moved to Ready (`set_at_ready`, from the
+ *   `item.status_changed` events, so it holds for items declared before this
+ *   rule), or was added by the owner (`owner_added`). Otherwise only its
+ *   author may change it, matched by client and label (not the client alone).
+ * - `move_to_check` files a pending `review_moves` row instead. The owner
+ *   approves it (the item removed as the owner and the check added as a
+ *   pending agent check, one undoable write), keeps it, or approves every
+ *   listed pending move in a project at once. Never for the accept item.
+ * - Every Release carries one `release_accept` item, "Accept or defer this
+ *   release for real users", added by Docket (`ensureReleaseAccept`); only
+ *   the owner can remove it, and the startup backfill doesn't bring back one
+ *   the owner removed.
  */
-import { ToolError, type HumanReviewItem } from '@docket/shared';
-import type { Db } from '../db/client.js';
 import {
-  notAvailableYet,
-  notImplemented,
-  type HumanReviewService,
-  type ServiceDeps,
-} from './contracts.js';
+  RELEASE_ACCEPT_TEXT,
+  ToolError,
+  type HrItemKind,
+  type HumanReviewItem,
+  type ReviewMoveRow,
+} from '@docket/shared';
+import type { Db } from '../db/client.js';
+import type { HumanReviewService, ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
-import { addedBy, assertCallerRun, callerName, ms, requireItem, type ItemRow } from './model.js';
+import {
+  addedBy,
+  assertCallerRun,
+  callerName,
+  ms,
+  requireItem,
+  summaryOf,
+  windowsOf,
+  type ItemRow,
+} from './model.js';
 import type { InverseOp, WriteContext } from './write.js';
 
 export interface HrRow {
@@ -36,6 +62,8 @@ export interface HrRow {
   added_by: string;
   last_decision: string | null;
   follow_up_item_id: string | null;
+  /** DKT-60 FR-108: `release_accept` on a Release's accept item. */
+  kind?: HrItemKind | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -83,6 +111,7 @@ export function hrView(h: HrRow): HumanReviewItem {
     version: h.version,
     last_decision: parseLastDecision(h.last_decision),
     follow_up_item_id: h.follow_up_item_id,
+    ...(h.kind ? { kind: h.kind } : {}),
   };
 }
 
@@ -212,18 +241,324 @@ function editText(w: WriteContext, item: ItemRow, h: HrRow, text: string, who: s
 
 function removeItem(w: WriteContext, item: ItemRow, h: HrRow, who: string): void {
   if (hasHistory(w, h.id)) throw historyError(h);
-  const inverse = w.remove('hr_items', h.id);
+  // DKT-60 FR-107: a pending move of this item has nothing left to move; the card leaves.
+  const ops: InverseOp[] = pendingMovesOf(w.db, h.id).map((m) =>
+    w.update('review_moves', m.id, { state: 'kept', decided_at: w.now, hr_item_id: h.id }),
+  );
+  ops.push(w.remove('hr_items', h.id));
   w.event({
     type: 'human_review.removed',
     summary: `${who} removed human review ${quote(h.text)} from ${item.id}`,
     item_id: item.id,
     project_key: item.project_key,
-    data: { hr_item_id: h.id, text: h.text },
+    data: { hr_item_id: h.id, text: h.text, ...(h.kind ? { kind: h.kind } : {}) },
+    inverse: ops,
+  });
+}
+
+// ---- Protection (DKT-60 FR-106) ----
+
+export type ProtectedWhy = 'release_accept' | 'set_at_ready' | 'owner_added';
+
+/**
+ * Did `h`'s ticket move to Ready after `h` was declared (any Ready move, by
+ * anyone)? Ordered by event sequence when the declaration has its event, so
+ * two writes in the same millisecond still compare; by time otherwise (an
+ * imported or seeded item).
+ */
+function readiedSinceDeclared(db: Db, h: HrRow): boolean {
+  const declared = db.sqlite
+    .prepare(
+      `SELECT min(seq) AS seq FROM events WHERE item_id = ? AND type = 'human_review.declared'
+         AND EXISTS (SELECT 1 FROM json_each(data, '$.added') WHERE value = ?)`,
+    )
+    .get(h.item_id, h.id) as { seq: number | null };
+  const ready = `SELECT 1 FROM events WHERE item_id = ? AND type = 'item.status_changed'
+      AND json_extract(data, '$.status.new') = 'ready'`;
+  const row =
+    declared.seq !== null
+      ? db.sqlite.prepare(`${ready} AND seq > ? LIMIT 1`).get(h.item_id, declared.seq)
+      : db.sqlite.prepare(`${ready} AND at >= ? LIMIT 1`).get(h.item_id, h.created_at);
+  return row !== undefined;
+}
+
+/** Why an agent may not remove or reword `h`, or null when it may (subject to authorship). */
+export function protectedWhy(db: Db, h: HrRow): ProtectedWhy | null {
+  if (h.kind === 'release_accept') return 'release_accept';
+  if (h.added_by === 'owner') return 'owner_added';
+  if (readiedSinceDeclared(db, h)) return 'set_at_ready';
+  return null;
+}
+
+function protectedError(
+  item: ItemRow,
+  h: HrRow,
+  why: ProtectedWhy,
+  action: 'remove' | 'reword' | 'move',
+): ToolError {
+  const verb = action === 'reword' ? 'change' : action;
+  const message =
+    why === 'release_accept'
+      ? `${h.id} on ${item.id} is the Release's accept-or-defer item, so only the owner can ${verb} it. Leave it for the owner to decide in this ticket's packet.`
+      : `${h.id} on ${item.id} ${why === 'owner_added' ? 'was added by the owner' : 'was set when the ticket was readied'}, so only the owner can ${verb} it. To propose moving it, pass move_to_check with the agent check that replaces it.`;
+  return new ToolError('review_item_protected', message, {
+    details: {
+      hr_item_id: h.id,
+      why,
+      ways_forward:
+        why === 'release_accept' ? ['submit_packet', 'ask_owner'] : ['move_to_check', 'ask_owner'],
+    },
+  });
+}
+
+// ---- Review moves (DKT-60 FR-107) ----
+
+interface MoveRow {
+  id: string;
+  item_id: string;
+  hr_item_id: string | null;
+  step_text: string;
+  check_text: string;
+  reason: string;
+  state: 'pending' | 'approved' | 'kept';
+  requested_by: string;
+  decided_at: string | null;
+  check_id: string | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+function pendingMovesOf(db: Db, hrId: string): MoveRow[] {
+  return db.sqlite
+    .prepare("SELECT * FROM review_moves WHERE hr_item_id = ? AND state = 'pending'")
+    .all(hrId) as MoveRow[];
+}
+
+function moveView(
+  m: MoveRow,
+  item: Pick<ItemRow, 'project_key' | 'title'>,
+  hr: { id: string; text: string } | null,
+): ReviewMoveRow {
+  return {
+    id: m.id,
+    project: item.project_key,
+    item_id: m.item_id,
+    item_title: item.title,
+    hr_item_id: hr?.id ?? m.hr_item_id ?? '',
+    step: hr?.text ?? m.step_text,
+    check: m.check_text,
+    reason: m.reason,
+    state: m.state,
+    requested_by: m.requested_by,
+    requested_at: m.created_at,
+    version: m.version,
+  };
+}
+
+/**
+ * The pending moves the owner's Needs you shows, oldest first: in live
+ * projects, whose step still exists and can still be removed (declared).
+ */
+export function pendingReviewMoves(db: Db, scope: 'all' | string): ReviewMoveRow[] {
+  const rows = db.sqlite
+    .prepare(
+      `SELECT m.*, i.project_key, i.title, h.text AS hr_text FROM review_moves m
+       JOIN items i ON i.id = m.item_id
+       JOIN projects p ON p.key = i.project_key AND p.deleted_at IS NULL
+       JOIN hr_items h ON h.id = m.hr_item_id AND h.state = 'declared'
+       WHERE m.state = 'pending' ${scope === 'all' ? '' : 'AND i.project_key = ?'}
+       ORDER BY m.created_at, m.id`,
+    )
+    .all(...(scope === 'all' ? [] : [scope])) as (MoveRow & {
+    project_key: string;
+    title: string;
+    hr_text: string;
+  })[];
+  return rows.map((r) => moveView(r, r, { id: r.hr_item_id!, text: r.hr_text }));
+}
+
+/** File an agent's proposal to move `h` to an agent check (`update_human_review move_to_check`). */
+function fileMove(
+  w: WriteContext,
+  item: ItemRow,
+  h: HrRow,
+  move: { check: string; reason: string },
+): void {
+  openForReview(item);
+  if (h.state === 'ready') throw lockedError(h);
+  if (h.state !== 'declared') throw decidedError(h);
+  if (hasHistory(w, h.id)) {
+    throw new ToolError(
+      'validation',
+      `${h.id} was in an earlier packet round, so it stays on ${item.id} to keep that round's record. Submit it in the next packet instead.`,
+    );
+  }
+  const pending = pendingMovesOf(w.db, h.id)[0];
+  if (pending) {
+    throw new ToolError(
+      'conflict',
+      `${h.id} already has a pending move (${pending.id}) waiting on the owner. Wait for their decision.`,
+      { current: { move_id: pending.id, state: pending.state, check: pending.check_text } },
+    );
+  }
+  const id = newId('rvm', ms(w.now));
+  const who = callerName(w.db, w.actor);
+  const check = move.check.trim();
+  const inverse = w.insert('review_moves', {
+    id,
+    item_id: item.id,
+    hr_item_id: h.id,
+    step_text: h.text,
+    check_text: check,
+    reason: move.reason.trim(),
+    state: 'pending',
+    requested_by: who,
+    version: 1,
+  });
+  w.event({
+    type: 'review_move.filed',
+    summary: `${who} asked the owner to move human review ${quote(h.text)} on ${item.id} to an agent check`,
+    item_id: item.id,
+    project_key: item.project_key,
+    data: { move_id: id, hr_item_id: h.id, check, reason: move.reason.trim() },
+    objects: [{ kind: 'review_move', id }],
     inverse: [inverse],
   });
 }
 
-export function createHumanReviewService(_deps: ServiceDeps): HumanReviewService {
+function requireMove(w: WriteContext, moveId: string, expected?: number): MoveRow {
+  if (!w.get('review_moves', moveId)) {
+    throw new ToolError('not_found', `No review move ${moveId}. Reload Needs you.`);
+  }
+  return w.checkVersion('review_moves', moveId, expected) as unknown as MoveRow;
+}
+
+function settledError(m: MoveRow): ToolError {
+  return new ToolError(
+    'conflict',
+    `That move was already ${m.state === 'approved' ? 'approved' : 'kept as review'}. Reload Needs you.`,
+    { current: { move_id: m.id, state: m.state } },
+  );
+}
+
+/**
+ * Approve `m`, as the owner, in this write: the check is added as a pending
+ * agent check, the move recorded as approved, then the item removed. The
+ * events come in that order so undo (newest first) restores the item before
+ * the move points at it again. Returns the check's ID.
+ */
+function approveMove(deps: ServiceDeps, w: WriteContext, m: MoveRow): string {
+  const item = requireItem(w.db, m.item_id);
+  const h = m.hr_item_id ? (w.get('hr_items', m.hr_item_id) as HrRow | undefined) : undefined;
+  if (!h) {
+    throw new ToolError(
+      'conflict',
+      `The review step “${m.step_text}” is no longer on ${item.id}. Keep as review to clear the card.`,
+      { current: { move_id: m.id, state: m.state } },
+    );
+  }
+  if (h.state === 'ready') throw lockedError(h);
+  if (h.state !== 'declared') throw decidedError(h);
+  if (hasHistory(w, h.id)) throw historyError(h);
+  const check = deps.services().checklist.ownerAddCheck(w, { id: item.id, text: m.check_text });
+  const inverse = w.update('review_moves', m.id, {
+    state: 'approved',
+    decided_at: w.now,
+    check_id: check.id,
+    hr_item_id: h.id,
+  });
+  w.event({
+    type: 'review_move.decided',
+    summary: `You moved human review ${quote(h.text)} on ${item.id} to the agent check ${quote(m.check_text)}`,
+    item_id: item.id,
+    project_key: item.project_key,
+    data: { move_id: m.id, decision: 'approve', hr_item_id: h.id, check_id: check.id },
+    objects: [{ kind: 'review_move', id: m.id }],
+    inverse: [inverse],
+  });
+  removeItem(w, item, h, 'You');
+  return check.id;
+}
+
+// ---- The Release accept item (DKT-60 FR-108) ----
+
+const norm = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[.!?:;,\s]+$/, '')
+    .trim();
+
+/** Did the owner remove this Release's accept item? Then Docket doesn't bring it back. */
+function ownerRemovedAccept(db: Db, releaseId: string): boolean {
+  return (
+    db.sqlite
+      .prepare(
+        `SELECT 1 FROM events e WHERE e.item_id = ? AND e.type = 'human_review.removed'
+           AND e.actor_kind = 'owner' AND json_extract(e.data, '$.kind') = 'release_accept'
+           AND NOT EXISTS (SELECT 1 FROM events u WHERE json_extract(u.data, '$.undo_of') = e.mutation_id)
+         LIMIT 1`,
+      )
+      .get(releaseId) !== undefined
+  );
+}
+
+/**
+ * Give the Release `releaseId` its one `release_accept` item, in this write:
+ * an existing item with the standard text is marked (the first by position),
+ * otherwise Docket adds one. Nothing happens when it has one, or the owner
+ * removed it. Returns what it did.
+ */
+export function ensureReleaseAccept(
+  w: WriteContext,
+  releaseId: string,
+): 'had' | 'marked' | 'added' | 'owner_removed' {
+  const rows = hrRows(w.db, releaseId);
+  if (rows.some((r) => r.kind === 'release_accept')) return 'had';
+  if (ownerRemovedAccept(w.db, releaseId)) return 'owner_removed';
+  const item = requireItem(w.db, releaseId);
+  const same = rows.find((r) => norm(r.text) === norm(RELEASE_ACCEPT_TEXT));
+  if (same) {
+    const inverse = w.update('hr_items', same.id, { kind: 'release_accept' });
+    w.event({
+      type: 'human_review.updated',
+      summary: `Docket marked human review ${quote(same.text)} on ${item.id} as the Release's accept-or-defer item`,
+      item_id: item.id,
+      project_key: item.project_key,
+      data: { hr_item_id: same.id, kind: 'release_accept' },
+      inverse: [inverse],
+    });
+    return 'marked';
+  }
+  const id = newId('hr', ms(w.now));
+  const position = rows.reduce((max, r) => Math.max(max, r.position), -1) + 1;
+  const inverse = w.insert('hr_items', {
+    id,
+    item_id: item.id,
+    position,
+    text: RELEASE_ACCEPT_TEXT,
+    state: 'declared',
+    added_by: 'docket',
+    kind: 'release_accept',
+    version: 1,
+  });
+  w.event({
+    type: 'human_review.declared',
+    summary: `Docket declared human review ${quote(RELEASE_ACCEPT_TEXT)} on ${item.id}, the Release's accept-or-defer item`,
+    item_id: item.id,
+    project_key: item.project_key,
+    data: { added: [id], redeclared: [], kind: 'release_accept' },
+    inverse: [inverse],
+  });
+  return 'added';
+}
+
+export function createHumanReviewService(deps: ServiceDeps): HumanReviewService {
+  const windows = () => windowsOf(deps.config);
+  const summary = (w: WriteContext, id: string) =>
+    summaryOf({ db: w.db, windows: windows(), now: w.now }, id);
+
   return {
     declare(w, input) {
       assertCallerRun(w.db, w.actor, w.now);
@@ -236,24 +571,26 @@ export function createHumanReviewService(_deps: ServiceDeps): HumanReviewService
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
       const h = requireHr(w, item.id, input.hr_item_id, input.expected_version);
-      // DKT-60 FR-107 (contract DKT-63): DKT-66 builds the pending move.
-      if (input.move_to_check !== undefined) notAvailableYet('update_human_review move_to_check');
-      if (h.added_by === 'owner') {
-        throw new ToolError(
-          'forbidden',
-          `${h.id} was added by the owner; only the owner can change it.`,
-        );
+      const action = input.move_to_check ? 'move' : input.remove ? 'remove' : 'reword';
+      // DKT-60 FR-106, FR-107: the accept item never moves; anything else may be proposed.
+      if (h.kind === 'release_accept') throw protectedError(item, h, 'release_accept', action);
+      if (input.move_to_check) {
+        fileMove(w, item, h, input.move_to_check);
+        return hrList(w.db, item.id);
       }
+      const why = protectedWhy(w.db, h);
+      if (why) throw protectedError(item, h, why, action);
       if (h.state === 'ready') throw lockedError(h);
-      const author = h.added_by.split(' · ')[0];
-      if (w.actor.kind === 'agent' && author !== w.actor.client) {
+      // DKT-60 FR-106: its author is the same client and label, not any session of that client.
+      const who = callerName(w.db, w.actor);
+      if (w.actor.kind === 'agent' && h.added_by !== who) {
         throw new ToolError(
           'forbidden',
-          `${h.id} was declared by ${author}; only its author or the owner can change it. Leave a note instead.`,
+          `${h.id} was declared by ${h.added_by}; only its author (the same client and label) or the owner can change it. To propose moving it, pass move_to_check.`,
+          { details: { hr_item_id: h.id, author: h.added_by, ways_forward: ['move_to_check'] } },
         );
       }
       if (h.state !== 'declared') throw decidedError(h);
-      const who = callerName(w.db, w.actor);
       if (input.remove) removeItem(w, item, h, who);
       else editText(w, item, h, input.text!.trim(), who);
       return hrList(w.db, item.id);
@@ -282,8 +619,56 @@ export function createHumanReviewService(_deps: ServiceDeps): HumanReviewService
       removeItem(w, item, h, 'You');
     },
 
-    // DKT-60 FR-107 (contract DKT-63): DKT-66 builds the owner's review-move decisions.
-    decideMove: notImplemented('humanReview.decideMove'),
-    approveAllMoves: notImplemented('humanReview.approveAllMoves'),
+    decideMove(w, input) {
+      const m = requireMove(w, input.moveId, input.expected_version);
+      if (m.state !== 'pending') throw settledError(m);
+      const item = requireItem(w.db, m.item_id);
+      let checkId: string | null = null;
+      if (input.decision === 'approve') {
+        checkId = approveMove(deps, w, m);
+      } else {
+        const inverse = w.update('review_moves', m.id, { state: 'kept', decided_at: w.now });
+        w.event({
+          type: 'review_move.decided',
+          summary: `You kept ${quote(m.step_text)} on ${item.id} as human review`,
+          item_id: item.id,
+          project_key: item.project_key,
+          data: { move_id: m.id, decision: 'keep', hr_item_id: m.hr_item_id },
+          objects: [{ kind: 'review_move', id: m.id }],
+          inverse: [inverse],
+        });
+      }
+      const after = w.require('review_moves', m.id) as unknown as MoveRow;
+      return {
+        move: moveView(after, item, m.hr_item_id ? { id: m.hr_item_id, text: m.step_text } : null),
+        item: summary(w, item.id),
+        check_id: checkId,
+      };
+    },
+
+    approveAllMoves(w, input) {
+      const approved: { move_id: string; item_id: string; check_id: string }[] = [];
+      for (const moveId of [...new Set(input.move_ids)]) {
+        const m = requireMove(w, moveId);
+        const project = (requireItem(w.db, m.item_id) as ItemRow).project_key;
+        if (project !== input.key) {
+          throw new ToolError(
+            'validation',
+            `${moveId} is a move in ${project}, not ${input.key}. Reload Needs you.`,
+            { details: { fields: { move_ids: `${moveId} is in ${project}` } } },
+          );
+        }
+        // A card decided since the page loaded is already settled; approve the rest.
+        if (m.state !== 'pending') continue;
+        approved.push({ move_id: m.id, item_id: m.item_id, check_id: approveMove(deps, w, m) });
+      }
+      if (approved.length === 0) {
+        throw new ToolError(
+          'conflict',
+          'Every one of those moves was already decided. Reload Needs you.',
+        );
+      }
+      return { approved };
+    },
   };
 }

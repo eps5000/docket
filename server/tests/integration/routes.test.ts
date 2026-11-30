@@ -57,6 +57,9 @@ const B2_ROUTES: readonly RouteId[] = [
   'items.create',
   'bootstrap.get',
   'needsYou.get',
+  // DKT-60 FR-107 (DKT-66): an unknown move answers 404.
+  'reviewMoves.decide',
+  'reviewMoves.approveAll',
   'overview.get',
   'overview.items',
   'brief.get',
@@ -260,7 +263,7 @@ const VALID: Record<RouteId, Req> = {
   },
   'review.refresh': { params: { id: 'RCP-12' }, body: { packet_id: 'pkt_1' } },
   'deferred.followUp': { params: { hrId: 'hr_a' }, body: {} },
-  // DKT-60 FR-107 (contract DKT-63): DKT-66 implements these; until then they answer 501.
+  // DKT-60 FR-107: the owner's review-move card (DKT-66).
   'reviewMoves.decide': { params: { moveId: 'rvm_a' }, body: { decision: 'keep' } },
   'reviewMoves.approveAll': { params: { key: 'RCP' }, body: { move_ids: ['rvm_a'] } },
   'links.delete': { params: { linkId: 'lnk_1' }, body: {} },
