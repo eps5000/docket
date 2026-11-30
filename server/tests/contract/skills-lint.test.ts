@@ -423,7 +423,7 @@ describe('skills lint (T148)', () => {
         'Run two workers on one item.',
       ],
       'docket-delivery': [
-        "**The project's rules come first.**",
+        "**The project's Workflow notes decide what this project allows;**",
         '**This skill grants no authority.**',
         'Never skip, weaken or bypass a check to get a merge through.',
         "**Never queue something the gate can't actually stop.**",
@@ -524,7 +524,11 @@ describe('skills lint (T148)', () => {
     });
 
     it('stays subordinate to the project and grants no authority', () => {
-      expect(delivery()).toContain("**The project's rules come first.**");
+      // DKT-60 fix 10: the Workflow notes decide, starting from Docket's default.
+      expect(delivery()).toContain(
+        "**The project's Workflow notes decide what this project allows;**",
+      );
+      expect(delivery()).toContain("they start as Docket's default");
       expect(delivery()).toContain('**This skill grants no authority.**');
     });
 

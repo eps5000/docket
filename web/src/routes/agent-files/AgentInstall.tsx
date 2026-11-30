@@ -194,6 +194,12 @@ export function InstallDialog({
     queryFn: () =>
       apiClient['agentFiles.get']({ params: { key: AGENTS_BLOCK_KEY }, query: filesQuery }),
   });
+  // DKT-60 FR-105: a project without Workflow notes works with owner-only defaults. Never blocks.
+  const workflow = useQuery({
+    queryKey: queryKeys.workflow(project),
+    queryFn: () => apiClient['workflow.get']({ params: { key: project } }),
+  });
+  const noNotes = !!workflow.data && workflow.data.content_md.trim() === '';
   // The warning fires only when a `{{…}}` is actually left; `{{KEY}}` is filled for a repo install.
   const placeholders = useMemo(() => {
     const d = block.data;
@@ -451,6 +457,24 @@ export function InstallDialog({
               {ticked.map((c) => INSTALL_CLIENT_LABELS[c]).join(' or ')} in this repo and approve
               Docket when it asks.
             </p>
+          )}
+          {noNotes && (
+            <Callout tone="warn" role="status">
+              <div data-no-rules-warning="">
+                {name} has no Workflow notes, so owner-only defaults apply.
+              </div>
+              <div className="row" style={{ gap: 8, marginTop: 8 }}>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    onClose();
+                    void navigate(paths.agentFiles({ project }));
+                  }}
+                >
+                  Open Workflow notes
+                </Button>
+              </div>
+            </Callout>
           )}
           {placeholders.length > 0 && (
             <Callout tone="warn" role="status">
