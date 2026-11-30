@@ -2299,6 +2299,33 @@
 .tl .epicmid-line .midreason.none {
   color: var(--warn);
 }
+/* DKT-60 FR-405: the epic postmortem: counts, lessons and planning-miss answers. */
+.tl .pm > * + * {
+  margin-top: 6px;
+}
+.tl .pm-h {
+  margin: 12px 0 4px;
+  font-size: inherit;
+}
+.tl .pm-lessons,
+.tl .pm-answers {
+  margin: 0;
+  padding-left: 22px;
+}
+.tl .pm-lessons li + li,
+.tl .pm-answers li + li {
+  margin-top: 8px;
+}
+.tl .pm-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 3px;
+}
+.tl .pm-warn {
+  color: var(--warn);
+}
 /* Decision 58: the epic's unshaped tickets, each a link. */
 .tl .epicready-line {
   margin-top: 6px;

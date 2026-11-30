@@ -238,7 +238,7 @@ export const postmortemLessonInputSchema = z.strictObject({
   /** Ticket keys it rests on; an earlier epic's key marks it recurring. */
   evidence: z.array(itemId).max(POSTMORTEM_LIMITS.evidence_max).optional(),
   route: z.enum(LESSON_ROUTES),
-  /** Required for `project`: the proposal (`agp_…`) or constitution amendment ticket. */
+  /** Required for `project`: the proposal (`afp_…`) or constitution amendment ticket. */
   proposal_id: z.union([objectId, itemId]).optional(),
 });
 export type PostmortemLessonInput = z.infer<typeof postmortemLessonInputSchema>;
