@@ -9,6 +9,7 @@ import { GitHubSection } from './details/GitHubSection';
 import { KnownGapsSection } from './details/KnownGapsSection';
 import { OutcomeSection } from './details/OutcomeSection';
 import { SharedChangesSection } from './details/SharedChangesSection';
+import { TypeSpecificSection } from './details/TypeSpecificSection';
 import { UsageSection } from './details/UsageSection';
 
 /**
@@ -32,6 +33,7 @@ export function DetailsTab({ kind, data }: { kind: ItemKind; data: ItemDetailRes
     <div className="stack1">
       <KnownGapsSection data={data} />
       <OutcomeSection data={data} />
+      <TypeSpecificSection item={data.item} />
       <DecisionsSection data={data} kind={kind} />
       <SharedChangesSection data={data} />
       <GitHubSection data={data} />

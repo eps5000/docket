@@ -1,10 +1,10 @@
 # Workflow (Docket default 1.0)
 
-These are this project's rules for agents. Docket ships them as the default and the owner edits them; agents propose changes, the owner approves. Detail lives in the constitution (`<path, set at onboarding>`) and the `docket-*` skills. Where a skill says "if the project allows", these notes decide. The owner's current instructions and recorded owner decisions govern any conflict.
+Project rules for agents. Docket ships the default; the owner edits it and approves agent proposals. Detail: the constitution (`<path, set at onboarding>`) and `docket-*` skills. These notes decide what skills allow; current owner instructions and recorded decisions resolve conflicts.
 
 ## Switches
 
-Docket reads these lines; the rules below point here. Values: owner, producer or planners; off or on; 1 to 20.
+Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 20.
 
 - Ready authority: producer
 - Solo mode: off
@@ -12,36 +12,36 @@ Docket reads these lines; the rules below point here. Values: owner, producer or
 
 ## Lifecycle and gates
 
-- **Inbox:** an idea or report. Anyone may file one. New tickets in a running epic land here and wait for the producer's triage.
-- **Planning:** being shaped. It leaves only when its planning outputs exist and the readiness check has passed.
-- **Ready:** shaped, checked and claimable. An epic starts only when every ticket in it, including its Release, is at least Ready.
+- **Inbox:** an idea or report anyone may file. New tickets in a running epic wait here for producer triage.
+- **Planning:** shaping; leaves when planning outputs exist and the readiness check passes.
+- **Ready:** shaped, checked and claimable. An epic starts when all tickets, including its Release, are at least Ready.
 - **In progress:** one named owner holds a live claim. A parked run is still In progress.
-- **Review:** a packet for declared human review is with the owner. Agents do nothing else on it until the decision.
+- **Review:** a declared human-review packet is with the owner; agents wait for the decision.
 - **Done:** every acceptance criterion is met, with evidence on agent checks, and no human review is undecided. For code, the PR is merged and, where the project deploys, deployed and its journey checked. Partial exits are settled.
-- **Canceled:** always with a reason. A Release can't be canceled on its own.
+- **Canceled:** requires a reason; a Release can't be canceled alone.
 
 ## What planning produces
 
-- **Epic:** an outcome, a boundary (what's in, what's out), the owner's red lines, what agents may decide and do without asking, recorded decisions, a breakdown and a shaped Release. Put shared changes several tickets need in one early ticket of their own, then cut thin vertical slices that each own their files from start to finish.
-- **Exploration:** the question, a time box and the decision it feeds. Closes with findings and a recommendation linked to the tickets that use them.
-- **Design:** the decision or document to produce. If the owner must approve it, that's its human review, sent as a packet naming the document versions to review.
-- **Implementation:** an outcome, 2-6 acceptance criteria, closing evidence named at Ready, shared changes declared (or none), real links only. A shared-environment deploy or cutover others wait on is its own ticket marked rollout.
-- **Bug:** steps, expected and actual result, evidence and severity. The fix carries a regression check when the failure reproduces.
+- **Epic:** outcome, in/out boundary, owner red lines, agent discretion, decisions, breakdown and shaped Release. Put shared changes in one early ticket; thin slices own their files end to end.
+- **Exploration:** question, time box and decision fed. Closes with findings and a recommendation linked to tickets using them.
+- **Design:** decision or document to produce. Owner approval, when needed, is human review sent as a packet naming the document versions to review.
+- **Implementation:** outcome, 2-6 criteria, closing evidence at Ready, declared shared changes (or none), real links. A shared-environment deploy or cutover others await is its own rollout ticket.
+- **Bug:** steps, expected and actual result, evidence, severity; a reproducible fix carries a regression check.
 - **Release:** integrated journeys, deploy and smoke checks, and the owner's accept-or-defer item.
 
 ## Acceptance, agent checks and human review
 
-- **Acceptance criteria** live on the ticket, and each must be finishable by that ticket. A criterion that needs another ticket's deploy or switch belongs on that ticket, or is named as a known gap.
-- **Agent checks** (`set_checks`) hold everything an agent can verify, with evidence.
-- **Human review** holds only what the owner must do personally: a product judgment, a walkthrough, a Release accept-or-defer choice. A step moved out of human review stays as an agent check. Each Release keeps its accept-or-defer item.
-- **No silent gaps.** Anything a ticket, check or review leaves unfixed, deferred or knowingly accepted, at any severity, is recorded as a known gap on the ticket it affects. Each gap says why it's acceptable or when it will be settled. A finding judged not to be a real gap is still recorded, with the reason.
-- **Agents never remove** owner-set acceptance criteria or human review items to close a ticket. Move the item to the ticket that can do it, or report a partial exit. To propose moving a human review item, name the agent check that replaces it and let the owner decide.
+- **Acceptance criteria** live on, and must be finishable by, their ticket. A criterion needing another ticket's deploy or switch belongs there or is a known gap.
+- **Agent checks** (`set_checks`) hold agent-verifiable steps and evidence.
+- **Human review** holds owner-only steps: product judgment, walkthrough, Release accept-or-defer. A moved step becomes an agent check. Each Release keeps accept-or-defer.
+- **No silent gaps.** Record every unfixed, deferred or accepted issue, at any severity, on its ticket with why acceptable or when settled. Record false findings with the reason.
+- **Agents never remove** owner-set criteria or human review to close a ticket. Move them to a ticket that can do them or report a partial exit. A proposed review move names its replacement agent check for owner decision.
 
 ## Scope and Ready
 
-- **Scope is the owner's.** The owner sets each epic's outcome and boundary. A ticket that adds an outcome outside that boundary needs the owner (`ask_owner`: add, defer or drop). Splits, the shared-changes ticket, rollouts and bugs within the outcome are not new scope.
-- **Ready authority** (Switches): with `producer`, the epic's producer moves a ticket to Ready after the readiness check passes. Planners and other agents draft in Planning and add a note when a ticket is ready to check. With `owner`, only the owner moves work to Ready; with `planners`, planners may too. The owner may always move work.
-- **Readiness check:** before Ready, a short read-only verifier that didn't write the ticket checks it: outcome, criteria each finishable here, closing evidence named, checks and human review in the right place, shared changes declared, real links, planning outputs for its type, size, no open owner question, known gaps listed. It returns pass or the list of gaps, recorded as one note. For an Exploration it checks only the question, time box and the decision it feeds. The ticket's creator never readies it alone.
+- **Scope is the owner's.** The owner sets epic outcome and boundary; an added outcome outside it needs `ask_owner` (add, defer or drop). Splits, shared changes, rollouts and bugs within it aren't new scope.
+- **Ready authority** (Switches): `producer` lets the epic producer ready a checked ticket; others draft in Planning and note readiness to check. `owner` reserves Ready for the owner; `planners` also allows planners. The owner may always move work.
+- **Readiness check:** before Ready, a read-only verifier who didn't write the ticket checks outcome, finishable criteria, closing evidence, checks/review placement, shared changes, real links, type outputs, size, open owner questions and known gaps. One note records pass or gaps. For Exploration check only question, time box and decision fed. The creator never readies alone.
 
 ## Roles and limits
 
