@@ -132,14 +132,14 @@ describe('gitVersion', () => {
     if (dir) rmSync(dir, { recursive: true, force: true });
     dir = '';
   });
+  // A fixed identity: CI runners have none, and commits and annotated tags need one.
   const git = (...args: string[]) =>
-    execFileSync('git', args, {
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
       cwd: dir,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
-  const commit = (msg: string) =>
-    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', msg);
+  const commit = (msg: string) => git('commit', '-q', '--allow-empty', '-m', msg);
 
   it('reads the version from a real repository as tags are cut', () => {
     dir = mkdtempSync(join(tmpdir(), 'release-version-'));
