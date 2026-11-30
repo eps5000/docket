@@ -80,6 +80,16 @@ export const settleIdleBody = input({
 });
 export const settleIdleResponse = ownerMutationOutput({ item: itemSummarySchema });
 
+/**
+ * DKT-60 FR-306: the owner acknowledges a ticket added mid-flight and readied
+ * by the label that created it (the Needs you card's *Acknowledge*; *Back to
+ * Planning* and *Cancel* are ordinary status moves). Owner only, undoable;
+ * writes `item.self_ready_acknowledged`. It never blocked a claim. Until
+ * DKT-88 lands it answers `501`.
+ */
+export const acknowledgeSelfReadyBody = input({ expected_version: expectedVersion.optional() });
+export const acknowledgeSelfReadyResponse = ownerMutationOutput({ item: itemSummarySchema });
+
 // ---- Owner work steps and checks ----
 
 export const addStepBody = input({
@@ -202,6 +212,17 @@ export const steerRoutes = {
     query: noInput,
     body: settleIdleBody,
     response: json(settleIdleResponse),
+    undoable: true,
+  }),
+  /** DKT-60 FR-306: acknowledge a self-readied mid-flight ticket (undoable). */
+  'items.acknowledgeSelfReady': route({
+    method: 'POST',
+    path: '/api/items/:id/self-ready/acknowledge',
+    group: 'steer',
+    params: itemParams,
+    query: noInput,
+    body: acknowledgeSelfReadyBody,
+    response: json(acknowledgeSelfReadyResponse),
     undoable: true,
   }),
   'steps.add': route({

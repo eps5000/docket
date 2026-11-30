@@ -16,6 +16,7 @@
  * push writes the files), then one write records it.
  */
 import type { Env, Hono } from 'hono';
+import { notAvailableYet } from '../../domain/contracts.js';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 export function setupRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
@@ -53,6 +54,9 @@ export function setupRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void 
   });
 
   defineRoute(api, 'installs.create', deps, async ({ services, read, mutate, body }) => {
+    // DKT-60 FR-208 (contract DKT-73): one-time seeds are DKT-78's. Refused before anything
+    // is prepared, so a push writes nothing.
+    if (body.seeds !== undefined) notAvailableYet('seeds');
     const prepared = await services.installs.prepare(read, body);
     return mutate((w) => services.installs.record(w, prepared)).result;
   });

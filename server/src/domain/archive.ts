@@ -16,7 +16,7 @@
  * through `set_status` (items.ts), where a reason is required.
  */
 import { ToolError, type ItemSummary } from '@docket/shared';
-import type { ArchiveService, ServiceDeps } from './contracts.js';
+import { notImplemented, type ArchiveService, type ServiceDeps } from './contracts.js';
 import { requireItem, summaryOf, windowsOf, type ItemRow } from './model.js';
 import { endLeadForOwner } from './runs.js';
 import { assertReleaseStays, releaseOf } from './release.js';
@@ -195,6 +195,9 @@ export function createArchiveService(deps: ServiceDeps): ArchiveService {
     settleIdle(w, input) {
       return idleSettle(w, { archive: service }, (id) => summary(w, id), input);
     },
+
+    // DKT-60 FR-306 (contract DKT-73): DKT-88 builds the owner's acknowledgement.
+    acknowledgeSelfReady: notImplemented('archive.acknowledgeSelfReady'),
   };
   return service;
 }

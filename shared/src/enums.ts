@@ -330,6 +330,58 @@ export type DecisionStatus = (typeof DECISION_STATUSES)[number];
 export const DECISION_SCOPE_KINDS = ['project', 'epic', 'label', 'item'] as const;
 export type DecisionScopeKind = (typeof DECISION_SCOPE_KINDS)[number];
 
+/**
+ * DKT-60 FR-406: where an agent's decision came from. `relayed` records an
+ * owner instruction an agent passed on (`relayed_from` says who, when and
+ * where); it stays "(relayed, unconfirmed)" until the owner confirms it and
+ * never unlocks a protected action. Default `agent`.
+ */
+export const DECISION_PROVENANCES = ['agent', 'relayed'] as const;
+export type DecisionProvenance = (typeof DECISION_PROVENANCES)[number];
+/** DKT-60 FR-406: the length of `relayed_from`. */
+export const RELAYED_FROM_MAX = 200;
+
+// ---- Readiness (DKT-60 slice 3; FR-303–FR-305) ----
+
+/**
+ * A readiness check's result, recorded with `add_note { readiness }` by a
+ * labelled verifier who isn't the ticket's creator: `pass`, or `gaps` with the
+ * findings in the note's text.
+ */
+export const READINESS_RESULTS = ['pass', 'gaps'] as const;
+export type ReadinessResult = (typeof READINESS_RESULTS)[number];
+
+/**
+ * Why `readiness_unchecked` refused an agent's move to Ready: no result,
+ * the newest says `gaps`, it predates the ticket's last change to outcome,
+ * acceptance, type, known gaps or shared declaration, or it was recorded by
+ * the ticket's creator or the mover.
+ */
+export const READINESS_WHY = ['missing', 'gaps', 'stale', 'same_actor'] as const;
+export type ReadinessWhy = (typeof READINESS_WHY)[number];
+
+// ---- Onboarding modes (DKT-60 slice 2; FR-203, FR-207) ----
+
+/**
+ * How a project starts with Docket's default workflow: `fresh` (no workflow
+ * material found) or `existing` (any workflow material: a constitution,
+ * project AGENTS.md text, a workflow document, role skills, Spec Kit, work
+ * templates, Workflow notes or published process decisions). Stored on the
+ * project when the owner approves the kit.
+ */
+export const WORKFLOW_MODES = ['fresh', 'existing'] as const;
+export type WorkflowMode = (typeof WORKFLOW_MODES)[number];
+
+// ---- set_status warnings (DKT-111; owner scope 2026-11-29) ----
+
+/**
+ * A coded warning on a successful `set_status`: `merged_pr_missing`, the
+ * ticket closed as done while another waits on it `when merged` and no merged
+ * PR is known (link it with link_artifact).
+ */
+export const STATUS_WARNING_CODES = ['merged_pr_missing'] as const;
+export type StatusWarningCode = (typeof STATUS_WARNING_CODES)[number];
+
 // ---- Agent setup (owner decision 29; BUILD_SPEC §4, §5.17) ----
 
 /**
@@ -607,6 +659,12 @@ export const EVENT_TYPES = [
   'item.unarchived',
   // Decision 48 (B61): a ticket was split; recorded on the original
   'item.split',
+  // DKT-60 FR-306: the owner acknowledged a ticket added mid-flight and readied by its creator
+  'item.self_ready_acknowledged',
+  // DKT-60 FR-401, FR-403: a mid-flight reason was set or corrected (by the owner: a
+  // correction), and an epic's postmortem was set
+  'item.midflight_reason_set',
+  'item.postmortem_set',
   // DKT-60 FR-112: an epic's producer was recorded, refreshed, taken over or cleared
   'item.producer_recorded',
   // Links and projects
@@ -686,6 +744,8 @@ export const EVENT_TYPES = [
   'onboarding.started',
   'onboarding.finished',
   'onboarding.reviewed',
+  // DKT-60 FR-207: the owner approved an onboarding's workflow kit (Approve and install)
+  'onboarding.kit_approved',
   // Shared changes (decision 36; BUILD_SPEC §5.21)
   'shared_part.saved',
   'shared.declared',

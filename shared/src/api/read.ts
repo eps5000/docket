@@ -147,7 +147,22 @@ export const PROBLEM_KINDS = [
   // server can't read
   'workflow_missing',
   'workflow_switch_unreadable',
+  // DKT-60 FR-206: an existing project's Transition section outlived its Done reconciliation
+  'workflow_transition_stale',
 ] as const;
+
+/** DKT-60 FR-306: a ticket added mid-flight and readied by its creator, for the owner. */
+export const selfReadiedRowSchema = z.object({
+  item_id: z.string(),
+  title: z.string(),
+  project: z.string(),
+  epic: z.string(),
+  /** The label that created it and moved it to Ready. */
+  label: z.string(),
+  readied_at: z.string(),
+  version: z.number().int(),
+});
+export type SelfReadiedRow = z.infer<typeof selfReadiedRowSchema>;
 
 export const problemSchema = z.object({
   kind: z.enum(PROBLEM_KINDS),
@@ -272,6 +287,12 @@ export const needsYouResponse = jsonResponse({
    * agent checks, a card each, with Approve all when a project has several.
    */
   review_moves: z.array(reviewMoveRowSchema).optional(),
+  /**
+   * DKT-60 FR-306 (optional until DKT-88): tickets added mid-flight and
+   * readied by the label that created them, a card each with *Acknowledge*,
+   * *Back to Planning* and *Cancel*, until the owner acknowledges them.
+   */
+  self_readied: z.array(selfReadiedRowSchema).optional(),
 });
 export type NeedsYouResponse = z.infer<typeof needsYouResponse>;
 

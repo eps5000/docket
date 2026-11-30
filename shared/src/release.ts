@@ -65,7 +65,16 @@ export const releaseHoldSchema = z.object({
 export type ReleaseHold = z.infer<typeof releaseHoldSchema>;
 
 /** The gates a Release passes before Review or Done, in the order a refusal lists them. */
-export const RELEASE_GATES = ['open_tickets', 'open_bugs', 'unsettled', 'checklist'] as const;
+export const RELEASE_GATES = [
+  'open_tickets',
+  'open_bugs',
+  'unsettled',
+  'checklist',
+  // DKT-60 FR-402: every ticket added mid-flight has a reason (DKT-88)
+  'midflight_unclassified',
+  // DKT-60 FR-404: the epic's postmortem is set and answers every planning miss (DKT-89)
+  'postmortem_incomplete',
+] as const;
 export type ReleaseGate = (typeof RELEASE_GATES)[number];
 
 export const RELEASE_GATE_LABELS: Record<ReleaseGate, string> = {
@@ -73,6 +82,8 @@ export const RELEASE_GATE_LABELS: Record<ReleaseGate, string> = {
   open_bugs: 'No open bugs',
   unsettled: 'No unsettled known gaps or partial exits',
   checklist: 'Its own checklist done',
+  midflight_unclassified: 'Every ticket added mid-flight has a reason',
+  postmortem_incomplete: 'The postmortem is set and answers every planning miss',
 };
 
 export const bugCount = (n: number) => `${n} bug${n === 1 ? '' : 's'}`;

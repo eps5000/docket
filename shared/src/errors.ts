@@ -30,6 +30,10 @@ export const ERROR_CODES = [
   'producer_cannot_lead',
   'review_item_protected',
   'acceptance_protected',
+  // DKT-60 slice 3 (MCP_SPEC §6): an agent's move to Ready needs the Workflow notes' Ready
+  // authority, and a current passing readiness check by someone other than the creator.
+  'ready_owner_only',
+  'readiness_unchecked',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -67,6 +71,8 @@ export const HTTP_STATUS: Record<ErrorCode, number> = {
   producer_cannot_lead: 403,
   review_item_protected: 403,
   acceptance_protected: 400,
+  ready_owner_only: 403,
+  readiness_unchecked: 400,
 };
 
 export class ToolError extends Error {

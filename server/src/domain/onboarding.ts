@@ -32,7 +32,12 @@ import {
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { effectiveText } from './agent-files.js';
-import type { OnboardingService, ServiceDeps } from './contracts.js';
+import {
+  notAvailableYet,
+  notImplemented,
+  type OnboardingService,
+  type ServiceDeps,
+} from './contracts.js';
 import { newId } from './ids.js';
 import { callerName } from './model.js';
 import { insertProject } from './projects.js';
@@ -320,6 +325,8 @@ export function createOnboardingService(deps: ServiceDeps): OnboardingService {
 
     finish(w, input) {
       const client = requireAgent(w, 'finish onboarding');
+      // DKT-60 FR-203, FR-204 (contract DKT-73): the kit and the reconciliation ticket are DKT-77's.
+      if (input.kit !== undefined) notAvailableYet('finish_onboarding kit');
       const row = sessionRow(w.db, input.session_id);
       if (!row) {
         throw new ToolError(
@@ -382,6 +389,9 @@ export function createOnboardingService(deps: ServiceDeps): OnboardingService {
         .all({ project: input.project ?? null, state: input.state ?? null }) as SessionRow[];
       return { sessions: rows.map((row) => toSession(r.db, row)) };
     },
+
+    // DKT-60 FR-207 (contract DKT-73): DKT-78 builds Approve and install.
+    approveKit: notImplemented('onboarding.approveKit'),
 
     markReviewed(w, input) {
       if (w.actor.kind !== 'owner') {

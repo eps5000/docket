@@ -49,6 +49,7 @@ export const PROBLEM_TITLES: Record<Problem['kind'], string> = {
   idle_ticket: 'In progress, but nobody is on it',
   workflow_missing: 'No Workflow notes',
   workflow_switch_unreadable: "A switch Docket can't read",
+  workflow_transition_stale: 'The Transition section outlived its reconciliation',
 };
 
 /** The banner's warning icon: an exclamation with an accessible name (decision 37). */

@@ -197,6 +197,13 @@ export const PROBLEM_ROWS: Record<
     tone: 'warn',
     actions: [{ label: 'Open Workflow notes', kind: 'link', to: () => paths.agentFiles() }],
   },
+  // DKT-60 FR-206: the reconciliation is Done, so the Transition section comes out of the notes.
+  workflow_transition_stale: {
+    help: 'problems.workflow_transition_stale',
+    icon: 'doc',
+    tone: 'warn',
+    actions: [{ label: 'Open Workflow notes', kind: 'link', to: () => paths.agentFiles() }],
+  },
   agent_files_drift: {
     help: 'problems.agent_files_drift',
     icon: 'doc',

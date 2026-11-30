@@ -669,6 +669,15 @@
             "agent_files_update": {
               "type": "string"
             },
+            "workflow": {
+              "type": "string"
+            },
+            "workflow_default_update": {
+              "type": "string"
+            },
+            "admission": {
+              "type": "string"
+            },
             "cursor": {
               "type": "string"
             },
@@ -757,7 +766,7 @@
   },
   {
     "name": "create_item",
-    "description": "Create an item in Inbox or Planning; an Epic also gets its Release. Pass outcome_md, acceptance and shared (part keys or 'none'), or it Needs shaping. To split, use split_from with 1-based acceptance positions.",
+    "description": "Create an item in Inbox or Planning; an Epic also gets its Release. Pass outcome_md, acceptance and shared (part keys or 'none'), or it Needs shaping. To split, use split_from with 1-based acceptance positions. An agent's ticket in a started epic lands in Inbox.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -979,7 +988,7 @@
   },
   {
     "name": "update_item",
-    "description": "Edit an item's fields; pass expected_version. Status goes through set_status, the plan through set_plan. known_gaps: what implementation will settle. producer: record yourself on an Epic. move_acceptance: move lines set at Ready.",
+    "description": "Edit an item's fields; pass expected_version. Status goes through set_status, the plan through set_plan. known_gaps: what implementation will settle. producer: record yourself on an Epic. move_acceptance: move lines set at Ready. midflight_reason, midflight_note: why it joined a started epic. postmortem: an Epic's, at its Release.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1142,6 +1151,25 @@
           ],
           "additionalProperties": false
         },
+        "midflight_reason": {
+          "type": "string",
+          "enum": [
+            "known_gap",
+            "new_scope",
+            "external",
+            "planning_miss",
+            "defect"
+          ]
+        },
+        "midflight_note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "postmortem": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        },
         "run_id": {
           "type": "string"
         },
@@ -1150,8 +1178,8 @@
         }
       },
       "required": [
-        "expected_version",
-        "id"
+        "id",
+        "expected_version"
       ],
       "additionalProperties": false
     },
@@ -1191,7 +1219,7 @@
   },
   {
     "name": "set_status",
-    "description": "Move an item. Docket enforces the allowed moves and their gates (not_declared, design_review, release_gates). Closing as done: pass changed_files and branch. Hand off for review with submit_packet. Details: docket-worker reference status-moves.",
+    "description": "Move an item. Docket enforces the allowed moves and their gates (not_declared, design_review, release_gates, ready_owner_only, readiness_unchecked). Closing as done: pass changed_files and branch. Hand off for review with submit_packet. Details: docket-worker reference status-moves.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3297,7 +3325,7 @@
   },
   {
     "name": "add_note",
-    "description": "Add a short note to the item's activity: decisions, surprises, anything the owner should know. A sentence or two.",
+    "description": "Add a short note to the item's activity: decisions, surprises, anything the owner should know. A sentence or two. readiness: the result of your readiness check (on an epic, tickets: those it covered).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3307,6 +3335,20 @@
         "text": {
           "type": "string",
           "maxLength": 4000
+        },
+        "readiness": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "gaps"
+          ]
+        },
+        "tickets": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "run_id": {
           "type": "string"
@@ -4483,7 +4525,7 @@
   },
   {
     "name": "publish_decision",
-    "description": "Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You can supersede an agent decision; only the owner changes owner decisions.",
+    "description": "Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You can supersede an agent decision; only the owner changes owner decisions. An owner instruction you pass on: provenance relayed, with relayed_from.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4527,6 +4569,17 @@
         "supersedes": {
           "type": "string"
         },
+        "provenance": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "relayed"
+          ]
+        },
+        "relayed_from": {
+          "type": "string",
+          "maxLength": 200
+        },
         "run_id": {
           "type": "string"
         },
@@ -4535,10 +4588,10 @@
         }
       },
       "required": [
-        "decision",
         "project",
         "scope",
-        "title"
+        "title",
+        "decision"
       ],
       "additionalProperties": false
     },
@@ -4951,7 +5004,7 @@
   },
   {
     "name": "onboard_project",
-    "description": "Set up a project or onboard a repo: creates it (pass name) or adopts it, and returns session_id, what it holds and the guide to follow. Pass idempotency_key.",
+    "description": "Set up a project or onboard a repo: creates it (pass name) or adopts it, and returns session_id, what it holds, the kit and the guide to follow. Pass idempotency_key.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4997,6 +5050,9 @@
             "existing": {
               "type": "object"
             },
+            "kit": {
+              "type": "object"
+            },
             "replayed": {
               "type": "boolean"
             },
@@ -5027,7 +5083,7 @@
   },
   {
     "name": "finish_onboarding",
-    "description": "Finish an onboarding session (session_id from onboard_project) and hand it to the owner with a short summary and open questions. Then stop.",
+    "description": "Finish an onboarding session (session_id from onboard_project) and hand it to the owner with a short summary, open questions and the kit. Then stop.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -5045,6 +5101,22 @@
             "type": "string",
             "maxLength": 500
           }
+        },
+        "kit": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "fresh",
+                "existing"
+              ]
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "additionalProperties": {}
         },
         "run_id": {
           "type": "string"

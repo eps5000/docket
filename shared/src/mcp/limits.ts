@@ -128,6 +128,8 @@ export const LIMITS = {
   proposal_reason: 500,
   /** `claim_lead.instructions.files`: up to 60 reported files (20 until decision 66 made each skill reference a file). */
   instruction_files_max: 60,
+  /** DKT-60 FR-305: `add_note.tickets`, the tickets an epic's readiness check covered. */
+  readiness_tickets_max: 100,
   // ---- Onboarding (decision 31; MCP_SPEC §5.11; B29 resolutions) ----
   /** A project's name: `onboard_project.name` and `POST /api/projects`. */
   project_name: 100,
@@ -136,6 +138,12 @@ export const LIMITS = {
   /** `finish_onboarding.questions`: up to 20, each at most 500 characters. */
   onboarding_questions_max: 20,
   onboarding_question: 500,
+  /** DKT-60 FR-203: `finish_onboarding.kit` signals and inputs, and a repo path in them. */
+  kit_signals_max: 40,
+  kit_inputs_max: 60,
+  kit_path: 300,
+  /** A signal's kind (`constitution`, `spec_kit`, `role_skills`…) and an input's version or commit. */
+  kit_kind: 40,
   // ---- Step details (decision 33; MCP_SPEC §5.12) ----
   /** `work_steps.details_md`: Markdown. */
   step_details: 10_000,

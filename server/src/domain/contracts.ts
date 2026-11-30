@@ -92,6 +92,7 @@ import {
   type InstallRow,
   type UninstallResponse,
   type OverviewResponse,
+  type OnboardingKitResponse,
   type OnboardingListResponse,
   type OnboardingSession,
   type OnboardPromptArgs,
@@ -744,6 +745,17 @@ export interface OnboardingService {
   list(r: ReadContext, input: RouteQuery<'onboarding.list'>): OnboardingListResponse;
   /** *Mark reviewed* (event `onboarding.reviewed`). Not undoable. */
   markReviewed(w: WriteContext, input: RouteParams<'onboarding.reviewed'>): OnboardingSession;
+  /**
+   * DKT-60 FR-207: *Approve and install* on the Workflow kit: approve the
+   * notes proposal, record the project's mode, kit date and constitution
+   * path, ready the reconciliation ticket as the owner, and return the
+   * install prefill with the seeds (event `onboarding.kit_approved`). Not
+   * undoable. A stub until DKT-78.
+   */
+  approveKit(
+    w: WriteContext,
+    input: RouteParams<'onboarding.kit'> & RouteBody<'onboarding.kit'>,
+  ): OwnerOut<OnboardingKitResponse>;
 }
 
 /**
@@ -1107,6 +1119,15 @@ export interface ArchiveService {
   ): ItemSummary;
   /** Decision 62: move an idle ticket to Ready, Planning or Inbox, cancel it, or clear its branches. */
   settleIdle(w: WriteContext, input: { id: string } & RouteBody<'items.settleIdle'>): ItemSummary;
+  /**
+   * DKT-60 FR-306: the owner acknowledges a ticket added mid-flight and
+   * readied by its creator (event `item.self_ready_acknowledged`, undoable).
+   * A stub until DKT-88.
+   */
+  acknowledgeSelfReady(
+    w: WriteContext,
+    input: { id: string } & RouteBody<'items.acknowledgeSelfReady'>,
+  ): ItemSummary;
 }
 
 /** Projects: the blocker rule (§5.2) and delete together (§5.12). */
