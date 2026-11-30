@@ -41,6 +41,12 @@
  * Edited files carry `local_content` (≤ 50,000 characters) for the diff.
  * Command installs are checked by their check command (`checkCommands`).
  *
+ * **One-time seeds** (DKT-60 FR-208; BUILD_SPEC §5.49): the approved kit's
+ * constitution (with the first client) and project paragraph (with each),
+ * written only where allowed and never in the manifest. Push plans them with
+ * the other writes; a command install keeps them on its first
+ * `install.recorded` event until the bundle is built.
+ *
  * **Connection files** (decision 32; BUILD_SPEC §5.17a): a repo install also
  * writes the client's project connection file (`.mcp.json`, or
  * `.codex/config.toml`), merging only the `docket` entry (connection.ts in
@@ -84,7 +90,10 @@ import {
   installedBlock,
   isLegacySkillName,
   isSafeCommandPath,
+  isSafeSeedPath,
   isSkillReferenceKey,
+  seedHasMarkers,
+  withParagraphSeed,
   skillKeyParts,
   isScriptKey,
   mergeMarkedSection,
@@ -106,6 +115,7 @@ import {
   type InstallClient,
   type InstallMethod,
   type InstallRow,
+  type InstallSeeds,
   type InstallTargetKind,
   type InstallWorktree,
   type UninstallResponse,
@@ -662,6 +672,85 @@ type InstallFileResult = InstallClientResult['files'][number];
 const IMPORT_NOTE = `starts with ${IMPORT_AGENTS_LINE}, so Claude Code also reads the repo's AGENTS.md`;
 
 /** One client's push, planned: every write checked before any is made (decision 34). */
+/** DKT-60 FR-208: what a seed's line in the install summary says. */
+const SEED_NOTE = 'once, from the approved kit; not in the manifest';
+const SEED_KEPT_NOTE = 'it exists, so Docket left it; seeds are written only once';
+const PARAGRAPH_NOTE =
+  'with the project paragraph above the Docket section, once, from the approved kit';
+
+/**
+ * DKT-60 FR-208: refuse seeds an install can't write safely, before anything
+ * is prepared: a constitution path outside the plain repo-relative form, or a
+ * paragraph holding a Docket marker.
+ */
+function checkSeeds(seeds: InstallSeeds | undefined): void {
+  if (!seeds) return;
+  if (seeds.constitution && !isSafeSeedPath(seeds.constitution.path)) {
+    throw new ToolError(
+      'validation',
+      `The constitution path ${seeds.constitution.path} can't be seeded: give a repo-relative .md path of letters, digits, dots, dashes and slashes, outside .claude, .codex, .agents and .git.`,
+      {
+        details: { fields: { 'seeds.constitution.path': 'is not a plain repo-relative .md path' } },
+      },
+    );
+  }
+  if (seeds.agents_paragraph && seedHasMarkers(seeds.agents_paragraph.content)) {
+    throw new ToolError(
+      'validation',
+      'The project paragraph holds a Docket marker; take it out, since the paragraph goes outside the Docket section.',
+      { details: { fields: { 'seeds.agents_paragraph.content': 'holds a Docket marker' } } },
+    );
+  }
+}
+
+/** The paragraph as written: no CRs, no surrounding blank lines. */
+const paragraphOf = (seeds: InstallSeeds | undefined): string | null => {
+  const text = seeds?.agents_paragraph?.content.replace(/\r/g, '').trim();
+  return text ? text : null;
+};
+
+/** The constitution as written: a text file, ending with one newline (the body is trimmed). */
+const seedFile = (content: string): string => `${content.replace(/\s+$/, '')}\n`;
+
+/**
+ * The seeds a command install recorded, on its first client's
+ * `install.recorded` (stage `command_issued`) event: the bundle is built
+ * later, when the command runs.
+ */
+/** One client's share of the seeds: the paragraph for each, the constitution for the first only. */
+function seedsFor(seeds: InstallSeeds | undefined, first: boolean): InstallSeeds | undefined {
+  if (!seeds) return undefined;
+  const { constitution, ...rest } = seeds;
+  return first && constitution ? { ...rest, constitution } : rest;
+}
+
+/** A command bundle's seed files: `seeds.txt` and `seed/<path>`, and `seed-paragraph.md`. */
+function seedEntries(
+  seeds: InstallSeeds | undefined,
+  entry: (name: string, text: string) => TarFileEntry,
+): TarFileEntry[] {
+  const out: TarFileEntry[] = [];
+  const paragraph = paragraphOf(seeds);
+  if (paragraph !== null) out.push(entry('seed-paragraph.md', paragraph));
+  const c = seeds?.constitution;
+  if (c && isSafeSeedPath(c.path)) {
+    out.push(entry('seeds.txt', `${c.path}\n`), entry(`seed/${c.path}`, seedFile(c.content)));
+  }
+  return out;
+}
+
+function recordedSeeds(db: Db, installId: string): InstallSeeds | undefined {
+  const row = db.sqlite
+    .prepare(
+      `SELECT json_extract(data, '$.seeds') AS seeds FROM events
+        WHERE type = 'install.recorded' AND json_extract(data, '$.stage') = 'command_issued'
+          AND json_extract(data, '$.objects[0].id') = ? AND json_extract(data, '$.seeds') IS NOT NULL
+        ORDER BY seq DESC LIMIT 1`,
+    )
+    .get(installId) as { seeds: string } | undefined;
+  return row ? (JSON.parse(row.seeds) as InstallSeeds) : undefined;
+}
+
 interface PlannedPush {
   base: string;
   layout: ReturnType<typeof installLayout>;
@@ -669,6 +758,8 @@ interface PlannedPush {
   recorded: { name: string; sha256: string }[];
   /** Skill references the previous manifest recorded that this install doesn't send (decision 66). */
   staleRefs: { rel: string; sha256: string }[];
+  /** DKT-60 FR-208: seeds left alone because their file exists, for the summary. */
+  kept: InstallFileResult[];
 }
 
 /**
@@ -851,6 +942,8 @@ export function createInstallsService(deps: ServiceDeps): InstallsService {
     row: InstallDbRow,
     prefix: string,
     now: Date,
+    /** DKT-60 FR-208: this client's seeds (the constitution goes with the first client only). */
+    seeds?: InstallSeeds,
   ): TarFileEntry[] {
     const manifest = JSON.parse(row.manifest) as ManifestMap;
     // The connection file is rewritten in the mode it was recorded in (its version ID).
@@ -914,6 +1007,8 @@ export function createInstallsService(deps: ServiceDeps): InstallsService {
       entry('block.md', block?.content ?? ''),
       // The connection file's docket entry, merged by the install step (decision 32).
       ...(conn ? [entry('connection.txt', conn.content)] : []),
+      // DKT-60 FR-208: one-time seeds, written by the install step only where allowed.
+      ...seedEntries(seeds, entry),
       entry('install.sh', installSh(layout.instructions, layout.dir, row.client, imports), 0o755),
       entry('install.ps1', installPs1(layout.instructions, layout.dir, row.client, imports)),
     ];
@@ -933,10 +1028,14 @@ export function createInstallsService(deps: ServiceDeps): InstallsService {
     install_id: string,
     files: InstallFile[],
     now: string,
+    /** DKT-60 FR-208: this client's seeds (the constitution goes with the first client only). */
+    seeds: InstallSeeds | undefined,
   ): Promise<PlannedPush> {
     const base = await root.base(input.path!);
     const layout = installLayout(client, input.target_kind);
     const writes: PlannedPush['writes'] = [];
+    const kept: InstallFileResult[] = [];
+    const paragraph = paragraphOf(seeds);
 
     for (const f of files) {
       if (f.key === CONNECTION_KEY) {
@@ -972,10 +1071,23 @@ export function createInstallsService(deps: ServiceDeps): InstallsService {
           if (err instanceof BrokenMarkersError) throw new ToolError('validation', err.message);
           throw err;
         }
+        // DKT-60 FR-208: the paragraph seed, only where the file had no text outside the markers.
+        const seeded =
+          paragraph === null
+            ? null
+            : withParagraphSeed(
+                old === null ? null : old.toString('latin1'),
+                merged,
+                Buffer.from(paragraph, 'utf8').toString('latin1'),
+              );
         writes.push({
           rel: f.path,
-          bytes: Buffer.from(merged.text, 'latin1'),
-          ...(merged.imported ? { note: IMPORT_NOTE } : {}),
+          bytes: Buffer.from(seeded ?? merged.text, 'latin1'),
+          ...(merged.imported
+            ? { note: IMPORT_NOTE }
+            : seeded !== null
+              ? { note: PARAGRAPH_NOTE }
+              : {}),
         });
       } else {
         writes.push({ rel: f.path, bytes: Buffer.from(f.content, 'utf8') });
@@ -990,6 +1102,19 @@ export function createInstallsService(deps: ServiceDeps): InstallsService {
       files,
     });
     writes.push({ rel: layout.manifest, bytes: Buffer.from(manifest, 'utf8') });
+    // DKT-60 FR-208: the constitution seed, only where no file is; never in the manifest.
+    if (seeds?.constitution) {
+      const rel = seeds.constitution.path;
+      if (await root.exists(base, rel)) {
+        kept.push({ path: layout.display + rel, change: 'unchanged', note: SEED_KEPT_NOTE });
+      } else {
+        writes.push({
+          rel,
+          bytes: Buffer.from(seedFile(seeds.constitution.content), 'utf8'),
+          note: SEED_NOTE,
+        });
+      }
+    }
     // docket-check, next to the manifest (decision 30): what agents run to report on claim.
     for (const [name, text] of checkScripts()) {
       writes.push({ rel: `${layout.dir}/${name}`, bytes: Buffer.from(text, 'utf8') });
@@ -1005,7 +1130,7 @@ export function createInstallsService(deps: ServiceDeps): InstallsService {
       layout,
       new Set(files.map((f) => f.key)),
     );
-    return { base, layout, writes, recorded, staleRefs };
+    return { base, layout, writes, recorded, staleRefs, kept };
   }
 
   /** Write a planned push; returns what each file did. */
@@ -1018,6 +1143,7 @@ export function createInstallsService(deps: ServiceDeps): InstallsService {
       if (change !== 'unchanged') await root.write(base, w.rel, w.bytes);
       out.push({ path: layout.display + w.rel, change, ...(w.note ? { note: w.note } : {}) });
     }
+    out.push(...plan.kept);
     // The one deletion (BUILD_SPEC §5.17): a recorded old folder, only while unmodified.
     for (const { name, sha256 } of plan.recorded) {
       const rel = `${layout.skillsDir}/${name}`;
@@ -1054,6 +1180,7 @@ export function createInstallsService(deps: ServiceDeps): InstallsService {
           'The path has control characters; give a plain folder path.',
         );
       }
+      checkSeeds(input.seeds);
       const effective = effectiveAgentFiles(r.db, project);
       if (effective.length === 0) {
         throw new ToolError(
@@ -1085,8 +1212,18 @@ export function createInstallsService(deps: ServiceDeps): InstallsService {
         const root = await pushRoot();
         // Plan every client before writing any.
         const plans: PlannedPush[] = [];
-        for (const part of parts) {
-          plans.push(await planPush(root, input, part.client, part.install_id, part.files, r.now));
+        for (const [i, part] of parts.entries()) {
+          plans.push(
+            await planPush(
+              root,
+              input,
+              part.client,
+              part.install_id,
+              part.files,
+              r.now,
+              seedsFor(input.seeds, i === 0),
+            ),
+          );
         }
         for (const [i, plan] of plans.entries()) {
           prepared.parts[i]!.files = await applyPush(root, plan);
@@ -1153,7 +1290,12 @@ export function createInstallsService(deps: ServiceDeps): InstallsService {
             summary: `Install command created: ${describe(describeArgs)}`,
             project_key: project,
             objects: [{ kind: 'install', id }],
-            data: { ...data, stage: 'command_issued' },
+            // DKT-60 FR-208: the seeds wait here for the bundle, on the first client's event.
+            data: {
+              ...data,
+              stage: 'command_issued',
+              ...(input.seeds && part === p.parts[0] ? { seeds: input.seeds } : {}),
+            },
           });
           clients.push({
             client: part.client,
@@ -1605,8 +1747,11 @@ export function createInstallsService(deps: ServiceDeps): InstallsService {
       const now = new Date(r.now);
       const single = rows.length === 1 && rows[0]!.token_sha256 === plain;
       const entries: TarFileEntry[] = [];
-      for (const row of rows) {
-        entries.push(...clientEntries(r, row, single ? '' : `${row.client}/`, now));
+      const seeds = recordedSeeds(r.db, rows[0]!.id);
+      for (const [i, row] of rows.entries()) {
+        entries.push(
+          ...clientEntries(r, row, single ? '' : `${row.client}/`, now, seedsFor(seeds, i === 0)),
+        );
       }
       if (!single) {
         const clients = rows.map((row) => row.client);

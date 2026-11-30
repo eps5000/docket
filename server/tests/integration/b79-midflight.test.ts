@@ -17,8 +17,10 @@ import { idleOnce } from '../../src/jobs/sweeper.js';
 import type { Actor } from '../../src/domain/write.js';
 import {
   addProject,
+  allowAgentReady,
   declareNone,
   forceStatus,
+  readinessPass,
   readyRelease,
   startDomain,
   type Domain,
@@ -167,6 +169,9 @@ describe('tickets added after the epic started', () => {
     // Triaged (the bug to Ready, the story deferred out of the epic): the section goes away.
     d.write(producer, (w, s) => s.items.setStatus(w, { id: bug, status: 'planning' }));
     declareNone(d, bug);
+    // DKT-60 FR-304: the producer readies it after someone else's readiness check.
+    allowAgentReady(d, 'TST');
+    readinessPass(d, bug);
     d.write(producer, (w, s) => s.items.setStatus(w, { id: bug, status: 'ready' }));
     d.write(producer, (w, s) =>
       s.items.update(w, { id: story, expected_version: version(story), epic: null }),

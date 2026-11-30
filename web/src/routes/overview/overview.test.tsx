@@ -876,6 +876,42 @@ describe('the badge', () => {
     expect(document.querySelector('[data-more-problems="agents"] [data-problem]')).toBeNull();
     expect(document.querySelector('[data-card="problems"]')).toBeNull();
   });
+
+  it('shows a pending review move in the badge and leaves the empty state only after it clears', async () => {
+    needs = quiet({
+      review_moves: [
+        {
+          id: 'rvm_1',
+          project: 'RCP',
+          item_id: 'RCP-1',
+          item_title: 'Review the work',
+          hr_item_id: 'hri_1',
+          step: 'Check the layout',
+          check: 'Run the layout test',
+          reason: 'An agent can run it',
+          state: 'pending',
+          requested_by: 'codex',
+          requested_at: AT,
+          version: 1,
+        },
+      ],
+    });
+    renderAt();
+    await screen.findByRole('heading', { level: 2, name: 'Needs you · 1' });
+    await waitFor(() => expect(nav().querySelector('.badge')?.textContent).toContain('1'));
+    expect(document.title).toBe('(1) Docket');
+    expect(document.querySelector('[data-review-move-card="rvm_1"]')).toBeTruthy();
+    expect(screen.queryByText('Nothing needs you')).toBeNull();
+
+    needs = quiet();
+    await act(async () => {
+      await currentClient.invalidateQueries({ queryKey: queryKeys.family('needsYou') });
+    });
+    expect(await screen.findByText('Nothing needs you')).toBeTruthy();
+    await waitFor(() => expect(nav().querySelector('.badge')).toBeNull());
+    expect(document.title).toBe('Docket');
+    expect(document.querySelector('[data-review-move-card="rvm_1"]')).toBeNull();
+  });
 });
 
 describe('every number links to what is behind it', () => {

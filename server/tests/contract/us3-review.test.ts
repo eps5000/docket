@@ -10,7 +10,7 @@
  */
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import { parseSetCookies } from '../integration/harness.js';
+import { ownerReady, parseSetCookies } from '../integration/harness.js';
 import {
   expectConflict,
   expectForbidden,
@@ -548,7 +548,7 @@ async function claimedWithReview(type: string, opts: { epic?: string } = {}) {
     }),
   );
   const id = (created.item as { id: string }).id;
-  expectOk(await h!.call('set_status', { id, status: 'ready' }));
+  ownerReady(h!.server.runtime, id); // DKT-60 FR-303: no notes, so the owner readies it
   const { run_id } = ok(await h!.call('claim_lead', { id, agent_label: 'designer' })) as {
     run_id: string;
   };
@@ -742,7 +742,7 @@ describe('protected review items and review moves over MCP (DKT-60 FR-106, FR-10
       await h.call('declare_human_review', { id, items: ['Walk through it on a phone.'] }, h.b),
     ).human_review as { id: string; version: number }[];
     const hr = declared[0]!;
-    expectOk(await h.call('set_status', { id, status: 'ready' }));
+    ownerReady(h.server.runtime, id);
     const refused = expectToolError(
       await h.call(
         'update_human_review',

@@ -20,6 +20,8 @@
  * - `content`: the preview formats are `inline` with their type (text with
  *   `charset=utf-8`); everything else is an `attachment` served as
  *   `application/octet-stream`. The route adds `nosniff` and a sandboxing CSP.
+ *   A document ID in place of a version ID serves its latest version (DKT-78:
+ *   the onboarding card previews the kit documents it knows by ID).
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -375,9 +377,10 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
            FROM document_versions v
            JOIN documents d ON d.id = v.document_id
            JOIN projects p ON p.key = d.project_key
-           WHERE v.id = ? AND p.deleted_at IS NULL`,
+           WHERE p.deleted_at IS NULL AND (v.id = @id OR (d.id = @id AND v.version_no =
+             (SELECT max(x.version_no) FROM document_versions x WHERE x.document_id = d.id)))`,
         )
-        .get(input.version_id) as
+        .get({ id: input.version_id }) as
         | { id: string; mime: string; size: number; sha256: string; path: string; name: string }
         | undefined;
       if (!row) {

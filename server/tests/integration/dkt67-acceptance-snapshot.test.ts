@@ -16,7 +16,14 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SYSTEM_ACTOR, type Actor } from '../../src/domain/write.js';
-import { addProject, declareNone, startDomain, type Domain } from '../us1-helpers.js';
+import {
+  addProject,
+  allowAgentReady,
+  declareNone,
+  readinessPass,
+  startDomain,
+  type Domain,
+} from '../us1-helpers.js';
 
 const OWNER: Actor = { kind: 'owner', client: null, label: null, session_id: null, run_id: null };
 const LINES = [
@@ -88,7 +95,10 @@ describe('the snapshot at Ready (FR-109)', () => {
   });
 
   it("an agent's set_status ready stores them too", () => {
+    // DKT-60 FR-304: Ready authority producer, and someone else's readiness check passed.
+    allowAgentReady(d, 'TST');
     const id = create();
+    readinessPass(d, id);
     d.write(agent, (w, s) =>
       s.items.setStatus(w, { id, expected_version: version(id), status: 'ready' }),
     );
@@ -154,6 +164,7 @@ describe("an agent's update_item (FR-109; guardrails G2 test 6)", () => {
 
 describe('back to Planning (FR-109; guardrails G2 test 9)', () => {
   it('an agent sends it back, edits and readies again: the first lines stay protected', () => {
+    allowAgentReady(d, 'TST'); // DKT-60 FR-304
     const id = create();
     ownerReady(id);
     d.write(agent, (w, s) =>
@@ -162,6 +173,7 @@ describe('back to Planning (FR-109; guardrails G2 test 9)', () => {
     expect(stored(id)?.lines).toEqual(LINES);
     agentEditFails(id, [LINES[0]!]);
     agentEdit(id, [...LINES, 'A fourth synthetic line']);
+    readinessPass(d, id); // a check after the edit, so it is current
     d.write(agent, (w, s) =>
       s.items.setStatus(w, { id, expected_version: version(id), status: 'ready' }),
     );
