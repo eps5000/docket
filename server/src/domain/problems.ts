@@ -51,10 +51,12 @@ import {
   STRICT_SWITCHES,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import { currentWorkflow } from './agent-files.js';
 import type { ReadContext, ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import { callerName, leaseExpired, ms, requireItem, type RunRow } from './model.js';
 import { OVERLAP_REASON_TEXT } from './overlap-policy.js';
+import { transitionTicket } from './reconciliation.js';
 import { resolveSwitches } from './workflow-switches.js';
 import type { WriteContext } from './write.js';
 
@@ -384,6 +386,15 @@ export const explain = {
     return {
       what: `Line ${f.line_no} of ${f.project}'s Workflow notes, "${f.line}", can't be read, so ${f.strict}.`,
       fix: 'Fix the line in Agent files: Ready authority is owner, producer or planners; Solo mode is off or on; Epic run cap is a whole number from 1 to 20.',
+      ...you('your Workflow notes'),
+    };
+  },
+
+  /** DKT-60 FR-206: an existing project's Transition section outlived its Done reconciliation. */
+  workflow_transition_stale(f: { project: string; ticket: string }): ProblemExplanation {
+    return {
+      what: `${f.project}'s Workflow notes still have the Transition section, but ${f.ticket} is Done. The section tells agents to follow the project's own documents where they differ, which should have ended with that decision.`,
+      fix: `Open Workflow notes in Agent files and remove the Transition section, or approve the notes proposal that ${f.ticket} filed. Acknowledging this quiets it until the notes change.`,
       ...you('your Workflow notes'),
     };
   },
@@ -1008,7 +1019,9 @@ const STRICT_WORDS: Record<SwitchKey, string> = {
 
 /** `workflow_missing:RCP:v0`: the notes version the problem is about (0: never saved). */
 export const workflowProblemProject = (id: string | undefined): string | null =>
-  id && /^workflow_(missing|switch_unreadable):/.test(id) ? (id.split(':')[1] ?? null) : null;
+  id && /^workflow_(missing|switch_unreadable|transition_stale):/.test(id)
+    ? (id.split(':')[1] ?? null)
+    : null;
 
 /**
  * The Workflow notes problems of the live projects in scope (owner problems,
@@ -1019,6 +1032,10 @@ export const workflowProblemProject = (id: string | undefined): string | null =>
  *   saving notes clears it.
  * - `workflow_switch_unreadable` for each Switches line the parser can't read,
  *   naming the line; its ID carries the version and line.
+ * - `workflow_transition_stale` when the current notes still carry the
+ *   Transition section and the reconciliation ticket it names is Done
+ *   (DKT-60 FR-206). Its ID carries the version, so an acknowledgement holds
+ *   until the notes change.
  */
 export function workflowProblems(db: Db, inScope: (project: string | null) => boolean): Problem[] {
   const projects = (
@@ -1056,6 +1073,19 @@ export function workflowProblems(db: Db, inScope: (project: string | null) => bo
       });
       continue;
     }
+    const stale = transitionStale(db, key);
+    if (stale) {
+      out.push({
+        ...base,
+        kind: 'workflow_transition_stale',
+        id: `workflow_transition_stale:${key}:v${stale.version}:${stale.ticket}`,
+        item_id: null,
+        title: null,
+        related: [stale.ticket],
+        reason: `${key}'s Workflow notes still have the Transition section, but ${stale.ticket} is Done`,
+        explanation: explain.workflow_transition_stale({ project: key, ticket: stale.ticket }),
+      });
+    }
     for (const u of sw.unreadable) {
       const strict = STRICT_WORDS[u.key];
       out.push({
@@ -1075,6 +1105,17 @@ export function workflowProblems(db: Db, inScope: (project: string | null) => bo
     }
   }
   return out;
+}
+
+/** The Done reconciliation ticket the project's current notes still name in a Transition section. */
+function transitionStale(db: Db, project: string): { ticket: string; version: number } | null {
+  const notes = currentWorkflow(db, project);
+  const ticket = notes ? transitionTicket(notes.content_md) : null;
+  if (!notes || !ticket) return null;
+  const row = db.sqlite
+    .prepare('SELECT status FROM items WHERE id = ? AND project_key = ?')
+    .get(ticket, project) as { status: string } | undefined;
+  return row?.status === 'done' ? { ticket, version: notes.version_no } : null;
 }
 
 /** The newest saved notes version, empty or not (0: never saved). */

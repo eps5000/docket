@@ -24,9 +24,16 @@ import {
   type ToolErrorShape,
   type ToolName,
 } from '@docket/shared';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect } from 'vitest';
 import { loadSampleSeed } from '../../src/db/seed/loader.js';
 import type { ServiceOverrides } from '../../src/domain/services.js';
+import {
+  DEFAULT_BUNDLED_ROOT,
+  ONBOARDING_GUIDE_TEMPLATE,
+  TEMPLATE_SOURCES,
+} from '../../src/jobs/bundled.js';
 import type { ToolHandlers } from '../../src/mcp/register.js';
 import { askForm, TestClock } from '../helpers.js';
 import { ORIGIN, createTestServer, type TestServer } from '../integration/harness.js';
@@ -334,3 +341,21 @@ export const VALID_ARGS: Record<ToolName, Record<string, unknown>> = {
     reason: 'The branch is too far behind main to rebase in one go.',
   },
 };
+
+/**
+ * DKT-60 FR-203: the bundled onboarding guide as `onboard_project` serves it
+ * for `key`: Docket's default texts in place of its placeholders (each
+ * template without its leading comment), then the key filled in.
+ */
+export function bundledGuide(key: string): string {
+  const read = (path: string) => readFileSync(join(DEFAULT_BUNDLED_ROOT, path), 'utf8');
+  const text = (path: string) =>
+    read(path)
+      .replace(/^\s*<!--[\s\S]*?-->\s*/, '')
+      .trim();
+  return read(ONBOARDING_GUIDE_TEMPLATE)
+    .replaceAll('{{DEFAULT_NOTES}}', text(TEMPLATE_SOURCES['template:workflow']))
+    .replaceAll('{{DEFAULT_CONSTITUTION}}', text(TEMPLATE_SOURCES['template:constitution']))
+    .replaceAll('{{DEFAULT_PARAGRAPH}}', text(TEMPLATE_SOURCES['template:agents-paragraph']))
+    .replaceAll('{{KEY}}', key);
+}

@@ -35,8 +35,12 @@ The agent gets the onboarding guide from Docket, then:
 - matches each task to an existing item by Jira key, source path or title, and enriches it;
 - creates the rest in Planning: epics from specs, items from tasks, dependencies, labels and decisions;
 - attaches specs and plans as planning documents;
-- proposes the project's Workflow notes;
+- decides whether the project is **fresh** (no workflow material) or **existing** (any constitution, project text in AGENTS.md or CLAUDE.md, workflow document, role skills, Spec Kit, templates, Workflow notes or process decisions), and names the signals;
+- finds the merge path: a Mergify config, a GitHub merge queue (when the `gh` CLI is available), or none, with batching and whether CI runs on draft pull requests;
+- fills in Docket's workflow kit from the repo: the default Workflow notes with the project's specifics (checks, branches, merge and deploy), the starter constitution and a paragraph for AGENTS.md, each proposed for you to approve;
 - asks you what the repo can't answer, and finishes with a summary.
+
+**Existing projects get a reconciliation ticket.** In existing mode Docket itself creates "Reconcile Gameflow's existing workflow with Docket's default": a priority 1 Design ticket in Planning listing every workflow input the agent found, with the owner's decision as its human review. Until it's decided, the proposed notes carry a short **Transition** section naming it. Projects that already had Workflow notes not based on Docket's default got the same ticket when Docket was upgraded; it's at the top of your Planning queue.
 
 Running it again later is safe: each item records its source path, so a second run matches what the first created.
 

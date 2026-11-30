@@ -164,13 +164,16 @@ describe('reads', () => {
     within(`get_agent_files RCP listing (${files.length} files)`, r.text, 720);
   });
 
-  it('onboard_project with the bundled guide ≤ 1,400; finish_onboarding ≤ 60 (decision 31; MCP_SPEC §3.2)', async () => {
+  it('onboard_project with the bundled guide ≤ 10,000; finish_onboarding ≤ 60 (decision 31; MCP_SPEC §3.2)', async () => {
     // Exempt from the mutation budget: the text block is a header line and the whole
-    // guide (§5.11). Its own row, set in B30 at the measured size plus 20%.
+    // guide (§5.11). Its own row, set in B30 at the measured size plus 20% (1,164 → 1,400).
+    // DKT-77 (DKT-60 FR-203): the guide now carries the kit steps and Docket's three default
+    // texts the agent fills in (notes, starter constitution, paragraph), measured at 8,309, so
+    // the row is that plus 20% (8,309 → 10,000). It is read once per onboarding.
     syncBundledFiles(h.server.runtime);
     const r = expectOk(await h.call('onboard_project', { key: 'BUD', name: 'Budget check' }));
     expect(r.text).toContain((r.structured as { guide: string }).guide);
-    within('onboard_project, bundled guide', r.text, 1_400);
+    within('onboard_project, bundled guide', r.text, 10_000);
     const done = expectOk(
       await h.call('finish_onboarding', {
         session_id: (r.structured as { session_id: string }).session_id,

@@ -23,24 +23,33 @@
  *   projects (projects.ts).
  */
 import {
+  LIMITS,
   ONBOARDING_GUIDE_KEY,
   ToolError,
+  WORKFLOW_KEY,
+  onboardingKitInputSchema,
+  validationError,
   type OnboardingChange,
   type OnboardingChanges,
+  type OnboardingKit,
+  type OnboardingKitInput,
   type OnboardingSession,
+  type OnboardingSessionKit,
   type OnboardingState,
 } from '@docket/shared';
+import { z } from 'zod';
 import type { Db } from '../db/client.js';
-import { effectiveText } from './agent-files.js';
-import {
-  notAvailableYet,
-  notImplemented,
-  type OnboardingService,
-  type ServiceDeps,
-} from './contracts.js';
+import { currentWorkflow, effectiveText, templateDefault } from './agent-files.js';
+import { notImplemented, type OnboardingService, type ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import { callerName } from './model.js';
 import { insertProject } from './projects.js';
+import {
+  createReconciliationTicket,
+  openReconciliation,
+  transitionRoom,
+  withTransition,
+} from './reconciliation.js';
 import type { WriteContext } from './write.js';
 
 interface SessionRow {
@@ -152,11 +161,66 @@ function sessionRow(db: Db, id: string): SessionRow | undefined {
     SessionRow | undefined;
 }
 
+/** The kit's proposal documents (DKT-56 §2.1 step 6), by name. */
+export const KIT_DOCUMENTS = {
+  constitution: 'kit-constitution.md',
+  paragraph: 'kit-agents-paragraph.md',
+} as const;
+
+/** What `finish_onboarding` stored about the kit, on its `onboarding.finished` event. */
+interface StoredKit extends OnboardingKitInput {
+  reconciliation_item_id: string | null;
+}
+
+/**
+ * DKT-60 FR-203, FR-207: the session's kit, from its `onboarding.finished`
+ * event (the stored `kit`), the proposal documents the session put, and the
+ * owner's approval (`onboarding.kit_approved`, DKT-78). Absent when the agent
+ * reported none.
+ */
+export function sessionKit(db: Db, sessionId: string): OnboardingSessionKit | undefined {
+  const finished = db.sqlite
+    .prepare(
+      `SELECT json_extract(data, '$.kit') AS kit FROM events
+        WHERE type = 'onboarding.finished' AND json_extract(data, '$.onboarding_session') = ?
+        ORDER BY seq DESC LIMIT 1`,
+    )
+    .get(sessionId) as { kit: string | null } | undefined;
+  if (!finished?.kit) return undefined;
+  const stored = JSON.parse(finished.kit) as StoredKit;
+  const docs = db.sqlite
+    .prepare(
+      `SELECT d.id, d.name FROM events e JOIN documents d ON d.id = json_extract(e.data, '$.document_id')
+        WHERE e.type = 'document.added' AND json_extract(e.data, '$.onboarding_session') = @id
+          AND d.name IN (@constitution, @paragraph)
+        ORDER BY e.seq DESC`,
+    )
+    .all({ id: sessionId, ...KIT_DOCUMENTS }) as { id: string; name: string }[];
+  const doc = (name: string) => docs.find((d) => d.name === name)?.id ?? null;
+  const approved = db.sqlite
+    .prepare(
+      `SELECT at FROM events WHERE type = 'onboarding.kit_approved'
+        AND json_extract(data, '$.onboarding_session') = ? ORDER BY seq DESC LIMIT 1`,
+    )
+    .get(sessionId) as { at: string } | undefined;
+  return {
+    mode: stored.mode,
+    signals: stored.signals,
+    constitution_path: stored.constitution_path,
+    ...(stored.inputs ? { inputs: stored.inputs } : {}),
+    constitution_document_id: doc(KIT_DOCUMENTS.constitution),
+    paragraph_document_id: doc(KIT_DOCUMENTS.paragraph),
+    reconciliation_item_id: stored.reconciliation_item_id,
+    approved_at: approved?.at ?? null,
+  };
+}
+
 function toSession(db: Db, row: SessionRow): OnboardingSession {
   const project = db.sqlite
     .prepare('SELECT name FROM projects WHERE key = ?')
     .get(row.project_key) as { name: string } | undefined;
   const changes = changesOf(db, row);
+  const kit = sessionKit(db, row.id);
   return {
     id: row.id,
     project: row.project_key,
@@ -168,6 +232,7 @@ function toSession(db: Db, row: SessionRow): OnboardingSession {
     questions: JSON.parse(row.questions) as string[],
     changes: changes.counts,
     workflow_proposal_id: changes.workflow_proposal_id,
+    ...(kit ? { kit } : {}),
     started_at: row.started_at,
     finished_at: row.finished_at,
     reviewed_at: row.reviewed_at,
@@ -214,8 +279,69 @@ function guideFor(db: Db, key: string, name: string | null): string {
       'The onboarding guide is not loaded yet; it loads when Docket starts. Ask the owner to restart Docket.',
     );
   }
-  return text.replaceAll('{{KEY}}', key).replaceAll('{{NAME}}', live?.name ?? name ?? key);
+  return withDefaultTexts(db, text)
+    .replaceAll('{{KEY}}', key)
+    .replaceAll('{{NAME}}', live?.name ?? name ?? key);
 }
+
+/**
+ * DKT-60 FR-203: the guide's `{{DEFAULT_NOTES}}`, `{{DEFAULT_CONSTITUTION}}`
+ * and `{{DEFAULT_PARAGRAPH}}` are the kit's current templates (the owner's
+ * edits, else Docket's), without their leading notes to the owner, so the
+ * agent fills in exactly the text the owner tuned. A guide without the
+ * placeholders is served as written.
+ */
+function withDefaultTexts(db: Db, guide: string): string {
+  const PLACEHOLDERS = [
+    ['{{DEFAULT_NOTES}}', 'template:workflow'],
+    ['{{DEFAULT_CONSTITUTION}}', 'template:constitution'],
+    ['{{DEFAULT_PARAGRAPH}}', 'template:agents-paragraph'],
+  ] as const;
+  let out = guide;
+  for (const [placeholder, key] of PLACEHOLDERS) {
+    if (!out.includes(placeholder)) continue;
+    const text = (
+      templateDefault(db, key)?.content ?? '(not loaded; ask the owner to restart Docket)'
+    )
+      .replace(/^\s*<!--[\s\S]*?-->\s*/, '')
+      .trim();
+    out = out.replaceAll(placeholder, text);
+  }
+  return out;
+}
+
+/** DKT-60 FR-203: the kit `onboard_project` reports: default versions, notes version, own copies. */
+function kitOf(db: Db, key: string): OnboardingKit {
+  const label = (k: 'template:workflow' | 'template:constitution' | 'template:agents-paragraph') =>
+    templateDefault(db, k)?.label ?? 'not loaded';
+  const copies = db.sqlite
+    .prepare(
+      `SELECT key FROM agent_files WHERE project_key = ? AND layer = 'project'
+       AND current_version_id IS NOT NULL ORDER BY key`,
+    )
+    .all(key) as { key: string }[];
+  return {
+    defaults: {
+      workflow: label('template:workflow'),
+      constitution: label('template:constitution'),
+      agents_paragraph: label('template:agents-paragraph'),
+    },
+    notes_version: currentWorkflow(db, key)?.version_no ?? 0,
+    project_copies: copies.map((c) => c.key),
+  };
+}
+
+/** `finish_onboarding.kit`, lean in the tool list, checked here in full (MCP_SPEC §5.11). */
+const finishKitSchema = z.object({ kit: onboardingKitInputSchema });
+function parseKit(kit: unknown): OnboardingKitInput {
+  const parsed = finishKitSchema.safeParse({ kit });
+  if (!parsed.success) throw validationError('finish_onboarding', finishKitSchema, parsed.error);
+  return parsed.data.kit;
+}
+
+/** The paths the Transition section lists: the inventory, else the signals. */
+const kitPaths = (kit: OnboardingKitInput): string[] =>
+  (kit.inputs && kit.inputs.length > 0 ? kit.inputs : kit.signals).map((i) => i.path);
 
 function counts(db: Db, key: string) {
   const n = (sql: string) => (db.sqlite.prepare(sql).get({ key }) as { n: number }).n;
@@ -226,6 +352,49 @@ function counts(db: Db, key: string) {
     ),
     documents: n('SELECT count(*) AS n FROM documents WHERE project_key = @key'),
   };
+}
+
+/**
+ * DKT-60 FR-206: put the Transition section naming `ticket` into the session's
+ * pending Workflow notes proposal (replacing any the agent wrote). Returns the
+ * proposal's ID, or null when there's none to change (a project with notes of
+ * its own proposes none). Notes that leave no room for even the compact
+ * section are `validation`, undoing the finish.
+ */
+function addTransition(
+  w: WriteContext,
+  proposalId: string | null,
+  ticket: string,
+  paths: string[],
+): string | null {
+  if (!proposalId) return null;
+  const p = w.db.sqlite
+    .prepare(
+      "SELECT id, content FROM agent_file_proposals WHERE id = ? AND file_key = ? AND state = 'pending'",
+    )
+    .get(proposalId, WORKFLOW_KEY) as { id: string; content: string } | undefined;
+  if (!p) return null;
+  const next = withTransition(p.content, ticket, paths);
+  if (next === null) {
+    // The whole finish is undone (the ticket too), so the agent can make room and finish again.
+    const need = transitionRoom(ticket);
+    throw new ToolError(
+      'validation',
+      `Your proposed Workflow notes (${p.id}) are ${p.content.length.toLocaleString('en-US')} characters, and in existing mode Docket adds a Transition section of about ${need} more; notes hold ${LIMITS.workflow_md.toLocaleString('en-US')}. Shorten the notes, propose them again with propose_agent_file_change, then finish again.`,
+      {
+        details: {
+          fields: {
+            kit: 'existing mode needs room in the proposed notes for the Transition section',
+          },
+          proposal_id: p.id,
+          length: p.content.length,
+          needed: need,
+        },
+      },
+    );
+  }
+  if (next !== p.content) w.update('agent_file_proposals', p.id, { content: next });
+  return p.id;
 }
 
 function requireAgent(w: WriteContext, what: string): string {
@@ -320,13 +489,14 @@ export function createOnboardingService(deps: ServiceDeps): OnboardingService {
         session_id: sessionId,
         guide: guideFor(w.db, project.key, project.name),
         existing: counts(w.db, project.key),
+        kit: kitOf(w.db, project.key),
       };
     },
 
     finish(w, input) {
       const client = requireAgent(w, 'finish onboarding');
-      // DKT-60 FR-203, FR-204 (contract DKT-73): the kit and the reconciliation ticket are DKT-77's.
-      if (input.kit !== undefined) notAvailableYet('finish_onboarding kit');
+      // DKT-60 FR-203: the lean `kit` is checked here against its full shape.
+      const kit = input.kit === undefined ? undefined : parseKit(input.kit);
       const row = sessionRow(w.db, input.session_id);
       if (!row) {
         throw new ToolError(
@@ -347,7 +517,8 @@ export function createOnboardingService(deps: ServiceDeps): OnboardingService {
           { current: toSession(w.db, row) },
         );
       }
-      const changes = changesOf(w.db, row).counts;
+      const sessionChanges = changesOf(w.db, row);
+      const changes = sessionChanges.counts;
       const summary = input.summary.trim();
       const questions = (input.questions ?? []).map((q) => q.trim());
       w.update('onboarding_sessions', row.id, {
@@ -361,11 +532,49 @@ export function createOnboardingService(deps: ServiceDeps): OnboardingService {
           w.db.sqlite.prepare('SELECT name FROM projects WHERE key = ?').get(row.project_key) as
             { name: string } | undefined
         )?.name ?? row.project_key;
+      // DKT-60 FR-204, FR-206: in existing mode Docket makes the reconciliation ticket (or
+      // keeps an open one) and puts the Transition section naming it into the proposed notes.
+      let reconciliation: string | null = null;
+      let transition: string | null = null;
+      if (kit?.mode === 'existing') {
+        reconciliation = openReconciliation(w.db, row.project_key);
+        if (reconciliation) {
+          w.warn(
+            `${row.project_key} already has an open reconciliation ticket, ${reconciliation}; Docket kept it rather than make a second.`,
+          );
+        } else {
+          reconciliation = createReconciliationTicket(w, deps.services(), {
+            project: row.project_key,
+            name,
+            inputs: kit.inputs?.length ? kit.inputs : kit.signals,
+            source: 'onboarding',
+            source_line: `onboarding ${row.id}`,
+          });
+          if (reconciliation) {
+            w.warn(
+              `Docket created ${reconciliation}, the reconciliation ticket, in Planning; the owner readies it when approving the kit.`,
+            );
+          }
+        }
+        transition = reconciliation
+          ? addTransition(w, sessionChanges.workflow_proposal_id, reconciliation, kitPaths(kit))
+          : null;
+      }
       w.event({
         type: 'onboarding.finished',
         summary: `${callerName(w.db, w.actor)} finished onboarding ${name}: ${changes.created} created, ${changes.enriched} enriched, ready for your review`,
         project_key: row.project_key,
-        data: { onboarding_session: row.id, changes, questions: questions.length },
+        data: {
+          onboarding_session: row.id,
+          changes,
+          questions: questions.length,
+          ...(kit
+            ? {
+                kit: { ...kit, reconciliation_item_id: reconciliation } satisfies StoredKit,
+                ...(transition ? { transition_proposal_id: transition } : {}),
+              }
+            : {}),
+        },
         objects: [
           { kind: 'onboarding', id: row.id },
           { kind: 'project', id: row.project_key },

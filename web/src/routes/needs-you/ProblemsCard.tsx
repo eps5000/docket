@@ -204,11 +204,19 @@ export const PROBLEM_ROWS: Record<
     actions: [{ label: 'Open Workflow notes', kind: 'link', to: workflowNotesOf }],
   },
   // DKT-60 FR-206: the reconciliation is Done, so the Transition section comes out of the notes.
+  // The row names the ticket in `related` (UI_SPEC §6.1: *Open Workflow notes* · *Open GF-140*).
   workflow_transition_stale: {
     help: 'problems.workflow_transition_stale',
     icon: 'doc',
     tone: 'warn',
-    actions: [{ label: 'Open Workflow notes', kind: 'link', to: () => paths.agentFiles() }],
+    actions: [
+      { label: 'Open Workflow notes', kind: 'link', to: workflowNotesOf },
+      {
+        label: 'Open the reconciliation',
+        kind: 'link',
+        to: (p) => (p.related[0] ? paths.item(p.related[0]) : '/'),
+      },
+    ],
   },
   agent_files_drift: {
     help: 'problems.agent_files_drift',

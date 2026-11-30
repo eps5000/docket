@@ -69,7 +69,7 @@ const lock = holdServerLock(config);
 
 // Housekeeping (BUILD_SPEC §5.10, §5.12): uploads interrupted by the restart, and
 // the documents of deleted projects whose removal failed after the commit.
-const { staged, removed, switches } = await startupHousekeeping(runtime);
+const { staged, removed, switches, reconciliations } = await startupHousekeeping(runtime);
 if (staged > 0) console.log(`Removed ${staged} unfinished upload(s) from docs/.staging.`);
 if (removed.length > 0) {
   console.log(`Removed the documents of deleted project(s): ${removed.join(', ')}.`);
@@ -78,6 +78,12 @@ if (removed.length > 0) {
 if (switches.length > 0) {
   console.log(
     `Proposed a Switches block for the Workflow notes of ${switches.join(', ')}: review it in Agent files.`,
+  );
+}
+// DKT-60 FR-205: notes not based on Docket's default get a reconciliation ticket, once per project.
+if (reconciliations.length > 0) {
+  console.log(
+    `Created reconciliation ticket(s) ${reconciliations.join(', ')} in Planning: review them on Needs you.`,
   );
 }
 
