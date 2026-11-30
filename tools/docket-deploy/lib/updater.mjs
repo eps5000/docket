@@ -72,8 +72,12 @@ function journal(
       updater,
       attempt_id: state.id,
       version: state.version,
+      ...(state.from_version ? { from_version: state.from_version } : {}),
+      ...(state.requested_by ? { requested_by: state.requested_by } : {}),
+      ...(state.requested_at ? { requested_at: state.requested_at } : {}),
       when: state.when,
       seq: state.reports.length + 1,
+      reported_at: new Date(sys.now()).toISOString(),
       stage,
       state: status,
       ...(detail ? { detail: String(detail).slice(0, 500) } : {}),
@@ -110,6 +114,12 @@ const finalFor = (code) =>
       : code === EXIT.rollbackFailed
         ? 'rollback_failed'
         : 'held';
+
+function previousAttempts(state) {
+  if (!state) return [];
+  const { history = [], ...current } = state;
+  return [...history, current];
+}
 
 function finish(cfg, j, outcome, detail, extra = {}) {
   if (j.state.outcome) return;
@@ -217,10 +227,20 @@ export async function serveOnce(sys, cfg, opts = {}) {
       });
     } else if (!state.outcome) await recover(sys, cfg, j, deps);
     const status = await (deps.status ?? ((s, c) => updaterApi(s, c, '/api/updater')))(sys, cfg);
+    for (const previous of state.history ?? []) {
+      const known = status.history?.find((a) => a.id === previous.id);
+      if (
+        !known ||
+        known.outcome !== previous.outcome ||
+        known.stages?.length < previous.reports.length
+      )
+        await journal(cfg, sys, previous, deps.report).flush(true);
+    }
+    const known = status.history?.find((a) => a.id === state.id) ?? status.attempt;
     if (
-      status.attempt?.id !== state.id ||
-      status.attempt?.outcome !== state.outcome ||
-      status.attempt?.stages?.length < state.reports.length
+      known?.id !== state.id ||
+      known.outcome !== state.outcome ||
+      known.stages?.length < state.reports.length
     )
       await j.flush(true);
   }
@@ -231,9 +251,12 @@ export async function serveOnce(sys, cfg, opts = {}) {
   state = {
     id: request.id,
     version: request.version,
+    from_version: request.from_version ?? next.running?.version,
+    requested_by: request.requested_by,
     when: request.when,
     requested_at: request.requested_at,
     reports: [],
+    history: previousAttempts(state),
     outcome: null,
     open_before: next.census.open.map((r) => r.run_id),
     parked_before: next.census.parked.map((r) => r.run_id),

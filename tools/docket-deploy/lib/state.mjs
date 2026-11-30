@@ -35,7 +35,13 @@ export function updaterStopRequested(cfg) {
 export function readState(cfg) {
   try {
     const state = JSON.parse(readFileSync(stateFile(cfg), 'utf8'));
-    if (state.format !== 1 || !Array.isArray(state.reports) || !state.id || !state.version)
+    if (
+      state.format !== 1 ||
+      !Array.isArray(state.reports) ||
+      !state.id ||
+      !state.version ||
+      (state.history !== undefined && !Array.isArray(state.history))
+    )
       throw new Error('invalid updater state');
     return state;
   } catch (err) {

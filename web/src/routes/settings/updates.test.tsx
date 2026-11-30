@@ -42,6 +42,7 @@ const status = (over: Partial<UpdaterStatusResponse> = {}): UpdaterStatusRespons
   updater: { connected: true, last_seen_at: ago(30_000), version: '0.1.0', host: 'windows' },
   request: null,
   attempt: null,
+  history: [],
   census: noCensus,
   ...over,
 });
@@ -49,6 +50,8 @@ const status = (over: Partial<UpdaterStatusResponse> = {}): UpdaterStatusRespons
 const attempt = (over: Partial<UpdateAttempt> = {}): UpdateAttempt => ({
   id: 'upd_01JABCDEFGHJK',
   version: '0.2.0',
+  from_version: '0.1.0',
+  requested_by: 'owner',
   when: 'quiet',
   requested_at: ago(10 * 60_000),
   started_at: ago(9 * 60_000),
@@ -170,12 +173,32 @@ describe('Settings → Updates', () => {
     expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy();
   });
 
+  it('lists past attempts and their outcomes in Updates history', async () => {
+    mockStatus(
+      status({
+        history: [
+          attempt({ id: 'upd_first123', outcome: 'updated', finished_at: ago(120_000) }),
+          attempt({ id: 'upd_second123', outcome: 'rolled_back', finished_at: ago(60_000) }),
+        ],
+      }),
+    );
+    wrap(<UpdatesCard />);
+    const history = await screen.findByRole('list', { name: 'Update history' });
+    expect(within(history).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(history).getByText('Updated')).toBeTruthy();
+    expect(within(history).getByText('Rolled back')).toBeTruthy();
+    expect(within(history).getAllByText(/Docket 0\.1\.0 → 0\.2\.0/)).toHaveLength(2);
+    expect(within(history).getAllByText(/owner/)).toHaveLength(2);
+  });
+
   it('a waiting request disables Update… and says so', async () => {
     mockStatus(
       status({
         request: {
           id: 'upd_01JABCDEFGHJK',
           version: '0.2.0',
+          from_version: '0.1.0',
+          requested_by: 'owner',
           when: 'quiet',
           requested_at: ago(30_000),
           expires_at: new Date(NOW + 9 * 60_000).toISOString(),
@@ -289,6 +312,8 @@ describe('the confirm dialog', () => {
       request: {
         id: 'upd_01JABCDEFGHJK',
         version: '0.2.0',
+        from_version: '0.1.0',
+        requested_by: 'owner',
         when: 'now',
         requested_at: new Date().toISOString(),
         expires_at: new Date().toISOString(),
@@ -458,6 +483,8 @@ describe('the progress view', () => {
         request: {
           id: 'upd_01JABCDEFGHJK',
           version: '0.2.0',
+          from_version: '0.1.0',
+          requested_by: 'owner',
           when: 'quiet',
           requested_at: ago(30_000),
           expires_at: new Date(NOW + 9 * 60_000).toISOString(),
