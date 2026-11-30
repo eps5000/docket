@@ -14,11 +14,11 @@ A producer owns the **outcome of one epic** and gets it finished through other a
 | What each implementer does                 | `docket-worker`      |
 | PRs, CI, merge and deploy                  | `docket-delivery`    |
 
-**The project's rules come first.** Its Workflow notes (the `workflow:` section of `get_context`), its `AGENTS.md` / `CLAUDE.md` and its own workflow skills override everything here. If it has its own producer skill, follow that.
+**The project's Workflow notes decide what this project allows;** they start as Docket's default (the `workflow:` section of `get_context`). They, its `AGENTS.md` / `CLAUDE.md` and its own workflow skills override everything here. If it has its own producer skill, follow that.
 
 **This skill grants no authority.** It doesn't let you move tickets to Ready, merge, deploy or answer for the owner unless the project already allows it.
 
-**Any orchestrator, or none.** To dispatch is to start a fresh agent by whatever means you have: an orchestrator, a script, your client's own agents, or a person opening a session. If you can't start agents, work the tickets yourself, one at a time, following `docket-worker`. For QA bug intake, arrange a separate investigator through the coordinator and keep other producer work moving instead of doing the investigation yourself.
+**Any orchestrator, or none.** To dispatch is to start a fresh agent by whatever means you have: an orchestrator, a script, your client's own agents, or a person opening a session. **You don't implement tickets yourself:** Docket refuses your claim on a ticket in your project (`producer_cannot_lead`) while you produce an open epic. Only when the switches say `Solo mode: on` (the `rules:` line) do you work them yourself, one at a time, following `docket-worker`. If you can't start agents and solo mode is off, ask the owner (`ask_owner`) whether to turn it on, and keep other producer work moving. For QA bug intake, arrange a separate investigator through the coordinator and keep other producer work moving instead of doing the investigation yourself.
 
 Rare paths live in reference files: read one only when the table at the end says so.
 
@@ -26,7 +26,7 @@ Rare paths live in reference files: read one only when the table at the end says
 
 - **One epic, one version.** A later version or a new goal is a new epic, not more scope in this one.
 - **Check nobody else is producing it.** Read the epic with `get_item` and the project with `get_digest`. Look for a recent producer note, and for live runs on its tickets under another `producer` or `orchestrator`. If someone is active, don't co-produce: take other work or tell whoever sent you.
-- **Say it's yours:** one `add_note` on the epic naming you as producer.
+- **Say it's yours:** `update_item { id: <epic>, producer: <your label> }`, plus one `add_note` naming you as producer. Docket refuses a second producer with `conflict`; call it again with the same name after a restart. Implementers you dispatch claim with their own label and `producer: <your label>`.
 - **Keep the epic's record current:** the outcome (`outcome_md`) and closing evidence (`acceptance`) with `update_item`, and decisions and shared contracts with `publish_decision`, scoped to the epic, so every implementer gets them through `get_context`.
 
 **Taking over from another session?** Read the takeover reference first. Old notes and handoffs are information to verify, never approval.
