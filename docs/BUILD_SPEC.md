@@ -45,7 +45,7 @@ V1 also includes four coordination features from the 2026-11-14 review (owner de
 - Editing planned dates, effort and blocker links from the UI (part of H11; agents do it, or the owner leaves a note). The owner *does* edit title, description, outcome and acceptance criteria inline (owner decision 22).
 - Access from other devices.
 - Dispatching or launching agents (owner decision 18).
-- Observing merges and CI directly. A blocker's "merged" state is agent-reported in V1; see ROADMAP.md.
+- Observing all merges and CI directly. A blocker's "merged" state comes from an agent-reported artifact or a primary PR in the optional GitHub sync (§5.2, §5.35); see ROADMAP.md.
 - Versioned interface contracts with invalidation, and a general knowledge base beyond decision records (ROADMAP.md).
 
 ---
@@ -264,13 +264,14 @@ Workflow (owner decision 8): `inbox → planning → ready → progress → revi
   | `satisfied_when` | Cleared when the blocker is… |
   |---|---|
   | `done` | in status done |
-  | `merged` | done, **and** has a `pr` artifact with state `merged`. This is agent-reported, and the UI says "reported merged". The optional GitHub connection (§5.35) deliberately doesn't change it: nothing it syncs can hold or release a blocker. |
+  | `merged` | done, **and** either a `pr` artifact with state `merged` (agent-reported) or a primary `github_pr_links` PR whose `github_prs.state` is `merged` (synced from the optional GitHub connection, §5.35). A related PR alone does not clear it. |
   | `verified` | done, **and** every human review item on it is approved (none deferred) |
 
   - Until then the predecessor is **unresolved**.
   - `link_items` with `verified` on a blocker that has no human review items returns `validation`: "Declare human review on X, or use done."
   - **A verified blocker that closes with deferred items stays unresolved.** Problems shows "RCP-22 needs RCP-12 verified, but 1 check was deferred" with *Open* (Dependencies tab).
   - Changing a project's default or a link's value re-evaluates blocked state immediately and records an event.
+  - When an agent closes a ticket as Done with a `merged` dependant but neither merged-PR source is known, `set_status` succeeds and returns `merged_pr_missing`, naming the waiting tickets and asking for `link_artifact`. The warning does not hold the close.
 - **A canceled blocker stays unresolved,** and Problems shows "Blocked by canceled X" with *Remove link*. The tracker never silently unblocks.
 - **Blocked:** open and has an unresolved predecessor. Blocking crosses projects. Parent epics and `relates` links never block.
 - **Ready to start** (A05): status `ready`, not blocked, and no active lead claim.
@@ -1821,6 +1822,7 @@ Owner decisions are marked **(owner)**. Every other entry is a technical choice 
 | 71 **(owner)** | The default workflow's slices 2 to 4 (DKT-55, DKT-56 and DKT-57 designs, approved 2026-11-29; DKT-60). The kit's four templates are bundled agent files of kind `template`, edited as the default and never installed. Onboarding reports a mode (`fresh` or `existing`, from workflow signals) and a kit; an existing project gets a reconciliation Design ticket from the server; the owner approves and installs the kit from one card, with one-time seeds outside the manifest. A project without notes works from Docket's default, labelled, with owner-only switches until approval; notes record the default they were based on. An agent's move to Ready needs the notes' Ready authority (`ready_owner_only`) and a current passing readiness result by another label (`readiness_unchecked`); self-readied mid-flight tickets are shown to the owner, and agents' mid-flight tickets land in Inbox. Every mid-flight ticket carries a reason from a fixed list with use when, don't use when and a tie-break, and each epic a structured postmortem of up to 5 lessons; two Release gates (`midflight_unclassified`, `postmortem_incomplete`) hold the Release. Relayed owner instructions are recorded with provenance and wait for the owner's confirmation. The run cap and its source show on an `admission:` line. No new tool. | §5.49, MCP_SPEC §5.18 |
 | 72 **(owner)** | Update Docket from its UI (DKT-100; dec_01M8N1RP609A6SZ55S7XT6HNET, 2026-11-29). A host updater polls Docket's API; the container gets no Docker socket or command channel; only an owner browser request counts (a script's is `forbidden`). Runs in flight: warn and confirm, "Update when quiet" by default (up to 30 minutes, then hold), "Update now" explicit; Docket never asks agents to park. Update state lives in `settings` and `sync_sources` (no migration), stage reports are bookkeeping, and three quiet events record the request, its withdrawal and the outcome. Protected mode and a VPS use DKT-21's credential later. | §5.50, §7 |
 | 73 **(owner)** | Versioned releases (DKT-100 answer 2; dec_01M8N1RP609A6SZ55S7XT6HNET, 2026-11-29; DKT-104). Semver tags `vX.Y.Z`, and `vX.Y.Z-rc.N` prereleases, are cut from `main` on demand after the owner accepts a Release. The image workflow publishes GHCR `X.Y.Z` and `X.Y` (a prerelease only its own version) and a GitHub Release with generated notes and `release.json`; `sha-` tags and `main` are unchanged. Any other build is named from `git describe` so it sorts above the last tag and below the next (`0.1.1-dev.3+gabc1234` after v0.1.0). The image's `/app/release.json` is `APP_VERSION` and holds no digest; the Release copy adds the pushed digest. The first version is 0.1.0, cut by the Release DKT-101; DKT-104 cut only `v0.1.0-rc.1` to test the pipeline. | §2, `docs/RELEASING.md` |
+| 74 **(owner)** | DKT-111 (scope approved 2026-11-29): a merged blocker counts either an agent-reported `pr` artifact or a primary synced GitHub PR in state `merged`. Closing Done without either source while another ticket waits `when merged` succeeds with a coded `merged_pr_missing` warning that names the waiting tickets and calls for `link_artifact`. | §5.2, MCP_SPEC §5.3 |
 | T13 | Nightly backup at 03:00, kept 14 days, restore by CLI only. | §5.13 |
 | T14 | Archive is owner-only and UI-only; agent queries include archived items. | §5.8 |
 | T15 | Scope resets to All projects on each visit (sessionStorage). Theme and collapsed sections persist (localStorage). | UI_SPEC §2 |

@@ -19,6 +19,7 @@ import {
   type ItemSummary,
   type ItemText,
   type ItemView,
+  type StatusWarning,
   type Status,
 } from '@docket/shared';
 import {
@@ -1215,7 +1216,28 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // Decision 67: the epic closes with its Release, and its Release goes with it when canceled.
       if (to === 'done') closeEpicWithRelease(w, item);
       if (to === 'canceled' && item.type === 'Epic') cancelReleaseWith(w, item, who);
-      return summary(w, item.id);
+      const result = summary(w, item.id);
+      if (to !== 'done' || !agent) return result;
+      const blockers = new BlockIndex(w.db);
+      if (blockers.hasMergedPr(item.id)) return result;
+      const waiting = [
+        ...new Set(
+          (blockers.dependents.get(item.id) ?? [])
+            .filter(
+              (link) =>
+                blockers.rule(link) === 'merged' &&
+                OPEN_SET.has(blockers.status(link.to_id) ?? 'done'),
+            )
+            .map((link) => link.to_id),
+        ),
+      ];
+      if (waiting.length === 0) return result;
+      const status_warning: StatusWarning = {
+        code: 'merged_pr_missing',
+        text: `No merged PR is known for ${item.id}. ${list(waiting)} still wait for its merge; link the merged PR with link_artifact.`,
+        items: waiting,
+      };
+      return { ...result, status_warning };
     },
 
     get(r: ReadContext, input: In<'get_item'>) {

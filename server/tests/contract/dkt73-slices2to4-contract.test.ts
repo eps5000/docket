@@ -54,13 +54,6 @@ const version = (id: string) =>
     }
   ).version;
 
-function notAvailable(err: ToolErrorShape, field: string) {
-  expect(err.message).toBe(
-    `${field} is not available yet. Leave it out for now; nothing was changed.`,
-  );
-  expect(err.details).toEqual({ field });
-}
-
 describe('slices 2-4 codes, kinds, gates and events (MCP_SPEC §6)', () => {
   it('ready_owner_only (403) and readiness_unchecked (400) are listed in the server instructions', () => {
     expect(ERROR_CODES).toEqual(
@@ -290,16 +283,22 @@ describe('slices 2-4 fields answer "not available yet" until their tickets land'
       title: 'Review only what the owner must do',
       decision: 'Human review holds only owner-only checks.',
     };
-    notAvailable(
-      expectToolError(
-        await h.call('publish_decision', {
-          ...base,
-          provenance: 'relayed',
-          relayed_from: 'owner in chat to the coordinator, 2026-11-27',
-        }),
-        'unavailable',
-      ),
-      'publish_decision provenance relayed',
+    const published = expectOk(
+      await h.call('publish_decision', {
+        ...base,
+        provenance: 'relayed',
+        relayed_from: 'owner in chat to the coordinator, 2026-11-27',
+      }),
+    );
+    expect(published.structured.decision).toMatchObject({
+      provenance: 'relayed',
+      relayed_from: 'owner in chat to the coordinator, 2026-11-27',
+      authority: 'agent',
+    });
+    expect(published.text).toContain('Review only what the owner must do');
+    expectToolError(
+      await h.call('publish_decision', { ...base, provenance: 'relayed' }),
+      'validation',
     );
     expectToolError(
       await h.call('publish_decision', { ...base, relayed_from: 'x'.repeat(201) }),

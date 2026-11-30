@@ -9,6 +9,7 @@
  */
 import { serviceArgs, type ToolHandlers } from '../register.js';
 import { recordRejection } from './runs.js';
+import type { ItemSummary, StatusWarning } from '@docket/shared';
 
 export const itemsHandlers: Pick<
   ToolHandlers,
@@ -22,7 +23,10 @@ export const itemsHandlers: Pick<
   }),
   set_status: (args, ctx) => {
     try {
-      return { item: ctx.mutate((w) => ctx.services.items.setStatus(w, serviceArgs(args))) };
+      const { status_warning, ...item } = ctx.mutate((w) =>
+        ctx.services.items.setStatus(w, serviceArgs(args)),
+      ) as ItemSummary & { status_warning?: StatusWarning };
+      return { item, ...(status_warning ? { warnings: [status_warning] } : {}) };
     } catch (err) {
       // Decision 36: a close refused for undeclared shared parts raises the owner question.
       recordRejection(ctx, 'set_status', args, err);
