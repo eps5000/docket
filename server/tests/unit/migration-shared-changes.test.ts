@@ -132,7 +132,7 @@ describe('0010_shared_changes', () => {
     const migrated = openDb(copy);
     try {
       migrateDb(migrated);
-      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 38, expected: 38 });
+      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 39, expected: 39 });
 
       // Every existing row is unchanged, plus the new columns at their defaults (0032, decision
       // 67, made the Tasks Implementation, inferred: before0032 undoes that).
@@ -161,6 +161,9 @@ describe('0010_shared_changes', () => {
           producer: null,
           producer_at: null,
           producer_session: null,
+          // 0038 (DKT-60): no mid-flight reason.
+          midflight_reason: null,
+          midflight_note: null,
         })),
       );
       expect(all(migrated, 'packets')).toEqual(
@@ -184,6 +187,10 @@ describe('0010_shared_changes', () => {
           radar_last_duration_ms: null,
           overlap_handling: null,
           coordinators: null,
+          // 0038 (DKT-60): no kit approved.
+          workflow_mode: null,
+          kit_approved_at: null,
+          constitution_path: null,
         })),
       );
       expect(all(migrated, 'links')).toEqual(before.links);
@@ -341,7 +348,7 @@ describe('0010_shared_changes', () => {
 
       // Migrating again is a no-op.
       migrateDb(migrated);
-      expect(migrationStatus(migrated).applied).toBe(38);
+      expect(migrationStatus(migrated).applied).toBe(39);
     } finally {
       migrated.sqlite.close();
     }

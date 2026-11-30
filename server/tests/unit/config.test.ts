@@ -40,6 +40,20 @@ describe('loadConfig', () => {
     }
   });
 
+  it('reads DOCKET_EPIC_RUN_CAP (1-20) and DOCKET_RUN_ADMISSION (1-100), each default 4 (DKT-60 FR-407)', () => {
+    expect(loadConfig({})).toMatchObject({ epicRunCap: 4, runAdmission: 4 });
+    expect(loadConfig({ DOCKET_EPIC_RUN_CAP: '20', DOCKET_RUN_ADMISSION: '12' })).toMatchObject({
+      epicRunCap: 20,
+      runAdmission: 12,
+    });
+    for (const bad of ['0', '21', '2.5', 'four']) {
+      expect(() => loadConfig({ DOCKET_EPIC_RUN_CAP: bad }), bad).toThrow(/DOCKET_EPIC_RUN_CAP/);
+    }
+    for (const bad of ['0', '101', '-4', 'many']) {
+      expect(() => loadConfig({ DOCKET_RUN_ADMISSION: bad }), bad).toThrow(/DOCKET_RUN_ADMISSION/);
+    }
+  });
+
   it('reads DOCKET_AGENT_PROBLEM_GRACE_HOURS as whole hours, 0 or more (decision 37)', () => {
     expect(loadConfig({}).agentProblemGraceMs).toBe(24 * 3_600_000);
     expect(loadConfig({ DOCKET_AGENT_PROBLEM_GRACE_HOURS: '6' }).agentProblemGraceMs).toBe(

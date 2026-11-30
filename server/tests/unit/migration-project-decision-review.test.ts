@@ -103,7 +103,7 @@ describe('0014_project_decision_review', () => {
     const migrated = openDb(copy);
     try {
       migrateDb(migrated);
-      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 38, expected: 38 });
+      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 39, expected: 39 });
       const after = records(migrated);
       expect(after).toEqual(
         before.map((row) => ({
@@ -113,6 +113,9 @@ describe('0014_project_decision_review', () => {
           // Decision 53 (migration 0027): no existing record pauses its project.
           pauses_project: 0,
           pause_lifted_at: null,
+          // 0038 (DKT-60): no provenance on existing records.
+          provenance: null,
+          relayed_from: null,
         })),
       );
       expect(migrated.sqlite.pragma('foreign_key_check')).toEqual([]);
@@ -135,7 +138,7 @@ describe('0014_project_decision_review', () => {
 
       // Migrating again is a no-op.
       migrateDb(migrated);
-      expect(migrationStatus(migrated).applied).toBe(38);
+      expect(migrationStatus(migrated).applied).toBe(39);
     } finally {
       migrated.sqlite.close();
     }
