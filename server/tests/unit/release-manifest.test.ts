@@ -84,7 +84,8 @@ describe('version ordering (FR-014)', () => {
       for (const n of [1, 3, 10, 250]) {
         const dev = versionFromDescribe(`${last}-${n}-gabc1234`);
         expect(compareVersions(dev, last.slice(1)), dev).toBeGreaterThan(0);
-        for (const next of nexts) expect(compareVersions(dev, next), `${dev} < ${next}`).toBeLessThan(0);
+        for (const next of nexts)
+          expect(compareVersions(dev, next), `${dev} < ${next}`).toBeLessThan(0);
         // More commits after the same tag is newer.
         const later = versionFromDescribe(`${last}-${n + 1}-gabc1234`);
         expect(compareVersions(later, dev)).toBeGreaterThan(0);
@@ -106,7 +107,11 @@ describe('version ordering (FR-014)', () => {
 
 describe('releaseTags', () => {
   it('tags a release X.Y.Z and X.Y, and a prerelease only by its own version', () => {
-    expect(releaseTags('v0.1.0')).toEqual({ version: '0.1.0', tags: ['0.1.0', '0.1'], prerelease: false });
+    expect(releaseTags('v0.1.0')).toEqual({
+      version: '0.1.0',
+      tags: ['0.1.0', '0.1'],
+      prerelease: false,
+    });
     expect(releaseTags('v0.1.0-rc.1')).toEqual({
       version: '0.1.0-rc.1',
       tags: ['0.1.0-rc.1'],
@@ -128,8 +133,13 @@ describe('gitVersion', () => {
     dir = '';
   });
   const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-  const commit = (msg: string) => git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', msg);
+    execFileSync('git', args, {
+      cwd: dir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  const commit = (msg: string) =>
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', msg);
 
   it('reads the version from a real repository as tags are cut', () => {
     dir = mkdtempSync(join(tmpdir(), 'release-version-'));
@@ -163,7 +173,13 @@ describe('manifests (FR-015)', () => {
       minUpdater: '0.1.0',
     });
     expect(Object.keys(m)).toEqual(['version', 'commit', 'migrations', 'tools', 'min_updater']);
-    expect(m).toEqual({ version: '0.1.0-rc.1', commit: SHA, migrations: 3, tools: 58, min_updater: '0.1.0' });
+    expect(m).toEqual({
+      version: '0.1.0-rc.1',
+      commit: SHA,
+      migrations: 3,
+      tools: 58,
+      min_updater: '0.1.0',
+    });
     expect(m).not.toHaveProperty('digest');
   });
 
@@ -178,7 +194,13 @@ describe('manifests (FR-015)', () => {
   });
 
   it('adds the pushed digest to the Release copy, and only to it', () => {
-    const image = buildManifest({ version: '0.1.0', commit: SHA, migrations: 3, tools: 58, minUpdater: '0.1.0' });
+    const image = buildManifest({
+      version: '0.1.0',
+      commit: SHA,
+      migrations: 3,
+      tools: 58,
+      minUpdater: '0.1.0',
+    });
     const asset = releaseAsset(image, DIGEST);
     expect(asset).toEqual({ ...image, digest: DIGEST });
     expect(image).not.toHaveProperty('digest');
@@ -192,17 +214,51 @@ describe('manifests (FR-015)', () => {
       // A stand-in for server/dist: the count comes from its TOOL_LIST, not a typed number.
       const dist = join(dir, 'dist');
       mkdirSync(join(dist, 'mcp'), { recursive: true });
-      writeFileSync(join(dist, 'mcp', 'register.js'), 'export const TOOL_LIST = [{}, {}, {}, {}];\n');
+      writeFileSync(
+        join(dist, 'mcp', 'register.js'),
+        'export const TOOL_LIST = [{}, {}, {}, {}];\n',
+      );
       const out = join(dir, 'release.json');
-      execFileSync(process.execPath, [SCRIPT, 'manifest', '--version', '0.1.0-rc.1', '--commit', SHA, '--server-dist', dist, '--out', out], {
-        cwd: ROOT,
-      });
+      execFileSync(
+        process.execPath,
+        [
+          SCRIPT,
+          'manifest',
+          '--version',
+          '0.1.0-rc.1',
+          '--commit',
+          SHA,
+          '--server-dist',
+          dist,
+          '--out',
+          out,
+        ],
+        {
+          cwd: ROOT,
+        },
+      );
       const m = JSON.parse(readFileSync(out, 'utf8'));
-      const entries = JSON.parse(readFileSync(join(ROOT, 'server/src/db/migrations/meta/_journal.json'), 'utf8')).entries;
-      expect(m).toMatchObject({ version: '0.1.0-rc.1', commit: SHA, migrations: entries.length, tools: 4 });
+      const entries = JSON.parse(
+        readFileSync(join(ROOT, 'server/src/db/migrations/meta/_journal.json'), 'utf8'),
+      ).entries;
+      expect(m).toMatchObject({
+        version: '0.1.0-rc.1',
+        commit: SHA,
+        migrations: entries.length,
+        tools: 4,
+      });
 
       const asset = join(dir, 'asset.json');
-      execFileSync(process.execPath, [SCRIPT, 'asset', '--in', out, '--digest', DIGEST, '--out', asset]);
+      execFileSync(process.execPath, [
+        SCRIPT,
+        'asset',
+        '--in',
+        out,
+        '--digest',
+        DIGEST,
+        '--out',
+        asset,
+      ]);
       expect(JSON.parse(readFileSync(asset, 'utf8'))).toEqual({ ...m, digest: DIGEST });
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -105,10 +105,20 @@ export function gitVersion(cwd = ROOT) {
     .map((t) => t.trim())
     .filter((t) => TAG_RE.test(t));
   const described = tags.length
-    ? git('describe', '--tags', '--long', '--abbrev=7', ...tags.flatMap((t) => ['--match', t]), 'HEAD')
+    ? git(
+        'describe',
+        '--tags',
+        '--long',
+        '--abbrev=7',
+        ...tags.flatMap((t) => ['--match', t]),
+        'HEAD',
+      )
     : null;
   if (described) return versionFromDescribe(described);
-  return versionWithoutTag(Number(git('rev-list', '--count', 'HEAD')), git('rev-parse', '--short=7', 'HEAD'));
+  return versionWithoutTag(
+    Number(git('rev-list', '--count', 'HEAD')),
+    git('rev-parse', '--short=7', 'HEAD'),
+  );
 }
 
 /** What a release tag publishes: GHCR tags X.Y.Z and X.Y for a release, X.Y.Z-rc.N alone for a prerelease. */
@@ -131,12 +141,14 @@ export function migrationsFrom(text) {
 /** The tool count from the built server's tools/list (TOOL_LIST in mcp/register.js). */
 export async function toolsFromBuild(serverDist) {
   const mod = await import(pathToFileURL(join(resolve(serverDist), 'mcp', 'register.js')).href);
-  if (!Array.isArray(mod.TOOL_LIST)) throw new Error(`no TOOL_LIST in ${serverDist}/mcp/register.js`);
+  if (!Array.isArray(mod.TOOL_LIST))
+    throw new Error(`no TOOL_LIST in ${serverDist}/mcp/register.js`);
   return mod.TOOL_LIST.length;
 }
 
 const count = (name, n) => {
-  if (!Number.isInteger(n) || n < 1) throw new Error(`${name} must be a positive whole number, not ${n}`);
+  if (!Number.isInteger(n) || n < 1)
+    throw new Error(`${name} must be a positive whole number, not ${n}`);
   return n;
 };
 
@@ -165,7 +177,8 @@ export function releaseAsset(manifest, digest) {
 function flags(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i += 2) {
-    if (!argv[i].startsWith('--') || argv[i + 1] === undefined) throw new Error(`bad argument ${argv[i]}`);
+    if (!argv[i].startsWith('--') || argv[i + 1] === undefined)
+      throw new Error(`bad argument ${argv[i]}`);
     out[argv[i].slice(2)] = argv[i + 1];
   }
   return out;

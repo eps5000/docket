@@ -10,7 +10,10 @@ import { readFileSync } from 'node:fs';
  * src/version.ts and dist/version.js both sit one level below package.json.
  */
 export function readAppVersion(
-  files: URL[] = [new URL('../../release.json', import.meta.url), new URL('../package.json', import.meta.url)],
+  files: URL[] = [
+    new URL('../../release.json', import.meta.url),
+    new URL('../package.json', import.meta.url),
+  ],
 ): string {
   for (const file of files) {
     try {
