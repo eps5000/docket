@@ -17,6 +17,7 @@ import {
   test,
   useSeededContainer,
 } from './fixtures/index';
+import { ownerReady } from './fixtures/owner';
 import type { McpAgent } from './fixtures/mcp';
 
 useSeededContainer();
@@ -84,7 +85,7 @@ async function seedEpic() {
   const shaped = await gapped('Synthetic retry settings', epic);
   const idea = await create('Task', 'Synthetic later idea', { epic, status: 'inbox' });
   await ok('declare_shared_changes', { id: epic, none: true });
-  await ok('set_status', { id: epic, status: 'ready' });
+  await ownerReady(epic); // DKT-60 FR-303: the seed has no Workflow notes, so the owner readies it.
   return { epic, release, shaped, idea };
 }
 
@@ -161,7 +162,7 @@ test('an epic with unshaped tickets is Not ready to start everywhere, and its cl
 
   await ok('set_status', { id: release, status: 'planning' });
   await ok('declare_shared_changes', { id: release, none: true });
-  await ok('set_status', { id: release, status: 'ready' });
+  await ownerReady(release);
   // Now every ticket, including the Release, is at least Ready: the epic starts.
   await ok('claim_lead', { id: epic, agent_label: 'e2e-producer' });
 });

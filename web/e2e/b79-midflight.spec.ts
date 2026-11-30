@@ -27,6 +27,7 @@ import {
   test,
   useSeededContainer,
 } from './fixtures/index';
+import { ownerReady } from './fixtures/owner';
 import type { McpAgent } from './fixtures/mcp';
 
 useSeededContainer();
@@ -86,7 +87,7 @@ const create = async (type: string, title: string, extra: Record<string, unknown
 const ready = async (type: string, title: string, extra: Record<string, unknown> = {}) => {
   const id = await create(type, title, { status: 'planning', ...extra });
   await ok(producer, 'declare_shared_changes', { id, none: true });
-  await ok(producer, 'set_status', { id, status: 'ready' });
+  await ownerReady(id); // DKT-60 FR-303: the seed has no Workflow notes, so the owner readies it.
   return id;
 };
 const statusOf = async (id: string) =>
@@ -96,7 +97,7 @@ const readyRelease = async (epic: string) => {
   const release = (found.items as { id: string }[])[0]!.id;
   await ok(producer, 'set_status', { id: release, status: 'planning' });
   await ok(producer, 'declare_shared_changes', { id: release, none: true });
-  await ok(producer, 'set_status', { id: release, status: 'ready' });
+  await ownerReady(release);
 };
 
 test('a bug and a story added mid-flight are untriaged in the digest, marked everywhere, and hold the epic open', async ({
@@ -162,7 +163,7 @@ test('a bug and a story added mid-flight are untriaged in the digest, marked eve
   // Triaged: the bug to Ready here, the story out of the epic. The digest lets go.
   await ok(producer, 'set_status', { id: bug, status: 'planning' });
   await ok(producer, 'declare_shared_changes', { id: bug, none: true });
-  await ok(producer, 'set_status', { id: bug, status: 'ready' });
+  await ownerReady(bug); // with no notes, the owner readies the triaged bug
   const v = (
     (await ok(producer, 'get_item', { id: story, view: 'summary' })).item as {
       version: number;

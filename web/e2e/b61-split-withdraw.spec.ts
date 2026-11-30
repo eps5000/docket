@@ -19,6 +19,7 @@ import {
   test,
   useSeededContainer,
 } from './fixtures/index';
+import { ownerReady } from './fixtures/owner';
 import type { McpAgent } from './fixtures/mcp';
 
 useSeededContainer();
@@ -92,10 +93,7 @@ async function ledTicket() {
   });
   const id = (made.item as { id: string }).id;
   await ok('declare_shared_changes', { id, none: true });
-  const version = (await codex.call('get_item', { id, view: 'summary' })).structured.item as {
-    version: number;
-  };
-  await ok('set_status', { id, status: 'ready', expected_version: version.version });
+  await ownerReady(id); // DKT-60 FR-303: the seed has no Workflow notes, so the owner readies it.
   const claim = await ok('claim_lead', { id, agent_label: 'e2e-w9' });
   const run_id = claim.run_id as string;
   await ok('set_plan', {

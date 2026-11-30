@@ -18,8 +18,10 @@ import { undoMutation } from '../../src/domain/undo.js';
 import type { Actor } from '../../src/domain/write.js';
 import {
   addProject,
+  allowAgentReady,
   declareNone,
   forceStatus,
+  readinessPass,
   readyRelease,
   startDomain,
   type Domain,
@@ -35,6 +37,8 @@ let worker: Actor;
 beforeEach(() => {
   d = startDomain({ seed: false, now: new Date('2026-11-24T08:00:00.000Z') });
   addProject(d, 'TST');
+  // DKT-60 FR-304: agents move work to Ready here, after someone else's readiness check.
+  allowAgentReady(d, 'TST');
   planner = d.agent('claude', { label: 'planner' });
   worker = d.agent('codex', { label: 'worker' });
 });
@@ -75,8 +79,10 @@ const setGaps = (id: string, gaps: { gap: string; settled?: string }[], actor = 
   d.write(actor, (w, s) =>
     s.items.update(w, { id, expected_version: version(id), known_gaps: gaps }),
   );
-const toReady = (id: string, actor = planner) =>
-  d.write(actor, (w, s) => s.items.setStatus(w, { id, status: 'ready' }));
+const toReady = (id: string, actor = planner) => {
+  readinessPass(d, id);
+  return d.write(actor, (w, s) => s.items.setStatus(w, { id, status: 'ready' }));
+};
 const detail = (id: string) => d.services.views.itemDetail(d.read(), { id });
 const questionOf = (id: string) =>
   d.row<{ id: string; text: string; form: string; answered_at: string | null } | undefined>(

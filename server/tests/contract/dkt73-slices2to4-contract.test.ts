@@ -275,30 +275,6 @@ describe('slices 2-4 fields answer "not available yet" until their tickets land'
     );
   });
 
-  it('add_note readiness and tickets (DKT-83)', async () => {
-    h = await startHarness();
-    const run_id = expectOk(await h.call('claim_lead', { id: 'RCP-17', agent_label: 'w1' }))
-      .structured.run_id as string;
-    const err = expectToolError(
-      await h.call('add_note', {
-        id: 'RCP-17',
-        text: 'Readiness check: pass.',
-        readiness: 'pass',
-        run_id,
-      }),
-      'unavailable',
-    );
-    expect(err.message).toBe(
-      'add_note readiness is not available yet. Leave it out for now; nothing was changed.',
-    );
-    expect(err.details).toEqual({ field: 'add_note readiness' });
-    expectToolError(
-      await h.call('add_note', { id: 'RCP-17', text: 'x', readiness: 'maybe', run_id }),
-      'validation',
-    );
-    expectOk(await h.call('add_note', { id: 'RCP-17', text: 'A plain note still works.', run_id }));
-  });
-
   it('publish_decision provenance relayed and relayed_from (DKT-90)', async () => {
     h = await startHarness();
     const base = {
@@ -341,9 +317,10 @@ describe('the slices 2-4 routes', () => {
       body: JSON.stringify(body),
     });
 
-  it('Approve and install (DKT-78) answers 501; the self-ready acknowledgement (DKT-88) is live', async () => {
+  it('Approve and install (DKT-78) and the self-ready acknowledgement (DKT-88) are live', async () => {
     h = await startHarness();
-    expect((await post('/api/onboarding/onb_1/kit', { mode: 'existing' })).status).toBe(501);
+    // No such session: the route is implemented (dkt78-kit-approve.test.ts has its content).
+    expect((await post('/api/onboarding/onb_1/kit', { mode: 'existing' })).status).toBe(404);
     // RCP-17 wasn't added mid-flight and readied by its creator: nothing to acknowledge.
     expect((await post('/api/items/RCP-17/self-ready/acknowledge', {})).status).toBe(409);
     expect((await post('/api/onboarding/onb_1/kit', { mode: 'other' })).status).toBe(400);

@@ -49,9 +49,10 @@ Running it again later is safe: each item records its source path, so a second r
 When the agent finishes, **Needs you** shows one card, like "Gameflow was set up by claude · review", and it counts toward the tab title. It has:
 - **the counts:** created, enriched, documents, decisions and proposals. *Created* and *Enriched* open Work showing just those items, with a chip you can remove;
 - **the agent's summary and questions;**
-- **the proposed Workflow notes,** to approve or decline;
+- **the workflow kit**, when the agent filled one in: whether it found the project fresh or existing (with what it found), the proposed notes (*Show changes* shows only the lines that differ from Docket's default), the constitution and the AGENTS.md paragraph (*Preview*, *Edit*, and any `<fill in>` still left), the role guidance and where it will be installed. *Treat as existing* or *Treat as fresh* changes the mode before you approve: approving then creates or cancels the reconciliation ticket and adds or removes the Transition section;
+- ***Approve and install***, which approves the notes (the project's own switches apply from then on), records the mode and the constitution's path, moves any reconciliation ticket to Ready, and opens the install dialog with the constitution and paragraph ready to write. *Approve without installing* does the same without the dialog. The constitution is written only if its file doesn't exist, and the paragraph only if AGENTS.md or CLAUDE.md has nothing outside the Docket section; after that they're the project's own, and later installs and updates never touch them;
 - ***Install agent files***, so the next agents in that repo know how to work with Docket;
-- ***Mark reviewed***, which clears the card and the "created by" chip.
+- ***Mark reviewed***, which clears the card and the "created by" chip. It covers the imported work only: it doesn't approve the kit.
 
 Edit or reject anything as usual: the items are in Planning, and nothing moves to Ready until you move it.
 

@@ -14,7 +14,7 @@ import { classifyLegacyOverlapsOnce, radarRunOnce, startRadar } from '../../src/
 import { hostGitPass } from '../host-git.js';
 import { makeOverlapRepo } from '../fixtures/radar-repo.js';
 import { tempDir } from '../helpers.js';
-import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import { ORIGIN, parseSetCookies, ownerReady } from '../integration/harness.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness | undefined;
@@ -84,7 +84,7 @@ async function ready(title: string, changes: Change[] | null) {
   );
   const id = (created.structured.item as { id: string }).id;
   expectOk(await h!.call('declare_shared_changes', changes ? { id, changes } : { id, none: true }));
-  expectOk(await h!.call('set_status', { id, status: 'ready' }));
+  ownerReady(h!.server.runtime, id); // DKT-60 FR-303: no notes, so the owner readies it
   return id;
 }
 
