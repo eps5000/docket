@@ -10,7 +10,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { renderResult, type Status } from '@docket/shared';
 import { inferredTypeCount } from '../../src/domain/ticket-types.js';
 import type { Actor } from '../../src/domain/write.js';
-import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
+import {
+  addProject,
+  allowAgentReady,
+  declareNone,
+  forceStatus,
+  readinessPass,
+  startDomain,
+  type Domain,
+} from '../us1-helpers.js';
 import { owner } from '../us3-helpers.js';
 
 let d: Domain;
@@ -230,6 +238,9 @@ describe('Exploration', () => {
       acceptance: ['A recommendation'],
     });
     expect(summaryOf(id).needs_shaping).toBeUndefined();
+    // DKT-60 FR-304: Exploration uses the same readiness record (its light check).
+    allowAgentReady(d, 'TST');
+    readinessPass(d, id);
     d.write(planner, (w, s) => s.items.setStatus(w, { id, status: 'ready' }));
     expect(d.row<{ status: string }>('SELECT status FROM items WHERE id = ?', id).status).toBe(
       'ready',

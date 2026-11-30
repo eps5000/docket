@@ -17,6 +17,7 @@ import {
   test,
   useSeededContainer,
 } from './fixtures/index';
+import { ownerReady } from './fixtures/owner';
 import type { McpAgent } from './fixtures/mcp';
 
 useSeededContainer();
@@ -179,7 +180,10 @@ test("a story added mid-epic is Needs shaping everywhere; the owner's Move to Re
     acceptance: ['The export has one row per synthetic order'],
   });
   await ok(planner, 'declare_shared_changes', { id, none: true });
-  await ok(planner, 'set_status', { id, status: 'ready' });
+  // DKT-60 FR-303: with no Workflow notes the planner's move is refused, and the owner readies it.
+  const refused = await planner.call('set_status', { id, status: 'ready' });
+  expect(refused.structured).toMatchObject({ code: 'ready_owner_only' });
+  await ownerReady(id);
   await page.reload();
   await expect(page.locator('[data-section="header"] .chip.st-ready')).toBeVisible();
   await expect(page.locator('.shapechip')).toHaveCount(0);

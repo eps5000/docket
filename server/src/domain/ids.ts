@@ -45,6 +45,8 @@ export const ID_PREFIXES = {
   // Internal.
   /** Decision 37: the owner's acknowledgement of a problem. */
   problem_ack: 'pak',
+  /** DKT-60 FR-305: one readiness result per ticket checked. */
+  readiness_result: 'rdy',
   /** An item's declared change to one shared part (decision 36). */
   item_shared_change: 'isc',
   mutation: 'mut',

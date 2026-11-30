@@ -34,8 +34,11 @@ function create(title: string, project = 'TST', status: 'inbox' | 'planning' = '
   return id;
 }
 
+/** DKT-60 FR-303: with no Workflow notes, only the owner moves work to Ready. */
+const by = (status: Status): Actor => (status === 'ready' ? OWNER_ACTOR : claude);
+
 function move(id: string, status: Status, reason?: string) {
-  return d.write(claude, (w, s) => s.items.setStatus(w, { id, status, reason }));
+  return d.write(by(status), (w, s) => s.items.setStatus(w, { id, status, reason }));
 }
 
 /** planning → ready → progress → done, the normal way. */

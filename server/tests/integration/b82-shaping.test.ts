@@ -9,7 +9,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createItemInput, renderResult, type ToolInput } from '@docket/shared';
 import { undoMutation } from '../../src/domain/undo.js';
 import type { Actor } from '../../src/domain/write.js';
-import { addProject, startDomain, type Domain } from '../us1-helpers.js';
+import {
+  addProject,
+  allowAgentReady,
+  ownerReady,
+  readinessPass,
+  startDomain,
+  type Domain,
+} from '../us1-helpers.js';
 
 const OWNER: Actor = { kind: 'owner', client: null, label: null, session_id: null, run_id: null };
 const SHAPED = {
@@ -263,7 +270,7 @@ describe("the owner's Move to Ready never dead-ends", () => {
         } as never),
       'validation',
     );
-    d.write(planner, (w, s) => s.items.setStatus(w, { id: shaped, status: 'ready' }));
+    ownerReady(d, shaped); // DKT-60 FR-303: no notes, so the owner readies it
     d.fails(
       OWNER,
       (w, s) =>
@@ -368,6 +375,9 @@ describe("the planner's path to Ready", () => {
     );
     expect(getItem(id).needs_shaping).toBeUndefined();
     expect(digest().needs_shaping).toBeUndefined();
+    // DKT-60 FR-304: with Ready authority producer, a verifier's pass and no owner step.
+    allowAgentReady(d, 'TST');
+    readinessPass(d, id);
     d.write(planner, (w, s) => s.items.setStatus(w, { id, status: 'ready' }));
     expect(status(id)).toBe('ready');
     expect(shapingColumn(id)).toBeNull();

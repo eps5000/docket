@@ -9,9 +9,14 @@ import { expect } from 'vitest';
 import { loadSampleSeed } from '../src/db/seed/loader.js';
 import { readContext, type ReadContext, type Services } from '../src/domain/contracts.js';
 import type { Actor, WriteContext } from '../src/domain/write.js';
-import { SYSTEM_ACTOR } from '../src/domain/write.js';
+import { OWNER_ACTOR, SYSTEM_ACTOR } from '../src/domain/write.js';
 import { TestClock } from './helpers.js';
-import { createTestServer, type TestServer } from './integration/harness.js';
+import {
+  allowAgentReady as allowAgentReadyIn,
+  createTestServer,
+  readinessPass as readinessPassIn,
+  type TestServer,
+} from './integration/harness.js';
 
 /** The prototype clock: seed times are as in the spec examples. */
 export const NOW = new Date('2026-11-06T11:00:00.000Z');
@@ -174,4 +179,35 @@ export function withoutRelease(d: Domain, epic: string): void {
   d.sql
     .prepare('UPDATE projects SET next_seq = next_seq - 1 WHERE key = ? AND next_seq = ?')
     .run(row.project_key, n + 1);
+}
+
+/**
+ * DKT-60 FR-303 (fixture): move an item from Planning to Ready as the owner,
+ * for tests of other features that need it Ready. With no Workflow notes only
+ * the owner may (`ready_owner_only`); `allowAgentReady` and `readinessPass`
+ * set up an agent's move instead.
+ */
+export function ownerReady(d: Domain, ...ids: string[]): void {
+  for (const id of ids) {
+    d.write(OWNER_ACTOR, (w, s) => s.items.setStatus(w, { id, status: 'ready' } as never));
+  }
+}
+
+/** DKT-60 FR-304 (fixture): see integration/harness.ts `allowAgentReady`. */
+export function allowAgentReady(
+  d: Domain,
+  project: string,
+  authority: 'producer' | 'planners' | 'owner' = 'producer',
+): void {
+  allowAgentReadyIn(d.server.runtime, project, authority);
+}
+
+/** DKT-60 FR-305 (fixture): a readiness result on `id` by another label. */
+export function readinessPass(
+  d: Domain,
+  id: string,
+  label = 'test-verifier',
+  result: 'pass' | 'gaps' = 'pass',
+): void {
+  readinessPassIn(d.server.runtime, id, label, result);
 }

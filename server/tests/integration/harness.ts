@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import type { Hono } from 'hono';
 import { createApp } from '../../src/app.js';
 import type { ServiceOverrides } from '../../src/domain/services.js';
+import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
 import type { ToolHandlers } from '../../src/mcp/register.js';
 import { createRuntime, type Runtime } from '../../src/runtime.js';
 import { TestClock, tempDir } from '../helpers.js';
@@ -133,4 +135,52 @@ export async function readUntil(
     await reader.cancel().catch(() => {});
   }
   return text;
+}
+
+/**
+ * DKT-60 FR-303 (fixture): move items from Planning to Ready as the owner, for
+ * tests of other features that need them Ready. With no Workflow notes only
+ * the owner may; an agent's `set_status ready` is `ready_owner_only`.
+ */
+export function ownerReady(runtime: Runtime, ...ids: string[]): void {
+  for (const id of ids) {
+    runtime.write.run({ actor: OWNER_ACTOR, operation: 'test_owner_ready', args: { id } }, (w) =>
+      runtime.services.items.setStatus(w, { id, status: 'ready' } as never),
+    );
+  }
+}
+
+/**
+ * DKT-60 FR-304 (fixture): Workflow notes whose `Ready authority` lets agents
+ * move work to Ready after someone else's readiness check (`producer`), or
+ * keeps it with the owner (`owner`).
+ */
+export function allowAgentReady(
+  runtime: Runtime,
+  project: string,
+  authority: 'producer' | 'planners' | 'owner' = 'producer',
+): void {
+  const content_md = ['# Workflow', '', '## Switches', `- Ready authority: ${authority}`, ''].join(
+    '\n',
+  );
+  runtime.write.run({ actor: OWNER_ACTOR, operation: 'test_notes', args: { project } }, (w) =>
+    saveWorkflowEdit(w, { project, content_md, note: null, author: 'owner', how: 'You saved' }),
+  );
+}
+
+/** DKT-60 FR-305 (fixture): a readiness result on `id` recorded by the agent label `label`. */
+export function readinessPass(
+  runtime: Runtime,
+  id: string,
+  label = 'test-verifier',
+  result: 'pass' | 'gaps' = 'pass',
+): void {
+  const actor = { kind: 'agent' as const, client: 'claude', label, session_id: null, run_id: null };
+  runtime.write.run({ actor, operation: 'test_readiness', args: { id } }, (w) =>
+    runtime.services.evidence.addNote(w, {
+      id,
+      text: `Readiness check: ${result}.`,
+      readiness: result,
+    } as never),
+  );
 }

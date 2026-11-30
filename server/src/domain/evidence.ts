@@ -15,7 +15,6 @@
  */
 import {
   isNotImplemented,
-  notAvailableYet,
   type EvidenceService,
   type ServiceDeps,
 } from './contracts.js';
@@ -33,6 +32,7 @@ import {
   type StoredEvent,
 } from './model.js';
 import { reportedBranches, warnBranchName } from './radar.js';
+import { readinessTargets, recordReadiness } from './readiness.js';
 import { storedWorkspace, type StoredWorkspace } from './recovery-model.js';
 import type { WriteContext } from './write.js';
 
@@ -55,16 +55,21 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
     addNote(w, input) {
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
-      // DKT-60 FR-305 (contract DKT-73): readiness results are DKT-83's (readiness.ts).
-      if (input.readiness !== undefined || input.tickets !== undefined)
-        notAvailableYet('add_note readiness');
+      // DKT-60 FR-305: a readiness result, one row per ticket checked (readiness.ts).
+      const readiness = readinessTargets(w, item, input);
       const seq = w.event({
         type: 'note.added',
         summary: input.text,
         item_id: item.id,
         project_key: item.project_key,
-        data: { text: input.text },
+        data: {
+          text: input.text,
+          ...(readiness
+            ? { readiness: readiness.result, tickets: readiness.tickets.map((t) => t.id) }
+            : {}),
+        },
       });
+      if (readiness) recordReadiness(w, { item, seq }, readiness);
       const row = w.db.sqlite
         .prepare(`SELECT ${EVENT_COLUMNS} FROM ${EVENT_FROM} WHERE e.seq = ?`)
         .get(seq) as StoredEvent;
