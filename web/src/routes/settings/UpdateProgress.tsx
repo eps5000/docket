@@ -204,6 +204,9 @@ export function UpdateProgressDialog({
       initialFocus={() => closeRef.current}
       footer={
         <>
+          <Button ref={closeRef} onClick={onClose}>
+            Close
+          </Button>
           {request?.state === 'pending' && (
             <Button onClick={() => void act('cancel')} aria-busy={sending || undefined}>
               Cancel request
@@ -223,9 +226,6 @@ export function UpdateProgressDialog({
               Acknowledge
             </Button>
           )}
-          <Button ref={closeRef} onClick={onClose}>
-            Close
-          </Button>
         </>
       }
     >

@@ -170,3 +170,10 @@
   margin: 0 0 6px;
   padding-left: 20px;
 }
+
+/* In-text links are underlined, not told apart by colour alone (B25). */
+.tl [data-card='updates'] a,
+.tl .upd-dlg .body a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
