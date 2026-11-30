@@ -28,9 +28,18 @@ export const BEFORE_TEXT = 12_990;
  * text-only (+194). Each cap rose by exactly that, keeping the 22 / 18 margin;
  * the owner approved at most about 500 text-only tokens for all of DKT-60
  * (dec_01M8MQCFHR8N0446FSWGH1ZNBN), so about 306 remain for DKT-73.
+ *
+ * DKT-60 slices 2-4 (DKT-73; BUILD_SPEC §14 decision 70): update_item
+ * `midflight_reason`, `midflight_note` and `postmortem` (lean), add_note
+ * `readiness` and `tickets`, publish_decision `provenance` and `relayed_from`,
+ * finish_onboarding `kit` (lean) and their copy, plus the onboard_project
+ * and get_digest output fields, measured from the tools-list snapshots before
+ * and after: 16,310 → 16,584 structured (+274), 12,136 → 12,378 text-only
+ * (+242). Each cap rose by exactly that, keeping the 22 / 18 margin: 436 of
+ * the owner's about 500 text-only tokens for DKT-60 are used.
  */
-const STRUCTURED_BUDGET = 16_332;
-const TEXT_BUDGET = 12_154;
+const STRUCTURED_BUDGET = 16_606;
+const TEXT_BUDGET = 12_396;
 const PER_TOOL_CAP = 750;
 
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));

@@ -1178,8 +1178,8 @@
         }
       },
       "required": [
-        "id",
-        "expected_version"
+        "expected_version",
+        "id"
       ],
       "additionalProperties": false
     },
@@ -4588,10 +4588,10 @@
         }
       },
       "required": [
+        "decision",
         "project",
         "scope",
-        "title",
-        "decision"
+        "title"
       ],
       "additionalProperties": false
     },
