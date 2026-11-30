@@ -102,6 +102,10 @@ const WORK_EVENT: Record<EventType, boolean> = {
   'run.finished_partly': false,
   'sync.ingested': false,
   'github.settings_changed': true,
+  // DKT-100: updating Docket is about the service, never work on a ticket.
+  'update.requested': false,
+  'update.canceled': false,
+  'update.finished': false,
 };
 
 /** The type is necessary but not sufficient: automated notes and system writes are bookkeeping. */

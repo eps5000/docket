@@ -304,6 +304,8 @@ export const QUERY_FAMILIES = [
   'github',
   /** A ticket's GitHub panel (decision 49). */
   'itemGithub',
+  /** Settings → Updates and the Update notice (DKT-100). */
+  'updater',
 ] as const;
 export type QueryFamily = (typeof QUERY_FAMILIES)[number];
 
@@ -356,6 +358,8 @@ export const queryKeys = {
   syncSource: (name: string) => [ROOT, 'sync', name] as const,
   /** Decision 49: the ticket's GitHub panel. */
   itemGithub: (id: string) => [ROOT, 'itemGithub', id] as const,
+  /** DKT-100: Settings → Updates and the app shell's Update notice share one query. */
+  updater: () => [ROOT, 'updater'] as const,
   jiraImport: (id: string) => [ROOT, 'jiraImport', id] as const,
   /** The effective set, service-wide or for one project. */
   agentFiles: (query: RouteQueryInput<'agentFiles.list'> = {}) =>
@@ -544,6 +548,11 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   // Decision 49: a sync's new data, on Settings, tickets and Overview's Merged count.
   'sync.ingested': ['item', 'github', 'itemGithub', 'needsYou'],
   'github.settings_changed': ['item', 'github', 'itemGithub', 'needsYou'],
+  // DKT-100: the request and outcome refresh Settings → Updates and the notice. Stage reports
+  // raise no event: the progress view polls GET /api/updater while an attempt runs.
+  'update.requested': ['updater'],
+  'update.canceled': ['updater'],
+  'update.finished': ['updater'],
 };
 
 /** Families narrowed to the event's items when it names any. */
