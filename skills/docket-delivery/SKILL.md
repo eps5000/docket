@@ -31,6 +31,7 @@ Rare paths live in reference files: read one only when the table at the end says
 - **Where the queue batches PRs,** one run covers several. A failing batch may be split to find the culprit while the others merge. If yours is dequeued, read its failure before you queue it again.
 - **No queue?** Merge main into your branch, rerun the required checks, and merge while they're green.
 - CI running is still your work. Stay with it until it has a result, then act on it.
+- Link every PR to its Docket ticket with `link_artifact { kind: "pr" }` when opened and again when merged; otherwise dependents can show Blocked after the merge.
 
 ## 2. Keep parallel work from colliding
 

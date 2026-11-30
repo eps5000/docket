@@ -5,15 +5,15 @@
 
 ## Allowed moves
 
-| From                  | To              | Notes                                                                             |
-| --------------------- | --------------- | --------------------------------------------------------------------------------- |
-| Inbox                 | Planning        |                                                                                   |
-| Planning              | Ready, and back | Only if the project's rules let agents move work to Ready                         |
-| Ready                 | In progress     | `claim_lead` does this for you                                                    |
-| In progress           | Ready           | Gives up the work: prefer `release_lead { reason, exit }`                         |
-| In progress or Review | Done            | Not while a human review item is undecided, or items from a partial exit are left |
-| Any open status       | Canceled        | `reason` required                                                                 |
-| Done                  | In progress     | Reopens it; `reason` required                                                     |
+| From                  | To              | Notes                                                                                                     |
+| --------------------- | --------------- | --------------------------------------------------------------------------------------------------------- |
+| Inbox                 | Planning        |                                                                                                           |
+| Planning              | Ready, and back | Only when the Workflow notes' Ready authority switch permits it, after a fresh independent readiness pass |
+| Ready                 | In progress     | `claim_lead` does this for you                                                                            |
+| In progress           | Ready           | Gives up the work: prefer `release_lead { reason, exit }`                                                 |
+| In progress or Review | Done            | Not while a human review item is undecided, or items from a partial exit are left                         |
+| Any open status       | Canceled        | `reason` required                                                                                         |
+| Done                  | In progress     | Reopens it; `reason` required                                                                             |
 
 Hand off for review with `submit_packet`, not `set_status`.
 
@@ -28,6 +28,8 @@ Hand off for review with `submit_packet`, not `set_status`.
 | `project_paused` | The owner paused the project                                                                                    | See the waiting reference.                                                                                     |
 
 **Moving to Ready with open known gaps** doesn't fail: Docket asks the owner to approve Ready with them. Don't ask again with `ask_owner`.
+
+Choose Ready only for a shaped, independently checked ticket under the Ready switch; don't use it to skip an unresolved question. Choose Review only through a packet for declared owner review; don't use it for an agent test or to bypass Release gates. Choose Done only when acceptance, checks, linked PR and any human review are settled; don't use it for a partial exit. Choose Canceled with a reason when work is deliberately dropped; don't use it to hide unfinished acceptance.
 
 ## Closing as done
 

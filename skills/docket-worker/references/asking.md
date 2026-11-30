@@ -24,6 +24,17 @@
 
 ## After asking
 
+For `publish_decision` provenance, use `agent` when you made a choice inside delegated bounds; don't use it to attribute someone else's instruction to the owner. Use `relayed` with `relayed_from` when passing on an owner instruction heard through an agent or chat; don't use it for your own inference or treat it as confirmed owner authority. Record the relayed decision before dependent action and wait for the owner's confirmation where owner authority is needed.
+
+For evidence provenance, choose from the source you actually have:
+
+| Value      | Use when                                                  | Don't use when                                                |
+| ---------- | --------------------------------------------------------- | ------------------------------------------------------------- |
+| `agent`    | You directly ran the check and saw its result.            | Another agent merely reported it or CI ran it.                |
+| `observed` | You directly inspected another agent's work or output.    | You only received that agent's summary.                       |
+| `relayed`  | You pass along another agent's report, naming its source. | You directly observed or independently reproduced the result. |
+| `ci`       | A linked CI run reports the result at the stated SHA.     | It is a local run or CI has no conclusive result.             |
+
 - Your run shows needs input. **Stop only the work that depends on it**, and keep everything else moving.
 - Ending the session? `finish_run` with a summary of what you wait for, and `exit`.
 - The answer arrives in `get_item`, once.

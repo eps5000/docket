@@ -32,7 +32,7 @@ Every model call resends your whole context, so the cheapest turn is the one you
 1. Call `whoami`, then `list_projects` if you don't know the project key.
 2. Call `recovery_report`. It's read-only and cheap. If anything is interrupted, stale, parked and ready to resume, or orphaned, handle it first (§6).
 3. Call `get_digest { project }`: what to start next, bottlenecks, ready work, runs, blockers, what waits on the owner, problems, leases and conflicts in one short read. Save its `cursor`: that's your watch position (§4).
-   When Orca resources appear, read their audit age and the global and per-Epic admission limits. An unknown or stale audit is a reason to inspect Orca before starting another worker.
+   Read the digest's `admission:` line: its source and limit are authoritative. An unknown or stale Orca audit is a reason to inspect Orca before starting another worker.
 4. **Take a Docket update before dispatching,** so new worktrees get current skills. The digest or a worker's claim has an `update:` line? Read the agent-files reference.
 
 ## 2. Choosing work
@@ -45,7 +45,7 @@ Every model call resends your whole context, so the cheapest turn is the one you
 
 ## 3. Dispatching a worker
 
-For Orca-managed work, keep at most four active workers globally and two in one Epic. Parked workers keep their Docket claim but do not consume an active slot; completed workers may still own Orca resources. Use the digest inventory and a fresh Orca worker census before every start. Docket records the limit; Orca remains the only dispatch executor.
+For Orca-managed work, use the digest's `admission:` line as the only limit; it names its source. Parked workers do not consume an active slot, but keep their Docket claim; completed workers may still own Orca resources. Use the digest inventory and a fresh Orca worker census before every start. Orca remains the only dispatch executor.
 
 1. **Create the worktree:** a new branch from an up-to-date base. Record the path, branch, base ref and base SHA.
 2. **Write the brief.** It's stored unchanged and re-sent after a crash, so make it self-contained about the _environment_, and leave the _item content_ to Docket:
@@ -59,7 +59,7 @@ For Orca-managed work, keep at most four active workers globally and two in one 
    ```
    Don't copy the description or acceptance criteria into the brief: copies go stale.
 3. **The worker claims** with `workspace`, `orchestrator` and `brief`. If a worker can't reach Docket, read the agent-files reference.
-4. **Handing one story between small workers?** Give every worker the same `producer` on `claim_lead`. A release then hands it on without it returning to Ready. To give it up, pass `release_story: true`.
+4. **Handing one story between small workers?** Preserve its Docket run and custody. Implementers claim without a `producer` field; a named producer needs an open MCP stream. To give up a story, pass `release_story: true`.
 
 ## 4. Waiting: docket-wait, not polling
 
@@ -113,10 +113,12 @@ For a detailed look at one worker, use `get_item { id, view: "summary" }`. Don't
 
 - Answering `ask_owner` questions, and making review decisions.
 - Approving or declining proposed changes to agent files and Workflow notes, and the drift remedies (_Adopt_, _Restore_, _Keep local_).
-- Moving items to Ready, unless the project's `AGENTS.md` says agents may.
+- Moving items to Ready, unless the Workflow notes' Ready authority switch allows it (`rules:` in `get_context`). An independent readiness pass is still required.
 - Reviewing an onboarding, and creating projects in Settings, changing their settings or deleting them.
 - Confirming or withdrawing owner decisions.
 - Releasing another worker's live claim. Only the owner can release a stale one, from the UI.
+
+A relayed owner instruction is not confirmed authority: record it with `publish_decision { provenance: "relayed", relayed_from: "<source>" }` before acting, then wait for owner confirmation where authority is required.
 
 ## Never
 
