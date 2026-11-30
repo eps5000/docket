@@ -161,6 +161,10 @@ export const selfReadiedRowSchema = z.object({
   label: z.string(),
   readied_at: z.string(),
   version: z.number().int(),
+  /** Its status now: it never blocks a claim, so it may already be In progress. */
+  status: z.string().optional(),
+  /** The client of the agent working on it, when one is. */
+  lead: z.string().nullable().optional(),
 });
 export type SelfReadiedRow = z.infer<typeof selfReadiedRowSchema>;
 
@@ -288,7 +292,7 @@ export const needsYouResponse = jsonResponse({
    */
   review_moves: z.array(reviewMoveRowSchema).optional(),
   /**
-   * DKT-60 FR-306 (optional until DKT-88): tickets added mid-flight and
+   * DKT-60 FR-306 (absent when none): tickets added mid-flight and
    * readied by the label that created them, a card each with *Acknowledge*,
    * *Back to Planning* and *Cancel*, until the owner acknowledges them.
    */
@@ -308,7 +312,8 @@ export function needsYouCount(view: NeedsYouResponse): number {
     (view.design_reviews?.length ?? 0) +
     (view.resolutions?.length ?? 0) +
     (view.project_decisions?.length ?? 0) +
-    (view.project_decision_groups?.length ?? 0)
+    (view.project_decision_groups?.length ?? 0) +
+    (view.self_readied?.length ?? 0)
   );
 }
 

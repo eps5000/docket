@@ -11,6 +11,7 @@ import { contextSharedSchema } from './shared-changes.js';
 import { WAIT_KINDS } from '../wait-kind.js';
 import { knownGapsSchema } from '../epic-readiness.js';
 import { releaseHoldSchema } from '../release.js';
+import { epicMidflightSchema } from '../midflight.js';
 import { needsShapingSchema } from '../shaping.js';
 import {
   ADDED_BY,
@@ -787,6 +788,12 @@ export const contextBundleSchema = z.object({
    * epic that hold it back from Review and Done. Never cut.
    */
   release_hold: releaseHoldSchema.optional(),
+  /**
+   * DKT-60 FR-405: on a started epic, its tickets added mid-flight with each
+   * one's reason (or none yet) and self-readied mark; on such a ticket, its
+   * own entry. Bounded, never cut.
+   */
+  midflight: epicMidflightSchema.optional(),
   /**
    * Decision 61: the last lead's partial exit, while nobody has acted on it:
    * what it left, why, and what would finish each. Never cut.

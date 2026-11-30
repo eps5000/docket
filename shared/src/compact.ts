@@ -29,7 +29,7 @@ import {
   type WorkStepState,
 } from './enums.js';
 import type { ToolErrorShape } from './errors.js';
-import { untriagedText } from './midflight.js';
+import { untriagedText, type EpicMidflight } from './midflight.js';
 import { fillSummary, TOOL_SUMMARIES } from './mcp-copy.js';
 import { LIMITS } from './mcp/limits.js';
 import type { ToolName, ToolOutput } from './mcp/tools.js';
@@ -592,6 +592,41 @@ export function releaseHoldLines(h: ReleaseHold): string[] {
   ];
 }
 
+/** Mid-flight tickets listed on an epic's context before "+N more". */
+const MIDFLIGHT_SHOWN = 10;
+const SET_REASON = 'set it with update_item midflight_reason and midflight_note';
+
+/**
+ * DKT-60 FR-405: an epic's tickets added mid-flight with their reasons, or a
+ * ticket's own line. A default says to confirm it; none says how to set one.
+ */
+export function midflightLines(m: EpicMidflight, ticket: string | null): string[] {
+  const reasonText = (t: EpicMidflight['added'][number]) =>
+    t.reason
+      ? `${t.reason}${t.reason_default ? ' (default; confirm or change it)' : ''}: ${truncate(t.note ?? '', 120)}`
+      : `no reason yet; ${SET_REASON}`;
+  const selfText = (t: EpicMidflight['added'][number]) =>
+    t.self_readied
+      ? `${SEP}readied by its creator ${t.self_readied.label}, not yet acknowledged by the owner`
+      : '';
+  const own = ticket ? m.added.find((t) => t.id === ticket) : undefined;
+  if (own)
+    return [
+      `${I1}mid-flight: added after its epic started${SEP}${reasonText(own)}${selfText(own)}`,
+    ];
+  const n = m.unclassified ?? 0;
+  return [
+    `${I1}mid-flight: ${ticketCount(m.added.length)} added since it started${n > 0 ? `${SEP}${n} without a reason, holding the Release` : ''}:`,
+    ...m.added
+      .slice(0, MIDFLIGHT_SHOWN)
+      .map(
+        (t) =>
+          `${I1}- ${t.id} ${t.untriaged ? 'untriaged' : t.status}${SEP}${reasonText(t)}${selfText(t)}`,
+      ),
+    ...(m.added.length > MIDFLIGHT_SHOWN ? [`${I1}+${m.added.length - MIDFLIGHT_SHOWN} more`] : []),
+  ];
+}
+
 /**
  * Decision 65: "needs shaping: no outcome and shared changes not declared ·
  * the owner asked: …", and how to shape it.
@@ -786,6 +821,9 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
   if (ctx.known_gaps) lines.push(...knownGapLines(ctx.known_gaps, true));
   // Decision 64: the finish line's open bugs, before anything else is worked on.
   if (ctx.release_hold) lines.push(...releaseHoldLines(ctx.release_hold));
+  // DKT-60 FR-405: why each ticket joined the started epic.
+  if (ctx.midflight)
+    lines.push(...midflightLines(ctx.midflight, it.type === 'Epic' ? null : it.id));
   // Decision 61: what the last lead left, never cut.
   if (ctx.finished_partly) {
     const p = ctx.finished_partly;

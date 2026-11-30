@@ -132,6 +132,14 @@ function ownerRows(view: NeedsYouResponse): Digest['owner']['rows'] {
   for (const x of view.onboarding_reviews ?? []) {
     rows.push({ kind: 'onboarding', item_id: null, text: x.id });
   }
+  // DKT-60 FR-306: scope growth stays in front of the owner until acknowledged.
+  for (const x of view.self_readied ?? []) {
+    rows.push({
+      kind: 'self_readied',
+      item_id: x.item_id,
+      text: `Added mid-flight and readied by its creator (${x.label})`,
+    });
+  }
   // DKT-60 FR-105: a project working without Workflow notes, or with a switch Docket can't read.
   for (const p of view.problems) {
     const project = WORKFLOW_KINDS.has(p.kind) ? workflowProblemProject(p.id) : null;

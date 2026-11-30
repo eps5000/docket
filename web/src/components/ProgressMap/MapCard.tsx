@@ -190,7 +190,7 @@ export function MapCard({
           <>
             {' '}
             <span className="pm-added" title="Added after the epic started">
-              · added mid-flight
+              · added mid-flight{item.midflight_reason ? ` · ${item.midflight_reason}` : ''}
             </span>
           </>
         )}

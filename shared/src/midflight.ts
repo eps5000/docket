@@ -13,6 +13,7 @@
  *   and the radar and overlap checks leave its branches alone.
  */
 import { z } from 'zod';
+import { MIDFLIGHT_REASONS } from './postmortem.js';
 
 /** A ticket In progress with no live run and no activity for this long is idle. */
 export const IDLE_AFTER_DAYS = 3;
@@ -34,6 +35,19 @@ export const midflightTicketSchema = z.object({
   added_at: z.string(),
   /** Still in Inbox: nobody has triaged it yet. */
   untriaged: z.boolean(),
+  /**
+   * DKT-60 FR-401: why it joined after the epic started, and the note naming
+   * the evidence; absent until the producer sets one or a default applies.
+   */
+  reason: z.enum(MIDFLIGHT_REASONS).optional(),
+  note: z.string().optional(),
+  /** The reason is a default (a coverage-gap Bug, a cited known gap) the producer confirms. */
+  reason_default: z.literal(true).optional(),
+  /**
+   * DKT-60 FR-306: moved to Ready by the label that created it, and not yet
+   * acknowledged by the owner. It never blocks a claim.
+   */
+  self_readied: z.object({ label: z.string(), readied_at: z.string() }).optional(),
 });
 export type MidflightTicket = z.infer<typeof midflightTicketSchema>;
 
@@ -45,6 +59,8 @@ export const epicMidflightSchema = z.object({
   added: z.array(midflightTicketSchema),
   /** How many of them are still in Inbox. */
   untriaged: z.number().int(),
+  /** DKT-60 FR-402: how many have no reason, holding the Release (`midflight_unclassified`). */
+  unclassified: z.number().int().optional(),
 });
 export type EpicMidflight = z.infer<typeof epicMidflightSchema>;
 
@@ -55,6 +71,9 @@ export function midflightText(m: Pick<EpicMidflight, 'added' | 'untriaged'>): st
   const base = `Added since it started: ${tickets(m.added.length)}`;
   return m.untriaged > 0 ? `${base} · ${m.untriaged} untriaged` : base;
 }
+
+/** "planning miss" for `planning_miss`. */
+export const midflightReasonWords = (r: string) => r.replace(/_/g, ' ');
 
 /** "Added since this epic started: 2 untriaged". */
 export const untriagedText = (n: number) => `Added since this epic started: ${n} untriaged`;
