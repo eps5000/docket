@@ -96,13 +96,15 @@ beforeAll(async () => {
     body: JSON.stringify({ key: s.runtime.secrets.ownerKey() }),
   });
   const cookies = parseSetCookies(unlock);
-  const cookie = `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`;
+  const csrfName = unlock.headers.get('x-docket-csrf-cookie')!;
+  const ownerName = csrfName.replace('docket_csrf_', 'docket_owner_');
+  const cookie = `${ownerName}=${cookies[ownerName]!.value}; ${csrfName}=${cookies[csrfName]!.value}`;
   api = async (method, path, body) => {
     const r = await fetch(`${origin}${path}`, {
       method,
       headers: {
         cookie,
-        ...(method === 'GET' ? {} : { 'x-docket-csrf': cookies.docket_csrf!.value }),
+        ...(method === 'GET' ? {} : { 'x-docket-csrf': cookies[csrfName]!.value }),
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),

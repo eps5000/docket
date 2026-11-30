@@ -84,5 +84,7 @@ export const notImplementedRouteMessage = (method: string, path: string) =>
 
 /** The header that must echo the `docket_csrf` cookie on every mutation (BUILD_SPEC §3). */
 export const CSRF_HEADER_NAME = 'X-Docket-CSRF';
+/** The server tells the browser which instance-scoped cookie to echo. */
+export const CSRF_COOKIE_HINT_HEADER_NAME = 'X-Docket-CSRF-Cookie';
 export const CSRF_COOKIE_NAME = 'docket_csrf';
 export const SESSION_COOKIE_NAME = 'docket_owner';

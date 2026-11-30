@@ -13,8 +13,11 @@
  *
  * Set DOCKET_E2E_SCREENSHOTS to a folder to also capture the evidence.
  */
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
-import type { Locator, Page } from '@playwright/test';
+import { request, type Locator, type Page } from '@playwright/test';
 import {
   connectAgent,
   expect,
@@ -147,7 +150,11 @@ test('Update… confirms with the runs in flight, Update when quiet by default (
   }
   await expectAxeClean(page, 'the confirm dialog', { include: '[role="dialog"]' });
 
+  const confirmResponse = page.waitForResponse((r) => r.url().endsWith('/api/updater/request'));
   await dialog.getByRole('button', { name: 'Update' }).click();
+  const confirmed = await confirmResponse;
+  expect(confirmed.status()).toBe(200);
+  expect(confirmed.request().headers()['x-docket-csrf']).toBeTruthy();
   // The progress view follows, waiting for the updater.
   const p = progress(page);
   await expect(p.locator('[data-update-request="pending"]')).toHaveText(
@@ -265,8 +272,137 @@ test('a rollback shows the stage, reason, restore point and lost writes; the not
   await page.reload();
   await expect(notice(page)).toHaveAttribute('data-state', 'failed');
   await notice(page).getByRole('button', { name: 'Details' }).click();
+  const acknowledgeResponse = page.waitForResponse((r) =>
+    r.url().endsWith('/api/updater/acknowledge'),
+  );
   await progress(page).getByRole('button', { name: 'Acknowledge' }).click();
+  const acknowledged = await acknowledgeResponse;
+  expect(acknowledged.status()).toBe(200);
+  expect(acknowledged.request().headers()['x-docket-csrf']).toBeTruthy();
   await expect(progress(page)).toHaveCount(0);
   await expect(notice(page)).toHaveAttribute('data-state', 'available');
   await expect(card(page).locator('[data-update-last="rolled_back"]')).toContainText('Rolled back');
+});
+
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('No free port');
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  if ([7420, 7421, 7431, 7432].includes(address.port)) return freePort();
+  return address.port;
+}
+
+/** A second real Docket image, with disposable data and a distinct signing key. */
+async function startSidecar(name: string, port: number, image: string): Promise<void> {
+  execFileSync('docker', [
+    'run',
+    '-d',
+    '--rm',
+    '--name',
+    name,
+    '-p',
+    `127.0.0.1:${port}:7420`,
+    '--tmpfs',
+    '/data:rw,uid=10001,gid=10001',
+    '-e',
+    'DOCKET_SEED=sample',
+    '-e',
+    `DOCKET_ALLOWED_HOSTS=127.0.0.1:${port},127.0.0.1:7420`,
+    image,
+  ]);
+  try {
+    await expect
+      .poll(
+        async () => {
+          try {
+            return (await fetch(`http://127.0.0.1:${port}/readyz`)).ok;
+          } catch {
+            return false;
+          }
+        },
+        { timeout: 60_000 },
+      )
+      .toBe(true);
+  } catch (error) {
+    execFileSync('docker', ['stop', name]);
+    throw error;
+  }
+}
+
+test('two local instances keep separate cookies; replacing one asks for a reload', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const image = execFileSync(
+    'docker',
+    ['inspect', '--format', '{{.Image}}', process.env.DOCKET_E2E_CONTAINER ?? 'docket'],
+    { encoding: 'utf8' },
+  ).trim();
+  const portA = await freePort();
+  let portB = await freePort();
+  while (portB === portA) portB = await freePort();
+  const nameA = `docket-b100-a-${randomUUID().slice(0, 8)}`;
+  const nameB = `docket-b100-b-${randomUUID().slice(0, 8)}`;
+  const nameC = `docket-b100-c-${randomUUID().slice(0, 8)}`;
+  const started = new Set<string>();
+  const a = `http://127.0.0.1:${portA}`;
+  const b = `http://127.0.0.1:${portB}`;
+  const apiA = await request.newContext({ baseURL: a });
+  const apiC = await request.newContext({ baseURL: a });
+  try {
+    await startSidecar(nameA, portA, image);
+    started.add(nameA);
+    await new FakeUpdater(apiA).found();
+    await page.goto(`${a}/settings`);
+    await card(page).getByRole('button', { name: 'Update…' }).click();
+
+    await startSidecar(nameB, portB, image);
+    started.add(nameB);
+    const other = await page.context().newPage();
+    await other.goto(`${b}/settings`);
+    await expect(other.getByRole('heading', { name: 'Updates' })).toBeVisible();
+    const firstRequest = page.waitForResponse((r) => r.url() === `${a}/api/updater/request`);
+    await page
+      .getByRole('dialog', { name: `Update Docket to ${V}?` })
+      .getByRole('button', { name: 'Update', exact: true })
+      .click();
+    const first = await firstRequest;
+    expect(first.status(), await first.text()).toBe(200);
+    expect(first.request().headers()['x-docket-csrf']).toBeTruthy();
+    await expect(progress(page)).toBeVisible();
+    const cancel = page.waitForResponse((r) => r.url() === `${a}/api/updater/cancel`);
+    await progress(page).getByRole('button', { name: 'Cancel request' }).click();
+    const canceled = await cancel;
+    expect(canceled.status()).toBe(200);
+    expect(canceled.request().headers()['x-docket-csrf']).toBeTruthy();
+
+    await card(page).getByRole('button', { name: 'Update…' }).click();
+    execFileSync('docker', ['stop', nameA]);
+    started.delete(nameA);
+    await startSidecar(nameC, portA, image);
+    started.add(nameC);
+    await new FakeUpdater(apiC).found();
+    const staleRequest = page.waitForResponse((r) => r.url() === `${a}/api/updater/request`);
+    await page
+      .getByRole('dialog', { name: `Update Docket to ${V}?` })
+      .getByRole('button', { name: 'Update', exact: true })
+      .click();
+    expect((await staleRequest).status()).toBe(403);
+    await expect(page.getByRole('alert')).toContainText('Reload Docket');
+
+    await page.reload();
+    await card(page).getByRole('button', { name: 'Update…' }).click();
+    const refreshedRequest = page.waitForResponse((r) => r.url() === `${a}/api/updater/request`);
+    await page
+      .getByRole('dialog', { name: `Update Docket to ${V}?` })
+      .getByRole('button', { name: 'Update', exact: true })
+      .click();
+    expect((await refreshedRequest).status()).toBe(200);
+    await expect(progress(page)).toBeVisible();
+  } finally {
+    await Promise.all([apiA.dispose(), apiC.dispose()]);
+    for (const name of started) execFileSync('docker', ['stop', name]);
+  }
 });
