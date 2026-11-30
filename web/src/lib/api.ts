@@ -18,8 +18,8 @@
 import {
   API_ROUTES,
   CSRF_COOKIE_NAME,
+  CSRF_COOKIE_HINT_HEADER_NAME,
   CSRF_HEADER_NAME,
-  docketCookieName,
   isMutation,
   needsCsrf,
   type ApiRouteDef,
@@ -51,16 +51,12 @@ export function readCookie(name: string, cookies: string): string | null {
   return null;
 }
 
-/** The CSRF token to echo on mutations, scoped to this Docket's port. */
+/** The CSRF token to echo on mutations, using the server-selected cookie name. */
 export function csrfToken(
   cookies: string = browserCookies(),
-  port: string = browserPort(),
+  name: string = CSRF_COOKIE_NAME,
 ): string | null {
-  return readCookie(docketCookieName(CSRF_COOKIE_NAME, port), cookies);
-}
-
-function browserPort(): string {
-  return typeof location === 'undefined' ? '7420' : location.port;
+  return readCookie(name, cookies);
 }
 
 function browserCookies(): string {
@@ -193,6 +189,7 @@ export type ApiClient = { [K in RouteId]: ApiCall<K> } & {
 export function createApiClient(opts: ApiClientOptions = {}): ApiClient {
   const baseUrl = opts.baseUrl ?? '';
   const cookies = opts.cookies ?? browserCookies;
+  let csrfCookieName = CSRF_COOKIE_NAME;
 
   async function request<K extends RouteId>(id: K, input: RouteInput<K>): Promise<ClientResult<K>> {
     const route = API_ROUTES[id] as ApiRouteDef;
@@ -216,7 +213,7 @@ export function createApiClient(opts: ApiClientOptions = {}): ApiClient {
         payload = JSON.stringify(body ?? {});
       }
       if (needsCsrf(route)) {
-        const token = csrfToken(cookies());
+        const token = csrfToken(cookies(), csrfCookieName);
         // Without the cookie the server answers 403 (locked); there is nothing to send.
         if (token) headers[CSRF_HEADER_NAME] = token;
       }
@@ -229,6 +226,11 @@ export function createApiClient(opts: ApiClientOptions = {}): ApiClient {
       body: payload,
       credentials: 'same-origin',
     });
+
+    const serverCookieName = res.headers.get(CSRF_COOKIE_HINT_HEADER_NAME);
+    if (serverCookieName && /^docket_csrf_[a-z0-9_-]{1,64}$/.test(serverCookieName)) {
+      csrfCookieName = serverCookieName;
+    }
 
     if (!res.ok) throw await toError(id, res);
     if (route.response.kind !== 'json') return res as ClientResult<K>;

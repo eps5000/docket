@@ -3,10 +3,9 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
-import { getCookie } from 'hono/cookie';
 import { createApiApp, errorResponse } from './api/app.js';
 import { allowedOriginsFor, bearerAuth, hostGuard, originGuard } from './api/guards.js';
-import { ensureLocalCsrfCookie, sessionCookieName } from './api/session.js';
+import { ensureLocalCsrfCookie, sessionCookieValue } from './api/session.js';
 import { changesWait } from './api/agent-wait.js';
 import { agentUpdate, agentUpdateScript } from './api/agent-update.js';
 import { installRoutes } from './api/routes/install.js';
@@ -193,7 +192,7 @@ export function createApp(runtime: Runtime, { webRoot }: AppOptions): Hono {
       c.header('Cache-Control', 'no-cache');
       // Local trust: the page gets its CSRF cookie with the HTML, before its first mutation.
       if (!config.protectedMode) {
-        const session = runtime.sessions.verify(getCookie(c, sessionCookieName(c)));
+        const session = runtime.sessions.verify(sessionCookieValue(c, runtime.sessions));
         ensureLocalCsrfCookie(c, runtime.sessions, session);
       }
       return c.html(html);

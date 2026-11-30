@@ -37,9 +37,9 @@ import type { Context, Env, Hono, MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import {
   CSRF_COOKIE_NAME,
+  CSRF_COOKIE_HINT_HEADER_NAME,
   SESSION_COOKIE_NAME,
   ToolError,
-  docketCookieName,
   findSecret,
 } from '@docket/shared';
 import type { SecretStore } from '../config.js';
@@ -54,12 +54,6 @@ export const CSRF_HEADER = 'x-docket-csrf';
 export const SESSION_MAX_AGE_S = 30 * 24 * 60 * 60;
 /** How often a busy session's `last_seen_at` and cookie expiry are refreshed. */
 const TOUCH_INTERVAL_MS = 60_000;
-
-const cookieName = (c: Context, base: string): string =>
-  docketCookieName(base, new URL(c.req.url).port);
-
-export const sessionCookieName = (c: Context): string => cookieName(c, SESSION_COOKIE);
-const csrfCookieName = (c: Context): string => cookieName(c, CSRF_COOKIE);
 
 export interface OwnerSession {
   /** sha256 of the session ID (the database key). */
@@ -97,7 +91,34 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 const normaliseKey = (key: string) => key.replace(/\s+/g, '').toUpperCase();
 
 export class OwnerSessions {
-  constructor(private readonly deps: { db: Db; secrets: SecretStore; clock: () => Date }) {}
+  private readonly cookieScope: string;
+  private readonly legacy7420: boolean;
+
+  constructor(
+    private readonly deps: {
+      db: Db;
+      secrets: SecretStore;
+      clock: () => Date;
+      canonicalHost: string;
+    },
+  ) {
+    this.cookieScope = createHash('sha256')
+      .update(
+        `docket-browser-cookie\0${deps.secrets.browserInstanceId()}\0${deps.canonicalHost.toLowerCase()}`,
+      )
+      .digest('hex')
+      .slice(0, 24);
+    this.legacy7420 = new URL(`http://${deps.canonicalHost}`).port === '7420';
+  }
+
+  cookieName(base: string): string {
+    return `${base}_${this.cookieScope}`;
+  }
+
+  /** Existing 7420 sessions keep working while clients learn the scoped name. */
+  usesLegacyCookies(): boolean {
+    return this.legacy7420;
+  }
 
   private signingKey(): Buffer {
     return createHash('sha256')
@@ -189,19 +210,42 @@ export class OwnerSessions {
 
 // ---- Cookies ----
 
-function setSessionCookies(c: Context, session: OwnerSession): void {
+function cookieValue(c: Context, sessions: OwnerSessions, base: string): string | undefined {
+  return (
+    getCookie(c, sessions.cookieName(base)) ??
+    (sessions.usesLegacyCookies() ? getCookie(c, base) : undefined)
+  );
+}
+
+export function sessionCookieValue(c: Context, sessions: OwnerSessions): string | undefined {
+  return cookieValue(c, sessions, SESSION_COOKIE);
+}
+
+function setSessionCookies(c: Context, sessions: OwnerSessions, session: OwnerSession): void {
   const common = {
     path: '/',
     sameSite: 'Strict' as const,
     maxAge: SESSION_MAX_AGE_S,
   };
-  setCookie(c, sessionCookieName(c), session.token, { ...common, httpOnly: true });
-  setCookie(c, csrfCookieName(c), session.csrf, common);
+  setCookie(c, sessions.cookieName(SESSION_COOKIE), session.token, { ...common, httpOnly: true });
+  setCookie(c, sessions.cookieName(CSRF_COOKIE), session.csrf, common);
+  if (sessions.usesLegacyCookies()) {
+    setCookie(c, SESSION_COOKIE, session.token, { ...common, httpOnly: true });
+    setCookie(c, CSRF_COOKIE, session.csrf, common);
+  }
 }
 
-function clearSessionCookies(c: Context): void {
-  deleteCookie(c, sessionCookieName(c), { path: '/', sameSite: 'Strict', httpOnly: true });
-  deleteCookie(c, csrfCookieName(c), { path: '/', sameSite: 'Strict' });
+function clearSessionCookies(c: Context, sessions: OwnerSessions): void {
+  deleteCookie(c, sessions.cookieName(SESSION_COOKIE), {
+    path: '/',
+    sameSite: 'Strict',
+    httpOnly: true,
+  });
+  deleteCookie(c, sessions.cookieName(CSRF_COOKIE), { path: '/', sameSite: 'Strict' });
+  if (sessions.usesLegacyCookies()) {
+    deleteCookie(c, SESSION_COOKIE, { path: '/', sameSite: 'Strict', httpOnly: true });
+    deleteCookie(c, CSRF_COOKIE, { path: '/', sameSite: 'Strict' });
+  }
 }
 
 // ---- Middleware ----
@@ -223,14 +267,31 @@ export function ensureLocalCsrfCookie(
   sessions: OwnerSessions,
   session: OwnerSession | null,
 ): void {
-  const current = getCookie(c, csrfCookieName(c));
-  if (session && current && safeEqual(current, session.csrf)) return;
-  if (sessions.checkLocalCsrf(current)) return;
-  setCookie(c, csrfCookieName(c), session?.csrf ?? sessions.localCsrf(), {
+  const scoped = getCookie(c, sessions.cookieName(CSRF_COOKIE));
+  const current = scoped ?? (sessions.usesLegacyCookies() ? getCookie(c, CSRF_COOKIE) : undefined);
+  if (
+    (session && current && safeEqual(current, session.csrf)) ||
+    sessions.checkLocalCsrf(current)
+  ) {
+    // A pre-upgrade 7420 browser may have only the legacy cookie. Give it the
+    // new name on this read before the typed client uses the response hint.
+    if (!scoped) {
+      setCookie(c, sessions.cookieName(CSRF_COOKIE), current!, {
+        path: '/',
+        sameSite: 'Strict',
+        maxAge: SESSION_MAX_AGE_S,
+      });
+    }
+    return;
+  }
+  const value = session?.csrf ?? sessions.localCsrf();
+  const attributes = {
     path: '/',
     sameSite: 'Strict',
     maxAge: SESSION_MAX_AGE_S,
-  });
+  } as const;
+  setCookie(c, sessions.cookieName(CSRF_COOKIE), value, attributes);
+  if (sessions.usesLegacyCookies()) setCookie(c, CSRF_COOKIE, value, attributes);
 }
 
 /**
@@ -243,9 +304,10 @@ export function requireSession(
   trust: TrustOptions,
 ): MiddlewareHandler<ApiEnv> {
   return async (c, next) => {
-    const session = sessions.verify(getCookie(c, sessionCookieName(c)));
+    c.header(CSRF_COOKIE_HINT_HEADER_NAME, sessions.cookieName(CSRF_COOKIE));
+    const session = sessions.verify(sessionCookieValue(c, sessions));
     c.set('session', session);
-    if (session?.refreshed) setSessionCookies(c, session);
+    if (session?.refreshed) setSessionCookies(c, sessions, session);
     if (!trust.protectedMode) {
       ensureLocalCsrfCookie(c, sessions, session);
       return next();
@@ -298,7 +360,7 @@ export function requireCsrf(
     }
     const session = c.get('session');
     const header = c.req.header(CSRF_HEADER) ?? '';
-    const cookie = getCookie(c, csrfCookieName(c)) ?? '';
+    const cookie = cookieValue(c, sessions, CSRF_COOKIE) ?? '';
     const matches =
       (session !== null && safeEqual(header, session.csrf)) ||
       (!trust.protectedMode && sessions.checkLocalCsrf(header));
@@ -333,7 +395,7 @@ export function sessionRoutes<E extends Env>(
       );
     }
     const session = deps.sessions.create(c.req.header('user-agent') ?? null);
-    setSessionCookies(c, session);
+    setSessionCookies(c, deps.sessions, session);
     return { unlocked: true as const };
   });
 
@@ -347,13 +409,13 @@ export function sessionRoutes<E extends Env>(
       );
     }
     deps.sessions.end(session.id);
-    clearSessionCookies(c);
+    clearSessionCookies(c, deps.sessions);
     return { locked: true as const };
   });
 
   defineRoute(api, 'session.rotateKey', deps, ({ c }) => {
     deps.sessions.rotateKey();
-    clearSessionCookies(c);
+    clearSessionCookies(c, deps.sessions);
     return { rotated: true as const };
   });
 }

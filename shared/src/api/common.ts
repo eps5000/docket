@@ -84,10 +84,7 @@ export const notImplementedRouteMessage = (method: string, path: string) =>
 
 /** The header that must echo the `docket_csrf` cookie on every mutation (BUILD_SPEC §3). */
 export const CSRF_HEADER_NAME = 'X-Docket-CSRF';
+/** The server tells the browser which instance-scoped cookie to echo. */
+export const CSRF_COOKIE_HINT_HEADER_NAME = 'X-Docket-CSRF-Cookie';
 export const CSRF_COOKIE_NAME = 'docket_csrf';
 export const SESSION_COOKIE_NAME = 'docket_owner';
-
-/** Cookies are host-scoped, not port-scoped. Keep 7420's names for existing sessions. */
-export function docketCookieName(base: string, port: string): string {
-  return port === '7420' ? base : `${base}_${port || 'default'}`;
-}

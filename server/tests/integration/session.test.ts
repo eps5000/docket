@@ -76,44 +76,69 @@ describe('every /api route requires an owner session', () => {
 });
 
 describe('unlock', () => {
-  it('uses separate owner and CSRF cookies for Dockets on different ports', async () => {
+  it('uses server-owned cookie names across Host ports and refuses missing or foreign CSRF', async () => {
     const twoPorts = createTestServer({
       env: {
         ...PROTECTED_MODE,
         DOCKET_ALLOWED_HOSTS: '127.0.0.1:7445,127.0.0.1:7446',
       },
     });
+    const otherInstance = createTestServer({
+      env: {
+        ...PROTECTED_MODE,
+        DOCKET_ALLOWED_HOSTS: '127.0.0.1:7445,127.0.0.1:7446',
+      },
+    });
     try {
-      const unlockAt = (port: number) =>
-        twoPorts.app.request(`http://127.0.0.1:${port}/api/session/unlock`, {
+      const unlockAt = (server: TestServer, port: number) =>
+        server.app.request(`http://127.0.0.1:${port}/api/session/unlock`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ key: twoPorts.runtime.secrets.ownerKey() }),
+          body: JSON.stringify({ key: server.runtime.secrets.ownerKey() }),
         });
-      const first = parseSetCookies(await unlockAt(7445));
-      expect(first.docket_owner_7445?.attributes).toContain('HttpOnly');
-      expect(first.docket_csrf_7445?.attributes).not.toContain('HttpOnly');
-      expect(first.docket_owner).toBeUndefined();
-      const aCookie = `docket_owner_7445=${first.docket_owner_7445!.value}`;
+      const firstResponse = await unlockAt(twoPorts, 7445);
+      const csrfName = firstResponse.headers.get('x-docket-csrf-cookie');
+      expect(csrfName).toMatch(/^docket_csrf_[a-z0-9]+$/);
+      const ownerName = csrfName!.replace('docket_csrf_', 'docket_owner_');
+      const first = parseSetCookies(firstResponse);
+      expect(first[ownerName]?.attributes).toContain('HttpOnly');
+      expect(first[csrfName!]?.attributes).not.toContain('HttpOnly');
+      const ownerCookie = `${ownerName}=${first[ownerName]!.value}`;
+      const csrf = first[csrfName!]!.value;
+      const scopedCookies = `${ownerCookie}; ${csrfName}=${csrf}`;
       expect(
         (
           await twoPorts.app.request('http://127.0.0.1:7445/api/bootstrap', {
-            headers: { cookie: aCookie },
+            headers: { cookie: scopedCookies },
           })
         ).status,
       ).toBe(200);
-      expect(
-        (
-          await twoPorts.app.request('http://127.0.0.1:7446/api/bootstrap', {
-            headers: { cookie: aCookie },
-          })
-        ).status,
-      ).toBe(401);
-      const second = parseSetCookies(await unlockAt(7446));
-      expect(second.docket_owner_7446?.value).toBeTruthy();
-      expect(second.docket_csrf_7446?.value).toBeTruthy();
+      const otherHost = await twoPorts.app.request('http://127.0.0.1:7446/api/bootstrap', {
+        headers: { cookie: scopedCookies },
+      });
+      expect(otherHost.status).toBe(200);
+      expect(otherHost.headers.get('x-docket-csrf-cookie')).toBe(csrfName);
+
+      const mutate = (cookie: string, header?: string) =>
+        twoPorts.app.request('http://127.0.0.1:7446/api/mutations/mut_unknown/undo', {
+          method: 'POST',
+          headers: {
+            origin: 'http://127.0.0.1:7446',
+            cookie,
+            ...(header ? { 'x-docket-csrf': header } : {}),
+          },
+        });
+      expect((await mutate(scopedCookies)).status).toBe(403);
+      expect((await mutate(`${ownerCookie}; docket_csrf=${csrf}`, csrf)).status).toBe(403);
+
+      const foreignResponse = await unlockAt(otherInstance, 7445);
+      const foreignName = foreignResponse.headers.get('x-docket-csrf-cookie');
+      expect(foreignName).not.toBe(csrfName);
+      const foreign = parseSetCookies(foreignResponse)[foreignName!]!.value;
+      expect((await mutate(`${ownerCookie}; ${csrfName}=${foreign}`, foreign)).status).toBe(403);
     } finally {
       await twoPorts.cleanup();
+      await otherInstance.cleanup();
     }
   });
 
