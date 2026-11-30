@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Updating Docket from its UI (DKT-100; UI_SPEC §6.7f): the Update notice,
+ * Updating Docket from its UI (DKT-100; UI_SPEC §6.7f): the sidebar indicator,
  * Settings → Updates, the confirm dialog and the progress view, against a
  * mocked `GET /api/updater`. The e2e spec (web/e2e/b100-update.spec.ts)
  * drives the same states through a fake updater on the real server.
@@ -18,7 +18,8 @@ import type {
   UpdaterStatusResponse,
 } from '@docket/shared';
 import { apiClient } from '../../app/queryClient';
-import { UpdateDialogsHost, UpdateNotice } from '../../app/UpdateNotice';
+import { UpdateDialogsHost } from '../../app/UpdateDialogsHost';
+import { VersionIndicator } from '../../app/VersionIndicator';
 import { WHEN_TEXT } from './UpdateDialog';
 import { UpdatesCard, UPDATER_UPGRADE } from './UpdatesCard';
 import { outcomeText } from './UpdateProgress';
@@ -214,40 +215,88 @@ describe('Settings → Updates', () => {
   });
 });
 
-describe('the Update notice', () => {
-  it('a newer release: version, What’s new and Update…, as a labelled region', async () => {
-    mockStatus(status());
-    wrap(<UpdateNotice enabled />);
-    const region = await screen.findByRole('region', { name: 'Docket update' });
-    expect(within(region).getByText('Docket 0.2.0 is available.')).toBeTruthy();
-    expect(within(region).getByRole('link', { name: 'What’s new' })).toBeTruthy();
-    expect(within(region).getByRole('button', { name: 'Update…' })).toBeTruthy();
-    expect(screen.queryByRole('alert')).toBeNull();
+describe('the sidebar version indicator', () => {
+  it('keeps the running version visible if update status is unavailable', async () => {
+    vi.spyOn(apiClient, 'bootstrap.get').mockResolvedValue({
+      projects: [{ key: 'RCP' }],
+      server_version: '0.1.0',
+    } as unknown as BootstrapResponse);
+    vi.spyOn(apiClient, 'updater.get').mockRejectedValue(new Error('offline'));
+    wrap(<VersionIndicator enabled />);
+    const button = await screen.findByRole<HTMLButtonElement>('button', {
+      name: 'Docket 0.1.0 Update status unavailable',
+    });
+    expect(button.disabled).toBe(true);
   });
 
-  it('is absent when nothing is newer, and on the first-run screen', async () => {
+  it('shows the running version and an available release, then opens the popup', async () => {
+    mockStatus(status());
+    const user = userEvent.setup();
+    wrap(<VersionIndicator enabled />);
+    const button = await screen.findByRole('button', { name: /Docket 0\.1\.0 Update to 0\.2\.0/ });
+    expect(button.closest('[data-version-indicator]')?.getAttribute('data-state')).toBe(
+      'available',
+    );
+    await user.click(button);
+    const popup = screen.getByRole('dialog', { name: 'Docket installation and updates' });
+    expect(within(popup).getByText('Docket 0.1.0')).toBeTruthy();
+    expect(within(popup).getByText(/Docket 0\.2\.0/)).toBeTruthy();
+    expect(within(popup).getByRole('link', { name: 'What’s new' }).getAttribute('href')).toBe(
+      RELEASE.notes_url,
+    );
+    expect(within(popup).getByText('Connected')).toBeTruthy();
+    expect(within(popup).getByRole('button', { name: 'Update…' })).toBeTruthy();
+    expect(popup.contains(document.activeElement)).toBe(true);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(button).toBe(document.activeElement);
+  });
+
+  it('remains visible when current, but is absent on the first-run screen', async () => {
     const get = mockStatus(status({ newest: null, available: [] }));
-    const { unmount } = wrap(<UpdateNotice enabled />);
-    await waitFor(() => expect(get).toHaveBeenCalled());
-    expect(screen.queryByRole('region', { name: 'Docket update' })).toBeNull();
+    const { unmount } = wrap(<VersionIndicator enabled />);
+    expect(await screen.findByRole('button', { name: 'Docket 0.1.0 Up to date' })).toBeTruthy();
     unmount();
     vi.spyOn(apiClient, 'bootstrap.get').mockResolvedValue({
       projects: [],
     } as unknown as BootstrapResponse);
     current = status();
-    wrap(<UpdateNotice enabled />);
-    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
-    expect(screen.queryByRole('region', { name: 'Docket update' })).toBeNull();
+    wrap(<VersionIndicator enabled />);
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: /Docket 0\.1\.0/ })).toBeNull();
   });
 
   it('while an attempt runs it links to the progress view', async () => {
     mockStatus(status({ attempt: attempt({ stages: [stage(1, 'verify', 'running')] }) }));
-    wrap(<UpdateNotice enabled />);
-    expect(await screen.findByText('Updating Docket to 0.2.0…')).toBeTruthy();
+    const user = userEvent.setup();
+    wrap(<VersionIndicator enabled />);
+    const button = await screen.findByRole('button', { name: /Updating to 0\.2\.0/ });
+    expect(button.closest('[data-version-indicator]')?.getAttribute('data-state')).toBe('running');
+    await user.click(button);
     expect(screen.getByRole('button', { name: 'Show progress' })).toBeTruthy();
   });
 
-  it('a failed attempt stays until acknowledged, then the notice offers the release again', async () => {
+  it('a waiting request is marked on the indicator', async () => {
+    mockStatus(
+      status({
+        request: {
+          id: 'upd_01JABCDEFGHJK',
+          version: '0.2.0',
+          from_version: '0.1.0',
+          requested_by: 'owner',
+          when: 'quiet',
+          requested_at: ago(30_000),
+          expires_at: new Date(NOW + 9 * 60_000).toISOString(),
+          state: 'pending',
+        },
+      }),
+    );
+    wrap(<VersionIndicator enabled />);
+    const button = await screen.findByRole('button', { name: /Waiting to update to 0\.2\.0/ });
+    expect(button.closest('[data-version-indicator]')?.getAttribute('data-state')).toBe('waiting');
+  });
+
+  it('a failed attempt stays until acknowledged, then offers the release again', async () => {
     const user = userEvent.setup();
     mockStatus(
       status({
@@ -267,22 +316,27 @@ describe('the Update notice', () => {
     });
     wrap(
       <>
-        <UpdateNotice enabled />
+        <VersionIndicator enabled />
         <UpdateDialogsHost enabled />
       </>,
     );
-    const region = await screen.findByRole('region', { name: 'Docket update' });
-    expect(region.getAttribute('data-state')).toBe('failed');
-    expect(within(region).getByText(/failed and Docket rolled back/)).toBeTruthy();
-    await user.click(within(region).getByRole('button', { name: 'Details' }));
+    const button = await screen.findByRole('button', { name: /failed and Docket rolled back/ });
+    expect(button.closest('[data-version-indicator]')?.getAttribute('data-state')).toBe('failed');
+    await user.click(button);
+    const popup = screen.getByRole('dialog', { name: 'Docket installation and updates' });
+    expect(within(popup).getByText(/failed and Docket rolled back/)).toBeTruthy();
+    await user.click(within(popup).getByRole('button', { name: 'Details and acknowledge' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/The update failed at Check it’s healthy/)).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: 'Acknowledge' }));
     expect(ack).toHaveBeenCalled();
     await waitFor(() =>
-      expect(screen.getByRole('region', { name: 'Docket update' }).getAttribute('data-state')).toBe(
-        'available',
-      ),
+      expect(
+        screen
+          .getByRole('button', { name: /Docket 0\.1\.0 Update to 0\.2\.0/ })
+          .closest('[data-version-indicator]')
+          ?.getAttribute('data-state'),
+      ).toBe('available'),
     );
   });
 });

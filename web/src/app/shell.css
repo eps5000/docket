@@ -103,6 +103,134 @@
   gap: 4px;
   text-decoration: none;
 }
+.tl .version-wrap {
+  position: relative;
+}
+.tl .version-indicator {
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--ink-2);
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.tl .version-indicator:hover,
+.tl .version-indicator[aria-expanded='true'] {
+  background: var(--panel-2);
+}
+.tl .version-indicator:disabled {
+  cursor: default;
+}
+.tl .version-label {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.tl .version-message {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.tl .version-failed .version-message,
+.tl .version-failed .version-dot {
+  color: var(--bad);
+}
+.tl .version-available .version-message,
+.tl .version-available .version-dot {
+  color: var(--info);
+}
+.tl .version-waiting .version-message,
+.tl .version-running .version-message,
+.tl .version-waiting .version-dot,
+.tl .version-running .version-dot {
+  color: var(--warn);
+}
+.tl .version-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  margin-left: auto;
+  flex: none;
+}
+.tl .version-popup {
+  position: absolute;
+  left: calc(100% + 12px);
+  bottom: 0;
+  z-index: 35;
+  width: min(360px, calc(100vw - 92px));
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.tl .version-popup-head,
+.tl .version-popup-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tl .version-popup-head {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.tl .version-popup-facts {
+  display: grid;
+  grid-template-columns: 94px minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+}
+.tl .version-popup-facts dt {
+  color: var(--ink-3);
+}
+.tl .version-popup-facts dd {
+  margin: 0;
+  min-width: 0;
+}
+.tl .version-popup a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.tl .version-popup-failure {
+  color: var(--bad);
+  font-weight: 600;
+}
+.tl .version-popup-steps {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.tl .version-popup-steps ol {
+  padding-left: 20px;
+}
+.tl .version-popup-steps li {
+  margin-top: 8px;
+}
+.tl .version-popup-steps code {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+}
+.tl .version-popup-actions {
+  margin-top: 14px;
+}
+.tl .version-popup-blocker {
+  color: var(--ink-3);
+  margin-bottom: 0;
+}
 .tl .health:hover {
   background: var(--panel-2);
   text-decoration: none;
@@ -354,6 +482,23 @@
   }
   .tl .health {
     place-items: center;
+  }
+  .tl .version-indicator {
+    justify-content: center;
+    position: relative;
+  }
+  .tl .version-indicator .version-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .tl .version-indicator .version-dot {
+    position: absolute;
+    right: 4px;
+    top: 4px;
   }
   .tl .scopebtn {
     justify-content: center;
