@@ -14,7 +14,7 @@ Rare paths live in reference files: read one only when the table at the end says
 ## 1. Before creating anything
 
 - **Check for duplicates:** `search_items { project, text: "<key words>" }`. Archived items are included, and Jira keys match too.
-- **Read what applies:** `list_decisions { project }`, plus the label brief if the work belongs to an initiative. Follow owner decisions; plan inside them.
+- **Read what applies:** `list_decisions { project }`, plus the label brief if the work belongs to an initiative. Follow confirmed owner decisions; plan inside them. Record a relayed owner instruction with `publish_decision { provenance: "relayed", relayed_from: "<source>" }` before acting; it needs owner confirmation for owner authority.
 
 ## 2. Shape
 

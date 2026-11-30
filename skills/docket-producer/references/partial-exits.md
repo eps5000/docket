@@ -7,10 +7,12 @@ A partial exit lists what's left, why this ticket couldn't do it, and what would
 
 Resolve each item:
 
-- **another ticket can do it:** move it there with `update_item { id, move_acceptance: { lines, to } }` (its Ready snapshot goes with it) or a split, or `link_items` the ticket that will finish it;
-- **it needs a shared-environment deploy, cutover or flag change:** create a separate Implementation ticket marked `rollout: true` and link the dependent tickets to it;
-- **it needs more work here:** dispatch another implementer (`claim_lead` starts it);
-- **only the owner can decide:** `ask_owner` on the ticket or the epic;
-- **it isn't needed:** `add_note` saying why. A line set at Ready is never deleted: a note doesn't settle it, so `ask_owner`.
+| Route            | Use when                                                                                                                                            | Don't use when                                                         |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Move or link     | Another ticket can own the criterion; use `update_item { id, move_acceptance: { lines, to } }`, a split, or `link_items` for the completing ticket. | No ticket actually accepts the work.                                   |
+| Rollout          | A shared-environment deploy, cutover or flag change needs its own Implementation ticket marked `rollout: true`; link dependents.                    | It is this ticket's ordinary local verification.                       |
+| Continue here    | The same ticket can finish with another implementer.                                                                                                | The criterion belongs to a different outcome.                          |
+| Ask owner        | Only the owner can settle the remaining choice; use `ask_owner`.                                                                                    | Existing authority or a named ticket already settles it.               |
+| No longer needed | The record shows why it is obsolete; add a note and ask the owner about a Ready-snapshot line.                                                      | It is merely inconvenient or unproved. Never delete a Ready criterion. |
 
 Any of these clears it from the digest. An agent can't close the ticket as Done until then, and you can't close the epic with one unresolved.
