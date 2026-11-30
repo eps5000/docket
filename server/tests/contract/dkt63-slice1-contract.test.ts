@@ -57,7 +57,7 @@ describe('slice 1 error codes (MCP_SPEC §6)', () => {
     expect(HTTP_STATUS.review_item_protected).toBe(403);
     expect(HTTP_STATUS.acceptance_protected).toBe(400);
     expect(SERVER_INSTRUCTIONS).toContain(
-      '| release_gates | producer_cannot_lead | review_item_protected | acceptance_protected).',
+      '| release_gates | producer_cannot_lead | review_item_protected | acceptance_protected |',
     );
     expect(new ToolError('acceptance_protected', 'x.').toJSON().code).toBe('acceptance_protected');
   });
