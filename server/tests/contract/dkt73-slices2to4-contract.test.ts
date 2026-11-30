@@ -290,16 +290,22 @@ describe('slices 2-4 fields answer "not available yet" until their tickets land'
       title: 'Review only what the owner must do',
       decision: 'Human review holds only owner-only checks.',
     };
-    notAvailable(
-      expectToolError(
-        await h.call('publish_decision', {
-          ...base,
-          provenance: 'relayed',
-          relayed_from: 'owner in chat to the coordinator, 2026-11-27',
-        }),
-        'unavailable',
-      ),
-      'publish_decision provenance relayed',
+    const published = expectOk(
+      await h.call('publish_decision', {
+        ...base,
+        provenance: 'relayed',
+        relayed_from: 'owner in chat to the coordinator, 2026-11-27',
+      }),
+    );
+    expect(published.structured.decision).toMatchObject({
+      provenance: 'relayed',
+      relayed_from: 'owner in chat to the coordinator, 2026-11-27',
+      authority: 'agent',
+    });
+    expect(published.text).toContain('Review only what the owner must do');
+    expectToolError(
+      await h.call('publish_decision', { ...base, provenance: 'relayed' }),
+      'validation',
     );
     expectToolError(
       await h.call('publish_decision', { ...base, relayed_from: 'x'.repeat(201) }),
