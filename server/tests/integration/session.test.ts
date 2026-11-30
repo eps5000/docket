@@ -76,6 +76,47 @@ describe('every /api route requires an owner session', () => {
 });
 
 describe('unlock', () => {
+  it('uses separate owner and CSRF cookies for Dockets on different ports', async () => {
+    const twoPorts = createTestServer({
+      env: {
+        ...PROTECTED_MODE,
+        DOCKET_ALLOWED_HOSTS: '127.0.0.1:7445,127.0.0.1:7446',
+      },
+    });
+    try {
+      const unlockAt = (port: number) =>
+        twoPorts.app.request(`http://127.0.0.1:${port}/api/session/unlock`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ key: twoPorts.runtime.secrets.ownerKey() }),
+        });
+      const first = parseSetCookies(await unlockAt(7445));
+      expect(first.docket_owner_7445?.attributes).toContain('HttpOnly');
+      expect(first.docket_csrf_7445?.attributes).not.toContain('HttpOnly');
+      expect(first.docket_owner).toBeUndefined();
+      const aCookie = `docket_owner_7445=${first.docket_owner_7445!.value}`;
+      expect(
+        (
+          await twoPorts.app.request('http://127.0.0.1:7445/api/bootstrap', {
+            headers: { cookie: aCookie },
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await twoPorts.app.request('http://127.0.0.1:7446/api/bootstrap', {
+            headers: { cookie: aCookie },
+          })
+        ).status,
+      ).toBe(401);
+      const second = parseSetCookies(await unlockAt(7446));
+      expect(second.docket_owner_7446?.value).toBeTruthy();
+      expect(second.docket_csrf_7446?.value).toBeTruthy();
+    } finally {
+      await twoPorts.cleanup();
+    }
+  });
+
   it('sets an HttpOnly SameSite=Strict owner cookie with a 30-day expiry, and a CSRF cookie', async () => {
     const res = await s.request('/api/session/unlock', {
       method: 'POST',

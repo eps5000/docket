@@ -86,3 +86,8 @@ export const notImplementedRouteMessage = (method: string, path: string) =>
 export const CSRF_HEADER_NAME = 'X-Docket-CSRF';
 export const CSRF_COOKIE_NAME = 'docket_csrf';
 export const SESSION_COOKIE_NAME = 'docket_owner';
+
+/** Cookies are host-scoped, not port-scoped. Keep 7420's names for existing sessions. */
+export function docketCookieName(base: string, port: string): string {
+  return port === '7420' ? base : `${base}_${port || 'default'}`;
+}

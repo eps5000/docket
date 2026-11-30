@@ -54,6 +54,9 @@ describe('CSRF', () => {
     expect(csrfToken('theme=dark')).toBeNull();
     expect(csrfToken('')).toBeNull();
     expect(readCookie('docket_csrf', 'xdocket_csrf=nope; docket_csrf=yes')).toBe('yes');
+    expect(
+      csrfToken('docket_csrf=old; docket_csrf_7445=right; docket_csrf_7446=other', '7445'),
+    ).toBe('right');
   });
 
   it('sends X-Docket-CSRF on mutations, from the cookie', async () => {

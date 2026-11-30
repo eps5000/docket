@@ -19,6 +19,7 @@ import {
   API_ROUTES,
   CSRF_COOKIE_NAME,
   CSRF_HEADER_NAME,
+  docketCookieName,
   isMutation,
   needsCsrf,
   type ApiRouteDef,
@@ -50,9 +51,16 @@ export function readCookie(name: string, cookies: string): string | null {
   return null;
 }
 
-/** The CSRF token to echo on mutations: the `docket_csrf` cookie (double submit). */
-export function csrfToken(cookies: string = browserCookies()): string | null {
-  return readCookie(CSRF_COOKIE_NAME, cookies);
+/** The CSRF token to echo on mutations, scoped to this Docket's port. */
+export function csrfToken(
+  cookies: string = browserCookies(),
+  port: string = browserPort(),
+): string | null {
+  return readCookie(docketCookieName(CSRF_COOKIE_NAME, port), cookies);
+}
+
+function browserPort(): string {
+  return typeof location === 'undefined' ? '7420' : location.port;
 }
 
 function browserCookies(): string {

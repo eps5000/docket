@@ -35,19 +35,31 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import type { Context, Env, Hono, MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { ToolError, findSecret } from '@docket/shared';
+import {
+  CSRF_COOKIE_NAME,
+  SESSION_COOKIE_NAME,
+  ToolError,
+  docketCookieName,
+  findSecret,
+} from '@docket/shared';
 import type { SecretStore } from '../config.js';
 import type { Db } from '../db/client.js';
 import type { OwnerVia } from '../domain/write.js';
 import { defineRoute, type RouteDeps } from './define.js';
 import { errorBody, safeEqual } from './guards.js';
 
-export const SESSION_COOKIE = 'docket_owner';
-export const CSRF_COOKIE = 'docket_csrf';
+export const SESSION_COOKIE = SESSION_COOKIE_NAME;
+export const CSRF_COOKIE = CSRF_COOKIE_NAME;
 export const CSRF_HEADER = 'x-docket-csrf';
 export const SESSION_MAX_AGE_S = 30 * 24 * 60 * 60;
 /** How often a busy session's `last_seen_at` and cookie expiry are refreshed. */
 const TOUCH_INTERVAL_MS = 60_000;
+
+const cookieName = (c: Context, base: string): string =>
+  docketCookieName(base, new URL(c.req.url).port);
+
+export const sessionCookieName = (c: Context): string => cookieName(c, SESSION_COOKIE);
+const csrfCookieName = (c: Context): string => cookieName(c, CSRF_COOKIE);
 
 export interface OwnerSession {
   /** sha256 of the session ID (the database key). */
@@ -183,13 +195,13 @@ function setSessionCookies(c: Context, session: OwnerSession): void {
     sameSite: 'Strict' as const,
     maxAge: SESSION_MAX_AGE_S,
   };
-  setCookie(c, SESSION_COOKIE, session.token, { ...common, httpOnly: true });
-  setCookie(c, CSRF_COOKIE, session.csrf, common);
+  setCookie(c, sessionCookieName(c), session.token, { ...common, httpOnly: true });
+  setCookie(c, csrfCookieName(c), session.csrf, common);
 }
 
 function clearSessionCookies(c: Context): void {
-  deleteCookie(c, SESSION_COOKIE, { path: '/', sameSite: 'Strict', httpOnly: true });
-  deleteCookie(c, CSRF_COOKIE, { path: '/', sameSite: 'Strict' });
+  deleteCookie(c, sessionCookieName(c), { path: '/', sameSite: 'Strict', httpOnly: true });
+  deleteCookie(c, csrfCookieName(c), { path: '/', sameSite: 'Strict' });
 }
 
 // ---- Middleware ----
@@ -211,10 +223,10 @@ export function ensureLocalCsrfCookie(
   sessions: OwnerSessions,
   session: OwnerSession | null,
 ): void {
-  const current = getCookie(c, CSRF_COOKIE);
+  const current = getCookie(c, csrfCookieName(c));
   if (session && current && safeEqual(current, session.csrf)) return;
   if (sessions.checkLocalCsrf(current)) return;
-  setCookie(c, CSRF_COOKIE, session?.csrf ?? sessions.localCsrf(), {
+  setCookie(c, csrfCookieName(c), session?.csrf ?? sessions.localCsrf(), {
     path: '/',
     sameSite: 'Strict',
     maxAge: SESSION_MAX_AGE_S,
@@ -231,7 +243,7 @@ export function requireSession(
   trust: TrustOptions,
 ): MiddlewareHandler<ApiEnv> {
   return async (c, next) => {
-    const session = sessions.verify(getCookie(c, SESSION_COOKIE));
+    const session = sessions.verify(getCookie(c, sessionCookieName(c)));
     c.set('session', session);
     if (session?.refreshed) setSessionCookies(c, session);
     if (!trust.protectedMode) {
@@ -286,13 +298,16 @@ export function requireCsrf(
     }
     const session = c.get('session');
     const header = c.req.header(CSRF_HEADER) ?? '';
-    const cookie = getCookie(c, CSRF_COOKIE) ?? '';
+    const cookie = getCookie(c, csrfCookieName(c)) ?? '';
     const matches =
       (session !== null && safeEqual(header, session.csrf)) ||
       (!trust.protectedMode && sessions.checkLocalCsrf(header));
     if (!header || !safeEqual(header, cookie) || !matches) {
       return c.json(
-        errorBody('forbidden', 'Missing or wrong X-Docket-CSRF header. Reload the page and retry.'),
+        errorBody(
+          'forbidden',
+          'Missing or wrong X-Docket-CSRF header. Reload Docket and try again.',
+        ),
         403,
       );
     }
