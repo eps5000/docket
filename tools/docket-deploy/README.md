@@ -9,6 +9,7 @@ node tools/docket-deploy/docket-deploy.mjs deploy [--sha <commit>] [--own-run <r
 node tools/docket-deploy/docket-deploy.mjs check  [--sha <commit>] [--own-run <run_id>] [--config <file>]
 node tools/docket-deploy/docket-deploy.mjs config [--config <file>] [--json]
 node tools/docket-deploy/docket-deploy.mjs watch  [--seconds <n>] [--config <file>]
+node tools/docket-deploy/docket-deploy.mjs releases [--report] [--config <file>]
 ```
 
 ## How the producer runs a staged deploy
@@ -18,9 +19,9 @@ Run it from any checkout of the repo (it reads the target commit through `gh api
 1. **Once per host:** copy `config.example.json` to `%LOCALAPPDATA%\docket-deploy\config.json` (Linux: `~/.config/docket-deploy/config.json`) and set `composeDir` to the folder that holds production's `compose.yaml` and `compose.override.yaml`. Check it with `docket-deploy config`.
 2. **In a quiet window**, look first: `docket-deploy check`. It runs every gate and the compose preflight and changes nothing. Exit 0 means a deploy would start; read any hold below.
 3. **Deploy:** `docket-deploy deploy`. With no `--sha` it deploys the head of `main` once `ci` and `image` are green for it. The stages run in this order, each printing one JSON line:
-   - `target`, `ci`, `image`, `expect`: the commit, its CI, its published digest (`sha-<short>` resolved to `sha256:…`), and the expected migration and tool counts read from that commit;
+   - `target`, `ci`, `image`: the commit, its CI and its published digest (`sha-<short>` resolved to `sha256:…`);
    - `gate:start`, `preflight`: the gates, then compose must resolve only to the digest and mount the data volume and required mounts;
-   - `gate:pull`, `pull`: pull by digest and verify it;
+   - `gate:pull`, `pull`, `expect`: pull by digest and verify it, then read expected migration and tool counts from the pulled image's `/app/release.json`. An older image without that file uses the target commit's journal and tools snapshot. `check` uses those source counts as a preview without pulling;
    - `gate:backup`, `backup`: a verified `docket backup now`, every earlier backup still present;
    - `gate:dev`, `dev`: **the dev-copy stage**. The backup is restored into `docket-dev` (its own volume `docket-dev-data` and port 7421, no code mounts, no helpers) on the **same digest**, then smoked: migrations and tools as expected, items within 5 of production, bootstrap lists projects, `/` and `/healthz` answer 200, no error-level log lines, no restarts. Only the dev container and dev volume are replaced. If it fails, production is untouched;
    - `gate:swap`, `swap`: a compose pin by digest with `pull_policy: never`, then `compose up -d --no-build`;
@@ -33,6 +34,12 @@ Run it from any checkout of the repo (it reads the target commit through `gh api
 **A busy project:** with `"runsRule": "live"` (the owner-approved variant of 2026-11-24) open and parked runs, leases, agent writes and heavy processes don't hold. CI, the digest, containers, free RAM, `/readyz`, the backup, the dev stage, migrations, tools and "no run ended by the restart" still do.
 
 **Skipping the dev stage** is a host setting only (owner decision on DKT-100): `"devStage": "skip"`. The `config` and `dev` lines say so, and the result line records `dev_stage: "skipped (host setting devStage=skip)"`. There is no command-line switch for it.
+
+## Checking releases
+
+`docket-deploy releases --report` runs on the host. It reads the running container's `/app/release.json`, lists published GitHub Releases, reads each eligible release's `release.json` asset and compares its digest with the GHCR version tag. It offers only higher semver versions whose release commit is the running commit or a descendant according to GitHub's compare API. The offers include notes links and are newest first; at most 20 are sent to Docket. `includePrereleases` defaults to `false`; set it to `true` in the proof target's host config to include `-rc.N` releases.
+
+`--report` posts the offers and check time to the configured Docket loopback URL. If GitHub, GHCR or the running manifest cannot be checked, it sends an empty list with a timed error code and exits 2. If Docket cannot receive the report, it exits 2 and says so. Without `--report`, the result is printed but Docket is not changed. The updater's later request handler calls `verifyRequestedRelease` again at action time; unpublished, older, unrelated-commit, prerelease-disabled and digest-mismatched versions are refused with distinct codes. Protected-mode host credentials are outside this ticket and remain gated on DKT-21.
 
 ## Exit codes
 
@@ -94,6 +101,7 @@ Exit 3 reports the failing check, the pre-swap backup name and completion time (
 | `imageRepo`          | `ghcr.io/eps5000/docket`                                                                     | Image repository (`:sha-<short>` tags)                                   |
 | `githubRepo`         | `eps5000/docket`                                                                             | Repository for CI and the expected counts                                |
 | `branch`             | `main`                                                                                       | Branch deployed when `--sha` is absent                                   |
+| `includePrereleases` | `false`                                                                                      | Include published `-rc.N` releases in release checks                     |
 | `devStage`           | `required`                                                                                   | `skip` skips the dev copy (recorded in the result)                       |
 | `devContainer`       | `docket-dev`                                                                                 | Dev copy container (must differ from `container`)                        |
 | `devVolume`          | `docket-dev-data`                                                                            | Dev copy volume (must differ from `volume`)                              |

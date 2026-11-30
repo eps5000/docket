@@ -26,6 +26,7 @@ export function defaults(platform, env) {
     requiredMounts: ['/host-code'],
     imageRepo: 'ghcr.io/eps5000/docket',
     githubRepo: 'eps5000/docket',
+    includePrereleases: false,
     branch: 'main',
     devStage: 'required',
     devContainer: 'docket-dev',

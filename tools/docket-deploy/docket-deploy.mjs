@@ -11,7 +11,9 @@
 import { pathToFileURL } from 'node:url';
 import { describeConfig, loadConfig } from './lib/config.mjs';
 import { runDeploy } from './lib/deploy.mjs';
+import { reportReleaseCheck } from './lib/docket-api.mjs';
 import { createSys } from './lib/proc.mjs';
+import { checkReleases } from './lib/releases.mjs';
 import { watch } from './lib/watch.mjs';
 
 const HELP = `docket-deploy: deploy Docket on this host through the dev copy, gate by gate.
@@ -24,6 +26,8 @@ const HELP = `docket-deploy: deploy Docket on this host through the dev copy, ga
   config   Each effective setting and where it came from.
   watch    Sample /healthz for watchSeconds (default 180), then time a few pages.
            Exit 0 healthy, 1 not.
+  releases Check published newer releases; --report sends the result to Docket.
+           Exit 0 checked, 2 check or report failed.
   help     Show this.
 
   --sha <commit>     Deploy this commit instead of the head of the branch setting.
@@ -32,6 +36,7 @@ const HELP = `docket-deploy: deploy Docket on this host through the dev copy, ga
   --config <file>    Settings file (default %LOCALAPPDATA%\\docket-deploy\\config.json,
                      or ~/.config/docket-deploy/config.json; or DOCKET_DEPLOY_CONFIG).
   --seconds <n>      watch only: how long to sample.
+  --report           releases only: report offers or a timed check failure.
 `;
 
 export function parseArgs(argv) {
@@ -47,6 +52,7 @@ export function parseArgs(argv) {
     const key = names[rest[i]];
     if (key && rest[i + 1] && !rest[i + 1].startsWith('--')) opts[key] = rest[++i];
     else if (rest[i] === '--json') opts.json = true;
+    else if (rest[i] === '--report' && command === 'releases') opts.report = true;
     else return { command, error: `unknown or incomplete option ${rest[i]}` };
   }
   if (opts.ownRun && !/^run_[0-9A-Z]{26}$/.test(opts.ownRun))
@@ -70,6 +76,29 @@ export async function main(argv, sys = createSys()) {
     if (opts.json) sys.out(JSON.stringify(config));
     else for (const l of describeConfig(config)) sys.out(l);
     return config.errors.length ? 2 : 0;
+  }
+  if (command === 'releases') {
+    if (config.errors.length) {
+      sys.out(
+        JSON.stringify({ stage: 'releases', result: 'hold', detail: config.errors.join('; ') }),
+      );
+      return 2;
+    }
+    const result = await checkReleases(sys, config.values, {
+      includePrereleases: config.values.includePrereleases,
+    });
+    if (opts.report) {
+      try {
+        await reportReleaseCheck(sys, config.values, result);
+      } catch (err) {
+        sys.out(JSON.stringify({ stage: 'releases', result: 'hold', detail: String(err.message) }));
+        return 2;
+      }
+    }
+    sys.out(
+      JSON.stringify({ stage: 'releases', result: result.check.ok ? 'pass' : 'hold', ...result }),
+    );
+    return result.check.ok ? 0 : 2;
   }
   if (command === 'deploy' || command === 'check') {
     return runDeploy(sys, config.values, {
