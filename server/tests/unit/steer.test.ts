@@ -522,7 +522,7 @@ describe('the owner’s checks', () => {
 });
 
 describe('the owner’s human review items', () => {
-  it('agents cannot edit or remove them (forbidden)', () => {
+  it('agents cannot edit or remove them (review_item_protected, DKT-60)', () => {
     const hr = owner((w, s) =>
       s.humanReview.ownerAdd(w, { id: 'RCP-15', text: 'Try it on your phone' }),
     ).result;
@@ -536,7 +536,7 @@ describe('the owner’s human review items', () => {
           expected_version: hr.version,
           remove: true,
         } as In<'update_human_review'>),
-      'forbidden',
+      'review_item_protected',
     );
   });
 });

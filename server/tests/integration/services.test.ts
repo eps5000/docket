@@ -179,7 +179,15 @@ describe('the service stubs', () => {
     // Decision 37 (B42, T186–T188).
     problems: ['acknowledge', 'propose', 'decide'],
     // US3 (B9, T091–T093), and the delivery receipt agreed for B9.
-    humanReview: ['declare', 'update', 'ownerAdd', 'ownerUpdate', 'ownerRemove'],
+    humanReview: [
+      'declare',
+      'update',
+      'ownerAdd',
+      'ownerUpdate',
+      'ownerRemove',
+      'decideMove',
+      'approveAllMoves',
+    ],
     packets: ['submit', 'getReview', 'deferredReviews', 'screen', 'refresh', 'markStale'],
     reviewDecisions: ['decide', 'createFollowUp'],
     messages: [

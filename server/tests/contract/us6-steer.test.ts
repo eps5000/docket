@@ -15,6 +15,7 @@ import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import {
   expectConflict,
   expectForbidden,
+  expectToolError,
   expectOk,
   expectValidation,
   startHarness,
@@ -469,7 +470,8 @@ describe('the owner’s checklist entries (§5.5; MCP_SPEC §3.3)', () => {
     });
     expect((checks.structured.checks as { id: string }[]).map((c) => c.id)).toContain(checkId);
     expectForbidden(await fails('set_checks', { id: 'RCP-14', run_id: runId, remove: [checkId] }));
-    expectForbidden(
+    // DKT-60 FR-106: the owner's review items are protected (review_item_protected, owner_added).
+    expectToolError(
       await fails('update_human_review', {
         id: 'RCP-14',
         run_id: runId,
@@ -477,6 +479,7 @@ describe('the owner’s checklist entries (§5.5; MCP_SPEC §3.3)', () => {
         expected_version: hr.version,
         text: 'Try it on a tablet',
       }),
+      'review_item_protected',
     );
 
     // The owner removes their own.

@@ -14,6 +14,7 @@ import { parseSetCookies } from '../integration/harness.js';
 import {
   expectConflict,
   expectForbidden,
+  expectToolError,
   expectNotFound,
   expectOk,
   expectValidation,
@@ -380,7 +381,7 @@ describe('review tool errors (FR-026)', () => {
     expectNotFound(await h.call('submit_packet', { ...base, id: 'RCP-99', run_id: undefined }));
   });
 
-  it('update_human_review: forbidden on owner-added and locked items, conflict on a stale version', async () => {
+  it('update_human_review: protected owner-added items, forbidden locked ones, conflict on a stale version', async () => {
     h = await startHarness();
     const api = await ownerApi(h);
     const added = await api('POST', '/api/items/RCP-14/human-review', {
@@ -389,16 +390,18 @@ describe('review tool errors (FR-026)', () => {
     expect(added.status).toBe(200);
     const ownerItem = added.body.hr_item as { id: string; version: number; added_by: string };
     expect(ownerItem.added_by).toBe('owner');
-    expect(
-      expectForbidden(
-        await h.call('update_human_review', {
-          id: 'RCP-14',
-          hr_item_id: ownerItem.id,
-          expected_version: 1,
-          text: 'x',
-        }),
-      ).message,
-    ).toContain('owner');
+    // DKT-60 FR-106: an owner-added item is protected, and the refusal says why.
+    const protectedErr = expectToolError(
+      await h.call('update_human_review', {
+        id: 'RCP-14',
+        hr_item_id: ownerItem.id,
+        expected_version: 1,
+        text: 'x',
+      }),
+      'review_item_protected',
+    );
+    expect(protectedErr.message).toContain('added by the owner');
+    expect(protectedErr.details).toMatchObject({ why: 'owner_added' });
     const own = (
       (ok(await h.call('declare_human_review', { id: 'RCP-14', items: ['Read the export.'] })) as S)
         .human_review as { id: string; text: string }[]
@@ -711,5 +714,77 @@ describe('packets built from documents (DKT-60 FR-115)', () => {
       await h.call('submit_packet', docPacket(id, run_id, [{ name: 'missing.md', version: 1 }])),
     );
     expectValidation(await h.call('submit_packet', docPacket(id, run_id, [])));
+  });
+});
+
+// ---- DKT-60 FR-106-FR-107 (DKT-66): over MCP and the owner's routes ----
+
+describe('protected review items and review moves over MCP (DKT-60 FR-106, FR-107)', () => {
+  it('a protected item is refused; move_to_check files a card; Approve over the route is one undoable write', async () => {
+    h = await startHarness();
+    const api = await ownerApi(h);
+    const created = ok(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Task',
+        title: 'Week view polish',
+        status: 'planning',
+        shared: 'none',
+      }),
+    );
+    const id = (created.item as { id: string }).id;
+    const declared = ok(
+      await h.call('declare_human_review', { id, items: ['Walk through it on a phone.'] }, h.b),
+    ).human_review as { id: string; version: number }[];
+    const hr = declared[0]!;
+    expectOk(await h.call('set_status', { id, status: 'ready' }));
+    const refused = expectToolError(
+      await h.call(
+        'update_human_review',
+        { id, hr_item_id: hr.id, expected_version: hr.version, remove: true },
+        h.b,
+      ),
+      'review_item_protected',
+    );
+    expect(refused.details).toMatchObject({ why: 'set_at_ready' });
+
+    const filed = ok(
+      await h.call(
+        'update_human_review',
+        {
+          id,
+          hr_item_id: hr.id,
+          expected_version: hr.version,
+          move_to_check: { check: 'Week view e2e passes at 390px', reason: 'An agent can run it.' },
+        },
+        h.b,
+      ),
+    ) as { review_move: { id: string; state: string }; human_review: unknown[] };
+    expect(filed.review_move).toMatchObject({ hr_item_id: hr.id, state: 'pending' });
+    expect(filed.human_review).toHaveLength(1);
+
+    const needs = await api('GET', '/api/needs-you?scope=RCP');
+    const cards = needs.body.review_moves as { id: string; version: number; step: string }[];
+    expect(cards.map((c) => [c.id, c.step])).toEqual([
+      [filed.review_move.id, 'Walk through it on a phone.'],
+    ]);
+    const approved = await api('POST', `/api/review-moves/${filed.review_move.id}/decision`, {
+      decision: 'approve',
+      expected_version: cards[0]!.version,
+    });
+    expect(approved.status).toBe(200);
+    expect(approved.body.move).toMatchObject({ state: 'approved' });
+    expect(approved.body.check_id).toMatch(/^chk_/);
+    const item = ok(await h.call('get_item', { id })).item as {
+      checklist: { checks: { text: string; state: string }[]; human_review: unknown[] };
+    };
+    expect(item.checklist.human_review).toEqual([]);
+    expect(item.checklist.checks.map((c) => [c.text, c.state])).toEqual([
+      ['Week view e2e passes at 390px', 'todo'],
+    ]);
+    const undone = await api('POST', `/api/mutations/${String(approved.body.mutation_id)}/undo`);
+    expect(undone.status).toBe(200);
+    const back = await api('GET', '/api/needs-you?scope=RCP');
+    expect((back.body.review_moves as unknown[]).length).toBe(1);
   });
 });
