@@ -210,8 +210,8 @@ test.describe('Drift (US14)', () => {
       await page.goto('/items/RCP-17');
       const bar = page.locator('[data-agent-bar]');
       const instr = bar.locator('[data-ab="instructions"]');
-      // 7 skills, their 22 references (decisions 66 and 67; DKT-77) and the block: docket-worker plus 29.
-      await expect(instr).toContainText('Instructions: docket-worker · default v1 (+29 more)');
+      // 7 skills, their 28 references (including DKT-82) and the block: docket-worker plus 35.
+      await expect(instr).toContainText('Instructions: docket-worker · default v1 (+35 more)');
       await expect(instr.getByText('edited locally')).toBeVisible();
       await shoot(page, '2-agent-bar', bar);
       await expectAxeClean(page, 'Ticket: run instructions on the agent bar');
