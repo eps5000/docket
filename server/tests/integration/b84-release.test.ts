@@ -62,6 +62,21 @@ const claim = (id: string) =>
 const close = (id: string, actor: Actor) =>
   d.write(actor, (w, s) => s.items.setStatus(w, { id, status: 'done' }));
 const blockers = (id: string) => new BlockIndex(d.server.runtime.db).state(id).blocked_by;
+/** DKT-60 FR-108: the owner removes the Release's accept item (a design-only epic, say). */
+const dropAccept = (release: string) => {
+  const hr = d.row<{ id: string }>(
+    "SELECT id FROM hr_items WHERE item_id = ? AND kind = 'release_accept'",
+    release,
+  );
+  owner(d, (w, s) => s.humanReview.ownerRemove(w, { id: release, hrId: hr.id }));
+};
+/** Approve every item in the Release's open packet (its own and the accept item). */
+const approveAll = (release: string) =>
+  (
+    d.sql.prepare("SELECT id FROM hr_items WHERE item_id = ? AND state = 'ready'").all(release) as {
+      id: string;
+    }[]
+  ).map((h) => ({ hr_item_id: h.id, kind: 'approve' as const }));
 
 /** An epic in progress with two finished tickets and its Release, Ready. */
 function epicWithRelease() {
@@ -369,6 +384,7 @@ describe('the gates before Review and Done', () => {
 
   it('its own checklist must be done', () => {
     const { release } = epicWithRelease();
+    dropAccept(release);
     const lead = claim(release);
     d.write(lead, (w, s) =>
       s.checklist.setPlan(w, {
@@ -411,6 +427,7 @@ describe('the epic closes when its Release is done', () => {
         .run_id,
     });
     expect(status(epic)).toBe('progress');
+    dropAccept(release);
     close(release, claim(release));
     expect(status(epic)).toBe('done');
     expect(d.row('SELECT state, summary FROM runs WHERE id = ?', producer.run_id)).toEqual({
@@ -431,8 +448,7 @@ describe('the epic closes when its Release is done', () => {
       s.humanReview.declare(w, { id: release, items: ['Open the synthetic app'] }),
     );
     d.write(lead, (w, s) => s.packets.submit(w, packetArgs(release)));
-    const hr = d.row<{ id: string }>('SELECT id FROM hr_items WHERE item_id = ?', release);
-    decide(d, release, 1, [{ hr_item_id: hr.id, kind: 'approve' }]);
+    decide(d, release, 1, approveAll(release));
     expect(status(release)).toBe('done');
     expect(status(epic)).toBe('done');
   });
@@ -466,8 +482,7 @@ describe('the epic closes when its Release is done', () => {
       releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }),
     ).toEqual([{ gate: 'unsettled', items: [release] }]);
 
-    const hr = d.row<{ id: string }>('SELECT id FROM hr_items WHERE item_id = ?', release);
-    decide(d, release, 1, [{ hr_item_id: hr.id, kind: 'approve' }]);
+    decide(d, release, 1, approveAll(release));
     expect(status(release)).toBe('done');
     expect(status(epic)).toBe('done');
     const exit = d.services.views
@@ -494,8 +509,7 @@ describe('the epic closes when its Release is done', () => {
         },
       }),
     );
-    const hr = d.row<{ id: string }>('SELECT id FROM hr_items WHERE item_id = ?', release);
-    decide(d, release, 1, [{ hr_item_id: hr.id, kind: 'approve' }]);
+    decide(d, release, 1, approveAll(release));
     expect(status(release)).toBe('progress');
     expect(status(epic)).toBe('progress');
   });

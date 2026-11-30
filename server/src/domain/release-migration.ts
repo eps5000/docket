@@ -17,6 +17,10 @@
  *
  * Bugs, canceled and Done tickets are never converted. Everything is written
  * as Docket, in Activity.
+ *
+ * Then each open Release gets its one `release_accept` human review item
+ * (DKT-60 FR-108; `ensureReleaseAcceptItems`): an item with the standard text
+ * is marked rather than duplicated, and one the owner removed stays removed.
  */
 import {
   OPEN_STATUSES,
@@ -27,6 +31,7 @@ import {
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import type { ItemRow } from './model.js';
+import { ensureReleaseAccept } from './human-review.js';
 import { compareKeys, createReleaseFor, dropEpicLinks } from './release.js';
 import { typeInfoOf, type TypeInfo } from './ticket-types.js';
 import type { StoredShaping } from './shaping.js';
@@ -167,6 +172,32 @@ export function convertToRelease(
     data: { changed: { type: { old: row.type, new: 'Release' } }, release_of: epic.id },
     objects: [{ kind: 'item', id: epic.id }],
   });
+  // DKT-60 FR-108: the Release's accept-or-defer item.
+  ensureReleaseAccept(w, ticketId);
+}
+
+/**
+ * DKT-60 FR-108: give every open Release (not Done, canceled or archived, in a
+ * live project) its one `release_accept` item. Idempotent. Returns the
+ * Release IDs that got one, by how.
+ */
+export function ensureReleaseAcceptItems(w: WriteContext): { added: string[]; marked: string[] } {
+  const out = { added: [] as string[], marked: [] as string[] };
+  const releases = w.db.sqlite
+    .prepare(
+      `SELECT r.id FROM items r JOIN projects p ON p.key = r.project_key
+       WHERE r.type = 'Release' AND r.archived_at IS NULL AND p.deleted_at IS NULL
+         AND r.status NOT IN ('done', 'canceled')
+         AND NOT EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = r.id AND h.kind = 'release_accept')
+       ORDER BY r.project_key, CAST(substr(r.id, instr(r.id, '-') + 1) AS INTEGER)`,
+    )
+    .all() as { id: string }[];
+  for (const { id } of releases) {
+    const did = ensureReleaseAccept(w, id);
+    if (did === 'added') out.added.push(id);
+    else if (did === 'marked') out.marked.push(id);
+  }
+  return out;
 }
 
 const clip = (text: string, max: number) =>
@@ -227,13 +258,20 @@ export function ensureReleasesAtStart(
 ): Record<ReleaseMigrationOutcome, string[]> {
   const { result } = write.run(
     { actor: DOCKET_ACTOR, operation: 'release_migration', args: {}, idempotencyKey: null },
-    (w) => ensureReleases(w),
+    (w) => ({ ...ensureReleases(w), accept: ensureReleaseAcceptItems(w) }),
   );
-  const n = result.converted.length + result.generated.length + result.ambiguous.length;
+  const { accept, ...releases } = result;
+  const n = releases.converted.length + releases.generated.length + releases.ambiguous.length;
   if (n > 0) {
     log(
-      `Gave ${n} open epic${n === 1 ? '' : 's'} a Release (decision 67): ${result.converted.length} converted, ${result.generated.length} generated, ${result.ambiguous.length} to choose (Needs shaping).`,
+      `Gave ${n} open epic${n === 1 ? '' : 's'} a Release (decision 67): ${releases.converted.length} converted, ${releases.generated.length} generated, ${releases.ambiguous.length} to choose (Needs shaping).`,
     );
   }
-  return result;
+  const a = accept.added.length + accept.marked.length;
+  if (a > 0) {
+    log(
+      `Gave ${a} open Release${a === 1 ? '' : 's'} an accept-or-defer item (DKT-60): ${accept.added.length} added, ${accept.marked.length} marked (${[...accept.added, ...accept.marked].join(', ')}).`,
+    );
+  }
+  return releases;
 }

@@ -2,10 +2,10 @@
  * DKT-60 slice 1 contract (DKT-63; MCP_SPEC §5.17, §6): the four new fields
  * are accepted by their tools' schemas and answer `unavailable` "<field> is not
  * available yet" without changing anything, until the ticket that owns each
- * rule lands (DKT-66, DKT-67, DKT-68). The three error codes, the Problem kinds
- * and the review-move routes are in the shared contract. DKT-66 landed
- * built_from_documents first (its behaviour is tested in us3-review.test.ts);
- * its shape stays checked here.
+ * rule lands (DKT-67, DKT-68). The three error codes, the Problem kinds and the
+ * review-move routes are in the shared contract. DKT-66 landed move_to_check,
+ * built_from_documents and the review-move routes (their behaviour is tested in
+ * dkt66-review-items.test.ts and us3-review.test.ts); their shapes stay checked here.
  */
 import {
   ERROR_CODES,
@@ -116,7 +116,7 @@ describe('slice 1 fields answer "not available yet" until their tickets land', (
     );
   });
 
-  it('update_human_review move_to_check (DKT-66), one of text, remove or move_to_check', async () => {
+  it('update_human_review takes one of text, remove or move_to_check (DKT-66 landed it)', async () => {
     h = await startHarness();
     const run_id = expectOk(await h.call('claim_lead', { id: 'RCP-17', agent_label: 'w1' }))
       .structured.run_id as string;
@@ -125,19 +125,6 @@ describe('slice 1 fields answer "not available yet" until their tickets land', (
     ).structured as { human_review: { id: string; version: number }[] };
     const hr = declared.human_review[0]!;
     const base = { id: 'RCP-17', hr_item_id: hr.id, expected_version: hr.version, run_id };
-    notAvailable(
-      expectToolError(
-        await h.call('update_human_review', {
-          ...base,
-          move_to_check: {
-            check: 'Phone layout e2e passes at 390px',
-            reason: 'An agent can run it.',
-          },
-        }),
-        'unavailable',
-      ),
-      'update_human_review move_to_check',
-    );
     expectValidation(
       await h.call('update_human_review', {
         ...base,
@@ -173,8 +160,8 @@ describe('slice 1 fields answer "not available yet" until their tickets land', (
   });
 });
 
-describe('the review-move routes (UI_SPEC §6.1) answer 501 until DKT-66', () => {
-  it('Approve or Keep, and Approve all', async () => {
+describe('the review-move routes (UI_SPEC §6.1), landed by DKT-66', () => {
+  it('Approve or Keep, and Approve all: an unknown move is 404, a bad decision 400', async () => {
     h = await startHarness();
     const owner = (path: string, body: unknown) =>
       h!.server.request(path, {
@@ -183,9 +170,9 @@ describe('the review-move routes (UI_SPEC §6.1) answer 501 until DKT-66', () =>
         body: JSON.stringify(body),
       });
     const one = await owner('/api/review-moves/rvm_1/decision', { decision: 'approve' });
-    expect(one.status).toBe(501);
+    expect(one.status).toBe(404);
     const all = await owner('/api/projects/RCP/review-moves/approve-all', { move_ids: ['rvm_1'] });
-    expect(all.status).toBe(501);
+    expect(all.status).toBe(404);
     const bad = await owner('/api/review-moves/rvm_1/decision', { decision: 'remove' });
     expect(bad.status).toBe(400);
   });
