@@ -24,6 +24,7 @@ import { HelpLink } from '../../help/HelpLink';
 import { GitHubCard } from './GitHubCard';
 import { WorktreeHelperCard } from './WorktreeHelperCard';
 import { UsageSourceCard } from './UsageSourceCard';
+import { UpdatesCard } from './UpdatesCard';
 
 /**
  * The user-wide client setup snippets, exactly as MCP_SPEC §11 gives them. In
@@ -79,6 +80,8 @@ export function ConnectionsSection({ query }: { query: UseQueryResult<SettingsRe
       <h2 id="settings-connections">Connections</h2>
       <div className="grid2">
         <div className="stack">
+          {/* DKT-100: first under Connections (UI_SPEC §6.7f). */}
+          <UpdatesCard />
           <Card style={{ overflow: 'auto' }} data-card="clients">
             <CardHeader
               title="Client compatibility"

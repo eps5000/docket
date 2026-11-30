@@ -1,0 +1,172 @@
+/* Updating Docket from its UI (DKT-100; UI_SPEC §6.7f): the notice, the card and the dialogs. */
+
+/* The notice: a slim bar under the header. */
+.tl .updnotice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 6px 20px;
+  font-size: 12.5px;
+  background: var(--info-soft);
+  color: var(--info);
+  border-bottom: 1px solid var(--line);
+}
+.tl .updnotice a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.tl .updnotice .btn {
+  color: var(--ink);
+}
+.tl .updnotice.upd-notice-failed {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+/* The card. */
+.tl [data-card='updates'] .kv {
+  grid-template-columns: 112px minmax(0, 1fr);
+  margin-top: 10px;
+}
+.tl .upd-request {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 10px;
+}
+.tl .upd-request p {
+  margin: 0;
+}
+.tl .upd-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 12px;
+}
+.tl .upd-action p {
+  margin: 0;
+}
+
+/* The dialogs. A scroller needs a position, or the live region escapes it (B35). */
+.tl .upd-dlg .body {
+  position: relative;
+}
+.tl .upd-dlg p {
+  margin: 0 0 10px;
+}
+.tl .upd-h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 6px;
+  font-size: 13px;
+}
+.tl .upd-plan,
+.tl .upd-census {
+  margin: 0 0 10px;
+  padding-left: 20px;
+  font-size: 12.5px;
+}
+.tl .upd-when {
+  border: 0;
+  margin: 0 0 10px;
+  padding: 0;
+  min-width: 0;
+}
+.tl .upd-when-opt {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 4px 0;
+}
+.tl .upd-when-opt input {
+  margin-top: 3px;
+  flex: none;
+}
+.tl .upd-when-name,
+.tl .upd-when-help {
+  display: block;
+}
+.tl .upd-when-name {
+  font-weight: 600;
+}
+.tl .upd-spinner {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: upd-spin 0.8s linear infinite;
+}
+@keyframes upd-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tl .upd-spinner {
+    animation: none;
+  }
+}
+
+/* The progress view. */
+.tl .upd-stages {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.tl .upd-stages li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  align-items: center;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+}
+.tl .upd-stage-detail {
+  grid-column: 2 / 4;
+  overflow-wrap: anywhere;
+}
+.tl .upd-stage-state {
+  color: var(--ink-2);
+}
+.tl .upd-stage-icon {
+  display: inline-flex;
+  color: var(--ink-3);
+}
+.tl .upd-stage-icon.upd-passed {
+  color: var(--ok);
+}
+.tl .upd-stage-icon.upd-running {
+  color: var(--info);
+}
+.tl .upd-stage-icon.upd-failed {
+  color: var(--bad);
+}
+.tl .upd-stage-icon.upd-held {
+  color: var(--warn);
+}
+.tl .upd-restarting,
+.tl .upd-outcome .callout {
+  margin-bottom: 10px;
+}
+.tl .upd-outcome .callout p:last-child {
+  margin-bottom: 0;
+}
+.tl .upd-recovery {
+  white-space: pre-wrap;
+}
+.tl .upd-runs p {
+  margin: 0 0 6px;
+}
+.tl .upd-runlist {
+  margin: 0 0 6px;
+  padding-left: 20px;
+}
