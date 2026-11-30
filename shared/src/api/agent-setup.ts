@@ -222,6 +222,25 @@ export const workflowSchema = z.object({
   default_version: z.string().optional(),
   /** DKT-60 FR-209: the default is newer than the one the current notes were based on (*Compare*). */
   default_changed: z.boolean().optional(),
+  /**
+   * DKT-60 FR-209 (DKT-75): for notes not based on Docket's default, the
+   * reconciliation ticket ("GF-12"), null while there is none; absent otherwise.
+   */
+  reconciliation: z.string().nullable().optional(),
+  /**
+   * DKT-60 FR-209 (DKT-75): the constitution on main, as the host helper last
+   * read it: its path, the Docket starter it says it's based on ("1.0.0", null
+   * when it names none), the current starter, and whether that is newer.
+   * Absent when Docket hasn't read it.
+   */
+  constitution: z
+    .object({
+      path: z.string(),
+      based_on: z.string().nullable(),
+      current: z.string().nullable(),
+      changed: z.boolean(),
+    })
+    .optional(),
 });
 export type Workflow = z.infer<typeof workflowSchema>;
 

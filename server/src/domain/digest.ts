@@ -35,6 +35,7 @@ import { openPartialExits } from './exit-reports.js';
 import { projectNeedsShaping } from './shaping.js';
 import { midflightByEpic } from './midflight.js';
 import { parseJson } from './recovery-model.js';
+import { digestWorkflowLines } from './default-notices.js';
 import { workflowProblemProject } from './problems.js';
 import {
   auditFreshAt,
@@ -540,12 +541,16 @@ export function createDigestService(deps: ServiceDeps): DigestService {
         since === null
           ? deps.services().installs.updateNoticeFor(r, { project: input.project })
           : null;
+      // DKT-60 FR-202, FR-209: working from Docket's default, notes not based on it, and a
+      // newer default to take in; on full snapshots only.
+      const workflowLines = since === null ? digestWorkflowLines(r.db, input.project, r.now) : {};
       // Decision 67: Story and Task tickets whose type nobody has checked, on full snapshots.
       const inferred = since === null ? inferredTypeCount(r.db, input.project) : 0;
       return {
         project: input.project,
         ...(pause ? { paused: pausedForCoordinators(input.project, pause) } : {}),
         ...(update ? { agent_files_update: update } : {}),
+        ...workflowLines,
         ...(unshaped.length > 0
           ? { unshaped_epics: section(unshaped, DIGEST_CAPS.unshaped_epics) }
           : {}),

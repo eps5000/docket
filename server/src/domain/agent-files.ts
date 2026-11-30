@@ -98,6 +98,7 @@ interface WorkflowRow {
   author: string;
   note: string | null;
   created_at: string;
+  default_version: string | null;
 }
 
 export const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -499,6 +500,8 @@ export function saveWorkflowEdit(
     content_md: input.content_md,
     author: input.author,
     note: input.note,
+    // DKT-60 FR-209: the default this version is based on, from its title line.
+    default_version: basedOnDefault(input.content_md),
   });
   w.event({
     type: 'workflow.updated',
@@ -599,7 +602,7 @@ export function isShippedKey(db: Db, key: string): boolean {
 function workflowRows(db: Db, project: string): WorkflowRow[] {
   return db.sqlite
     .prepare(
-      `SELECT id, project_key, version_no, content_md, author, note, created_at
+      `SELECT id, project_key, version_no, content_md, author, note, created_at, default_version
        FROM project_workflows WHERE project_key = ? ORDER BY version_no DESC`,
     )
     .all(project) as WorkflowRow[];
@@ -608,6 +611,8 @@ function workflowRows(db: Db, project: string): WorkflowRow[] {
 function workflowOf(db: Db, project: string): Workflow {
   const rows = workflowRows(db, project);
   const current = rows[0];
+  const own = !!current && current.content_md.trim() !== '';
+  const dflt = templateDefault(db, 'template:workflow')?.label ?? null;
   return {
     project,
     version_no: current?.version_no ?? 0,
@@ -619,7 +624,12 @@ function workflowOf(db: Db, project: string): Workflow {
       author: r.author,
       note: r.note,
       created_at: r.created_at,
+      default_version: r.default_version,
     })),
+    // DKT-60 FR-202, FR-209: no notes of its own means Docket's default applies (when loaded).
+    ...(own ? { source: 'project' as const } : dflt ? { source: 'default' as const } : {}),
+    ...(dflt ? { default_version: dflt } : {}),
+    ...(own ? { default_changed: defaultIsNewer(dflt, current.default_version) } : {}),
   };
 }
 
@@ -652,6 +662,44 @@ export function templateDefault(
 ): { content: string; label: string | null } | null {
   const content = effectiveText(db, key, null);
   return content === null ? null : { content, label: templateVersionLabel(key, content) };
+}
+
+/**
+ * DKT-60 FR-209: the default a notes text is based on, from its title line
+ * ("Workflow (Docket default 1.0)", also with a suffix such as "· Gameflow
+ * edits"), as its label "Docket default 1.0"; null when it names none. Each
+ * save records it, so a rewrite under another title is based on no default.
+ */
+export function basedOnDefault(content: string): string | null {
+  const exact = notesDefaultVersion(content);
+  if (exact) return exact;
+  const first = content.split(/\r?\n/).find((line) => line.trim() !== '');
+  const m = first === undefined ? null : BASED_ON_TITLE_RE.exec(first.trim());
+  return m ? `Docket default ${m[1]}` : null;
+}
+const BASED_ON_TITLE_RE = /^#*\s*Workflow \(Docket default ([0-9][0-9A-Za-z.-]{0,19})\)(?:\s|$)/;
+
+/** The numeric parts of a version or a label ("Docket default 1.10", "starter 1.0.0"). */
+function versionParts(label: string): number[] | null {
+  const m = /([0-9]+(?:\.[0-9]+)*)/.exec(label);
+  return m ? m[1]!.split('.').map(Number) : null;
+}
+
+/** Whether version `a` is newer than `b`, part by part (1.10 > 1.9; 1.0 = 1.0.0). */
+export function versionNewer(a: string, b: string): boolean {
+  const x = versionParts(a);
+  const y = versionParts(b);
+  if (!x || !y) return false;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0);
+    if (d !== 0) return d > 0;
+  }
+  return false;
+}
+
+/** DKT-60 FR-209: the current default is newer than the one the notes were based on. */
+export function defaultIsNewer(current: string | null, basedOn: string | null): boolean {
+  return !!current && !!basedOn && versionNewer(current, basedOn);
 }
 
 /** A project's effective Workflow notes (DKT-60 FR-201, FR-202). */
@@ -690,7 +738,7 @@ export function effectiveNotes(db: Db, project: string): EffectiveNotes | null {
       source: 'project',
       content_md: row.content_md,
       version_no: row.version_no,
-      default_version: row.default_version ?? notesDefaultVersion(row.content_md),
+      default_version: row.default_version ?? basedOnDefault(row.content_md),
     };
   }
   const dflt = templateDefault(db, 'template:workflow');
@@ -892,6 +940,8 @@ export function createAgentFilesService(_deps: ServiceDeps): AgentFilesService {
         content_md: input.content_md,
         author: authorOf(w.actor),
         note: input.note ?? null,
+        // DKT-60 FR-209: the default this version is based on, from its title line.
+        default_version: basedOnDefault(input.content_md),
       });
       const cleared = input.content_md.trim() === '';
       w.event({

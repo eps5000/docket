@@ -64,6 +64,13 @@ export interface HostGitManifest {
   files: { key: string; version_id: string; sha256: string }[];
 }
 
+/** DKT-60 FR-209: the constitution on main, and the starter version it says it's based on. */
+export interface HostGitConstitution {
+  state: 'present' | 'absent' | 'unknown';
+  path: string | null;
+  starter: string | null;
+}
+
 export interface HostGitFacts {
   repo_path: string;
   main_branch: string;
@@ -82,6 +89,8 @@ export interface HostGitFacts {
   /** By the commit as Docket asked for it, lower-case. */
   heads: Record<string, HostGitHead>;
   manifests: Record<string, HostGitManifest>;
+  /** Absent when the pass didn't read it (an older helper, or no answer). */
+  constitution?: HostGitConstitution;
 }
 
 export const pairKey = (a: string, b: string) => `${a}\u0000${b}`;
@@ -157,6 +166,9 @@ function closePass(record: HostGitPassRecord, received: readonly SubRecord[]): H
         break;
       case 'manifest':
         facts.manifests[r.client] = { state: r.state, install_id: r.install_id, files: r.files };
+        break;
+      case 'constitution':
+        facts.constitution = { state: r.state, path: r.path, starter: r.starter };
         break;
     }
   }
