@@ -214,6 +214,13 @@ const B2_ROUTES: readonly RouteId[] = [
   'usageSettings.set',
   'usageSync.config',
   'usageSync.post',
+  // DKT-100: updating Docket from its UI (content in server/tests/contract/updater.test.ts).
+  'updater.get',
+  'updater.request',
+  'updater.cancel',
+  'updater.acknowledge',
+  'updater.next',
+  'updater.report',
 ];
 
 interface Req {
@@ -479,6 +486,12 @@ const VALID: Record<RouteId, Req> = {
   'usageSettings.set': { body: { enabled: false } },
   'usageSync.config': {},
   'usageSync.post': { body: { records: [], run: { ok: true, interval_ms: 300_000 } } },
+  'updater.get': {},
+  'updater.request': { body: { version: '99.0.0', when: 'quiet' } },
+  'updater.cancel': { body: {} },
+  'updater.acknowledge': { body: {} },
+  'updater.next': {},
+  'updater.report': { body: { updater: { version: '0.1.0', host: 'windows' } } },
 };
 
 /** A path parameter value that fails its schema: a lower-cased item ID or key, a bad label, or blank. */
@@ -701,11 +714,22 @@ describe.each(ROUTE_IDS)('%s', (id) => {
     const auth = await authFor(id);
     const res = await send(id, VALID[id], auth);
     if (B2_ROUTES.includes(id)) {
+      // DKT-100: with no release reported, a well-formed update request is refused by the
+      // service (validation, not the schema), and cancel or acknowledge have nothing to act on.
+      if (id === 'updater.request') {
+        expect(res.status, label).toBe(400);
+        expect((await errorOf(res)).message).not.toMatch(/^Invalid arguments/);
+        record(id, 'exists', 'yes');
+        record(id, 'valid', '400 (implemented: no release reported)');
+        return;
+      }
       expect(res.status, label).not.toBe(400);
       expect(res.status, label).not.toBe(501);
       // Grant routes are state dependent: a missing pinned source or grant is
       // a valid conflict after authentication and body validation.
-      expect(id.startsWith('grants.') ? [200, 404, 409] : [200, 404]).toContain(res.status);
+      expect(
+        id.startsWith('grants.') || id.startsWith('updater.') ? [200, 404, 409] : [200, 404],
+      ).toContain(res.status);
       await res.body?.cancel();
       record(id, 'exists', 'yes');
       record(id, 'valid', `${res.status} (implemented)`);

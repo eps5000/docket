@@ -4,7 +4,7 @@
  * owner decision 29 (including the session-less `GET /install/:token`), the
  * proposals and drift routes from owner decision 30, the new project and
  * onboarding routes from owner decision 31, the shared changes routes
- * from owner decision 36, and
+ * from owner decision 36, the updater routes (DKT-100; BUILD_SPEC §5.50), and
  * `/agent-upload` from §5.10), keyed by a stable route ID. The server, the
  * route contract test and the web client all read this one table.
  *
@@ -34,6 +34,7 @@ import { sharedChangesRoutes } from './shared-changes.js';
 import { steerRoutes } from './steer.js';
 import { syncRoutes } from './sync.js';
 import { timelineRoutes } from './timeline.js';
+import { updaterRoutes } from './updater.js';
 import { usageRoutes } from './usage.js';
 
 export const API_ROUTES = {
@@ -60,6 +61,7 @@ export const API_ROUTES = {
   ...onboardingRoutes,
   ...sharedChangesRoutes,
   ...usageRoutes,
+  ...updaterRoutes,
   ...undoRoutes,
   ...uploadRoutes,
 } as const;
