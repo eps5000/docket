@@ -47,6 +47,7 @@ const PATCH_FIELDS = [
   'type',
   'rollout',
   'request_shaping',
+  'producer',
 ] as const;
 
 /**
@@ -81,6 +82,8 @@ export const patchItemBody = input({
    * Marks the ticket Needs shaping with the owner's note; not with `status`.
    */
   request_shaping: z.strictObject({ note: text(SHAPING_NOTE_MAX).optional() }).optional(),
+  /** DKT-60 FR-112, Epic only: set the recorded producer (an agent label), or clear it with null. */
+  producer: text(LIMITS.agent_label).nullable().optional(),
 }).superRefine((v, ctx) => {
   if (v.request_shaping !== undefined && v.status !== undefined) {
     ctx.addIssue({

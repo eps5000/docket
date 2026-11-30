@@ -124,8 +124,15 @@ const packetLine = text(LIMITS.packet_line);
 
 export const submitPacketInput = mutationInput({
   id: itemId,
-  /** Recorded with report_commit if not already. */
-  built_from_commit: sha,
+  /** Recorded with report_commit if not already. Required unless built_from_documents. */
+  built_from_commit: sha.optional(),
+  /**
+   * DKT-60 FR-115: instead of a commit, the document versions the work is
+   * (Design, Exploration, or a Release whose epic changed no code).
+   */
+  built_from_documents: z
+    .array(z.strictObject({ name: text(LIMITS.document_name), version: z.number().int() }))
+    .optional(),
   /** For example "10 min". */
   estimate: text(LIMITS.estimate),
   /** Defaults to every declared item. */
@@ -155,6 +162,15 @@ export const submitPacketInput = mutationInput({
    */
   changed_files: changedFilesInput.optional(),
   branch: branchInput.optional(),
+}).superRefine((value, ctx) => {
+  if ((value.built_from_commit === undefined) === (value.built_from_documents === undefined)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['built_from_commit'],
+      message:
+        'Pass built_from_commit, or built_from_documents for work with no commit (one of the two).',
+    });
+  }
 });
 export const submitPacketOutput = mutationOutput({
   packet_id: z.string(),

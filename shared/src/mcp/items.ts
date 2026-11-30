@@ -151,6 +151,19 @@ export const updateItemInput = mutationInput({
   type: itemTypeInputSchema.optional(),
   /** Decision 67, Implementation only: it changes a shared environment others depend on. */
   rollout: z.boolean().optional(),
+  /**
+   * DKT-60 FR-112, Epic only: record yourself as its producer (your agent
+   * label). The same name refreshes it; another while the recorded producer is
+   * live is `conflict`. The owner clears it on the epic page.
+   */
+  producer: text(LIMITS.agent_label).optional(),
+  /**
+   * DKT-60 FR-110: move acceptance lines set at Ready (1-based positions, as
+   * get_item shows them) and their snapshot to another open ticket in the
+   * project; a matching partial exit is settled as moved. The service checks
+   * the positions (lean schema: MCP_SPEC §3.2).
+   */
+  move_acceptance: z.strictObject({ lines: z.array(z.number().int()), to: itemId }).optional(),
 });
 export const updateItemOutput = mutationOutput({ item: itemSummarySchema });
 

@@ -324,6 +324,22 @@ describe('get_context: Workflow notes (decision 29; MCP_SPEC §5.2)', () => {
     );
     expect(lines({ ...RCP14_CONTEXT, workflow, budget: 'large' })).toContain('  …truncated');
   });
+
+  it('DKT-60 FR-103: the rules: line sits in the header, also when the notes are truncated or left out', () => {
+    const rules = 'Workflow notes v2 · Ready by producer · solo off · epic run cap 4';
+    const workflow = { ...RCP14_CONTEXT.workflow!, truncated: true };
+    for (const ctx of [
+      { ...RCP14_CONTEXT, rules, workflow },
+      { ...RCP14_CONTEXT, rules, workflow: null, budget: 'small' as const },
+    ]) {
+      const out = lines(ctx);
+      expect(out[1]).toBe(`rules: ${rules}`);
+    }
+    expect(lines({ ...RCP14_CONTEXT, rules: 'none · owner-only defaults apply' })[1]).toBe(
+      'rules: none · owner-only defaults apply',
+    );
+    expect(lines(RCP14_CONTEXT).some((l) => l.startsWith('rules:'))).toBe(false);
+  });
 });
 
 describe('get_context: the current step (decision 33; MCP_SPEC §5.12)', () => {

@@ -769,6 +769,8 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
     fillSummary(TOOL_SUMMARIES.get_context, { id: it.id, title: it.title, budget: ctx.budget }),
     // Decision 53: first, so a budget can't cut it.
     ...(ctx.paused ? [`paused: ${ctx.paused}`] : []),
+    // DKT-60 FR-103: the switches, in the header, so a budget can't cut them either.
+    ...(ctx.rules ? [`rules: ${ctx.rules}`] : []),
     `${I1}${join([it.type.toLowerCase(), `P${it.priority}`, it.status, `v${it.version}`])}`,
   ];
   if (it.outcome_md) lines.push(...block('outcome', it.outcome_md));

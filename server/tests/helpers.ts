@@ -183,6 +183,12 @@ export const COLUMNS_0010 = [
   'finish_line',
   // 0031 (decision 65): who asked for a ticket to be shaped.
   'shaping',
+  // 0037 (DKT-60 slice 1): the Ready acceptance snapshot, an epic's producer, a commitless packet.
+  'ready_acceptance',
+  'producer',
+  'producer_at',
+  'producer_session',
+  'built_from_documents',
 ] as const;
 
 /**

@@ -27,7 +27,9 @@ import {
   type ItemsService,
   type ReadContext,
   type ServiceDeps,
+  notAvailableYet,
 } from './contracts.js';
+import { setEpicProducer } from './epic-producer.js';
 import { LEASE_EXPIRED_SUMMARY, assertNoItemsLeft, recordExit } from './exit-reports.js';
 import { allocateItemId, newId } from './ids.js';
 import { RecoveryReader } from './recovery-model.js';
@@ -652,6 +654,11 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       ) as unknown as ItemRow;
       requireItem(w.db, input.id);
       assertCallerRun(w.db, w.actor, w.now);
+      // DKT-60 slice 1 (contract DKT-63): `producer` is DKT-68's (epic-producer.ts) and
+      // `move_acceptance` is DKT-67's; both answer "not available yet" until they land.
+      if (input.producer !== undefined)
+        setEpicProducer(w, { id: input.id, producer: input.producer });
+      if (input.move_acceptance !== undefined) notAvailableYet('update_item move_acceptance');
       const set: Record<string, unknown> = {};
       const changed: Record<string, { old: unknown; new: unknown }> = {};
       const field = (key: keyof ItemRow, value: unknown) => {
@@ -751,6 +758,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
     ownerPatch(w, input) {
       const before = requireItem(w.db, input.id);
       if (before.version !== input.expected_version) staleEdit(w, before, input);
+      // DKT-60 FR-112 (contract DKT-63): the owner's set or clear is DKT-68's (epic-producer.ts).
+      if (input.producer !== undefined)
+        setEpicProducer(w, { id: input.id, producer: input.producer });
       const set: Record<string, unknown> = {};
       const changed: Record<string, { old: unknown; new: unknown }> = {};
       const inverse: InverseOp[] = [];
