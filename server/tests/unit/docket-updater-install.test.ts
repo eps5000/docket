@@ -253,6 +253,35 @@ describe('updater installation with fake service commands', () => {
       expect(existsSync(otherRoot)).toBe(false);
     }));
 
+  it('uses the host filesystem case rules for a case-distinct source sibling', () =>
+    isolated((dir) => {
+      const sourceDir = join(dir, 'docket');
+      const app = join(dir, 'Docket');
+      const source = join(sourceDir, 'source config.json');
+      const task = join(dir, 'fake-task.json');
+      const calls = join(dir, 'calls.txt');
+      mkdirSync(sourceDir);
+      config(source);
+      writeFileSync(calls, '');
+      const env = {
+        INSTALL_ROOT: app,
+        SOURCE_CONFIG: source,
+        FAKE_TASK_STATE: task,
+        FAKE_CALLS: calls,
+      };
+      const result = powershell('Install', env);
+      if (process.platform === 'win32') {
+        expect(result.code).toBe(1);
+        expect(result.output).toContain('outside the owned install root');
+        expect(existsSync(task)).toBe(false);
+      } else {
+        expect(result.code, result.output).toBe(0);
+        expect(powershell('Remove', env).code).toBe(0);
+        expect(existsSync(task)).toBe(false);
+      }
+      expect(readFileSync(source, 'utf8')).toContain('test-secret-token');
+    }));
+
   it.skipIf(process.platform !== 'linux')(
     'Linux owns a copied config and state, updates changed settings, and retains journal logs',
     () =>

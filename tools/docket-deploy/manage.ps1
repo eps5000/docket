@@ -157,7 +157,10 @@ function Invoke-Manage {
         $nodePath = if ($Node) { [IO.Path]::GetFullPath($Node) } else { (Get-Command node -ErrorAction Stop).Source }
         if (-not (Test-Path -LiteralPath $configPath)) { throw "Source config missing: $configPath" }
         $rootPrefix = ($paths.Root -replace '[\\/]+$', '') + [IO.Path]::DirectorySeparatorChar
-        if ($configPath.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        $pathComparison = if ([IO.Path]::DirectorySeparatorChar -eq '\') {
+          [StringComparison]::OrdinalIgnoreCase
+        } else { [StringComparison]::Ordinal }
+        if ($configPath.StartsWith($rootPrefix, $pathComparison)) {
           throw 'Source config must be outside the owned install root.'
         }
         & $nodePath (Join-Path $PSScriptRoot 'docket-deploy.mjs') config --config $configPath | Out-Null
