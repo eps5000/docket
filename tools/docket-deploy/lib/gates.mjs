@@ -116,6 +116,8 @@ export async function readGates(sys, cfg, ctx = {}) {
       ownRun: ctx.ownRun,
       baseline: ctx.baseline,
       phase: ctx.phase,
+      allowEndedRuns: ctx.allowEndedRuns,
+      requireParked: ctx.requireParked,
       now: sys.now(),
     }),
   );
