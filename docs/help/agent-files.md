@@ -80,7 +80,10 @@ Each project has **Workflow notes**: its own rules for agents. Agents get them w
 They sit at the top of **Agent files** with the project selected:
 
 - Click *Edit*, write the notes in Markdown (up to 10,000 characters), add an optional note, and save. Each save is a new version, with its history and diffs. Saving them empty clears them.
-- **Start from template** (when the notes are empty) loads suggested rules into the editor, unsaved: who moves work to Ready, the planning documents expected, when human review is required, the blocker rule, branch naming, the checks to run, decisions worth recording, and labels. Each has a suggested answer already written in; change what doesn't fit, then save.
+- **Using Docket's default 1.0** shows while the project has no notes of its own. Agents get Docket's default notes, labelled as the default, but its switches don't apply: only you move work to Ready, solo mode is off, and the epic run cap is the configured one, until you approve the project's own. **Make it <Project>'s** opens the default in the editor; change what doesn't fit (the project specifics: checks, merge, deploy) and save. That version is recorded as based on Docket default 1.0, as History shows.
+- **Docket's default workflow changed** shows when Docket ships a newer default than the one the notes were based on. **Compare** puts the default's own change beside your notes. An agent carries only that change over and proposes it; you approve it like any proposal. Docket never changes the notes by itself.
+- Notes that aren't based on Docket's default (a project onboarded before the kit) show one line naming the reconciliation ticket that brings them onto it.
+- The constitution's line says which Docket starter it's based on, as Docket last read it from the main branch, and when a newer starter is out. The project takes it in by an amendment PR.
 
 ## Changes agents propose
 
