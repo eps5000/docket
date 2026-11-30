@@ -16,7 +16,7 @@ export const SERVER_INSTRUCTIONS = [
   '- Only start work that is Ready (search_items filter "ready_to_start") or was sent back to you (filter "resumable"). Claim it first with claim_lead; if someone else holds it, pick something else.',
   '- Then call get_context: one call that gathers the item, the decisions you must follow, the epic and label briefs, blockers and planning docs. Start with budget "small" and widen only if needed.',
   '- Follow active decision records. Owner decisions are authoritative; to challenge one, use ask_owner. Record decisions other agents must follow with publish_decision.',
-  "- Planning belongs to the owner. You may draft planning documents (put_document) and move an item to Ready only when the project's workflow (AGENTS.md / CLAUDE.md) says you may.",
+  "- Planning belongs to the owner. You may draft planning documents (put_document) and move an item to Ready only when the Workflow notes' Ready authority lets you, after someone else's readiness check passes.",
   "- To change your instructions for a project, propose it with propose_agent_file_change; don't edit installed files directly.",
   '- To set up a new project or onboard a repo, call onboard_project and follow the guide it returns.',
   "- Your plan is the item's checklist, not new tickets: set_plan with one-line steps, update_step as you go. Split work into a new ticket only when a step needs its own blocker, owner or review.",
@@ -32,7 +32,7 @@ export const SERVER_INSTRUCTIONS = [
   "- After any pause, call get_item: it delivers the owner's notes, answers and review decisions, each once.",
   '- Send only what changes. update_item, set_plan and set_checks patch: whatever you leave out stays as it is. Use get_item view "summary" when you only need status.',
   '',
-  'Errors are structured (code: validation | conflict | not_found | forbidden | unavailable | internal | seam_conflict | not_declared | lease_held | design_review | project_paused | epic_not_ready | release_gates | producer_cannot_lead | review_item_protected | acceptance_protected). On conflict, read the current state in the error and retry only if your change still makes sense.',
+  'Errors are structured (code: validation | conflict | not_found | forbidden | unavailable | internal | seam_conflict | not_declared | lease_held | design_review | project_paused | epic_not_ready | release_gates | producer_cannot_lead | review_item_protected | acceptance_protected | ready_owner_only | readiness_unchecked). On conflict, read the current state in the error and retry only if your change still makes sense.',
 ].join('\n');
 
 /** MCP_SPEC §5: the exact `description` registered for each tool. */
@@ -55,11 +55,11 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   get_digest:
     'One compact snapshot for coordinators: what to start next, bottlenecks, runs, blockers, what waits on the owner, problems, leases and the change cursor. Pass cursor for only what changed. Read-only.',
   create_item:
-    "Create an item in Inbox or Planning; an Epic also gets its Release. Pass outcome_md, acceptance and shared (part keys or 'none'), or it Needs shaping. To split, use split_from with 1-based acceptance positions.",
+    "Create an item in Inbox or Planning; an Epic also gets its Release. Pass outcome_md, acceptance and shared (part keys or 'none'), or it Needs shaping. To split, use split_from with 1-based acceptance positions. An agent's ticket in a started epic lands in Inbox.",
   update_item:
-    "Edit an item's fields; pass expected_version. Status goes through set_status, the plan through set_plan. known_gaps: what implementation will settle. producer: record yourself on an Epic. move_acceptance: move lines set at Ready.",
+    "Edit an item's fields; pass expected_version. Status goes through set_status, the plan through set_plan. known_gaps: what implementation will settle. producer: record yourself on an Epic. move_acceptance: move lines set at Ready. midflight_reason, midflight_note: why it joined a started epic. postmortem: an Epic's, at its Release.",
   set_status:
-    'Move an item. Docket enforces the allowed moves and their gates (not_declared, design_review, release_gates). Closing as done: pass changed_files and branch. Hand off for review with submit_packet. Details: docket-worker reference status-moves.',
+    'Move an item. Docket enforces the allowed moves and their gates (not_declared, design_review, release_gates, ready_owner_only, readiness_unchecked). Closing as done: pass changed_files and branch. Hand off for review with submit_packet. Details: docket-worker reference status-moves.',
   link_items:
     "Link two items: 'blocks' (from finishes before to starts) or 'relates' (informational). satisfied_when: done, merged or verified. Calling again updates it; a cycle is rejected.",
   unlink_items: 'Remove a link between two items.',
@@ -95,7 +95,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   update_human_review:
     "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added and set-at-Ready items are the owner's: use move_to_check.",
   add_note:
-    "Add a short note to the item's activity: decisions, surprises, anything the owner should know. A sentence or two.",
+    "Add a short note to the item's activity: decisions, surprises, anything the owner should know. A sentence or two. readiness: the result of your readiness check (on an epic, tickets: those it covered).",
   put_document:
     'Store a document on an item or project; the same name makes a new version. content_text, or content_base64 up to 25 MB (larger: POST to /agent-upload, then pass document_version_id).',
   link_artifact:
@@ -119,7 +119,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   record_delegated_choice:
     'Record a delegated choice by index and bounded reason under a current reservation.',
   publish_decision:
-    'Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You can supersede an agent decision; only the owner changes owner decisions.',
+    'Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You can supersede an agent decision; only the owner changes owner decisions. An owner instruction you pass on: provenance relayed, with relayed_from.',
   list_decisions:
     "List a project's decision records, optionally for one scope; active only unless include_inactive.",
   withdraw_decision:
@@ -131,9 +131,9 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   propose_agent_file_change:
     "Propose new content for an agent file or a project's Workflow notes, with a reason: the whole text and based_on_version_id from get_agent_files. Omit project for the default. The owner approves it.",
   onboard_project:
-    'Set up a project or onboard a repo: creates it (pass name) or adopts it, and returns session_id, what it holds and the guide to follow. Pass idempotency_key.',
+    'Set up a project or onboard a repo: creates it (pass name) or adopts it, and returns session_id, what it holds, the kit and the guide to follow. Pass idempotency_key.',
   finish_onboarding:
-    'Finish an onboarding session (session_id from onboard_project) and hand it to the owner with a short summary and open questions. Then stop.',
+    'Finish an onboarding session (session_id from onboard_project) and hand it to the owner with a short summary, open questions and the kit. Then stop.',
   get_step:
     'Read one checklist step in full: text, state, source, details, history and subagent notes. Read-only.',
   apply_batch:

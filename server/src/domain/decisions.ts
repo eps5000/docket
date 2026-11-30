@@ -24,7 +24,12 @@
  */
 import { ToolError, type DecisionRecord, type DecisionScopeKind, LIMITS } from '@docket/shared';
 import type { Db } from '../db/client.js';
-import type { DecisionsService, ReadContext, ServiceDeps } from './contracts.js';
+import {
+  notAvailableYet,
+  type DecisionsService,
+  type ReadContext,
+  type ServiceDeps,
+} from './contracts.js';
 import { newId } from './ids.js';
 import { callerName } from './model.js';
 import type { InverseOp, WriteContext } from './write.js';
@@ -353,6 +358,9 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
         throw new ToolError('forbidden', 'Only the owner or an agent can record a decision.');
       }
       requireProject(w.db, input.project);
+      // DKT-60 FR-406 (contract DKT-73): relayed provenance is DKT-90's.
+      if (input.provenance === 'relayed' || input.relayed_from !== undefined)
+        notAvailableYet('publish_decision provenance relayed');
       const scopeId = checkScope(w.db, input.project, input.scope);
       const author = owner ? 'owner' : callerName(w.db, w.actor);
       const inverse: InverseOp[] = [];

@@ -13,7 +13,12 @@
  *   called when the item, or its epic, has an open packet; until US3
  *   implements it, no packet is reported stale.
  */
-import { isNotImplemented, type EvidenceService, type ServiceDeps } from './contracts.js';
+import {
+  isNotImplemented,
+  notAvailableYet,
+  type EvidenceService,
+  type ServiceDeps,
+} from './contracts.js';
 import { newId } from './ids.js';
 import {
   EVENT_COLUMNS,
@@ -50,6 +55,9 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
     addNote(w, input) {
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
+      // DKT-60 FR-305 (contract DKT-73): readiness results are DKT-83's (readiness.ts).
+      if (input.readiness !== undefined || input.tickets !== undefined)
+        notAvailableYet('add_note readiness');
       const seq = w.event({
         type: 'note.added',
         summary: input.text,
