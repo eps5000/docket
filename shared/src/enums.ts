@@ -785,6 +785,11 @@ export const EVENT_TYPES = [
   // never wakes a waiter (QUIET_EVENT_TYPES), and the owner's GitHub settings
   'sync.ingested',
   'github.settings_changed',
+  // Updating Docket from its UI (DKT-100; BUILD_SPEC §5.50): the owner's request, its
+  // withdrawal or expiry, and the updater's outcome. Stage reports are bookkeeping, not events
+  'update.requested',
+  'update.canceled',
+  'update.finished',
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
@@ -792,7 +797,13 @@ export type EventType = (typeof EVENT_TYPES)[number];
  * Bookkeeping on the change feed: an unfiltered wait doesn't wake for these, so a
  * background sync costs no agent a turn (decision 49). Asking for the type by name still works.
  */
-export const QUIET_EVENT_TYPES: readonly string[] = ['sync.ingested'] satisfies EventType[];
+export const QUIET_EVENT_TYPES: readonly string[] = [
+  'sync.ingested',
+  // DKT-100: updating Docket concerns the owner, never an agent's turn.
+  'update.requested',
+  'update.canceled',
+  'update.finished',
+] satisfies EventType[];
 
 /**
  * Decision 48 (B61): how a split's new ticket relates to the original.

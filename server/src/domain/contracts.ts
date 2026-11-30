@@ -122,12 +122,19 @@ import {
   type Workflow,
   type WorkStep,
   type Problem,
+  type UpdateAttempt,
+  type UpdateRequest,
+  type UpdateRequestBody,
+  type UpdaterNextResponse,
+  type UpdaterReportBody,
+  type UpdaterReportResponse,
+  type UpdaterStatusResponse,
 } from '@docket/shared';
 import type { Config, SecretStore } from '../config.js';
 import type { UsageService } from './usage.js';
 import type { Db } from '../db/client.js';
 import type { CallLog } from '../jobs/logs.js';
-import type { Actor, WriteContext } from './write.js';
+import type { Actor, WriteContext, WritePath } from './write.js';
 import type { RadarApplied, RadarPlan, RadarRunInput, RadarRunResult } from './radar.js';
 import type { ActivityFinding } from './run-activity.js';
 import type { SplitInput } from './split.js';
@@ -1189,6 +1196,26 @@ export interface UndoService {
   undo(w: WriteContext, input: { mutation_id: string }): { undone: string };
 }
 
+/**
+ * Updating Docket from its UI (DKT-100; BUILD_SPEC §5.50; updater.ts). Docket
+ * records the owner's request and the host updater's reports; it never acts on
+ * the host.
+ */
+export interface UpdaterService {
+  /** Settings → Updates and the Update notice. */
+  status(r: ReadContext): UpdaterStatusResponse;
+  /** The host updater's poll: the pending request (not expired) and the census. */
+  next(r: ReadContext): UpdaterNextResponse;
+  /** The owner's browser only (`forbidden` otherwise); `conflict` while one waits or runs. */
+  request(w: WriteContext, input: UpdateRequestBody): { request: UpdateRequest };
+  /** Withdraws a request the updater hasn't started (or clears an expired one). */
+  cancel(w: WriteContext): { canceled: string };
+  /** Dismisses a finished attempt that didn't update (bookkeeping, no event). */
+  acknowledge(r: ReceiptContext): { attempt: UpdateAttempt };
+  /** Presence, releases, stages and the outcome; idempotent by `attempt_id` and `seq`. */
+  report(write: WritePath, body: UpdaterReportBody): UpdaterReportResponse;
+}
+
 /** Every service. Adapters reach the domain only through this. */
 export interface Services {
   items: ItemsService;
@@ -1225,6 +1252,8 @@ export interface Services {
   problems: ProblemsService;
   /** Decision 49: the host collector's ingest and the GitHub connection (sync.ts). */
   sync: SyncService;
+  /** DKT-100: the owner's update request and the host updater's reports (updater.ts). */
+  updater: UpdaterService;
   /** Decision 48 (B63): token use from the local agent logs (usage.ts). */
   usage: UsageService;
   undo: UndoService;
