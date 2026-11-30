@@ -83,6 +83,13 @@ function fakeHost(over: Record<string, unknown> = {}) {
       string | null,
     snapshot:
       "  it('lists exactly 58 tools, in MCP_SPEC §5 order', () => {\n    expect(tools).toHaveLength(58);\n",
+    imageManifest: {
+      version: '0.1.0',
+      commit: SHA,
+      migrations: 31,
+      tools: 58,
+      min_updater: '0.1.0',
+    } as object | null,
     freeKb: (4 * 1024 * 1024) as number | null,
     procs: [{ Name: 'node.exe', CommandLine: 'node x.js' }] as {
       Name: string;
@@ -174,6 +181,10 @@ function fakeHost(over: Record<string, unknown> = {}) {
       if (a0 === 'pull') return h.pullOk ? ok() : fail('network');
       if (a0 === 'logs') return ok(h.devLog);
       if (a0 === 'run') {
+        if (args.includes('--entrypoint') && args.includes('/app/release.json'))
+          return h.imageManifest
+            ? ok(JSON.stringify(h.imageManifest))
+            : fail('cat: /app/release.json: No such file or directory');
         if (args.includes('-d')) h.containers = [...new Set([...h.containers, 'docket-dev'])];
         return ok();
       }
@@ -319,11 +330,11 @@ describe('deploy: the happy path', () => {
       'target:pass',
       'ci:pass',
       'image:pass',
-      'expect:pass',
       'gate:start:pass',
       'preflight:pass',
       'gate:pull:pass',
       'pull:pass',
+      'expect:pass',
       'gate:backup:pass',
       'backup:pass',
       'gate:dev:pass',
@@ -350,14 +361,29 @@ describe('deploy: the happy path', () => {
     expect(at('--name docket-dev')).toBeLessThan(at(' up -d'));
   });
 
-  it('reads expected migrations and tools from the target commit, never a constant', async () => {
+  it('reads expected migrations and tools from the pulled image, never a constant', async () => {
     const { h } = await deploy({
-      journal: JSON.stringify({ entries: Array.from({ length: 40 }, () => ({})) }),
-      snapshot: "it('lists exactly 61 tools, x', () => {\n  expect(tools).toHaveLength(61);",
+      imageManifest: {
+        version: '0.2.0',
+        commit: SHA,
+        migrations: 40,
+        tools: 61,
+        min_updater: '0.1.0',
+      },
       devMigrations: 40,
       devTools: Array.from({ length: 61 }, (_, i) => `t${i}`),
     });
     expect(lines(h).find((l) => l.stage === 'expect')!.data).toEqual({ migrations: 40, tools: 61 });
+    expect(
+      h.calls.some((c) =>
+        c.includes('docker run --rm --pull never --network none --read-only --entrypoint cat'),
+      ),
+    ).toBe(true);
+  });
+
+  it('uses source counts only when an older image lacks release.json', async () => {
+    const { h } = await deploy({ imageManifest: null });
+    expect(lines(h).find((l) => l.stage === 'expect')!.data).toEqual({ migrations: 31, tools: 58 });
     expect(
       h.calls.some((c) => c.includes(`contents/server/tests/contract/snapshot.test.ts?ref=${SHA}`)),
     ).toBe(true);
@@ -421,10 +447,14 @@ describe('deploy: each gate turned red holds before production changes (exit 2)'
     expect(code).toBe(0);
   });
   it('GitHub unreadable', () => holds({ ghFails: true }, 'target', 'not logged in'));
-  it('migration journal unreadable', () => holds({ journal: null }, 'expect', '404'));
+  it('legacy image migration journal unreadable', () =>
+    holds({ imageManifest: null, journal: null }, 'expect', '404'));
   it('tool count unparseable', () =>
     holds(
-      { snapshot: "it('lists exactly 57 tools', () => {\n expect(tools).toHaveLength(58);" },
+      {
+        imageManifest: null,
+        snapshot: "it('lists exactly 57 tools', () => {\n expect(tools).toHaveLength(58);",
+      },
       'expect',
       'could not read the tool count',
     ));

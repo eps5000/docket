@@ -108,8 +108,15 @@ export async function runDeploy(sys, cfg, opts = {}) {
       throw new Stop(EXIT.nothing, 'image', 'nothing', `live is already ${shortSha(sha)}`);
     line('image', 'pass', ref_);
 
-    const expected = await step('expect', () => expectedAt(sys, cfg, sha));
-    line('expect', 'pass', `migrations ${expected.migrations}, tools ${expected.tools}`, expected);
+    if (checkOnly) {
+      const preview = await step('expect', () => expectedAt(sys, cfg, sha));
+      line(
+        'expect',
+        'pass',
+        `source preview: migrations ${preview.migrations}, tools ${preview.tools}`,
+        preview,
+      );
+    }
 
     const first = await gate('start');
     baseline = baselineOf(first.census);
@@ -132,6 +139,9 @@ export async function runDeploy(sys, cfg, opts = {}) {
     await gate('pull');
     await step('pull', () => pullImage(sys, ref_, digest));
     line('pull', 'pass', `pulled and verified ${digest.slice(0, 19)}`);
+
+    const expected = await step('expect', () => expectedAt(sys, cfg, sha, { imageRef: ref_ }));
+    line('expect', 'pass', `migrations ${expected.migrations}, tools ${expected.tools}`, expected);
 
     await gate('backup');
     const backup = await step('backup', () => takeBackup(sys, cfg));

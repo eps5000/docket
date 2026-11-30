@@ -22,12 +22,19 @@
  *    once that's empty. An edited one is kept and reported;
  * 3. copies the files listed in `files.txt` (the skills, their references
  *    and the manifest) into the base, creating folders as needed;
+ * 3c. DKT-60 FR-208: writes each one-time seed listed in `seeds.txt` (the
+ *    constitution, from `seed/<path>`) only where no file is, and never
+ *    lists it in the manifest;
  * 4. merges `block.md` into the instructions file between
  *    `<!-- docket:begin -->` and `<!-- docket:end -->`: replaced in place
  *    (an old `tasklite` section too, with the new markers), or appended after
  *    a blank line, or a new file. Everything outside the markers keeps its
  *    exact bytes: bash works on bytes (`LC_ALL=C` parameter expansion),
  *    PowerShell decodes and encodes as latin1, which round-trips every byte.
+ *    With `seed-paragraph.md` (DKT-60 FR-208), the project paragraph goes
+ *    above the section when the file was absent, empty or held only the
+ *    section (`withParagraphSeed` has the same rule), never into a new
+ *    CLAUDE.md that imports AGENTS.md;
  *
  * 5. for a repo install, merges `connection.txt` into the client's project
  *    connection file (decision 32; BUILD_SPEC §5.17a): `.mcp.json` or
@@ -220,6 +227,20 @@ done
 for p in $rkeep; do
   echo "  kept $p (Docket no longer ships it, but it was edited locally; delete it when you like)"
 done
+# 3c. One-time seeds from the approved kit (DKT-60 FR-208): written only where
+# absent, and never in the manifest, so later edits are the project's own.
+if [ -f "$here/seeds.txt" ]; then
+  while IFS= read -r f; do
+    case $f in ''|/*|../*|*/../*|./*|*/./*|*[!A-Za-z0-9._/-]*|.claude/*|.codex/*|.agents/*|.git/*) continue ;; esac
+    if [ -e "$base/$f" ]; then
+      echo "  kept $f (it exists; Docket writes it only once)"
+    else
+      mkdir -p "$base/$(dirname "$f")"
+      cp "$here/seed/$f" "$base/$f"
+      echo "  wrote $f (once, from the approved kit; not in the manifest)"
+    fi
+  done < "$here/seeds.txt"
+fi
 left=''
 for f in ${leftovers}; do
   if [ -f "$base/${dir}/$f" ]; then left="$left ${dir}/$f"; fi
@@ -234,6 +255,11 @@ blk=$(cat "$here/block.md"; printf x); blk=\${blk%x}
 sec="$B
 $blk
 $E"
+# The project paragraph seed (DKT-60 FR-208): above the section, only in a file with
+# no text outside the markers.
+para=''
+if [ -f "$here/seed-paragraph.md" ]; then para=$(cat "$here/seed-paragraph.md"); fi
+seeded="  added the project paragraph above the Docket section of ${instructions} (once, from the approved kit; not in the manifest)"
 if [ ! -f "$instr" ]; then
   mkdir -p "$(dirname "$instr")"
 ${
@@ -241,22 +267,44 @@ ${
     ? `  if [ -f "$base/AGENTS.md" ]; then
     printf '%s\\n\\n%s\\n' '${IMPORT_AGENTS_LINE}' "$sec" > "$instr"
     echo "  created ${instructions} starting with ${IMPORT_AGENTS_LINE}, so Claude Code also reads the repo's AGENTS.md, then the Docket section"
+  elif [ -n "$para" ]; then
+    printf '%s\\n\\n%s\\n' "$para" "$sec" > "$instr"
+    echo "  created ${instructions} with the Docket section"
+    echo "$seeded"
   else
     printf '%s\\n' "$sec" > "$instr"
     echo "  created ${instructions} with the Docket section"
   fi`
-    : `  printf '%s\\n' "$sec" > "$instr"
+    : `  if [ -n "$para" ]; then
+    printf '%s\\n\\n%s\\n' "$para" "$sec" > "$instr"
+    echo "$seeded"
+  else
+    printf '%s\\n' "$sec" > "$instr"
+  fi
   echo "  created ${instructions} with the Docket section"`
 }
 elif [ "$had" = yes ]; then
-  printf '%s' "\${old%%"$mb"*}$sec$post" > "$instr"
+  pre=\${old%%"$mb"*}
+  outside=no
+  case "$pre$post" in *[![:space:]]*) outside=yes ;; esac
+  if [ -n "$para" ] && [ "$outside" = no ]; then
+    printf '%s\\n\\n%s' "$para" "$sec$post" > "$instr"
+    echo "$seeded"
+  else
+    printf '%s' "$pre$sec$post" > "$instr"
+  fi
   if [ "$legacy" = yes ]; then
     echo "  replaced the old tasklite section of ${instructions} with the Docket section (nothing else changed)"
   else
     echo "  replaced the Docket section of ${instructions} (nothing else changed)"
   fi
 elif [ -z "$old" ]; then
-  printf '%s\\n' "$sec" > "$instr"
+  if [ -n "$para" ]; then
+    printf '%s\\n\\n%s\\n' "$para" "$sec" > "$instr"
+    echo "$seeded"
+  else
+    printf '%s\\n' "$sec" > "$instr"
+  fi
   echo "  added the Docket section to ${instructions}"
 else
   case $old in
@@ -474,6 +522,20 @@ foreach ($p in $rdrop) {
 foreach ($p in $rkeep) {
   "  kept $p (Docket no longer ships it, but it was edited locally; delete it when you like)"
 }
+# 3c. One-time seeds from the approved kit (DKT-60 FR-208): written only where
+# absent, and never in the manifest, so later edits are the project's own.
+$st = Join-Path $Here 'seeds.txt'
+if (Test-Path -LiteralPath $st -PathType Leaf) {
+  foreach ($f in [IO.File]::ReadAllLines($st)) {
+    if ($f -cnotmatch '^[A-Za-z0-9._/-]+$' -or $f -cmatch '(^|/)\\.\\.?(/|$)' -or $f -cmatch '^(\\.claude|\\.codex|\\.agents|\\.git)/') { continue }
+    $dst = Join-Path $Base $f
+    if (Test-Path -LiteralPath $dst) { "  kept $f (it exists; Docket writes it only once)"; continue }
+    $sd = Split-Path -Parent $dst
+    if (-not (Test-Path -LiteralPath $sd)) { New-Item -ItemType Directory -Force -Path $sd | Out-Null }
+    [IO.File]::WriteAllBytes($dst, [IO.File]::ReadAllBytes((Join-Path (Join-Path $Here 'seed') $f)))
+    "  wrote $f (once, from the approved kit; not in the manifest)"
+  }
+}
 $left = @()
 foreach ($n in @(${leftovers})) {
   if (Test-Path -LiteralPath (Join-Path $cdir $n) -PathType Leaf) { $left += '${dir}/' + $n }
@@ -486,24 +548,34 @@ if ($left.Count -gt 0) {
 if (Test-Path -LiteralPath (Join-Path $Here 'block.md') -PathType Leaf) {
 $blk = $enc.GetString([IO.File]::ReadAllBytes((Join-Path $Here 'block.md')))
 $sec = $Begin + "\`n" + $blk + "\`n" + $End
+# The project paragraph seed (DKT-60 FR-208): above the section, only in a file with
+# no text outside the markers.
+$para = ''
+$pp = Join-Path $Here 'seed-paragraph.md'
+if (Test-Path -LiteralPath $pp -PathType Leaf) { $para = $enc.GetString([IO.File]::ReadAllBytes($pp)) }
+$seeded = $null
 if ($null -eq $old) {
   $dir = Split-Path -Parent $instr
   if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
   $new = $sec + "\`n"; $msg = 'created ${instructions} with the Docket section'
+  if ($para) { $new = $para + "\`n\`n" + $sec + "\`n"; $seeded = $true }
 ${
   importAgents
     ? `  if (Test-Path -LiteralPath (Join-Path $Base 'AGENTS.md') -PathType Leaf) {
-    $new = '${IMPORT_AGENTS_LINE}' + "\`n\`n" + $sec + "\`n"
+    $new = '${IMPORT_AGENTS_LINE}' + "\`n\`n" + $sec + "\`n"; $seeded = $null
     $msg = "created ${instructions} starting with ${IMPORT_AGENTS_LINE}, so Claude Code also reads the repo's AGENTS.md, then the Docket section"
   }
 `
     : ''
 }} elseif ($at -ge 0) {
-  $new = $old.Substring(0, $at) + $sec + $old.Substring($to + $me.Length)
+  $pre = $old.Substring(0, $at); $post = $old.Substring($to + $me.Length)
+  if ($para -and ($pre + $post) -cnotmatch '\\S') { $new = $para + "\`n\`n" + $sec + $post; $seeded = $true }
+  else { $new = $pre + $sec + $post }
   if ($legacy) { $msg = 'replaced the old tasklite section of ${instructions} with the Docket section (nothing else changed)' }
   else { $msg = 'replaced the Docket section of ${instructions} (nothing else changed)' }
 } elseif ($old.Length -eq 0) {
   $new = $sec + "\`n"; $msg = 'added the Docket section to ${instructions}'
+  if ($para) { $new = $para + "\`n\`n" + $sec + "\`n"; $seeded = $true }
 } elseif ($old.EndsWith("\`n", $ord)) {
   $new = $old + "\`n" + $sec + "\`n"; $msg = 'added the Docket section to the end of ${instructions} (nothing else changed)'
 } else {
@@ -511,6 +583,7 @@ ${
 }
 [IO.File]::WriteAllBytes($instr, $enc.GetBytes($new))
 "  $msg"
+if ($seeded) { '  added the project paragraph above the Docket section of ${instructions} (once, from the approved kit; not in the manifest)' }
 }
 
 # 5. The connection file: only its docket entry is added or replaced.

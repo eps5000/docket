@@ -520,3 +520,52 @@ export function updateNotice(
   const files = count === 1 ? '1 file' : `${count} files`;
   return `Docket has an update for this repo's agent files (${files}). Coordinator: unless a PR for it is open, take it first as one small PR on its own branch: ${commands.bash} (PowerShell: ${commands.powershell}). Workers: tell your coordinator; don't update files yourself.`;
 }
+
+// ---- One-time seeds (DKT-60 FR-208) ----
+
+/**
+ * Where a constitution seed may go: a repo-relative Markdown path of plain
+ * segments (letters, digits, `.`, `_`, `-`), outside the client folders and
+ * `.git`, and not an instructions or connection file. The install scripts
+ * get only such paths, and check them again.
+ */
+export function isSafeSeedPath(path: string): boolean {
+  if (!/^[A-Za-z0-9._/-]+\.md$/.test(path) || path.length > 500) return false;
+  const parts = path.split('/');
+  if (parts.some((p) => p === '' || p === '.' || p === '..')) return false;
+  if (['.claude', '.codex', '.agents', '.git'].includes(parts[0]!)) return false;
+  return !['CLAUDE.md', 'AGENTS.md'].includes(path);
+}
+
+/** Whether a paragraph seed would damage a file: it holds a Docket (or old) marker. */
+export const seedHasMarkers = (text: string): boolean =>
+  [DOCKET_BEGIN, DOCKET_END, LEGACY_BEGIN, LEGACY_END].some((m) => text.includes(m));
+
+/**
+ * Whether an instructions file has anything but whitespace outside its Docket
+ * section. A file without a section counts as text unless it's empty, as the
+ * install scripts read it.
+ */
+export function hasTextOutsideMarkers(text: string): boolean {
+  const found = findMarkedSection(text);
+  if (found.kind !== 'present') return text !== '';
+  return (text.slice(0, found.start) + text.slice(found.end)).trim() !== '';
+}
+
+/**
+ * The project paragraph seed, put above the Docket section of a merged
+ * instructions file: only when the file had no text outside the markers
+ * before (absent, empty, or only the section), and never into a new
+ * CLAUDE.md that imports AGENTS.md (the project's text is read from there).
+ * Null when it isn't written. `merged` is `mergeMarkedSection`'s result.
+ */
+export function withParagraphSeed(
+  existing: string | null,
+  merged: { text: string; imported?: true },
+  paragraph: string,
+): string | null {
+  const para = withoutCr(paragraph).trim();
+  if (para === '' || merged.imported) return null;
+  if (existing !== null && hasTextOutsideMarkers(existing)) return null;
+  return `${para}\n\n${merged.text.replace(/^\s+/, '')}`;
+}

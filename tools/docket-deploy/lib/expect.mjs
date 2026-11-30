@@ -102,7 +102,46 @@ export function toolsFrom(text) {
   return Number(m[2]);
 }
 
-export async function expectedAt(sys, cfg, sha) {
+/** Image counts are authoritative after pull; legacy images fall back to source. */
+export async function expectedAt(sys, cfg, sha, { imageRef } = {}) {
+  if (imageRef) {
+    const result = await sys.run(
+      'docker',
+      [
+        'run',
+        '--rm',
+        '--pull',
+        'never',
+        '--network',
+        'none',
+        '--read-only',
+        '--entrypoint',
+        'cat',
+        imageRef,
+        '/app/release.json',
+      ],
+      { timeout: 60_000 },
+    );
+    if (result.code === 0) {
+      let manifest;
+      try {
+        manifest = JSON.parse(result.stdout);
+      } catch {
+        throw new Error('image release.json is not JSON');
+      }
+      if (
+        manifest.commit !== sha ||
+        !Number.isInteger(manifest.migrations) ||
+        manifest.migrations < 1 ||
+        !Number.isInteger(manifest.tools) ||
+        manifest.tools < 1
+      )
+        throw new Error('image release.json has wrong commit or counts');
+      return { migrations: manifest.migrations, tools: manifest.tools };
+    }
+    if (!/release\.json.*(No such file|not found)|No such file.*release\.json/i.test(result.stderr))
+      throw new Error(`could not read image release.json: ${result.stderr.trim().slice(-200)}`);
+  }
   return {
     migrations: migrationsFrom(await fileAt(sys, cfg, sha, JOURNAL)),
     tools: toolsFrom(await fileAt(sys, cfg, sha, SNAPSHOT)),
