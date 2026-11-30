@@ -19,4 +19,12 @@ export function onboardingRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): 
     const { result, mutation_id } = mutate((w) => services.onboarding.markReviewed(w, params));
     return { mutation_id, session: result };
   });
+
+  // DKT-60 FR-207: Approve and install on the Workflow kit. A stub answers 501 until DKT-78.
+  defineRoute(api, 'onboarding.kit', deps, ({ services, mutate, params, body }) => {
+    const { result, mutation_id } = mutate((w) =>
+      services.onboarding.approveKit(w, { ...params, ...body }),
+    );
+    return { mutation_id, ...result };
+  });
 }

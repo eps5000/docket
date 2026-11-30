@@ -17,6 +17,7 @@ import {
   CHECK_STATES,
   CLOSED_BY,
   DECISION_AUTHORITIES,
+  DECISION_PROVENANCES,
   DECISION_SCOPE_KINDS,
   DECISION_STATUSES,
   DOC_KINDS,
@@ -618,6 +619,14 @@ export const decisionRecordSchema = z.object({
   created_at: z.string(),
   confirmed_at: z.string().nullable(),
   version: z.number().int(),
+  /**
+   * DKT-60 FR-406: `relayed` for an owner instruction an agent passed on,
+   * shown "(relayed, unconfirmed)" until the owner confirms it. Absent means
+   * `agent` (or before DKT-90).
+   */
+  provenance: z.enum(DECISION_PROVENANCES).optional(),
+  /** DKT-60 FR-406: who said it, when and where; set when relayed. */
+  relayed_from: z.string().nullable().optional(),
 });
 export type DecisionRecord = z.infer<typeof decisionRecordSchema>;
 
@@ -738,6 +747,14 @@ export const contextBundleSchema = z.object({
       version_no: z.number().int(),
       content_md: z.string(),
       truncated: z.boolean(),
+      /**
+       * DKT-60 FR-202 (optional until DKT-75): `default` when the project has
+       * no notes of its own and these are Docket's default notes, labelled as
+       * such; the switches then stay owner-only until the owner approves the kit.
+       */
+      source: z.enum(['project', 'default']).optional(),
+      /** DKT-60 FR-209: the default these notes are (or were based on), "Docket default 1.0". */
+      default_version: z.string().nullable().optional(),
     })
     .nullable(),
   /**

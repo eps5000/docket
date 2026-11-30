@@ -30,6 +30,7 @@ Use `declare_human_review`, ideally during Planning or at the latest when you wr
 - [ ] Everything is committed, pushed and reported (`report_commit … pushed: true`).
 - [ ] Agent checks pass. A failed check is allowed only with a gap that explains it. Without one, the packet is rejected.
 - [ ] You know the exact commit the packet is built from (`built_from_commit`), and it's been reported.
+  - **No code?** A Design or Exploration ticket, or a Release whose epic changed no code, sends `built_from_documents: [{ name, version }]` instead: the document versions the owner reviews, uploaded with `put_document` to the ticket (or its epic). Its `how` says what to read in each.
 - [ ] Screenshots or recordings are uploaded for anything visual: `put_document { kind: "packet_attachment" }`. Keep the `document_version_id`s.
 - [ ] Nothing is left running for the owner. Give them commands to start what they need, instead of leaving a preview server running after your run ends.
 

@@ -509,3 +509,207 @@ describe('idempotency and concurrency', () => {
     expect(n.n).toBe(1);
   });
 });
+
+// ---- DKT-60 FR-115 (DKT-66): packets built from documents ----
+
+/** A document version on `itemId`, the way put_document stores one. */
+function docFixture(harness: ContractHarness, itemId: string, name: string, version: number) {
+  const sql = harness.server.runtime.db.sqlite;
+  const t = harness.server.clock.now().toISOString();
+  const docId = `doc_${itemId}_${name}`.replace(/[^\w]/g, '_');
+  sql
+    .prepare(
+      `INSERT OR IGNORE INTO documents (id, project_key, item_id, name, kind, created_at, updated_at) VALUES (?, 'RCP', ?, ?, 'planning', ?, ?)`,
+    )
+    .run(docId, itemId, name, t, t);
+  const dv = `dv_${docId}_v${version}`;
+  sql
+    .prepare(
+      `INSERT INTO document_versions (id, document_id, version_no, mime, size, sha256, path, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, 'text/markdown', 10, 'abc', ?, 'claude', ?, ?)`,
+    )
+    .run(dv, docId, version, `RCP/${docId}/v${version}/${name}`, t, t);
+  return dv;
+}
+
+/** A new RCP ticket of `type`, Ready, claimed, with one review item declared. */
+async function claimedWithReview(type: string, opts: { epic?: string } = {}) {
+  const created = ok(
+    await h!.call('create_item', {
+      project: 'RCP',
+      type,
+      title: `A ${type.toLowerCase()} with no code`,
+      status: 'planning',
+      shared: 'none',
+      ...(opts.epic ? { epic: opts.epic } : {}),
+    }),
+  );
+  const id = (created.item as { id: string }).id;
+  expectOk(await h!.call('set_status', { id, status: 'ready' }));
+  const { run_id } = ok(await h!.call('claim_lead', { id, agent_label: 'designer' })) as {
+    run_id: string;
+  };
+  expectOk(await h!.call('declare_human_review', { id, items: ['Read the design.'], run_id }));
+  return { id, run_id };
+}
+
+const docPacket = (id: string, run_id: string, docs: { name: string; version: number }[]) => ({
+  id,
+  run_id,
+  built_from_documents: docs,
+  estimate: '10 min',
+  how: ['Read design-note.md v2, then the open questions.'],
+  checked: [],
+});
+
+describe('packets built from documents (DKT-60 FR-115)', () => {
+  it('a Design ticket hands off document versions; the packet screen lists them and the owner decides as usual', async () => {
+    h = await startHarness();
+    const api = await ownerApi(h);
+    const { id, run_id } = await claimedWithReview('Design');
+    docFixture(h, id, 'design-note.md', 1);
+    const v2 = docFixture(h, id, 'design-note.md', 2);
+    const flow = docFixture(h, id, 'flow.md', 1);
+    const out = (await step(
+      'submit_packet',
+      docPacket(id, run_id, [
+        { name: 'design-note.md', version: 2 },
+        { name: 'flow.md', version: 1 },
+      ]),
+    )) as { round: number; item: S };
+    expect(out.round).toBe(1);
+    expect(out.item.status).toBe('review');
+    // No commit was recorded for it.
+    const commits = h.server.runtime.db.sqlite
+      .prepare('SELECT count(*) AS n FROM commits WHERE item_id = ?')
+      .get(id) as { n: number };
+    expect(commits.n).toBe(0);
+
+    const screen = await api('GET', `/api/review/${id}`);
+    expect(screen.status).toBe(200);
+    const packet = screen.body.packet as {
+      built_from_commit: string;
+      built_from_documents: { name: string; version: number; document_version_id: string }[];
+      items: { hr_item_id: string }[];
+    };
+    expect(packet.built_from_commit).toBe('');
+    expect(packet.built_from_documents).toEqual([
+      { name: 'design-note.md', version: 2, document_version_id: v2 },
+      { name: 'flow.md', version: 1, document_version_id: flow },
+    ]);
+    const decided = await api('POST', `/api/review/${id}/decisions`, {
+      round: 1,
+      verdicts: [{ hr_item_id: packet.items[0]!.hr_item_id, kind: 'approve' }],
+    });
+    expect(decided.status).toBe(200);
+    const after = ok(await h.call('get_item', { id, view: 'summary' })).item as S;
+    expect(after.status).toBe('done');
+  });
+
+  it('an Exploration and a Release whose epic changed no code may too; elsewhere it is refused', async () => {
+    h = await startHarness();
+    // Exploration: its findings are linked to the ticket using them, as for any packet.
+    const exp = await claimedWithReview('Exploration');
+    docFixture(h, exp.id, 'findings.md', 1);
+    expectOk(await h.call('link_items', { from: exp.id, to: 'RCP-17', type: 'relates' }));
+    expectOk(
+      await h.call(
+        'submit_packet',
+        docPacket(exp.id, exp.run_id, [{ name: 'findings.md', version: 1 }]),
+      ),
+    );
+
+    // A Release: its epic's documents count, and only while no commit is reported in the epic.
+    const epic = (
+      ok(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'Design-only epic',
+          status: 'planning',
+          shared: 'none',
+        }),
+      ).item as { id: string }
+    ).id;
+    const release = (
+      h.server.runtime.db.sqlite
+        .prepare("SELECT id FROM items WHERE epic_id = ? AND type = 'Release'")
+        .get(epic) as { id: string }
+    ).id;
+    docFixture(h, epic, 'plan.md', 3);
+    h.server.runtime.db.sqlite
+      .prepare("UPDATE items SET status = 'ready', shared_none_at = updated_at WHERE id IN (?, ?)")
+      .run(epic, release);
+    const rel = ok(await h.call('claim_lead', { id: release, agent_label: 'releaser' })) as {
+      run_id: string;
+    };
+    expectOk(
+      await h.call('declare_human_review', {
+        id: release,
+        items: ['Accept or defer the design-only epic.'],
+        run_id: rel.run_id,
+      }),
+    );
+    // With code in the epic, its Release needs a commit.
+    const side = (
+      ok(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Task',
+          title: 'A late fix',
+          status: 'planning',
+          epic,
+        }),
+      ).item as { id: string }
+    ).id;
+    expectOk(await h.call('report_commit', { id: side, sha: 'beefcafe', pushed: true }));
+    const withCode = expectValidation(
+      await h.call(
+        'submit_packet',
+        docPacket(release, rel.run_id, [{ name: 'plan.md', version: 3 }]),
+      ),
+    );
+    expect(withCode.message).toContain('changed code');
+    // Without it (the commit was on a ticket since moved out), documents are accepted.
+    h.server.runtime.db.sqlite.prepare('UPDATE items SET epic_id = NULL WHERE id = ?').run(side);
+    expectOk(
+      await h.call(
+        'submit_packet',
+        docPacket(release, rel.run_id, [{ name: 'plan.md', version: 3 }]),
+      ),
+    );
+
+    // An ordinary ticket is built from a commit.
+    const { run_id } = ok(await h.call('claim_lead', { id: 'RCP-17' })) as { run_id: string };
+    expectOk(await h.call('declare_human_review', { id: 'RCP-17', items: ['Try it.'], run_id }));
+    docFixture(h, 'RCP-17', 'notes.md', 1);
+    const refused = expectValidation(
+      await h.call(
+        'submit_packet',
+        docPacket('RCP-17', run_id, [{ name: 'notes.md', version: 1 }]),
+      ),
+    );
+    expect(refused.message).toContain('pass built_from_commit');
+    expect(refused.details).toMatchObject({ reason: 'documents_not_allowed' });
+    // Nothing was handed off.
+    const status = ok(await h.call('get_item', { id: 'RCP-17', view: 'summary' })).item as S;
+    expect(status.status).toBe('progress');
+  });
+
+  it('an unknown document or version is not_found, naming the versions there are', async () => {
+    h = await startHarness();
+    const { id, run_id } = await claimedWithReview('Design');
+    docFixture(h, id, 'design-note.md', 1);
+    const wrong = expectNotFound(
+      await h.call(
+        'submit_packet',
+        docPacket(id, run_id, [{ name: 'design-note.md', version: 4 }]),
+      ),
+    );
+    expect(wrong.message).toContain('it has v1');
+    expectNotFound(
+      await h.call('submit_packet', docPacket(id, run_id, [{ name: 'missing.md', version: 1 }])),
+    );
+    expectValidation(await h.call('submit_packet', docPacket(id, run_id, [])));
+  });
+});

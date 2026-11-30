@@ -216,6 +216,25 @@ export const getDigestOutput = readOutput({
   paused: z.string().optional(),
   /** Decision 56: this project's installed files are behind, and how to take the update. */
   agent_files_update: z.string().optional(),
+  /**
+   * DKT-60 FR-202 (optional until DKT-75): the project has no notes of its
+   * own and works from Docket's default, "RCP works from Docket's default
+   * notes 1.0; switches stay owner-only until the owner approves the kit".
+   */
+  workflow: z.string().optional(),
+  /**
+   * DKT-60 FR-209 (optional until DKT-75): Docket's default notes are newer
+   * than the ones this project's notes were based on; for the producer, "Docket
+   * default 1.1 is out; RCP's notes are based on 1.0: propose its change".
+   */
+  workflow_default_update: z.string().optional(),
+  /**
+   * DKT-60 FR-408 (optional until DKT-91, then on every digest): each run
+   * limit and its source, and the epic's active runs: "4 per epic (Workflow
+   * notes) · 4 global (config) · RCP-3 2 active". The only limit to start
+   * work against.
+   */
+  admission: z.string().optional(),
   /** The current change cursor: pass it to docket-wait, get_changes or the next digest. */
   cursor: z.string(),
   /** The cursor this digest is relative to; null for a full snapshot. */

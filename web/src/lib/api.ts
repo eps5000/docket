@@ -424,6 +424,11 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'item.split': [...ITEM_VIEWS, 'review', 'needsYou', 'bootstrap', 'itemShared'],
   // DKT-60: an epic's recorded producer shows on the epic and in Needs you.
   'item.producer_recorded': ['item', 'needsYou'],
+  // DKT-60 slices 3-4: the self-ready card and epic marks; a mid-flight reason and the
+  // postmortem show on the epic and hold its Release.
+  'item.self_ready_acknowledged': ['item', 'work', 'needsYou'],
+  'item.midflight_reason_set': ['item', 'work'],
+  'item.postmortem_set': ['item', 'work'],
   'link.added': ['item', 'work', 'needsYou', 'bootstrap'],
   'link.removed': ['item', 'work', 'needsYou', 'bootstrap'],
   'link.updated': ['item', 'work', 'needsYou', 'bootstrap'],
@@ -508,6 +513,8 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'onboarding.started': ['onboarding', 'bootstrap'],
   'onboarding.finished': ['onboarding', 'needsYou', 'bootstrap'],
   'onboarding.reviewed': ['onboarding', 'needsYou', 'bootstrap', 'settings'],
+  // DKT-60 FR-207: Approve and install approves the notes and readies the reconciliation.
+  'onboarding.kit_approved': ['onboarding', 'needsYou', 'workflow', 'settings', 'work'],
   // Shared changes (decision 36). The registry shows in Settings and in each item's
   // section; a declaration changes the item, its overlaps and the registry's in-flight
   // lists; overlaps and holds are Needs you cards and Work markers; findings are Problems.

@@ -263,6 +263,9 @@ const VALID: Record<RouteId, Req> = {
   // DKT-60 FR-107 (contract DKT-63): DKT-66 implements these; until then they answer 501.
   'reviewMoves.decide': { params: { moveId: 'rvm_a' }, body: { decision: 'keep' } },
   'reviewMoves.approveAll': { params: { key: 'RCP' }, body: { move_ids: ['rvm_a'] } },
+  // DKT-60 FR-207, FR-306 (contract DKT-73): DKT-78 and DKT-88 implement these; until then 501.
+  'onboarding.kit': { params: { id: 'onb_a' }, body: { mode: 'fresh' } },
+  'items.acknowledgeSelfReady': { params: { id: 'RCP-12' }, body: {} },
   'links.delete': { params: { linkId: 'lnk_1' }, body: {} },
   'projects.patch': { params: { key: 'RCP' }, body: { default_satisfied_when: 'merged' } },
   'decisions.list': {

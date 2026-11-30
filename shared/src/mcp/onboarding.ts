@@ -12,6 +12,7 @@
  * 1–500. Both tools are mutating and not retry-safe.
  */
 import { z } from 'zod';
+import { WORKFLOW_MODES } from '../enums.js';
 import { mutationInput, mutationOutput, objectId, projectKey, text } from './common.js';
 import { COLOR_RE, LIMITS } from './limits.js';
 
@@ -35,6 +36,55 @@ export const onboardingChangesSchema = z.object({
   proposals: z.number().int(),
 });
 export type OnboardingChanges = z.infer<typeof onboardingChangesSchema>;
+
+/**
+ * DKT-60 FR-203: the workflow kit the agent reports at `finish_onboarding`.
+ * `mode` is `fresh` or `existing` (any workflow material means existing);
+ * `signals` are what decided it, each with its repo path, so the review card
+ * can link them; `constitution_path` is where the starter constitution will
+ * be seeded (`docs/CONSTITUTION.md` unless the repo has a more obvious home);
+ * `inputs` (existing mode) is the inventory the reconciliation reads, each
+ * with the version or commit it was read at.
+ */
+export const onboardingKitInputSchema = z.strictObject({
+  mode: z.enum(WORKFLOW_MODES),
+  signals: z
+    .array(z.strictObject({ kind: text(LIMITS.kit_kind), path: text(LIMITS.kit_path) }))
+    .max(LIMITS.kit_signals_max),
+  constitution_path: text(LIMITS.kit_path),
+  inputs: z
+    .array(
+      z.strictObject({
+        path: text(LIMITS.kit_path),
+        kind: text(LIMITS.kit_kind),
+        version: text(LIMITS.kit_kind).optional(),
+      }),
+    )
+    .max(LIMITS.kit_inputs_max)
+    .optional(),
+});
+export type OnboardingKitInput = z.infer<typeof onboardingKitInputSchema>;
+
+/**
+ * DKT-60 FR-203: what `onboard_project` reports about the kit: the current
+ * default versions (the bundled templates' labels), the project's Workflow
+ * notes version (0 when it has none) and the agent files it has its own
+ * copies of. Optional until DKT-77 fills it.
+ */
+export const onboardingKitSchema = z.object({
+  defaults: z.object({
+    /** "Docket default 1.0" */
+    workflow: z.string(),
+    /** "starter 1.0.0" */
+    constitution: z.string(),
+    /** "paragraph 1.0" */
+    agents_paragraph: z.string(),
+  }),
+  notes_version: z.number().int(),
+  /** Agent file keys the project has its own copy of (`skill:docket-worker`, `agents_block`…). */
+  project_copies: z.array(z.string()),
+});
+export type OnboardingKit = z.infer<typeof onboardingKitSchema>;
 
 // ---- onboard_project ----
 
@@ -63,6 +113,8 @@ export const onboardProjectOutput = mutationOutput({
     jira_items: z.number().int(),
     documents: z.number().int(),
   }),
+  /** DKT-60 FR-203: the kit to fill in. Optional until DKT-77 fills it. */
+  kit: onboardingKitSchema.optional(),
 });
 export type OnboardProjectResult = z.infer<typeof onboardProjectOutput>;
 
@@ -75,6 +127,13 @@ export const finishOnboardingInput = mutationInput({
     .array(text(LIMITS.onboarding_question))
     .max(LIMITS.onboarding_questions_max)
     .optional(),
+  /**
+   * DKT-60 FR-203: the mode, its signals, the constitution path and
+   * (existing) the inputs. Lean in the tool list, with only `mode` shown: the
+   * service validates the rest against `onboardingKitInputSchema`, and the
+   * onboarding guide shows the shape.
+   */
+  kit: z.looseObject({ mode: z.enum(WORKFLOW_MODES) }).optional(),
 });
 
 export const finishOnboardingOutput = mutationOutput({

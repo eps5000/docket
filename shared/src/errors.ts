@@ -30,6 +30,10 @@ export const ERROR_CODES = [
   'producer_cannot_lead',
   'review_item_protected',
   'acceptance_protected',
+  // DKT-60 slice 3 (MCP_SPEC §6): an agent's move to Ready needs the Workflow notes' Ready
+  // authority, and a current passing readiness check by someone other than the creator.
+  'ready_owner_only',
+  'readiness_unchecked',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -67,6 +71,8 @@ export const HTTP_STATUS: Record<ErrorCode, number> = {
   producer_cannot_lead: 403,
   review_item_protected: 403,
   acceptance_protected: 400,
+  ready_owner_only: 403,
+  readiness_unchecked: 400,
 };
 
 export class ToolError extends Error {
@@ -92,6 +98,20 @@ export class ToolError extends Error {
     if (this.current !== undefined) out.current = this.current;
     return out;
   }
+}
+
+/**
+ * DKT-60: a field whose contract landed before its behaviour answers
+ * `unavailable` "<field> is not available yet", naming the field. Nothing is
+ * written: the throw rolls the write back. Shared so the MCP and REST
+ * adapters, which reach the domain only through contracts.ts, can use it.
+ */
+export function notAvailableYet(field: string): never {
+  throw new ToolError(
+    'unavailable',
+    `${field} is not available yet. Leave it out for now; nothing was changed.`,
+    { details: { field } },
+  );
 }
 
 export function isToolError(value: unknown): value is ToolError {

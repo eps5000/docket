@@ -42,6 +42,8 @@ import '../screens.css';
 import { HelpLink } from '../../help/HelpLink';
 
 type Packet = ReviewResponse['packet'];
+/** DKT-60 FR-115: a document version a commitless packet was built from. */
+type PacketDocument = NonNullable<Packet['built_from_documents']>[number];
 type PacketItem = Packet['items'][number];
 
 /**
@@ -199,7 +201,10 @@ const ROUND_CHIP = {
   closed_with_deferred: { kind: 'info', text: 'closed, deferred' },
 } as const;
 
-/** Middle: header, round buttons, then What you're verifying · How to verify · Already checked · Known gaps · Attachments. */
+/**
+ * Middle: header, round buttons, then (a commitless packet, DKT-60 FR-115) Built from,
+ * What you're verifying · How to verify · Already checked · Known gaps · Attachments.
+ */
 function PacketBody({
   data,
   live,
@@ -216,6 +221,8 @@ function PacketBody({
   const p = data.packet;
   const latest = data.rounds.at(-1)?.round ?? p.round;
   const [viewer, setViewer] = useState<Packet['attachments'][number] | null>(null);
+  const [builtDoc, setBuiltDoc] = useState<PacketDocument | null>(null);
+  const documents = p.built_from_documents ?? null;
   const boot = useBootstrap();
   const scope: KeepScope = {
     item: data.item.id,
@@ -257,11 +264,13 @@ function PacketBody({
         <span className="src" style={{ marginLeft: 'auto' }}>
           {p.created_by} · <span title={isoTitle(p.created_at)}>{formatStamp(p.created_at)}</span> ·{' '}
           <span className="mono">{p.display_id}</span>
-          {p.built_from_commit && (
+          {p.built_from_commit ? (
             <>
               {' '}
               · built from <span className="mono">{p.built_from_commit.slice(0, 7)}</span>
             </>
+          ) : (
+            documents && ' · built from documents'
           )}{' '}
           · about {p.estimate}
         </span>
@@ -273,6 +282,26 @@ function PacketBody({
       )}
       {live && p.stale && <StaleCallout data={data} />}
       <div className="doc" data-round-kind={live ? 'live' : 'past'}>
+        {documents && documents.length > 0 && (
+          <section data-section="built-from">
+            <h2>Built from</h2>
+            <div className="attachments">
+              {documents.map((d) => (
+                <button
+                  type="button"
+                  className="attach"
+                  key={d.document_version_id}
+                  onClick={() => setBuiltDoc(d)}
+                >
+                  <Icon name="clip" small />
+                  <b>
+                    {d.name} v{d.version}
+                  </b>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
         <section>
           <h2>What you’re verifying</h2>
           {p.items.map((it, n) =>
@@ -365,6 +394,18 @@ function PacketBody({
           onClose={() => setViewer(null)}
         />
       )}
+      {builtDoc && (
+        <DocumentViewer
+          doc={{
+            versionId: builtDoc.document_version_id,
+            name: builtDoc.name,
+            version: builtDoc.version,
+            by: p.created_by,
+            at: p.created_at,
+          }}
+          onClose={() => setBuiltDoc(null)}
+        />
+      )}
     </>
   );
 }
@@ -408,9 +449,14 @@ function StaleCallout({ data }: { data: ReviewResponse }) {
           ) : (
             <>
               <b>Out of date.</b> This packet was built from{' '}
-              <span className="mono">{data.packet.built_from_commit.slice(0, 7)}</span>, but {agent}{' '}
-              reported a newer commit for this {data.item.type === 'Epic' ? 'epic' : 'ticket'}. What
-              you verify may not match the code.
+              {data.packet.built_from_commit ? (
+                <span className="mono">{data.packet.built_from_commit.slice(0, 7)}</span>
+              ) : (
+                'documents'
+              )}
+              , but {agent} reported a newer commit for this{' '}
+              {data.item.type === 'Epic' ? 'epic' : 'ticket'}. What you verify may not match the
+              code.
             </>
           )}
         </span>

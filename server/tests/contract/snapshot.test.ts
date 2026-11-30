@@ -216,6 +216,9 @@ const INPUTS: Record<string, [string[], string[]]> = {
       'rollout',
       'producer',
       'move_acceptance',
+      'midflight_reason',
+      'midflight_note',
+      'postmortem',
     ],
   ],
   set_status: [
@@ -293,7 +296,10 @@ const INPUTS: Record<string, [string[], string[]]> = {
     ['id', 'hr_item_id', 'expected_version'],
     ['text', 'remove', 'move_to_check'],
   ],
-  add_note: [['id', 'text'], []],
+  add_note: [
+    ['id', 'text'],
+    ['readiness', 'tickets'],
+  ],
   put_document: [
     ['name', 'kind'],
     ['item_id', 'project', 'content_text', 'content_base64', 'mime'],
@@ -334,7 +340,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
   record_delegated_choice: [['reservation_id', 'choice_index', 'reason_code'], []],
   publish_decision: [
     ['project', 'scope', 'title', 'decision'],
-    ['rationale', 'supersedes'],
+    ['rationale', 'supersedes', 'provenance', 'relayed_from'],
   ],
   list_decisions: [['project'], ['scope', 'in_scope_of', 'include_inactive', 'cursor', 'limit']],
   withdraw_decision: [['reason'], ['decision_id', 'question_id', 'coordinator']],
@@ -342,7 +348,10 @@ const INPUTS: Record<string, [string[], string[]]> = {
   get_agent_files: [['project'], ['file']],
   propose_agent_file_change: [['file', 'content', 'reason', 'based_on_version_id'], ['project']],
   onboard_project: [['key'], ['name', 'color']],
-  finish_onboarding: [['session_id', 'summary'], ['questions']],
+  finish_onboarding: [
+    ['session_id', 'summary'],
+    ['questions', 'kit'],
+  ],
   get_step: [['id', 'step_id'], []],
   apply_batch: [['operations'], []],
   declare_shared_changes: [['id'], ['changes', 'none', 'new_parts', 'branch', 'branches']],
@@ -465,7 +474,10 @@ const OPTIONAL_OUTPUTS: Record<string, string[]> = {
     'needs_shaping',
     'inferred_types',
     'resource_inventory',
-  ], // decisions 53, 56, 58, 61, 62, 64, 65: only while they apply
+    'admission',
+    'workflow',
+    'workflow_default_update',
+  ], // decisions 53, 56, 58, 61, 62, 64, 65; DKT-60: only while they apply
   ask_owner: ['question_id', 'covered'],
   submit_packet: ['held_undeclared', 'held_design'],
   update_human_review: ['review_move'], // DKT-60: only after move_to_check
@@ -474,6 +486,7 @@ const OPTIONAL_OUTPUTS: Record<string, string[]> = {
   park_run: ['wait'], // decision 45: left out only on a replay stored before it
   claim_lead: ['branch_hint', 'agent_files_update'], // decisions 49, 56: only when they apply
   withdraw_decision: ['decision', 'question'], // decision 48: one or the other
+  onboard_project: ['kit'], // DKT-60 FR-203: once DKT-77 fills it
 };
 
 const MUTATING = specDescriptions()
@@ -767,6 +780,8 @@ describe('tools/list: output schemas (§4, §5, §6)', () => {
       'producer_cannot_lead',
       'review_item_protected',
       'acceptance_protected',
+      'ready_owner_only',
+      'readiness_unchecked',
     ]);
   });
 
