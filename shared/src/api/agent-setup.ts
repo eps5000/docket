@@ -46,16 +46,50 @@ export const AGENT_SETUP_LIMITS = {
 } as const;
 
 /**
- * `agents_block`, `skill:<name>` with a name of `a-z0-9-`, or exactly
- * `guide:onboarding` (the onboarding guide; decision 31, B30 contract change).
+ * DKT-60 FR-201: the kit's templates, bundled agent files the owner edits as
+ * the default (Agent files) but that are never installed, drift-checked or
+ * proposed: the default Workflow notes, the starter constitution, the
+ * AGENTS.md project paragraph and the reconciliation ticket's text. Each
+ * carries a default version label ("Docket default 1.0", "starter 1.0.0").
  */
-export const AGENT_FILE_KEY_RE = /^(agents_block|skill:[a-z0-9-]{1,60}|guide:onboarding)$/;
+export const TEMPLATE_KEYS = [
+  'template:workflow',
+  'template:constitution',
+  'template:agents-paragraph',
+  'template:reconciliation',
+] as const;
+export type TemplateKey = (typeof TEMPLATE_KEYS)[number];
+export const isTemplateKey = (key: string): key is TemplateKey =>
+  (TEMPLATE_KEYS as readonly string[]).includes(key);
+
+/**
+ * `agents_block`, `skill:<name>` with a name of `a-z0-9-`, exactly
+ * `guide:onboarding` (the onboarding guide; decision 31, B30 contract change),
+ * or one of the four `TEMPLATE_KEYS` (DKT-60 FR-201).
+ */
+export const AGENT_FILE_KEY_RE =
+  /^(agents_block|skill:[a-z0-9-]{1,60}|guide:onboarding|template:(workflow|constitution|agents-paragraph|reconciliation))$/;
+
+/**
+ * DKT-60 FR-205, FR-209: Workflow notes whose title line is "Workflow (Docket
+ * default X)" are based on default X. The label as stored and shown:
+ * "Docket default 1.0".
+ */
+export const DEFAULT_NOTES_TITLE_RE =
+  /^#*\s*Workflow \(Docket default ([0-9][0-9A-Za-z.-]{0,19})\)\s*$/;
+
+/** "Docket default 1.0" when the notes' first non-empty line names a default; else null. */
+export function notesDefaultVersion(content: string): string | null {
+  const first = content.split(/\r?\n/).find((line) => line.trim() !== '');
+  const m = first === undefined ? null : DEFAULT_NOTES_TITLE_RE.exec(first.trim());
+  return m ? `Docket default ${m[1]}` : null;
+}
 /** An install token: 32 random bytes, base64url without padding. */
 export const INSTALL_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 
 export const agentFileKey = z.string().trim().regex(AGENT_FILE_KEY_RE, {
   error:
-    'Expected an agent file key: agents_block, guide:onboarding, or skill:<name> like skill:docket-worker.',
+    'Expected an agent file key: agents_block, guide:onboarding, template:<name>, or skill:<name> like skill:docket-worker.',
 });
 export const installToken = z
   .string()
@@ -96,8 +130,11 @@ export type AgentFileVersion = z.infer<typeof agentFileVersionSchema>;
 export const agentFileVersionRefSchema = agentFileVersionSchema.omit({ content: true });
 export type AgentFileVersionRef = z.infer<typeof agentFileVersionRefSchema>;
 
-/** A file is a skill, the AGENTS.md block, or the onboarding guide (decision 31; B30). */
-export const agentFileKindSchema = z.enum(['skill', 'agents_block', 'guide']);
+/**
+ * A file is a skill, the AGENTS.md block, the onboarding guide (decision 31;
+ * B30), or one of the kit's templates (DKT-60 FR-201).
+ */
+export const agentFileKindSchema = z.enum(['skill', 'agents_block', 'guide', 'template']);
 
 const agentFileLayersOf = <S extends z.ZodType>(layer: S) =>
   z.object({ bundled: layer.nullable(), service: layer.nullable(), project: layer.nullable() });
@@ -161,6 +198,11 @@ export const workflowVersionSchema = z.object({
   author: z.string(),
   note: z.string().nullable(),
   created_at: z.string(),
+  /**
+   * DKT-60 FR-209: the default this version was based on ("Docket default
+   * 1.0"); null when it isn't based on one. Optional until DKT-75 fills it.
+   */
+  default_version: z.string().nullable().optional(),
 });
 
 /** A project's Workflow notes: the current version (0 and empty when none) and the history. */
@@ -170,6 +212,16 @@ export const workflowSchema = z.object({
   content_md: z.string(),
   /** Newest first. */
   versions: z.array(workflowVersionSchema),
+  /**
+   * DKT-60 FR-202, FR-209 (optional until DKT-75): `default` while the project
+   * has no notes of its own and works from Docket's default (shown as "Using
+   * Docket's default 1.0", with *Make it <Project>'s*); `project` otherwise.
+   */
+  source: z.enum(['project', 'default']).optional(),
+  /** DKT-60 FR-209: the current default's label ("Docket default 1.1"), from `template:workflow`. */
+  default_version: z.string().optional(),
+  /** DKT-60 FR-209: the default is newer than the one the current notes were based on (*Compare*). */
+  default_changed: z.boolean().optional(),
 });
 export type Workflow = z.infer<typeof workflowSchema>;
 
@@ -291,6 +343,26 @@ export type PutWorkflowResponse = z.infer<typeof putWorkflowResponse>;
 
 // ---- POST /api/installs ----
 
+/**
+ * DKT-60 FR-208: one-time seeds an install writes from the approved kit: the
+ * constitution at its path only if that file is absent, and the project
+ * paragraph above the Docket markers only if the file has no text outside
+ * them, for push and command installs alike. Seeds aren't in the manifest,
+ * drift or `docket-update`, so the project's later edits are never fought.
+ * Until DKT-78 lands, an install with seeds answers `unavailable`.
+ */
+export const installSeedsSchema = z.strictObject({
+  constitution: z
+    .strictObject({
+      /** Repo-relative, like `docs/CONSTITUTION.md`. */
+      path: text(AGENT_SETUP_LIMITS.install_path),
+      content: text(AGENT_SETUP_LIMITS.agent_file_content),
+    })
+    .optional(),
+  agents_paragraph: z.strictObject({ content: text(AGENT_SETUP_LIMITS.workflow_md) }).optional(),
+});
+export type InstallSeeds = z.infer<typeof installSeedsSchema>;
+
 /** Decision 50: why a new user-wide install is refused. */
 export const USER_WIDE_REFUSED =
   'User-wide installs are no longer supported because they reach unrelated projects. Choose a project and install into its repo.';
@@ -312,6 +384,8 @@ export const createInstallBody = input({
   /** The host path. Required for push; optional for a command (it runs where it's pasted). */
   path: text(AGENT_SETUP_LIMITS.install_path).optional(),
   method: z.enum(INSTALL_METHODS),
+  /** DKT-60 FR-208: one-time seeds from the approved kit (not in the manifest). */
+  seeds: installSeedsSchema.optional(),
 }).superRefine((v, ctx) => {
   if (v.target_kind === 'user') {
     ctx.addIssue({ code: 'custom', path: ['target_kind'], message: USER_WIDE_REFUSED });
@@ -426,6 +500,10 @@ export type InstallCheckResponse = z.infer<typeof installCheckResponse>;
  *   another trust mode for the connection file);
  * - `up_to_date`.
  */
+/** DKT-60 FR-202: where the project's Workflow notes come from, as the Install dialog warns. */
+export const INSTALL_WORKFLOW_STATES = ['none', 'default', 'project'] as const;
+export type InstallWorkflowState = (typeof INSTALL_WORKFLOW_STATES)[number];
+
 export const INSTALL_STATES = [
   'not_installed',
   'up_to_date',
@@ -482,6 +560,12 @@ export const installStateResponse = jsonResponse({
       update_on_branch: z.object({ install_id: z.string(), at: z.string() }).nullable(),
     }),
   ),
+  /**
+   * DKT-60 FR-202 (optional until DKT-75): the project's Workflow notes, for
+   * the dialog's warning: `none` (no notes at all), `default` (working from
+   * Docket's default until the owner approves the kit) or `project`.
+   */
+  workflow: z.enum(INSTALL_WORKFLOW_STATES).optional(),
   /**
    * The clients the Install dialog ticks: those the folder has markers for
    * (`.claude/`, `CLAUDE.md`; `.codex/`, `.agents/`, `AGENTS.md`) or that are

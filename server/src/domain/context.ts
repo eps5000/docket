@@ -67,6 +67,7 @@ import { knownGapsView } from './epic-readiness.js';
 import { releaseHoldOf } from './release.js';
 import { openPartialExit } from './exit-reports.js';
 import { pausedForAgents, projectPause } from './project-pause.js';
+import { resolveSwitches } from './workflow-switches.js';
 import { choiceField } from './question-form.js';
 import { storedActivity } from './run-activity.js';
 import { WaitReader } from './wait.js';
@@ -158,6 +159,8 @@ interface Full {
   waiting_runs?: NonNullable<Bundle['waiting_runs']>;
   /** Decision 53: the line an agent reads while the owner has this project paused. */
   paused?: string;
+  /** DKT-60 FR-103: the switches in force and their source, after `rules: `. */
+  rules: string;
 }
 
 function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
@@ -373,6 +376,7 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
     ...waitSections(r, row.id, index),
     ...waitKindSection(r, deps, row.id, index),
     ...(pause ? { paused: pausedForAgents(row.project_key, pause) } : {}),
+    rules: resolveSwitches(db, row.project_key).rules,
     ...knownGapsSection(row.known_gaps),
     ...releaseHoldSection(r, row),
     ...finishedPartlySection(r, row.id),
@@ -509,6 +513,8 @@ export function assemble(
     truncated_sections: [],
     // Decision 53: one line, and an agent must see it whatever the budget.
     ...(full.paused ? { paused: full.paused } : {}),
+    // DKT-60 FR-103: the switches in force, whatever the budget (no notes: owner-only defaults).
+    rules: full.rules,
     // Decision 45: short and bounded, and with the blockers, so it is never cut.
     ...(full.wait ? { wait: full.wait } : {}),
     ...(full.wait_kind ? { wait_kind: full.wait_kind } : {}),

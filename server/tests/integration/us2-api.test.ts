@@ -178,7 +178,11 @@ describe('GET /api/needs-you', () => {
       'GET /api/needs-you?scope=DOC',
     );
     expect(n.for_you_now.map((r) => r.item_id)).toEqual(['DOC-4']);
-    expect(n.problems.map((p) => p.item_id)).toEqual(['DOC-7']);
+    // DKT-60 FR-105: the sample's DOC has Ready work and no Workflow notes.
+    expect(n.problems.map((p) => p.id ?? p.item_id)).toEqual([
+      expect.stringMatching(/DOC-7/),
+      'workflow_missing:DOC:v0',
+    ]);
     expect(n.planning_queue.map((i) => i.id)).toEqual(['DOC-9']);
     expect(n.agent_counts).toEqual({ needs_input: 1 });
   });

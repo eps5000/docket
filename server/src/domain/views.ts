@@ -95,6 +95,8 @@ import {
   openResolutions,
   radarProblems,
   recoveryRoute,
+  workflowProblemProject,
+  workflowProblems,
   type FoundProblem,
   type RecoveryRoute,
 } from './problems.js';
@@ -1538,7 +1540,8 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
       r.now,
       deps.config.agentProblemGraceMs,
     );
-    const all = [...radar, ...own];
+    // DKT-60 FR-101, FR-105: projects without Workflow notes, and switches Docket can't read.
+    const all = [...radar, ...own, ...workflowProblems(r.db, s.inScope)];
     const acks = loadAcks(r.db);
     const latest = latestResolutions(r.db);
     for (const p of all) {
@@ -1694,7 +1697,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
                 .prepare('SELECT project_key FROM drift WHERE id = ?')
                 .get(problem.drift_id) as { project_key: string | null } | undefined
             )?.project_key ?? null)
-          : null;
+          : workflowProblemProject(problem.id);
       return { problem, project };
     },
 

@@ -101,6 +101,9 @@ const EXPECTED = [
   // DKT-60 FR-107 (UI_SPEC §6.1): the owner's review-move card.
   'POST /api/review-moves/:moveId/decision',
   'POST /api/projects/:key/review-moves/approve-all',
+  // DKT-60 FR-207, FR-306 (contract DKT-73): Approve and install, and the self-ready card.
+  'POST /api/onboarding/:id/kit',
+  'POST /api/items/:id/self-ready/acknowledge',
   'POST /api/deferred/:hrId/follow-up',
   'GET /api/labels/:project/:name',
   'POST /api/labels/:project/:name/move-to-ready',
@@ -212,7 +215,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(132);
+    expect(labels).toHaveLength(134);
   });
 
   it('puts each route in a known group, and every group has a route', () => {

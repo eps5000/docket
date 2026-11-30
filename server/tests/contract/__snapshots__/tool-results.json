@@ -2350,6 +2350,9 @@
                     "item.archived",
                     "item.unarchived",
                     "item.split",
+                    "item.self_ready_acknowledged",
+                    "item.midflight_reason_set",
+                    "item.postmortem_set",
                     "item.producer_recorded",
                     "link.added",
                     "link.removed",
@@ -2413,6 +2416,7 @@
                     "onboarding.started",
                     "onboarding.finished",
                     "onboarding.reviewed",
+                    "onboarding.kit_approved",
                     "shared_part.saved",
                     "shared.declared",
                     "overlap.raised",
@@ -2735,6 +2739,19 @@
                 },
                 "version": {
                   "type": "integer"
+                },
+                "provenance": {
+                  "type": "string",
+                  "enum": [
+                    "agent",
+                    "relayed"
+                  ]
+                },
+                "relayed_from": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -3156,6 +3173,19 @@
                   },
                   "truncated": {
                     "type": "boolean"
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "project",
+                      "default"
+                    ]
+                  },
+                  "default_version": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -4483,6 +4513,9 @@
                 "item.archived",
                 "item.unarchived",
                 "item.split",
+                "item.self_ready_acknowledged",
+                "item.midflight_reason_set",
+                "item.postmortem_set",
                 "item.producer_recorded",
                 "link.added",
                 "link.removed",
@@ -4546,6 +4579,7 @@
                 "onboarding.started",
                 "onboarding.finished",
                 "onboarding.reviewed",
+                "onboarding.kit_approved",
                 "shared_part.saved",
                 "shared.declared",
                 "overlap.raised",
@@ -4613,6 +4647,15 @@
         "type": "string"
       },
       "agent_files_update": {
+        "type": "string"
+      },
+      "workflow": {
+        "type": "string"
+      },
+      "workflow_default_update": {
+        "type": "string"
+      },
+      "admission": {
         "type": "string"
       },
       "cursor": {
@@ -6417,7 +6460,37 @@
       "warnings": {
         "type": "array",
         "items": {
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "merged_pr_missing"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "code",
+                "text",
+                "items"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       }
     },
@@ -8390,6 +8463,9 @@
               "item.archived",
               "item.unarchived",
               "item.split",
+              "item.self_ready_acknowledged",
+              "item.midflight_reason_set",
+              "item.postmortem_set",
               "item.producer_recorded",
               "link.added",
               "link.removed",
@@ -8453,6 +8529,7 @@
               "onboarding.started",
               "onboarding.finished",
               "onboarding.reviewed",
+              "onboarding.kit_approved",
               "shared_part.saved",
               "shared.declared",
               "overlap.raised",
@@ -9589,6 +9666,19 @@
           },
           "version": {
             "type": "integer"
+          },
+          "provenance": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "relayed"
+            ]
+          },
+          "relayed_from": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -9716,6 +9806,19 @@
             },
             "version": {
               "type": "integer"
+            },
+            "provenance": {
+              "type": "string",
+              "enum": [
+                "agent",
+                "relayed"
+              ]
+            },
+            "relayed_from": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -9840,6 +9943,19 @@
           },
           "version": {
             "type": "integer"
+          },
+          "provenance": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "relayed"
+            ]
+          },
+          "relayed_from": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -12918,6 +13034,46 @@
           "items",
           "jira_items",
           "documents"
+        ],
+        "additionalProperties": false
+      },
+      "kit": {
+        "type": "object",
+        "properties": {
+          "defaults": {
+            "type": "object",
+            "properties": {
+              "workflow": {
+                "type": "string"
+              },
+              "constitution": {
+                "type": "string"
+              },
+              "agents_paragraph": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "workflow",
+              "constitution",
+              "agents_paragraph"
+            ],
+            "additionalProperties": false
+          },
+          "notes_version": {
+            "type": "integer"
+          },
+          "project_copies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "defaults",
+          "notes_version",
+          "project_copies"
         ],
         "additionalProperties": false
       },

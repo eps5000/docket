@@ -5,8 +5,11 @@
 import { z } from 'zod';
 import {
   ARTIFACT_KINDS,
+  DECISION_PROVENANCES,
   DECISION_SCOPE_KINDS,
   PACKET_STATES,
+  READINESS_RESULTS,
+  RELAYED_FROM_MAX,
   REVIEW_FOLLOW,
   REVIEW_INTO,
 } from '../enums.js';
@@ -46,6 +49,18 @@ const url = z.url().max(LIMITS.url);
 export const addNoteInput = mutationInput({
   id: itemId,
   text: text(TEXT_LIMITS.note),
+  /**
+   * DKT-60 FR-305: this note records a readiness check: `pass`, or `gaps`
+   * with the findings in `text`. Needs a label (your run's or your
+   * session's); the Ready gate reads the newest result per ticket.
+   */
+  readiness: z.enum(READINESS_RESULTS).optional(),
+  /**
+   * DKT-60 FR-305: on an epic, the tickets the check covered; Docket stores
+   * one result for each at its current version, and the note stays the
+   * readable summary.
+   */
+  tickets: z.array(itemId).max(LIMITS.readiness_tickets_max).optional(),
 });
 export const addNoteOutput = mutationOutput({ event: eventRowSchema });
 
@@ -355,6 +370,14 @@ export const publishDecisionInput = mutationInput({
   decision: text(LIMITS.decision_md),
   rationale: text(LIMITS.rationale_md).optional(),
   supersedes: objectId.optional(),
+  /**
+   * DKT-60 FR-406: `relayed` records an owner instruction you passed on; it
+   * shows "(relayed, unconfirmed)" until the owner confirms it and never
+   * unlocks a protected action. Default `agent`.
+   */
+  provenance: z.enum(DECISION_PROVENANCES).optional(),
+  /** Required when relayed: who said it, when and where ("owner in chat to the coordinator, 2026-11-27"). */
+  relayed_from: text(RELAYED_FROM_MAX).optional(),
 });
 export const publishDecisionOutput = mutationOutput({ decision: decisionRecordSchema });
 

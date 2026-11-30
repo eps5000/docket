@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
-import { AGENT_SETUP_LIMITS, type Workflow } from '@docket/shared';
+import { AGENT_SETUP_LIMITS, parseSwitches, rulesLine, type Workflow } from '@docket/shared';
 import {
   Button,
   Callout,
@@ -27,6 +27,19 @@ import WORKFLOW_STARTER from '../../../../docs/templates/WORKFLOW-starter.md?raw
  * each with a suggested answer for the owner to edit.
  */
 export { WORKFLOW_STARTER };
+
+/**
+ * The rules line (DKT-60 FR-103; UI_SPEC §6.7b): the switches Docket reads from
+ * the saved notes and their source, in the words `get_context` uses after
+ * `rules: `, plus the lines it can't read. An unsaved edit doesn't change it.
+ */
+export function workflowRules(wf: Pick<Workflow, 'content_md' | 'version_no'>) {
+  const parsed = parseSwitches(wf.content_md);
+  return {
+    text: rulesLine(parsed, parsed.notes === 'none' ? null : wf.version_no),
+    unreadable: parsed.unreadable,
+  };
+}
 
 /**
  * A project's **Workflow notes** (UI_SPEC §6.7b; FR-123), the top section of
@@ -68,6 +81,7 @@ function WorkflowBody({ wf, projectName }: { wf: Workflow; projectName: string }
   const [history, setHistory] = useState(false);
   const [diffAt, setDiffAt] = useState<number | null>(null);
   const current = wf.versions[0];
+  const rules = workflowRules(wf);
 
   const save = async (content_md: string): Promise<boolean> => {
     if (!editing) return false;
@@ -145,6 +159,16 @@ function WorkflowBody({ wf, projectName }: { wf: Workflow; projectName: string }
           <Chip kind="info">get_context</Chip> Rules agents get with every {projectName} item (in
           get_context). They take precedence over the skills and the AGENTS.md block.
         </div>
+        <div className="src afwfrules" data-workflow-rules="">
+          Rules: {rules.text}
+        </div>
+        {rules.unreadable.map((u) => (
+          <Callout key={u.line_no} tone="warn" role="status">
+            <span data-workflow-unreadable={u.line_no}>
+              Line {u.line_no}, “{u.line}”, can’t be read, so that switch takes its strict default.
+            </span>
+          </Callout>
+        ))}
         {editing ? (
           <div className="afedit" data-workflow-editor="">
             <InlineEditor

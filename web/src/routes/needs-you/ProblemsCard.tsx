@@ -42,6 +42,12 @@ const itemTab = (tab: ItemTab) => (p: Problem) => (p.item_id ? paths.item(p.item
 const onBanner = (tab: ItemTab) => (p: Problem) =>
   p.item_id ? paths.item(p.item_id, tab, undefined, p.id) : '/';
 
+/** DKT-60: a Workflow notes problem's ID names its project (`workflow_missing:RCP:v0`). */
+export const workflowNotesOf = (p: Problem) => {
+  const project = p.id?.split(':')[1];
+  return paths.agentFiles(project ? { project } : {});
+};
+
 /**
  * Every Problems row kind, its icon and its actions (UI_SPEC §6.1 table),
  * including the recovery rows (owner decision 26).
@@ -184,15 +190,22 @@ export const PROBLEM_ROWS: Record<
     actions: [{ label: 'Open', kind: 'link', to: onBanner('activity'), banner: true }],
   },
   // DKT-60 FR-101, FR-105: the project's Workflow notes are missing, or a switch can't be read.
-  // Both open Agent files, where the owner saves the notes.
+  // Both open the project's Agent files, where the owner saves the notes.
   workflow_missing: {
     help: 'problems.workflow_missing',
     icon: 'doc',
     tone: 'warn',
-    actions: [{ label: 'Open Workflow notes', kind: 'link', to: () => paths.agentFiles() }],
+    actions: [{ label: 'Open Workflow notes', kind: 'link', to: workflowNotesOf }],
   },
   workflow_switch_unreadable: {
     help: 'problems.workflow_switch_unreadable',
+    icon: 'doc',
+    tone: 'warn',
+    actions: [{ label: 'Open Workflow notes', kind: 'link', to: workflowNotesOf }],
+  },
+  // DKT-60 FR-206: the reconciliation is Done, so the Transition section comes out of the notes.
+  workflow_transition_stale: {
+    help: 'problems.workflow_transition_stale',
     icon: 'doc',
     tone: 'warn',
     actions: [{ label: 'Open Workflow notes', kind: 'link', to: () => paths.agentFiles() }],

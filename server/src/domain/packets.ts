@@ -18,11 +18,18 @@
  * - *Ask for a fresh packet* withdraws the packet, puts its `ready` items
  *   back to `declared`, returns the item to In progress, and leaves the
  *   agent an owner note. It is undoable.
+ * - DKT-60 FR-115: a Design or Exploration ticket, or a Release whose epic
+ *   changed no code (no commit on the epic or any of its tickets), may hand
+ *   off `built_from_documents: [{ name, version }]` instead of a commit. Each
+ *   names a document version on the ticket, its epic or (for a Release)
+ *   another ticket in the epic; the packet stores them, with no commit, and
+ *   the packet screen lists them. A commit reported later marks it out of
+ *   date, as for any packet.
  */
 import { createHash } from 'node:crypto';
 import { ToolError, type ReviewResponse } from '@docket/shared';
 import type { Db } from '../db/client.js';
-import { notAvailableYet, type PacketsService, type ServiceDeps } from './contracts.js';
+import type { PacketsService, ServiceDeps } from './contracts.js';
 import { hrRows } from './human-review.js';
 import { newId } from './ids.js';
 import {
@@ -61,6 +68,8 @@ export interface PacketRow {
   held_undeclared?: string | null;
   /** Decision 48: a split moved acceptance criteria after it was built. */
   criteria_changed_at?: string | null;
+  /** DKT-60 FR-115: JSON `[{name, version, document_version_id}]`, or null for a commit packet. */
+  built_from_documents?: string | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -196,6 +205,108 @@ function gapMentions(gaps: string[], check: { id: string; text: string }): boole
   });
 }
 
+// ---- Commitless packets (DKT-60 FR-115) ----
+
+export interface PacketDocument {
+  name: string;
+  version: number;
+  document_version_id: string;
+}
+
+const article = (type: string) => (/^[AEIOU]/.test(type) ? 'an' : 'a');
+
+/** Commits on the epic or any of its tickets: then its Release changed code. */
+function epicCommitCount(db: Db, epicId: string): number {
+  return (
+    db.sqlite
+      .prepare(
+        `SELECT count(*) AS n FROM commits
+         WHERE item_id = ? OR item_id IN (SELECT id FROM items WHERE epic_id = ?)`,
+      )
+      .get(epicId, epicId) as { n: number }
+  ).n;
+}
+
+/** Refuse `built_from_documents` unless the item has no code to build from. */
+function assertCommitless(db: Db, item: ItemRow): void {
+  if (item.type === 'Design' || item.type === 'Exploration') return;
+  if (item.type === 'Release' && item.epic_id) {
+    const n = epicCommitCount(db, item.epic_id);
+    if (n === 0) return;
+    throw new ToolError(
+      'validation',
+      `${item.id} is the Release of epic ${item.epic_id}, which changed code (${plural(n, 'commit')} reported), so its packet is built from a commit: pass built_from_commit.`,
+      { details: { reason: 'documents_not_allowed', type: item.type, commits: n } },
+    );
+  }
+  throw new ToolError(
+    'validation',
+    `${item.id} is ${article(item.type)} ${item.type} ticket, so its packet is built from a commit: pass built_from_commit. Only Design and Exploration tickets, and a Release whose epic changed no code, hand off built_from_documents.`,
+    { details: { reason: 'documents_not_allowed', type: item.type } },
+  );
+}
+
+/**
+ * Resolve each `{ name, version }` to a document version on the item, then
+ * its epic, then (for a Release) another ticket in the epic.
+ */
+function resolveDocuments(
+  db: Db,
+  item: ItemRow,
+  docs: readonly { name: string; version: number }[],
+): PacketDocument[] {
+  if (docs.length === 0) {
+    throw new ToolError(
+      'validation',
+      'built_from_documents is empty. Name each document version the owner reviews, as { name, version }.',
+      { details: { fields: { built_from_documents: 'at least one document' } } },
+    );
+  }
+  const near = [item.id, ...(item.epic_id ? [item.epic_id] : [])];
+  const others =
+    item.type === 'Release' && item.epic_id
+      ? (
+          db.sqlite
+            .prepare('SELECT id FROM items WHERE epic_id = ? AND id != ?')
+            .all(item.epic_id, item.id) as { id: string }[]
+        ).map((r) => r.id)
+      : [];
+  const where = JSON.stringify([...near, ...others]);
+  const find = db.sqlite.prepare(
+    `SELECT v.id, d.item_id, v.version_no FROM documents d JOIN document_versions v ON v.document_id = d.id
+     WHERE d.name = ? AND d.item_id IN (SELECT value FROM json_each(?))`,
+  );
+  const out: PacketDocument[] = [];
+  for (const doc of docs) {
+    const name = doc.name.trim();
+    if (out.some((o) => o.name === name && o.version === doc.version)) continue;
+    const rows = find.all(name, where) as { id: string; item_id: string; version_no: number }[];
+    const exact = rows.filter((r) => r.version_no === doc.version);
+    const pick =
+      near.map((id) => exact.find((r) => r.item_id === id)).find((r) => r !== undefined) ??
+      (exact.length === 1 ? exact[0] : undefined);
+    if (!pick) {
+      if (exact.length > 1) {
+        throw new ToolError(
+          'validation',
+          `Several tickets in epic ${item.epic_id} have ${name} v${doc.version} (${[...new Set(exact.map((r) => r.item_id))].join(', ')}). Attach the one the owner reviews to ${item.id} with put_document, and name that.`,
+          { details: { fields: { built_from_documents: `${name} is ambiguous` } } },
+        );
+      }
+      const versions = [...new Set(rows.map((r) => r.version_no))].sort((a, b) => a - b);
+      throw new ToolError(
+        'not_found',
+        versions.length > 0
+          ? `${name} has no version ${doc.version} (it has ${versions.map((v) => `v${v}`).join(', ')}). Name a version that exists.`
+          : `No document ${name} on ${item.id}${item.epic_id ? ` or epic ${item.epic_id}` : ''}. Upload it with put_document first.`,
+        { details: { name, version: doc.version } },
+      );
+    }
+    out.push({ name, version: doc.version, document_version_id: pick.id });
+  }
+  return out;
+}
+
 // ---- Cursors (opaque to agents) ----
 
 const encodeCursor = (offset: number) =>
@@ -255,10 +366,8 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
     submit(w, input) {
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
-      // DKT-60 FR-115 (contract DKT-63): DKT-66 builds the commitless packet.
-      if (input.built_from_documents !== undefined)
-        notAvailableYet('submit_packet built_from_documents');
-      const builtFrom = input.built_from_commit!;
+      // DKT-60 FR-115: work with no code hands off the document versions it is.
+      if (input.built_from_documents !== undefined) assertCommitless(w.db, item);
       const open = openPacketOf(w.db, item.id);
       if (open) {
         throw new ToolError(
@@ -351,10 +460,13 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         }
         return { document_version_id: doc.id, caption: a.caption ?? null };
       });
+      const documents = input.built_from_documents
+        ? resolveDocuments(w.db, item, input.built_from_documents)
+        : null;
 
       // The commit it was built from, recorded if this is the first we hear of it.
-      const sha = builtFrom.toLowerCase();
-      if (!commitsFor(w.db, item).some((c) => sameSha(c.sha, sha))) {
+      const sha = input.built_from_commit?.toLowerCase() ?? null;
+      if (sha && !commitsFor(w.db, item).some((c) => sameSha(c.sha, sha))) {
         deps.services().evidence.reportCommit(w, { id: item.id, sha, pushed: false });
       }
 
@@ -368,6 +480,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         item: item.id,
         round,
         built_from_commit: sha,
+        ...(documents ? { built_from_documents: documents } : {}),
         estimate: input.estimate,
         items: chosen.map((h) => ({ hr_item_id: h.id, text: h.text })),
         how: input.how,
@@ -384,6 +497,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         round,
         content_hash: contentHash,
         built_from_commit: sha,
+        built_from_documents: documents,
         estimate: input.estimate,
         how: input.how,
         checked: input.checked,
@@ -425,6 +539,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           round,
           content_hash: contentHash,
           built_from_commit: sha,
+          ...(documents ? { built_from_documents: documents } : {}),
           hr_item_ids: chosen.map((h) => h.id),
         },
         objects: [{ kind: 'packet', id: packetId }],
@@ -591,6 +706,9 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           stale: packet.state === 'open' && (open.get(item.id)?.stale ?? false),
           criteria_changed: packet.state === 'open' && !!open.get(item.id)?.criteria_changed,
           built_from_commit: packet.built_from_commit ?? '',
+          ...(packet.built_from_documents
+            ? { built_from_documents: json<PacketDocument[]>(packet.built_from_documents, []) }
+            : {}),
           estimate: packet.estimate ?? '',
           created_by: packet.created_by,
           created_at: packet.created_at,
@@ -691,7 +809,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         if (earlier) continue;
         w.event({
           type: 'packet.stale',
-          summary: `Packet round ${p.round} on ${p.item_id} is out of date: ${who} reported ${short(sha)}${item.id !== p.item_id ? ` on ${item.id}` : ''} after it was built from ${short(built)}`,
+          summary: `Packet round ${p.round} on ${p.item_id} is out of date: ${who} reported ${short(sha)}${item.id !== p.item_id ? ` on ${item.id}` : ''} after it was built from ${built ? short(built) : 'documents'}`,
           item_id: p.item_id,
           project_key: owner.project_key,
           data: { packet_id: p.id, round: p.round, sha, built_from_commit: built },

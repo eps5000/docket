@@ -120,9 +120,12 @@ function block(label: string, text: string, indent = I1): string[] {
   return [`${indent}${label}: ${lines[0] ?? ''}`, ...lines.slice(1).map((l) => `${indent}  ${l}`)];
 }
 
-function withExtras(text: string, result: { replayed?: boolean; warnings?: string[] }): string {
+/** A warning: a write-check string, or a coded one (`set_status`; DKT-111) shown by its text. */
+type Warning = string | { text: string };
+
+function withExtras(text: string, result: { replayed?: boolean; warnings?: Warning[] }): string {
   let out = result.replayed ? `${text}${SEP}replayed` : text;
-  for (const w of result.warnings ?? []) out += `\n! ${w}`;
+  for (const w of result.warnings ?? []) out += `\n! ${typeof w === 'string' ? w : w.text}`;
   return out;
 }
 
@@ -748,8 +751,11 @@ export function renderItemRow(item: ItemSummaryView, _opts: RenderOptions = {}):
 function decisionRow(d: DecisionRecord): string {
   const scope =
     d.scope.kind === 'project' ? 'project' : `${d.scope.kind} ${d.scope.id ?? ''}`.trim();
+  // DKT-60 FR-406: a relayed owner instruction is marked until the owner confirms it.
+  const authority =
+    d.provenance === 'relayed' && d.authority !== 'owner' ? 'relayed, unconfirmed' : d.authority;
   return join([
-    `${d.id} ${d.title} (${d.authority})`,
+    `${d.id} ${d.title} (${authority})`,
     d.status !== 'active' ? d.status : null,
     scope,
   ]);
@@ -884,7 +890,12 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
   // Section 5 (decision 29): the project's Workflow notes, after the briefs and links.
   const wf = ctx.workflow;
   if (wf) {
-    lines.push(`workflow: ${wf.project} v${wf.version_no}`);
+    // DKT-60 FR-202: Docket's default notes, while the project has none of its own, say so.
+    lines.push(
+      wf.source === 'default'
+        ? `workflow: ${wf.default_version ?? "Docket's default"} (${wf.project} has no notes of its own; owner-only switches until the kit is approved)`
+        : `workflow: ${wf.project} v${wf.version_no}`,
+    );
     if (wf.content_md.trim())
       lines.push(
         ...wf.content_md
@@ -1082,6 +1093,11 @@ function renderDigest(d: Digest, now: Date): string {
   const top = d.paused ? [head, `paused: ${d.paused}`] : [head];
   // Decision 56: a coordinator takes this before dispatching.
   if (d.agent_files_update) top.push(`update: ${d.agent_files_update}`);
+  // DKT-60 FR-408: the run limits and their sources, the only limit to start work against.
+  if (d.admission) top.push(`admission: ${d.admission}`);
+  // DKT-60 FR-202, FR-209: working from Docket's default notes, and a newer default to take in.
+  if (d.workflow) top.push(`workflow: ${d.workflow}`);
+  if (d.workflow_default_update) top.push(`workflow update: ${d.workflow_default_update}`);
   // Decision 67: Story and Task tickets whose type nobody has checked yet.
   if (d.inferred_types)
     top.push(`${inferredTypesText(d.inferred_types)} while shaping (update_item type)`);
@@ -1708,6 +1724,20 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
         jira_items: r.existing.jira_items,
         documents: r.existing.documents,
       }),
+      // DKT-60 FR-203: the kit's default versions, the notes version and the project's copies.
+      ...(r.kit
+        ? [
+            `kit: ${join([
+              r.kit.defaults.workflow,
+              r.kit.defaults.constitution,
+              r.kit.defaults.agents_paragraph,
+              r.kit.notes_version > 0 ? `notes v${r.kit.notes_version}` : 'no notes',
+              r.kit.project_copies.length > 0
+                ? `own copies: ${r.kit.project_copies.join(', ')}`
+                : 'no own copies',
+            ])}`,
+          ]
+        : []),
       r.guide,
     ].join('\n'),
   finish_onboarding: (r) =>
@@ -1862,5 +1892,5 @@ export function renderResult(
 ): string {
   const render = RENDERERS[name] as Renderer<ToolName>;
   const text = render(result as never, opts.args ?? {}, opts.now ?? new Date());
-  return withExtras(text, result as { replayed?: boolean; warnings?: string[] });
+  return withExtras(text, result as { replayed?: boolean; warnings?: Warning[] });
 }
