@@ -7,7 +7,7 @@ _Adapted from GitHub Spec Kit 1.4.1.dev0 (`templates/spec-template.md`, `templat
 
 The outcome and boundary are the owner's: read them from the epic. If either is missing, your first clarify question asks for it. Don't invent one.
 
-Every epic starts with its own planning ticket inside the epic. The producer creates it before implementation tickets, claims the epic at first dispatch so mid-flight rules apply, and dispatches the planning ticket visibly. Its `set_plan` checklist holds spec, clarify, plan, breakdown and readiness hand-off. The planner works that ticket; the planning documents live on the epic.
+Every epic starts with its own Design planning ticket inside the epic. The producer creates it before implementation tickets, claims the epic at first dispatch so mid-flight rules apply, and dispatches the planning ticket visibly. Its `set_plan` checklist holds spec, clarify, plan, breakdown and readiness hand-off. The planner claims that ticket; the planning documents live on the epic.
 
 Write `put_document { item_id: <epic>, kind: "planning", name: "spec.md" }` with these sections, in order:
 
@@ -19,7 +19,7 @@ Write `put_document { item_id: <epic>, kind: "planning", name: "spec.md" }` with
 6. **Success criteria** `SC-001`…: measurable and technology-free. Mark each **build** (a ticket must deliver it) or **after launch** (a metric no ticket can finish).
 7. **Entities,** when data is involved: what each represents and how they relate, with no schema.
 8. **Assumptions:** the defaults you chose where the goal was silent.
-9. **Clarifications:** empty until the clarify step.
+9. **Clarifications:** empty until the clarify step. If the owner is unavailable, add **Decision gaps**: each unresolved choice, its impact, options and your recommendation; keep affected work in Planning.
 
 **Unclear points.** Choose an informed default and list it under Assumptions. Mark `[NEEDS CLARIFICATION: <question>]` only when the choice changes scope, security or UX, people could reasonably read it in different ways, and no default is reasonable. Use at most 3 markers, ranked scope, then security and privacy, then UX, then technical.
 

@@ -5,7 +5,7 @@
 
 _Adapted from GitHub Spec Kit 1.4.1.dev0 (`templates/tasks-template.md`, `templates/commands/tasks.md`), MIT licence, copyright GitHub, Inc.; see `third-party-notices.md`. Changed for Docket: tickets instead of a task file._
 
-The epic's planning ticket is created and claimed before this breakdown; its checklist holds the planning pipeline. Create implementation tickets only after the plan. There is no `tasks.md`; a ticket's steps are its checklist. Create the remaining tickets in Planning, shaped, in this order.
+The epic's Design planning ticket is created and claimed before this breakdown; its checklist holds the planning pipeline. Create implementation tickets only after the plan. There is no `tasks.md`; a ticket's steps are its checklist. Create the remaining tickets in Planning, shaped, in this order.
 
 1. **Gates.** Owner judgment becomes **Design** with human review; later tickets link with `satisfied_when: "verified"`. A question needing real time becomes **Exploration**. An agent-decidable choice goes in the plan, or becomes a Design ticket when it needs its own document and a verifier. No "approve the plan" or "reassess the checklist" tickets.
 2. **Shared changes,** only when the file-ownership map has a row with two owners: one early **Implementation** ticket that lands only those seams, switched off and additive, for this epic only. Declare its parts with `new_parts` and paths. Slices link to it `satisfied_when: "merged"`. If it would exceed the size limit, split it by seam into first-wave tickets with disjoint files. Skip it when nothing overlaps.
@@ -18,7 +18,7 @@ The epic's planning ticket is created and claimed before this breakdown; its che
    - A shared-environment deploy others wait for is its own ticket with `rollout: true`. No polish ticket.
 4. **Release:** shape the one Docket created: coverage check first, integrated journeys, whole-epic criteria, deploy and smoke. Declare the owner's accept-or-defer as a human-review item (`declare_human_review`). The checklist step is **Submit the owner packet**, never the owner's decision: Docket refuses Review while a step is open.
 
-**Calls.** Use one `apply_batch` of `create_item { type, epic, status: "planning", title, outcome_md, acceptance, shared, blocked_by }`, `link_items { type: "blocks", satisfied_when }` and `set_plan`, using `"$n"` for IDs created earlier in the batch. Then make single calls for `declare_shared_changes`, `set_checks`, `declare_human_review` and `update_item { known_gaps }` (at most 6, approved by the owner at Ready). A later split uses `create_item { split_from: { id, expected_version, move, relation } }`.
+**Calls.** For a large breakdown, script one `apply_batch` for `create_item { type, epic, status: "planning", title, outcome_md, acceptance, shared }`, then links with `satisfied_when` and plans, using `"$n"` for IDs created earlier in the batch. Make single calls for `declare_shared_changes`, `set_checks`, `declare_human_review` and `update_item { known_gaps }`; the batch cannot run those declarations, and `create_item.blocked_by` cannot set `satisfied_when`. Keep each known gap brief (at most 200 characters); put details in the ticket description. A later split uses `create_item { split_from: { id, expected_version, move, relation } }`.
 
 **Check the graph:** `dependency_subgraph { id: <epic>, depth: 3 }` should show short, wide waves: gates, shared, slices, Release. Remove any link that isn't a real "can't start until".
 
