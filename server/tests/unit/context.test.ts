@@ -561,6 +561,8 @@ describe('section 5: Workflow notes', () => {
       version_no: 2,
       content_md: '- Branch per item: tst-<n>.\n- Open PRs against main.',
       truncated: false,
+      source: 'project',
+      default_version: null,
     });
     expect(text).toContain(
       'workflow: TST v2\n  - Branch per item: tst-<n>.\n  - Open PRs against main.',

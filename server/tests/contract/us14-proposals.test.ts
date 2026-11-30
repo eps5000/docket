@@ -15,6 +15,7 @@
  *   `get_context` and the next install use it; decline isn't undoable;
  * - the three-way basis: `changed_since` when the target moved on.
  */
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { TOOL_NAMES } from '@docket/shared';
@@ -105,13 +106,17 @@ describe('get_agent_files (MCP_SPEC §5.10)', () => {
     expect(keys).toContain('agents_block');
     expect(keys.at(-1)).toBe('workflow');
     expect(files(list).every((f) => f.content === null)).toBe(true);
-    // No notes yet: no version, the empty text's hash, the project's own.
+    // No notes yet: no version, and Docket's default notes in effect (DKT-60 FR-202).
+    const starter = readFileSync(
+      new URL('../../../docs/templates/WORKFLOW-starter.md', import.meta.url),
+      'utf8',
+    );
     expect(files(list).at(-1)).toEqual({
       key: 'workflow',
       kind: 'workflow',
       version_id: null,
-      sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
-      source: 'project',
+      sha256: createHash('sha256').update(starter).digest('hex'),
+      source: 'default',
       content: null,
     });
     expect(list.text.split('\n')).toHaveLength(keys.length + 1);
@@ -128,7 +133,7 @@ describe('get_agent_files (MCP_SPEC §5.10)', () => {
     expect(one.text).toContain(`content (${shipped.length} characters, verbatim):\n${shipped}`);
 
     const notes = expectOk(await h!.call('get_agent_files', { project: 'RCP', file: 'workflow' }));
-    expect(files(notes)[0]).toMatchObject({ key: 'workflow', content: '' });
+    expect(files(notes)[0]).toMatchObject({ key: 'workflow', content: starter, source: 'default' });
   });
 
   it('refuses an unknown file and an unknown project', async () => {

@@ -1,6 +1,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
-import { AGENT_SETUP_LIMITS, parseSwitches, rulesLine, type Workflow } from '@docket/shared';
+import { Link } from 'react-router';
+import {
+  AGENT_SETUP_LIMITS,
+  parseSwitches,
+  rulesLine,
+  templateVersionLabel,
+  type AgentFileDetail,
+  type Workflow,
+} from '@docket/shared';
 import {
   Button,
   Callout,
@@ -16,6 +24,7 @@ import { apiClient } from '../../app/queryClient';
 import { HelpLink } from '../../help/HelpLink';
 import { queryKeys } from '../../lib/api';
 import { formatDay, formatStamp, isoTitle } from '../../lib/format';
+import { paths } from '../../lib/paths';
 import { runOwnerMutation, showToast } from '../../lib/undo';
 import { Markdown } from '../shared/Markdown';
 import { DiffView } from './DiffView';
@@ -28,12 +37,31 @@ import WORKFLOW_STARTER from '../../../../docs/templates/WORKFLOW-starter.md?raw
  */
 export { WORKFLOW_STARTER };
 
+const TEMPLATE_WORKFLOW = 'template:workflow';
+
 /**
  * The rules line (DKT-60 FR-103; UI_SPEC §6.7b): the switches Docket reads from
  * the saved notes and their source, in the words `get_context` uses after
  * `rules: `, plus the lines it can't read. An unsaved edit doesn't change it.
+ * While the project works from Docket's default notes (DKT-60 FR-202), the
+ * default's switches don't apply: they stay owner-only until the kit is approved.
  */
-export function workflowRules(wf: Pick<Workflow, 'content_md' | 'version_no'>) {
+export function workflowRules(
+  wf: Pick<Workflow, 'content_md' | 'version_no' | 'source' | 'default_version'>,
+) {
+  if (wf.source === 'default') {
+    const parsed = parseSwitches(null);
+    return {
+      text: [
+        `${wf.default_version ?? "Docket's default"} (no notes of its own)`,
+        'owner-only until the kit is approved',
+        `Ready by ${parsed.ready_authority.value}`,
+        `solo ${parsed.solo_mode.value}`,
+        `epic run cap ${parsed.epic_run_cap.value}`,
+      ].join(' · '),
+      unreadable: [],
+    };
+  }
   const parsed = parseSwitches(wf.content_md);
   return {
     text: rulesLine(parsed, parsed.notes === 'none' ? null : wf.version_no),
@@ -41,12 +69,34 @@ export function workflowRules(wf: Pick<Workflow, 'content_md' | 'version_no'>) {
   };
 }
 
+/** "Docket default 1.1" → "1.1". */
+const bareVersion = (label: string) => label.replace(/^Docket default /, '');
+
+/** The default notes text: the current one, and the one labelled `label` if it's still stored. */
+function defaultTexts(d: AgentFileDetail | undefined, label: string | null) {
+  if (!d) return { current: null, then: null };
+  const current = d.layers[d.effective_layer]?.versions[0]?.content ?? null;
+  const all = [...(d.layers.service?.versions ?? []), ...(d.layers.bundled?.versions ?? [])];
+  const then = label
+    ? (all.find((v) => templateVersionLabel('template:workflow', v.content) === label)?.content ??
+      null)
+    : null;
+  return { current, then };
+}
+
 /**
  * A project's **Workflow notes** (UI_SPEC §6.7b; FR-123), the top section of
  * Agent files with one project selected: a versioned Markdown editor whose
- * text agents get in `get_context` for every item in the project. Empty
- * notes offer *Start from template*, which loads the starter into the editor
- * unsaved.
+ * text agents get in `get_context` for every item in the project.
+ *
+ * DKT-60 FR-202, FR-209: a project without notes of its own shows "Using
+ * Docket's default 1.0" with the default's text and *Make it <Project>'s*,
+ * which opens the editor on that text (saving makes version 1, based on
+ * default 1.0). When the default is newer than the one the notes were based
+ * on, a callout offers *Compare*: the default's own change beside the
+ * project's notes. Notes based on no default name their reconciliation
+ * ticket, and the constitution's starter line is shown as Docket last read it.
+ * Without a default loaded, empty notes offer *Start from template*.
  */
 export function WorkflowNotes({ project, projectName }: { project: string; projectName: string }) {
   const query = useQuery({
@@ -82,6 +132,26 @@ function WorkflowBody({ wf, projectName }: { wf: Workflow; projectName: string }
   const [diffAt, setDiffAt] = useState<number | null>(null);
   const current = wf.versions[0];
   const rules = workflowRules(wf);
+  // DKT-60 FR-202, FR-209: the default's text, to start from or to compare with.
+  const usingDefault = wf.source === 'default';
+  const basedOn = current?.default_version ?? null;
+  const template = useQuery({
+    queryKey: queryKeys.agentFile(TEMPLATE_WORKFLOW),
+    queryFn: () => apiClient['agentFiles.get']({ params: { key: TEMPLATE_WORKFLOW }, query: {} }),
+    enabled: usingDefault || !!wf.default_changed,
+  });
+  const texts = defaultTexts(template.data, basedOn);
+  const [compare, setCompare] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const defaultLines = texts.current?.split(/\r?\n/) ?? [];
+  // UI_SPEC §6.7b: an onboarding with a kit waiting adds *Review the kit*.
+  const kitQuery = { project: wf.project, state: 'ready_for_review' as const };
+  const kit = useQuery({
+    queryKey: queryKeys.onboarding(kitQuery),
+    queryFn: () => apiClient['onboarding.list']({ query: kitQuery }),
+    enabled: usingDefault,
+  });
+  const kitCard = kit.data?.sessions[0] ?? null;
 
   const save = async (content_md: string): Promise<boolean> => {
     if (!editing) return false;
@@ -139,7 +209,7 @@ function WorkflowBody({ wf, projectName }: { wf: Workflow; projectName: string }
                 v{current.version_no} · {formatDay(current.created_at)}
               </span>
             )}
-            {!editing && (
+            {!editing && !usingDefault && (
               <Button
                 size="sm"
                 icon="pencil"
@@ -169,6 +239,88 @@ function WorkflowBody({ wf, projectName }: { wf: Workflow; projectName: string }
             </span>
           </Callout>
         ))}
+        {wf.default_changed && !editing && (
+          <Callout tone="info" role="status">
+            <div className="row wrap" style={{ gap: 8 }}>
+              <span className="grow" data-default-changed="">
+                Docket’s default workflow changed since {projectName}’s notes were based on it (
+                {basedOn ? bareVersion(basedOn) : '?'} →{' '}
+                {wf.default_version ? bareVersion(wf.default_version) : '?'}).
+              </span>
+              <Button size="sm" aria-expanded={compare} onClick={() => setCompare(!compare)}>
+                Compare
+              </Button>
+            </div>
+          </Callout>
+        )}
+        {compare && wf.default_changed && !editing && (
+          <div className="afwfcompare" data-default-compare="">
+            <section>
+              <h4>
+                Docket’s default {basedOn ? bareVersion(basedOn) : ''} →{' '}
+                {wf.default_version ? bareVersion(wf.default_version) : ''}
+              </h4>
+              {texts.then !== null && texts.current !== null ? (
+                <DiffView
+                  from={texts.then}
+                  to={texts.current}
+                  label={`Docket’s default Workflow notes ${basedOn ?? ''} to ${wf.default_version ?? ''}`}
+                />
+              ) : texts.current !== null ? (
+                <>
+                  <p className="src">
+                    {basedOn ?? 'The older default'} isn’t stored here any more, so this is the
+                    current default in full.
+                  </p>
+                  <Markdown text={texts.current} label="Docket’s default Workflow notes" />
+                </>
+              ) : (
+                <Skeleton lines={3} label="Loading Docket’s default" />
+              )}
+            </section>
+            <section>
+              <h4>
+                {projectName}’s notes (v{wf.version_no})
+              </h4>
+              <Markdown text={wf.content_md} label={`${projectName} Workflow notes`} />
+            </section>
+            <p className="src">
+              An agent applies only the default’s change to these notes and proposes it; you approve
+              it on Agent files.
+            </p>
+          </div>
+        )}
+        {wf.reconciliation !== undefined && (
+          <div className="src afwfline" data-not-based="">
+            <span>
+              {projectName}’s notes aren’t based on Docket’s default;{' '}
+              {wf.reconciliation ? (
+                <>
+                  reconciliation <Link to={paths.item(wf.reconciliation)}>{wf.reconciliation}</Link>
+                  .
+                </>
+              ) : (
+                'no reconciliation ticket yet.'
+              )}
+            </span>
+          </div>
+        )}
+        {wf.constitution && (
+          <div className="src afwfline" data-constitution="">
+            Constitution (<code>{wf.constitution.path}</code> on main):{' '}
+            {wf.constitution.based_on
+              ? `based on Docket starter ${wf.constitution.based_on}.`
+              : 'it names no Docket starter.'}
+          </div>
+        )}
+        {wf.constitution?.changed && (
+          <Callout tone="info" role="status">
+            <span data-constitution-changed="">
+              Docket starter {wf.constitution.current} is out; {projectName}’s constitution is based
+              on {wf.constitution.based_on}. Take it in by an amendment PR in the repo.
+            </span>
+          </Callout>
+        )}
         {editing ? (
           <div className="afedit" data-workflow-editor="">
             <InlineEditor
@@ -201,6 +353,65 @@ function WorkflowBody({ wf, projectName }: { wf: Workflow; projectName: string }
             <div className="src">
               Saving an empty text clears the notes. Every save is a version.
             </div>
+          </div>
+        ) : usingDefault ? (
+          <div className="afwfempty" data-workflow-default="">
+            <div className="row wrap" style={{ gap: 8 }}>
+              <Chip kind="info">
+                Using Docket’s default
+                {wf.default_version ? ` ${bareVersion(wf.default_version)}` : ''}
+              </Chip>
+              <span className="src">
+                Agents get Docket’s default notes, with owner-only switches until you approve{' '}
+                {projectName}’s own. Project specifics are unset.
+              </span>
+            </div>
+            <div className="row wrap" style={{ gap: 8 }}>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={texts.current === null}
+                onClick={() => {
+                  setNote('');
+                  setEditing({
+                    expected: wf.version_no,
+                    initial: texts.current ?? '',
+                    conflict: null,
+                  });
+                }}
+              >
+                Make it {projectName}’s
+              </Button>
+              <span className="src">
+                Opens the default in the editor; saving makes v{wf.version_no + 1}
+                {wf.default_version ? `, based on ${wf.default_version}` : ''}.
+              </span>
+              {kitCard && (
+                <Link to={`${paths.needsYou()}#onb-${kitCard.id}`} data-review-kit="">
+                  Review the kit
+                </Link>
+              )}
+            </div>
+            {texts.current !== null && (
+              <>
+                <Markdown
+                  text={showAll ? texts.current : defaultLines.slice(0, 12).join('\n')}
+                  label="Docket’s default Workflow notes"
+                />
+                {defaultLines.length > 12 && (
+                  <div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-expanded={showAll}
+                      onClick={() => setShowAll(!showAll)}
+                    >
+                      {showAll ? 'Show less' : `Show all ${defaultLines.length} lines`}
+                    </Button>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         ) : wf.content_md.trim() === '' ? (
           <div className="afwfempty" data-workflow-empty="">
@@ -254,6 +465,11 @@ function WorkflowBody({ wf, projectName }: { wf: Workflow; projectName: string }
                         <b>v{v.version_no}</b>
                         {i === 0 && <Chip kind="ok">Current</Chip>}
                         {v.content_md.trim() === '' && <Chip>Cleared</Chip>}
+                        {v.default_version && (
+                          <span className="src" data-based-on="">
+                            based on {v.default_version}
+                          </span>
+                        )}
                         <span className="src" title={isoTitle(v.created_at)}>
                           {v.author} · {formatStamp(v.created_at)}
                         </span>

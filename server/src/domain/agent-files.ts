@@ -64,6 +64,7 @@ import {
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { APP_VERSION } from '../version.js';
+import { constitutionNotice, reconciliationTicket } from './default-notices.js';
 import type { AgentFilesService, BundledAgentFile, ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import type { Actor, InverseOp, WriteContext } from './write.js';
@@ -629,7 +630,14 @@ function workflowOf(db: Db, project: string): Workflow {
     // DKT-60 FR-202, FR-209: no notes of its own means Docket's default applies (when loaded).
     ...(own ? { source: 'project' as const } : dflt ? { source: 'default' as const } : {}),
     ...(dflt ? { default_version: dflt } : {}),
-    ...(own ? { default_changed: defaultIsNewer(dflt, current.default_version) } : {}),
+    ...(own
+      ? {
+          default_changed: defaultIsNewer(
+            dflt,
+            current.default_version ?? basedOnDefault(current.content_md),
+          ),
+        }
+      : {}),
   };
 }
 
@@ -918,7 +926,20 @@ export function createAgentFilesService(_deps: ServiceDeps): AgentFilesService {
 
     workflow(r, input) {
       requireProject(r.db, input.key);
-      return workflowOf(r.db, input.key);
+      const wf = workflowOf(r.db, input.key);
+      // DKT-60 FR-209: notes based on no default name their reconciliation ticket, and the
+      // constitution's starter shows as the host helper last read it from main.
+      const cur = wf.versions[0];
+      const notBased =
+        wf.source === 'project' &&
+        !!cur &&
+        !(cur.default_version ?? basedOnDefault(cur.content_md));
+      const constitution = constitutionNotice(r.db, input.key, r.now);
+      return {
+        ...wf,
+        ...(notBased ? { reconciliation: reconciliationTicket(r.db, input.key) } : {}),
+        ...(constitution ? { constitution } : {}),
+      };
     },
 
     putWorkflow(w, input) {

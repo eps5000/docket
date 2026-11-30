@@ -17,8 +17,6 @@
  */
 import type { Env, Hono } from 'hono';
 import { notAvailableYet } from '@docket/shared';
-import { effectiveNotes } from '../../domain/agent-files.js';
-import { constitutionNotice, notesNotice } from '../../domain/default-notices.js';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 export function setupRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
@@ -44,18 +42,9 @@ export function setupRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void 
     return { mutation_id, file: result };
   });
 
-  // DKT-60 FR-209: the reconciliation ticket for notes not based on the default, and the
-  // constitution's starter as last read from main.
-  defineRoute(api, 'workflow.get', deps, ({ services, read, params }) => {
-    const wf = services.agentFiles.workflow(read, params);
-    const notes = notesNotice(read.db, params.key);
-    const constitution = constitutionNotice(read.db, params.key, read.now);
-    return {
-      ...wf,
-      ...(notes.not_based ? { reconciliation: notes.reconciliation } : {}),
-      ...(constitution ? { constitution } : {}),
-    };
-  });
+  defineRoute(api, 'workflow.get', deps, ({ services, read, params }) =>
+    services.agentFiles.workflow(read, params),
+  );
 
   defineRoute(api, 'workflow.put', deps, ({ services, mutate, params, body }) => {
     const { result, mutation_id } = mutate((w) =>
@@ -80,8 +69,8 @@ export function setupRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void 
   defineRoute(api, 'installs.state', deps, async ({ services, read, query }) => {
     const state = await services.installs.state(read, query);
     if (!query.project) return state;
-    const notes = effectiveNotes(read.db, query.project);
-    return { ...state, workflow: notes ? notes.source : ('none' as const) };
+    const notes = services.agentFiles.workflow(read, { key: query.project });
+    return { ...state, workflow: notes.source ?? ('none' as const) };
   });
 
   defineRoute(api, 'installs.check', deps, ({ services, read, params }) =>
