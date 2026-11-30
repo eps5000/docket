@@ -1,6 +1,6 @@
 /**
  * Workflow switches (DKT-60 FR-101, FR-102, FR-103; DKT-57 guardrails,
- * Foundation; BUILD_SPEC §5.42): the three owner settings the server reads
+ * Foundation; BUILD_SPEC §5.48): the three owner settings the server reads
  * from a project's saved Workflow notes. Prose isn't read: only a fixed block
  *
  * ```

@@ -1,6 +1,6 @@
 /**
  * Workflow switches for one project (DKT-60 FR-101, FR-102, FR-103; BUILD_SPEC
- * §5.42): the shared parser (`@docket/shared` workflow-switches) applied to the
+ * §5.48): the shared parser (`@docket/shared` workflow-switches) applied to the
  * project's saved Workflow notes. Only saved notes count: a pending proposal
  * changes nothing until the owner approves it.
  *

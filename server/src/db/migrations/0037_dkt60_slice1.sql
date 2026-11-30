@@ -1,4 +1,4 @@
--- DKT-60 slice 1 contract (DKT-63; BUILD_SPEC §4, §5.42-§5.45). Add only: no row changes.
+-- DKT-60 slice 1 contract (DKT-63; BUILD_SPEC §4, §5.48). Add only: no row changes.
 -- - `hr_items.kind`: `release_accept` for a Release's accept item (FR-108), one per Release.
 -- - `items.ready_acceptance`: the acceptance lines at the latest move to Ready (FR-109).
 -- - `items.producer`, `producer_at`, `producer_session`: an epic's recorded producer (FR-112).
