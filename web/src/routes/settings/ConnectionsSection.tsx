@@ -15,6 +15,7 @@ import {
   Skeleton,
 } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
+import { useBootstrap } from '../../app/useBootstrap';
 import { QueryState } from '../../app/QueryState';
 import { formatAgo, formatStamp, isoTitle, plural } from '../../lib/format';
 import { paths } from '../../lib/paths';
@@ -400,6 +401,8 @@ function BackupLines({ health }: { health: Health }) {
 /** Service health, the backups, the diagnostic log, and (protected mode) *Lock this browser* and *Rotate owner key*. */
 function ServiceHealthCard({ query }: { query: UseQueryResult<SettingsResponse> }) {
   const navigate = useNavigate();
+  // The running version (DKT-100 FR-014): the image's release.json, as APP_VERSION.
+  const version = useBootstrap().data?.server_version;
   const [rotating, setRotating] = useState(false);
   const lock = async () => {
     try {
@@ -427,6 +430,17 @@ function ServiceHealthCard({ query }: { query: UseQueryResult<SettingsResponse> 
       <QueryState query={query} skeleton={<Skeleton lines={4} label="Loading service health" />}>
         {(d) => (
           <dl className="kv">
+            {version && (
+              <>
+                <dt>Version</dt>
+                <dd>
+                  Docket{' '}
+                  <span className="mono" data-version>
+                    {version}
+                  </span>
+                </dd>
+              </>
+            )}
             <dt>Database</dt>
             <dd>
               <ReadyChip state={d.health.database.state} /> SQLite ·{' '}
