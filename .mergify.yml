@@ -7,9 +7,11 @@
 # a draft holding the exact combined code, and these checks are read from that draft.
 #
 # Owner decision 68 (DKT-97): up to 3 PRs share one queue draft, so one full-suite run covers the
-# batch; a batch that isn't full starts after 5 minutes. merge-batch lands the batch as one merge
-# commit whose tree is the draft's, so the main run stays tree-match. A failing batch is split
-# until the culprit is found (batch_max_failure_resolution_attempts stays at its default).
+# batch. DKT-117 / producer decision dec_01M8NMHXM202Y4JHJ3RB4KSZS8 lowers the wait to 3 minutes:
+# DKT-112 found only 2 of 13 queue runs batched two PRs, so most PRs paid the full 5-minute wait.
+# merge-batch lands the batch as one merge commit whose tree is the draft's, so the main run stays
+# tree-match. A failing batch is split until the culprit is found
+# (batch_max_failure_resolution_attempts stays at its default).
 queue_rules:
   - name: default
     queue_conditions:
@@ -20,5 +22,5 @@ queue_rules:
       - check-success=e2e
       - check-success=full-suite
     batch_size: 3
-    batch_max_wait_time: 5 min
+    batch_max_wait_time: 3 min
     merge_method: merge-batch
