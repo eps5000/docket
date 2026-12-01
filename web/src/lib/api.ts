@@ -567,6 +567,9 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'update.requested': ['updater'],
   'update.canceled': ['updater'],
   'update.finished': ['updater'],
+  // DKT-153: the epic's Planning section and status (a request moves Inbox to Planning).
+  'epic.planning_requested': ['item', 'work'],
+  'epic.planning_request_withdrawn': ['item', 'work'],
 };
 
 /** Families narrowed to the event's items when it names any. */

@@ -1,5 +1,5 @@
 /**
- * DKT-136 (BUILD_SPEC §5.52): overdue check-ins go to the producer first.
+ * DKT-136 (BUILD_SPEC §5.53): overdue check-ins go to the producer first.
  *
  * A run's declared check-in (DKT-134, `current-activity.ts`) that passes with
  * no word from the run is a coordination action, not an owner alert:

@@ -784,7 +784,7 @@ export const EVENT_TYPES = [
   'run.finished_partly',
   // DKT-134 (BUILD_SPEC §5.51): a run's declared phase and check-in, from its heartbeat or a coordinator
   'run.activity_declared',
-  // DKT-136 (BUILD_SPEC §5.52): a declared check-in passed with no word from the run, once per
+  // DKT-136 (BUILD_SPEC §5.53): a declared check-in passed with no word from the run, once per
   // check-in; it wakes the producer's wait and the relay points the run's coordinator at it
   'run.check_in_overdue',
   // The host collector (decision 49; B62): one event per batch that changed something, which
@@ -796,6 +796,10 @@ export const EVENT_TYPES = [
   'update.requested',
   'update.canceled',
   'update.finished',
+  // Planning on the epic (DKT-153; BUILD_SPEC §5.52): the owner's request for a producer to plan
+  // the epic, and its withdrawal. Docket starts no agent; coordinators read these.
+  'epic.planning_requested',
+  'epic.planning_request_withdrawn',
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

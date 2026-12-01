@@ -19,6 +19,7 @@ import { json, route } from './route.js';
 import { SHAPING_NOTE_MAX } from '../shaping.js';
 import { MIDFLIGHT_REASONS, POSTMORTEM_LIMITS, epicPostmortemInputSchema } from '../postmortem.js';
 import { itemTextSchema, labelSchema } from './types.js';
+import { PLANNING_NOTE_MAX } from '../epic-planning.js';
 
 const itemParams = input({ id: itemId });
 const itemResult = ownerMutationOutput({ item: itemSummarySchema });
@@ -142,6 +143,19 @@ export const cancelItemBody = input({
   reason: text(TEXT_LIMITS.note).optional(),
 });
 
+// ---- POST and DELETE /api/items/:id/planning-request (DKT-153) ----
+
+/**
+ * The owner's *Start planning* on an Inbox or Planning epic with no lead: a
+ * request a producer picks up (Docket starts no agent). The browser only.
+ */
+export const planningRequestBody = input({
+  expected_version: expectedVersion,
+  note: text(PLANNING_NOTE_MAX).optional(),
+});
+/** Withdraws a request nobody has picked up. */
+export const planningWithdrawBody = input({ expected_version: expectedVersion });
+
 // ---- The label page ----
 
 export const labelParams = input({ project: projectKey, name: labelNameSchema });
@@ -228,6 +242,27 @@ export const planningRoutes = {
     params: itemParams,
     query: noInput,
     body: cancelItemBody,
+    response: json(itemResult),
+    undoable: true,
+  }),
+  /** DKT-153: the owner's browser only; a script is `forbidden`. */
+  'items.planningRequest': route({
+    method: 'POST',
+    path: '/api/items/:id/planning-request',
+    group: 'planning',
+    params: itemParams,
+    query: noInput,
+    body: planningRequestBody,
+    response: json(itemResult),
+    undoable: true,
+  }),
+  'items.planningWithdraw': route({
+    method: 'DELETE',
+    path: '/api/items/:id/planning-request',
+    group: 'planning',
+    params: itemParams,
+    query: noInput,
+    body: planningWithdrawBody,
     response: json(itemResult),
     undoable: true,
   }),

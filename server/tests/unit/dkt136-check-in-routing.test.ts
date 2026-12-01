@@ -1,5 +1,5 @@
 /**
- * DKT-136 (BUILD_SPEC §5.52): overdue check-ins go to the producer first.
+ * DKT-136 (BUILD_SPEC §5.53): overdue check-ins go to the producer first.
  *
  * Timed through the domain with a test clock: a declared check-in that passes
  * with no word from the run becomes a coordination action for the epic's

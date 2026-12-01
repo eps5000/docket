@@ -136,6 +136,7 @@ import {
 import { epicReleases, releaseDetails, releaseHoldOf } from './release.js';
 import { epicMidflight, midflightByEpic, selfReadiedRows } from './midflight.js';
 import { postmortemOf } from './postmortem.js';
+import { epicPlanningOf } from './epic-planning.js';
 import { explainIdle, idleDay, idleTickets } from './idle.js';
 import { reportedBranches } from './radar.js';
 import { producersByItem, storedActivity, storedStatusUpdate } from './run-activity.js';
@@ -2173,6 +2174,8 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
       // Decision 67: an epic's Release and what holds it, or what holds a Release.
       const release = row.type === 'Epic' ? releaseDetails(r.db, [row.id]).get(row.id) : undefined;
       const releaseHold = releaseHoldOf(r.db, row);
+      // DKT-153: the epic's Planning section.
+      const planning = epicPlanningOf(r.db, row);
       return {
         item,
         children,
@@ -2199,6 +2202,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
         ...(activeBeforeStart ? { unstarted_active_epic: activeBeforeStart } : {}),
         ...(epicAdded ? { epic_midflight: epicAdded } : {}),
         ...(showPostmortem ? { epic_postmortem: postmortem } : {}),
+        ...(planning ? { epic_planning: planning } : {}),
         ...(release ? { release } : {}),
         ...(releaseHold ? { release_hold: releaseHold } : {}),
       };

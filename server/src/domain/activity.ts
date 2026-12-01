@@ -109,6 +109,9 @@ const WORK_EVENT: Record<EventType, boolean> = {
   'update.requested': false,
   'update.canceled': false,
   'update.finished': false,
+  // DKT-153: the owner asks for planning; the producer's claim is the work.
+  'epic.planning_requested': false,
+  'epic.planning_request_withdrawn': false,
 };
 
 /** The type is necessary but not sufficient: automated notes and system writes are bookkeeping. */

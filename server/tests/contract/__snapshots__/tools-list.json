@@ -718,6 +718,9 @@
             "producer_notes": {
               "type": "object"
             },
+            "planning_requested": {
+              "type": "object"
+            },
             "unshaped_epics": {
               "type": "object"
             },
