@@ -474,6 +474,7 @@ type EventType =
   | 'run.wait_flagged' | 'run.wait_cleared' | 'run.resume_ready'    // decision 45
   | 'run.finished_partly'                       // decision 61: a run exited with items left
   | 'run.activity_declared'                     // DKT-134: a declared phase and check-in (quiet: wakes no waiter)
+  | 'run.check_in_overdue'                      // DKT-136: a declared check-in passed, once per check-in (Docket's own)
   | 'grant.confirmed' | 'grant.withdrawn' | 'grant.reserved' | 'grant.reconciled' | 'grant.choice_recorded' // DKT-36
   | 'item.producer_recorded' | 'review_move.filed' | 'review_move.decided';   // DKT-60 slice 1 (§5.17)
 
@@ -1161,6 +1162,8 @@ Every problem says what's wrong, what fixes it and who acts, in the words the ow
 - the tool count (48 → 49).
 
 **Problem IDs** are `rdf_…` for a radar finding, and otherwise `<kind>:<run, link or item>` (`stale_run:run_…`, `date_risk:GF-12`, `cycle:GF-1+GF-2`, `idle_ticket:GF-1`), stable while the problem lasts.
+
+**Overdue check-ins (DKT-136; BUILD_SPEC §5.53):** kinds `check_in_overdue` (a lead's declared check-in passed with no word from it) and `missed_pickup` (a handoff to the producer nobody has acted on; the ticket reads Blocked), IDs `<kind>:<run>:<due_at>` (one per check-in). They go to the epic's producer while it is active, else the run's coordinator, so a producer reads them in `get_digest` `problems` and is woken by `run.check_in_overdue` on the change feed; the owner sees them only with neither, or after `DOCKET_PRODUCER_GRACE`. `failed_run` routes the same way. A new signal, a revised check-in, a handoff, a pickup or the run's end clears them. No tool changed.
 
 **Idle tickets (decision 62; B79; BUILD_SPEC §5.45):** kind `idle_ticket`, the owner's: "GF-1 is In progress but nobody has worked on it since Nov 20". The radar doesn't check an idle ticket's branches and a claim's overlap check doesn't count it as in flight; findings and undecided overlaps already open against it clear with "the other ticket is idle". Any call on it (a claim, an update, a report) makes it live again. No tool changed.
 

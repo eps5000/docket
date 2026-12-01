@@ -59,7 +59,7 @@ const KIND_ORDER = [
 ];
 
 /** Every kind a message may name. Anything else in a state file is refused. */
-export const KNOWN_KINDS = new Set([...KIND_ORDER, 'resume', 'partial']);
+export const KNOWN_KINDS = new Set([...KIND_ORDER, 'resume', 'partial', 'overdue']);
 
 function editKinds(summary) {
   const words = EDITED.exec(summary)?.[1];
@@ -101,6 +101,11 @@ export function classifyEvent(event) {
   if (event.type === 'run.resume_ready') {
     if (!SYSTEM_ACTORS.has(actor)) return null;
     return { kinds: ['resume'], immediate: true, expect: 'system' };
+  }
+  // DKT-136: Docket says the lead's declared check-in passed with no word from it.
+  if (event.type === 'run.check_in_overdue') {
+    if (!SYSTEM_ACTORS.has(actor)) return null;
+    return { kinds: ['overdue'], immediate: true, expect: 'system' };
   }
   // Decision 61 (B78): an implementer finished partly. Its producer hears about it.
   if (event.type === 'run.finished_partly') {
@@ -151,9 +156,19 @@ export function buildMessage({ item, kinds, implementer }) {
   }
   const resume = kinds.includes('resume');
   const partial = kinds.includes('partial');
+  const overdue = kinds.includes('overdue');
   const changes = orderKinds(kinds);
   const parts = [];
-  if (partial) {
+  if (overdue && !partial) {
+    // DKT-136: a pointer only; Docket routes the action to the epic's producer first.
+    parts.push(
+      `${item}'s implementer missed the check-in it declared in Docket, or a handoff to its producer wasn't picked up.`,
+      `Read the check-in under Problems in get_digest, then check on the implementer: if it stopped, recover or release its claim.`,
+    );
+    if (changes.length > 0)
+      parts.push(`It was also updated from the owner side (${changes.join(', ')}).`);
+    if (resume) parts.push('What it was waiting for has also cleared.');
+  } else if (partial) {
     // Decision 61: the producer that dispatched the work hears how it exited. A pointer only.
     parts.push(
       `${item} finished partly in Docket: its implementer left items with why and what would finish each.`,
@@ -176,8 +191,10 @@ export function buildMessage({ item, kinds, implementer }) {
   );
   const subject = partial
     ? `Docket: ${item} finished partly`
-    : changes.length > 0
-      ? `Docket: ${item} updated`
-      : `Docket: ${item} can resume`;
+    : overdue
+      ? `Docket: ${item} check-in overdue`
+      : changes.length > 0
+        ? `Docket: ${item} updated`
+        : `Docket: ${item} can resume`;
   return { subject, body: parts.join(' ') };
 }

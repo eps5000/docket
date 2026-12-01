@@ -25,6 +25,8 @@ export const HELP_ANCHORS = {
   'problems.orphaned_resources': 'Problems row: orphaned resources',
   'problems.unpushed_work': 'Problems row: work left in a worktree',
   'problems.parked_too_long': 'Problems row: parked for 24 h',
+  'problems.check_in_overdue': 'Problems row: a declared check-in passed (DKT-136)',
+  'problems.missed_pickup': 'Problems row: a handoff nobody picked up (DKT-136)',
   'problems.wait_missing_wake': 'Problems row: coordinator wake missing or overdue',
   'problems.dispatch_custody': 'Problems row: Orca dispatch custody',
   'problems.dispatch_resources': 'Problems row: completed Orca dispatch resources',

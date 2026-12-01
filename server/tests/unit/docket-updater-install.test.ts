@@ -21,6 +21,28 @@ const loadTool = (path: string) => import(/* @vite-ignore */ pathToFileURL(join(
 const { serve } = await loadTool('lib/updater.mjs');
 const { requestUpdaterStop } = await loadTool('lib/state.mjs');
 
+// Every install action below is a real child process (PowerShell or bash, and for an install a
+// Node child that validates the config). Nothing on these paths sleeps or retries: the harness
+// fakes Start-Sleep and the Scheduled Tasks calls. The time is process start-up, which depends on
+// runner load: a PowerShell action takes about 0.7 s on an idle host and 1.7 to 1.9 s on a loaded
+// merge-queue runner (DKT-165: 3 actions took 5,075 ms and failed vitest's 5 s default; 2 took
+// 3,876 ms; 10 took 18,385 ms). So the limit is per process, about 10x the slowest observed: a
+// stuck process is killed and named. A test's timeout covers the most processes any test runs at
+// that limit, so it never fires before a named process limit and doesn't depend on runner load.
+const PROCESS_LIMIT_MS = 20_000;
+const TEST_LIMIT_MS = 10 * PROCESS_LIMIT_MS; // the lifecycle tests run 10 actions, the most
+
+function run(label: string, executable: string, args: string[], env?: NodeJS.ProcessEnv) {
+  const result = spawnSync(executable, args, { env, encoding: 'utf8', timeout: PROCESS_LIMIT_MS });
+  if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') {
+    throw new Error(
+      `${label} did not finish within ${PROCESS_LIMIT_MS} ms and was stopped (environment or performance, not an assertion)`,
+    );
+  }
+  if (result.error) throw result.error;
+  return { code: result.status, output: result.stdout + result.stderr };
+}
+
 function isolated(test: (dir: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), 'docket updater install '));
   const resolved = realpathSync(dir);
@@ -53,41 +75,30 @@ function powershell(action: string, env: Record<string, string>, expect = 'Insta
     '-File',
     psHarness,
   ];
-  const result = spawnSync(executable, args, {
-    env: {
-      ...process.env,
-      ...env,
-      MANAGE_SCRIPT: join(tool, 'manage.ps1'),
-      TEST_NODE: process.execPath,
-      TEST_ACTION: action,
-      TEST_EXPECT: expect,
-    },
-    encoding: 'utf8',
+  return run(`PowerShell ${action}`, executable, args, {
+    ...process.env,
+    ...env,
+    MANAGE_SCRIPT: join(tool, 'manage.ps1'),
+    TEST_NODE: process.execPath,
+    TEST_ACTION: action,
+    TEST_EXPECT: expect,
   });
-  if (result.error) throw result.error;
-  return { code: result.status, output: result.stdout + result.stderr };
 }
 
 function launch(configPath: string, log: string, fakeNode: string) {
   const executable = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
-  const result = spawnSync(
-    executable,
-    [
-      '-NoProfile',
-      ...(process.platform === 'win32' ? ['-ExecutionPolicy', 'Bypass'] : []),
-      '-File',
-      join(tool, 'launch.ps1'),
-      '-Node',
-      fakeNode,
-      '-Config',
-      configPath,
-      '-Log',
-      log,
-    ],
-    { encoding: 'utf8' },
-  );
-  if (result.error) throw result.error;
-  return { code: result.status, output: result.stdout + result.stderr };
+  return run('PowerShell launcher', executable, [
+    '-NoProfile',
+    ...(process.platform === 'win32' ? ['-ExecutionPolicy', 'Bypass'] : []),
+    '-File',
+    join(tool, 'launch.ps1'),
+    '-Node',
+    fakeNode,
+    '-Config',
+    configPath,
+    '-Log',
+    log,
+  ]);
 }
 
 function shell(path: string, contents: string) {
@@ -95,79 +106,71 @@ function shell(path: string, contents: string) {
 }
 
 function linux(action: string, env: Record<string, string>, args: string[]) {
-  const result = spawnSync(
+  return run(
+    `Linux ${action}`,
     'bash',
     ['-c', '. "$INSTALL_SCRIPT"; run_install "$@"', 'test', action, ...args],
-    {
-      env: { ...process.env, ...env, INSTALL_SCRIPT: join(tool, 'linux', 'install.sh') },
-      encoding: 'utf8',
-    },
+    { ...process.env, ...env, INSTALL_SCRIPT: join(tool, 'linux', 'install.sh') },
   );
-  if (result.error) throw result.error;
-  return { code: result.status, output: result.stdout + result.stderr };
 }
 
-describe('updater installation with fake service commands', () => {
-  it(
-    'Windows owns a copied config and state, updates changed settings, and retains only logs',
-    () =>
-      isolated((dir) => {
-        const source = join(dir, 'source config.json');
-        const app = join(dir, 'install with spaces');
-        const task = join(dir, 'fake-task.json');
-        const calls = join(dir, 'calls.txt');
-        config(source);
-        writeFileSync(calls, '');
-        const env = {
-          INSTALL_ROOT: app,
-          SOURCE_CONFIG: source,
-          FAKE_TASK_STATE: task,
-          FAKE_CALLS: calls,
-        };
+describe('updater installation with fake service commands', { timeout: TEST_LIMIT_MS }, () => {
+  it('Windows owns a copied config and state, updates changed settings, and retains only logs', () =>
+    isolated((dir) => {
+      const source = join(dir, 'source config.json');
+      const app = join(dir, 'install with spaces');
+      const task = join(dir, 'fake-task.json');
+      const calls = join(dir, 'calls.txt');
+      config(source);
+      writeFileSync(calls, '');
+      const env = {
+        INSTALL_ROOT: app,
+        SOURCE_CONFIG: source,
+        FAKE_TASK_STATE: task,
+        FAKE_CALLS: calls,
+      };
 
-        const first = powershell('Install', env);
-        expect(first.code, first.output).toBe(0);
-        expect(first.output).not.toContain('test-secret-token');
-        const installed = jsonFile(join(app, 'config.json'));
-        expect(installed.stateDir).toBe(join(app, 'state'));
-        expect(readFileSync(source, 'utf8')).toContain('test-secret-token');
-        expect(powershell('Install', env).output).toContain('no changes');
-        expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(1);
-        expect(powershell('Status', env)).toMatchObject({ code: 0 });
+      const first = powershell('Install', env);
+      expect(first.code, first.output).toBe(0);
+      expect(first.output).not.toContain('test-secret-token');
+      const installed = jsonFile(join(app, 'config.json'));
+      expect(installed.stateDir).toBe(join(app, 'state'));
+      expect(readFileSync(source, 'utf8')).toContain('test-secret-token');
+      expect(powershell('Install', env).output).toContain('no changes');
+      expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(1);
+      expect(powershell('Status', env)).toMatchObject({ code: 0 });
 
-        const inside = join(app, 'state', 'source config.json');
-        config(inside);
-        const insideInstall = powershell('Install', { ...env, SOURCE_CONFIG: inside });
-        expect(insideInstall.code).toBe(1);
-        expect(insideInstall.output).toContain('outside the owned install root');
-        expect(existsSync(inside)).toBe(true);
-        expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(1);
+      const inside = join(app, 'state', 'source config.json');
+      config(inside);
+      const insideInstall = powershell('Install', { ...env, SOURCE_CONFIG: inside });
+      expect(insideInstall.code).toBe(1);
+      expect(insideInstall.output).toContain('outside the owned install root');
+      expect(existsSync(inside)).toBe(true);
+      expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(1);
 
-        writeFileSync(join(app, 'state', 'stale.json'), '{}');
-        writeFileSync(join(app, 'updater.log'), 'safe log line\n');
-        config(source, 'http://127.0.0.1:7439');
-        const updated = powershell('Install', env);
-        expect(updated.code).toBe(0);
-        expect(updated.output).not.toContain('test-secret-token');
-        expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(2);
-        expect(jsonFile(join(app, 'config.json')).url).toBe('http://127.0.0.1:7439');
-        expect(existsSync(join(app, 'state', 'stale.json'))).toBe(false);
+      writeFileSync(join(app, 'state', 'stale.json'), '{}');
+      writeFileSync(join(app, 'updater.log'), 'safe log line\n');
+      config(source, 'http://127.0.0.1:7439');
+      const updated = powershell('Install', env);
+      expect(updated.code).toBe(0);
+      expect(updated.output).not.toContain('test-secret-token');
+      expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(2);
+      expect(jsonFile(join(app, 'config.json')).url).toBe('http://127.0.0.1:7439');
+      expect(existsSync(join(app, 'state', 'stale.json'))).toBe(false);
 
-        const failedStatus = powershell('Status', { ...env, FAKE_STATUS_FAIL: '1' });
-        expect(failedStatus.code).toBe(1);
-        expect(failedStatus.output).toContain('scheduler unavailable');
-        expect(powershell('Disable', env).code).toBe(0);
-        expect(powershell('Remove', env).code).toBe(0);
-        expect(powershell('Verify', env, 'Removed').code).toBe(0);
-        expect(existsSync(task)).toBe(false);
-        expect(existsSync(join(app, 'config.json'))).toBe(false);
-        expect(existsSync(join(app, 'state'))).toBe(false);
-        expect(readFileSync(join(app, 'updater.log'), 'utf8')).toBe('safe log line\n');
-        expect(readFileSync(source, 'utf8')).toContain('test-secret-token');
-        expect(powershell('Remove', env).code).toBe(0);
-      }),
-    30_000,
-  );
+      const failedStatus = powershell('Status', { ...env, FAKE_STATUS_FAIL: '1' });
+      expect(failedStatus.code).toBe(1);
+      expect(failedStatus.output).toContain('scheduler unavailable');
+      expect(powershell('Disable', env).code).toBe(0);
+      expect(powershell('Remove', env).code).toBe(0);
+      expect(powershell('Verify', env, 'Removed').code).toBe(0);
+      expect(existsSync(task)).toBe(false);
+      expect(existsSync(join(app, 'config.json'))).toBe(false);
+      expect(existsSync(join(app, 'state'))).toBe(false);
+      expect(readFileSync(join(app, 'updater.log'), 'utf8')).toBe('safe log line\n');
+      expect(readFileSync(source, 'utf8')).toContain('test-secret-token');
+      expect(powershell('Remove', env).code).toBe(0);
+    }));
 
   it('Windows launcher redacts a configured credential from a failing dependency', () =>
     isolated((dir) => {
