@@ -25,6 +25,7 @@ const OWN = 'run_01M8N2H5D2EP6R9XX76S4B2VET';
 const START = Date.parse('2026-11-30T03:00:00.000Z');
 const COMPOSE_DIR = 'C:/Docket/docker';
 const CONFIG = 'C:/cfg/config.json';
+const PROD_CONTAINER_ID = 'prod-container-1';
 
 type Census = {
   open: { item_id: string; id: string; is_lead: number; state: string }[];
@@ -79,6 +80,7 @@ function fakeHost(over: Record<string, unknown> = {}) {
     ghFails: false,
     digest: DIGEST as string | null,
     live: `ghcr.io/eps5000/docket@${OLD_DIGEST}`,
+    containerId: PROD_CONTAINER_ID,
     journal: JSON.stringify({ entries: Array.from({ length: 31 }, (_, i) => ({ idx: i })) }) as
       string | null,
     snapshot:
@@ -168,6 +170,7 @@ function fakeHost(over: Record<string, unknown> = {}) {
         if (name === 'docket-dev') return ok(h.devRestarts + '\n');
         if (fmt === '{{.State.Running}} {{.State.Status}}') return ok('false exited\n');
         if (fmt === '{{.Config.Image}}') return ok((h.swapped ? h.afterImage : h.live) + '\n');
+        if (fmt === '{{.Id}}') return ok(h.containerId + '\n');
         if (fmt === '{{.Image}}') return ok('sha256:oldimageid\n');
         return ok(
           `${h.swapped ? h.afterImage : h.live}|sha256:${h.swapped ? 'newimageid' : 'oldimageid'}|running|${h.swapped ? h.afterRestarts : '0'}\n`,
@@ -234,7 +237,9 @@ function fakeHost(over: Record<string, unknown> = {}) {
           if (!h.backupOk) return fail('disk full');
           if (h.loseBackup) h.backups = [];
           h.backups = [...h.backups, 'docket-2026-11-30.tar.gz'];
-          return ok('Backup written and verified: /data/backups/docket-2026-11-30.tar.gz\n');
+          return ok(
+            `${args.includes('--stage') ? 'Stage backup' : 'Backup'} written and verified: /data/backups/docket-2026-11-30.tar.gz\n`,
+          );
         }
         const sh = args[args.length - 1] ?? '';
         if (sh.startsWith('ls')) return ok(h.backups.join('\n'));
@@ -426,19 +431,8 @@ describe('deploy: the happy path', () => {
 });
 
 describe('stage: review candidate on the dev copy only', () => {
-  const stageBackup = {
-    backups: ['docket-2026-11-30.tar.gz'],
-    receipt: JSON.stringify({
-      volume: {
-        last_archive: 'docket-2026-11-30.tar.gz',
-        last_success_at: '2026-11-30T02:58:00.000Z',
-        last_error: null,
-      },
-    }),
-  };
-
-  it('reuses a recent verified backup, restores and smokes docket-dev without production writes', async () => {
-    const { code, h } = await deploy(stageBackup, { stageOnly: true });
+  it('writes one verified archive, restores and smokes docket-dev without other production changes', async () => {
+    const { code, h } = await deploy({}, { stageOnly: true });
     expect(code).toBe(0);
     expect(last(h)).toMatchObject({
       stage: 'result',
@@ -452,9 +446,12 @@ describe('stage: review candidate on the dev copy only', () => {
     });
     expect(lines(h).find((l) => l.stage === 'backup')).toMatchObject({
       result: 'pass',
-      data: { reused: true, at: '2026-11-30T02:58:00.000Z' },
+      data: { stageOnly: true, archive: 'docket-2026-11-30.tar.gz' },
     });
-    expect(last(h).data?.backup_at).toBe('2026-11-30T02:58:00.000Z');
+    expect(lines(h).find((l) => l.stage === 'backup')?.detail).toContain(
+      'stage wrote one backup archive',
+    );
+    expect(h.backups).toEqual(['docket-2026-11-29.tar.gz', 'docket-2026-11-30.tar.gz']);
     const productionExecs = h.calls.filter((c: string) =>
       /^docker exec (?:-w \/app\/server )?docket /.test(c),
     );
@@ -463,12 +460,16 @@ describe('stage: review candidate on the dev copy only', () => {
       productionExecs.every((c: string) =>
         c.includes('node -e')
           ? c.includes('readonly:true')
-          : /docker exec docket sh -c (cat|ls|stat) /.test(c),
+          : c === 'docker exec docket docket backup now --stage' ||
+            /docker exec docket sh -c (ls|stat) /.test(c),
       ),
     ).toBe(true);
     expect(h.calls.some((c: string) => c.startsWith('docker cp docket:/data/backups/'))).toBe(true);
     expect(Object.keys(h.written)).toHaveLength(0);
     expect(h.calls.some((c: string) => c.includes('docket-data:/data'))).toBe(false);
+    expect(h.live).toBe(`ghcr.io/eps5000/docket@${OLD_DIGEST}`);
+    expect(h.containerId).toBe(PROD_CONTAINER_ID);
+    expect(h.census).toEqual(baseCensus());
     expect(h.calls.some((c: string) => c.includes('docker run -d --name docket-dev'))).toBe(true);
     expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
     expect(
@@ -496,35 +497,19 @@ describe('stage: review candidate on the dev copy only', () => {
   });
 
   it('refreshes docket-dev even when production already runs the candidate digest', async () => {
-    const { code, h } = await deploy({ ...stageBackup, live: REF }, { stageOnly: true });
+    const { code, h } = await deploy({ live: REF }, { stageOnly: true });
     expect(code).toBe(0);
     expect(last(h).result).toBe('staged');
-    expect(h.calls.some((c: string) => c.includes('docket backup now'))).toBe(false);
+    expect(h.calls.some((c: string) => c.includes('docket backup now --stage'))).toBe(true);
     expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
   });
 
-  it.each([
-    ['missing', { backups: [], receipt: stageBackup.receipt }],
-    [
-      'stale',
-      {
-        ...stageBackup,
-        receipt: JSON.stringify({
-          volume: {
-            last_archive: 'docket-2026-11-30.tar.gz',
-            last_success_at: '2026-11-30T02:49:00.000Z',
-            last_error: null,
-          },
-        }),
-      },
-    ],
-  ])('holds on a %s backup without touching production', async (_case, backup) => {
-    const { code, h } = await deploy(backup, { stageOnly: true });
+  it('holds when the fresh backup fails, without touching the dev or live containers', async () => {
+    const { code, h } = await deploy({ backupOk: false }, { stageOnly: true });
     expect(code).toBe(2);
     expect(last(h).data?.stage).toBe('backup');
-    expect(
-      h.calls.some((c: string) => c.includes('docket backup now') || c.includes('docker cp')),
-    ).toBe(false);
+    expect(h.calls.some((c: string) => c.includes('docket backup now --stage'))).toBe(true);
+    expect(h.calls.some((c: string) => c.includes('docker cp'))).toBe(false);
     expect(Object.keys(h.written)).toHaveLength(0);
     expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
   });
@@ -1068,16 +1053,7 @@ describe('the command line', () => {
   });
 
   it('routes stage to the dev-copy flow and never swaps production', async () => {
-    const { h, sys } = fakeHost({
-      backups: ['docket-2026-11-30.tar.gz'],
-      receipt: JSON.stringify({
-        volume: {
-          last_archive: 'docket-2026-11-30.tar.gz',
-          last_success_at: '2026-11-30T02:58:00.000Z',
-          last_error: null,
-        },
-      }),
-    });
+    const { h, sys } = fakeHost();
     expect(await main(['stage', '--sha', SHA], sys)).toBe(0);
     expect(last(h).result).toBe('staged');
     expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);

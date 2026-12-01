@@ -5,6 +5,7 @@
  *   docket owner-key        print the owner key (for the Unlock screen)
  *   docket agent-token      print the agent bearer token
  *   docket backup now       take a verified backup now (also the extra copy, if set)
+ *   docket backup now --stage  take an archive only for dev staging
  *   docket restore <file>   restore a backup; refuses while the server runs
  *   docket checksums        print item, event and document checksums (SC-008 checks)
  *   docket export           write every owner table as JSON plus the documents to one
@@ -16,6 +17,7 @@
  * Only `owner-key` and `agent-token` print a secret, and only when asked.
  */
 import { realpathSync } from 'node:fs';
+import Database from 'better-sqlite3';
 import { fileURLToPath } from 'node:url';
 import { SecretStore, ensureDataDirs, loadConfig } from '../config.js';
 import { migrateDb, openDb } from '../db/client.js';
@@ -34,6 +36,7 @@ const USAGE = `Usage:
   docket owner-key            Print the owner key
   docket agent-token          Print the agent bearer token
   docket backup now           Take a verified backup now
+  docket backup now --stage   Take one archive without changing source data or backup status
   docket restore <file>       Restore a backup (stop the service first)
   docket checksums            Print item, event and document checksums
   docket export [--out <file>]
@@ -67,8 +70,15 @@ export async function main(argv: string[]): Promise<number> {
   const readOnlyIndex = args.indexOf('--read-only-source');
   const readOnlySource = readOnlyIndex !== -1;
   if (readOnlySource) args.splice(readOnlyIndex, 1);
+  const stageIndex = args.indexOf('--stage');
+  const stageOnly = stageIndex !== -1;
+  if (stageOnly) args.splice(stageIndex, 1);
   const [command, sub, ...rest] = args;
   const config = loadConfig(process.env, { dataDir });
+  if (stageOnly && (command !== 'backup' || sub !== 'now')) {
+    err('--stage is only valid with docket backup now.');
+    return 2;
+  }
   if (readOnlySource && command !== 'export') {
     err('--read-only-source is only valid with docket export.');
     return 2;
@@ -84,17 +94,23 @@ export async function main(argv: string[]): Promise<number> {
 
     case 'backup': {
       if (sub !== 'now' || rest.length > 0) break;
-      ensureDataDirs(config);
-      const db = openDb(config.paths.db);
+      if (!stageOnly) ensureDataDirs(config);
+      const db = stageOnly ? null : openDb(config.paths.db);
+      const sqlite =
+        db?.sqlite ?? new Database(config.paths.db, { readonly: true, fileMustExist: true });
       try {
-        migrateDb(db);
+        if (db) migrateDb(db);
         const result = await runBackup({
           config,
-          sqlite: db.sqlite,
+          sqlite,
           clock: () => new Date(),
           log: () => {},
+          stageOnly,
         });
-        out(`Backup written and verified: ${result.archive_path}`);
+        out(
+          `${stageOnly ? 'Stage backup' : 'Backup'} written and verified: ${result.archive_path}`,
+        );
+        if (stageOnly) return 0;
         out(`Kept ${config.backupKeepDays} days in ${config.paths.backups}.`);
         if (result.extra_copy?.ok) out(`Extra copy: ${result.extra_copy.path}`);
         if (result.extra_copy && !result.extra_copy.ok) {
@@ -106,7 +122,7 @@ export async function main(argv: string[]): Promise<number> {
         }
         return 0;
       } finally {
-        db.sqlite.close();
+        sqlite.close();
       }
     }
 

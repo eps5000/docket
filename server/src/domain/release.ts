@@ -327,7 +327,7 @@ export function assertReleaseClear(
 // ---- Creating ----
 
 const RELEASE_DESCRIPTION = (epic: string) =>
-  `The closing ticket of ${epic}: it owns integrated journeys, deploy, smoke and evidence. It waits for every other epic ticket and finishes with no open bugs, unsettled gaps or partial exits, and its checklist done. Review reasons, in order: substantial UI the owner must experience (not small measurable fixes); combined feature behavior the owner must judge (not ticket count); personal risk acceptance (not agent-verifiable risk). Use the first match, or no review. See the producer release reference for guidance. When review is declared, stage the candidate on docket-dev from a verified production backup at most ten minutes old; the packet first step names its container, URL and version. Production waits for owner acceptance. Shape the checklist with the epic.`;
+  `The closing ticket of ${epic}: it owns integrated journeys, deploy, smoke and evidence. It waits for every other epic ticket and finishes with no open bugs, unsettled gaps or partial exits, and its checklist done. Review reasons, in order: substantial UI the owner must experience (not small measurable fixes); combined feature behavior the owner must judge (not ticket count); personal risk acceptance (not agent-verifiable risk). Use the first match, or no review. See the producer release reference for guidance. When review is declared, stage the candidate on docket-dev with a fresh verified backup; the packet first step names its container, URL and version. Stage writes only that backup archive in production. Production waits for owner acceptance. Shape the checklist with the epic.`;
 
 /**
  * Create the epic's Release in this write: "Release <epic title>" in Inbox,

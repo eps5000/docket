@@ -6,14 +6,14 @@
  *   target, ci, image, expect      what to deploy and what it must look like
  *   gate:start, preflight           deploy checks the compose pin; stage skips it
  *   gate:pull, pull                 the candidate image, verified by digest
- *   gate:backup, backup             deploy creates one; stage reads a recent one
+ *   gate:backup, backup             a verified backup; stage writes only its archive
  *   gate:dev, dev                   the candidate on the dev copy of that backup
  *   gate:swap, swap, readback       production changes; then read it back
  *
  * Gates are re-read before every stage that acts. Exit 0 deployed, 10 nothing to
  * do, 2 held, 3 rolled back, or 4 rollback failed.
  */
-import { recentBackup, takeBackup } from './backup.mjs';
+import { takeBackup } from './backup.mjs';
 import { baselineOf } from './census.mjs';
 import { devStage } from './dev-stage.mjs';
 import { ciState, expectedAt, imageDigest, resolveCommit } from './expect.mjs';
@@ -173,15 +173,13 @@ export async function runDeploy(sys, cfg, opts = {}) {
     line('expect', 'pass', `migrations ${expected.migrations}, tools ${expected.tools}`, expected);
 
     await gate('backup');
-    const backup = await step('backup', () =>
-      stageOnly ? recentBackup(sys, cfg) : takeBackup(sys, cfg),
-    );
+    const backup = await step('backup', () => takeBackup(sys, cfg, { stageOnly }));
     summary.backup = backup.archive;
     summary.backup_at = backup.at ?? new Date(sys.now()).toISOString();
     line(
       'backup',
       'pass',
-      `${stageOnly ? 'reused verified' : 'created verified'} ${backup.archive} (${backup.bytes} bytes); ${backup.prior} earlier backups kept`,
+      `${stageOnly ? 'stage wrote one backup archive to production backup folder and nothing else:' : 'created verified'} ${backup.archive} (${backup.bytes} bytes); ${backup.prior} earlier backups kept`,
       backup,
     );
 

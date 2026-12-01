@@ -390,6 +390,27 @@ describe('restore (BUILD_SPEC §5.13; SC-008)', () => {
     expect(out.join('')).not.toContain(s.runtime.secrets.agentToken());
   });
 
+  it('stage backup leaves source rows and backup metadata unchanged and adds one archive', async () => {
+    const extra = join(tmp.dir, 'extra');
+    mkdirSync(extra);
+    const s = server({ DOCKET_BACKUP_EXTRA_DIR: extra }, join(tmp.dir, 'stage-data'));
+    loadSampleSeed(s.runtime.db, { now: NOW, docsDir: s.runtime.config.paths.docs });
+    const before = checksumsOf(s.dataDir);
+    const backupDir = join(s.dataDir, 'backups');
+    const filesBefore = readdirSync(backupDir);
+    const statusPath = join(backupDir, 'status.json');
+    const statusBefore = existsSync(statusPath) ? readFileSync(statusPath) : null;
+    await s.runtime.close();
+
+    expect(await cli(['backup', 'now', '--stage', '--data-dir', s.dataDir])).toBe(0);
+    expect(checksumsOf(s.dataDir)).toEqual(before);
+    const added = readdirSync(backupDir).filter((name) => !filesBefore.includes(name));
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatch(/^docket-.*\.tar\.gz$/);
+    expect(existsSync(statusPath) ? readFileSync(statusPath) : null).toEqual(statusBefore);
+    expect(readdirSync(extra)).toEqual([]);
+  }, 15_000);
+
   it('refuses while the server is running, and changes nothing', async () => {
     const s = seeded();
     const archive = await backupOf(s);
