@@ -466,20 +466,30 @@ export async function collect(ctx, options = {}) {
         }
       }),
     );
-  if (urgent.length && !signal?.aborted && Date.now() - started < limits.maxMs) {
-    inspect(await statBatch(urgent.slice(0, STAT_BATCH)));
-  }
+  // Give newly listed files and historical backfill slots in the same bounded
+  // metadata batch. A slow unfinished new file must not monopolize the scan.
+  let urgentBatch = urgent.slice(0, STAT_BATCH / 2);
   // Leave time to read and post after metadata discovery. One batch may cross
   // this deadline, but the next pass resumes after every attempted member.
   const scanUntil = started + limits.maxMs * 0.5;
-  while (scanned < regular.length && !signal?.aborted && Date.now() < scanUntil) {
+  while (
+    (urgentBatch.length || scanned < regular.length) &&
+    !signal?.aborted &&
+    Date.now() < (urgentBatch.length ? started + limits.maxMs : scanUntil)
+  ) {
     const batch = Array.from(
-      { length: Math.min(STAT_BATCH, regular.length - scanned) },
+      { length: Math.min(STAT_BATCH - urgentBatch.length, regular.length - scanned) },
       (_, index) => regular[(startAt + scanned + index) % regular.length],
     );
-    inspect(await statBatch(batch));
+    const [urgentResults, regularResults] = await Promise.all([
+      statBatch(urgentBatch),
+      statBatch(batch),
+    ]);
+    inspect(urgentResults);
+    inspect(regularResults);
     scanned += batch.length;
-    scanAfter = batch.at(-1).id;
+    if (batch.length) scanAfter = batch.at(-1).id;
+    urgentBatch = [];
   }
   // One file can spend the pass's byte, record or time budget. Alternating the
   // starting end gives recent sessions bounded latency without starving the

@@ -147,9 +147,14 @@ const codexCount = (last: unknown, total: unknown, at = AT) => ({
 
 const virtualLogs = (statDelayMs = 0) => {
   const files = new Map<string, { bytes: Buffer; mtimeMs: number; ino: number }>();
-  const add = (name: string, id: string, mtimeMs: number) => {
+  const add = (name: string, id: string, mtimeMs: number, turns = 1) => {
     files.set(join(roots.claude, name), {
-      bytes: Buffer.from(`${JSON.stringify(claudeLine(id, usage(1, 2)))}\n`),
+      bytes: Buffer.from(
+        Array.from(
+          { length: turns },
+          (_, i) => `${JSON.stringify(claudeLine(turns === 1 ? id : `${id}_${i}`, usage(1, 2)))}\n`,
+        ).join(''),
+      ),
       mtimeMs,
       ino: files.size + 1,
     });
@@ -439,12 +444,14 @@ describe('reading incrementally', () => {
     const before = await pass(undefined, limits);
     expect(before.records).toHaveLength(5);
     expect((before.state as { scan_after?: string }).scan_after).toMatch(/^[0-9a-f]{16}$/);
-    add(recentName, 'recent_gameflow', Date.parse('2026-11-21T00:00:00.000Z'));
+    add(recentName, 'recent_gameflow', Date.parse('2026-11-21T00:00:00.000Z'), 20);
     const first = await pass(before.state, limits);
     const second = await pass(first.state, limits);
     const keys = [...first.records, ...second.records].map((record) => record.key);
-    expect(keys).toContain('claude-code:recent_gameflow');
+    expect(keys.some((key) => key.startsWith('claude-code:recent_gameflow_'))).toBe(true);
     expect(keys.some((key) => key.startsWith('claude-code:old_'))).toBe(true);
+    expect((second.state as { pending_new?: string[] }).pending_new).toHaveLength(1);
+    expect((second.state as { scan_after?: string }).scan_after).toMatch(/^[0-9a-f]{16}$/);
     expect(JSON.stringify(second.state)).not.toContain(recentName);
   }, 20_000);
 
