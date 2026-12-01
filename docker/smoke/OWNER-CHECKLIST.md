@@ -29,13 +29,14 @@ Repeated RCP-32 identifies different disposable instances.
       disposable instance before any `prepare`, `check`, or `pdf` write.
 - [ ] Record only hashes and presence for default user Codex config/auth, default Claude
       config/auth including `.claude.json`, and relevant project MCP files. Do not copy,
-      print, edit, or restore those files. If a default hash changes, stop and preserve
-      evidence for owner recovery rather than overwriting concurrent state.
+      print, edit, or restore those files. Attribute Codex config hash drift against the
+      attempt window and concurrent worktree creation times (Codex adds trust sections).
+      Stop on unexplained drift; preserve evidence rather than overwriting concurrent state.
 
 ## 1. Installed Codex CLI
 
-- [ ] Follow [codex.md](codex.md) with task-only startup and already available isolated
-      auth. Stop if isolated auth or the invocation-scoped route cannot be proved.
+- [ ] Follow [codex.md](codex.md) with its installed login and invocation-scoped MCP route.
+      Stop if the actual process route cannot be proved.
 - [ ] Record the new item ID, client identity, Docket run ID, six smoke PASS/FAIL lines,
       and the claim, plan, first step, readback, and release receipts.
 - [ ] **V1:** Observe an interactive open session across the idle window; record live or
@@ -44,8 +45,9 @@ Repeated RCP-32 identifies different disposable instances.
 
 ## 2. Installed Claude Code
 
-- [ ] Follow [claude-code.md](claude-code.md). `CLAUDE_CONFIG_DIR` plus strict task-only
-      MCP is a candidate that needs invocation-scoped startup proof and isolated auth.
+- [ ] Follow [claude-code.md](claude-code.md) using its existing login. The task-only
+      `CLAUDE_CONFIG_DIR` auth check returned `loggedIn: false`; the default-file write
+      concern must be settled before another installed Claude invocation.
 - [ ] Record the same item, identity, run, six checks, and tool receipts as step 1.
 - [ ] **V1:** Observe an interactive idle window. **V3:** Observe the relevant expansion
       behavior without exposing a token. **V6:** Observe what reaches the model. **V7:**
@@ -64,11 +66,10 @@ Repeated RCP-32 identifies different disposable instances.
 
 ## 4. Orca Claude worker
 
-- [ ] Ask the DKT-1 producer for a **separate supervised Claude Dispatch** only after an
-      invocation-scoped startup route is proved. A standard Orca worker launch has no
-      per-worker environment flag and does not isolate Claude automatically.
-- [ ] Follow [orca-claude.md](orca-claude.md). Stop if isolated auth is absent, routing is
-      uncertain, or default `.claude.json` changes.
+- [ ] Ask the DKT-1 producer for a **separate supervised Claude Dispatch** with the exact
+      worker-process SDK route. A standard Orca launch does not prove MCP routing.
+- [ ] Follow [orca-claude.md](orca-claude.md). Stop if routing is uncertain or default
+      `.claude.json` has unexplained drift.
 - [ ] Record the item, worker/Dispatch identity, run, six checks, and actual tool receipts.
       This surface and its V1–V3/V6/V7 observations remain **Not verified** until then.
 
