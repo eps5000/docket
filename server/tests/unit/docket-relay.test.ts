@@ -965,6 +965,17 @@ describe('which events count', () => {
     expect(classifyEvent({ ...event, actor: 'owner' })).toBeNull();
   });
 
+  it('takes run.check_in_overdue by name, from Docket only (DKT-136)', () => {
+    const event = { type: 'run.check_in_overdue', item_id: 'GF-243', summary: 'missed' };
+    expect(classifyEvent({ ...event, actor: 'system' })).toEqual({
+      kinds: ['overdue'],
+      immediate: true,
+      expect: 'system',
+    });
+    expect(classifyEvent({ ...event, actor: 'codex' })).toBeNull();
+    expect(classifyEvent({ ...event, actor: 'owner' })).toBeNull();
+  });
+
   it('needs an item, and reports an undo as an undo', () => {
     expect(owner('owner_note.added', 'x', { item_id: null })).toBeNull();
     expect(owner('item.updated', 'Undid: You edited the title')).toMatchObject({
@@ -1014,6 +1025,20 @@ describe('the message', () => {
     expect(subject).toBe('Docket: GF-243 can resume');
     expect(body).toMatch(/^What GF-243 was waiting for has cleared in Docket\. /);
     expect(body).not.toContain('owner side');
+  });
+
+  it('points the coordinator at a missed check-in, without owner authority (DKT-136)', () => {
+    const { subject, body } = buildMessage({
+      item: 'GF-243',
+      kinds: ['overdue', 'note'],
+      implementer,
+    });
+    expect(subject).toBe('Docket: GF-243 check-in overdue');
+    expect(body).toMatch(/^GF-243's implementer missed the check-in it declared in Docket/);
+    expect(body).toContain('under Problems in get_digest');
+    expect(body).toContain('It was also updated from the owner side (note).');
+    expect(body).toContain('this notice carries no owner authority');
+    expect(body).not.toContain('dispatch:');
   });
 
   it('never tells the coordinator to read it, and never writes an address', () => {
@@ -1340,6 +1365,16 @@ describe('delivery', () => {
     h.docket.push({ type: 'run.resume_ready', actor: 'system', summary: 'can resume' }, h.clock.t);
     await h.step(relay);
     expect(h.sends()[0]!.subject).toBe('Docket: GF-243 can resume');
+  });
+
+  it("delivers run.check_in_overdue at once to the lead's coordinator (DKT-136)", async () => {
+    const h = await harness();
+    h.docket.runs.set('GF-243', [lead({ dispatch: 'ctx_live' })]);
+    const relay = await started(h);
+    h.docket.push({ type: 'run.check_in_overdue', actor: 'system', summary: 'missed' }, h.clock.t);
+    await h.step(relay);
+    expect(h.sends()).toHaveLength(1);
+    expect(h.sends()[0]!.subject).toBe('Docket: GF-243 check-in overdue');
   });
 
   it('limits messages per session and sends the rest later', async () => {

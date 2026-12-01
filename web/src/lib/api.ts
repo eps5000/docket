@@ -478,6 +478,7 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'run.finished_partly': RUNS,
   // DKT-134: the run's current activity reading.
   'run.activity_declared': RUNS,
+  'run.check_in_overdue': RUNS,
   'run.resumed': RUNS,
   'run.unpushed_handled': ['item', 'needsYou', 'bootstrap', 'workspaces'],
   'resource.declared': ['item', 'agents', 'workspaces'],
