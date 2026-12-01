@@ -1,0 +1,379 @@
+/**
+ * A producer's takeover of a stale ticket claim (DKT-158; BUILD_SPEC §5.48;
+ * MCP_SPEC §5.4; decisions dec_01M8SDQ4H995NCV5AVSBDG1QKP and
+ * dec_01M8SDZKYJECK8N419FGH967YE).
+ *
+ * `release_lead { id, run_id, reason, take_over: true }`: the ticket's
+ * epic's recorded producer, calling with its own live run, ends the lead run
+ * holding the ticket and returns the ticket to Ready, when every condition
+ * holds:
+ *
+ * - the requester is the epic's recorded producer (by label, normalised, or
+ *   by the recorded session);
+ * - the holder isn't live: it is parked, or its lease ran out;
+ * - the holder has been silent for `DOCKET_TAKEOVER_AFTER` (default 2h): no
+ *   signal, park or event of its own. A fresh Orca audit saying its worker is
+ *   lost waives the wait;
+ * - the ticket isn't in Review and has no open packet;
+ * - the holder's worktree is clean with its head pushed: from the host
+ *   helper's fresh git facts; only without them, from the run's workspace
+ *   record (`dirty: false` and the head pushed), and only when written after
+ *   the holder's last signal: a triage agent's `report_commit { clean: true }`
+ *   (evidence.ts), never the holder's own old report.
+ * - `run_id` is the caller's own run: its client and its MCP session.
+ *
+ * A refusal lists every failed condition. When the worktree is the only one,
+ * it is `takeover_needs_triage` with the path and branch, so the producer
+ * sends a triage agent instead of the owner; otherwise `takeover_risky`, for
+ * the owner. Both are written as `claim.rejected` in a write of their own.
+ */
+import { ToolError, type ErrorCode, type ItemSummary, type OrcaAuditRecord } from '@docket/shared';
+import type { In } from './contracts.js';
+import { epicProducer, normaliseLabel, sessionFingerprint } from './epic-producer.js';
+import { hostChecks } from './host-worktrees.js';
+import {
+  activeLead,
+  actorName,
+  callerName,
+  getRun,
+  isRunOpen,
+  leaseExpired,
+  ms,
+  requireItem,
+  utcTime,
+  type ItemRow,
+  type RunRow,
+} from './model.js';
+import { auditFreshAt, PARKED_AUDIT_FRESH_MS } from './orca-audit-freshness.js';
+import { openPacketOf } from './packets.js';
+import { parseJson, storedWorkspace, treeKey, workspaceFacts } from './recovery-model.js';
+import type { WriteContext } from './write.js';
+
+/** Each condition a takeover can fail, in the order a refusal names them (the tie-break). */
+export const TAKEOVER_FAILURES = [
+  'not_epic_producer',
+  'live_holder',
+  'in_review',
+  'open_packet',
+  'recent_activity',
+  'dirty_worktree',
+  'unpushed_worktree',
+  'unknown_worktree',
+] as const;
+export type TakeoverFailure = (typeof TAKEOVER_FAILURES)[number];
+
+const WORKTREE_FAILURES: readonly TakeoverFailure[] = [
+  'dirty_worktree',
+  'unpushed_worktree',
+  'unknown_worktree',
+];
+
+const FAILURE_TEXT: Record<TakeoverFailure, string> = {
+  not_epic_producer: "you aren't its epic's recorded producer",
+  live_holder: 'the holder is live',
+  in_review: 'it is in Review',
+  open_packet: 'it has an open review packet',
+  recent_activity: 'the holder was active recently',
+  dirty_worktree: "the holder's worktree has uncommitted changes",
+  unpushed_worktree: "the holder's worktree has unpushed commits",
+  unknown_worktree: "the holder's worktree state is unknown",
+};
+
+interface Worktree {
+  state: 'clean' | 'dirty' | 'unpushed' | 'unknown';
+  path: string | null;
+  branch: string | null;
+  head_sha: string | null;
+  /** Where the state came from: the host helper's fresh facts, or the run's workspace record. */
+  source: 'host' | 'record' | null;
+  /** When the host helper read it, for a source of `host`. */
+  checked_at?: string;
+}
+
+/**
+ * The holder's worktree. The host helper's fresh facts decide (docket-sync's
+ * worktrees source reads `git status` and unpushed commits every 3 minutes);
+ * the run's workspace record counts only when there are none, and shows it
+ * clean only when written after the holder's last signal (a triage agent's
+ * `report_commit { clean: true }`), never the holder's own old report.
+ */
+function worktreeOf(w: WriteContext, holder: RunRow, item: ItemRow, lastSignal: string): Worktree {
+  const facts = workspaceFacts(w.db, [holder], new Map());
+  const ws = facts.merged;
+  const path = ws.path ?? null;
+  const branch = ws.branch ?? null;
+  const project = w.db.sqlite
+    .prepare('SELECT repo_path, main_branch FROM projects WHERE key = ? AND deleted_at IS NULL')
+    .get(item.project_key) as { repo_path: string | null; main_branch: string } | undefined;
+  const host =
+    path && project?.repo_path
+      ? hostChecks(
+          w.db,
+          { key: item.project_key, repo_path: project.repo_path, main_branch: project.main_branch },
+          w.now,
+        ).get(treeKey(path))
+      : undefined;
+  if (host) {
+    const state =
+      host.uncommitted_files === null || host.unpushed_commits === null
+        ? 'unknown'
+        : host.uncommitted_files > 0
+          ? 'dirty'
+          : host.unpushed_commits > 0
+            ? 'unpushed'
+            : 'clean';
+    return {
+      state,
+      path,
+      branch,
+      head_sha: host.head_sha,
+      source: 'host',
+      checked_at: host.checked_at,
+    };
+  }
+  const head = ws.head_sha ?? null;
+  // Only a triage agent's clean report stamps this; a plain report_commit moving the record doesn't.
+  const stamp = storedWorkspace(holder)?.clean_verified_at;
+  const verified = !!stamp && ms(stamp) > ms(lastSignal);
+  const state =
+    ws.dirty === true
+      ? 'dirty'
+      : head && facts.unpushed_commits !== null && facts.unpushed_commits > 0
+        ? 'unpushed'
+        : verified && ws.dirty === false && head && facts.unpushed_commits === 0
+          ? 'clean'
+          : 'unknown';
+  return { state, path, branch, head_sha: head, source: ws.updated_at ? 'record' : null };
+}
+
+/** The holder's newest sign of its own: a signal, its park, or an event it wrote. */
+function lastSignalOf(w: WriteContext, holder: RunRow): string {
+  const event = w.db.sqlite
+    .prepare('SELECT max(at) AS at FROM events WHERE run_id = ?')
+    .get(holder.id) as { at: string | null };
+  return [holder.last_signal_at, holder.parked_at, event.at, holder.created_at]
+    .filter((t): t is string => !!t)
+    .reduce((a, b) => (ms(b) > ms(a) ? b : a));
+}
+
+/** A fresh Orca audit of this very run saying its worker is lost. */
+function orcaSaysGone(holder: RunRow, now: string): boolean {
+  const audit = parseJson<OrcaAuditRecord>(holder.resource_observation);
+  const dispatch = parseJson<{ dispatch_id?: string }>(holder.orchestrator)?.dispatch_id;
+  return (
+    !!audit &&
+    audit.key === dispatch &&
+    audit.run_id === holder.id &&
+    auditFreshAt(audit.observed_at, now, PARKED_AUDIT_FRESH_MS) &&
+    audit.liveness === 'lost'
+  );
+}
+
+/** Is the requesting run the epic's recorded producer? By its label, normalised, or its session. */
+function isRecordedProducer(w: WriteContext, epicId: string | null, requester: RunRow): boolean {
+  if (!epicId) return false;
+  const producer = epicProducer(w.db, epicId);
+  if (!producer || producer.source !== 'recorded') return false;
+  if (requester.label && normaliseLabel(requester.label) === normaliseLabel(producer.name)) {
+    return true;
+  }
+  return (
+    !!producer.session &&
+    !!requester.session_id &&
+    sessionFingerprint(requester.session_id) === producer.session
+  );
+}
+
+/** A refused takeover: rolled back with the call, so the adapter records it in a write of its own. */
+export class TakeoverRefused extends ToolError {
+  readonly recordRejection: (w: WriteContext) => void;
+  constructor(
+    code: ErrorCode,
+    message: string,
+    details: Record<string, unknown>,
+    item: { id: string; project_key: string },
+    failed: readonly TakeoverFailure[],
+  ) {
+    super(code, message, { details });
+    this.name = 'TakeoverRefused';
+    this.recordRejection = (w) => {
+      w.event({
+        type: 'claim.rejected',
+        summary: `Takeover of ${item.id} by ${callerName(w.db, w.actor)} refused (${code}: ${failed.join(', ')})`,
+        item_id: item.id,
+        project_key: item.project_key,
+        data: { takeover: { code, failed } },
+      });
+    };
+  }
+}
+
+/**
+ * The takeover (`release_lead` with `take_over`). Writes in the caller's
+ * transaction; `summary` renders the item afterwards.
+ */
+export function takeOver(
+  w: WriteContext,
+  input: In<'release_lead'>,
+  opts: { takeoverAfterMs: number; summary: (id: string) => ItemSummary },
+): ItemSummary {
+  const item = requireItem(w.db, input.id) as unknown as ItemRow;
+  if (input.exit || input.release_story !== undefined) {
+    throw new ToolError(
+      'validation',
+      `take_over ends another lead's run, so exit and release_story don't apply. Leave them out.`,
+      {
+        details: {
+          fields: {
+            ...(input.exit ? { exit: 'not with take_over' } : {}),
+            ...(input.release_story !== undefined ? { release_story: 'not with take_over' } : {}),
+          },
+        },
+      },
+    );
+  }
+  const requester = getRun(w.db, input.run_id);
+  if (!requester) {
+    throw new ToolError(
+      'not_found',
+      `No run ${input.run_id}. Pass your own live run as run_id to take over ${item.id}.`,
+    );
+  }
+  // The run must be the caller's own: same client and the MCP session that started it.
+  if (
+    w.actor.kind === 'agent' &&
+    (w.actor.client !== requester.client ||
+      !w.actor.session_id ||
+      requester.session_id !== w.actor.session_id)
+  ) {
+    throw new ToolError(
+      'forbidden',
+      `Run ${requester.id} isn't yours. Pass your own live run as run_id to take over ${item.id}.`,
+    );
+  }
+  if (
+    !isRunOpen(requester.state) ||
+    requester.state === 'parked' ||
+    leaseExpired(requester, w.now)
+  ) {
+    throw new ToolError(
+      'validation',
+      `Run ${requester.id} isn't live. Take over ${item.id} with an open run of your own.`,
+      { details: { fields: { run_id: 'not a live run' } } },
+    );
+  }
+  const holder = activeLead(w.db, item.id);
+  if (!holder || holder.id === requester.id) {
+    throw new ToolError(
+      'conflict',
+      `${item.id} has no other lead claim to take over; it may have ended already. Showing the latest.`,
+      { current: opts.summary(item.id) },
+    );
+  }
+
+  const gone = orcaSaysGone(holder, w.now);
+  const lastSignal = lastSignalOf(w, holder);
+  const silentMs = ms(w.now) - ms(lastSignal);
+  const waitMs = gone ? 0 : opts.takeoverAfterMs;
+  const live = holder.state !== 'parked' && !leaseExpired(holder, w.now);
+  const tree = worktreeOf(w, holder, item, lastSignal);
+  const failed = TAKEOVER_FAILURES.filter((f) => {
+    switch (f) {
+      case 'not_epic_producer':
+        return !isRecordedProducer(w, item.epic_id, requester);
+      case 'live_holder':
+        return live;
+      case 'in_review':
+        return item.status === 'review';
+      case 'open_packet':
+        return !!openPacketOf(w.db, item.id);
+      case 'recent_activity':
+        return silentMs < waitMs;
+      case 'dirty_worktree':
+        return tree.state === 'dirty';
+      case 'unpushed_worktree':
+        return tree.state === 'unpushed';
+      case 'unknown_worktree':
+        return tree.state === 'unknown';
+    }
+  });
+
+  const holderName = actorName({ kind: 'agent', client: holder.client, label: holder.label });
+  const state = live ? 'live' : holder.state === 'parked' ? 'parked' : 'lease expired';
+  const stateSince =
+    holder.state === 'parked' ? holder.parked_at : live ? null : holder.lease_expires_at;
+  if (failed.length > 0) {
+    const triage = failed.every((f) => WORKTREE_FAILURES.includes(f));
+    const code: ErrorCode = triage ? 'takeover_needs_triage' : 'takeover_risky';
+    const where = `${tree.path ?? 'unknown path'} on ${tree.branch ?? 'unknown branch'}`;
+    const next = triage
+      ? `Send a triage agent to commit and push its ticket work there, then retry; ask the owner only if triage can't.`
+      : 'Ask the owner to release it, quoting this.';
+    throw new TakeoverRefused(
+      code,
+      `${item.id} is held by ${holderName} since ${utcTime(holder.created_at, w.now)} (${state}${stateSince ? ` since ${utcTime(stateSince, w.now)}` : ''}), last signal ${utcTime(lastSignal, w.now)}, worktree ${where}. Takeover refused: ${failed.map((f) => FAILURE_TEXT[f]).join('; ')}. ${next}`,
+      {
+        holder: holderName,
+        run_id: holder.id,
+        holder_state: state,
+        since: holder.created_at,
+        state_since: stateSince,
+        last_signal_at: lastSignal,
+        takeover_after: new Date(ms(lastSignal) + waitMs).toISOString(),
+        orca_gone: gone,
+        worktree: tree,
+        failed,
+        next: triage ? 'triage' : 'ask_owner',
+      },
+      item,
+      failed,
+    );
+  }
+
+  // Safe: end the holder's run with the reason, return the ticket to Ready, note the checks.
+  const who = callerName(w.db, w.actor);
+  w.update('runs', holder.id, {
+    state: 'interrupted',
+    end_reason: 'released',
+    summary: `Ended: taken over by ${who}: ${input.reason}`,
+  });
+  w.event({
+    type: 'claim.released',
+    summary: `${who} took over ${item.id} from ${holderName} (stale ${state}): ${input.reason}`,
+    item_id: item.id,
+    project_key: item.project_key,
+    data: {
+      run_id: holder.id,
+      end_reason: 'released',
+      takeover: true,
+      by_run_id: requester.id,
+      reason: input.reason,
+    },
+    objects: [{ kind: 'run', id: holder.id }],
+  });
+  if (item.status === 'progress') {
+    w.update('items', item.id, { status: 'ready' });
+    w.event({
+      type: 'item.status_changed',
+      summary: `${item.id} moved from progress to ready: taken over by ${who}`,
+      item_id: item.id,
+      project_key: item.project_key,
+      data: { status: { old: 'progress', new: 'ready' }, run_id: holder.id },
+    });
+  } else w.update('items', item.id, {});
+  const text = [
+    `Takeover checks passed for ${item.id}: ${who} is ${item.epic_id}'s recorded producer;`,
+    `${holderName} was ${state}${stateSince ? ` since ${utcTime(stateSince, w.now)}` : ''}, silent since ${utcTime(lastSignal, w.now)}`,
+    gone ? '(Orca reported its worker lost);' : `(at least ${Math.round(waitMs / 60_000)} min);`,
+    `worktree ${tree.path ?? '?'} on ${tree.branch ?? '?'} clean and pushed at ${tree.head_sha?.slice(0, 7) ?? '?'} (${tree.source === 'host' ? 'host check' : 'workspace record'});`,
+    'not in Review, no open packet.',
+  ].join(' ');
+  w.event({
+    type: 'note.added',
+    summary: text,
+    item_id: item.id,
+    project_key: item.project_key,
+    data: { text, takeover: true, run_id: holder.id },
+  });
+  return opts.summary(item.id);
+}

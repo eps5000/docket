@@ -13,6 +13,7 @@
  *   called when the item, or its epic, has an open packet; until US3
  *   implements it, no packet is reported stale.
  */
+import { ToolError } from '@docket/shared';
 import { isNotImplemented, type EvidenceService, type ServiceDeps } from './contracts.js';
 import { sessionFingerprint } from './epic-producer.js';
 import { newId } from './ids.js';
@@ -40,11 +41,64 @@ import type { WriteContext } from './write.js';
 function moveWorkspace(
   w: WriteContext,
   run: RunRow | undefined,
-  patch: Pick<StoredWorkspace, 'head_sha' | 'pushed_sha'>,
+  patch: Pick<
+    StoredWorkspace,
+    'head_sha' | 'pushed_sha' | 'dirty' | 'branch' | 'clean_verified_at'
+  >,
 ): void {
   if (!run) return;
   const ws: StoredWorkspace = { ...(storedWorkspace(run) ?? {}), ...patch, updated_at: w.now };
   w.update('runs', run.id, { workspace: ws });
+}
+
+/**
+ * DKT-158: `report_commit { clean: true }` needs the caller's own run, `pushed`
+ * and the branch, and an active lead on the item whose branch (its workspace
+ * record, else its claim's) is that branch. Returns the lead run whose
+ * workspace it records.
+ */
+function cleanTarget(
+  w: WriteContext,
+  item: { id: string },
+  run: RunRow | undefined,
+  input: { pushed?: boolean | undefined; branch?: string | undefined },
+): RunRow {
+  const fail = (field: string, why: string, message: string): never => {
+    throw new ToolError('validation', message, { details: { fields: { [field]: why } } });
+  };
+  if (!run) fail('run_id', 'required with clean', 'clean: true needs your own run_id.');
+  if (!input.pushed) fail('pushed', 'required with clean', 'clean: true needs pushed: true.');
+  if (!input.branch) fail('branch', 'required with clean', 'clean: true needs the branch.');
+  const lead = activeLead(w.db, item.id);
+  if (!lead) {
+    return fail(
+      'id',
+      'no lead claim',
+      `${item.id} has no lead claim to record a clean worktree on.`,
+    );
+  }
+  // The lead's branch: its workspace record, else the branch its claim named.
+  const claimed = w.db.sqlite
+    .prepare(
+      `SELECT json_extract(data, '$.branch') AS branch FROM events
+       WHERE type = 'claim.granted' AND json_extract(data, '$.run_id') = ? LIMIT 1`,
+    )
+    .get(lead.id) as { branch: string | null } | undefined;
+  const branch = storedWorkspace(lead)?.branch ?? claimed?.branch ?? null;
+  if (!branch) {
+    fail(
+      'branch',
+      'the lead has no recorded branch',
+      `${item.id}'s lead recorded no branch, so ${input.branch} can't be checked. Ask the owner, with your triage report.`,
+    );
+  } else if (branch !== input.branch) {
+    fail(
+      'branch',
+      `the lead's branch is ${branch}`,
+      `${input.branch} isn't ${item.id}'s branch (${branch}). Ask the owner, with your triage report.`,
+    );
+  }
+  return lead;
 }
 
 export function createEvidenceService(deps: ServiceDeps): EvidenceService {
@@ -121,8 +175,27 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
         .prepare('SELECT id, pushed FROM commits WHERE item_id = ? AND lower(sha) = ?')
         .get(item.id, sha) as { id: string; pushed: number } | undefined;
       const who = callerName(w.db, w.actor);
+      // DKT-158: a triage agent's verified clean worktree goes on the ticket's lead run.
+      const lead = input.clean ? cleanTarget(w, item, run, input) : null;
       // The run whose workspace this commit moves: the caller's, else the item's lead.
-      const target = run && run.item_id === item.id ? run : activeLead(w.db, item.id);
+      const target = lead ?? (run && run.item_id === item.id ? run : activeLead(w.db, item.id));
+      const verify = () => {
+        if (!lead) return;
+        moveWorkspace(w, lead, {
+          head_sha: sha,
+          pushed_sha: sha,
+          dirty: false,
+          branch: input.branch!,
+          clean_verified_at: w.now,
+        });
+        w.event({
+          type: 'commit.reported',
+          summary: `${who} verified ${item.id}'s worktree clean, with ${sha.slice(0, 7)} pushed on ${input.branch}`,
+          item_id: item.id,
+          project_key: item.project_key,
+          data: { sha, branch: input.branch, pushed: true, clean: true, lead_run_id: lead.id },
+        });
+      };
       if (existing) {
         // The same SHA again is a no-op, except that it may now be on the remote.
         if (pushed && !existing.pushed) {
@@ -136,6 +209,7 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
             data: { sha, pushed: true },
           });
         }
+        verify();
         return { recorded: true as const, stale_packets: [] };
       }
       // Decision 49: once per branch on this ticket, so a run of commits costs one warning.
@@ -166,6 +240,7 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
         project_key: item.project_key,
         data: { sha, branch: input.branch ?? null, pushed, pr_url: input.pr_url ?? null },
       });
+      verify();
       const openPacket = w.db.sqlite
         .prepare("SELECT 1 FROM packets WHERE state = 'open' AND item_id IN (?, ?) LIMIT 1")
         .get(item.id, item.epic_id ?? '');

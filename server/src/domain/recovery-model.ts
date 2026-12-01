@@ -37,6 +37,8 @@ export interface StoredWorkspace {
   head_sha?: string | null;
   pushed_sha?: string | null;
   dirty?: boolean | null;
+  /** DKT-158: when a triage agent's `report_commit { clean: true }` verified it; nothing else sets it. */
+  clean_verified_at?: string | null;
   updated_at?: string | null;
 }
 

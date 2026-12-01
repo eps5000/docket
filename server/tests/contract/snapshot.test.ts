@@ -246,7 +246,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
   ],
   release_lead: [
     ['id', 'run_id', 'reason'],
-    ['release_story', 'exit'],
+    ['release_story', 'exit', 'take_over'],
   ],
   start_run: [
     ['id', 'parent_run_id'],
@@ -312,7 +312,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
   ],
   report_commit: [
     ['id', 'sha'],
-    ['branch', 'message', 'pr_url', 'pushed'],
+    ['branch', 'message', 'pr_url', 'pushed', 'clean'],
   ],
   submit_packet: [
     ['id', 'estimate', 'how', 'checked'],
@@ -786,6 +786,8 @@ describe('tools/list: output schemas (§4, §5, §6)', () => {
       'acceptance_protected',
       'ready_owner_only',
       'readiness_unchecked',
+      'takeover_risky',
+      'takeover_needs_triage',
     ]);
   });
 
