@@ -352,6 +352,49 @@ function sharedOf(db: Db, itemId: string, packet: PacketRow) {
 export function createPacketsService(deps: ServiceDeps): PacketsService {
   const windows = () => windowsOf(deps.config);
 
+  function assertVerifyTarget(item: ItemRow, first: string | undefined): void {
+    const target = first?.match(/^(?:1\.\s*)?Verify target:\s*(.+)$/i)?.[1]?.trim();
+    const urlText = target?.match(/https?:\/\/[^\s)]+/i)?.[0]?.replace(/[.,;]+$/, '');
+    let url: URL | null = null;
+    try {
+      if (urlText) url = new URL(urlText);
+    } catch {
+      // Invalid URLs are missing targets, not server errors.
+    }
+    const documentTarget = target && /^document\s+\S+\s+v\d+\b/i.test(target);
+    if (!target || (!url && !documentTarget) || (item.type === 'Release' && !url)) {
+      throw new ToolError(
+        'validation',
+        `The first packet step must name a verify target${item.type === 'Release' ? ' on the staged dev copy' : ' URL or document version'}. Start how[0] with "Verify target:".`,
+        { details: { fields: { how: 'first step has no verify target' } } },
+      );
+    }
+    if (url) {
+      const productionHosts = new Set([
+        ...deps.config.allowedHosts.map((host) => host.toLowerCase()),
+        `127.0.0.1:${deps.config.port}`,
+        `localhost:${deps.config.port}`,
+      ]);
+      if (productionHosts.has(url.host.toLowerCase())) {
+        throw new ToolError(
+          'validation',
+          `The packet verify target is production (${url.origin}). Stage the candidate on a dev copy and name that URL instead.`,
+          { details: { fields: { how: 'production URL is not a verify target' } } },
+        );
+      }
+      if (
+        item.type === 'Release' &&
+        (!/\bdocket-dev\b/i.test(target) || !/\bversion\s+\S+/i.test(target))
+      ) {
+        throw new ToolError(
+          'validation',
+          'The Release packet first step must name docket-dev, its URL and the candidate version.',
+          { details: { fields: { how: 'missing docket-dev container or version' } } },
+        );
+      }
+    }
+  }
+
   /** Commits on the item, and on its children when it's an epic (an epic-level packet). */
   function commitsFor(db: Db, item: ItemRow): { sha: string; reported_at: string }[] {
     return db.sqlite
@@ -404,6 +447,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           { details: { reason: 'nothing_declared' } },
         );
       }
+      assertVerifyTarget(item, input.how[0]);
       let chosen = declared;
       if (input.hr_item_ids) {
         chosen = [];

@@ -800,7 +800,7 @@ The format for each tool below:
 - **Input:**
   - `id`, `built_from_commit` (recorded with `report_commit` if not already) or `built_from_documents: [{ name, version }]` (DKT-60 FR-115, §5.17: document versions on the item, for a Design or Exploration ticket or a Release whose epic changed no code), `estimate` (for example `"10 min"`);
   - `hr_item_ids?` (defaults to every declared item);
-  - `how: string[]` (1–15 steps);
+  - `how: string[]` (1–15 steps). The first starts `Verify target:` and names a URL or `document <name> vN`; it cannot point to the production URL derived from server configuration. A Release's first step names `docket-dev`, its URL and candidate version;
   - `checked: [{ text, provenance, evidence }]`;
   - `gaps?: string[]`;
   - `attachments?: [{ document_version_id, caption? }]`;
@@ -808,6 +808,7 @@ The format for each tool below:
 - **Output:** `{ packet_id, round, display_id: 'pkt-9c0e', item: ItemSummary, held_undeclared?: string[], held_design?: DesignHold }`. `held_design` (decision 39; §5.15) is present while an unapproved change to an approved design keeps the packet's review gate closed. `held_undeclared` (decision 36) lists the parts the changed files touch that the item didn't declare; it is present only when the packet is held for the owner.
 - **Errors:** `validation`:
   - no declared human review items, so close with `set_status` instead;
+  - no first-step verify target, or a production URL;
   - a packet is already open;
   - a failed agent check exists without a gap explaining it;
   - the item is blocked.
@@ -1158,7 +1159,7 @@ The rules the default workflow says a project "may not override" are enforced by
 
 **No Workflow notes** (FR-105): the owner Problem `workflow_missing` is raised once the project has a ticket Ready or In progress and no non-empty notes. An acknowledgement holds until the notes become empty again; saving notes clears it.
 
-**Human review items stay put** (FR-106, FR-107, FR-108). An agent's `update_human_review` `remove` or `text` is refused with `review_item_protected` when the item is a Release's accept item (`why: 'release_accept'`), existed when its ticket moved to Ready (`set_at_ready`), or was added by the owner (`owner_added`). Before Ready, an agent may still change items it declared itself, matched by client and label. `move_to_check: { check, reason }` files a pending move instead, which the owner approves, keeps, or approves together with the project's other pending moves; events `review_move.filed` and `review_move.decided`. Every Release has one item `kind: 'release_accept'`, "Accept or defer this release for real users", added by Docket; only the owner can remove it.
+**Human review items stay put** (FR-106, FR-107, FR-108; DKT-146). An agent's `update_human_review` `remove` or `text` is refused with `review_item_protected` when the item is a Release's accept item (`why: 'release_accept'`), existed when its ticket moved to Ready (`set_at_ready`), or was added by the owner (`owner_added`). Before Ready, an agent may still change items it declared itself, matched by client and label. `move_to_check: { check, reason }` files a pending move instead, which the owner approves, keeps, or approves together with the project's other pending moves; events `review_move.filed` and `review_move.decided`. A Release has no automatic review item; a declared or legacy accept item stays protected.
 
 **Acceptance set at Ready** (FR-109, FR-110). Every move from Planning to Ready stores the acceptance lines. An agent's `update_item` that drops or rewords one (ignoring case, spacing and trailing punctuation) is refused with `acceptance_protected`, and an `apply_batch` holding one is refused whole. `update_item { move_acceptance: { lines, to } }` moves lines and their snapshot to another open ticket in the project and settles a matching partial exit as `moved`; a split carries the moved lines' snapshot. The owner's edits are free and replace the snapshot.
 

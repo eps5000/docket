@@ -18,9 +18,8 @@
  * Bugs, canceled and Done tickets are never converted. Everything is written
  * as Docket, in Activity.
  *
- * Then each open Release gets its one `release_accept` human review item
- * (DKT-60 FR-108; `ensureReleaseAcceptItems`): an item with the standard text
- * is marked rather than duplicated, and one the owner removed stays removed.
+ * Then existing accept-or-defer review items on open Releases are marked
+ * `release_accept` for protection. No item is added to a Release without one.
  */
 import {
   OPEN_STATUSES,
@@ -172,14 +171,13 @@ export function convertToRelease(
     data: { changed: { type: { old: row.type, new: 'Release' } }, release_of: epic.id },
     objects: [{ kind: 'item', id: epic.id }],
   });
-  // DKT-60 FR-108: the Release's accept-or-defer item.
+  // Preserve protection on an existing accept-or-defer item, if any.
   ensureReleaseAccept(w, ticketId);
 }
 
 /**
- * DKT-60 FR-108: give every open Release (not Done, canceled or archived, in a
- * live project) its one `release_accept` item. Idempotent. Returns the
- * Release IDs that got one, by how.
+ * Mark an existing accept-or-defer item on an open Release for protection.
+ * Never add an item to a Release without one. Idempotent.
  */
 export function ensureReleaseAcceptItems(w: WriteContext): { added: string[]; marked: string[] } {
   const out = { added: [] as string[], marked: [] as string[] };
@@ -194,8 +192,7 @@ export function ensureReleaseAcceptItems(w: WriteContext): { added: string[]; ma
     .all() as { id: string }[];
   for (const { id } of releases) {
     const did = ensureReleaseAccept(w, id);
-    if (did === 'added') out.added.push(id);
-    else if (did === 'marked') out.marked.push(id);
+    if (did === 'marked') out.marked.push(id);
   }
   return out;
 }
@@ -270,7 +267,7 @@ export function ensureReleasesAtStart(
   const a = accept.added.length + accept.marked.length;
   if (a > 0) {
     log(
-      `Gave ${a} open Release${a === 1 ? '' : 's'} an accept-or-defer item (DKT-60): ${accept.added.length} added, ${accept.marked.length} marked (${[...accept.added, ...accept.marked].join(', ')}).`,
+      `Protected existing accept-or-defer items on ${a} open Release${a === 1 ? '' : 's'}: ${accept.marked.join(', ')}.`,
     );
   }
   return releases;

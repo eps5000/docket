@@ -4,16 +4,16 @@
  * `{ stage: "result", ... }` with the exit code.
  *
  *   target, ci, image, expect      what to deploy and what it must look like
- *   gate:start, preflight           nothing changes before here
+ *   gate:start, preflight           deploy checks the compose pin; stage skips it
  *   gate:pull, pull                 the candidate image, verified by digest
- *   gate:backup, backup             a verified backup of production
+ *   gate:backup, backup             deploy backs up; stage snapshots read-only to scratch
  *   gate:dev, dev                   the candidate on the dev copy of that backup
  *   gate:swap, swap, readback       production changes; then read it back
  *
  * Gates are re-read before every stage that acts. Exit 0 deployed, 10 nothing to
  * do, 2 held, 3 rolled back, or 4 rollback failed.
  */
-import { takeBackup } from './backup.mjs';
+import { stageBackup, takeBackup, verifyStageSource } from './backup.mjs';
 import { baselineOf } from './census.mjs';
 import { devStage } from './dev-stage.mjs';
 import { ciState, expectedAt, imageDigest, resolveCommit } from './expect.mjs';
@@ -44,11 +44,18 @@ class Stop extends Error {
 const msg = (err) => String(err?.message ?? err);
 
 /**
- * `opts`: `{ ref, ownRun, checkOnly, configErrors }`. Returns the exit code.
+ * `opts`: `{ ref, ownRun, checkOnly, stageOnly, configErrors }`. Returns the exit code.
  * `check` runs everything up to and including preflight, and changes nothing.
  */
 export async function runDeploy(sys, cfg, opts = {}) {
-  const { ref, ownRun = '', checkOnly = false, configErrors = [], expectedDigest } = opts;
+  const {
+    ref,
+    ownRun = '',
+    checkOnly = false,
+    stageOnly = false,
+    configErrors = [],
+    expectedDigest,
+  } = opts;
   const progress = (stage, detail, data) => {
     if (opts.reportStages) line(stage, 'running', detail, data);
   };
@@ -75,6 +82,7 @@ export async function runDeploy(sys, cfg, opts = {}) {
   };
 
   let baseline;
+  let stageTemp;
   const gate = async (stage) => {
     if (opts.shouldStop?.())
       throw hold(`gate:${stage}`, 'updater stop requested before the production swap');
@@ -93,6 +101,8 @@ export async function runDeploy(sys, cfg, opts = {}) {
   try {
     if (configErrors.length) throw hold('config', configErrors.join('; '));
     if (!cfg.composeDir) throw hold('config', 'composeDir is not set');
+    if (stageOnly && cfg.devStage === 'skip')
+      throw hold('config', 'stage requires devStage=required');
     if (cfg.devStage === 'skip')
       line('config', 'pass', 'dev-copy stage is skipped by the host setting devStage=skip');
 
@@ -120,7 +130,7 @@ export async function runDeploy(sys, cfg, opts = {}) {
     const ref_ = imageRef(cfg, digest);
     summary.digest = digest;
     const live = await step('image', () => liveImageRef(sys, cfg));
-    if (live.endsWith(digest))
+    if (!stageOnly && live.endsWith(digest))
       throw new Stop(EXIT.nothing, 'image', 'nothing', `live is already ${shortSha(sha)}`);
     line('image', 'pass', ref_);
 
@@ -138,14 +148,18 @@ export async function runDeploy(sys, cfg, opts = {}) {
     baseline = baselineOf(first.census);
     const previousMigrations = first.census.migrations;
 
-    const pin = writePin(sys, cfg, ref_, sha);
-    const mounts = await step('preflight', () => preflight(sys, cfg, ref_, pin));
-    const overrideBefore = cfg.overrideFile
-      ? await step('preflight', () => readOverride(sys, cfg))
-      : null;
-    line('preflight', 'pass', `compose resolves only to the digest; mounts ${mounts.join(' ')}`, {
-      pin,
-    });
+    let pin;
+    let overrideBefore;
+    if (!stageOnly) {
+      pin = writePin(sys, cfg, ref_, sha);
+      const mounts = await step('preflight', () => preflight(sys, cfg, ref_, pin));
+      overrideBefore = cfg.overrideFile
+        ? await step('preflight', () => readOverride(sys, cfg))
+        : null;
+      line('preflight', 'pass', `compose resolves only to the digest; mounts ${mounts.join(' ')}`, {
+        pin,
+      });
+    }
 
     if (checkOnly) {
       line('result', 'ready', `would deploy ${shortSha(sha)}`, { ...summary, exit: 0 });
@@ -160,13 +174,20 @@ export async function runDeploy(sys, cfg, opts = {}) {
     line('expect', 'pass', `migrations ${expected.migrations}, tools ${expected.tools}`, expected);
 
     await gate('backup');
-    const backup = await step('backup', () => takeBackup(sys, cfg));
+    const backup = await step('backup', async () => {
+      if (!stageOnly) return takeBackup(sys, cfg);
+      const { mountpoint } = await verifyStageSource(sys, cfg);
+      stageTemp = sys.mkdtemp(cfg.stateDir, 'stage-backup-');
+      return stageBackup(sys, cfg, { ref: ref_, hostDir: stageTemp, mountpoint });
+    });
     summary.backup = backup.archive;
-    summary.backup_at = new Date(sys.now()).toISOString();
+    summary.backup_at = backup.at ?? new Date(sys.now()).toISOString();
     line(
       'backup',
       'pass',
-      `${backup.archive} (${backup.bytes} bytes); ${backup.prior} earlier backups kept`,
+      stageOnly
+        ? `stage wrote backup ${backup.archive} (${backup.bytes} bytes) to host scratch from a read-only production mount; production untouched`
+        : `created verified ${backup.archive} (${backup.bytes} bytes); ${backup.prior} earlier backups kept`,
       backup,
     );
 
@@ -177,11 +198,26 @@ export async function runDeploy(sys, cfg, opts = {}) {
       await gate('dev');
       const dev = await step(
         'dev',
-        () => devStage(sys, cfg, { ref: ref_, archive: backup.archive, expected }),
+        () =>
+          devStage(sys, cfg, {
+            ref: ref_,
+            archive: backup.archive,
+            archiveHostDir: stageTemp,
+            expected,
+          }),
         (e) => hold('dev', `${msg(e)}; production untouched`),
       );
       summary.dev_stage = 'passed';
       line('dev', 'pass', `dev copy on ${cfg.devPort} passed`, dev);
+    }
+
+    if (stageOnly) {
+      line('result', 'staged', `staged ${shortSha(sha)} on ${cfg.devContainer}`, {
+        ...summary,
+        url: `http://127.0.0.1:${cfg.devPort}`,
+        exit: 0,
+      });
+      return 0;
     }
 
     await gate('swap');
@@ -294,5 +330,7 @@ export async function runDeploy(sys, cfg, opts = {}) {
       line('result', result, err.detail, { ...summary, stage: err.stage, exit: err.code });
     }
     return err.code;
+  } finally {
+    if (stageTemp) sys.rm(stageTemp);
   }
 }

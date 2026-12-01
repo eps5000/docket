@@ -4,6 +4,7 @@
  * README.md has the stages, the settings and what each hold means.
  *
  *   node docket-deploy.mjs deploy [--sha <commit>] [--own-run <run_id>] [--config <file>]
+ *   node docket-deploy.mjs stage  [--sha <commit>] [--own-run <run_id>] [--config <file>]
  *   node docket-deploy.mjs check  [--sha <commit>] [--own-run <run_id>] [--config <file>]
  *   node docket-deploy.mjs config [--config <file>]
  *   node docket-deploy.mjs watch  [--seconds <n>] [--config <file>]
@@ -23,6 +24,8 @@ const HELP = `docket-deploy: deploy Docket on this host through the dev copy, ga
   deploy   Back up, prove the image on the dev copy, swap by digest, read it back.
            Exit 0 deployed, 10 nothing to do, 2 held, 3 rolled back,
            4 rollback failed (see README for recovery steps).
+  stage    Back up and prove the candidate on docket-dev; stop before production swap.
+           Exit 0 staged, 10 image or CI pending, 2 held.
   check    Every gate and the compose preflight, changing nothing. Exit 0 would
            deploy, 10 nothing to do, 2 held.
   config   Each effective setting and where it came from.
@@ -35,7 +38,7 @@ const HELP = `docket-deploy: deploy Docket on this host through the dev copy, ga
   stop     Ask a running serve process to stop after its current operation.
   help     Show this.
 
-  --sha <commit>     Deploy this commit instead of the head of the branch setting.
+  --sha <commit>     Deploy or stage this commit instead of the branch head.
   --own-run <run_id> Your own open run: the census ignores it, and the readback
                      proves it survived the restart.
   --config <file>    Settings file (default %LOCALAPPDATA%\\docket-deploy\\config.json,
@@ -130,11 +133,12 @@ export async function main(argv, sys = createSys()) {
     sys.out(JSON.stringify({ stage: 'stop', result: 'requested' }));
     return 0;
   }
-  if (command === 'deploy' || command === 'check') {
+  if (command === 'deploy' || command === 'check' || command === 'stage') {
     return runDeploy(sys, config.values, {
       ref: opts.sha,
       ownRun: opts.ownRun,
       checkOnly: command === 'check',
+      stageOnly: command === 'stage',
       configErrors: config.errors,
     });
   }
