@@ -144,6 +144,49 @@ const codexCount = (last: unknown, total: unknown, at = AT) => ({
   payload: { type: 'token_count', info: { last_token_usage: last, total_token_usage: total } },
 });
 
+const virtualLogs = (statDelayMs = 0) => {
+  const files = new Map<string, { bytes: Buffer; mtimeMs: number; ino: number }>();
+  const add = (name: string, id: string, mtimeMs: number) => {
+    files.set(join(roots.claude, name), {
+      bytes: Buffer.from(`${JSON.stringify(claudeLine(id, usage(1, 2)))}\n`),
+      mtimeMs,
+      ino: files.size + 1,
+    });
+  };
+  const io = {
+    opendir: async (root: string) => ({
+      async *[Symbol.asyncIterator]() {
+        if (root === roots.claude) {
+          for (const path of files.keys()) {
+            yield {
+              name: path.slice(root.length + 1),
+              isDirectory: () => false,
+              isFile: () => true,
+            };
+          }
+        }
+      },
+    }),
+    stat: async (path: string) => {
+      if (statDelayMs) await new Promise((resolve) => setTimeout(resolve, statDelayMs));
+      const file = files.get(path)!;
+      return { size: file.bytes.length, mtimeMs: file.mtimeMs, ino: file.ino };
+    },
+    open: async (path: string) => ({
+      read: async (buffer: Buffer, offset: number, length: number, position: number) => ({
+        bytesRead: files.get(path)!.bytes.copy(buffer, offset, position, position + length),
+      }),
+      close: async () => {},
+    }),
+  };
+  const pass = (state?: unknown, limits: Record<string, number> = { maxRecords: 5 }) =>
+    collect(
+      { state, log: logTo, settings: settingsFor() },
+      { roots, io, now: Date.parse('2026-11-21T00:00:00.000Z'), limits },
+    ) as Promise<Result>;
+  return { add, pass };
+};
+
 describe('the source contract', () => {
   it('has the runner interface, and is off unless Settings turned it on', () => {
     expect(name).toBe('usage');
@@ -334,44 +377,7 @@ describe('Codex logs', () => {
 
 describe('reading incrementally', () => {
   it('collects a new known log within two passes of a 1,500-file backlog while draining old logs', async () => {
-    const files = new Map<string, { bytes: Buffer; mtimeMs: number; ino: number }>();
-    const add = (name: string, id: string, mtimeMs: number) => {
-      files.set(join(roots.claude, name), {
-        bytes: Buffer.from(`${JSON.stringify(claudeLine(id, usage(1, 2)))}\n`),
-        mtimeMs,
-        ino: files.size + 1,
-      });
-    };
-    const io = {
-      opendir: async (root: string) => ({
-        async *[Symbol.asyncIterator]() {
-          if (root === roots.claude) {
-            for (const path of files.keys()) {
-              yield {
-                name: path.slice(root.length + 1),
-                isDirectory: () => false,
-                isFile: () => true,
-              };
-            }
-          }
-        },
-      }),
-      stat: async (path: string) => {
-        const file = files.get(path)!;
-        return { size: file.bytes.length, mtimeMs: file.mtimeMs, ino: file.ino };
-      },
-      open: async (path: string) => ({
-        read: async (buffer: Buffer, offset: number, length: number, position: number) => ({
-          bytesRead: files.get(path)!.bytes.copy(buffer, offset, position, position + length),
-        }),
-        close: async () => {},
-      }),
-    };
-    const pass = (state?: unknown) =>
-      collect(
-        { state, log: logTo, settings: settingsFor() },
-        { roots, io, now: Date.parse('2026-11-21T00:00:00.000Z'), limits: { maxRecords: 5 } },
-      ) as Promise<Result>;
+    const { add, pass } = virtualLogs();
     const oldTime = Date.parse('2026-11-19T00:00:00.000Z');
     for (let i = 0; i < 1_500; i += 1) {
       add(`${i}.jsonl`, `old_${i}`, oldTime);
@@ -391,6 +397,41 @@ describe('reading incrementally', () => {
     expect((await pass(second.state)).records.map((record) => record.key)).not.toContain(
       'claude-code:recent_gameflow',
     );
+  });
+
+  it('reaches a recent log within two passes when 1,500 older stat calls are slow', async () => {
+    const { add, pass } = virtualLogs(3);
+    const oldTime = Date.parse('2026-11-19T00:00:00.000Z');
+    for (let i = 0; i < 1_500; i += 1) add(`${i}.jsonl`, `old_${i}`, oldTime);
+    const limits = { maxRecords: 5, maxMs: 150 };
+    const before = await pass(undefined, limits);
+    add('gameflow.jsonl', 'recent_gameflow', Date.parse('2026-11-21T00:00:00.000Z'));
+    const first = await pass(before.state, limits);
+    const second = await pass(first.state, limits);
+    const keys = [...first.records, ...second.records].map((record) => record.key);
+    expect(keys).toContain('claude-code:recent_gameflow');
+    expect(keys.some((key) => key.startsWith('claude-code:old_'))).toBe(true);
+  });
+
+  it('advances its private scan cursor when metadata cannot all fit in a pass', async () => {
+    const { add, pass } = virtualLogs(10);
+    const oldTime = Date.parse('2026-11-19T00:00:00.000Z');
+    for (let i = 0; i < 1_500; i += 1) add(`${i}.jsonl`, `old_${i}`, oldTime);
+    const limits = { maxRecords: 5, maxMs: 40 };
+    const first = await pass(undefined, limits);
+    const firstCursor = (first.state as { scan_after?: string }).scan_after;
+    expect(firstCursor).toMatch(/^[0-9a-f]{16}$/);
+    add('gameflow.jsonl', 'recent_gameflow', Date.parse('2026-11-21T00:00:00.000Z'));
+    let state = first.state;
+    const seen: string[] = [];
+    for (let i = 0; i < 16; i += 1) {
+      const result = await pass(state, limits);
+      seen.push(...result.records.map((record) => record.key));
+      state = result.state;
+      if (seen.includes('claude-code:recent_gameflow')) break;
+    }
+    expect(seen).toContain('claude-code:recent_gameflow');
+    expect(JSON.stringify(state)).not.toContain('gameflow.jsonl');
   });
 
   it('keeps draining old logs when each pass also gets enough new logs to fill the record budget', async () => {

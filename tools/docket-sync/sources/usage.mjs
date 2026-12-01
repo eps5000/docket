@@ -59,6 +59,7 @@ export const DEFAULT_LIMITS = Object.freeze({
 
 const MAX_DEPTH = 8;
 const MAX_ANCESTORS = 24;
+const STAT_BATCH = 256;
 
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MESSAGE_ID = /^[A-Za-z0-9_-]{1,120}$/;
@@ -411,33 +412,51 @@ export async function collect(ctx, options = {}) {
   const completeCodex = await findLogs(roots.codex, 'codex', limits, logs, io);
   const completeClaude = await findLogs(roots.claude, 'claude-code', limits, logs, io);
 
-  const seen = new Set();
+  // A bounded metadata scan must resume beyond the same prefix on the next
+  // pass. File hashes give a stable circular order without storing paths.
+  const candidates = logs.map((file) => ({ file, id: shortHash(file.path) }));
+  candidates.sort((a, b) => a.id.localeCompare(b.id));
+  const seen = new Set(candidates.map(({ id }) => id));
   const work = [];
-  let listed = completeCodex && completeClaude;
-  for (const file of logs) {
-    if (signal?.aborted || Date.now() - started >= limits.maxMs) {
-      listed = false;
-      break;
+  const listed = completeCodex && completeClaude;
+  const after = previous.scan_after;
+  const first = after ? candidates.findIndex(({ id }) => id > after) : 0;
+  const startAt = first < 0 ? 0 : first;
+  let scanned = 0;
+  let scanAfter = after;
+  // Leave time to read and post after metadata discovery. One batch may cross
+  // this deadline, but the next pass resumes after every attempted member.
+  const scanUntil = started + limits.maxMs * 0.75;
+  while (scanned < candidates.length && !signal?.aborted && Date.now() < scanUntil) {
+    const batch = Array.from(
+      { length: Math.min(STAT_BATCH, candidates.length - scanned) },
+      (_, index) => candidates[(startAt + scanned + index) % candidates.length],
+    );
+    const results = await Promise.all(
+      batch.map(async ({ file, id }) => {
+        try {
+          return { file, id, info: await io.stat(file.path) };
+        } catch {
+          return { file, id, info: null };
+        }
+      }),
+    );
+    for (const { file, id, info } of results) {
+      if (!info) continue;
+      let entry = files[id];
+      if (!entry && now - info.mtimeMs > limits.maxAgeDays * 86_400_000) continue;
+      const inode = String(info.ino);
+      if (!entry || entry.i !== inode || info.size < entry.o) {
+        // New or rotated: start again. Keys make a re-read harmless.
+        entry = { o: 0, i: inode };
+      } else if (becameKnown(entry, known)) {
+        entry = { o: 0, i: inode };
+      }
+      files[id] = entry;
+      if (info.size > entry.o) work.push({ file, id, mtime: info.mtimeMs });
     }
-    const id = shortHash(file.path);
-    seen.add(id);
-    let info;
-    try {
-      info = await io.stat(file.path);
-    } catch {
-      continue;
-    }
-    let entry = files[id];
-    if (!entry && now - info.mtimeMs > limits.maxAgeDays * 86_400_000) continue;
-    const inode = String(info.ino);
-    if (!entry || entry.i !== inode || info.size < entry.o) {
-      // New or rotated: start again. Keys make counting it twice impossible.
-      entry = { o: 0, i: inode };
-    } else if (becameKnown(entry, known)) {
-      entry = { o: 0, i: inode };
-    }
-    files[id] = entry;
-    if (info.size > entry.o) work.push({ file, id, mtime: info.mtimeMs });
+    scanned += batch.length;
+    scanAfter = batch.at(-1).id;
   }
   // One file can spend the pass's byte, record or time budget. Alternating the
   // starting end gives recent sessions bounded latency without starving the
@@ -473,7 +492,15 @@ export async function collect(ctx, options = {}) {
     turns: out.length,
     long_lines: budget.longLines,
   });
-  return { records: out, state: { v: 1, files, next: oldestFirst ? 'recent' : 'old' } };
+  return {
+    records: out,
+    state: {
+      v: 1,
+      files,
+      next: oldestFirst ? 'recent' : 'old',
+      ...(scanned < candidates.length && scanAfter ? { scan_after: scanAfter } : {}),
+    },
+  };
 }
 
 export default { name, intervalMs, enabled, collect };
