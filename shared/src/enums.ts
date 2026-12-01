@@ -784,6 +784,9 @@ export const EVENT_TYPES = [
   'run.finished_partly',
   // DKT-134 (BUILD_SPEC §5.51): a run's declared phase and check-in, from its heartbeat or a coordinator
   'run.activity_declared',
+  // DKT-136 (BUILD_SPEC §5.53): a declared check-in passed with no word from the run, once per
+  // check-in; it wakes the producer's wait and the relay points the run's coordinator at it
+  'run.check_in_overdue',
   // The host collector (decision 49; B62): one event per batch that changed something, which
   // never wakes a waiter (QUIET_EVENT_TYPES), and the owner's GitHub settings
   'sync.ingested',

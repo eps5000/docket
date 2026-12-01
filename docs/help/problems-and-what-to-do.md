@@ -13,6 +13,8 @@ anchors:
   - problems.orphaned_resources
   - problems.unpushed_work
   - problems.parked_too_long
+  - problems.check_in_overdue
+  - problems.missed_pickup
   - problems.wait_missing_wake
   - problems.dispatch_custody
   - problems.dispatch_resources
@@ -54,6 +56,7 @@ Agents read the same words in `get_context`, so you and they agree on what to do
 - a run **parked** too long, which goes to its coordinator;
 - a **wait with no next step**, or on a decision nobody has asked you for, which goes to the run's coordinator;
 - **work left in a worktree** after a run ended, which goes to the item's lead or the run's coordinator.
+- a **check-in overdue**, or a **handoff nobody picked up**, which goes to the epic's producer while it's active, else the run's coordinator. If neither is there it comes to you at once; otherwise only if it's still open after the producer grace (30 minutes, `DOCKET_PRODUCER_GRACE`);
 - a **completed Docket run with Orca resources still present**: inspect the exact dispatch, terminals, process parentage and worktree. Orca releases its own settled agent after retention. A possible child or unknown process is for review, not an automatic stop; keep private artifacts and changes.
 
 An agent problem reaches your **Problems** only when:
@@ -103,8 +106,10 @@ Each choice reaches the agent as a note from you, and in its context. Each also 
 | A switch Docket can't read | You | A line in the notes' **Switches** block has a value Docket can't read, so that switch takes its strict default (Ready by you, solo mode off, epic run cap 4). Fix the line it names: Ready authority is owner, producer or planners; Solo mode is off or on; Epic run cap is a whole number from 1 to 20. |
 | The Transition section outlived its reconciliation | You | The project was onboarded as an existing project, so its notes carry a temporary **Transition** section saying its own documents win until the reconciliation is decided. That reconciliation ticket is Done, but the section is still there. **Open Workflow notes** and remove it, or approve the notes proposal the reconciliation filed; **Open the reconciliation** shows the ticket. Acknowledging it quiets Needs you until the notes change. |
 | Lead agent silent (stale) | You or your coordinator | Check whether the agent is still running. If it stopped, release its claim. See [Run states](/help/run-states). |
-| Lead run failed | You or your coordinator | Read the error in Activity, then restart the work or move it back to Ready. |
+| Lead run failed | The epic's producer first, then your coordinator, else you | Read the error in Activity, then restart the work or move it back to Ready. The ticket is Blocked until someone does. It reaches you at once when no producer or coordinator is on it, or once it has been open for the producer grace. |
 | Parked a long time | Your coordinator first | Check it's still waiting for something real; resume it or release its claim. |
+| Check-in overdue | The epic's producer first, then your coordinator | The lead said when it would next check in (for example after CI), and that time passed with no word from it. Check on the agent; if it stopped, recover or release its claim. A new signal, a revised check-in or a handoff clears it, and it replaces "Lead agent silent" for that run. A lead that is quiet inside a declared wait (such as a long CI run) isn't shown as silent at all. |
+| Blocked: handoff not picked up | The epic's producer first, then your coordinator | The lead handed off to the producer and nothing has happened on the ticket since. The ticket is Blocked until someone picks it up: start its next step, take over or release the claim, or ask you if it needs a decision. Any work on the ticket clears it. |
 | Waiting without a clear wake | Your coordinator, or you if none is named | Name the external wake event, actor and deadline, or revise a cyclic or overdue wait. Every listed item must clear; a coordinator-only wait needs an explicit relay. This does not lift a host HOLD or project freeze. |
 | Dispatch needs a custody check | Your coordinator, or you if none is named | Orca reported a failed or exited dispatch or unavailable supervisor while Docket still has a parked claim. Verify the exact dispatch and worktree before recording a live handoff or deciding a safe next step. No claim or host action happens automatically. |
 | Ready to resume, unattended | You or your coordinator | Ask your coordinator to resume it. |

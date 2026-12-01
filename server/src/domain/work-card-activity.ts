@@ -32,8 +32,11 @@ import {
   type WorkResponse,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import { checkInRoute, checkInScan, type CheckInRoute } from './check-ins.js';
 import { currentActivityOf, observationsOf, type ActivityObservation } from './current-activity.js';
-import type { RunRow, RunWindows } from './model.js';
+import { producerPresence } from './epic-producer.js';
+import { OPEN_STORED_SQL, type RunRow, type RunWindows } from './model.js';
+import { waitCoordinator } from './wait.js';
 
 /** What the card needs from the lead run, read once per response. */
 export interface RunFacts {
@@ -100,6 +103,75 @@ export function runFactsOf(
   }
   return out;
 }
+
+/**
+ * DKT-136's Problems that make a ticket actionable (BUILD_SPEC §5.53), by
+ * item: a confirmed missed pickup or an overdue check-in from its scan, and a
+ * failed lead run nobody picked up, each with its triage owner from the same
+ * producer-first route. Read, never re-derived: `checkInScan` and
+ * `checkInRoute` decide; the failed run is the Problems rule (views.ts
+ * `failedRuns`: the latest lead run failed, In progress, no open lead).
+ */
+export interface Triage {
+  kind: 'missed_pickup' | 'check_in_overdue' | 'failed_run';
+  since: string;
+  actor: CheckInRoute['actor'];
+}
+
+export function triageOf(
+  db: Db,
+  now: string,
+  config: { liveWindowMs: number; staleAfterMs: number; producerGraceMs: number },
+  itemIds: readonly string[],
+): Map<string, Triage> {
+  const out = new Map<string, Triage>();
+  const ids = [...new Set(itemIds)];
+  if (ids.length === 0) return out;
+  for (const o of checkInScan(db, now, config, new Set(ids)).overdue) {
+    out.set(o.run.item_id, {
+      kind: o.pickup ? 'missed_pickup' : 'check_in_overdue',
+      since: o.due_at,
+      actor: o.route.actor,
+    });
+  }
+  const failed = db.sqlite
+    .prepare(
+      `SELECT r.*, i.epic_id AS epic_id, i.project_key AS project_key FROM runs r
+       JOIN items i ON i.id = r.item_id
+       WHERE r.item_id IN ${placeholders(ids.length)} AND r.is_lead = 1 AND r.state = 'failed'
+         AND i.status = 'progress'
+         AND r.created_at = (SELECT max(r2.created_at) FROM runs r2
+                             WHERE r2.item_id = r.item_id AND r2.is_lead = 1)
+         AND NOT EXISTS (SELECT 1 FROM runs o WHERE o.item_id = r.item_id AND o.is_lead = 1
+                         AND o.state IN ${OPEN_STORED_SQL})`,
+    )
+    .all(...ids) as (RunRow & { epic_id: string | null; project_key: string })[];
+  for (const r of failed) {
+    if (out.has(r.item_id)) continue;
+    const route = checkInRoute({
+      item: r.item_id,
+      producer: r.epic_id ? producerPresence(db, r.epic_id, now) : null,
+      coordinator: waitCoordinator(db, r, r.project_key),
+      since: r.updated_at,
+      now,
+      graceMs: config.producerGraceMs,
+    });
+    out.set(r.item_id, { kind: 'failed_run', since: r.updated_at, actor: route.actor });
+  }
+  return out;
+}
+
+/** Line 2's triage owner: who checks first (DKT-136's route). */
+const TRIAGE_WORDS: Record<CheckInRoute['actor'], string> = {
+  producer: 'producer checking',
+  coordinator: 'coordinator checking',
+  owner: 'owner next',
+};
+const TRIAGE_ACTION: Record<CheckInRoute['actor'], string> = {
+  producer: 'The epic’s producer checks first; you see it only if it stays unresolved',
+  coordinator: 'The coordinator checks first; you see it only if it stays unresolved',
+  owner: 'Yours: no producer or coordinator is on it',
+};
 
 const LIVE_WORDS: Record<ActivityPhase, string> = {
   implementing: 'Implementing',
@@ -292,6 +364,7 @@ export function cardActivityOf(
   runs: ReadonlyMap<string, RunFacts>,
   github: CardGithub | null | undefined,
   now: string,
+  triage: ReadonlyMap<string, Triage> = new Map(),
 ): CardActivity | null {
   const docket: CardActivityPart = { text: 'Docket', age: now };
   const make = (
@@ -332,7 +405,27 @@ export function cardActivityOf(
   const current = ownFacts?.current;
   const producerNext = ownFacts?.producer || subject.producer ? { text: 'producer next' } : null;
 
-  // 2. The run's own actionable problem.
+  // 2. The run's own actionable problem: DKT-136's Blocked Problems, with their triage owner.
+  const problem = triage.get(subject.id);
+  if (problem && problem.kind !== 'check_in_overdue') {
+    const pickup = problem.kind === 'missed_pickup';
+    return make(
+      'blocked',
+      { text: pickup ? 'Blocked · pickup missed' : 'Blocked · run failed' },
+      [{ text: 'Docket', age: problem.since }, { text: TRIAGE_WORDS[problem.actor] }],
+      ownFacts,
+      [
+        {
+          label: 'Problem',
+          text: pickup
+            ? 'Handoff not picked up since its check-in'
+            : 'The lead run failed; nothing retries automatically',
+          at: problem.since,
+        },
+        { label: 'Action', text: TRIAGE_ACTION[problem.actor] },
+      ],
+    );
+  }
   if (lead && (lead.run_state === 'failed' || ownFacts?.state === 'failed')) {
     return make(
       'blocked',
@@ -360,7 +453,11 @@ export function cardActivityOf(
       [
         {
           label: 'Action',
-          text: 'Producer or coordinator: check on the agent before asking the owner',
+          text: problem
+            ? TRIAGE_ACTION[problem.actor]
+            : handoff
+              ? 'No producer action raised: picked up since, or the project is paused'
+              : 'Producer or coordinator: check on the agent before asking the owner',
         },
       ],
     );
@@ -521,12 +618,13 @@ export function withCardActivity(
   runs: ReadonlyMap<string, RunFacts>,
   github: { tickets: Map<string, CardGithub>; epics: Map<string, CardGithub> } | null,
   now: string,
+  triage: ReadonlyMap<string, Triage> = new Map(),
 ): WorkResponse {
   const items = work.items.map((item) => {
     const gh = github ? (github.tickets.get(item.id) ?? null) : item.github;
     return {
       ...item,
-      activity: cardActivityOf(item, runs, gh, now),
+      activity: cardActivityOf(item, runs, gh, now, triage),
       ...(github ? { github: gh } : {}),
     };
   });
@@ -546,7 +644,7 @@ export function withCardActivity(
     const gh = github ? (github.epics.get(epic.id) ?? null) : epic.github;
     return {
       ...epic,
-      activity: cardActivityOf(epic, runs, gh, now),
+      activity: cardActivityOf(epic, runs, gh, now, triage),
       child_activity: childActivity.get(epic.id) ?? null,
       ...(github ? { github: gh } : {}),
     };
@@ -560,6 +658,7 @@ export function withDetailActivity(
   runs: ReadonlyMap<string, RunFacts>,
   github: Map<string, CardGithub> | null,
   now: string,
+  triage: ReadonlyMap<string, Triage> = new Map(),
 ): ItemDetailResponse {
   const gh = (id: string) => github?.get(id) ?? null;
   const item = detail.item;
@@ -574,14 +673,14 @@ export function withDetailActivity(
   };
   return {
     ...detail,
-    card_activity: cardActivityOf(subject, runs, gh(item.id), now),
+    card_activity: cardActivityOf(subject, runs, gh(item.id), now, triage),
     children: detail.children.map((c) => ({
       ...c,
-      activity: cardActivityOf(c, runs, gh(c.id), now),
+      activity: cardActivityOf(c, runs, gh(c.id), now, triage),
     })),
     outside: detail.outside.map((o) => ({
       ...o,
-      activity: cardActivityOf(o, runs, gh(o.id), now),
+      activity: cardActivityOf(o, runs, gh(o.id), now, triage),
     })),
   };
 }

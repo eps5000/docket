@@ -152,6 +152,9 @@ export const PROBLEM_KINDS = [
   'workflow_switch_unreadable',
   // DKT-60 FR-206: an existing project's Transition section outlived its Done reconciliation
   'workflow_transition_stale',
+  // DKT-136: a declared check-in passed with no word from the run, and a handoff nobody picked up
+  'check_in_overdue',
+  'missed_pickup',
 ] as const;
 
 /** DKT-60 FR-306: a ticket added mid-flight and readied by its creator, for the owner. */

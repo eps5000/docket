@@ -74,6 +74,19 @@ export const PROBLEM_ROWS: Record<
     tone: 'bad',
     actions: [{ label: 'Inspect', kind: 'link', to: itemTab('activity') }],
   },
+  // DKT-136: a missed check-in or handoff, routed to the producer first. Open lands on the banner.
+  check_in_overdue: {
+    help: 'problems.check_in_overdue',
+    icon: 'clock',
+    tone: 'warn',
+    actions: [{ label: 'Inspect', kind: 'link', to: onBanner('activity'), banner: true }],
+  },
+  missed_pickup: {
+    help: 'problems.missed_pickup',
+    icon: 'pause',
+    tone: 'bad',
+    actions: [{ label: 'Inspect', kind: 'link', to: onBanner('activity'), banner: true }],
+  },
   wait_missing_wake: {
     help: 'problems.wait_missing_wake',
     icon: 'pause',

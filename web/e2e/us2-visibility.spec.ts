@@ -282,8 +282,11 @@ test.describe('the item page', () => {
 
     // No lead: a quiet line while In progress (RCP-18's run failed), nothing in Ready.
     await page.goto('/items/RCP-18');
-    await expect(bar.locator('[data-activity-line="1"]')).toHaveText('Current activity unknown');
-    await expect(bar.locator('[data-activity-line="2"]')).toHaveText('No agent on this');
+    // DKT-136/135: a failed run nobody picked up is Blocked, with who checks it first.
+    await expect(bar.locator('[data-activity-line="1"]')).toHaveText('Blocked · run failed');
+    await expect(bar.locator('[data-activity-line="2"]')).toHaveText(
+      /^Docket .+ · (producer checking|coordinator checking|owner next)$/,
+    );
     await page.goto('/items/RCP-16');
     await expect(page.getByRole('tabpanel')).toBeVisible();
     await expect(bar).toHaveCount(0);

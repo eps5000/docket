@@ -44,6 +44,7 @@ import { cardGithubOf } from './sync.js';
 import {
   leadRunIds,
   runFactsOf,
+  triageOf,
   withCardActivity,
   withDetailActivity,
 } from './work-card-activity.js';
@@ -83,7 +84,11 @@ export function createServices(
           work.items.map((item) => item.id),
           work.epics.map((epic) => epic.id),
         );
-        return withCardActivity(work, runs, github, read.now);
+        const triage = triageOf(read.db, read.now, deps.config, [
+          ...work.items.map((item) => item.id),
+          ...work.epics.map((epic) => epic.id),
+        ]);
+        return withCardActivity(work, runs, github, read.now, triage);
       },
       itemDetail: (read, query) => {
         const detail = baseViews.itemDetail(read, query);
@@ -95,7 +100,13 @@ export function createServices(
           subjects.map((s) => s.id),
           [],
         ).tickets;
-        return withDetailActivity(detail, runs, github, read.now);
+        const triage = triageOf(
+          read.db,
+          read.now,
+          deps.config,
+          subjects.map((s) => s.id),
+        );
+        return withDetailActivity(detail, runs, github, read.now, triage);
       },
       // DKT-60 FR-107: agents' pending review moves are cards on Needs you, counted as for you.
       needsYou: (read, query) => {

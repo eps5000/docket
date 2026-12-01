@@ -130,17 +130,45 @@ describe('the state matrix on Work, Map and item detail', () => {
       line1: 'Waiting on producer',
       line2: ['Agent claim', 'pickup'],
     });
+    // DKT-136: nobody picked it up by its check-in, so it is a confirmed missed pickup: Blocked,
+    // with its triage owner from the producer-first route.
     d.clock.advance(minutes(12));
     const late = reading('RCP-17');
-    expect(lines(late)).toEqual({
-      kind: 'overdue',
+    expect(lines(late)).toMatchObject({
+      kind: 'blocked',
       live: false,
-      line1: 'Waiting on producer',
+      line1: 'Blocked · pickup missed',
+    });
+    expect(late!.line2[0]).toMatchObject({ text: 'Docket' });
+    expect(late!.line2[1]!.text).toMatch(/^(producer checking|coordinator checking|owner next)$/);
+    expect(late!.details.find((r) => r.label === 'Problem')?.text).toBe(
+      'Handoff not picked up since its check-in',
+    );
+    // Any work on the ticket by someone else is the pickup: it is no longer Blocked.
+    d.write(d.agent('codex', { label: 'producer' }), (w, s) =>
+      s.evidence.addNote(w, { id: 'RCP-17', text: 'Picked up the merge.' }),
+    );
+    expect(lines(reading('RCP-17'))).toMatchObject({
+      kind: 'overdue',
       line2: ['Agent claim', 'pickup late'],
     });
-    expect(late!.details.find((r) => r.label === 'Action')?.text).toContain(
-      'Producer or coordinator',
-    );
+  });
+
+  it('an overdue check-in reads unknown and late, without the live mark', () => {
+    declare('ci', 10);
+    d.clock.advance(minutes(15));
+    expect(lines(reading('RCP-17'))).toEqual({
+      kind: 'overdue',
+      live: false,
+      line1: 'Current activity unknown',
+      line2: ['Agent claim', 'check-in late'],
+    });
+  });
+
+  it('a failed run nobody picked up is Blocked with its triage owner', () => {
+    const a = reading('RCP-18');
+    expect(lines(a)).toMatchObject({ kind: 'blocked', live: false, line1: 'Blocked · run failed' });
+    expect(a!.line2[1]!.text).toMatch(/^(producer checking|coordinator checking|owner next)$/);
   });
 
   it('a deliberate hold names who moves it and has no live mark, even right after a signal', () => {
