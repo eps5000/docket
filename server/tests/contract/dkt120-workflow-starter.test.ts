@@ -7,7 +7,7 @@ const starter = readFileSync(
   'utf8',
 );
 
-/** One entry per rule or switch in the pre-DKT-120 starter (56 bullets). */
+/** One entry per rule or switch: the 56 pre-DKT-120 bullets, then later rules. */
 const retainedRules: [string, RegExp][] = [
   ['ready switch', /- Ready authority: producer/],
   ['solo switch', /- Solo mode: off/],
@@ -54,6 +54,11 @@ const retainedRules: [string, RegExp][] = [
   ['steps', /Steps inside a ticket are its checklist/],
   ['park only stopped work', /Parked means the work itself has stopped.*dependency/],
   ['CI is work', /CI or tests running.*In progress.*stay live/],
+  // DKT-157: producers escalate a held ticket at once instead of waiting.
+  [
+    'keep tickets moving',
+    /Keeping tickets moving is critical.*claimant.*parked run.*stale lease.*holder.*since when.*last signal.*owner at once.*release/,
+  ],
   ['question scope', /A question holds only the work that depends on it/],
   ['epic boundary', /Act only on your own epic/],
   ['shared declaration', /Declare shared parts before Ready.*seam_conflict/],
@@ -85,7 +90,7 @@ describe('DKT-120 starter Workflow notes', () => {
     expect(10_000 - starter.length).toBeGreaterThanOrEqual(1_000);
   });
 
-  it('retains all 56 original rule and switch bullets', () => {
+  it('retains all 56 original rule and switch bullets, plus later rules', () => {
     const bullets = starter.split(/\r?\n/).filter((line) => line.startsWith('- '));
     expect(bullets).toHaveLength(retainedRules.length);
     for (const [name, pattern] of retainedRules) {
