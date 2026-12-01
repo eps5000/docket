@@ -34,6 +34,10 @@ export const ERROR_CODES = [
   // authority, and a current passing readiness check by someone other than the creator.
   'ready_owner_only',
   'readiness_unchecked',
+  // DKT-158 (MCP_SPEC §5.4): a producer's takeover of a stale ticket claim, refused because it
+  // is risky (the owner decides) or because only the holder's worktree needs an agent's triage.
+  'takeover_risky',
+  'takeover_needs_triage',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -73,6 +77,8 @@ export const HTTP_STATUS: Record<ErrorCode, number> = {
   acceptance_protected: 400,
   ready_owner_only: 403,
   readiness_unchecked: 400,
+  takeover_risky: 409,
+  takeover_needs_triage: 409,
 };
 
 export class ToolError extends Error {

@@ -14,5 +14,6 @@ Keeping tickets moving is critical. A ticket held by another claimant, a parked 
 
 1. **Verify the hold.** Find the holder, since when and its last signal: the digest's `runs` (stale and parked first), `recovery_report` (`stale`, `parked`), or a refused claim's `conflict` `current` (holder label, `run_id`, `last_signal_at`, `lease_expires_at`).
 2. **If it is your own dispatch,** message it once; a live answer that resumes the work clears the hold. Otherwise go on.
-3. **Escalate to the owner at once,** in your owner channel or with `ask_owner`: the ticket, holder label, run, since when, last signal, and what the hold stops.
-4. **Ask the owner to release the claim** with the ticket's _Release lead claim_. Keep other work moving; re-dispatch the ticket once it is released.
+3. **If it is your epic's ticket, take it over:** `release_lead { id, run_id, reason, take_over: true }` with your own live run. A refusal over the holder's worktree goes to a triage agent that inspects and pushes it, then you retry; any other refusal says to ask the owner, so quote it.
+4. **Escalate to the owner at once,** in your owner channel or with `ask_owner`: the ticket, holder label, run, since when, last signal, and what the hold stops.
+5. **Ask the owner to release the claim** with the ticket's _Release lead claim_. Keep other work moving; re-dispatch the ticket once it is released.

@@ -53,7 +53,7 @@ Workflow: Inbox → Planning → Ready → In progress → Review → Done.
 - After any pause, call get_item: it delivers the owner's notes, answers and review decisions, each once.
 - Send only what changes. update_item, set_plan and set_checks patch: whatever you leave out stays as it is. Use get_item view "summary" when you only need status.
 
-Errors are structured (code: validation | conflict | not_found | forbidden | unavailable | internal | seam_conflict | not_declared | lease_held | design_review | project_paused | epic_not_ready | release_gates | producer_cannot_lead | review_item_protected | acceptance_protected | ready_owner_only | readiness_unchecked). On conflict, read the current state in the error and retry only if your change still makes sense.
+Errors are structured (code: validation | conflict | not_found | forbidden | unavailable | internal | seam_conflict | not_declared | lease_held | design_review | project_paused | epic_not_ready | release_gates | producer_cannot_lead | review_item_protected | acceptance_protected | ready_owner_only | readiness_unchecked | takeover_risky | takeover_needs_triage). On conflict, read the current state in the error and retry only if your change still makes sense.
 ```
 
 ---
@@ -516,14 +516,14 @@ The format for each tool below:
 - **Note on `mine`:** items where an open lead run belongs to the caller's client and `agent_label`. Pass `agent_label` to narrow it; otherwise every run from the client matches.
 
 #### `get_item`
-**Description:** "Get one item: description, acceptance, blockers, checklist, runs, question and answer, owner notes, documents, packets, activity. Owner notes and answers are delivered once: read them now. view 'summary' for status only."
+**Description:** "Get one item: description, acceptance, blockers, checklist, runs, question and answer, owner notes, documents, packets, activity. Notes and answers arrive once: read them now. view 'summary' for status only."
 - **Input:** `id`, `view?: 'summary'|'standard'|'full' = 'standard'`, `fields?: string[]`, `agent_label?` (used to attribute delivery), `coordinator_dispatch_id?` (required with the original `run_id` and matching `agent_label` when a coordinator reads another run's answer).
 - **Output:** `{ item: Item }`.
 - **Step details** (decision 33; §5.12): `standard` shows each step's `source` and `has_details`, rendered as `· details`, and never the details text, so its budget (§3.2) is unchanged; `full` adds `details_md` and `details_version` to every step and prints the details under it.
 - **Errors:** `not_found`.
 
 #### `get_context`
-**Description:** "Everything needed to work on an item in one call: outcome, acceptance, decisions to follow, briefs, blockers, workflow notes, planning documents, the last review's notes. Sized to a budget. Read-only."
+**Description:** "Everything needed to work on an item: outcome, acceptance, decisions to follow, briefs, blockers, workflow notes, planning documents, the last review's notes. Sized to a budget. Read-only."
 - **Input:** `id`, `budget?: 'small'|'medium'|'large' = 'medium'` (about 1k, 3k and 8k tokens).
 - **Output:** `{ context: ContextBundle }`. The text block renders the bundle in the compact format, in the BUILD_SPEC §5.15 priority order, with `…truncated; …` lines where it was cut.
 - **Note (decision 29):** the bundle includes the project's Workflow notes (`ContextBundle.workflow`, §4; BUILD_SPEC §5.15 section 5), rendered as a `workflow:` section after the blockers and dependents, before the planning documents (the §5.15 order), with a `…truncated` line when cut. Shipped in B21 (tasks T151): the description above names "the project's workflow notes", in `mcp-copy.ts` and the snapshot too. The server returns `workflow: null` until T157 fills it.
@@ -549,7 +549,7 @@ The format for each tool below:
 - **Output:** `{ items: [{ item_id, title, hr_item_id, text, note, deferred_at, follow_up: { id, status }|null }], next_cursor }`.
 
 #### `get_changes`
-**Description:** "Read changes since a cursor; without one, returns the latest cursor. To wait, run the installed docket-wait script (no tokens), or pass wait_s (at most 45). Never poll in a sleep loop."
+**Description:** "Read changes since a cursor; without one, returns the latest cursor. To wait, run the installed docket-wait script (no tokens), or pass wait_s (≤ 45). Never poll in a sleep loop."
 - **Input:** `cursor?`, `project?`, `item_id?`, `types?: EventType[]`, `limit?: ≤200 = 100`, `wait_s?: 1–45` (decision 40).
 - **Output:** `{ events: EventRow[], next_cursor }`. With no cursor: `{ events: [], next_cursor: <latest> }`.
 - **Waiting** (decision 40): with `cursor` and `wait_s`, the call holds until a matching event exists or `wait_s` passes, then answers as usual (no events at the timeout). Without a cursor it answers at once. The cap of 45 s is below the shortest client limit measured: Claude Code 2.1.326 drops an HTTP tool call at 60 s (§11). Agents that can run a shell use `docket-wait` instead, which has no such limit.
@@ -557,7 +557,7 @@ The format for each tool below:
 - **`docket-wait`** (`.sh` and `.ps1`, BUILD_SPEC §5.17): `--cursor N --project KEY --item ID --types a,b --timeout SECONDS --url URL`. It blocks, retries through a Docket restart, prints the text above, and exits 0 (changed), 2 (timed out) or 1 (error).
 
 #### `get_digest`
-**Description:** "One compact snapshot for coordinators: what to start next, bottlenecks, runs, blockers, producer notes, what waits on the owner, problems, leases and the change cursor. Pass cursor for only what changed. Read-only."
+**Description:** "One compact snapshot for coordinators: what to start next, bottlenecks, runs, blockers, producer notes, what waits on the owner, problems, leases and the change cursor. Pass cursor for changes only. Read-only."
 - **Input:** `project`, `cursor?`, plus `run_id?`.
 - **While the owner has the project paused (decision 53):** `paused` is one plain line, `next_work`, `bottlenecks` and `ready` are empty, and problems whose fix is to start or resume work are left out.
 - **`agent_files_update?`** (decision 56): on a full snapshot only, while the project's installed files are behind. A coordinator takes the update first, as one small PR.
@@ -578,7 +578,7 @@ The format for each tool below:
 ### 5.3 Creating and editing items
 
 #### `create_item`
-**Description:** "Create an item in Inbox or Planning; an Epic also gets its Release. Pass outcome_md, acceptance and shared (part keys or 'none'), or it Needs shaping. To split, use split_from with 1-based acceptance positions. An agent's ticket in a started epic lands in Inbox."
+**Description:** "Create an item in Inbox or Planning; an Epic also gets its Release. Pass outcome_md, acceptance and shared (part keys or 'none'), or it Needs shaping. To split: split_from with 1-based acceptance positions. An agent's ticket in a started epic lands in Inbox."
 - **Input:** `project`, `type`, `title`, `description_md?`, `outcome_md?`, `acceptance?: string[]`, `priority?: 1|2|3` (default 2, or the original's in a split), `epic?` (an Epic in the same project), `labels?: string[]` (created if missing), `status?: 'inbox'|'planning' = 'inbox'`, `planned_start?`, `planned_end?`, `effort?: number ≥ 0`, `blocked_by?: string[]` (creates `blocks` links; cycle-checked), `split_from?` (decision 48, below), `shared?: string[] | 'none'` (decision 65, below), `rollout?` (Implementation only, for a shared-environment rollout).
 - **Output:** `{ item: ItemSummary }`.
 - **Mid-flight** (DKT-60 FR-307; §5.18): an agent's ticket created in an epic that has started is stored in Inbox for triage, whatever `status` says, and the reply says "added mid-flight: stored in Inbox for triage". The owner's create isn't changed.
@@ -596,7 +596,7 @@ The format for each tool below:
   - It adds no gate: Ready still needs only the declaration (decision 36) and approved known gaps (decision 58).
 
 #### `update_item`
-**Description:** "Edit an item's fields; pass expected_version. Status goes through set_status, the plan through set_plan. known_gaps: what implementation will settle. producer: record yourself on an Epic. move_acceptance: move lines set at Ready. midflight_reason, midflight_note: why it joined a started epic. postmortem: an Epic's, at its Release."
+**Description:** "Edit an item's fields; pass expected_version. Status: set_status; plan: set_plan. known_gaps: what implementation will settle. producer: record yourself on an Epic. move_acceptance: move lines set at Ready. midflight_reason, midflight_note: why it joined a started epic. postmortem: an Epic's, at its Release."
 - **Input:** `id`, `expected_version`, and any of `title`, `description_md`, `outcome_md`, `acceptance`, `priority`, `epic` (`null` clears it), `labels` (replaces the set), `add_labels`, `remove_labels`, `planned_start`, `planned_end` (`null` clears), `effort` (`null` clears), `known_gaps` (decision 58: up to 6 of `{ gap, settled? }`; see below), `type` (clears an inferred mark), `rollout` (Implementation only), `producer` (Epic only, ≤ 40; DKT-60, §5.17; the owner clears it on the epic page), `move_acceptance: { lines: number[], to }` (DKT-60, §5.17), `midflight_reason` and `midflight_note` (≤ 500; DKT-60, §5.18), `postmortem` (Epic only; DKT-60, §5.18). Fields you leave out are unchanged (§3.3).
 - **Output:** `{ item: ItemSummary }`.
 - **`known_gaps`** (decision 58; BUILD_SPEC §5.41): up to 6 of `{ gap (≤ 200), settled? (≤ 500) }`, things implementation will settle. In Inbox or Planning it replaces the list; changing a gap clears the owner's approval, and `[]` clears them all. A gap with `settled` counts as shaped. Past Planning the gaps are fixed: send the same gaps in order, adding `settled` to record how each was settled (a `settled` left out keeps its note). Adding gaps to a ticket that is already Ready is refused: move it back to Planning first.
@@ -607,7 +607,7 @@ The format for each tool below:
 - **Errors:** `conflict` (version; or another producer is recorded and live), `validation`, `acceptance_protected`.
 
 #### `set_status`
-**Description:** "Move an item. Docket enforces the allowed moves and their gates (not_declared, design_review, release_gates, ready_owner_only, readiness_unchecked). Closing as done: pass changed_files and branch. Hand off for review with submit_packet. Details: docket-worker reference status-moves."
+**Description:** "Move an item. Docket enforces allowed moves and gates (not_declared, design_review, release_gates, ready_owner_only, readiness_unchecked). Closing as done: pass changed_files and branch. Hand off for review with submit_packet. Details: docket-worker reference status-moves."
 - **Input:** `id`, `status`, `expected_version?`, `reason?` (required for canceled and reopen), `changed_files?: string[]` and `branch?` (decision 36: read only when moving to `done`; §5.15).
 - **Output:** `{ item: ItemSummary, warnings?: (string | { code, text, items })[] }`. Besides the write-check strings (§3.4), a coded warning names what to do and the tickets it concerns, and the text shows its `text` as a `! …` line: `merged_pr_missing` (DKT-111): the ticket closed as done while another waits on it `when merged` and no merged PR is known; link the PR with `link_artifact`. A warning never stops the move.
 - **Ready** (DKT-60 FR-303, FR-304; DKT-148; §5.18): an agent's move of an Epic from Planning to Ready always returns `ready_owner_only`, regardless of the Workflow switch. For tickets, an agent's move is refused with `ready_owner_only` when `Ready authority` is `owner` (or the project has no notes), and with `readiness_unchecked` when it is `producer` or `planners` and the newest readiness result isn't a current `pass` by someone other than its creator and the mover. New results must also come from a different MCP session than the creator's and mover's. The owner's moves are never checked.
@@ -647,7 +647,7 @@ The format for each tool below:
 ### 5.4 Claiming and runs
 
 #### `claim_lead`
-**Description:** "Claim an item as its lead before working on it. Pass workspace, branch, brief and docket-check's output as instructions. Returns run_id: pass it on every call. Errors: conflict, seam_conflict, design_review, producer_cannot_lead: take other work."
+**Description:** "Claim an item as its lead before working. Pass workspace, branch, brief and docket-check's output as instructions. Returns run_id: pass it on every call. Errors: conflict, seam_conflict, design_review, producer_cannot_lead: take other work."
 - **Input:** `id`, `agent_label?` (≤ 40, for example `orca-w3`), `workspace?: { host?, repo?, path?, branch?, base_ref?, base_sha? }`, `orchestrator?: { name, dispatch_id?, task_id?, run_id?, session_id }` (the coordinator's server-issued `whoami` ID; its GET stream must be open), `brief?` (text, ≤ 20,000) or `brief_document_version_id?`, `external?` (≤ 2 KB JSON), `instructions?: { install_id?, files: [{ key, sha256, content? }] }` (decision 30: the output of the installed `docket-check` script; `content` ≤ 50,000 only for files that differ from the manifest), `branch?` (decision 36: ≤ 200, the branch the conflict radar trial-merges; defaults to `workspace.branch`), `producer?` (decision 42: ≤ 40, the stable owner of the story across worker handoffs).
 - **`instructions` limits** (B26 resolutions): strict; `files` holds 0–60 entries (0–20 until decision 66 made each skill reference a file of its own; empty, with `install_id`, means every installed file is missing); `key` is `agents_block`, `skill:<name>`, or `skill:<name>--<topic>` for a skill reference (decision 66); `sha256` is 64 hex characters, either case (compared lowercased); `content` is 0–50,000 characters, not trimmed. `start_run` doesn't take it.
 - **`agent_files_update?`** (decision 56; BUILD_SPEC §5.39): one line, only when the install named in `instructions` is behind and the project's main install isn't already current. It says who takes the update and gives the exact command. Workers tell their coordinator.
@@ -664,11 +664,19 @@ The format for each tool below:
   - `seam_conflict` (decisions 36 and 39; §5.15) with `details: { with: string[], parts: string[], outcome?: 'sequence' }`: the item's declared parts collide with another item in flight. The item stays Ready. With `outcome: 'sequence'`, Docket queued it behind those items with a `merged` blocker; without it, the owner is asked once per pair. Overlaps that can safely run together don't refuse the claim.
 
 #### `release_lead`
-**Description:** "Give up the lead without finishing; pass exit. The item returns to Ready with your plan; under a producer it waits for the next worker unless you pass release_story."
-- **Input:** `id`, `run_id`, `reason`, `release_story?` (decision 42: under a producer, give the story up so it returns to Ready), `exit?` (decision 61; as on `finish_run`).
+**Description:** "Give up the lead without finishing; pass exit. The item returns to Ready with your plan; under a producer it waits for the next worker unless you pass release_story. Producers: take_over frees your epic ticket from a stale holder; follow any refusal."
+- **Input:** `id`, `run_id`, `reason`, `release_story?` (decision 42: under a producer, give the story up so it returns to Ready), `exit?` (decision 61; as on `finish_run`), `take_over?` (DKT-158: as the epic's producer, end another lead's stale claim on `id`; `run_id` is your own live run, from this session; `exit` and `release_story` are refused with it).
 - **Note (decision 61):** the run's summary becomes `Released: <reason>`.
 - **Output:** `{ item: ItemSummary }`.
-- **Errors:** `forbidden` (not your run), `not_found`.
+- **Errors:** `forbidden` (not your run), `not_found`; with `take_over`, `takeover_risky` or `takeover_needs_triage` below, and `conflict` with `current` when the ticket has no other lead.
+- **Takeover (DKT-158; decisions dec_01M8SDQ4H995NCV5AVSBDG1QKP and dec_01M8SDZKYJECK8N419FGH967YE; BUILD_SPEC §5.48).** Docket decides from its own record; the producer does what the result says.
+  - **Use when:** you produce the ticket's epic and a ticket you need moving is held by another run that looks stale (parked, or no signal).
+  - **Don't use when:** the holder is your own run (use plain `release_lead`), the ticket is in another epic (its producer acts), or you want to stop a live worker (ask the owner).
+  - **Safe, all must hold:** `run_id` is your open, unexpired run, started by this client and MCP session (a borrowed run is `forbidden`), and that run is the ticket's epic's recorded producer (by its label, ignoring case, `-` and `_`, or by the recorded session); the holder is parked or its lease ran out; it has been silent (no signal, park or event of its own) for `DOCKET_TAKEOVER_AFTER` (default 2h), or a fresh Orca audit (≤ 5 min) says its worker is lost; the ticket isn't in Review and has no open packet; its worktree is clean with its head pushed. The worktree is read from the host helper's fresh facts (`git status` and unpushed commits, every 3 minutes); only when there are none, from the run's workspace record (`dirty: false` and the head pushed), and only if a triage agent's `report_commit { clean: true }` stamped it (`clean_verified_at`) after the holder's last signal. The holder's own earlier report, or a plain `report_commit` moving the record, never counts, so without host facts the result is `takeover_needs_triage`.
+  - **Then:** the holder's run ends (`interrupted`, end reason `released`, summary `Ended: taken over by <you>: <reason>`), `claim.released` carries `takeover: true`, the ticket returns to Ready for a new implementer, and a note records the checks.
+  - **Tie-break:** every failed condition is listed in `details.failed`, in the order `not_epic_producer`, `live_holder`, `in_review`, `open_packet`, `recent_activity`, `dirty_worktree`, `unpushed_worktree`, `unknown_worktree`. If the only failures are the worktree's, the code is `takeover_needs_triage`; any other failure makes it `takeover_risky`. Both refusals are recorded as `claim.rejected`.
+  - **`takeover_needs_triage`:** dispatch a triage agent to the worktree path and branch in `details.worktree`. It commits and pushes that ticket's work to that branch, then either a fresh host pass shows it clean, or it records `report_commit { id, sha, branch, pushed: true, clean: true, run_id }` with a run of its own (for example a `start_run` child of the holder's `details.run_id`). Retry the takeover. Escalate to the owner, with the triage report, only when triage can't place the changes, finds apparent secrets, conflicts with the branch, or the branch isn't the ticket's.
+  - **`takeover_risky`:** stop and pass its message to the owner (`ask_owner`); it names the holder, since when, its last signal and every failed condition.
 
 #### `start_run`
 **Description:** "Start a child run under your lead run for a subagent with its own Docket connection; it passes the child run_id. Without a connection, use log_subagent."
@@ -683,7 +691,7 @@ The format for each tool below:
 - **Rules:** The caller needs a server-authenticated new MCP session with an open GET stream, and the former stream must be closed. The prior ID must exactly match the persisted session for this same unexpired run. Implementers must match the recorded client and label; named coordinators must match the recorded name, exact dispatch and server-pinned client from claim/start. A missing or changed private ID or client holds recovery. The call changes only the private session binding; it does not renew the lease, signal, or resume a parked run. A subsequent `get_item` with the new session and exact run/label/dispatch can consume the one-time answer.
 
 #### `heartbeat`
-**Description:** "Say you're still working: current step, workspace, resources started or released. Any call with run_id keeps you live; use this only when nothing else applies."
+**Description:** "Say you're still working: current step, workspace, resources started or released. Any call with run_id keeps you live; use this only when nothing else does."
 - **Input:** `run_id`, `current_step_id?`, `note?` (short; shown as the run's "doing" line), `workspace?` (a patch: `head_sha?`, `pushed_sha?`, `dirty?`, `path?`, `branch?`), `resources_started?: [{ kind, label (≤ 120), locator }]` (≤ 10 per call), `resources_released?: [{ resource_id, note? }]`, `external?`.
 - **Output:** `{ run_state, lease_expires_at, resources: [{ id, label }] }`, where the new resources have IDs `rsc_…`.
 - **Note:** A heartbeat on a parked run resumes it, unless the owner has its project paused (decision 53): then any write records its work, adds a warning, and the run stays parked.
@@ -710,7 +718,7 @@ The format for each tool below:
   - **Only work resumes it (decision 42):** `heartbeat` or any other mutating tool with its `run_id`. A read tool, `get_item` included, leaves its state, lease and park unchanged and writes no event.
 
 #### `update_run_status`
-**Description:** "Coordinators: set a lead run's status or wait, or report verified Orca dispatch liveness through dispatch_observation. No run_id; coordinator is your name. Reporting never resumes or releases the run. Details: docket-coordinator reference parked-workers."
+**Description:** "Coordinators: set a lead run's status or wait, or report verified Orca dispatch liveness (dispatch_observation). No run_id; coordinator is your name. Reporting never resumes or releases the run. Details: docket-coordinator reference parked-workers."
 - **Input:** `id`, `coordinator` (≤ 40), `current_action?` (≤ 2,000), `park_reason?` (≤ 500), `waiting_on?`, `park_minutes?` (1–240; decision 44), `resume?` (`true`), `dispatch_observation?`. At least one optional field is required; `resume` not with `park_reason`, `waiting_on` or `park_minutes`. A new park needs `park_minutes`, `park_reason` and `waiting_on`.
 - **Output:** `{ id, run_state, updated_by, resume_ready, parked_until? }`.
 - **Errors:** `forbidden` (not the run's recorded orchestrator or a coordinator registered for the project), `validation` (no active lead; a park change or resume on a run that isn't parked; `park_minutes` over 240, past 24 hours since the run's last own signal, or on a run that parked itself; a new park without a reason or waiting-on; unknown item in `waiting_on.items`), `conflict` (the run's lease has run out).
@@ -770,7 +778,7 @@ The format for each tool below:
 ### 5.6 Evidence
 
 #### `add_note`
-**Description:** "Add a short note to the item's activity: decisions, surprises, anything the owner should know. A sentence or two. to: producer delivers it to the producer's digest. readiness: the result of your readiness check (on an epic, tickets: those it covered)."
+**Description:** "Add a sentence or two to the item's activity: decisions, surprises, anything the owner should know. to: producer delivers it to the producer's digest. readiness: your readiness check's result (on an epic, tickets: those it covered)."
 - **Input:** `id`, `text` (≤ 4,000), `to?: 'producer'` (DKT-114 FR-004), `readiness?: 'pass'|'gaps'` and `tickets?: string[]` (≤ 100; DKT-60 FR-305, §5.18).
 - **Output:** `{ event: EventRow }`.
 - **A readiness result** (DKT-60 FR-305; §5.18): `readiness` records this note as a readiness check, `pass` or `gaps` with the findings in `text`. It needs a label (your run's, or `agent_label` in your session), or it is `validation`. A named run must belong to the calling MCP session; a verifier child run on an epic must use a session distinct from its producer lead. On an epic, `tickets` names the tickets the check covered; Docket stores one result per ticket at its current version, and the note stays the readable summary.
@@ -788,15 +796,15 @@ The format for each tool below:
 - **Output:** `{ artifact }`.
 
 #### `report_commit`
-**Description:** "Report every commit for its item, and set pushed true once it is on the remote. A packet built from an older commit is marked out of date."
-- **Input:** `id`, `sha` (7–40 hex), `branch?`, `message?` (first line, ≤ 200), `pr_url?`, `pushed?: boolean = false` (true once the commit is on the remote; it updates the run's `pushed_sha`).
+**Description:** "Report every commit for its item, and set pushed true once it is on the remote. A packet built from an older commit is marked out of date. clean: triage verified the lead worktree."
+- **Input:** `id`, `sha` (7–40 hex), `branch?`, `message?` (first line, ≤ 200), `pr_url?`, `pushed?: boolean = false` (true once the commit is on the remote; it updates the run's `pushed_sha`), `clean?` (DKT-158: a triage agent verified the ticket's worktree clean with this commit pushed as its head; needs your own `run_id`, `pushed: true` and `branch`, which must be the lead's branch (its workspace record, else the branch its claim named; with neither, it's refused), else `validation`. It sets the item's lead run's workspace `head_sha`, `pushed_sha`, `branch`, `dirty: false` and `clean_verified_at`, for a retried takeover).
 - **Output:** `{ recorded: true, stale_packets: [{ item_id, packet_id, round }] }`.
 - **Note:** Reporting the same SHA for the same item again is a no-op.
 
 ### 5.7 Review and the owner
 
 #### `submit_packet`
-**Description:** "Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must be able to verify without asking you. No code: built_from_documents. Details: docket-review-packet."
+**Description:** "Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must verify without asking you. No code: built_from_documents. Details: docket-review-packet."
 - **Input:**
   - `id`, `built_from_commit` (recorded with `report_commit` if not already) or `built_from_documents: [{ name, version }]` (DKT-60 FR-115, §5.17: document versions on the item, for a Design or Exploration ticket or a Release whose epic changed no code), `estimate` (for example `"10 min"`);
   - `hr_item_ids?` (defaults to every declared item);
@@ -864,7 +872,7 @@ The format for each tool below:
 ### 5.8 Decisions
 
 #### `publish_decision`
-**Description:** "Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You can supersede an agent decision; only the owner changes owner decisions. An owner instruction you pass on: provenance relayed, with relayed_from."
+**Description:** "Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You may supersede agent decisions, never owner ones. Passing on an owner instruction: provenance relayed, with relayed_from."
 - **Input:** `project`, `scope: { kind: 'project'|'epic'|'label'|'item', id? }` (`id` is required except for `project`), `title` (≤ 120), `decision` (≤ 4,000, Markdown), `rationale?` (≤ 4,000), `supersedes?: decision_id`, `provenance?: 'agent'|'relayed'` and `relayed_from?` (≤ 200; DKT-60 FR-406, §5.18).
 - **Output:** `{ decision: DecisionRecord }` (`authority: 'agent'`).
 - **Relayed** (DKT-60 FR-406; §5.18): `provenance: 'relayed'` records an owner instruction you pass on, and `relayed_from` (required with it) says who said it, when and where ("owner in chat to the coordinator, 2026-11-27"). Any scope goes to the owner's decision cards; `get_context` and `list_decisions` show it `(relayed, unconfirmed)` until the owner confirms it, and it never unlocks a protected action.
@@ -890,7 +898,7 @@ The format for each tool below:
 ### 5.9 Recovery
 
 #### `recovery_report`
-**Description:** "After a crash or restart, or before pruning: interrupted, stale and parked runs, every workspace as in use, at risk or safe to prune, and resources left running; never prune a workspace in use or at risk. Details: docket-coordinator reference crash-recovery."
+**Description:** "After a crash or restart, or before pruning: interrupted, stale and parked runs, each workspace (in use, at risk or safe to prune) and resources left running; never prune one in use or at risk. Details: docket-coordinator reference crash-recovery."
 - **Input:** `project?`, `since?` (ISO time; default the last 7 days), `include_briefs?: boolean = false` (include the brief text; otherwise only document version IDs), `cursor?`, `limit?`.
 - **Output:**
   ```ts
@@ -914,7 +922,7 @@ The format for each tool below:
 Agents read the agent files and Workflow notes in effect for a project, and change them only by proposing (BUILD_SPEC §5.19; FR-128–FR-130). Shipped in B26 (tasks T159): the two descriptions below, `claim_lead`'s `instructions` (§5.4, with its description), and the server-instructions bullet (§2), in MCP_SPEC, `mcp-copy.ts` and the snapshot together. Both tools answer `unavailable` until B27 (T160) implements them.
 
 #### `get_agent_files`
-**Description:** "Read the agent files (skills, references, AGENTS.md block) and Workflow notes in effect for a project, with version_id. Pass file for its text, and propose changes from it, not your installed copy."
+**Description:** "Read the agent files (skills, references, AGENTS.md block) and Workflow notes a project uses, with version_id. Pass file for its text; propose changes from it, not your installed copy."
 - **Input:** `project`, `file?` (one key: `agents_block`, `workflow`, `skill:<name>` or `skill:<name>--<topic>`; otherwise all).
 - **Skill references** (owner decision 66; B83): each `skills/<name>/references/<topic>.md` is an agent file of its own, keyed `skill:<name>--<topic>`, with kind `skill`. It is listed right after its skill, read and proposed like one, and installed at `.claude/skills/<name>/references/<topic>.md` (or `.codex/…`). A skill or topic name never holds `--`, so the key is unambiguous.
 - **Output:** `{ project, files: [{ key, kind: 'skill'|'agents_block'|'workflow', version_id: string|null, sha256, source: 'default'|'project', content: string|null }] }`.
@@ -1010,7 +1018,7 @@ B33 also stores details and source through `set_plan`, `update_step` and the own
 The Gameflow onboarding (305 matches, 44 enrichments, 39 documents) didn't fit single calls, so the agent fell back to a script on a second MCP connection. `apply_batch` lets one session do it (BUILD_SPEC §5.20; FR-151–FR-153). Contracts shipped in B36 (T177), in MCP_SPEC, `mcp-copy.ts` and the snapshot together: the description below, the descriptions of `set_plan` and `update_step` (imported steps, §5.5), and the tool count (43 → 44).
 
 #### `apply_batch`
-**Description:** "Run up to 100 writes in one call, in order, each a tool and its arguments; a failure doesn't undo the others. "$1" is the ID operation 1 wrote. Pass idempotency_key. Details: docket-planner reference batch-writes."
+**Description:** "Run up to 100 writes in order, each a tool and its arguments; a failure doesn't undo the others. "$1" is the ID operation 1 wrote. Pass idempotency_key. Details: docket-planner reference batch-writes."
 - **Input:** `operations: [{ op, args, idempotency_key? }]` (1–100), plus `run_id?` and `idempotency_key?`.
   - `op` is one of `create_item`, `update_item`, `link_items`, `upsert_label`, `set_plan`, `update_step`, `put_document`, `publish_decision`.
   - `args` are that tool's arguments as §5 defines them, without `run_id` (the batch's applies to every operation).
@@ -1220,6 +1228,8 @@ Every error is returned as a tool result: `isError: true`, a `text` block holdin
 | `acceptance_protected` | DKT-60 FR-109: an agent's `update_item` (or an `apply_batch` holding one) drops or rewords an acceptance line stored when the ticket moved to Ready (§5.17). HTTP 400 | "DKT-12's acceptance line "…" was set when it was readied, so it can't be deleted. Move it to the ticket that will do it (move_acceptance or split), or report a partial exit." | `details: { missing, ways_forward }` |
 | `ready_owner_only` | DKT-60 FR-303: an agent moves a ticket to Ready while the Workflow notes' `Ready authority` is `owner`, or the project has no notes (§5.18). HTTP 403 | "Only the owner moves tickets to Ready in DKT. Leave DKT-38 in Planning and add a note that it's ready for review; it shows in the owner's Planning queue." | `details: { authority, source, ways_forward }` |
 | `readiness_unchecked` | DKT-60 FR-304: an agent moves a ticket to Ready, with `Ready authority` `producer` or `planners`, without a current passing readiness result by someone other than its creator and the mover (§5.18). HTTP 400 | "DKT-38 has no passing readiness check by someone other than its creator since it last changed. Have a read-only verifier check it and record add_note with readiness: pass, then move it." | `details: { latest: { by, at, result } \| null, why }` (`why`: `missing`, `gaps`, `stale` or `same_actor`) |
+| `takeover_risky` | DKT-158: a producer's `release_lead { take_over: true }` fails a condition other than the holder's worktree (§5.4 Takeover). HTTP 409 | "RCP-16 is held by codex · rcp-16-impl since 11:00 UTC (parked since 11:00 UTC), last signal 11:00 UTC, worktree C:/w/rcp-16 on u/rcp-16. Takeover refused: the holder was active recently. Ask the owner to release it, quoting this." | `details: { holder, run_id, holder_state, since, state_since, last_signal_at, takeover_after, orca_gone, worktree, failed, next: 'ask_owner' }` |
+| `takeover_needs_triage` | DKT-158: the same, when the only failures are the holder's worktree (dirty, unpushed or unknown). HTTP 409 | "… Takeover refused: the holder's worktree has uncommitted changes. Send a triage agent to commit and push its ticket work there, then retry; ask the owner only if triage can't." | as `takeover_risky`, with `next: 'triage'` and `worktree: { state, path, branch, head_sha, source, checked_at? }` |
 | `release_gates` | Decision 67: a Release cannot move to Review or Done until every other epic ticket, bug, gap, partial exit and Release checklist item is settled (BUILD_SPEC §5.47); DKT-60 adds `midflight_unclassified` (a ticket added mid-flight has no reason) and `postmortem_incomplete` (§5.18) | "GF-12 is the Release of epic GF-1, so it can't move to Done yet: 2 bugs open: GF-20, GF-21. For each open ticket: finish it; or move it out of the epic; or cancel it with a reason." | `details: { epic, release, gates, ways_forward? }` |
 
 JSON-RPC protocol errors (malformed requests, unknown tool) follow the MCP spec and are separate from these.

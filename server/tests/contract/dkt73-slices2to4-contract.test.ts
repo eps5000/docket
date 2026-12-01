@@ -62,7 +62,7 @@ describe('slices 2-4 codes, kinds, gates and events (MCP_SPEC §6)', () => {
     expect(HTTP_STATUS.ready_owner_only).toBe(403);
     expect(HTTP_STATUS.readiness_unchecked).toBe(400);
     expect(SERVER_INSTRUCTIONS).toContain(
-      '| acceptance_protected | ready_owner_only | readiness_unchecked).',
+      '| acceptance_protected | ready_owner_only | readiness_unchecked |',
     );
     expect(TOOL_DESCRIPTIONS.set_status).toContain('ready_owner_only, readiness_unchecked');
   });

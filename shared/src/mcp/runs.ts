@@ -222,6 +222,11 @@ export const releaseLeadInput = mutationInput({
   /** Decision 42: under a producer, give the story up (back to Ready) instead of handing it on. */
   release_story: z.boolean().optional(),
   exit: exitInput.optional(),
+  /**
+   * DKT-158: as the ticket's epic's recorded producer, with run_id your own live run, end
+   * the stale lead run holding `id` and return the ticket to Ready, when Docket judges it safe.
+   */
+  take_over: z.boolean().optional(),
 });
 export const releaseLeadOutput = mutationOutput({ item: itemSummarySchema });
 

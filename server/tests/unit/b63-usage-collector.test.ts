@@ -3,13 +3,22 @@
  * directly with synthetic logs built from the documented field names. It never
  * reads a real log: every test passes its own temporary roots.
  */
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { createHash } from 'node:crypto';
 import { open, opendir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { normalizeWorkspace as sharedNormalize, usageRecordSchema } from '@docket/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const source = await import(
@@ -135,6 +144,86 @@ const codexCount = (last: unknown, total: unknown, at = AT) => ({
   type: 'event_msg',
   payload: { type: 'token_count', info: { last_token_usage: last, total_token_usage: total } },
 });
+
+/**
+ * Synthetic logs behind the collector's io seam. With `batchMs`, each pass runs
+ * on a virtual clock (DKT-163): it starts at 0 and moves forward `batchMs` once
+ * per metadata batch (the stat calls a batch starts together), so a partial
+ * pass doesn't depend on how fast the runner lists, hashes or stats.
+ */
+const virtualLogs = (statDelayMs = 0, { batchMs }: { batchMs?: number } = {}) => {
+  let clock = 0;
+  let ticking = false;
+  const tick = () => {
+    if (batchMs === undefined || ticking) return;
+    ticking = true;
+    queueMicrotask(() => {
+      clock += batchMs;
+      ticking = false;
+    });
+  };
+  const files = new Map<string, { bytes: Buffer; mtimeMs: number; ino: number }>();
+  const add = (name: string, id: string, mtimeMs: number, turns = 1) => {
+    files.set(join(roots.claude, name), {
+      bytes: Buffer.from(
+        Array.from(
+          { length: turns },
+          (_, i) => `${JSON.stringify(claudeLine(turns === 1 ? id : `${id}_${i}`, usage(1, 2)))}\n`,
+        ).join(''),
+      ),
+      mtimeMs,
+      ino: files.size + 1,
+    });
+  };
+  const addPartial = (name: string, id: string, mtimeMs: number) => {
+    files.set(join(roots.claude, name), {
+      bytes: Buffer.from(JSON.stringify(claudeLine(id, usage(1, 2))).slice(0, 80)),
+      mtimeMs,
+      ino: files.size + 1,
+    });
+  };
+  const io = {
+    opendir: async (root: string) => ({
+      async *[Symbol.asyncIterator]() {
+        if (root === roots.claude) {
+          for (const path of files.keys()) {
+            yield {
+              name: path.slice(root.length + 1),
+              isDirectory: () => false,
+              isFile: () => true,
+            };
+          }
+        }
+      },
+    }),
+    stat: async (path: string) => {
+      tick();
+      if (statDelayMs) await new Promise((resolve) => setTimeout(resolve, statDelayMs));
+      const file = files.get(path)!;
+      return { size: file.bytes.length, mtimeMs: file.mtimeMs, ino: file.ino };
+    },
+    open: async (path: string) => ({
+      read: async (buffer: Buffer, offset: number, length: number, position: number) => ({
+        bytesRead: files.get(path)!.bytes.copy(buffer, offset, position, position + length),
+      }),
+      close: async () => {},
+    }),
+  };
+  const pass = async (state?: unknown, limits: Record<string, number> = { maxRecords: 5 }) => {
+    clock = 0;
+    const virtual =
+      batchMs === undefined ? null : vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    try {
+      return (await collect(
+        { state, log: logTo, settings: settingsFor() },
+        { roots, io, now: Date.parse('2026-11-21T00:00:00.000Z'), limits },
+      )) as Result;
+    } finally {
+      virtual?.mockRestore();
+    }
+  };
+  return { add, addPartial, pass };
+};
 
 describe('the source contract', () => {
   it('has the runner interface, and is off unless Settings turned it on', () => {
@@ -325,6 +414,173 @@ describe('Codex logs', () => {
 });
 
 describe('reading incrementally', () => {
+  it('collects a new known log within two passes of a 1,500-file backlog while draining old logs', async () => {
+    const { add, pass } = virtualLogs();
+    const oldTime = Date.parse('2026-11-19T00:00:00.000Z');
+    for (let i = 0; i < 1_500; i += 1) {
+      add(`${i}.jsonl`, `old_${i}`, oldTime);
+    }
+
+    const before = await pass();
+    expect(before.records).toHaveLength(5);
+
+    add('gameflow.jsonl', 'recent_gameflow', Date.parse('2026-11-21T00:00:00.000Z'));
+    const first = await pass(before.state);
+    const second = await pass(first.state);
+    const after = [...first.records, ...second.records];
+    expect(after.map((record) => record.key)).toContain('claude-code:recent_gameflow');
+    expect(
+      after.filter((record) => record.key.startsWith('claude-code:old_')).length,
+    ).toBeGreaterThan(0);
+    expect((await pass(second.state)).records.map((record) => record.key)).not.toContain(
+      'claude-code:recent_gameflow',
+    );
+  });
+
+  it('reaches a recent log within two passes when 1,500 older stat calls are slow', async () => {
+    const { add, pass } = virtualLogs(3);
+    const oldTime = Date.parse('2026-11-19T00:00:00.000Z');
+    for (let i = 0; i < 1_500; i += 1) add(`${i}.jsonl`, `old_${i}`, oldTime);
+    const limits = { maxRecords: 5, maxMs: 150 };
+    const before = await pass(undefined, limits);
+    add('gameflow.jsonl', 'recent_gameflow', Date.parse('2026-11-21T00:00:00.000Z'));
+    const first = await pass(before.state, limits);
+    const second = await pass(first.state, limits);
+    const keys = [...first.records, ...second.records].map((record) => record.key);
+    expect(keys).toContain('claude-code:recent_gameflow');
+    expect(keys.some((key) => key.startsWith('claude-code:old_'))).toBe(true);
+  });
+
+  it('reaches a recent log beyond two partial hash batches in a 10,000-file backlog', async () => {
+    const { add, pass } = virtualLogs(1_510);
+    const oldTime = Date.parse('2026-11-19T00:00:00.000Z');
+    const hash = (name: string) =>
+      createHash('sha256').update(join(roots.claude, name)).digest('hex').slice(0, 16);
+    const oldHashes = Array.from({ length: 10_000 }, (_, i) => {
+      const name = `${i}.jsonl`;
+      add(name, `old_${i}`, oldTime);
+      return hash(name);
+    });
+    let recentName = '';
+    for (let i = 0; i < 100; i += 1) {
+      const candidate = `gameflow-${i}.jsonl`;
+      const rank = oldHashes.filter((old) => old < hash(candidate)).length;
+      if (rank > 5_000 && rank < 9_000) {
+        recentName = candidate;
+        break;
+      }
+    }
+    expect(recentName).not.toBe('');
+
+    const limits = { maxRecords: 5, maxMs: 2_000 };
+    const before = await pass(undefined, limits);
+    expect(before.records).toHaveLength(5);
+    expect((before.state as { scan_after?: string }).scan_after).toMatch(/^[0-9a-f]{16}$/);
+    add(recentName, 'recent_gameflow', Date.parse('2026-11-21T00:00:00.000Z'), 20);
+    const first = await pass(before.state, limits);
+    const second = await pass(first.state, limits);
+    const keys = [...first.records, ...second.records].map((record) => record.key);
+    expect(keys.some((key) => key.startsWith('claude-code:recent_gameflow_'))).toBe(true);
+    expect(keys.some((key) => key.startsWith('claude-code:old_'))).toBe(true);
+    expect((second.state as { pending_new?: string[] }).pending_new).toHaveLength(1);
+    expect((second.state as { scan_after?: string }).scan_after).toMatch(/^[0-9a-f]{16}$/);
+    expect(JSON.stringify(second.state)).not.toContain(recentName);
+  }, 20_000);
+
+  it('rotates unfinished new logs so a later known log arrives within two passes', async () => {
+    const { add, addPartial, pass } = virtualLogs(1_510);
+    const oldTime = Date.parse('2026-11-19T00:00:00.000Z');
+    const partialTime = Date.parse('2026-11-20T00:00:00.000Z');
+    const recentTime = Date.parse('2026-11-21T00:00:00.000Z');
+    const hash = (name: string) =>
+      createHash('sha256').update(join(roots.claude, name)).digest('hex').slice(0, 16);
+    for (let i = 0; i < 1_500; i += 1) add(`old-${i}.jsonl`, `old_${i}`, oldTime);
+    const limits = { maxRecords: 5, maxMs: 2_000 };
+    const before = await pass(undefined, limits);
+
+    const partialHashes = Array.from({ length: 1_100 }, (_, i) => {
+      const name = `partial-${i}.jsonl`;
+      addPartial(name, `partial_${i}`, partialTime);
+      return hash(name);
+    });
+    let target = '';
+    for (let i = 0; i < 1_000; i += 1) {
+      const name = `gameflow-burst-${i}.jsonl`;
+      const rank = partialHashes.filter((old) => old < hash(name)).length;
+      if (rank > 1_040 && rank < 1_090) {
+        target = name;
+        break;
+      }
+    }
+    expect(target).not.toBe('');
+    add(target, 'recent_gameflow', recentTime);
+
+    const first = await pass(before.state, limits);
+    const second = await pass(first.state, limits);
+    const keys = [...first.records, ...second.records].map((record) => record.key);
+    expect(keys).toContain('claude-code:recent_gameflow');
+    expect(keys.some((key) => key.startsWith('claude-code:old_'))).toBe(true);
+    expect((first.state as { urgent_after?: string }).urgent_after).toMatch(/^[0-9a-f]{16}$/);
+    expect((second.state as { urgent_after?: string }).urgent_after).not.toBe(
+      (first.state as { urgent_after?: string }).urgent_after,
+    );
+    expect(JSON.stringify(second.state)).not.toContain(target);
+  }, 20_000);
+
+  it('advances its private scan cursor when metadata cannot all fit in a pass', async () => {
+    // DKT-163: a virtual clock, not a wall-clock race. Each metadata batch
+    // costs 40 ms, past the scan's half-budget (35 ms) but inside the read
+    // budget (70 ms), so every pass stats exactly one batch and still reads.
+    const { add, pass } = virtualLogs(0, { batchMs: 40 });
+    const oldTime = Date.parse('2026-11-19T00:00:00.000Z');
+    for (let i = 0; i < 5_000; i += 1) add(`${i}.jsonl`, `old_${i}`, oldTime);
+    const limits = { maxRecords: 5, maxMs: 70 };
+    const first = await pass(undefined, limits);
+    expect(first.records).toHaveLength(5);
+    const firstCursor = (first.state as { scan_after?: string }).scan_after;
+    expect(firstCursor).toMatch(/^[0-9a-f]{16}$/);
+    add('gameflow.jsonl', 'recent_gameflow', Date.parse('2026-11-21T00:00:00.000Z'));
+    let state = first.state;
+    const seen: string[] = [];
+    for (let i = 0; i < 16; i += 1) {
+      const result = await pass(state, limits);
+      seen.push(...result.records.map((record) => record.key));
+      state = result.state;
+      if (i === 0) {
+        const cursor = (state as { scan_after?: string }).scan_after;
+        expect(cursor).toMatch(/^[0-9a-f]{16}$/);
+        expect(cursor! > firstCursor!).toBe(true);
+      }
+      if (seen.includes('claude-code:recent_gameflow')) break;
+    }
+    expect(seen).toContain('claude-code:recent_gameflow');
+    expect(JSON.stringify(state)).not.toContain('gameflow.jsonl');
+  });
+
+  it('keeps draining old logs when each pass also gets enough new logs to fill the record budget', async () => {
+    const oldTime = new Date('2026-11-19T00:00:00.000Z');
+    for (let i = 0; i < 20; i += 1) {
+      const path = write(roots.claude, `old/${i}.jsonl`, [claudeLine(`old_${i}`, usage(1, 2))]);
+      utimesSync(path, oldTime, oldTime);
+    }
+    let state: unknown;
+    const seen: string[] = [];
+    for (let pass = 0; pass < 4; pass += 1) {
+      for (let i = 0; i < 5; i += 1) {
+        const path = write(roots.claude, `new/${pass}-${i}.jsonl`, [
+          claudeLine(`new_${pass}_${i}`, usage(1, 2)),
+        ]);
+        const at = new Date(Date.parse('2026-11-20T00:00:00.000Z') + pass * 1000 + i);
+        utimesSync(path, at, at);
+      }
+      const result = await run(state, { limits: { maxRecords: 5 } });
+      seen.push(...result.records.map((record) => record.key));
+      state = result.state;
+    }
+    expect(seen.filter((key) => key.startsWith('claude-code:old_')).length).toBeGreaterThan(0);
+    expect(seen.filter((key) => key.startsWith('claude-code:new_')).length).toBeGreaterThan(0);
+  });
+
   it('leaves a partial last line for the next pass', async () => {
     const whole = JSON.stringify(claudeLine('msg_2', usage(3, 4)));
     const path = write(roots.claude, 'p/a.jsonl', [claudeLine('msg_1', usage(1, 2))]);
@@ -381,6 +637,28 @@ describe('reading incrementally', () => {
     }
     expect(new Set(seen).size).toBe(40);
     expect(seen).toHaveLength(40);
+  });
+
+  it('stops a slow scan at the time budget and resumes on the next pass', async () => {
+    write(roots.claude, 'p/a.jsonl', [claudeLine('msg_1', usage(1, 2))]);
+    const opened: string[] = [];
+    const io = {
+      open: (...args: Parameters<typeof open>) => (opened.push('open'), open(...args)),
+      opendir: async (...args: Parameters<typeof opendir>) => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return opendir(...args);
+      },
+      stat,
+    };
+    const first = (await collect(
+      { state: undefined, log: logTo, settings: settingsFor() },
+      { roots, io, now: Date.parse('2026-11-21T00:00:00.000Z'), limits: { maxMs: 5 } },
+    )) as Result;
+    expect(first.records).toEqual([]);
+    expect(opened).toEqual([]);
+    expect((await run(first.state)).records.map((record) => record.key)).toEqual([
+      'claude-code:msg_1',
+    ]);
   });
 
   it('stops at the record limit and resumes', async () => {

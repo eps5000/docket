@@ -20,11 +20,11 @@ A producer owns the **outcome of one epic** and gets it finished through other a
 
 **Any orchestrator, or none.** Dispatch fresh agents. **You don't implement tickets yourself:** Docket refuses producer claims (`producer_cannot_lead`). Only `Solo mode: on` in `rules:` permits that; then follow `docket-worker` one ticket at a time. If you cannot start agents and solo mode is off, ask the owner (`ask_owner`) whether to turn it on; keep other producer work moving. Route QA intake to a separate investigator.
 
-**Critical: keep tickets moving.** Never accept an idle wait, for any length of time, on a ticket held by another claimant, a parked run or a stale lease:
+**Critical: keep tickets moving.** Never accept an idle wait of any length on a ticket held by another claimant, a parked run or a stale lease:
 
 1. **Verify the hold:** the holder, since when, and its last signal.
-2. **Escalate to the owner at once,** naming the exact claim: ticket, holder label and run.
-3. **Ask the owner to release it.** Keep other work moving meanwhile; the blocker-verification reference says where to look.
+2. **Your epic's ticket?** `release_lead { id, run_id, reason, take_over: true }`, and follow its result.
+3. **Otherwise, or if refused, escalate to the owner at once,** naming the exact claim (ticket, holder label, run), and ask the owner to release it. Keep other work moving; the blocker-verification reference has the details.
 
 Rare paths live in reference files: read one only when the table at the end says so.
 
@@ -93,7 +93,7 @@ Something better settled while building? Name it as a **known gap** (`update_ite
 - **Act on what wakes you:**
   - `run.wait_flagged`: a wait has no next step, or needs an owner decision nobody asked for. Fix that;
   - `run.resume_ready`: its blockers cleared. Tell that dispatch to continue;
-  - a stale or interrupted claim: read `recovery_report` and recover it as `docket-coordinator` says; escalate a hold you can't clear at once (above);
+  - a stale or interrupted claim: read `recovery_report`, then recover it as `docket-coordinator` says;
   - a QA bug report or new ticket in your epic: route bug investigation, then triage it (§8).
 - **Every wait names what's owed and who owes it,** in `waiting_on` and a plain reason. A coordinator-only wait needs `waiting_on.wake`, as the coordinator's parked-workers reference says. Every listed item must clear.
 - **Own every blocker:** shape, dispatch or ask.
