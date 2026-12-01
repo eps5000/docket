@@ -292,6 +292,9 @@ describe('the claim check (FR-113)', () => {
       matched_by: 'label',
     });
     // RCP-2 has neither: a worker's producer value names it.
+    // This test exercises producer fallback after the epic has started; the
+    // separate epic-start gate requires a Release before an unstarted claim.
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-2'").run();
     expectOk(await claim({ id: 'RCP-25', agent_label: 'w1', producer: 'p-x' }, h.b));
     expectRefused(await claim({ id: 'RCP-21', agent_label: 'p_x' }), {
       epic: 'RCP-2',

@@ -358,6 +358,7 @@ describe('counting', () => {
 describe('rollups', () => {
   it('adds an epic’s own turns and its tickets’, and lists both sessions', () => {
     const epic = ticket('Epic', { epic: true });
+    d.sql.prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
     const a = ticket('A', { epic_id: epic });
     const b = ticket('B', { epic_id: epic });
     claim(a);

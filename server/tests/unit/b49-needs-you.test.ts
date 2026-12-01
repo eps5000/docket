@@ -36,6 +36,8 @@ const park = (run_id: string, waiting_on: Record<string, unknown> = { orchestrat
 
 /** An ended run that last reported an unpushed commit and uncommitted changes. */
 function leftWork(id: string, extra: Record<string, unknown> = {}) {
+  if (id === 'RCP-25')
+    d.sql.prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-2'").run();
   const run_id = claim(id, { workspace: { path: `C:/work/${id}`, branch: id }, ...extra });
   d.write({ ...claude, run_id }, (w, s) =>
     s.evidence.reportCommit(w, { id, sha: '77aa001', pushed: false }),

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { getRun } from '../../src/domain/model.js';
 import type { Actor } from '../../src/domain/write.js';
 import { restartSweep, runActivityOnce, sweepOnce } from '../../src/jobs/sweeper.js';
-import { minutes, startDomain, type Domain } from '../us1-helpers.js';
+import { forceStatus, minutes, startDomain, type Domain } from '../us1-helpers.js';
 import { askForm } from '../helpers.js';
 
 const CO = 'orca-coordinator';
@@ -449,6 +449,7 @@ describe('at the deadline', () => {
 describe('restarts', () => {
   it('a deadline that passed while Docket was down is handled at boot, and no other run is hurt', () => {
     const id = claim();
+    forceStatus(d, 'RCP-2', 'progress');
     const other = claim({ orchestrator: undefined }, otherReady());
     parkFor(60);
     d.clock.advance(minutes(90));
@@ -545,6 +546,7 @@ describe('alongside the other protections', () => {
     expect(d.services.digest.get(d.read(), { project: 'RCP' }).leases.total).toBe(0);
     expect(run(getLead()).state).toBe('parked');
     const taker = d.agent('gemini', { label: 'other' });
+    forceStatus(d, 'RCP-2', 'progress');
     const next = otherReady();
     d.write(taker, (w, s) => s.runs.claim(w, { id: next, agent_label: 'other' }));
     expect(

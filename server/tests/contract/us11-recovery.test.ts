@@ -304,6 +304,10 @@ describe('§7.12 parking while you wait (MCP_SPEC §10 test 17)', () => {
 describe('workspace states (MCP_SPEC §10 test 18)', () => {
   it('in_use, parked, at_risk (dirty, unpushed, resources) and safe_to_prune, from the right inputs', async () => {
     h = await startHarness();
+    // RCP-25's seed epic has no Release; this recovery fixture is already started.
+    h.server.runtime.db.sqlite
+      .prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-2'")
+      .run();
     const state = async (path: string) => {
       const r = expectOk(await call(h!.b, 'recovery_report', { limit: 50 })).structured as {
         workspaces: { path: string; state: string }[];
@@ -456,6 +460,9 @@ describe('finish_run warnings and the owner’s Problems (MCP_SPEC §10 test 20)
 describe('§7.13 crash recovery and SC-014 (MCP_SPEC §10 test 19)', () => {
   it('three workers, a restart, then re-dispatch from recovery_report alone', async () => {
     h = await startHarness();
+    h.server.runtime.db.sqlite
+      .prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-2'")
+      .run();
     transcript.push('## §7.13 Crash recovery (SC-014)', '');
     const third = await h.connect({ name: 'gemini-cli', version: '1.0.0' });
     const coordinatorId = await sessionId(h.b);

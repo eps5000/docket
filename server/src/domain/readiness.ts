@@ -13,9 +13,10 @@
  * - **The check.** With `producer` or `planners`, an agent's move needs the
  *   ticket's newest result to be `pass`, recorded after the ticket's last
  *   change to outcome, acceptance, type, known gaps or shared declaration,
- *   by a label other than both its creator's and the mover's. Otherwise
- *   `readiness_unchecked` with `why`. Docket checks that the result exists,
- *   is current and comes from someone else, never what it says. No switch
+ *   by a label other than both its creator's and the mover's. New events also
+ *   compare session fingerprints so relabelling the same session cannot pass.
+ *   Otherwise `readiness_unchecked` with `why`. Docket checks that the result
+ *   exists, is current and comes from someone else, never what it says. No switch
  *   turns it off; the owner's moves are never checked.
  * - **Mid-flight creates.** An agent's ticket created (or split, or batch
  *   created) with `status: 'planning'` into an epic that has started is
@@ -24,10 +25,10 @@
  */
 import { ToolError, type ReadinessResult, type ReadinessWhy } from '@docket/shared';
 import type { Db } from '../db/client.js';
-import { normaliseLabel } from './epic-producer.js';
+import { normaliseLabel, sessionFingerprint } from './epic-producer.js';
 import { newId } from './ids.js';
 import { epicStartedAt } from './midflight.js';
-import { ms, requireItem, type ItemRow } from './model.js';
+import { getRun, ms, requireItem, type ItemRow } from './model.js';
 import { resolveSwitches } from './workflow-switches.js';
 import type { WriteContext } from './write.js';
 
@@ -68,6 +69,33 @@ export function readinessTargets(
       "A readiness result needs a label, so Docket can tell it isn't the ticket's creator. Record it with your run's run_id.",
       'needs a label',
     );
+  }
+  if (w.actor.session_id && w.actor.run_id) {
+    const run = getRun(w.db, w.actor.run_id);
+    if (!run || run.session_id !== w.actor.session_id) {
+      throw invalid(
+        'readiness',
+        'Record the readiness result from the session that owns its run.',
+        'run belongs to another session',
+      );
+    }
+  }
+  if (item.type === 'Epic' && input.tickets?.length && w.actor.run_id && w.actor.session_id) {
+    const run = getRun(w.db, w.actor.run_id);
+    const parent = run?.parent_run_id ? getRun(w.db, run.parent_run_id) : null;
+    if (
+      !run ||
+      run.is_lead ||
+      run.item_id !== item.id ||
+      !parent ||
+      parent.session_id === w.actor.session_id
+    ) {
+      throw invalid(
+        'readiness',
+        'An epic readiness result needs a verifier child run in a different session from its producer lead.',
+        'needs an independent verifier session',
+      );
+    }
   }
   if (input.tickets === undefined || input.tickets.length === 0) {
     if (input.tickets !== undefined)
@@ -122,6 +150,7 @@ interface LatestResult {
   label: string;
   created_at: string;
   note_event_seq: number | null;
+  checker_session: string | null;
 }
 
 /** An agent event's label: the call's, else its run's. */
@@ -171,8 +200,10 @@ export function assertReadyAllowed(w: WriteContext, item: ItemRow): void {
   }
   const latest = w.db.sqlite
     .prepare(
-      `SELECT result, label, created_at, note_event_seq FROM readiness_results
-       WHERE item_id = ? ORDER BY coalesce(note_event_seq, 0) DESC, created_at DESC, id DESC LIMIT 1`,
+      `SELECT rr.result, rr.label, rr.created_at, rr.note_event_seq,
+              json_extract(e.data, '$.readiness_session') AS checker_session
+       FROM readiness_results rr LEFT JOIN events e ON e.seq = rr.note_event_seq
+       WHERE rr.item_id = ? ORDER BY coalesce(rr.note_event_seq, 0) DESC, rr.created_at DESC, rr.id DESC LIMIT 1`,
     )
     .get(item.id) as LatestResult | undefined;
   const why = whyUnchecked(w, item, latest);
@@ -200,15 +231,26 @@ function whyUnchecked(
   if ((latest.note_event_seq ?? 0) <= lastShapeChange(w.db, item.id)) return 'stale';
   const creator = w.db.sqlite
     .prepare(
-      `SELECT ${LABEL_OF} AS label FROM events e WHERE e.item_id = ? AND e.type = 'item.created'
+      `SELECT ${LABEL_OF} AS label,
+              json_extract(e.data, '$.creator_session') AS creator_session
+       FROM events e WHERE e.item_id = ? AND e.type = 'item.created'
          AND e.actor_kind = 'agent' ORDER BY e.seq LIMIT 1`,
     )
-    .get(item.id) as { label: string | null } | undefined;
+    .get(item.id) as { label: string | null; creator_session: string | null } | undefined;
   const mover = callerLabel(w.db, w.actor);
   const checker = normaliseLabel(latest.label);
   for (const other of [creator?.label ?? null, mover]) {
     if (other && normaliseLabel(other) === checker) return 'same_actor';
   }
+  // Older results without session provenance need a fresh check. A data
+  // rewrite cannot establish which session supplied the earlier result.
+  if (!latest.checker_session) return 'missing';
+  if (
+    latest.checker_session &&
+    (latest.checker_session === creator?.creator_session ||
+      (w.actor.session_id && latest.checker_session === sessionFingerprint(w.actor.session_id)))
+  )
+    return 'same_actor';
   return null;
 }
 

@@ -650,6 +650,7 @@ describe('overlaps at the claim (FR-160)', () => {
     expectOk(await declare({ id: 'RCP-25', changes: [{ part: 'table:decks', change: 'add' }] }));
     expectOk(await declare({ id: 'RCP-22', changes: [{ part: 'table:decks', change: 'change' }] }));
     expect(count("SELECT count(*) AS n FROM part_overlaps WHERE parts LIKE '%decks%'")).toBe(0);
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-2'").run();
     expectOk(await h!.call('claim_lead', { id: 'RCP-25' }));
   });
 
@@ -1306,6 +1307,7 @@ describe('the conflict radar (FR-163; T184)', () => {
 
       // Two items in flight on worktree branches; the branch comes from claim_lead.
       expectOk(await h.call('claim_lead', { id: 'RCP-17', branch: 'feat/a' }));
+      sql().prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-2'").run();
       expectOk(await h.call('claim_lead', { id: 'RCP-25', branch: 'feat/b' }, h.b));
       const c = await started('Other file');
       // B41: an agent reports its branch with its declaration.

@@ -197,6 +197,9 @@ describe('§7.6 claim conflict', () => {
 
   it('two clients race: exactly one wins, the other gets conflict with current (§10 item 6)', async () => {
     h = await startHarness();
+    h.server.runtime.db.sqlite
+      .prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-2'")
+      .run();
     const [ra, rb] = await Promise.all([
       h.call('claim_lead', { id: 'RCP-25' }, h.a),
       h.call('claim_lead', { id: 'RCP-25' }, h.b),

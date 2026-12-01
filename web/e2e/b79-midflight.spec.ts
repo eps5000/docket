@@ -108,6 +108,7 @@ test('a bug and a story added mid-flight are untriaged in the digest, marked eve
   const first = await ready('Task', 'Synthetic sync queue', { epic });
   await ok(producer, 'claim_lead', { id: epic, agent_label: 'e2e-producer' });
   await ok(worker, 'claim_lead', { id: first, agent_label: 'e2e-worker' });
+  await new Promise((resolve) => setTimeout(resolve, 50));
   const bug = await create('Bug', 'Synthetic crash when the queue is empty', { epic });
   const story = await create('Story', 'Synthetic sync on metered networks', { epic });
 

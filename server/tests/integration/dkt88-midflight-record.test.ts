@@ -65,8 +65,13 @@ const create = (
 };
 const version = (id: string) =>
   d.row<{ version: number }>('SELECT version FROM items WHERE id = ?', id).version;
-const claim = (id: string, actor = worker, label = 'worker') =>
-  d.write(actor, (w, s) => s.runs.claim(w, { id, agent_label: label })).run_id;
+const claim = (id: string, actor = worker, label = 'worker') => {
+  const runId = d.write(actor, (w, s) => s.runs.claim(w, { id, agent_label: label })).run_id;
+  // These mid-flight scenarios explicitly start the epic after its producer claims it.
+  if (d.row<{ type: string }>('SELECT type FROM items WHERE id = ?', id).type === 'Epic')
+    d.write(actor, (w, s) => s.items.setStatus(w, { id, status: 'progress' }));
+  return runId;
+};
 const ready = (id: string, by = producer) => {
   d.write(by, (w, s) => s.items.setStatus(w, { id, status: 'planning' }));
   readinessPass(d, id, 'tst-verifier');
