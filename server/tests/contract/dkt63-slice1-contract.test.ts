@@ -111,7 +111,7 @@ describe('slice 1 fields answer "not available yet" until their tickets land', (
       id: 'RCP-17',
       run_id,
       estimate: '5 min',
-      how: ['Read design.md v2.'],
+      how: ['Verify target: document design.md v2.', 'Read design.md v2.'],
       checked: [],
     };
     expectValidation(await h.call('submit_packet', packet));

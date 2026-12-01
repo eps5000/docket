@@ -261,7 +261,7 @@ test('an undeclared hold: the packet waits, and Add to the declaration opens it'
     run_id,
     built_from_commit: '7d21aa3',
     estimate: '2 min',
-    how: ['Open the pantry screen.'],
+    how: ['Verify target: preview at http://127.0.0.1:5173.', 'Open the pantry screen.'],
     checked: [],
     changed_files: ['server/src/db/decks/schema.ts', 'web/src/pantry/Empty.tsx'],
     branch: 'feat/b',

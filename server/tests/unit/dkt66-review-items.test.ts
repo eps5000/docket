@@ -7,9 +7,8 @@
  *   otherwise only its author, by client and label, may change it.
  * - `move_to_check` files a pending move; the owner approves it (item removed,
  *   check added, one undoable write), keeps it, or approves all in a project.
- * - Every Release has exactly one `release_accept` item, from creation or the
- *   startup backfill, which marks an item with the standard text instead of
- *   adding a second, and leaves one the owner removed removed.
+ * - A Release with an existing accept-or-defer item keeps its protection;
+ *   a Release with none does not acquire one during creation or backfill.
  */
 import { RELEASE_ACCEPT_TEXT } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -339,21 +338,26 @@ const backfill = () =>
   ).result;
 
 describe('the Release accept item (guardrails.md G2b)', () => {
-  it('a new epic’s Release has exactly one release_accept item, which agents can’t edit, remove or move', () => {
+  it('a new Release has no review item; a declared accept item is protected', () => {
     const release = releaseOf(newEpic());
+    expect(hrOf(d, release)).toEqual([]);
+    d.write(planner, (w, s) =>
+      s.humanReview.declare(w, { id: release, items: [RELEASE_ACCEPT_TEXT] }),
+    );
+    expect(backfill()).toEqual({ added: [], marked: [release] });
     const items = acceptItems(release);
     expect(items).toEqual([
       expect.objectContaining({
         text: RELEASE_ACCEPT_TEXT,
         kind: 'release_accept',
-        added_by: 'docket',
+        added_by: 'codex · rcp-planner',
       }),
     ]);
     // What declare_human_review and update_human_review return (MCP_SPEC §4 HumanReviewItem).
     expect(hrList(d.server.runtime.db, release)).toEqual([
-      expect.objectContaining({ kind: 'release_accept', added_by_client: 'docket' }),
+      expect.objectContaining({ kind: 'release_accept', added_by_client: 'codex' }),
     ]);
-    const hr = { id: items[0]!.id, version: 1 };
+    const hr = { id: items[0]!.id, version: 2 };
     for (const fn of [
       remove(planner, release, hr),
       edit(planner, release, hr),
@@ -372,7 +376,7 @@ describe('the Release accept item (guardrails.md G2b)', () => {
     expect(acceptItems(release)).toEqual([]);
   });
 
-  it('the backfill gives each open Release one, marking an item with the standard text instead of adding a second', () => {
+  it('the backfill marks only existing accept items, leaving other Releases without review', () => {
     const plain = releaseOf(newEpic());
     const withText = releaseOf(newEpic());
     const closed = releaseOf(newEpic());
@@ -397,25 +401,26 @@ describe('the Release accept item (guardrails.md G2b)', () => {
     d.sql.prepare("UPDATE items SET status = 'done' WHERE id = ?").run(closed);
 
     const out = backfill();
-    expect(out).toEqual({ added: [plain], marked: [withText, ownWords] });
+    expect(out).toEqual({ added: [], marked: [withText, ownWords] });
     expect(acceptItems(ownWords)).toEqual([
       expect.objectContaining({
         text: expect.stringMatching(/^Accept or defer the pilot Release/),
       }),
     ]);
     expect(hrOf(d, ownWords)).toHaveLength(1);
-    expect(acceptItems(plain)).toHaveLength(1);
+    expect(acceptItems(plain)).toHaveLength(0);
     expect(acceptItems(withText)).toEqual([
       expect.objectContaining({ text: 'accept or defer this release for real users.' }),
     ]);
     expect(hrOf(d, withText)).toHaveLength(2);
     expect(acceptItems(closed)).toEqual([]);
-    // Every open Release has exactly one; a second run changes nothing.
+    // Existing items remain protected; a second run changes nothing.
     expect(backfill()).toEqual({ added: [], marked: [] });
     const counts = d.rows<{ id: string; n: number }>(
       `SELECT r.id, (SELECT count(*) FROM hr_items h WHERE h.item_id = r.id AND h.kind = 'release_accept') AS n
        FROM items r WHERE r.type = 'Release' AND r.status NOT IN ('done', 'canceled') AND r.archived_at IS NULL`,
     );
-    expect(counts.every((c) => c.n === 1)).toBe(true);
+    expect(counts.find((c) => c.id === plain)?.n).toBe(0);
+    expect(counts.filter((c) => c.id !== plain).every((c) => c.n === 1)).toBe(true);
   });
 });

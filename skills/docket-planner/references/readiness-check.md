@@ -22,7 +22,7 @@ You are read-only. Change no ticket, document, check, link or status. Report to 
 - No open owner question.
 - Known gaps listed.
 
-An Exploration needs only its question, time box and the decision it feeds. A Release needs its journeys, deploy and smoke checks, the accept-or-defer human-review item, and a final checklist step to submit the owner packet. Its owner's decision is never a checklist step. Confirm the epic has a separately claimed planning ticket whose checklist records the pipeline before implementation tickets.
+An Exploration needs only its question, time box and the decision it feeds. A Release needs journeys, deploy and smoke checks. Apply the producer's fixed review reasons: if one fits, require a declared owner item and a final checklist step to stage docket-dev and submit the packet; if none fits, require no owner item. The owner's decision is never a checklist step. Confirm the epic has a separately claimed planning ticket whose checklist records the pipeline before implementation tickets.
 
 **The epic,** in up to 20 findings, then an overflow count:
 
@@ -40,7 +40,7 @@ An Exploration needs only its question, time box and the decision it feeds. A Re
 
 **Severity and ownership.** The verifier reports; the planner who shaped the epic fixes planning gaps (missing evidence, ownership collision, coverage or unclear wording) using existing records. The producer takes unresolved decisions, contradictions between owner decisions and out-of-boundary scope to the owner; affected tickets stay in Planning while other work continues.
 
-- **CRITICAL** blocks every Ready in the epic: a MUST violated; spec or plan missing where required; a build requirement with no ticket; a file owned by two unordered tickets; a ticket outside the boundary; a Release without accept-or-defer.
+- **CRITICAL** blocks every Ready in the epic: a MUST violated; spec or plan missing where required; a build requirement with no ticket; a file owned by two unordered tickets; a ticket outside the boundary; review reason present with no declared item.
 - **HIGH** blocks the tickets it names until fixed, or until it becomes an owner-approved known gap: an acceptance line not finishable here; an untestable criterion; missing closing evidence; an undeclared shared change.
 - **MEDIUM** and **LOW** don't block Ready, but none is dropped: the planner fixes each, or records it as a known gap on the ticket with why it's acceptable or when it will be settled. A finding judged not real is recorded with the reason. The re-check confirms each was fixed or recorded.
 

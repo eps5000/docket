@@ -6,6 +6,7 @@ Node 22, no dependencies, Windows and Linux. It runs on the host, never in the c
 
 ```
 node tools/docket-deploy/docket-deploy.mjs deploy [--sha <commit>] [--own-run <run_id>] [--config <file>]
+node tools/docket-deploy/docket-deploy.mjs stage  [--sha <commit>] [--own-run <run_id>] [--config <file>]
 node tools/docket-deploy/docket-deploy.mjs check  [--sha <commit>] [--own-run <run_id>] [--config <file>]
 node tools/docket-deploy/docket-deploy.mjs config [--config <file>] [--json]
 node tools/docket-deploy/docket-deploy.mjs watch  [--seconds <n>] [--config <file>]
@@ -13,6 +14,8 @@ node tools/docket-deploy/docket-deploy.mjs releases [--report] [--config <file>]
 ```
 
 ## How the producer runs a staged deploy
+
+For a Release that needs owner review, run `stage --sha <candidate commit>` after CI and image publication. It follows the same target, gate, pull, backup, restore into `docket-dev` and smoke stages as `deploy`, then exits 0 with `result: staged`, the commit, digest, backup and `http://127.0.0.1:7421`. Stage verifies that production uses an ordinary named Docker volume and that host scratch is outside its mountpoint. It runs the candidate image's backup CLI in a one-off container with that volume mounted read only. It writes the fresh verified archive to a host scratch folder, restores that archive into docket-dev, and removes the scratch folder. Its backup mode skips migration, status updates, pruning and extra copies. Stage writes nothing to production: its container ID, image, compose files, backup folder and database rows stay unchanged. Stage never runs the production swap or readback. `stage` refuses a host configured with `devStage: skip`. Its dev container and volume are replaced, so coordinate use of docket-dev. Put the staged container, URL and version in the review packet's first step. Only after owner acceptance may the owner use Update or the producer run an authorized deploy.
 
 Run it from any checkout of the repo (it reads the target commit through `gh api`, not from the checkout).
 

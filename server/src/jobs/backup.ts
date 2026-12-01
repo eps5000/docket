@@ -511,6 +511,10 @@ export interface BackupDeps {
   sqlite: Sqlite;
   clock: () => Date;
   log: (line: string) => void;
+  /** A review stage keeps only its new archive; no pruning, extra copy or status write. */
+  stageOnly?: boolean;
+  /** Writable scratch folder separate from the read-only production data mount. */
+  stageDir?: string;
 }
 
 /** Why the extra copy failed, in the owner's terms. Never includes file contents. */
@@ -543,10 +547,11 @@ function mb(bytes: number): string {
  */
 export async function runBackup(deps: BackupDeps): Promise<BackupResult> {
   const { config, clock, log } = deps;
-  const dir = config.paths.backups;
+  const dir = deps.stageOnly ? deps.stageDir : config.paths.backups;
+  if (!dir) throw new Error('stage backup requires a separate output folder');
   mkdirSync(dir, { recursive: true });
   const now = clock();
-  const extraDir = config.backupExtraDir;
+  const extraDir = deps.stageOnly ? null : config.backupExtraDir;
   const name = archiveName(now, extraDir ? [dir, extraDir] : [dir]);
   const finalPath = join(dir, name);
   const partial = `${finalPath}.partial`;
@@ -627,13 +632,17 @@ export async function runBackup(deps: BackupDeps): Promise<BackupResult> {
       last_archive: status.volume?.last_archive ?? null,
       last_error: (err as Error).message,
     };
-    writeStatusFile(config, status);
+    if (!deps.stageOnly) writeStatusFile(config, status);
     throw err;
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
 
   const size = statSync(finalPath).size;
+  if (deps.stageOnly) {
+    log(`Stage backup written and verified: ${finalPath} (${mb(size)}).`);
+    return { archive_path: finalPath, extra_copy: null };
+  }
   const pruned = pruneArchives(dir, config.backupKeepDays, now);
   status.volume = {
     path: dir,

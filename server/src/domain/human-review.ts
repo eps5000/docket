@@ -26,10 +26,9 @@
  *   approves it (the item removed as the owner and the check added as a
  *   pending agent check, one undoable write), keeps it, or approves every
  *   listed pending move in a project at once. Never for the accept item.
- * - Every Release carries one `release_accept` item, "Accept or defer this
- *   release for real users", added by Docket (`ensureReleaseAccept`); only
- *   the owner can remove it, and the startup backfill doesn't bring back one
- *   the owner removed.
+ * - A Release has no automatic review item (DKT-146). An existing
+ *   accept-or-defer item is marked `release_accept` by `ensureReleaseAccept`;
+ *   only the owner can remove it, and startup does not bring it back.
  */
 import {
   RELEASE_ACCEPT_TEXT,
@@ -508,18 +507,18 @@ function ownerRemovedAccept(db: Db, releaseId: string): boolean {
 }
 
 /**
- * Give the Release `releaseId` its one `release_accept` item, in this write:
+ * Preserve protection for a Release's existing accept-or-defer item:
  * an existing item with the standard text is marked (the first by position),
  * or failing that the first that already asks the owner to accept or defer
  * (a Release's own wording, such as "Accept or defer the pilot Release after
  * DKT-9"), so a Release never carries two accept-or-defer items;
- * otherwise Docket adds one. Nothing happens when it has one, or the owner
+ * otherwise no review item is created. Nothing happens when it has one, or the owner
  * removed it. Returns what it did.
  */
 export function ensureReleaseAccept(
   w: WriteContext,
   releaseId: string,
-): 'had' | 'marked' | 'added' | 'owner_removed' {
+): 'had' | 'marked' | 'none' | 'owner_removed' {
   const rows = hrRows(w.db, releaseId);
   if (rows.some((r) => r.kind === 'release_accept')) return 'had';
   if (ownerRemovedAccept(w.db, releaseId)) return 'owner_removed';
@@ -539,27 +538,7 @@ export function ensureReleaseAccept(
     });
     return 'marked';
   }
-  const id = newId('hr', ms(w.now));
-  const position = rows.reduce((max, r) => Math.max(max, r.position), -1) + 1;
-  const inverse = w.insert('hr_items', {
-    id,
-    item_id: item.id,
-    position,
-    text: RELEASE_ACCEPT_TEXT,
-    state: 'declared',
-    added_by: 'docket',
-    kind: 'release_accept',
-    version: 1,
-  });
-  w.event({
-    type: 'human_review.declared',
-    summary: `Docket declared human review ${quote(RELEASE_ACCEPT_TEXT)} on ${item.id}, the Release's accept-or-defer item`,
-    item_id: item.id,
-    project_key: item.project_key,
-    data: { added: [id], redeclared: [], kind: 'release_accept' },
-    inverse: [inverse],
-  });
-  return 'added';
+  return 'none';
 }
 
 export function createHumanReviewService(deps: ServiceDeps): HumanReviewService {

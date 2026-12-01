@@ -23,6 +23,8 @@ Use `declare_human_review`, ideally during Planning or at the latest when you wr
 - something only a person can judge (feel, wording, a real device), not what your tests already prove;
 - 1–5 items per packet.
 
+Declare review only for a reason in `../docket-producer/references/release.md`. A Release with no declared review closes through `set_status done` after its checks. For a reviewed Release, stage the candidate on docket-dev first; staging does not update production.
+
 **If an epic ships as one PR,** declare once on the epic. With no human review items, you close the item yourself with `set_status done`.
 
 **Items stay put once the owner relies on them.** Never remove or reword an item set at Ready, one the owner added, or a Release's "Accept or defer this release for real users": `update_human_review` refuses with `review_item_protected`. If an agent check can do what an item asks, propose the move instead: `update_human_review { id, hr_item_id, expected_version, move_to_check: { check, reason } }`. The owner approves it (the item goes, the check is added) or keeps it as review. Before Ready you may still change items you declared yourself.
@@ -40,19 +42,19 @@ Use `declare_human_review`, ideally during Planning or at the latest when you wr
 
 Call `submit_packet` with these fields:
 
-| Field         | How to write it                                                                                                                                                                   |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `estimate`    | An honest owner time, such as `"10 min"`. If it's above 20 minutes, ask yourself whether the packet should be split.                                                              |
-| `how`         | 1–15 numbered steps the owner can follow **without you**: exact commands, URLs, branch, test account and data, and what they should see. One action per step.                     |
-| `checked`     | What you already verified, each with `provenance` (`agent`, `observed` or `ci`) and `evidence` (the command and its result, or the CI run). That way the owner doesn't repeat it. |
-| `gaps`        | What you didn't or couldn't verify ("Not tested on Android"). Honest gaps build trust, and missing ones break it.                                                                 |
-| `attachments` | The uploaded versions, each with a one-line caption saying what it shows.                                                                                                         |
+| Field         | How to write it                                                                                                                                                                                                                                                       |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `estimate`    | An honest owner time, such as `"10 min"`. If it's above 20 minutes, ask yourself whether the packet should be split.                                                                                                                                                  |
+| `how`         | 1–15 steps the owner can follow **without you**. First: `Verify target: <URL>` or `Verify target: document <name> vN`; never the production URL. For a Release, first name `docket-dev`, its URL and candidate version. Then give exact actions and expected results. |
+| `checked`     | What you already verified, each with `provenance` (`agent`, `observed` or `ci`) and `evidence` (the command and its result, or the CI run). That way the owner doesn't repeat it.                                                                                     |
+| `gaps`        | What you didn't or couldn't verify ("Not tested on Android"). Honest gaps build trust, and missing ones break it.                                                                                                                                                     |
+| `attachments` | The uploaded versions, each with a one-line caption saying what it shows.                                                                                                                                                                                             |
 
 **Example `how`:**
 
 ```
-1. git fetch && git checkout rcp-12-planner && pnpm i && pnpm dev   (takes about 1 min)
-2. Open http://127.0.0.1:5173/plan on your phone (same Wi-Fi) or in a narrow window.
+1. Verify target: preview at http://127.0.0.1:5173/plan (branch rcp-12-planner).
+2. Open the preview on your phone (same Wi-Fi) or in a narrow window.
 3. Drag "Lentil soup" from Monday to Wednesday dinner: it should snap into the slot and stay after a reload.
 4. Keyboard only: Tab to a recipe, Space to lift, arrows to move, Enter to drop.
 ```

@@ -59,7 +59,11 @@ async function handOff(agent: McpAgent, id: string, items: string[], sha = '7d21
     run_id,
     built_from_commit: sha,
     estimate: '5 min',
-    how: ['Open the preview build at http://127.0.0.1:5173.', 'Drag three recipes on your phone.'],
+    how: [
+      'Verify target: preview at http://127.0.0.1:5173.',
+      'Open the preview build at http://127.0.0.1:5173.',
+      'Drag three recipes on your phone.',
+    ],
     checked: [
       { text: '214 unit and integration tests pass', provenance: 'ci', evidence: 'CI #88' },
     ],

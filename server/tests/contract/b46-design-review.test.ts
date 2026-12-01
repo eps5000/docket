@@ -97,7 +97,7 @@ const packet = (id: string) => ({
   id,
   built_from_commit: '9c0e7f2',
   estimate: '2 min',
-  how: ['Open it.'],
+  how: ['Verify target: preview at http://127.0.0.1:5173.', 'Open it.'],
   checked: [],
 });
 

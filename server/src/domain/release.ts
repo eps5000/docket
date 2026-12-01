@@ -24,9 +24,8 @@
  *
  * **The epic closes when its Release is done** (`closeEpicWithRelease`).
  *
- * **Its accept-or-defer item** (DKT-60 FR-108): a Release gets its one
- * `release_accept` human review item when it is created here or a ticket is
- * retyped into it (`ensureReleaseAccept`); the startup backfill covers the rest.
+ * **Review** (DKT-146): a Release gets no automatic human review item.
+ * Existing accept-or-defer items are marked for DKT-66 protection.
  */
 import {
   OPEN_STATUSES,
@@ -328,7 +327,7 @@ export function assertReleaseClear(
 // ---- Creating ----
 
 const RELEASE_DESCRIPTION = (epic: string) =>
-  `The closing ticket of ${epic}: it owns the checks across tickets (journeys, flag-on checks, release QA), the deploy and the release decision. It waits for every other ticket in the epic, and finishes only with no open bugs, no unsettled known gaps or partial exits, and its own checklist done. Shape its checklist with the epic.`;
+  `The closing ticket of ${epic}: it owns integrated journeys, deploy, smoke and evidence. It waits for every other epic ticket and finishes with no open bugs, unsettled gaps or partial exits, and its checklist done. Review reasons, in order: substantial UI the owner must experience (not small measurable fixes); combined feature behavior the owner must judge (not ticket count); personal risk acceptance (not agent-verifiable risk). Use the first match, or no review. See the producer release reference for guidance. When review is declared, stage the candidate on docket-dev with a fresh verified backup from a read-only production mount; the packet first step names its container, URL and version. Staging writes nothing to production. Production waits for owner acceptance. Shape the checklist with the epic.`;
 
 /**
  * Create the epic's Release in this write: "Release <epic title>" in Inbox,
@@ -369,7 +368,7 @@ export function createReleaseFor(
     },
     objects: [{ kind: 'item', id: epic.id }],
   });
-  // DKT-60 FR-108: every Release carries one accept-or-defer item for the owner.
+  // Mark an existing accept-or-defer item, if any, for DKT-66 protection.
   ensureReleaseAccept(w, id);
   return id;
 }

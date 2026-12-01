@@ -1,5 +1,5 @@
 /**
- * The dev-copy stage (FR-006): restore the fresh backup into the dev container
+ * The dev-copy stage (FR-006): restore the selected backup into the dev container
  * (its own volume and port, no code mounts, no helpers) on the candidate image,
  * then smoke it. Production is only read. Only the dev container and dev volume
  * are ever replaced; config refuses a dev name equal to production's.
@@ -13,17 +13,18 @@ async function names(sys, args) {
 }
 
 /** Replace the dev container with the candidate over a copy of `archive`. */
-async function rebuildDev(sys, cfg, ref, archive) {
-  const tmp = sys.mkdtemp(cfg.stateDir, 'devdata-');
+async function rebuildDev(sys, cfg, ref, archive, archiveHostDir) {
+  const tmp = archiveHostDir ?? sys.mkdtemp(cfg.stateDir, 'devdata-');
   try {
-    await must(
-      sys,
-      'docker',
-      ['cp', `${cfg.container}:/data/backups/${archive}`, join(tmp, archive)],
-      {
-        timeout: 300_000,
-      },
-    );
+    if (!archiveHostDir)
+      await must(
+        sys,
+        'docker',
+        ['cp', `${cfg.container}:/data/backups/${archive}`, join(tmp, archive)],
+        {
+          timeout: 300_000,
+        },
+      );
     if ((await names(sys, ['ps', '-a', '--format', '{{.Names}}'])).includes(cfg.devContainer)) {
       await must(sys, 'docker', ['rm', '-f', cfg.devContainer]);
     }
@@ -58,7 +59,7 @@ async function rebuildDev(sys, cfg, ref, archive) {
         `restore into ${cfg.devVolume} failed: ${(r.stdout + r.stderr).trim().slice(-300)}`,
       );
   } finally {
-    sys.rm(tmp);
+    if (!archiveHostDir) sys.rm(tmp);
   }
   const hosts = `127.0.0.1:${cfg.devPort},localhost:${cfg.devPort}`;
   const env = {
@@ -127,8 +128,8 @@ export async function smokeDev(sys, cfg, expected) {
   };
 }
 
-export async function devStage(sys, cfg, { ref, archive, expected }) {
-  await rebuildDev(sys, cfg, ref, archive);
+export async function devStage(sys, cfg, { ref, archive, archiveHostDir, expected }) {
+  await rebuildDev(sys, cfg, ref, archive, archiveHostDir);
   if (!(await waitReady(sys, `http://127.0.0.1:${cfg.devPort}`, cfg.devReadyTimeoutS * 1000))) {
     const tail = await sys.run('docker', ['logs', '--tail', '20', cfg.devContainer]);
     throw new Error(`dev copy not ready: ${(tail.stdout + tail.stderr).trim().slice(-300)}`);
