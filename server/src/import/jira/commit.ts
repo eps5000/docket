@@ -35,7 +35,6 @@ import type { DocumentsService } from '../../domain/contracts.js';
 import { allocateItemId, newId } from '../../domain/ids.js';
 import { ms } from '../../domain/model.js';
 import { openProject } from '../../domain/projects.js';
-import { ensureReleases } from '../../domain/release-migration.js';
 import type { WriteContext } from '../../domain/write.js';
 import type { ImportPlan, PlannedItem } from './types.js';
 import { REPORT_LEGEND } from './report.js';
@@ -212,9 +211,7 @@ export function commitPlan(w: WriteContext, input: CommitInput): CommitResult {
     });
   }
 
-  // Decision 67: each open epic gets its Release (converted from a "Release …" ticket, or generated).
-  const epicIds = plan.items.filter((i) => i.type === 'Epic').map((i) => ids.get(i.jira_key)!);
-  if (epicIds.length > 0) ensureReleases(w, epicIds);
+  // DKT-151 R7: imported epics release on themselves; no Release ticket is created.
 
   w.event({
     type: 'project.updated',

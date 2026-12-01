@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { legacyRelease } from '../release-helpers.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness | undefined;
@@ -24,13 +25,8 @@ describe('DKT-146 Release review is reason based', () => {
       ).structured.item as { id: string }
     ).id;
     const db = h.server.runtime.db.sqlite;
-    const release = (
-      db
-        .prepare(
-          "SELECT id FROM items WHERE epic_id = ? AND type = 'Release' AND archived_at IS NULL",
-        )
-        .get(epic) as { id: string }
-    ).id;
+    // DKT-151: new epics release on themselves; a legacy Release keeps this path.
+    const release = legacyRelease(h.server.runtime.write, epic);
     expect(db.prepare('SELECT id FROM hr_items WHERE item_id = ?').all(release)).toEqual([]);
 
     // Satisfy the separate epic/postmortem and shared-change gates in this fixture.

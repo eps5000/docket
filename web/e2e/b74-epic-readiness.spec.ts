@@ -63,10 +63,6 @@ const create = async (type: string, title: string, extra: Record<string, unknown
 };
 const versionOf = async (id: string) =>
   ((await ok('get_item', { id, view: 'summary' })).item as { version: number }).version;
-const releaseOf = async (epic: string) => {
-  const found = await ok('search_items', { project: 'RCP', epic, type: ['Release'] });
-  return (found.items as { id: string }[])[0]!.id;
-};
 const gapped = async (title: string, epic: string) => {
   const id = await create('Task', title, { epic });
   await ok('declare_shared_changes', { id, none: true });
@@ -78,15 +74,15 @@ const gapped = async (title: string, epic: string) => {
   return id;
 };
 
-/** One epic with a Planning ticket that has known gaps, and an Inbox idea. */
+/** One epic with a Planning ticket that has known gaps, and two Inbox ideas (DKT-151: no Release). */
 async function seedEpic() {
   const epic = await create('Epic', 'Synthetic offline mode');
-  const release = await releaseOf(epic);
+  const later = await create('Task', 'Synthetic polish pass', { epic, status: 'inbox' });
   const shaped = await gapped('Synthetic retry settings', epic);
   const idea = await create('Task', 'Synthetic later idea', { epic, status: 'inbox' });
   await ok('declare_shared_changes', { id: epic, none: true });
   await ownerReady(epic); // DKT-60 FR-303: the seed has no Workflow notes, so the owner readies it.
-  return { epic, release, shaped, idea };
+  return { epic, later, shaped, idea };
 }
 
 test('the sample refuses implementation work under its Planning pantry epic', async () => {
@@ -107,7 +103,7 @@ test('the sample refuses implementation work under its Planning pantry epic', as
 test('an epic with unshaped tickets is Not ready to start everywhere, while its producer may claim it', async ({
   ownerPage: page,
 }) => {
-  const { epic, release, shaped, idea } = await seedEpic();
+  const { epic, later, shaped, idea } = await seedEpic();
 
   for (const vp of SIZES) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
@@ -143,7 +139,7 @@ test('an epic with unshaped tickets is Not ready to start everywhere, while its 
   );
   await expect(
     page.locator('a.epiccard[href="/items/RCP-1"] [data-epic-readiness="started_unshaped"]'),
-  ).toContainText('Started with 5 unshaped tickets');
+  ).toContainText('Started with 4 unshaped tickets');
   await shots(page, 'cards-1440');
   await expectAxeClean(page, 'epic cards', { include: '.epiccard' });
 
@@ -159,7 +155,7 @@ test('an epic with unshaped tickets is Not ready to start everywhere, while its 
   expect(refused.structured).toMatchObject({ code: 'epic_not_ready' });
   expect(refused.text).toContain(`${shaped} (Planning)`);
   expect(refused.text).toContain(`${idea} (Inbox)`);
-  expect(refused.text).toContain(`${release} (Inbox)`);
+  expect(refused.text).toContain(`${later} (Inbox)`);
 
   // Shaping the way forward: the idea leaves the epic, the gaps are approved.
   await ok('update_item', { id: idea, expected_version: await versionOf(idea), epic: null });
@@ -181,10 +177,10 @@ test('an epic with unshaped tickets is Not ready to start everywhere, while its 
     .poll(async () => (await agent.call('get_item', { id: shaped, view: 'summary' })).text)
     .toContain('ready');
 
-  await ok('set_status', { id: release, status: 'planning' });
-  await ok('declare_shared_changes', { id: release, none: true });
-  await ownerReady(release);
-  // Now every ticket, including the Release, is at least Ready: the epic starts.
+  await ok('set_status', { id: later, status: 'planning' });
+  await ok('declare_shared_changes', { id: later, none: true });
+  await ownerReady(later);
+  // Now every ticket is at least Ready: the epic starts.
   await ok('set_status', { id: epic, status: 'progress', run_id: lead.run_id });
 });
 
@@ -232,10 +228,6 @@ test('known gaps on the item page: the question dialog, approval in the header, 
   await expect(page.locator('[data-section="known-gaps"]')).toContainText('approved by you');
 
   // The implementer sees Known gaps to shape, and records how each was settled.
-  const release = await releaseOf(epic);
-  await ok('set_status', { id: release, status: 'planning' });
-  await ok('declare_shared_changes', { id: release, none: true });
-  await ownerReady(release);
   await ok('declare_shared_changes', { id: epic, none: true });
   await ownerReady(epic);
   const claim = await ok('claim_lead', { id: viaPage, agent_label: 'e2e-worker' });

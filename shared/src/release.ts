@@ -1,21 +1,19 @@
 /**
- * Every epic has one Release (owner decision 67; BUILD_SPEC §5.47). It replaces
- * decision 64's finish line, and keeps its bug rules.
+ * How an epic releases (owner decision 67, changed by DKT-151; BUILD_SPEC §5.47).
  *
- * - **Exactly one per epic, created with it:** "Release <epic title>". It can be
- *   renamed, but not canceled, archived, moved out or retyped while the epic is
- *   open. An epic can't start without one.
- * - **It depends on everything else in the epic, automatically:** every other
- *   ticket in the epic that isn't canceled, bugs included, with no link. A
- *   ticket added mid-epic is covered the moment it lands. To ship without one,
- *   move it out of the epic or cancel it with a reason.
+ * - **On the epic itself:** an epic created from DKT-151 on has no Release
+ *   ticket. The release gates run on the epic when it moves to Review or Done,
+ *   and Done closes it. The owner follows them on the epic's Release tab.
+ * - **Through its Release ticket (legacy):** an epic that still has a Release
+ *   ticket (not canceled or archived) releases through it, as before: the
+ *   Release waits for every other ticket in the epic, runs the same gates and
+ *   closes the epic when Done. New Release tickets are refused; untouched
+ *   generated placeholders were retired at startup.
  * - **Gates before Review or Done** (`release_gates`): every other ticket Done,
  *   canceled or moved out; no open bugs; no unsettled known gaps or partial
- *   exits; its own checklist done.
- * - **The epic closes when its Release is done.**
+ *   exits; its own checklist done; mid-flight reasons; the postmortem.
  */
 import { z } from 'zod';
-import { TEXT_LIMITS } from './mcp/limits.js';
 
 const openStatus = z.enum(['inbox', 'planning', 'ready', 'progress', 'review']);
 
@@ -29,7 +27,7 @@ export type ReleaseBug = z.infer<typeof releaseBugSchema>;
 
 /** On epic cards and Pick next epic: the Release, how many tickets it waits for, open bugs. */
 export const epicReleaseSchema = z.object({
-  /** The Release ticket; null only for an epic with none (closed before decision 67). */
+  /** The Release ticket; null when the epic releases on itself (DKT-151). */
   id: z.string().nullable(),
   /** Other tickets in the epic not yet Done or canceled, bugs included. */
   left: z.number().int(),
@@ -109,22 +107,29 @@ export const RELEASE_WAYS_FORWARD = [
   'cancel it with a reason (set_status canceled)',
 ] as const;
 
-/** The Release Docket creates with an epic: "Release <epic title>", within the title limit. */
-export function releaseTitle(epicTitle: string): string {
-  const title = `Release ${epicTitle.trim()}`;
-  return title.length <= TEXT_LIMITS.title ? title : `${title.slice(0, TEXT_LIMITS.title - 1)}…`;
-}
-
-/** A title that names a release: "Release", "Release v2", "release: QA". */
-export const RELEASE_TITLE_RE = /^\s*release\b/i;
-
 /** The Map's last column (decision 67): the Release alone, after everything else. */
 export const RELEASE_COLUMN = { title: 'Release', sub: 'after everything else' } as const;
 
+/** DKT-151 (BUILD_SPEC §5.47): retired generated Release placeholders say this in Activity. */
+export const RELEASE_RETIRED_REASON = 'Release moved to the epic (DKT-151)';
+
+/** One gate on the epic's Release tab: passed, or the tickets (or checklist lines) holding it. */
+export const releaseGateStateSchema = z.object({
+  gate: z.enum(RELEASE_GATES),
+  label: z.string(),
+  passed: z.boolean(),
+  items: z.array(z.string()),
+});
+export type ReleaseGateState = z.infer<typeof releaseGateStateSchema>;
+
 /**
- * What migrating an existing epic did (decision 67): its obvious release
- * ticket became the Release, a Release was generated, or one was generated
- * and marked Needs shaping for the producer to choose between candidates.
+ * The epic page's Release tab (DKT-151 FR-011): whether the epic releases on
+ * itself or through its legacy Release ticket, and each gate's state, in order.
  */
-export const RELEASE_MIGRATION_OUTCOMES = ['converted', 'generated', 'ambiguous'] as const;
-export type ReleaseMigrationOutcome = (typeof RELEASE_MIGRATION_OUTCOMES)[number];
+export const epicReleaseStateSchema = z.object({
+  on: z.enum(['epic', 'ticket']),
+  /** The legacy Release ticket when `on` is `ticket`; else null. */
+  release: z.string().nullable(),
+  gates: z.array(releaseGateStateSchema),
+});
+export type EpicReleaseState = z.infer<typeof epicReleaseStateSchema>;

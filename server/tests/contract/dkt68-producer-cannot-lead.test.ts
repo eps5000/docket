@@ -19,6 +19,7 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { legacyRelease } from '../release-helpers.js';
 import {
   expectConflict,
   expectOk,
@@ -206,16 +207,10 @@ describe('the claim check (FR-113)', () => {
   it('G1 test 4: a producer may claim an Epic and a Release', async () => {
     h = await startHarness();
     expectOk(await record('RCP-1', 'rcp-1-producer'));
-    const created = expectOk(
-      await h.call('create_item', {
-        project: 'RCP',
-        type: 'Release',
-        title: 'Ship the MVP',
-        epic: 'RCP-1',
-        priority: 2,
-      }),
-    ).structured as { item: { id: string } };
-    const release = { id: created.item.id };
+    // DKT-151: new Release tickets are refused; a legacy one still gates its epic.
+    const release = {
+      id: legacyRelease(h.server.runtime.write, 'RCP-1', { title: 'Ship the MVP' }),
+    };
     sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(release.id);
     // The Release waits on its epic's tickets, but the producer check lets it through.
     const err = expectValidation(
