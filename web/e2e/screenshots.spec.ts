@@ -124,9 +124,9 @@ test.describe('screenshots', () => {
  * B20 evidence: the coordination views with real agent state, driven through
  * MCP (the e2e fixtures' helper): RCP-17 parked on the coordinator, DOC-5
  * parked on RCP-11 (done, so ready to resume), RCP-18 released with work off
- * the remote (at risk), RCP-14's seeded live lead, and RCP-18 In progress with
- * no lead (its run failed). The same file shoots the UI before and after the
- * change, so it waits only on what both have.
+ * the remote (at risk), RCP-14's seeded live lead, and RCP-18 explicitly
+ * returned to In progress with no lead. The same file shoots the UI before
+ * and after the change, so it waits only on what both have.
  */
 test.describe('screenshots: coordination states (B20)', () => {
   test.skip(!out, 'Set DOCKET_E2E_SCREENSHOTS to a folder to capture screenshots.');
@@ -152,11 +152,13 @@ test.describe('screenshots: coordination states (B20)', () => {
     const claude = await connectAgent('claude', '1.0.0');
     const codex = await connectAgent('codex', '1.0.0');
     try {
+      const session_id = (await ok(claude, 'whoami', {})).session_id as string;
+      expect(session_id).toMatch(/^[A-Za-z0-9_-]+$/);
       const a = await ok(claude, 'claim_lead', {
         id: 'RCP-17',
         agent_label: 'orca-w4',
         workspace: { path: 'C:/work/rcp-17', branch: 'rcp-17-week-reload' },
-        orchestrator: { name: 'orca', dispatch_id: 'ctx_demo1', task_id: 'task_demo1' },
+        orchestrator: { name: 'orca', dispatch_id: 'ctx_demo1', task_id: 'task_demo1', session_id },
         brief: 'Work Docket item RCP-17.',
       });
       await ok(claude, 'set_plan', {
@@ -211,6 +213,9 @@ test.describe('screenshots: coordination states (B20)', () => {
       await ok(codex, 'report_commit', { id: 'RCP-18', run_id: c.run_id, sha: '77aa001' });
       await ok(codex, 'heartbeat', { run_id: c.run_id, workspace: { dirty: true } });
       await ok(codex, 'release_lead', { id: 'RCP-18', run_id: c.run_id, reason: 'Session ends.' });
+      await ok(codex, 'set_status', { id: 'RCP-18', status: 'progress' });
+      const noLead = await ok(codex, 'get_item', { id: 'RCP-18', view: 'summary' });
+      expect(noLead.item).toMatchObject({ status: 'progress', lead: null });
     } finally {
       await claude.close();
       await codex.close();
@@ -245,6 +250,9 @@ test.describe('screenshots: coordination states (B20)', () => {
       await page.goto(path);
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
       await page.waitForLoadState('networkidle');
+      if (name === 'item-no-lead') {
+        await expect(page.locator('[data-agent-bar="none"]')).toContainText('No agent on this');
+      }
       await shootB20(page, name);
     });
   }

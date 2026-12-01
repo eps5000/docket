@@ -84,12 +84,12 @@ test.afterAll(async () => {
   await agent?.close();
 });
 
-/** The Problems card, scoped to RCP (where every recovery row of this file lives). */
-async function openNeedsYou(page: Page) {
-  await page.context().addInitScript(() => {
-    sessionStorage.setItem('docket.scope', 'RCP');
+/** The Problems card, scoped to the project that owns the recovery row. */
+async function openNeedsYou(page: Page, scope: 'RCP' | 'DOC' | 'all' = 'RCP') {
+  await page.context().addInitScript((project) => {
+    sessionStorage.setItem('docket.scope', project);
     localStorage.setItem('docket.notifications', 'off');
-  });
+  }, scope);
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /^Problems · \d+/ })).toBeVisible();
 }
@@ -172,7 +172,7 @@ test.describe.serial('US11 recovery', () => {
       reason: 'Stopping; the session ends.',
     });
 
-    await openNeedsYou(page);
+    await openNeedsYou(page, 'DOC');
     // Decision 41: it has a coordinator, so it waits under "Agents are handling".
     await page.locator('[data-more-problems="agents"]').getByRole('button').first().click();
     const r = page
@@ -239,7 +239,7 @@ test.describe.serial('US11 recovery', () => {
       ['UPDATE runs SET parked_at = ? WHERE id = ?', [ago(40 * MIN), runs.ready]],
     ]);
 
-    await openNeedsYou(page);
+    await openNeedsYou(page, 'all');
     await expect(row(page, 'wait_missing_wake', 'RCP-17')).toContainText(
       'no wake event, actor and deadline are named',
     );
