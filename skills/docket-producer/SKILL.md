@@ -1,6 +1,6 @@
 ---
 name: docket-producer
-description: Own one epic from shaping to close, with independent implementers doing the tickets. Covers sequencing by real dependencies, finishable slices, hard and soft dependencies, parallel dispatch, waiting without spending tokens, what to decide and what to ask, paused projects and closing the epic. Use when asked to produce, run or drive an epic, or to take one over from another session.
+description: Produce one epic through independent implementers. Covers sequencing, finishable slices, dependencies, dispatch, waits, decisions, pauses and close. Use when asked to produce, run, drive or take over an epic.
 ---
 
 # Producing an epic
@@ -41,7 +41,7 @@ Order work by the graph, not by ticket number or what looks interesting.
 - **What's stuck upstream:** `bottlenecks` names unowned Inbox or Planning tickets holding up real work. Shape or assign those first.
 - **The longest chain:** `dependency_subgraph { id, depth: 3 }` on the epic. Move its first ticket.
 
-**Only the owner moves an epic to Ready.** The Ready switch controls ticket Ready. For now, only Design and Exploration tickets start before their epic is Ready or In progress. The epic starts when all tickets, including its Release, are Ready. For gates, read the verifier reference.
+**Only the owner moves an epic to Ready.** The Ready switch controls ticket Ready. For now, only Design and Exploration tickets start before their epic is Ready or In progress. An epic starts only when every ticket, including its Release, is at least Ready and the owner has made the epic Ready; the verifier reference covers other gates.
 
 Before Ready and again before the Release, start a read-only verifier who did not plan the epic. Read the verifier reference for its boundaries and report path.
 
