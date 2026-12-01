@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { normalizeWorkspace as sharedNormalize, usageRecordSchema } from '@docket/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const source = await import(
@@ -145,7 +145,23 @@ const codexCount = (last: unknown, total: unknown, at = AT) => ({
   payload: { type: 'token_count', info: { last_token_usage: last, total_token_usage: total } },
 });
 
-const virtualLogs = (statDelayMs = 0) => {
+/**
+ * Synthetic logs behind the collector's io seam. With `batchMs`, each pass runs
+ * on a virtual clock (DKT-163): it starts at 0 and moves forward `batchMs` once
+ * per metadata batch (the stat calls a batch starts together), so a partial
+ * pass doesn't depend on how fast the runner lists, hashes or stats.
+ */
+const virtualLogs = (statDelayMs = 0, { batchMs }: { batchMs?: number } = {}) => {
+  let clock = 0;
+  let ticking = false;
+  const tick = () => {
+    if (batchMs === undefined || ticking) return;
+    ticking = true;
+    queueMicrotask(() => {
+      clock += batchMs;
+      ticking = false;
+    });
+  };
   const files = new Map<string, { bytes: Buffer; mtimeMs: number; ino: number }>();
   const add = (name: string, id: string, mtimeMs: number, turns = 1) => {
     files.set(join(roots.claude, name), {
@@ -181,6 +197,7 @@ const virtualLogs = (statDelayMs = 0) => {
       },
     }),
     stat: async (path: string) => {
+      tick();
       if (statDelayMs) await new Promise((resolve) => setTimeout(resolve, statDelayMs));
       const file = files.get(path)!;
       return { size: file.bytes.length, mtimeMs: file.mtimeMs, ino: file.ino };
@@ -192,11 +209,19 @@ const virtualLogs = (statDelayMs = 0) => {
       close: async () => {},
     }),
   };
-  const pass = (state?: unknown, limits: Record<string, number> = { maxRecords: 5 }) =>
-    collect(
-      { state, log: logTo, settings: settingsFor() },
-      { roots, io, now: Date.parse('2026-11-21T00:00:00.000Z'), limits },
-    ) as Promise<Result>;
+  const pass = async (state?: unknown, limits: Record<string, number> = { maxRecords: 5 }) => {
+    clock = 0;
+    const virtual =
+      batchMs === undefined ? null : vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    try {
+      return (await collect(
+        { state, log: logTo, settings: settingsFor() },
+        { roots, io, now: Date.parse('2026-11-21T00:00:00.000Z'), limits },
+      )) as Result;
+    } finally {
+      virtual?.mockRestore();
+    }
+  };
   return { add, addPartial, pass };
 };
 
@@ -503,11 +528,15 @@ describe('reading incrementally', () => {
   }, 20_000);
 
   it('advances its private scan cursor when metadata cannot all fit in a pass', async () => {
-    const { add, pass } = virtualLogs(25);
+    // DKT-163: a virtual clock, not a wall-clock race. Each metadata batch
+    // costs 40 ms, past the scan's half-budget (35 ms) but inside the read
+    // budget (70 ms), so every pass stats exactly one batch and still reads.
+    const { add, pass } = virtualLogs(0, { batchMs: 40 });
     const oldTime = Date.parse('2026-11-19T00:00:00.000Z');
     for (let i = 0; i < 5_000; i += 1) add(`${i}.jsonl`, `old_${i}`, oldTime);
     const limits = { maxRecords: 5, maxMs: 70 };
     const first = await pass(undefined, limits);
+    expect(first.records).toHaveLength(5);
     const firstCursor = (first.state as { scan_after?: string }).scan_after;
     expect(firstCursor).toMatch(/^[0-9a-f]{16}$/);
     add('gameflow.jsonl', 'recent_gameflow', Date.parse('2026-11-21T00:00:00.000Z'));
@@ -517,6 +546,11 @@ describe('reading incrementally', () => {
       const result = await pass(state, limits);
       seen.push(...result.records.map((record) => record.key));
       state = result.state;
+      if (i === 0) {
+        const cursor = (state as { scan_after?: string }).scan_after;
+        expect(cursor).toMatch(/^[0-9a-f]{16}$/);
+        expect(cursor! > firstCursor!).toBe(true);
+      }
       if (seen.includes('claude-code:recent_gameflow')) break;
     }
     expect(seen).toContain('claude-code:recent_gameflow');
