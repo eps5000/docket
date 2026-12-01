@@ -52,7 +52,17 @@ export function baselineOf(census) {
  */
 export function censusHolds(
   census,
-  { rule, ownRun, baseline, phase, now, allowEndedRuns = false, requireParked = false },
+  {
+    rule,
+    ownRun,
+    baseline,
+    phase,
+    now,
+    allowEndedRuns = false,
+    requireParked = false,
+    skipOpenRuns = false,
+    skipAgentWrites = false,
+  },
 ) {
   const holds = [];
   const quiet = rule !== 'live';
@@ -67,7 +77,8 @@ export function censusHolds(
   }
   if (quiet || requireParked) {
     const open = census.open.filter((r) => r.id !== ownRun);
-    if (quiet && open.length) holds.push(`open runs ${open.map((r) => r.item_id).join(', ')}`);
+    if (quiet && !skipOpenRuns && open.length)
+      holds.push(`open runs ${open.map((r) => r.item_id).join(', ')}`);
     if (!baseline) {
       const items = new Set(census.parked.map((r) => r.item_id));
       if (
@@ -94,7 +105,7 @@ export function censusHolds(
     if (quiet && live.length)
       holds.push(`live part leases ${live.map((l) => `${l.part_key}@${l.item_id}`).join(', ')}`);
     const writes = census.writes.filter((w) => w.run_id !== ownRun);
-    if (quiet && writes.length)
+    if (quiet && !skipAgentWrites && writes.length)
       holds.push(`agent writes in the last window (${writes.map((w) => w.type).join(', ')})`);
   }
   if (baseline) {
