@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { CardActivity, CardActivityPart, CardGithub, GithubWorkflowRun } from '@docket/shared';
 import { formatAge, formatClock, formatStamp, isoTitle } from '../../lib/format';
 
@@ -13,25 +13,34 @@ function partText(part: CardActivityPart, now: Date): string {
     .join(' ');
 }
 
-/** The two lines' text, formatted against `now`. */
-function lineTexts(activity: CardActivity, now: Date): [string, string] {
-  const line1 = activity.line1.age
-    ? `${activity.line1.text} · ${formatAge(activity.line1.age, now)}`
-    : activity.line1.text;
-  return [line1, activity.line2.map((part) => partText(part, now)).join(' · ')];
-}
-
+/**
+ * The two lines, each as whole segments: the plain activity (or source and
+ * age) first, then what follows it ("· 12m", "· check-in 14:40"). A segment
+ * never breaks inside, so where a line is one row high (the map card) a
+ * segment that doesn't fit drops whole, and Details still lists it.
+ */
 function Lines({ activity, now }: { activity: CardActivity; now: Date }) {
-  const [line1, line2] = lineTexts(activity, now);
+  const line1 = [
+    activity.line1.text,
+    activity.line1.age ? `· ${formatAge(activity.line1.age, now)}` : null,
+  ].filter((t): t is string => t !== null);
+  const line2 = activity.line2.map((part, i) => `${i > 0 ? '· ' : ''}${partText(part, now)}`);
+  const segs = (texts: string[]) =>
+    texts.map((text, i) => (
+      <Fragment key={i}>
+        {i > 0 && ' '}
+        <span className="wa-seg">{text}</span>
+      </Fragment>
+    ));
   return (
     <>
       <span className="wa-heading" data-activity-line="1">
         {activity.live && <i className="wa-dot" aria-hidden="true" />}
-        <span>{line1}</span>
+        {segs(line1)}
       </span>
-      {line2 && (
+      {line2.length > 0 && (
         <span className="wa-action" data-activity-line="2">
-          {line2}
+          {segs(line2)}
         </span>
       )}
     </>

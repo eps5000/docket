@@ -194,7 +194,7 @@ describe('the state matrix on Work, Map and item detail', () => {
     expect(lines(reading('DOC-4', null))).toEqual({
       kind: 'on_hold',
       live: false,
-      line1: 'On hold · question for owner',
+      line1: 'On hold · your answer',
       line2: ['Docket', 'owner next'],
     });
   });

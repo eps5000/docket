@@ -18,6 +18,7 @@ import {
   STATUS_LABELS,
   type ActivityNextActor,
   type ActivityPhase,
+  type BlockedReason,
   type CardActivity,
   type CardActivityKind,
   type CardActivityPart,
@@ -173,6 +174,19 @@ const TRIAGE_ACTION: Record<CheckInRoute['actor'], string> = {
   owner: 'Yours: no producer or coordinator is on it',
 };
 
+/**
+ * Line 1 stays whole on a 200px map card (at most 24 characters with its
+ * prefix, UI_SPEC §5), so a Blocked reason has its own short words; the
+ * Details row keeps the full label.
+ */
+const BLOCKED_WORDS: Record<BlockedReason, string> = {
+  canceled: 'canceled',
+  cycle: 'blocker loop',
+  owner_unasked: 'ask the owner',
+  stalled: 'stalled',
+  no_next_step: 'no next step',
+};
+
 const LIVE_WORDS: Record<ActivityPhase, string> = {
   implementing: 'Implementing',
   checks: 'Running checks',
@@ -323,7 +337,7 @@ function dependencyLines(wait: ItemWait): {
       : undefined;
     return {
       kind: 'blocked',
-      text: `Blocked · ${(reason ?? 'dependency').toLowerCase()}`,
+      text: `Blocked · ${wait.reason ? BLOCKED_WORDS[wait.reason as BlockedReason] : 'dependency'}`,
       next: wait.reason === 'owner_unasked' ? 'owner next' : 'producer next',
       detail: `Blocked${on ? ` by ${on}` : ''}${reason ? `: ${reason.toLowerCase()}` : ''}`,
     };
@@ -342,17 +356,15 @@ function holdLines(
   parked: LeadParked | null | undefined,
 ): { text: string; next: CardActivityPart | null } {
   if (facts.state === 'needs_input')
-    return { text: 'On hold · question for owner', next: { text: 'owner next' } };
-  if (parked?.resume_ready)
-    return { text: 'On hold · ready to resume', next: { text: 'worker next' } };
+    return { text: 'On hold · your answer', next: { text: 'owner next' } };
+  if (parked?.resume_ready) return { text: 'On hold · can resume', next: { text: 'worker next' } };
   const w = parked?.waiting_on ?? facts.waiting_on ?? {};
   const item = itemRef(w.items?.[0]);
-  if (item) return { text: `On hold · waiting on ${item}`, next: { text: `${item} next` } };
+  if (item) return { text: `On hold · for ${item}`, next: { text: `${item} next` } };
   if (w.items?.length) return { text: 'On hold · another item', next: null };
   if (w.orchestrator) return { text: 'On hold · coordinator', next: { text: 'coordinator next' } };
   if (w.person) return { text: 'On hold · a person', next: { text: 'person next' } };
-  if (w.until)
-    return { text: 'On hold · until a set time', next: { text: 'resumes', clock: w.until } };
+  if (w.until) return { text: 'On hold · until a time', next: { text: 'resumes', clock: w.until } };
   if (w.wake)
     return { text: 'On hold · scheduled wake', next: { text: 'wakes', clock: w.wake.due_at } };
   return { text: 'On hold', next: facts.producer ? { text: 'producer next' } : null };

@@ -966,8 +966,14 @@
   color: var(--st-ready-text);
 }
 .tl .wa-action {
+  display: flex;
+  flex-wrap: wrap;
   color: var(--ink-2);
   overflow-wrap: anywhere;
+}
+.tl .wa-heading,
+.tl .wa-action {
+  column-gap: 0.3em;
 }
 /* The evidence disclosure beside a card (UI_SPEC §5 "Activity lines"). */
 .tl .wa-details {

@@ -312,7 +312,7 @@ test.describe.serial('US11 recovery', () => {
     await expect(activity('RCP-17')).toHaveAttribute('data-work-activity', 'on_hold');
     await expect(activity('RCP-17')).toContainText('On hold · coordinator');
     await expect(activity('RCP-18')).toHaveAttribute('data-work-activity', 'on_hold');
-    await expect(activity('RCP-18')).toContainText('On hold · ready to resume');
+    await expect(activity('RCP-18')).toContainText('On hold · can resume');
     // No wrapped run line starts with the separator: each "·" sits on its segment's line.
     const leading = await page.locator('a.tcard .work-activity .wa-heading').evaluateAll((els) =>
       els.flatMap((el) => {
@@ -345,7 +345,7 @@ test.describe.serial('US11 recovery', () => {
       'On hold · coordinator',
     );
     await expect(listRow('RCP-18').locator('[data-work-activity="on_hold"]')).toContainText(
-      'On hold · ready to resume',
+      'On hold · can resume',
     );
 
     // The epic's Tickets list uses the same pieces.

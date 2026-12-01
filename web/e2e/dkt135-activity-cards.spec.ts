@@ -96,15 +96,25 @@ test('one reading on Work, Map and item detail; Details works by keyboard, point
   const node = map.locator('.pm-node[data-pid="RCP-17"]');
   await expect(node.locator('[data-activity-line]')).toHaveCount(2);
   await expect(node.locator('[data-activity-line="1"]')).toHaveText('Live · Implementing');
-  const tall = await map.locator('.pm-node [data-activity-line]').evaluateAll((els) =>
-    els
-      .filter((el) => {
-        const lh = parseFloat(getComputedStyle(el).lineHeight) || 16;
-        return el.getBoundingClientRect().height > lh * 1.5;
-      })
-      .map((el) => el.textContent),
+  // Each line is one row, and its plain activity (or source and age) is always whole:
+  // the first segment fits inside the line's box; later ones may drop whole into Details.
+  const lines = await map.locator('.pm-node [data-activity-line]').evaluateAll((els) =>
+    els.map((el) => {
+      const box = el.getBoundingClientRect();
+      const first = el.querySelector('.wa-seg')!.getBoundingClientRect();
+      const lh = parseFloat(getComputedStyle(el).lineHeight) || 15;
+      return {
+        text: el.textContent,
+        oneRow: box.height <= lh * 1.5,
+        whole:
+          first.top >= box.top - 1 &&
+          first.bottom <= box.bottom + 1 &&
+          first.right <= box.right + 1,
+      };
+    }),
   );
-  expect(tall).toEqual([]);
+  expect(lines.length).toBeGreaterThan(4);
+  expect(lines.filter((l) => !l.oneRow || !l.whole)).toEqual([]);
   await expect(node.locator('.pm-status')).not.toContainText('reported');
 
   // Details: a sibling of the card button, by keyboard…
@@ -158,7 +168,7 @@ test('holds, queues, blocks, unknowns and owner waits never pulse; reduced motio
       .filter({ has: page.getByRole('link', { name: id, exact: true }) })
       .locator('[data-work-activity]');
   const cases = [
-    ['DOC-4', 'on_hold', 'On hold · question for owner'],
+    ['DOC-4', 'on_hold', 'On hold · your answer'],
     ['DOC-7', 'blocked', 'Blocked · blocker loop'],
     ['RCP-16', 'queued', 'Queued · after RCP-19 +1'],
     ['RCP-12', 'waiting', 'Waiting on owner review'],

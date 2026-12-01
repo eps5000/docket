@@ -167,8 +167,18 @@
 }
 .tl .pm-node .work-activity {
   margin-top: 3px;
-  font-size: 11.5px;
+  font-size: 11px;
+  line-height: 15px;
   gap: 1px;
+}
+/* At most two physical lines (UI_SPEC §5): each line is one row; a trailing segment that
+   doesn't fit drops whole and stays in Details. Line 1's phrase is kept short enough to fit. */
+.tl .pm-node [data-activity-line] {
+  max-height: 15px;
+  overflow: hidden;
+}
+.tl .pm-node .wa-seg {
+  white-space: nowrap;
 }
 .tl .pm-colh {
   font-size: 11px;
