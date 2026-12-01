@@ -17,10 +17,16 @@ import {
   text,
 } from './common.js';
 import { instructionsInput } from './agent-files.js';
-import { COORDINATOR_PARK, LIMITS, TEXT_LIMITS } from './limits.js';
+import { CHECK_IN, COORDINATOR_PARK, LIMITS, TEXT_LIMITS } from './limits.js';
 import { EXIT_LIMITS, EXIT_OUTCOMES } from '../exit-report.js';
 import { branchInput } from './shared-changes.js';
-import { itemSummarySchema, runStateSchema, waitCardSchema } from './types.js';
+import {
+  ACTIVITY_PHASES,
+  ACTIVITY_WAIT_PHASES,
+  itemSummarySchema,
+  runStateSchema,
+  waitCardSchema,
+} from './types.js';
 
 // ---- Recovery building blocks (MCP_SPEC §3; BUILD_SPEC §5.16) ----
 
@@ -183,6 +189,43 @@ export const exitInput = z
     }
   });
 
+// ---- Declared activity (DKT-134; BUILD_SPEC §5.51) ----
+
+/**
+ * A typed phase and a bounded next check-in, shared by `heartbeat` and
+ * `update_run_status`. A statement, never a liveness signal: it doesn't park
+ * the run or extend its lease.
+ */
+const activityFields = {
+  phase: z.enum(ACTIVITY_PHASES).optional(),
+  /** Minutes until the run next checks in; required with a wait phase (ci, review, handoff). */
+  check_in_minutes: z.number().int().min(1).max(CHECK_IN.max_minutes).optional(),
+} as const;
+
+function checkActivity(
+  value: { phase?: string; check_in_minutes?: number },
+  ctx: z.RefinementCtx,
+): void {
+  if (value.check_in_minutes !== undefined && value.phase === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['phase'],
+      message: 'A check-in goes with a phase: pass phase too.',
+    });
+  }
+  if (
+    value.phase !== undefined &&
+    (ACTIVITY_WAIT_PHASES as readonly string[]).includes(value.phase) &&
+    value.check_in_minutes === undefined
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['check_in_minutes'],
+      message: `A ${value.phase} wait names when you'll check in: pass check_in_minutes.`,
+    });
+  }
+}
+
 // ---- claim_lead ----
 
 export const claimLeadInput = mutationInput({
@@ -277,7 +320,8 @@ export const heartbeatInput = mutationInput({
     .max(LIMITS.resources_released_max)
     .optional(),
   external: externalInput.optional(),
-});
+  ...activityFields,
+}).superRefine(checkActivity);
 export const heartbeatOutput = mutationOutput({
   run_state: runStateSchema,
   lease_expires_at: z.string().nullable(),
@@ -339,6 +383,8 @@ export const updateRunStatusInput = mutationInput({
   park_minutes: z.number().int().min(1).max(COORDINATOR_PARK.max_minutes).optional(),
   /** Resume a parked run, or end a coordinator's park early. Not with the park fields. */
   resume: z.literal(true).optional(),
+  /** DKT-134: the run's phase and next check-in, as the coordinator's statement. */
+  ...activityFields,
   /** Verified external Orca observation; never a signal from the claimed run. */
   dispatch_observation: z
     .strictObject({
@@ -363,15 +409,17 @@ export const updateRunStatusInput = mutationInput({
     value.waiting_on === undefined &&
     value.park_minutes === undefined &&
     value.resume === undefined &&
-    value.dispatch_observation === undefined
+    value.dispatch_observation === undefined &&
+    value.phase === undefined
   ) {
     ctx.addIssue({
       code: 'custom',
       path: ['current_action'],
       message:
-        'Pass current_action, park_reason, waiting_on, park_minutes, resume or dispatch_observation.',
+        'Pass current_action, phase, park_reason, waiting_on, park_minutes, resume or dispatch_observation.',
     });
   }
+  checkActivity(value, ctx);
   if (
     value.resume &&
     (value.park_reason !== undefined ||
@@ -390,6 +438,7 @@ export const updateRunStatusInput = mutationInput({
       value.park_reason !== undefined ||
       value.waiting_on !== undefined ||
       value.park_minutes !== undefined ||
+      value.phase !== undefined ||
       value.resume)
   ) {
     ctx.addIssue({

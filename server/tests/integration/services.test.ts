@@ -133,6 +133,8 @@ describe('the service stubs', () => {
       'expireProducerHolds',
       // Decision 44 (B53).
       'expireCoordinatorParks',
+      // DKT-134.
+      'declareActivity',
       // US11 (B10, T099).
       'updateResources',
       'park',

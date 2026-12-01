@@ -56,9 +56,18 @@ export const BEFORE_TEXT = 12_990;
  * update_run_status, submit_packet, get_agent_files, apply_batch, claim_lead
  * and get_context. Measured: 12,419 → 12,420 text-only (+1), 16,645 → 16,647
  * structured (+2). The caps stay 12,430 / 16,655.
+ *
+ * DKT-134 (DKT-131; BUILD_SPEC §14 T33): heartbeat and update_run_status take
+ * an optional `phase` and `check_in_minutes`, and both descriptions were
+ * rewritten to say so (replacing DKT-158's shortened wording). Measured from
+ * the before/after tools/list snapshots on main 5e8d528: text-only
+ * 12,420 → 12,513 (+93), structured 16,647 → 16,739 (+92). Both caps rose by
+ * exactly that, keeping the 10 / 8 margin, under dec_01M8SG6KKYJC27FE0E50XYF54A
+ * (DKT-131 producer decision: measured raises up to 300 text tokens across that
+ * epic; 207 remain).
  */
-const STRUCTURED_BUDGET = 16_655;
-const TEXT_BUDGET = 12_430;
+const STRUCTURED_BUDGET = 16_747;
+const TEXT_BUDGET = 12_523;
 const PER_TOOL_CAP = 750;
 
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));
