@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  AGENT_SETUP_LIMITS,
   INSTALLED_FILE_KEY_RE,
   TEMPLATE_KEYS,
   proposeAgentFileChangeInput,
@@ -31,7 +32,7 @@ import { addProject, startDomain, type Domain } from '../us1-helpers.js';
 
 const LABELS: Record<TemplateKey, string> = {
   'template:workflow': 'Docket default 1.0',
-  'template:constitution': 'starter 1.0.0',
+  'template:constitution': 'starter 1.1.0',
   'template:agents-paragraph': 'paragraph 1.0',
   'template:reconciliation': 'reconciliation 1.0',
 };
@@ -53,7 +54,7 @@ describe('the bundled loader reads the four templates', () => {
     }
   });
 
-  it('ships the approved texts: the default notes, starter 1.0.0, the §2.5 paragraph, the ticket and its document', () => {
+  it('ships the approved texts: the default notes, starter 1.1.0, the §2.5 paragraph, the ticket and its document', () => {
     const notes = content('template:workflow');
     expect(notes.split('\n')[0]).toBe('# Workflow (Docket default 1.0)');
     expect(notes).toContain('## Switches');
@@ -61,7 +62,21 @@ describe('the bundled loader reads the four templates', () => {
 
     const constitution = content('template:constitution');
     expect(constitution).toMatch(/^# `<Project>` Constitution\n/);
-    expect(constitution).toContain('**Based on**: Docket starter 1.0.0');
+    expect(constitution).toContain('**Based on**: Docket starter 1.1.0');
+    // DKT-160: starter 1.1.0 adds XIX, and stays within the bundled-file limit (larger is skipped).
+    expect(constitution.length).toBeLessThanOrEqual(AGENT_SETUP_LIMITS.agent_file_content);
+    const principle = /### XIX\. Deterministic Tools Before Agent Instructions\n\n(.+)\n/.exec(
+      constitution,
+    )?.[1];
+    expect(principle).toMatch(/^When a flow or check needs no judgment, build it as deterministic/);
+    // Docket's own constitution carries the same principle (XXV) and names the current starter.
+    const own = readFileSync(join(DEFAULT_BUNDLED_ROOT, 'docs', 'CONSTITUTION.md'), 'utf8');
+    expect(own).toContain(
+      `### XXV. Deterministic Tools Before Agent Instructions\n\n${principle}\n`,
+    );
+    expect(templateVersionLabel('template:constitution', own)).toBe(
+      LABELS['template:constitution'],
+    );
 
     const paragraph = content('template:agents-paragraph');
     expect(paragraph).toMatch(/^<!--/);

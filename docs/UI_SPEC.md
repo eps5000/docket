@@ -877,7 +877,7 @@ docket-worker      Docket's version              Recipe App
 docket-planner     Edited · 1d ago  [Reset]         —
 AGENTS.md block      Docket's version              —
 ```
-- **Templates** (DKT-60 slice 2, FR-201): a second group after the files, "Templates for new projects", listing *Workflow notes*, *Constitution*, *AGENTS.md paragraph* and *Reconciliation ticket*, each with its version label ("Docket default 1.0", "starter 1.0.0") and "Docket's version" or "Edited · 1d ago" with *Reset*. They are edited only as the default (no *Customize for …*, no install, no drift and no proposals); a line under the heading says "Onboarding uses these for every new project. Projects edit their own copies after approval." With a project selected the group isn't shown.
+- **Templates** (DKT-60 slice 2, FR-201): a second group after the files, "Templates for new projects", listing *Workflow notes*, *Constitution*, *AGENTS.md paragraph* and *Reconciliation ticket*, each with its version label ("Docket default 1.0", "starter 1.1.0") and "Docket's version" or "Edited · 1d ago" with *Reset*. They are edited only as the default (no *Customize for …*, no install, no drift and no proposals); a line under the heading says "Onboarding uses these for every new project. Projects edit their own copies after approval." With a project selected the group isn't shown.
 - Opening a file edits **the default**. "Customized in" links to that project's view of the file. A default edited before Docket shipped a new version says "Docket's version of … changed since you edited the default" with *Compare*. The full install log sits at the bottom.
 
 **Opening a file** (`?file=`, under the list): the rendered text and a *Raw* toggle; *Edit* (or *Customize for …*) with a required note; *Use default* or *Reset to Docket's version*; *History* (the copy's versions, or the default's edits and Docket's versions, each with *View* and *Compare with the one before*); and *Compare with*: the default, or any earlier version. A flagged file has a warning callout with the two comparisons (what changed in the default, and the default next to the copy; B23's three-way view, relabelled). Versions are named "Docket's version v2", "Edited default v1", "Recipe App's copy v3". With a project selected and no copy, a line links to All projects to edit the default.
@@ -945,7 +945,7 @@ Help anchors: `agent-files.page` (the h1), `agent-files.workflow`, `agent-files.
 
   Workflow kit · based on Docket default 1.0
     Workflow notes      Docket default + 6 project lines      [Show changes] [Edit]
-    Constitution        docs/CONSTITUTION.md · starter 1.0.0  [Preview] [Edit]
+    Constitution        docs/CONSTITUTION.md · starter 1.1.0  [Preview] [Edit]
                         2 to fill in: mission, private data
     AGENTS.md paragraph above the Docket block                [Preview] [Edit]
     Role guidance       Docket's default roles and 7 skills   [What agents get]
