@@ -26,9 +26,30 @@
  * against your real data. Node 22, no dependencies. It talks plain
  * JSON-RPC to /mcp, with the token from DOCKET_TOKEN when it is set (protected
  * mode), and never prints it.
- * DOCKET_URL overrides http://127.0.0.1:7420.
+ * DOCKET_URL is required for actions and must point to the verified disposable
+ * instance. The installed/dev routes are refused.
  */
+import { isIP } from 'node:net';
+
 const BASE = (process.env.DOCKET_URL ?? 'http://127.0.0.1:7420').replace(/\/$/, '');
+
+function requireDisposableRoute() {
+  const url = process.env.DOCKET_URL ? new URL(BASE) : null;
+  if (
+    !url ||
+    url.protocol !== 'http:' ||
+    isIP(url.hostname) !== 4 ||
+    !url.hostname.startsWith('127.') ||
+    (url.hostname === '127.0.0.1' && ['7420', '7421'].includes(url.port)) ||
+    url.username ||
+    url.password ||
+    url.pathname !== '/' ||
+    url.search ||
+    url.hash
+  ) {
+    fail('Set DOCKET_URL to the verified disposable Docket; refusing the installed/dev route.');
+  }
+}
 
 const SURFACES = {
   codex: { name: 'Codex CLI (host)', client: 'codex', label: 'smoke-codex' },
@@ -70,6 +91,7 @@ async function connect() {
     if (!notify) body.id = ++id;
     const res = await fetch(`${BASE}/mcp`, {
       method: 'POST',
+      redirect: 'error',
       headers: session ? { ...headers, 'mcp-session-id': session } : headers,
       body: JSON.stringify(body),
     });
@@ -116,6 +138,7 @@ async function connect() {
       if (!session) return;
       await fetch(`${BASE}/mcp`, {
         method: 'DELETE',
+        redirect: 'error',
         headers: { ...headers, 'mcp-session-id': session },
       }).catch(() => {});
     },
@@ -129,9 +152,9 @@ function surfaceOf(name) {
 }
 
 async function preflight() {
-  const health = await fetch(`${BASE}/healthz`).catch(() => null);
+  const health = await fetch(`${BASE}/healthz`, { redirect: 'error' }).catch(() => null);
   if (!health?.ok) fail(`Nothing healthy answers at ${BASE}/healthz. Start the service first.`);
-  const ready = await fetch(`${BASE}/readyz`);
+  const ready = await fetch(`${BASE}/readyz`, { redirect: 'error' });
   say(`Service: ${BASE} · readyz ${ready.status} ${await ready.text()}`);
   const mcp = await connect();
   try {
@@ -169,10 +192,33 @@ async function prepare(surfaceName) {
     if (!created.ok) fail(`create_item failed: ${created.text}`);
     const id = created.data.item?.id ?? created.data.id;
     if (!id) fail(`create_item returned no id: ${created.text}`);
-    // A new item lands in Inbox; Inbox → Planning → Ready.
-    for (const status of ['planning', 'ready']) {
-      const moved = await mcp.call('set_status', { id, status });
-      if (!moved.ok) fail(`Couldn't move ${id} to ${status}: ${moved.text}`);
+    // A new item lands in Inbox; RCP's Ready authority may be owner-only.
+    const planned = await mcp.call('set_status', { id, status: 'planning' });
+    if (!planned.ok) fail(`Couldn't move ${id} to planning: ${planned.text}`);
+    const readied = await mcp.call('set_status', { id, status: 'ready' });
+    if (!readied.ok) {
+      if (readied.data.code !== 'ready_owner_only') {
+        fail(`Couldn't move ${id} to ready: ${readied.text}`);
+      }
+      const expectedVersion = planned.data.item?.version;
+      if (!Number.isInteger(expectedVersion)) {
+        fail(`Couldn't move ${id} to ready: Planning returned no item version.`);
+      }
+      // The operator must have proved BASE is a task-owned sample instance.
+      // In local trust, the UI API attributes this move to the invoking script.
+      const response = await fetch(`${BASE}/api/items/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        redirect: 'error',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ expected_version: expectedVersion, status: 'ready' }),
+      });
+      if (!response.ok) {
+        fail(`Couldn't move ${id} to ready through the owner route: HTTP ${response.status}.`);
+      }
+      const ownerResult = await response.json();
+      if (ownerResult.item?.id !== id || ownerResult.item?.status !== 'ready') {
+        fail(`Owner route did not confirm ${id} as Ready.`);
+      }
     }
     say(`Prepared ${id} for ${s.name}.`);
     say('');
@@ -297,6 +343,7 @@ async function pdf() {
 
 const [command, ...args] = process.argv.slice(2);
 try {
+  if (['preflight', 'prepare', 'check', 'pdf'].includes(command)) requireDisposableRoute();
   if (command === 'preflight') await preflight();
   else if (command === 'prepare') await prepare(args[0]);
   else if (command === 'check') await check(args[0], args[1]);
