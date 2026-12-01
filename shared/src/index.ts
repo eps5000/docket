@@ -21,6 +21,7 @@ export * from './release.js';
 export * from './ticket-types.js';
 export * from './exit-report.js';
 export * from './shaping.js';
+export * from './epic-planning.js';
 export * from './midflight.js';
 export * from './postmortem.js';
 export * from './workflow-switches.js';

@@ -33,6 +33,7 @@ import { releaseDetails } from './release.js';
 import { openPartialExits } from './exit-reports.js';
 import { projectNeedsShaping } from './shaping.js';
 import { midflightByEpic } from './midflight.js';
+import { planningRequestedRows } from './epic-planning.js';
 import { parseJson } from './recovery-model.js';
 import { digestWorkflowLines } from './default-notices.js';
 import { workflowProblemProject } from './problems.js';
@@ -625,6 +626,16 @@ export function createDigestService(deps: ServiceDeps): DigestService {
           asked_by: x.asked_by,
           note: x.note,
         }));
+      // DKT-153: the owner's planning requests, for a producer to claim (paused or not, like shaping).
+      const planning = planningRequestedRows(r.db, input.project)
+        .filter((x) => keep(x.id))
+        .map((x) => ({
+          id: x.id,
+          title: x.title,
+          at: x.request.at,
+          note: x.request.note,
+          ...(x.request.picked_up_by ? { picked_up_by: x.request.picked_up_by } : {}),
+        }));
       const update =
         since === null
           ? deps.services().installs.updateNoticeFor(r, { project: input.project })
@@ -650,6 +661,9 @@ export function createDigestService(deps: ServiceDeps): DigestService {
           : {}),
         ...(shaping.length > 0
           ? { needs_shaping: section(shaping, DIGEST_CAPS.needs_shaping) }
+          : {}),
+        ...(planning.length > 0
+          ? { planning_requested: section(planning, DIGEST_CAPS.planning_requested) }
           : {}),
         ...(untriaged.length > 0
           ? { untriaged_epics: section(untriaged, DIGEST_CAPS.untriaged_epics) }
