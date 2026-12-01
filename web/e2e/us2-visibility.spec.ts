@@ -188,7 +188,7 @@ test.describe('Work', () => {
       .getByRole('row')
       .filter({ has: page.getByRole('link', { name: 'RCP-14', exact: true }) });
     await expect(row).toContainText('In progress');
-    await expect(row.locator('[data-work-activity="live"]')).toContainText('Live · Lead');
+    await expect(row.locator('[data-work-activity="live"]')).toContainText('Live · ');
     await row.getByRole('cell').nth(1).click();
     await expect(page).toHaveURL(/\/items\/RCP-14$/);
   });
@@ -261,10 +261,13 @@ test.describe('the item page', () => {
     await expect(bar.locator('.runline')).toContainText('live');
     await expect(bar.locator('.runline')).toContainText('claude · orca-w3');
     await expect(bar).toContainText(/last signal \d+[smh] ago/);
-    // No recovery actions: the only button is the Help "?" (B22).
-    await expect(bar.getByRole('button')).toHaveCount(1);
-    await expect(bar.getByRole('button')).toHaveAccessibleName(
+    // No recovery actions: only the activity Details (DKT-135) and the Help "?" (B22).
+    await expect(bar.getByRole('button')).toHaveCount(2);
+    await expect(bar.getByRole('button').first()).toHaveAccessibleName(
       'Help: Run states: live, parked, stale and more',
+    );
+    await expect(bar.getByRole('button').last()).toHaveAccessibleName(
+      'Details: evidence for RCP-14',
     );
     await page
       .getByRole('tablist', { name: 'Ticket views' })
@@ -280,7 +283,11 @@ test.describe('the item page', () => {
 
     // No lead: a quiet line while In progress (RCP-18's run failed), nothing in Ready.
     await page.goto('/items/RCP-18');
-    await expect(bar).toHaveText('No agent on this');
+    // DKT-136/135: a failed run nobody picked up is Blocked, with who checks it first.
+    await expect(bar.locator('[data-activity-line="1"]')).toHaveText('Blocked · run failed');
+    await expect(bar.locator('[data-activity-line="2"]')).toHaveText(
+      /^Docket .+ · (producer checking|coordinator checking|owner next)$/,
+    );
     await page.goto('/items/RCP-16');
     await expect(page.getByRole('tabpanel')).toBeVisible();
     await expect(bar).toHaveCount(0);

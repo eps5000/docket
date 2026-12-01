@@ -3,18 +3,29 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { EpicCard as EpicCardData, WorkItem } from '@docket/shared';
+import type { CardActivity, EpicCard as EpicCardData, WorkItem } from '@docket/shared';
 import { EpicCard, TicketCard } from '../../components/kit';
 import { safeGithubPrUrl, safeGithubRunUrl } from '../../components/kit/WorkActivity';
 import { ListLayout } from './ListLayout';
 
 afterEach(cleanup);
 
-const activity = (state: 'live' | 'stale' | 'waiting' | 'unknown') => ({
-  state,
-  action: state === 'live' ? 'Checking source' : null,
-  actor: 'dkt-1-producer',
-  observed_at: '2026-11-28T05:00:00Z',
+const activity = (kind: 'live' | 'unknown' | 'waiting'): CardActivity => ({
+  kind,
+  live: kind === 'live',
+  line1: {
+    text:
+      kind === 'live'
+        ? 'Live · Implementing'
+        : kind === 'waiting'
+          ? 'Waiting for PR CI'
+          : 'Current activity unknown',
+  },
+  line2: [
+    { text: kind === 'live' ? 'Orca' : 'Agent claim', age: '2026-11-28T05:00:00Z' },
+    { text: 'producer next' },
+  ],
+  details: [{ label: 'Status', text: 'In progress', at: '2026-11-28T05:00:00Z' }],
 });
 
 const ticket = (over: Partial<WorkItem> = {}): WorkItem =>
@@ -112,6 +123,8 @@ describe('live Work and Epic cards', () => {
     await user.tab();
     expect(document.activeElement?.getAttribute('href')).toBe('/items/DKT-41');
     await user.tab();
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Details: evidence for DKT-41');
+    await user.tab();
     expect(document.activeElement?.getAttribute('href')).toBe(
       'https://github.com/eps5000/docket/pull/244',
     );
@@ -130,6 +143,12 @@ describe('live Work and Epic cards', () => {
     expect(container.querySelector('a a')).toBeNull();
     await user.tab();
     expect(document.activeElement?.getAttribute('href')).toBe('/items/DKT-41');
+    await user.tab();
+    // The evidence disclosure opens in the row without opening the item.
+    await user.keyboard('{Enter}');
+    expect(document.activeElement?.getAttribute('aria-expanded')).toBe('true');
+    expect(container.querySelector('[data-path]')?.textContent).toBe('/');
+    await user.keyboard('{Enter}');
     await user.tab();
     expect(document.activeElement?.getAttribute('href')).toBe(
       'https://github.com/eps5000/docket/pull/244',
@@ -155,11 +174,11 @@ describe('live Work and Epic cards', () => {
     const { container } = show(
       <>
         <EpicCard epic={epic({ activity: activity('waiting'), github: null })} />
-        <ListLayout items={[ticket({ activity: activity('stale'), github: null })]} />
+        <ListLayout items={[ticket({ activity: activity('unknown'), github: null })]} />
       </>,
     );
     expect(container.querySelector('[data-work-activity="waiting"]')).toBeTruthy();
-    expect(container.querySelector('[data-work-activity="stale"]')).toBeTruthy();
+    expect(container.querySelector('[data-work-activity="unknown"]')).toBeTruthy();
     expect(container.querySelector('.wa-live')).toBeNull();
     expect(container.querySelector('a a')).toBeNull();
   });
@@ -205,7 +224,7 @@ describe('live Work and Epic cards', () => {
 
   it('does not call stale GitHub facts fresh CI or override verified Live', () => {
     const stale = ticket({
-      activity: activity('stale'),
+      activity: activity('unknown'),
       github: { ...ticket().github!, stale: true, checks_status: 'passed' },
     });
     const live = ticket({ activity: activity('live') });
@@ -215,7 +234,7 @@ describe('live Work and Epic cards', () => {
         <TicketCard item={live} />
       </>,
     );
-    expect(container.querySelector('.wa-stale [data-ci-progress]')?.textContent).toBe(
+    expect(container.querySelector('.wa-unknown [data-ci-progress]')?.textContent).toBe(
       'CI out of date',
     );
     expect(container.querySelector('.wa-live [data-ci-progress]')).toBeNull();
