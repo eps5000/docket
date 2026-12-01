@@ -29,7 +29,7 @@ import {
   type ReadContext,
   type ServiceDeps,
 } from './contracts.js';
-import { setEpicProducer } from './epic-producer.js';
+import { sessionFingerprint, setEpicProducer } from './epic-producer.js';
 import { LEASE_EXPIRED_SUMMARY, assertNoItemsLeft, recordExit } from './exit-reports.js';
 import { allocateItemId, newId } from './ids.js';
 import {
@@ -82,7 +82,6 @@ import { producerHold } from './run-activity.js';
 import { splitItem } from './split.js';
 import {
   approveGaps,
-  assertEpicReady,
   assertGapsApproved,
   clearApproval,
   editGaps,
@@ -90,6 +89,8 @@ import {
   gapsOf,
   knownGapsView,
   openGaps,
+  assertEpicStartAllowed,
+  startEpicForTicket,
   type StoredGaps,
 } from './epic-readiness.js';
 import {
@@ -617,7 +618,13 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         summary: `${who} created ${type.toLowerCase()} ${id} ${input.title}`,
         item_id: id,
         project_key: input.project,
-        data: { status, labels_created: createdLabels },
+        data: {
+          status,
+          labels_created: createdLabels,
+          ...(w.actor.session_id
+            ? { creator_session: sessionFingerprint(w.actor.session_id) }
+            : {}),
+        },
       });
       if (alias) w.warn(aliasNote(alias, id));
       for (const blocker of blockers) {
@@ -1021,18 +1028,21 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // Decision 61: not while a partial exit's items are left; the owner may close it anyway.
       if (to === 'done' && agent) assertNoItemsLeft(w.db, item, w.actor.run_id);
       if (from === 'ready' && to === 'progress') {
-        // Decision 58: an epic starts only when every ticket is at least Ready.
-        assertEpicReady(w.db, item);
-        assertDesignCleared(w.db, item, 'start', !agent);
-        const s = summary(w, item.id);
-        if (s.blocked) {
-          refuse(
-            item.id,
-            from,
-            to,
-            { blocked_by: s.blocked_by },
-            `${item.id} is blocked by ${list(s.blocked_by)}. It can start once they clear.`,
-          );
+        // Decision 58: an explicit epic start is gated. A ticket may start
+        // under an unstarted epic and only starts it when its gate passes.
+        if (item.type === 'Epic') assertEpicStartAllowed(w, item, windows(), !agent);
+        else {
+          assertDesignCleared(w.db, item, 'start', !agent);
+          const s = summary(w, item.id);
+          if (s.blocked) {
+            refuse(
+              item.id,
+              from,
+              to,
+              { blocked_by: s.blocked_by },
+              `${item.id} is blocked by ${list(s.blocked_by)}. It can start once they clear.`,
+            );
+          }
         }
       }
       if (to === 'done') {
@@ -1200,6 +1210,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         set.closed_by = null;
         set.closed_at = null;
       }
+      if (from === 'ready' && to === 'progress') startEpicForTicket(w, item, windows());
       w.update('items', item.id, set);
       w.event({
         type: 'item.status_changed',

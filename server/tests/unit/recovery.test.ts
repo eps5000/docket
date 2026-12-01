@@ -33,6 +33,8 @@ let codex: Actor;
 
 beforeEach(() => {
   d = startDomain();
+  // Recovery tests use RCP-25 inside RCP-2 as an already-started epic fixture.
+  forceStatus(d, 'RCP-2', 'progress');
   claude = d.agent('claude', { label: 'orca-w2' });
   codex = d.agent('codex', { label: 'orca-w1' });
 });

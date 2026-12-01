@@ -300,6 +300,22 @@ describe('the agent bar (B20)', () => {
     expect(screen.getByRole('button', { name: 'Release lead claim…' })).toBeTruthy();
   });
 
+  it.each(['planning', 'ready'])(
+    'a held %s Epic shows its producer and preserves its status on handoff',
+    async (status) => {
+      const data = detail({ type: 'Epic', status, runs: [run()] });
+      wrap(<AgentBar data={data} />);
+      expect(bar().textContent).toContain('claude');
+      await userEvent.click(within(bar()).getByRole('button', { name: 'Release lead claim…' }));
+      const dialog = screen.getByRole('dialog', { name: 'Release lead claim on RCP-17?' });
+      expect(
+        within(dialog).getByText(
+          status === 'planning' ? /keep RCP-17 in Planning/ : /keep RCP-17 Ready/,
+        ),
+      ).toBeTruthy();
+    },
+  );
+
   it('no lead: a quiet "No agent on this" while In progress, nothing otherwise', () => {
     const { unmount } = wrap(<AgentBar data={detail({ leadOf: null })} />);
     expect(bar().textContent).toContain('No agent on this');

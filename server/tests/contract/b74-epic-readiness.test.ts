@@ -1,11 +1,13 @@
 /**
  * An epic starts only when its tickets are ready (owner decision 58) over real
- * MCP clients: `epic_not_ready` on claim_lead, known gaps proposed with
+ * MCP clients: a claim keeps the epic unstarted, `epic_not_ready` on start,
+ * a verifier's readiness result under the producer run, known gaps with
  * update_item and set_status (the refusal asks the owner through the question
  * form), and what the implementer and the producer read, inside their budgets.
  */
 import { DIGEST_MAX_CHARS, GAP_APPROVE_OPTION } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import {
   expectOk,
@@ -43,7 +45,7 @@ beforeEach(async () => {
 afterEach(() => h.close());
 
 describe('the epic start check over MCP (decision 58)', () => {
-  it('claim_lead on a Ready epic with an Inbox ticket is epic_not_ready, listing it and the ways forward', async () => {
+  it('claim_lead holds a Ready epic while starting it is refused with the unshaped tickets', async () => {
     const epic = await create('Epic');
     const ticket = await create('Task', { epic, status: 'inbox' });
     const release = (
@@ -52,7 +54,18 @@ describe('the epic start check over MCP (decision 58)', () => {
       }
     ).id;
     sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);
-    const err = expectToolError(await h.call('claim_lead', { id: epic }), 'epic_not_ready');
+    const claim = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }));
+    expect((claim.structured.item as { status: string }).status).toBe('ready');
+    const detail = expectOk(await h.call('get_item', { id: epic })).structured.item as {
+      status: string;
+      lead: { label: string };
+    };
+    expect(detail.status).toBe('ready');
+    expect(detail.lead.label).toBe('producer');
+    const err = expectToolError(
+      await h.call('set_status', { id: epic, status: 'progress', run_id: claim.structured.run_id }),
+      'epic_not_ready',
+    );
     expect(err.message).toContain(`${ticket} (Inbox)`);
     expect(err.details).toMatchObject({
       epic,
@@ -62,6 +75,120 @@ describe('the epic start check over MCP (decision 58)', () => {
       ],
       ways_forward: ['shape', 'known_gaps', 'move', 'remove'],
     });
+    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(ticket);
+    const firstTicket = expectOk(
+      await h.call('claim_lead', { id: ticket, agent_label: 'implementer' }, h.b),
+    );
+    expect((firstTicket.structured.item as { status: string }).status).toBe('progress');
+    expect(
+      (expectOk(await h.call('get_item', { id: epic })).structured.item as { status: string })
+        .status,
+    ).toBe('ready');
+    const stillHeld = expectToolError(
+      await h.call('set_status', { id: epic, status: 'progress', run_id: claim.structured.run_id }),
+      'epic_not_ready',
+    );
+    expect(stillHeld.details).toMatchObject({
+      epic,
+      unshaped: [{ id: release, status: 'inbox' }],
+    });
+  });
+
+  it('a Planning epic hosts a verifier result, then the producer readies its ticket', async () => {
+    owner((w) =>
+      saveWorkflowEdit(w, {
+        project: 'RCP',
+        content_md:
+          '# Workflow\n\n## Switches\n- Ready authority: producer\n- Solo mode: off\n- Epic run cap: 4\n',
+        note: null,
+        author: 'owner',
+        how: 'You saved',
+      }),
+    );
+    const epic = await create('Epic');
+    const ticket = await create('Task', { epic });
+    const release = sql()
+      .prepare("SELECT id FROM items WHERE epic_id = ? AND type = 'Release'")
+      .get(epic) as { id: string };
+    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(release.id);
+    expectOk(await h.call('declare_shared_changes', { id: ticket, none: true }));
+    const producer = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
+      .structured.run_id as string;
+    expect(
+      (expectOk(await h.call('get_item', { id: epic })).structured.item as { status: string })
+        .status,
+    ).toBe('planning');
+    const selfRun = expectOk(
+      await h.call('start_run', {
+        id: epic,
+        parent_run_id: producer,
+        agent_label: 'verifier',
+      }),
+    ).structured.run_id as string;
+    expectToolError(
+      await h.call('add_note', {
+        id: epic,
+        run_id: selfRun,
+        text: 'Forged verifier pass.',
+        readiness: 'pass',
+        tickets: [ticket],
+      }),
+      'validation',
+    );
+    expectOk(
+      await h.call('add_note', {
+        id: ticket,
+        run_id: selfRun,
+        text: 'Another forged verifier pass.',
+        readiness: 'pass',
+      }),
+    );
+    expectToolError(
+      await h.call('set_status', { id: ticket, status: 'ready', run_id: producer }),
+      'readiness_unchecked',
+    );
+    expectToolError(
+      await h.call('set_status', { id: ticket, status: 'ready' }, h.b),
+      'readiness_unchecked',
+    );
+    const verifier = expectOk(
+      await h.call(
+        'start_run',
+        { id: epic, parent_run_id: producer, agent_label: 'verifier' },
+        h.b,
+      ),
+    ).structured.run_id as string;
+    expectToolError(
+      await h.call('add_note', {
+        id: epic,
+        run_id: verifier,
+        text: 'Borrowed verifier run.',
+        readiness: 'pass',
+        tickets: [ticket],
+      }),
+      'validation',
+    );
+    expectOk(
+      await h.call(
+        'add_note',
+        {
+          id: epic,
+          run_id: verifier,
+          text: 'The ticket is shaped and its evidence is finishable here.',
+          readiness: 'pass',
+          tickets: [ticket],
+        },
+        h.b,
+      ),
+    );
+    const ready = expectOk(
+      await h.call('set_status', { id: ticket, status: 'ready', run_id: producer }),
+    ).structured.item as { status: string };
+    expect(ready.status).toBe('ready');
+    expect(
+      (expectOk(await h.call('get_item', { id: epic })).structured.item as { status: string })
+        .status,
+    ).toBe('planning');
   });
 
   it('resuming the seeded In progress epic works although it has unshaped tickets', async () => {

@@ -111,6 +111,7 @@ function startedEpic() {
   const epic = create('Epic', { status: 'ready' });
   const first = create('Task', { epic, status: 'ready' });
   claim(epic, producer, 'tst-producer');
+  d.write(producer, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
   d.clock.advance(60_000);
   claim(first);
   d.clock.advance(60_000);

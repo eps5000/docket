@@ -12,11 +12,13 @@
  * the approval. The implementer reads them in `get_context` and records how
  * each was settled with `update_item known_gaps`.
  *
- * **The epic start check.** Claiming an epic that is Ready or Planning, or
- * moving it to In progress, is refused with `epic_not_ready` while any of its
- * non-archived tickets is in Inbox or Planning. An epic already In progress is
- * never blocked: resuming its claim works, and it shows "Started with N
- * unshaped tickets" instead. Ordinary tickets are unaffected.
+ * **The epic start check.** A producer can claim a Planning or Ready epic
+ * without starting it. Moving it to In progress is refused with
+ * `epic_not_ready` while any non-archived ticket is in Inbox or Planning.
+ * Ordinary ticket starts remain allowed; when the epic's full start gate
+ * passes, the first ticket also starts the epic in that same write. An epic
+ * already In progress is never blocked: resuming its claim works, and it
+ * shows "Started with N unshaped tickets" instead.
  */
 import {
   EPIC_WAYS_FORWARD,
@@ -33,12 +35,15 @@ import {
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import type { ServiceDeps } from './contracts.js';
+import { assertDesignCleared } from './design-review.js';
 import { newId } from './ids.js';
 import {
   activeLead,
   callerName,
   displayRunState,
   ms,
+  requireItem,
+  summaryOf,
   type ItemRow,
   type RunRow,
   type RunWindows,
@@ -536,9 +541,9 @@ export function epicNotReady(epic: Pick<ItemRow, 'id'>, unshaped: readonly Unsha
 }
 
 /**
- * Throw `epic_not_ready` when starting this epic: its lead claim while it is
- * Ready or Planning, or moving it to In progress. An epic already In progress
- * (or anything that isn't an epic) passes.
+ * Throw `epic_not_ready` when explicitly starting this epic before its tickets
+ * are Ready. The opportunistic first-ticket start treats this as a reason to
+ * leave the epic unstarted, while the ticket itself proceeds.
  */
 export function assertEpicReady(db: Db, item: Pick<ItemRow, 'id' | 'type' | 'status'>): void {
   if (item.type !== 'Epic' || (item.status !== 'ready' && item.status !== 'planning')) return;
@@ -555,4 +560,65 @@ export function assertEpicReady(db: Db, item: Pick<ItemRow, 'id' | 'type' | 'sta
       { details: { epic: item.id, unshaped: [], release: null } },
     );
   }
+}
+
+/** The shared gate for explicit and opportunistic first-ticket epic starts. */
+function epicStartRefusal(
+  w: WriteContext,
+  epic: ItemRow,
+  windows: RunWindows,
+  owner = false,
+): ToolError | null {
+  try {
+    assertEpicReady(w.db, epic);
+    assertDesignCleared(w.db, epic, 'start', owner);
+  } catch (error) {
+    if (
+      error instanceof ToolError &&
+      (error.code === 'epic_not_ready' || error.code === 'design_review')
+    )
+      return error;
+    throw error;
+  }
+  const blocked = summaryOf({ db: w.db, windows, now: w.now }, epic.id);
+  if (blocked.blocked) {
+    return new ToolError(
+      'validation',
+      `${epic.id} is blocked by ${blocked.blocked_by.join(', ')}. It can start once they clear.`,
+      {
+        details: { allowed: ['planning', 'progress', 'canceled'], blocked_by: blocked.blocked_by },
+      },
+    );
+  }
+  return null;
+}
+
+export function assertEpicStartAllowed(
+  w: WriteContext,
+  epic: ItemRow,
+  windows: RunWindows,
+  owner = false,
+): void {
+  const refusal = epicStartRefusal(w, epic, windows, owner);
+  if (refusal) throw refusal;
+}
+
+/** Start a Ready parent in the same write that starts its first ticket. */
+export function startEpicForTicket(
+  w: WriteContext,
+  ticket: Pick<ItemRow, 'epic_id' | 'type'>,
+  windows: RunWindows,
+): void {
+  if (!ticket.epic_id || ticket.type === 'Exploration') return;
+  const epic = requireItem(w.db, ticket.epic_id);
+  if (epic.status !== 'ready') return;
+  if (epicStartRefusal(w, epic, windows, w.actor.kind === 'owner')) return;
+  w.update('items', epic.id, { status: 'progress' });
+  w.event({
+    type: 'item.status_changed',
+    summary: `${epic.id} moved from ready to progress: first ticket started`,
+    item_id: epic.id,
+    project_key: epic.project_key,
+    data: { status: { old: 'ready', new: 'progress' }, reason: 'first ticket started' },
+  });
 }

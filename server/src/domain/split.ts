@@ -36,6 +36,7 @@ import {
   type WaitingOn,
 } from '@docket/shared';
 import { allocateItemId, newId } from './ids.js';
+import { sessionFingerprint } from './epic-producer.js';
 import {
   OPEN_STORED_SQL,
   activeLead,
@@ -525,7 +526,12 @@ export function splitItem(
     summary: `${who} created ${input.type.toLowerCase()} ${id} ${input.title}, split from ${source.id}`,
     item_id: id,
     project_key: project,
-    data: { status, labels_created: [], split_from: source.id },
+    data: {
+      status,
+      labels_created: [],
+      split_from: source.id,
+      ...(w.actor.session_id ? { creator_session: sessionFingerprint(w.actor.session_id) } : {}),
+    },
     objects: [{ kind: 'item', id: source.id }],
     inverse: touch,
   });

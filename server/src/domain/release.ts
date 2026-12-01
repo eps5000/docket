@@ -48,6 +48,7 @@ import type { Db } from '../db/client.js';
 import { openPartialExit } from './exit-reports.js';
 import { ensureReleaseAccept } from './human-review.js';
 import { allocateItemId } from './ids.js';
+import { sessionFingerprint } from './epic-producer.js';
 import { activeLead, callerName, currentSteps, checkRows, type ItemRow } from './model.js';
 import { unclassifiedOf } from './midflight.js';
 import { postmortemHold } from './postmortem.js';
@@ -360,7 +361,12 @@ export function createReleaseFor(
     summary: opts.summary ?? `Docket created ${id} ${title}, the Release of epic ${epic.id}`,
     item_id: id,
     project_key: epic.project_key,
-    data: { status: 'inbox', release_of: epic.id, labels_created: [] },
+    data: {
+      status: 'inbox',
+      release_of: epic.id,
+      labels_created: [],
+      ...(w.actor.session_id ? { creator_session: sessionFingerprint(w.actor.session_id) } : {}),
+    },
     objects: [{ kind: 'item', id: epic.id }],
   });
   // DKT-60 FR-108: every Release carries one accept-or-defer item for the owner.

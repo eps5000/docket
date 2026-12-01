@@ -68,6 +68,7 @@ export function useReleaseLead(data: ItemDetailResponse) {
   const release = async (run: Run) => {
     setBusy(true);
     const epic = item.type === 'Epic';
+    const startedEpic = epic && item.status === 'progress';
     const res = await steer(
       () =>
         epic
@@ -80,7 +81,7 @@ export function useReleaseLead(data: ItemDetailResponse) {
               body: { expected_version: item.version },
             }),
       epic
-        ? `Released ${leadName(run)}’s claim. ${item.id} stays In progress for its next producer.`
+        ? `Released ${leadName(run)}’s claim. ${item.id} stays ${startedEpic ? 'In progress' : item.status === 'planning' ? 'in Planning' : 'Ready'} for its next producer.`
         : `Released ${leadName(run)}’s claim. ${item.id} is back in Ready.`,
     );
     setBusy(false);
@@ -93,6 +94,7 @@ export function useReleaseLead(data: ItemDetailResponse) {
       <ReleaseDialog
         itemId={item.id}
         epic={item.type === 'Epic'}
+        epicStatus={item.type === 'Epic' ? item.status : undefined}
         run={releasing}
         busy={busy}
         onCancel={() => setReleasing(null)}
@@ -118,6 +120,7 @@ export function silentFor(since: string, now: Date = new Date()): string {
 function ReleaseDialog({
   itemId,
   epic,
+  epicStatus,
   run,
   busy,
   onCancel,
@@ -125,6 +128,7 @@ function ReleaseDialog({
 }: {
   itemId: string;
   epic: boolean;
+  epicStatus?: string;
   run: Run;
   busy: boolean;
   onCancel: () => void;
@@ -158,7 +162,7 @@ function ReleaseDialog({
         <li>keep its checklist, log and partial work on the ticket</li>
         <li>
           {epic
-            ? `keep ${itemId} In progress so another producer can claim it immediately`
+            ? `keep ${itemId} ${epicStatus === 'progress' ? 'In progress' : epicStatus === 'planning' ? 'in Planning' : 'Ready'} so another producer can claim it immediately`
             : `move ${itemId} back to Ready so another agent can claim it`}
         </li>
       </ul>

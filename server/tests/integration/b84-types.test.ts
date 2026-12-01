@@ -280,7 +280,7 @@ describe('Exploration', () => {
     create({ epic });
     const err = d.fails(
       worker,
-      (w, s) => s.runs.claim(w, { id: epic, agent_label: 'worker' }),
+      (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }),
       'epic_not_ready',
     );
     expect(err.message).toContain('Exploration tickets may run now to settle them');

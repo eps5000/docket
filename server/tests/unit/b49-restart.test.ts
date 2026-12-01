@@ -38,6 +38,7 @@ const graceFromNow = () =>
 
 describe('a Docket restart keeps open runs (decision 41)', () => {
   it('keeps the claim, workspace and run_id, with one event however many runs', () => {
+    d.sql.prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-2'").run();
     const a = claim('RCP-17', { workspace: { path: 'C:/work/rcp-17', branch: 'b' } }).run_id;
     const b = claim('RCP-25').run_id;
     const before = run(a);

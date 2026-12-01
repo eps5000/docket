@@ -38,7 +38,7 @@ beforeEach(() => {
   d = startDomain({ seed: false, now: new Date('2026-11-30T08:00:00.000Z') });
   addProject(d, 'TST');
   producer = d.agent('claude', { label: 'dkt-3-producer' });
-  verifier = d.agent('claude', { label: 'dkt-3-verifier' });
+  verifier = d.agent('claude', { label: 'dkt-3-verifier', session_id: 'sess-verifier' });
 });
 afterEach(() => d.cleanup());
 
@@ -139,6 +139,14 @@ describe('G3b: a current pass by someone else (FR-304)', () => {
 
   it("test 3: a verifier's pass lets the creator move it", () => {
     const id = create();
+    note(verifier, { id, readiness: 'pass' });
+    expect(toReady(id).status).toBe('ready');
+  });
+
+  it('requires a fresh session-bound check when an older result has no session provenance', () => {
+    const id = create();
+    note({ ...verifier, session_id: null }, { id, readiness: 'pass' });
+    expect(refused(id, 'readiness_unchecked').details).toMatchObject({ why: 'missing' });
     note(verifier, { id, readiness: 'pass' });
     expect(toReady(id).status).toBe('ready');
   });
@@ -378,6 +386,7 @@ describe('mid-flight agent creates land in Inbox (FR-307)', () => {
     const first = create({ epic });
     forceStatus(d, first, 'ready');
     d.write(producer, (w, s) => s.runs.claim(w, { id: epic, agent_label: 'dkt-3-producer' }));
+    d.write(producer, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
     d.clock.advance(60_000);
     d.write(d.agent('codex'), (w, s) => s.runs.claim(w, { id: first, agent_label: 'worker' }));
     d.clock.advance(60_000);

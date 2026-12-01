@@ -340,6 +340,8 @@ describe('owner notes (MCP_SPEC §10 test 8)', () => {
 describe('the owner releases a stale claim (§5.3; MCP_SPEC §6, §8)', () => {
   it('the old run_id gets conflict with the current state; the item is Ready and claimable', async () => {
     h = await startHarness();
+    // The seeded parent has no Release; this test is about the child claim's recovery.
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-2'").run();
     const owner = await ownerApi();
     const codex = h.b;
     const oldRun = leadRunId('RCP-15');

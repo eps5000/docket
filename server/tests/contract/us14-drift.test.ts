@@ -46,6 +46,10 @@ async function start(opts: { push?: boolean } = { push: true }) {
     env: opts.push === false ? {} : { DOCKET_PUSH_ROOT: root },
     log: () => {},
   });
+  // Drift cases claiming RCP-25 use its seed epic as already started.
+  h.server.runtime.db.sqlite
+    .prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-2'")
+    .run();
   syncBundledFiles(h.server.runtime);
   const app = h.server.app;
   const req = (path: string, init?: RequestInit) =>

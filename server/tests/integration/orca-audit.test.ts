@@ -1000,6 +1000,8 @@ describe('Docket dispatch resource reconciliation', () => {
       }),
     ).id;
     d.sql.prepare('UPDATE items SET epic_id = ? WHERE id = ?').run(epic, id);
+    // The already active rollout makes this an already-started epic fixture.
+    forceStatus(d, epic, 'progress');
     const next = () => {
       const other = d.write(worker, (w, s) =>
         s.items.create(w, {

@@ -1,5 +1,5 @@
 /**
- * B74, an epic starts only when its tickets are ready (owner decision 58),
+ * B74/DKT-142, a claim coordinates an epic; starting it needs ready tickets,
  * with synthetic text only: the start check for each ticket status, canceled
  * and done tickets, an empty epic, an In progress epic that isn't blocked and
  * its resume, known gaps approved through the question form and the item page,
@@ -44,7 +44,10 @@ beforeEach(() => {
 });
 afterEach(() => d.cleanup());
 
-const create = (type: 'Epic' | 'Task', opts: { epic?: string; status?: Status } = {}) => {
+const create = (
+  type: 'Epic' | 'Task' | 'Exploration',
+  opts: { epic?: string; status?: Status } = {},
+) => {
   const { id } = d.write(planner, (w, s) =>
     s.items.create(w, {
       project: 'TST',
@@ -126,11 +129,17 @@ describe('the epic start check', () => {
     ['canceled', true],
   ])('a Ready epic with a %s ticket can start: %s', (child, starts) => {
     const { epic, tickets } = epicWith('ready', 'ready', child);
+    claim(epic);
+    expect(status(epic)).toBe('ready');
     if (starts) {
-      claim(epic);
+      d.write(worker, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
       expect(status(epic)).toBe('progress');
     } else {
-      const err = d.fails(worker, (w, s) => s.runs.claim(w, { id: epic }), 'epic_not_ready');
+      const err = d.fails(
+        worker,
+        (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }),
+        'epic_not_ready',
+      );
       expect(err.details).toMatchObject({
         epic,
         unshaped: [{ id: tickets[1], status: child }],
@@ -145,20 +154,43 @@ describe('the epic start check', () => {
 
   it('lists every unshaped ticket, and canceled and done ones never count', () => {
     const { epic, tickets } = epicWith('ready', 'inbox', 'planning', 'done', 'canceled');
-    const err = d.fails(worker, (w, s) => s.runs.claim(w, { id: epic }), 'epic_not_ready');
+    const err = d.fails(
+      worker,
+      (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }),
+      'epic_not_ready',
+    );
     expect((err.details!.unshaped as { id: string }[]).map((t) => t.id)).toEqual(
       tickets.slice(0, 2),
     );
   });
 
-  it('a Planning epic with unshaped tickets is refused with epic_not_ready first', () => {
+  it('a Planning epic with unshaped tickets can be claimed without starting', () => {
     const { epic } = epicWith('planning', 'inbox');
-    d.fails(worker, (w, s) => s.runs.claim(w, { id: epic }), 'epic_not_ready');
+    claim(epic);
+    expect(status(epic)).toBe('planning');
+    expect(detail(epic).item.lead?.label).toBe('worker');
   });
+
+  it.each<Status>(['planning', 'ready'])(
+    'the owner can hand off a held %s epic without starting it',
+    (stage) => {
+      const { epic } = epicWith(stage, 'inbox');
+      claim(epic);
+      d.write(OWNER, (w, s) =>
+        s.runs.ownerHandoffEpic(w, { id: epic, expected_version: version(epic) }),
+      );
+      expect(status(epic)).toBe(stage);
+      const next = d.agent('claude', { label: 'next-producer' });
+      d.write(next, (w, s) => s.runs.claim(w, { id: epic, agent_label: 'next-producer' }));
+      expect(detail(epic).item.lead?.label).toBe('next-producer');
+      expect(status(epic)).toBe(stage);
+    },
+  );
 
   it('an empty epic starts', () => {
     const { epic } = epicWith('ready');
     claim(epic);
+    d.write(worker, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
     expect(status(epic)).toBe('progress');
   });
 
@@ -168,6 +200,7 @@ describe('the epic start check', () => {
       .prepare('UPDATE items SET archived_at = ? WHERE id = ?')
       .run('2026-11-24T07:00:00.000Z', tickets[0]);
     claim(epic);
+    d.write(worker, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
   });
 
   it('moving an epic to In progress is refused the same way', () => {
@@ -196,9 +229,149 @@ describe('the epic start check', () => {
   });
 
   it('claiming an ordinary ticket is unchanged', () => {
-    const { tickets } = epicWith('ready', 'ready', 'inbox');
+    const { tickets } = epicWith('progress', 'ready', 'inbox');
     claim(tickets[0]!);
     expect(status(tickets[0]!)).toBe('progress');
+  });
+
+  it.each(['claim', 'set_status'] as const)(
+    'the first ticket %s may start while its unready epic stays unstarted',
+    (route) => {
+      const { epic, tickets } = epicWith('ready', 'ready', 'inbox');
+      claim(epic);
+      const implementer = d.agent('codex', { label: 'implementer' });
+      if (route === 'claim') d.write(implementer, (w, s) => s.runs.claim(w, { id: tickets[0]! }));
+      else
+        d.write(implementer, (w, s) =>
+          s.items.setStatus(w, { id: tickets[0]!, status: 'progress' }),
+        );
+      expect(status(tickets[0]!)).toBe('progress');
+      expect(status(epic)).toBe('ready');
+      if (route === 'claim') {
+        d.sql
+          .prepare("UPDATE runs SET last_signal_kind = 'session' WHERE item_id = ? AND is_lead = 1")
+          .run(tickets[0]!);
+        expect(detail(epic).unstarted_active_epic).toEqual({
+          active_children: 1,
+          child_ids: [tickets[0]!],
+        });
+      }
+      const err = d.fails(
+        OWNER,
+        (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }),
+        'epic_not_ready',
+      );
+      expect(err.details).toMatchObject({ epic, unshaped: [{ id: tickets[1], status: 'inbox' }] });
+    },
+  );
+
+  it.each(['claim', 'set_status'] as const)(
+    'the first ticket %s starts a Ready epic atomically, so later work is mid-flight',
+    (route) => {
+      const { epic, tickets } = epicWith('ready', 'ready');
+      claim(epic, planner);
+      expect(status(epic)).toBe('ready');
+      if (route === 'claim') {
+        d.write(worker, (w, s) => s.runs.claim(w, { id: tickets[0]!, agent_label: 'implementer' }));
+      } else
+        d.write(worker, (w, s) => s.items.setStatus(w, { id: tickets[0]!, status: 'progress' }));
+      expect(status(epic)).toBe('progress');
+      expect(status(tickets[0]!)).toBe('progress');
+      d.clock.advance(60_000);
+      const late = create('Task', { epic, status: 'inbox' });
+      expect(detail(epic).epic_midflight?.added.map((t) => t.id)).toContain(late);
+    },
+  );
+
+  it('a ticket may start under a fully shaped Planning epic, which stays Planning', () => {
+    const { epic, tickets } = epicWith('planning', 'ready');
+    d.write(worker, (w, s) => s.runs.claim(w, { id: tickets[0]!, agent_label: 'implementer' }));
+    expect(status(epic)).toBe('planning');
+    expect(status(tickets[0]!)).toBe('progress');
+  });
+
+  it.each(['claim', 'set_status'] as const)(
+    'a ticket %s starts under a Planning epic with an Inbox sibling',
+    (route) => {
+      const { epic, tickets } = epicWith('planning', 'ready', 'inbox');
+      claim(epic, planner);
+      d.write(worker, (w, s) =>
+        route === 'claim'
+          ? s.runs.claim(w, { id: tickets[0]!, agent_label: 'implementer' })
+          : s.items.setStatus(w, { id: tickets[0]!, status: 'progress' }),
+      );
+      expect(status(tickets[0]!)).toBe('progress');
+      expect(status(epic)).toBe('planning');
+    },
+  );
+
+  it.each(['claim', 'set_status'] as const)(
+    'a first ticket %s starts while its epic is held for design review',
+    (route) => {
+      const { epic, tickets } = epicWith('ready', 'ready');
+      claim(epic, planner);
+      const now = d.clock.now().toISOString();
+      d.sql
+        .prepare(
+          `INSERT INTO design_reviews
+           (id, project_key, item_id, entries, requested_by, created_at, updated_at)
+           VALUES (?, 'TST', ?, ?, 'planner', ?, ?)`,
+        )
+        .run(
+          'drv_held_epic',
+          epic,
+          JSON.stringify([{ part: 'file:design', change: 'change', note: 'Awaiting approval' }]),
+          now,
+          now,
+        );
+      d.fails(
+        OWNER,
+        (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }),
+        'design_review',
+      );
+      d.write(worker, (w, s) =>
+        route === 'claim'
+          ? s.runs.claim(w, { id: tickets[0]!, agent_label: 'implementer' })
+          : s.items.setStatus(w, { id: tickets[0]!, status: 'progress' }),
+      );
+      expect(status(epic)).toBe('ready');
+      expect(status(tickets[0]!)).toBe('progress');
+    },
+  );
+
+  it.each(['claim', 'set_status'] as const)(
+    'a first ticket %s starts while its epic has an open dependency',
+    (route) => {
+      const { epic, tickets } = epicWith('ready', 'ready');
+      claim(epic, planner);
+      const blocker = create('Task');
+      d.write(planner, (w, s) => s.links.link(w, { from: blocker, to: epic, type: 'blocks' }));
+      const explicit = d.fails(
+        OWNER,
+        (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }),
+        'validation',
+      );
+      expect(explicit.details?.blocked_by).toEqual([blocker]);
+      d.write(worker, (w, s) =>
+        route === 'claim'
+          ? s.runs.claim(w, { id: tickets[0]!, agent_label: 'implementer' })
+          : s.items.setStatus(w, { id: tickets[0]!, status: 'progress' }),
+      );
+      expect(status(epic)).toBe('ready');
+      expect(status(tickets[0]!)).toBe('progress');
+    },
+  );
+
+  it('an Exploration can run while its epic is being planned', () => {
+    const { epic } = epicWith('planning', 'inbox');
+    claim(epic);
+    const exploration = create('Exploration', { epic, status: 'ready' });
+    const investigator = d.agent('codex', { label: 'investigator' });
+    d.write(investigator, (w, s) =>
+      s.runs.claim(w, { id: exploration, agent_label: 'investigator' }),
+    );
+    expect(status(exploration)).toBe('progress');
+    expect(status(epic)).toBe('planning');
   });
 
   it('the shaping ways forward clear it: move a ticket out, or to another epic', () => {
@@ -455,10 +628,15 @@ describe('known gaps', () => {
       tickets[0]!,
       GAPS.map((gap) => ({ gap })),
     );
-    d.fails(worker, (w, s) => s.runs.claim(w, { id: epic }), 'epic_not_ready');
+    claim(epic);
+    d.fails(
+      worker,
+      (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }),
+      'epic_not_ready',
+    );
     proposeReady(tickets[0]!);
     answer(tickets[0]!, GAP_APPROVE_OPTION);
-    claim(epic);
+    d.write(worker, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
     expect(status(epic)).toBe('progress');
   });
 });
