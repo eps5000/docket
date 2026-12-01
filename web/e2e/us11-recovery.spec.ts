@@ -304,15 +304,15 @@ test.describe.serial('US11 recovery', () => {
     );
     await expect(bar.locator('[data-ab="parked"]')).toContainText('Ready to resume');
 
-    // Board: one classified, privacy-safe activity line per parked card.
+    // Board: the DKT-135 activity lines, classified and privacy-safe, on each parked card.
     await page.goto('/work');
     const activity = (id: string) =>
       page.locator(`a.tcard[data-item="${id}"] [data-work-activity]`);
     await expect(activity('RCP-17')).toHaveCount(1);
-    await expect(activity('RCP-17')).toHaveAttribute('data-work-activity', 'waiting');
-    await expect(activity('RCP-17')).toContainText('Waiting on the coordinator');
-    await expect(activity('RCP-18')).toHaveAttribute('data-work-activity', 'waiting');
-    await expect(activity('RCP-18')).toContainText('Ready to resume');
+    await expect(activity('RCP-17')).toHaveAttribute('data-work-activity', 'on_hold');
+    await expect(activity('RCP-17')).toContainText('On hold · coordinator');
+    await expect(activity('RCP-18')).toHaveAttribute('data-work-activity', 'on_hold');
+    await expect(activity('RCP-18')).toContainText('On hold · can resume');
     // No wrapped run line starts with the separator: each "·" sits on its segment's line.
     const leading = await page.locator('a.tcard .work-activity .wa-heading').evaluateAll((els) =>
       els.flatMap((el) => {
@@ -341,11 +341,11 @@ test.describe.serial('US11 recovery', () => {
         .locator('[data-layout="list"]')
         .getByRole('row')
         .filter({ has: page.getByRole('link', { name: id, exact: true }) });
-    await expect(listRow('RCP-17').locator('[data-work-activity="waiting"]')).toContainText(
-      'Waiting on the coordinator',
+    await expect(listRow('RCP-17').locator('[data-work-activity="on_hold"]')).toContainText(
+      'On hold · coordinator',
     );
-    await expect(listRow('RCP-18').locator('[data-work-activity="waiting"]')).toContainText(
-      'Ready to resume',
+    await expect(listRow('RCP-18').locator('[data-work-activity="on_hold"]')).toContainText(
+      'On hold · can resume',
     );
 
     // The epic's Tickets list uses the same pieces.

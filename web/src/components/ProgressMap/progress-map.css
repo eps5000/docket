@@ -135,9 +135,50 @@
   position: absolute;
   top: 0;
 }
-.tl .pm-map.routed .pm-node {
+.tl .pm-map.routed .pm-node,
+.tl .pm-map.routed .pm-cardw {
   position: absolute;
   left: 0;
+}
+/* DKT-135: a card with activity lines keeps its Details button inside the measured box. */
+.tl .pm-cardw {
+  position: relative;
+  width: 100%;
+}
+.tl .pm-map.routed .pm-cardw > .pm-node {
+  position: relative;
+}
+.tl .pm-cardw > .pm-node {
+  padding-bottom: 32px;
+}
+/* The panel opens under the card from its left edge, over the map; the button stays in the card. */
+.tl .pm-cardw > .wa-details {
+  position: static;
+}
+.tl .pm-cardw .wa-details-btn {
+  position: absolute;
+  right: 6px;
+  bottom: 5px;
+}
+.tl .pm-cardw .wa-details-panel {
+  left: 0;
+  right: auto;
+  width: 280px;
+}
+.tl .pm-node .work-activity {
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 15px;
+  gap: 1px;
+}
+/* At most two physical lines (UI_SPEC §5): each line is one row; a trailing segment that
+   doesn't fit drops whole and stays in Details. Line 1's phrase is kept short enough to fit. */
+.tl .pm-node [data-activity-line] {
+  max-height: 15px;
+  overflow: hidden;
+}
+.tl .pm-node .wa-seg {
+  white-space: nowrap;
 }
 .tl .pm-colh {
   font-size: 11px;

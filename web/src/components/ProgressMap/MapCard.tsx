@@ -20,6 +20,7 @@ import type { FocusEvent, MouseEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { STATUS_LABELS, needsShapingText, ticketCount, waitingOnBugsText } from '@docket/shared';
 import { Icon, RunState, TypeIcon } from '../kit';
+import { ActivityDetails, ActivityLines } from '../kit/WorkActivity';
 import { paths } from '../../lib/paths';
 import { waitKindOf, type MapItem } from './layout';
 
@@ -84,7 +85,9 @@ export function MapCard({
     e.stopPropagation();
     onTrace?.(on ? item.id : null);
   };
-  return (
+  // DKT-135: at most two activity lines under the status, and their evidence beside the card.
+  const activity = item.status === 'done' ? null : (item.activity ?? null);
+  const card = (
     <button
       type="button"
       className={[
@@ -105,7 +108,7 @@ export function MapCard({
         .filter(Boolean)
         .join(' ')}
       data-pid={item.id}
-      style={top === undefined ? undefined : { top }}
+      style={top === undefined || activity ? undefined : { top }}
       aria-current={current ? 'page' : undefined}
       title={item.title}
       onClick={() => navigate(paths.item(item.id))}
@@ -155,7 +158,7 @@ export function MapCard({
             </span>
           </>
         ) : null}
-        {item.lead && item.lead.run_state !== 'finished' && (
+        {!activity && item.lead && item.lead.run_state !== 'finished' && (
           <>
             {' '}
             <RunState state={item.lead.run_state} />
@@ -206,6 +209,7 @@ export function MapCard({
           </>
         )}
       </span>{' '}
+      {activity && <ActivityLines activity={activity} />}{' '}
       {reason !== undefined && (
         <span className="pm-link-reason">Why: {reason || 'no reason given'}</span>
       )}{' '}
@@ -244,5 +248,12 @@ export function MapCard({
         </span>
       ) : null}
     </button>
+  );
+  if (!activity) return card;
+  return (
+    <div className="pm-cardw" style={top === undefined ? undefined : { top }}>
+      {card}
+      <ActivityDetails activity={activity} subject={item.id} />
+    </div>
   );
 }

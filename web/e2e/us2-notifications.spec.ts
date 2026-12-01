@@ -194,8 +194,9 @@ test.describe('notifications', () => {
       expect(claim.isError, claim.text).toBe(false);
       const run_id = claim.structured.run_id as string;
       const activity = page.locator('a.tcard[data-item="RCP-17"] [data-work-activity]');
-      await expect(activity).toHaveAttribute('data-work-activity', /^(live|reported)$/);
-      await expect(activity).toContainText('Lead');
+      // DKT-135: live only on an observed session; otherwise unknown, never "reported" alone.
+      await expect(activity).toHaveAttribute('data-work-activity', /^(live|unknown)$/);
+      await expect(activity).toContainText(/Live · |Current activity unknown/);
       const declared = await agent.call('declare_human_review', {
         id: 'RCP-17',
         run_id,
