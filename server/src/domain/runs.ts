@@ -924,7 +924,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       // B41: the claim's branch (or its workspace's) joins the item's reported branches.
       addReportedBranch(w, item.id, input.branch ?? input.workspace?.branch);
       if (status === 'ready' && item.type !== 'Epic') {
-        startEpicForTicket(w, item);
+        startEpicForTicket(w, item, windows());
         moveItem(w, item.id, item.project_key, 'ready', 'progress', `claimed by ${who}`);
       } else w.update('items', item.id, {});
       // Decision 30: the installed docket-check report, stored on the run in this

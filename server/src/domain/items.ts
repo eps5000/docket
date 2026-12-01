@@ -90,6 +90,7 @@ import {
   gapsOf,
   knownGapsView,
   openGaps,
+  assertEpicStartAllowed,
   startEpicForTicket,
   type StoredGaps,
 } from './epic-readiness.js';
@@ -1031,17 +1032,19 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         // Decision 58: an epic starts only when every ticket is at least Ready.
         if (item.epic_id && item.type !== 'Exploration')
           assertEpicReady(w.db, requireItem(w.db, item.epic_id));
-        assertEpicReady(w.db, item);
-        assertDesignCleared(w.db, item, 'start', !agent);
-        const s = summary(w, item.id);
-        if (s.blocked) {
-          refuse(
-            item.id,
-            from,
-            to,
-            { blocked_by: s.blocked_by },
-            `${item.id} is blocked by ${list(s.blocked_by)}. It can start once they clear.`,
-          );
+        if (item.type === 'Epic') assertEpicStartAllowed(w, item, windows(), !agent);
+        else {
+          assertDesignCleared(w.db, item, 'start', !agent);
+          const s = summary(w, item.id);
+          if (s.blocked) {
+            refuse(
+              item.id,
+              from,
+              to,
+              { blocked_by: s.blocked_by },
+              `${item.id} is blocked by ${list(s.blocked_by)}. It can start once they clear.`,
+            );
+          }
         }
       }
       if (to === 'done') {
@@ -1209,7 +1212,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         set.closed_by = null;
         set.closed_at = null;
       }
-      if (from === 'ready' && to === 'progress') startEpicForTicket(w, item);
+      if (from === 'ready' && to === 'progress') startEpicForTicket(w, item, windows());
       w.update('items', item.id, set);
       w.event({
         type: 'item.status_changed',

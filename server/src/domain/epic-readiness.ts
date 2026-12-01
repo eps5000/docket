@@ -34,6 +34,7 @@ import {
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import type { ServiceDeps } from './contracts.js';
+import { assertDesignCleared } from './design-review.js';
 import { newId } from './ids.js';
 import {
   activeLead,
@@ -41,6 +42,7 @@ import {
   displayRunState,
   ms,
   requireItem,
+  summaryOf,
   type ItemRow,
   type RunRow,
   type RunWindows,
@@ -559,10 +561,32 @@ export function assertEpicReady(db: Db, item: Pick<ItemRow, 'id' | 'type' | 'sta
   }
 }
 
+/** Every explicit or implicit Ready epic start uses the same hold and dependency gates. */
+export function assertEpicStartAllowed(
+  w: WriteContext,
+  epic: ItemRow,
+  windows: RunWindows,
+  owner = false,
+): void {
+  assertEpicReady(w.db, epic);
+  assertDesignCleared(w.db, epic, 'start', owner);
+  const blocked = summaryOf({ db: w.db, windows, now: w.now }, epic.id);
+  if (blocked.blocked) {
+    throw new ToolError(
+      'validation',
+      `${epic.id} is blocked by ${blocked.blocked_by.join(', ')}. It can start once they clear.`,
+      {
+        details: { allowed: ['planning', 'progress', 'canceled'], blocked_by: blocked.blocked_by },
+      },
+    );
+  }
+}
+
 /** Start a Ready parent in the same write that starts its first ticket. */
 export function startEpicForTicket(
   w: WriteContext,
   ticket: Pick<ItemRow, 'epic_id' | 'type'>,
+  windows: RunWindows,
 ): void {
   if (!ticket.epic_id || ticket.type === 'Exploration') return;
   const epic = requireItem(w.db, ticket.epic_id);
@@ -575,6 +599,7 @@ export function startEpicForTicket(
     );
   }
   if (epic.status !== 'ready') return;
+  assertEpicStartAllowed(w, epic, windows, w.actor.kind === 'owner');
   w.update('items', epic.id, { status: 'progress' });
   w.event({
     type: 'item.status_changed',

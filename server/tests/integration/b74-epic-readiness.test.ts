@@ -279,6 +279,70 @@ describe('the epic start check', () => {
     expect(status(tickets[0]!)).toBe('ready');
   });
 
+  it.each(['claim', 'set_status'] as const)(
+    'a first ticket %s cannot start an epic held for design review',
+    (route) => {
+      const { epic, tickets } = epicWith('ready', 'ready');
+      claim(epic, planner);
+      const now = d.clock.now().toISOString();
+      d.sql
+        .prepare(
+          `INSERT INTO design_reviews
+           (id, project_key, item_id, entries, requested_by, created_at, updated_at)
+           VALUES (?, 'TST', ?, ?, 'planner', ?, ?)`,
+        )
+        .run(
+          'drv_held_epic',
+          epic,
+          JSON.stringify([{ part: 'file:design', change: 'change', note: 'Awaiting approval' }]),
+          now,
+          now,
+        );
+      d.fails(
+        OWNER,
+        (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }),
+        'design_review',
+      );
+      d.fails(
+        worker,
+        (w, s) =>
+          route === 'claim'
+            ? s.runs.claim(w, { id: tickets[0]!, agent_label: 'implementer' })
+            : s.items.setStatus(w, { id: tickets[0]!, status: 'progress' }),
+        'design_review',
+      );
+      expect(status(epic)).toBe('ready');
+      expect(status(tickets[0]!)).toBe('ready');
+    },
+  );
+
+  it.each(['claim', 'set_status'] as const)(
+    'a first ticket %s cannot start an epic with an open dependency',
+    (route) => {
+      const { epic, tickets } = epicWith('ready', 'ready');
+      claim(epic, planner);
+      const blocker = create('Task');
+      d.write(planner, (w, s) => s.links.link(w, { from: blocker, to: epic, type: 'blocks' }));
+      const explicit = d.fails(
+        OWNER,
+        (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }),
+        'validation',
+      );
+      expect(explicit.details?.blocked_by).toEqual([blocker]);
+      const implicit = d.fails(
+        worker,
+        (w, s) =>
+          route === 'claim'
+            ? s.runs.claim(w, { id: tickets[0]!, agent_label: 'implementer' })
+            : s.items.setStatus(w, { id: tickets[0]!, status: 'progress' }),
+        'validation',
+      );
+      expect(implicit.details?.blocked_by).toEqual([blocker]);
+      expect(status(epic)).toBe('ready');
+      expect(status(tickets[0]!)).toBe('ready');
+    },
+  );
+
   it('an Exploration can run while its epic is being planned', () => {
     const { epic } = epicWith('planning', 'inbox');
     claim(epic);

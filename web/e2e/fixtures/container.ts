@@ -93,6 +93,8 @@ export async function resetSeededContainer(): Promise<void> {
   // Release a Ready fixture state so unrelated ticket flows can start under it.
   docker([
     'exec',
+    '-w',
+    '/app/server',
     CONTAINER,
     'node',
     '-e',
