@@ -22,7 +22,7 @@ import { EpicReadinessNote } from './EpicReadiness';
 import { EpicReleaseNote } from './EpicRelease';
 import { FinishedPartlyNote } from './FinishedPartly';
 import { EpicMidflightNote } from './EpicMidflight';
-import { GithubCiLinks, WorkActivity } from './WorkActivity';
+import { ActivityDetails, GithubCiLinks, WorkActivity } from './WorkActivity';
 
 /** `codex · orca-w1`. */
 export function leadName(lead: { client: string; label: string | null }): string {
@@ -176,10 +176,15 @@ export function TicketCard({
       )}
     </Link>
   );
+  // DKT-135: the evidence disclosure sits beside the card link, never inside it.
+  const details = item.activity ? (
+    <ActivityDetails activity={item.activity} subject={item.id} />
+  ) : null;
   if (item.status !== 'done') {
     return (
-      <div className="tcw">
+      <div className={details ? 'tcw has-details' : 'tcw'}>
         {card}
+        {details}
         <GithubCiLinks github={item.github} />
       </div>
     );

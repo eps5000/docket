@@ -19,7 +19,14 @@
  *   in it with no drawn link, so it always sits alone in the last column
  *   (`release`), after the waves and the Cycle column.
  */
-import type { ItemSummary, ItemWait, LinkEdge, Status, WaitKind } from '@docket/shared';
+import type {
+  CardActivity,
+  ItemSummary,
+  ItemWait,
+  LinkEdge,
+  Status,
+  WaitKind,
+} from '@docket/shared';
 
 /** A card on the map: a summary, plus whether its packet is ready (Work rows know it). */
 export type MapItem = ItemSummary & {
@@ -30,6 +37,8 @@ export type MapItem = ItemSummary & {
   added_midflight?: boolean;
   /** DKT-60 FR-405: why, in words ("planning miss"), on the epic's Map tab. */
   midflight_reason?: string;
+  /** DKT-135: the server's activity reading, as two lines under the status. */
+  activity?: CardActivity | null;
 };
 
 /** Decision 57: the server's kind; an item it didn't classify counts as Blocked while blocked. */

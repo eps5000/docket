@@ -135,9 +135,31 @@
   position: absolute;
   top: 0;
 }
-.tl .pm-map.routed .pm-node {
+.tl .pm-map.routed .pm-node,
+.tl .pm-map.routed .pm-cardw {
   position: absolute;
   left: 0;
+}
+/* DKT-135: a card with activity lines keeps its Details button inside the measured box. */
+.tl .pm-cardw {
+  position: relative;
+  width: 100%;
+}
+.tl .pm-map.routed .pm-cardw > .pm-node {
+  position: relative;
+}
+.tl .pm-cardw > .pm-node {
+  padding-bottom: 32px;
+}
+.tl .pm-cardw > .wa-details {
+  position: absolute;
+  right: 6px;
+  bottom: 5px;
+}
+.tl .pm-node .work-activity {
+  margin-top: 3px;
+  font-size: 11.5px;
+  gap: 1px;
 }
 .tl .pm-colh {
   font-size: 11px;

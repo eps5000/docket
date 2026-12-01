@@ -16,6 +16,7 @@ import {
   leadName,
   parkedReason,
 } from '../../components/kit';
+import { ActivityDetails, ActivityLines } from '../../components/kit/WorkActivity';
 import { formatAgo, formatClock, formatSince, formatStamp, isoTitle } from '../../lib/format';
 import { paths } from '../../lib/paths';
 import {
@@ -128,6 +129,21 @@ function WaitingRunsLine({
  * stream without moving focus, and a polite live region announces only a
  * change of run state (UI_SPEC §7).
  */
+/**
+ * DKT-135: the same two activity lines Work and the map show, with their
+ * evidence open in place (UI_SPEC §5 "Activity lines").
+ */
+function CurrentActivityBlock({ data }: { data: ItemDetailResponse }) {
+  const activity = data.card_activity;
+  if (!activity) return null;
+  return (
+    <div className="ab-activity" data-ab="current-activity">
+      <ActivityLines activity={activity} />
+      <ActivityDetails activity={activity} subject={data.item.id} inline />
+    </div>
+  );
+}
+
 export function AgentBar({ data }: { data: ItemDetailResponse }) {
   const item = data.item;
   const lead = item.lead;
@@ -155,11 +171,14 @@ export function AgentBar({ data }: { data: ItemDetailResponse }) {
   if (!lead || !run) {
     // Decision 45: a blocker nobody leads is exactly where "this frees a parked run" matters.
     const frees = data.waiting_runs ? <WaitingRunsLine waiting={data.waiting_runs} /> : null;
-    if (item.status !== 'progress' && !frees) return <div className="agentbar-none">{live}</div>;
+    const activity = data.card_activity ? <CurrentActivityBlock data={data} /> : null;
+    if (item.status !== 'progress' && !frees && !activity)
+      return <div className="agentbar-none">{live}</div>;
     const hold = item.producer_hold;
     return (
       <section className="agentbar quiet" aria-label="Lead agent" data-agent-bar="none">
-        {item.status === 'progress' && (
+        {activity}
+        {item.status === 'progress' && (hold || !activity) && (
           <span className="src" data-ab="between-workers">
             {hold
               ? `Between workers: ${hold.producer} holds this until ${formatClock(hold.until)}`
@@ -199,6 +218,7 @@ export function AgentBar({ data }: { data: ItemDetailResponse }) {
           <HelpLink anchor="item.agent-bar" />
         </span>
       </div>
+      <CurrentActivityBlock data={data} />
       <RunInstructionsLine data={data} runId={run.run_id} compact />
       {parked && (
         <div className="ab-parked src" data-ab="parked" title={parked.reason || undefined}>

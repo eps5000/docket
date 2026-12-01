@@ -950,22 +950,93 @@
   background: transparent;
   margin-right: 4px;
 }
+/* DKT-135: the live mark only on observed work; it pulses unless motion is reduced. */
 .tl .wa-live .wa-dot {
   color: var(--ok);
   background: var(--ok);
+  animation: tlpulse 1.6s ease-in-out infinite;
 }
-.tl .wa-waiting .wa-dot {
+.tl .wa-blocked .wa-heading {
+  color: var(--st-blocked-text);
+}
+.tl .wa-overdue .wa-heading {
   color: var(--warn);
 }
-.tl .wa-failed .wa-dot {
-  color: var(--bad);
-  background: var(--bad);
-}
-.tl .wa-actor {
-  font-weight: 400;
+.tl .wa-queued .wa-heading {
+  color: var(--st-ready-text);
 }
 .tl .wa-action {
-  color: var(--ink-3);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+/* The evidence disclosure beside a card (UI_SPEC §5 "Activity lines"). */
+.tl .wa-details {
+  position: relative;
+  font-size: 12px;
+}
+.tl .tcw > .wa-details,
+.tl td .wa-details {
+  padding: 2px 4px 4px;
+}
+.tl .wa-details-btn {
+  min-height: 24px;
+  min-width: 24px;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.tl .wa-details-btn:hover {
+  border-color: var(--brand);
+  color: var(--ink);
+}
+.tl .wa-details-btn:focus-visible {
+  outline: 3px solid var(--brand);
+  outline-offset: 2px;
+}
+.tl .wa-details-panel {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 4px);
+  right: 0;
+  width: min(300px, calc(100vw - 32px));
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--ink) 18%, transparent);
+  text-align: left;
+}
+.tl .wa-details.inline .wa-details-panel {
+  position: static;
+  width: auto;
+  margin-top: 4px;
+  box-shadow: none;
+}
+.tl .wa-details-panel[hidden] {
+  display: none;
+}
+.tl .wa-details-panel dl {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.tl .wa-detail {
+  display: grid;
+  grid-template-columns: minmax(72px, auto) 1fr;
+  gap: 8px;
+}
+.tl .wa-detail dt {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.tl .wa-detail dd {
+  margin: 0;
   overflow-wrap: anywhere;
 }
 .tl .wa-ci {
@@ -1380,7 +1451,8 @@
 
 /* ---------- motion off under reduced motion (UI_SPEC §8) ---------- */
 @media (prefers-reduced-motion: reduce) {
-  .tl .ri-live {
+  .tl .ri-live,
+  .tl .wa-live .wa-dot {
     animation: none;
   }
   .tl .toast {

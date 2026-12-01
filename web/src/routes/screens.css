@@ -1426,6 +1426,15 @@
   gap: 6px;
   margin-left: auto;
 }
+/* DKT-135: the activity lines and their evidence, open in place. */
+.tl .agentbar .ab-activity {
+  display: grid;
+  gap: 4px;
+  max-width: 720px;
+}
+.tl .agentbar .ab-activity .wa-details {
+  padding: 0;
+}
 .tl .agentbar .ab-parked {
   display: flex;
   flex-wrap: wrap;
