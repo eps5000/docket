@@ -52,6 +52,9 @@ const row = (id: string) =>
     id,
   );
 const t = () => d.clock.now().toISOString();
+const version = (id: string) =>
+  d.row<{ version: number }>('SELECT version FROM items WHERE id = ?', id).version;
+const OWNER = { kind: 'owner', client: null, label: null, session_id: null, run_id: null } as const;
 /** A fixture row through the write path, which fills its ID, times and version. */
 const insert = (table: string, values: Record<string, unknown>) =>
   d.server.runtime.write.run({ actor: DOCKET_ACTOR, operation: 'test', args: {} }, (w) => {
@@ -155,6 +158,27 @@ describe('retiring untouched Release placeholders (R7)', () => {
     );
     keep('linked', (r) =>
       insert('links', { from_id: r, to_id: epicIn('ready'), type: 'blocks', created_by: 'owner' }),
+    );
+    // Review of PR #423: the old ambiguous migration's Needs shaping mark, and any edit
+    // to the title or description, keep it.
+    keep('needs shaping', (r) =>
+      d.sql
+        .prepare('UPDATE items SET shaping = ? WHERE id = ?')
+        .run(JSON.stringify({ asked_by: 'agent', by: 'Docket', at: t(), note: 'Choose' }), r),
+    );
+    keep('title edited by the owner', (r) =>
+      d.write(OWNER, (w, s) =>
+        s.items.ownerPatch(w, { id: r, expected_version: version(r), title: 'Ship it' }),
+      ),
+    );
+    keep('description edited by an agent', (r) =>
+      d.write(planner(), (w, s) =>
+        s.items.update(w, {
+          id: r,
+          expected_version: version(r),
+          description_md: 'Owns the smoke run.',
+        }),
+      ),
     );
     keep('not generated', (r) =>
       d.sql.prepare('UPDATE items SET type_info = NULL WHERE id = ?').run(r),

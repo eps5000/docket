@@ -12,9 +12,12 @@
  * - its epic is open (not Done, canceled or archived) in a live project;
  * - it was never led (no run), and has no work steps, agent checks or packet;
  * - its only human review is the generated accept item, undecided;
- * - it isn't shaped or used: no acceptance criteria, outcome, links, labels,
- *   shared-change declaration, commits, artifacts, documents, questions or
- *   owner notes.
+ * - it isn't shaped or used: not marked Needs shaping (the old ambiguous
+ *   migration's mark), its title and description never edited (no
+ *   `item.updated` changing either: the generated text itself varied between
+ *   versions, so the history, not a comparison, says it is untouched), and no
+ *   acceptance criteria, outcome, links, labels, shared-change declaration,
+ *   commits, artifacts, documents, questions or owner notes.
  *
  * It is canceled and archived as Docket, never deleted, with Activity naming
  * DKT-151; its epic then releases on itself. Every other Release ticket stays
@@ -57,7 +60,10 @@ export function untouchedPlaceholders(db: Db): Placeholder[] {
          AND ${none('item_shared_changes')} AND ${none('commits')} AND ${none('artifacts')}
          AND ${none('documents')} AND ${none('questions')} AND ${none('owner_notes')}
          AND ${none('links', 'from_id')} AND ${none('links', 'to_id')}
-         AND trim(coalesce(r.outcome_md, '')) = ''
+         AND trim(coalesce(r.outcome_md, '')) = '' AND r.shaping IS NULL
+         AND NOT EXISTS (SELECT 1 FROM events ev WHERE ev.item_id = r.id AND ev.type = 'item.updated'
+           AND (json_extract(ev.data, '$.changed.title') IS NOT NULL
+             OR json_extract(ev.data, '$.changed.description_md') IS NOT NULL))
          AND NOT EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = r.id
            AND NOT (h.state = 'declared'
              AND (coalesce(h.kind, '') = 'release_accept' OR h.text = @accept)))

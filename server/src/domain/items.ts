@@ -426,7 +426,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       );
     }
     const splitType = resolveType(input.type);
-    if (splitType.type === 'Epic' || splitType.type === 'Release') {
+    // DKT-151 G1: a split never makes a Release; the refusal names the way forward.
+    if (splitType.type === 'Release') refuseNewRelease();
+    if (splitType.type === 'Epic') {
       throw new ToolError(
         'validation',
         'A split creates an Exploration, Design, Implementation or Bug ticket.',

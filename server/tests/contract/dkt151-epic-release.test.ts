@@ -81,6 +81,28 @@ describe('epics release on themselves (DKT-151 FR-008, FR-009)', () => {
     );
   });
 
+  it('splitting a ticket into a Release is refused the same way', async () => {
+    const epic = await create('Epic');
+    const ticket = await create('Implementation', {
+      epic,
+      acceptance: ['It works.', 'It ships.'],
+    });
+    const err = expectToolError(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Release',
+        title: 'Release half of it',
+        split_from: { id: ticket, expected_version: version(ticket), move: [2], relation: 'none' },
+      }),
+      'validation',
+    );
+    expect(err.message).toContain("A Release ticket can't be created");
+    for (const words of REFUSAL) expect(err.message).toContain(words);
+    expect(
+      sql().prepare('SELECT count(*) AS n FROM acceptance_criteria WHERE item_id = ?').get(ticket),
+    ).toEqual({ n: 2 });
+  });
+
   it('retyping a ticket to Release is refused; a rollout Implementation is fine', async () => {
     const epic = await create('Epic');
     const ticket = await create('Implementation', { epic });
