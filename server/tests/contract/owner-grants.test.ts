@@ -255,4 +255,43 @@ describe('typed owner grant acceptance replays', () => {
       'validation',
     );
   });
+
+  it('admits one of two concurrent runs at the last grant use', async () => {
+    h = await startHarness();
+    const source = await ownerNote('Authorize one synthetic metadata read.');
+    await confirmGrant(source, 'read_metadata', 'host:synthetic');
+    const lead = expectOk(
+      await h.call('claim_lead', { id: 'RCP-17', agent_label: 'concurrent-lead' }, h.a),
+    ).structured.run_id as string;
+    const child = expectOk(
+      await h.call(
+        'start_run',
+        { id: 'RCP-17', parent_run_id: lead, agent_label: 'concurrent-child' },
+        h.b,
+      ),
+    ).structured.run_id as string;
+    const results = await Promise.all([
+      h.call(
+        'reserve_grant_action',
+        action('read_metadata', 'host:synthetic', 'lead-key', lead),
+        h.a,
+      ),
+      h.call(
+        'reserve_grant_action',
+        action('read_metadata', 'host:synthetic', 'child-key', child),
+        h.b,
+      ),
+    ]);
+    expect(results.filter((result) => !result.isError)).toHaveLength(1);
+    expect(results.filter((result) => result.isError)).toHaveLength(1);
+    expectToolError(
+      results.find((result) => result.isError)!,
+      'forbidden',
+    );
+    const uses = h.server.runtime.db.sqlite
+      .prepare('SELECT run_id FROM owner_grant_uses')
+      .all() as { run_id: string }[];
+    expect(uses).toHaveLength(1);
+    expect([lead, child]).toContain(uses[0]!.run_id);
+  });
 });

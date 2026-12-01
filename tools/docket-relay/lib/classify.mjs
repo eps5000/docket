@@ -113,6 +113,11 @@ export function classifyEvent(event) {
   // answer text; malformed or ambiguous relay summaries are never delivered.
   if (event.type === 'question.relayed') {
     const match =
+      /^Answer relay (qrl_[A-Za-z0-9_-]{1,96}) for asking run (run_[A-Za-z0-9_-]{1,96}) ready for named coordinator ([^\r\n]{1,100})$/.exec(
+        summary,
+      );
+    const legacy =
+      !match &&
       /^Answer relay (qrl_[A-Za-z0-9_-]{1,96}) ready for named coordinator ([^\r\n]{1,100})$/.exec(
         summary,
       );
@@ -122,9 +127,18 @@ export function classifyEvent(event) {
           immediate: true,
           expect: 'owner',
           relay_id: match[1],
-          coordinator_name: match[2],
+          run_id: match[2],
+          coordinator_name: match[3],
         }
-      : null;
+      : legacy
+        ? {
+            kinds: ['answer'],
+            immediate: true,
+            expect: 'owner',
+            relay_id: legacy[1],
+            coordinator_name: legacy[2],
+          }
+        : null;
   }
 
   const undone = summary.startsWith('Undid: ');

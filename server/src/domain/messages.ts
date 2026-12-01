@@ -36,7 +36,7 @@ import {
 import type { MessagesService, ServiceDeps } from './contracts.js';
 import type { Db } from '../db/client.js';
 import { newId } from './ids.js';
-import { evaluateGrant } from './owner-grants.js';
+import { applicableGrants, evaluateGrant } from './owner-grants.js';
 import { activeLead, assertCallerRun, callerName, getRun, ms, requireItem } from './model.js';
 import { namesCoordinator, projectCoordinators } from './run-activity.js';
 import type { Actor } from './write.js';
@@ -167,6 +167,15 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
     askOwner(w, input) {
       const named = assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
+      const lead = !named && w.actor.kind === 'agent' ? activeLead(w.db, item.id) : undefined;
+      const askingRun = named ?? lead;
+      const runId = askingRun?.id ?? null;
+      const grantVersions =
+        input.gap.kind === 'action'
+          ? applicableGrants({ db: w.db, actor: w.actor, now: w.now }, item.id)
+              .map((grant) => `${grant.id}:${grant.version}`)
+              .sort()
+          : null;
       if (input.gap.kind === 'action') {
         const evaluated = evaluateGrant(
           { db: w.db, actor: w.actor, now: w.now },
@@ -211,8 +220,25 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         )
         .get(item.id) as QuestionRow | undefined;
       if (open) {
-        const oldGap = open.form ? (JSON.parse(open.form) as { gap?: unknown }).gap : undefined;
-        if (open.text === input.question && JSON.stringify(oldGap) === JSON.stringify(input.gap)) {
+        const oldForm = open.form
+          ? (JSON.parse(open.form) as { gap?: typeof input.gap; grant_versions?: string[] })
+          : null;
+        const oldGap = oldForm?.gap;
+        const currentAction = input.gap.kind === 'action' ? input.gap : null;
+        const sameAction =
+          !!currentAction &&
+          oldGap?.kind === 'action' &&
+          oldGap.operation === currentAction.operation &&
+          oldGap.target === currentAction.target &&
+          oldGap.environment === currentAction.environment &&
+          oldGap.role === currentAction.role &&
+          oldGap.uncovered_field === currentAction.uncovered_field &&
+          JSON.stringify(oldForm?.grant_versions) === JSON.stringify(grantVersions);
+        const sameNonAction =
+          input.gap.kind === 'non_action' &&
+          open.text === input.question &&
+          JSON.stringify(oldGap) === JSON.stringify(input.gap);
+        if (open.run_id === runId && (sameAction || sameNonAction)) {
           return { question_id: open.id };
         }
         throw new ToolError(
@@ -237,16 +263,24 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       }
       const settled = settledQuestion(w.db, deps, item, input.question);
       if (settled) return { settled };
-      // The asking run: the one the call names (on this item), else the caller's own lead here.
-      let runId: string | null = null;
-      if (named && named.item_id === item.id) runId = named.id;
-      else if (!named && w.actor.kind === 'agent') {
-        const lead = activeLead(w.db, item.id);
-        if (lead && lead.client === w.actor.client) runId = lead.id;
+      // Reads and grant checks can resolve a call without storing a question.
+      // A stored question needs an authenticated run to deliver its answer.
+      if (
+        !askingRun ||
+        askingRun.item_id !== item.id ||
+        askingRun.client !== w.actor.client ||
+        !askingRun.session_id ||
+        askingRun.session_id !== w.actor.session_id
+      ) {
+        throw new ToolError(
+          'validation',
+          'Ask from your authenticated run on this item so the owner answer can be delivered.',
+        );
       }
+      const boundRunId = askingRun.id;
       const id = newId('q', ms(w.now));
       const who = callerName(w.db, w.actor);
-      const form: QuestionForm & { gap: typeof input.gap } = {
+      const form: QuestionForm & { gap: typeof input.gap; grant_versions: string[] | null } = {
         context: input.context,
         why_it_matters: input.why_it_matters,
         options: input.options.map(({ label, description, consequences, recommended }) => ({
@@ -258,11 +292,12 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         recommendation_reason: input.recommendation_reason,
         details: input.details ?? null,
         gap: input.gap,
+        grant_versions: grantVersions,
       };
       w.insert('questions', {
         id,
         item_id: item.id,
-        run_id: runId,
+        run_id: boundRunId,
         text: input.question,
         asked_by: who,
         answer: null,
@@ -271,19 +306,17 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         form: JSON.stringify(form),
         answer_choice: null,
       });
-      if (runId) {
-        const run = w.get('runs', runId) as { state: string } | undefined;
-        if (run && run.state === 'open') w.update('runs', runId, { state: 'needs_input' });
-      }
+      const run = w.get('runs', boundRunId) as { state: string } | undefined;
+      if (run && run.state === 'open') w.update('runs', boundRunId, { state: 'needs_input' });
       w.event({
         type: 'question.asked',
         summary: `${who} asks: ${quote(input.question, 200)}`,
         item_id: item.id,
         project_key: item.project_key,
-        data: { question_id: id, run_id: runId },
+        data: { question_id: id, run_id: boundRunId },
         objects: [
           { kind: 'question', id },
-          ...(runId ? [{ kind: 'run' as const, id: runId }] : []),
+          { kind: 'run', id: boundRunId },
         ],
       });
       return { question_id: id };
@@ -341,7 +374,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         });
         w.event({
           type: 'question.relayed',
-          summary: `Answer relay ${relayId} ready for named coordinator ${coordinator.name}`,
+          summary: `Answer relay ${relayId} for asking run ${q.run_id} ready for named coordinator ${coordinator.name}`,
           item_id: item.id,
           project_key: item.project_key,
           data: {

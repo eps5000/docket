@@ -109,11 +109,39 @@ describe('ask_owner', () => {
     expect(run(runId).state).toBe('needs_input');
   });
 
-  it('another agent asking leaves the lead’s run alone', () => {
+  it('refuses an agent without the asking run so its answer cannot be stranded', () => {
     const { runId } = claim('claude');
-    const { question_id } = ask(d.agent('codex'), 'RCP-17', 'Is this still wanted?');
-    expect(question(question_id).run_id).toBeNull();
+    d.fails(
+      d.agent('codex'),
+      (w, s) => s.messages.askOwner(w, { id: 'RCP-17', ...askForm('Is this still wanted?') }),
+      'validation',
+    );
+    expect(
+      d.row<{ n: number }>("SELECT count(*) AS n FROM questions WHERE item_id = 'RCP-17'").n,
+    ).toBe(0);
     expect(run(runId).state).toBe('open');
+  });
+
+  it('deduplicates equivalent action gaps despite different question wording', () => {
+    const { actor } = claim();
+    const gap = {
+      kind: 'action' as const,
+      operation: 'install',
+      target: 'RCP-17',
+      environment: 'test',
+      role: 'agent',
+      uncovered_field: 'exact_grant',
+    };
+    const first = d.write(actor, (w, s) =>
+      s.messages.askOwner(w, { id: 'RCP-17', ...askForm('May I install?'), gap }),
+    );
+    const repeated = d.write(actor, (w, s) =>
+      s.messages.askOwner(w, { id: 'RCP-17', ...askForm('Is the install approved?'), gap }),
+    );
+    expect(repeated).toEqual(first);
+    expect(
+      d.row<{ n: number }>("SELECT count(*) AS n FROM questions WHERE item_id = 'RCP-17'").n,
+    ).toBe(1);
   });
 
   it('allows one open question per item: a second one gets validation', () => {

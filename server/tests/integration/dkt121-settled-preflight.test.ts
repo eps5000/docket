@@ -1,19 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { In } from '../../src/domain/contracts.js';
-import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
 import { askForm } from '../helpers.js';
 
 let d: Domain;
+let asker: Actor;
 beforeEach(() => {
   d = startDomain();
+  asker = d.agent('codex');
+  const { run_id } = d.write(asker, (w, s) =>
+    s.runs.claim(w, { id: 'RCP-17', agent_label: 'settled-question-tester' }),
+  );
+  asker = { ...asker, run_id };
 });
 afterEach(() => d.cleanup());
 
 const ask = (question: string) =>
-  d.write(d.agent('codex'), (w, s) =>
-    s.messages.askOwner(w, { id: 'RCP-17', ...askForm(question) }),
-  );
+  d.write(asker, (w, s) => s.messages.askOwner(w, { id: 'RCP-17', ...askForm(question) }));
 const note = (id: string, text: string, to?: 'producer') =>
   d.write(d.agent('codex'), (w, s) =>
     s.evidence.addNote(w, { id, text, ...(to ? { to } : {}) } as In<'add_note'>),

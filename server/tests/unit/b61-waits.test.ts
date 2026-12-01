@@ -6,6 +6,7 @@
 import { WAIT_FLAGS, type WaitingOn } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { getRun } from '../../src/domain/model.js';
+import { newId } from '../../src/domain/ids.js';
 import type { SplitInput } from '../../src/domain/split.js';
 import { applyUndo } from '../../src/domain/undo.js';
 import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
@@ -88,11 +89,30 @@ const split = (actor: Actor, id: string, extra: Partial<SplitInput>) =>
       ...extra,
     }),
   );
-/** Asked by someone who doesn't lead the item, so the question names no run. */
+/** A pre-DKT-36 question without a run, retained to cover withdrawal of old records. */
 const askUnowned = (id: string) =>
-  d.write(coordinator, (w, s) =>
-    s.messages.askOwner(w, { id, ...askForm('Should this synthetic story ship first?') }),
-  ).question_id!;
+  d.write(coordinator, (w) => {
+    const question_id = newId('q', d.clock.now().getTime());
+    w.insert('questions', {
+      id: question_id,
+      item_id: id,
+      run_id: null,
+      text: 'Should this synthetic story ship first?',
+      asked_by: 'coordinator',
+      answer: null,
+      answered_at: null,
+      read_by_agent_at: null,
+    });
+    w.event({
+      type: 'question.asked',
+      summary: 'Coordinator asks a historical Planning question',
+      item_id: id,
+      project_key: 'TST',
+      data: { question_id, run_id: null },
+      objects: [{ kind: 'question', id: question_id }],
+    });
+    return question_id;
+  });
 const withdraw = (question_id: string) =>
   d.write(coordinator, (w, s) =>
     s.messages.withdraw(w, { question_id, reason: REASON, coordinator: CO }),

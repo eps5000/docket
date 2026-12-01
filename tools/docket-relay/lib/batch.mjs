@@ -30,7 +30,11 @@ export function recordEvent(s, event, t) {
     expect: meaning.expect,
     event_ms: Number.isFinite(eventMs) ? eventMs : t,
     ...(meaning.relay_id
-      ? { relay_id: meaning.relay_id, coordinator_name: meaning.coordinator_name }
+      ? {
+          relay_id: meaning.relay_id,
+          coordinator_name: meaning.coordinator_name,
+          ...(meaning.run_id ? { run_id: meaning.run_id } : {}),
+        }
       : {}),
   });
   batch.last_at = t;

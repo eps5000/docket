@@ -2097,7 +2097,7 @@ export const owner_grant_uses = sqliteTable(
     ...timestamps,
   },
   (t) => [
-    uniqueIndex('owner_grant_uses_idempotency').on(t.grant_id, t.idempotency_key),
+    uniqueIndex('owner_grant_uses_run_idempotency').on(t.run_id, t.idempotency_key),
     index('owner_grant_uses_status').on(t.grant_id, t.status),
   ],
 );

@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Actor } from '../../src/domain/write.js';
 import * as sweeper from '../../src/jobs/sweeper.js';
 import { addProject, forceStatus, minutes, startDomain, type Domain } from '../us1-helpers.js';
-import { askForm } from '../helpers.js';
 
 const COORDINATOR = 'pilot-coordinator';
 const OWNER: Actor = { kind: 'owner', client: null, label: null, session_id: null, run_id: null };
@@ -282,14 +281,30 @@ describe('the five-hour stall, replayed (decision 45)', () => {
     expect(events('run.wait_cleared', gf229)).toEqual([]);
     expect(context(gf229).wait?.waited_since).toBe('2026-11-22T21:14:27.000Z');
 
-    // The coordinator asks the real question: the owner now has something to answer.
+    // Replay a historical Planning question without a run: the owner now has
+    // something to answer. New questions must carry an authenticated run.
     at('2026-11-22T21:40:00.000Z');
-    const { question_id } = d.write(planner, (w, s) =>
-      s.messages.askOwner(w, {
-        id: gf382,
-        ...askForm('Which option should the prerequisite use?'),
-      }),
-    );
+    const question_id = 'q_legacy_prerequisite';
+    d.write(planner, (w) => {
+      w.insert('questions', {
+        id: question_id,
+        item_id: gf382,
+        run_id: null,
+        text: 'Which option should the prerequisite use?',
+        asked_by: 'planner',
+        answer: null,
+        answered_at: null,
+        read_by_agent_at: null,
+      });
+      w.event({
+        type: 'question.asked',
+        summary: 'Planner asks a historical prerequisite question',
+        item_id: gf382,
+        project_key: 'GF',
+        data: { question_id, run_id: null },
+        objects: [{ kind: 'question', id: question_id }],
+      });
+    });
     check();
     expect(
       events('run.wait_cleared', gf229)
@@ -300,7 +315,7 @@ describe('the five-hour stall, replayed (decision 45)', () => {
     // Answered, it stays cleared: the decision was asked for.
     at('2026-11-22T21:50:00.000Z');
     d.write(OWNER, (w, s) =>
-      s.messages.answer(w, { id: gf382, question_id: question_id!, text: 'Use the first option.' }),
+      s.messages.answer(w, { id: gf382, question_id, text: 'Use the first option.' }),
     );
     at('2026-11-22T22:30:00.000Z');
     check();
