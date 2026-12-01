@@ -78,7 +78,7 @@ describe('the explanation for every kind', () => {
       who_text: RECOVERY,
     });
     expect(explain.failed_run({ item: 'RCP-12', error: 'Tests failed.' })).toEqual({
-      what: "RCP-12's lead run failed: Tests failed. Nothing retries it on its own.",
+      what: "RCP-12's lead run failed: Tests failed. Nothing retries it on its own, so RCP-12 is Blocked until someone triages it.",
       fix: 'Read the error in Activity, then start an agent on RCP-12 again, or move it back to Ready for any agent to claim.',
       who: 'owner',
       who_text: RECOVERY,

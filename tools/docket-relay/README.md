@@ -35,9 +35,9 @@ Before delivery, it durably saves the wake intent. Orca does not allow a host da
 
 | Sent | Events |
 | --- | --- |
-| At once | A valid `question.relayed` record, `run.resume_ready`. A bare `question.answered` is not sent without a recorded relay; anything else waiting on that ticket goes in the same message. |
+| At once | A valid `question.relayed` record, `run.resume_ready`, `run.check_in_overdue` (DKT-136: the lead's declared check-in passed; Docket's own event, one per check-in). A bare `question.answered` is not sent without a recorded relay; anything else waiting on that ticket goes in the same message. |
 | After 60 s of quiet, at most 2 min after the first change | Owner edits to the title, description, outcome or acceptance; status changes, cancel, archive and unarchive; `decision.published`, `decision.confirmed`; owner notes; `review.decided`, `design_review.decided`, `resolution.decided`, `overlap.decided`, `undeclared.decided`; blocker links added or removed; an undo of any of these. |
-| Never | Agent and system events (except `run.resume_ready`), housekeeping such as `problem.acknowledged` and `run.unpushed_handled`, priority-only edits, and any ticket with no live lead. |
+| Never | Agent and system events (except `run.resume_ready` and `run.check_in_overdue`), housekeeping such as `problem.acknowledged` and `run.unpushed_handled`, priority-only edits, and any ticket with no live lead. |
 
 ## Who gets the message
 

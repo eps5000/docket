@@ -61,6 +61,7 @@ const abortableSleep = (ms, signal) =>
 const kindsOf = (events) => orderedKinds(events.flatMap((event) => event.kinds));
 const orderedKinds = (kinds) => [
   ...(kinds.includes('partial') ? ['partial'] : []),
+  ...(kinds.includes('overdue') ? ['overdue'] : []),
   ...orderKinds(kinds),
   ...(kinds.includes('resume') ? ['resume'] : []),
 ];

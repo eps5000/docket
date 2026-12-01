@@ -181,11 +181,16 @@ export const explain = {
     };
   },
 
-  failed_run(f: { item: string; error: string | null }): ProblemExplanation {
+  failed_run(f: {
+    item: string;
+    error: string | null;
+    /** DKT-136: the producer or coordinator triages it first (check-ins.ts). */
+    route?: { who: 'agent' | 'owner'; who_text: string };
+  }): ProblemExplanation {
     return {
-      what: `${f.item}'s lead run failed${f.error ? `: ${f.error}` : '.'} Nothing retries it on its own.`,
+      what: `${f.item}'s lead run failed${f.error ? `: ${f.error}` : '.'} Nothing retries it on its own, so ${f.item} is Blocked until someone triages it.`,
       fix: `Read the error in Activity, then start an agent on ${f.item} again, or move it back to Ready for any agent to claim.`,
-      ...RECOVERY,
+      ...(f.route ? { who: f.route.who, who_text: f.route.who_text } : RECOVERY),
     };
   },
 
@@ -334,6 +339,37 @@ export const explain = {
         f.route.who === 'agent'
           ? `Ask it with ask_owner on ${f.on}. The owner can't answer a question that doesn't exist.`
           : `No agent is there to ask. Record your decision on ${f.on}, or start a coordinator to ask it.`,
+      who: f.route.who,
+      who_text: f.route.who_text,
+    };
+  },
+
+  /**
+   * DKT-136: a declared check-in passed with no word from the run. An
+   * investigation prompt for the producer first; nothing is held by it.
+   */
+  check_in_overdue(f: {
+    item: string;
+    checkIn: string;
+    route: { who: 'agent' | 'owner'; who_text: string };
+  }): ProblemExplanation {
+    return {
+      what: `${f.item}'s lead said it would check in, and hasn't: ${f.checkIn}. It keeps its claim; Docket hasn't heard from it since.`,
+      fix: 'Check on the agent: if it is working, it checks in again (a heartbeat, or a new check-in time); if it stopped, recover or release its claim. A new signal, a revised check-in or a handoff clears this.',
+      who: f.route.who,
+      who_text: f.route.who_text,
+    };
+  },
+
+  /** DKT-136: a handoff to the producer that nobody picked up. The ticket is Blocked until triaged. */
+  missed_pickup(f: {
+    item: string;
+    checkIn: string;
+    route: { who: 'agent' | 'owner'; who_text: string };
+  }): ProblemExplanation {
+    return {
+      what: `${f.item} is Blocked: its lead handed off to the producer and nobody has picked it up (${f.checkIn}). Nothing has happened on ${f.item} since.`,
+      fix: `Pick up the handoff: read ${f.item}, then start its next step, take over or release the claim, or ask the owner if it needs a decision. Any work on ${f.item} clears this.`,
       who: f.route.who,
       who_text: f.route.who_text,
     };
