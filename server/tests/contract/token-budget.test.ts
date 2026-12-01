@@ -48,9 +48,16 @@ export const BEFORE_TEXT = 12_990;
  * DKT-143 adds link_items.reason (required for relates) and trims that tool's
  * description. Measured text-only: 12,412 → 12,419 (+7); structured:
  * 16,633 → 16,645 (+12). The caps stay 12,430 / 16,655.
+ *
+ * DKT-134 (DKT-131; BUILD_SPEC §14 T33): heartbeat and update_run_status take
+ * an optional `phase` and `check_in_minutes`, and both descriptions were
+ * rewritten (not lengthened by more than the new words). Measured from the
+ * before/after tools/list snapshots: text-only 12,419 → 12,509 (+90),
+ * structured 16,645 → 16,736 (+91). Both caps rose by exactly that, keeping
+ * the 11 / 10 margin, within the owner-approved bound of about 500 per epic.
  */
-const STRUCTURED_BUDGET = 16_655;
-const TEXT_BUDGET = 12_430;
+const STRUCTURED_BUDGET = 16_746;
+const TEXT_BUDGET = 12_520;
 const PER_TOOL_CAP = 750;
 
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));

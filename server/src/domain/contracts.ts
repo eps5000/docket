@@ -36,6 +36,7 @@
 import { notAvailableYet as sharedNotAvailableYet } from '@docket/shared';
 import {
   ToolError,
+  type ActivityPhase,
   type UnpushedOutcome,
   type AgentFileDetail,
   type AgentFilesResponse,
@@ -357,6 +358,15 @@ export interface RunsService {
    * `resource.declared`) and `resources_released` (event `resource.released`).
    * A later run of the same item may release an earlier run's resources.
    */
+  /**
+   * DKT-134: a heartbeat's `phase` and `check_in_minutes` (event
+   * `run.activity_declared`). The adapter calls it through the write path with
+   * any resource changes; it never signals, parks or renews the run.
+   */
+  declareActivity(
+    w: WriteContext,
+    input: { run_id: string; phase: ActivityPhase; check_in_minutes?: number },
+  ): Record<string, never>;
   updateResources(w: WriteContext, input: ResourceChanges): { resources: ResourceRef[] };
   /** Ends the run with `end_reason` `finished` or `failed`; warns on unreleased resources and unpushed commits. */
   finish(w: WriteContext, input: In<'finish_run'>): Out<'finish_run'>;

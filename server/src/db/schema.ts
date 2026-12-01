@@ -603,7 +603,7 @@ export const runs = sqliteTable(
     producer_hold_until: text('producer_hold_until'),
     /** Decision 42: `{by, client, at}`, the coordinator who last set this run's status. */
     status_update: text('status_update', { mode: 'json' }),
-    /** Latest typed declaration; the write path must also append its evidence event. */
+    /** DKT-134: the latest declared phase and check-in; each one is also a `run.activity_declared` event. */
     activity_assertion: text('activity_assertion', { mode: 'json' }),
     /** Decision 42: `{since, flag}`, activity newer than the run's last word. */
     park_activity: text('park_activity', { mode: 'json' }),

@@ -1674,6 +1674,162 @@
                   ],
                   "additionalProperties": false
                 },
+                "current_activity": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "live",
+                        "expected_wait",
+                        "overdue",
+                        "on_hold",
+                        "unknown"
+                      ]
+                    },
+                    "phase": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "implementing",
+                            "checks",
+                            "ci",
+                            "review",
+                            "handoff",
+                            "investigating"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "source": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "session",
+                            "orca",
+                            "worker",
+                            "coordinator"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "due_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "next_actor": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "worker",
+                            "producer",
+                            "reviewer"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "conflict": {
+                      "type": "boolean"
+                    },
+                    "declared": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "phase": {
+                              "type": "string",
+                              "enum": [
+                                "implementing",
+                                "checks",
+                                "ci",
+                                "review",
+                                "handoff",
+                                "investigating"
+                              ]
+                            },
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "worker",
+                                "coordinator"
+                              ]
+                            },
+                            "by": {
+                              "type": "string"
+                            },
+                            "client": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "at": {
+                              "type": "string"
+                            },
+                            "due_at": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "next_actor": {
+                              "type": "string",
+                              "enum": [
+                                "worker",
+                                "producer",
+                                "reviewer"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "source",
+                            "by",
+                            "client",
+                            "at",
+                            "due_at",
+                            "next_actor"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "phase",
+                    "source",
+                    "at",
+                    "due_at",
+                    "next_actor",
+                    "conflict",
+                    "declared"
+                  ],
+                  "additionalProperties": false
+                },
                 "exit": {
                   "type": "object",
                   "properties": {
@@ -2461,6 +2617,7 @@
                     "run.wait_cleared",
                     "run.resume_ready",
                     "run.finished_partly",
+                    "run.activity_declared",
                     "sync.ingested",
                     "github.settings_changed",
                     "update.requested",
@@ -4925,6 +5082,7 @@
                 "run.wait_cleared",
                 "run.resume_ready",
                 "run.finished_partly",
+                "run.activity_declared",
                 "sync.ingested",
                 "github.settings_changed",
                 "update.requested",
@@ -8929,6 +9087,7 @@
               "run.wait_cleared",
               "run.resume_ready",
               "run.finished_partly",
+              "run.activity_declared",
               "sync.ingested",
               "github.settings_changed",
               "update.requested",
@@ -11177,6 +11336,162 @@
                   ],
                   "additionalProperties": false
                 },
+                "current_activity": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "live",
+                        "expected_wait",
+                        "overdue",
+                        "on_hold",
+                        "unknown"
+                      ]
+                    },
+                    "phase": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "implementing",
+                            "checks",
+                            "ci",
+                            "review",
+                            "handoff",
+                            "investigating"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "source": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "session",
+                            "orca",
+                            "worker",
+                            "coordinator"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "due_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "next_actor": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "worker",
+                            "producer",
+                            "reviewer"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "conflict": {
+                      "type": "boolean"
+                    },
+                    "declared": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "phase": {
+                              "type": "string",
+                              "enum": [
+                                "implementing",
+                                "checks",
+                                "ci",
+                                "review",
+                                "handoff",
+                                "investigating"
+                              ]
+                            },
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "worker",
+                                "coordinator"
+                              ]
+                            },
+                            "by": {
+                              "type": "string"
+                            },
+                            "client": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "at": {
+                              "type": "string"
+                            },
+                            "due_at": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "next_actor": {
+                              "type": "string",
+                              "enum": [
+                                "worker",
+                                "producer",
+                                "reviewer"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "source",
+                            "by",
+                            "client",
+                            "at",
+                            "due_at",
+                            "next_actor"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "phase",
+                    "source",
+                    "at",
+                    "due_at",
+                    "next_actor",
+                    "conflict",
+                    "declared"
+                  ],
+                  "additionalProperties": false
+                },
                 "exit": {
                   "type": "object",
                   "properties": {
@@ -12144,6 +12459,162 @@
                   ],
                   "additionalProperties": false
                 },
+                "current_activity": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "live",
+                        "expected_wait",
+                        "overdue",
+                        "on_hold",
+                        "unknown"
+                      ]
+                    },
+                    "phase": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "implementing",
+                            "checks",
+                            "ci",
+                            "review",
+                            "handoff",
+                            "investigating"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "source": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "session",
+                            "orca",
+                            "worker",
+                            "coordinator"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "due_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "next_actor": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "worker",
+                            "producer",
+                            "reviewer"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "conflict": {
+                      "type": "boolean"
+                    },
+                    "declared": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "phase": {
+                              "type": "string",
+                              "enum": [
+                                "implementing",
+                                "checks",
+                                "ci",
+                                "review",
+                                "handoff",
+                                "investigating"
+                              ]
+                            },
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "worker",
+                                "coordinator"
+                              ]
+                            },
+                            "by": {
+                              "type": "string"
+                            },
+                            "client": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "at": {
+                              "type": "string"
+                            },
+                            "due_at": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "next_actor": {
+                              "type": "string",
+                              "enum": [
+                                "worker",
+                                "producer",
+                                "reviewer"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "source",
+                            "by",
+                            "client",
+                            "at",
+                            "due_at",
+                            "next_actor"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "phase",
+                    "source",
+                    "at",
+                    "due_at",
+                    "next_actor",
+                    "conflict",
+                    "declared"
+                  ],
+                  "additionalProperties": false
+                },
                 "exit": {
                   "type": "object",
                   "properties": {
@@ -13010,6 +13481,162 @@
                     "branch",
                     "events",
                     "cleared_items"
+                  ],
+                  "additionalProperties": false
+                },
+                "current_activity": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "live",
+                        "expected_wait",
+                        "overdue",
+                        "on_hold",
+                        "unknown"
+                      ]
+                    },
+                    "phase": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "implementing",
+                            "checks",
+                            "ci",
+                            "review",
+                            "handoff",
+                            "investigating"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "source": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "session",
+                            "orca",
+                            "worker",
+                            "coordinator"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "due_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "next_actor": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "worker",
+                            "producer",
+                            "reviewer"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "conflict": {
+                      "type": "boolean"
+                    },
+                    "declared": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "phase": {
+                              "type": "string",
+                              "enum": [
+                                "implementing",
+                                "checks",
+                                "ci",
+                                "review",
+                                "handoff",
+                                "investigating"
+                              ]
+                            },
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "worker",
+                                "coordinator"
+                              ]
+                            },
+                            "by": {
+                              "type": "string"
+                            },
+                            "client": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "at": {
+                              "type": "string"
+                            },
+                            "due_at": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "next_actor": {
+                              "type": "string",
+                              "enum": [
+                                "worker",
+                                "producer",
+                                "reviewer"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "source",
+                            "by",
+                            "client",
+                            "at",
+                            "due_at",
+                            "next_actor"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "phase",
+                    "source",
+                    "at",
+                    "due_at",
+                    "next_actor",
+                    "conflict",
+                    "declared"
                   ],
                   "additionalProperties": false
                 },

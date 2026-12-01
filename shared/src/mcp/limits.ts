@@ -14,6 +14,12 @@
 export const COORDINATOR_PARK = { max_minutes: 240, total_minutes: 1_440 } as const;
 
 /**
+ * DKT-134: the longest check-in a run may name. It never extends the lease
+ * (default 60 minutes), so a check-in also has to fall before the lease ends.
+ */
+export const CHECK_IN = { max_minutes: 60 } as const;
+
+/**
  * Decision 45: when a parked run's wait is flagged. `grace_minutes` of no real
  * activity keeps a flag quiet while someone shapes the blocker.
  * `repark_minutes` is how long a flag survives its run being out of its park,
