@@ -258,7 +258,16 @@ const INPUTS: Record<string, [string[], string[]]> = {
   ],
   heartbeat: [
     ['run_id'],
-    ['current_step_id', 'note', 'workspace', 'resources_started', 'resources_released', 'external'],
+    [
+      'current_step_id',
+      'note',
+      'workspace',
+      'resources_started',
+      'resources_released',
+      'external',
+      'phase',
+      'check_in_minutes',
+    ],
   ],
   finish_run: [
     ['run_id', 'result', 'summary'],
@@ -272,6 +281,8 @@ const INPUTS: Record<string, [string[], string[]]> = {
     ['id', 'coordinator'],
     [
       'current_action',
+      'phase',
+      'check_in_minutes',
       'park_reason',
       'waiting_on',
       'park_minutes',
