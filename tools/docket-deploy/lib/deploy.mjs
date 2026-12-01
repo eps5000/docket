@@ -6,14 +6,14 @@
  *   target, ci, image, expect      what to deploy and what it must look like
  *   gate:start, preflight           deploy checks the compose pin; stage skips it
  *   gate:pull, pull                 the candidate image, verified by digest
- *   gate:backup, backup             a verified backup; stage writes only its archive
+ *   gate:backup, backup             deploy backs up; stage snapshots read-only to scratch
  *   gate:dev, dev                   the candidate on the dev copy of that backup
  *   gate:swap, swap, readback       production changes; then read it back
  *
  * Gates are re-read before every stage that acts. Exit 0 deployed, 10 nothing to
  * do, 2 held, 3 rolled back, or 4 rollback failed.
  */
-import { takeBackup } from './backup.mjs';
+import { stageBackup, takeBackup } from './backup.mjs';
 import { baselineOf } from './census.mjs';
 import { devStage } from './dev-stage.mjs';
 import { ciState, expectedAt, imageDigest, resolveCommit } from './expect.mjs';
@@ -82,6 +82,7 @@ export async function runDeploy(sys, cfg, opts = {}) {
   };
 
   let baseline;
+  let stageTemp;
   const gate = async (stage) => {
     if (opts.shouldStop?.())
       throw hold(`gate:${stage}`, 'updater stop requested before the production swap');
@@ -173,13 +174,19 @@ export async function runDeploy(sys, cfg, opts = {}) {
     line('expect', 'pass', `migrations ${expected.migrations}, tools ${expected.tools}`, expected);
 
     await gate('backup');
-    const backup = await step('backup', () => takeBackup(sys, cfg, { stageOnly }));
+    const backup = await step('backup', () => {
+      if (!stageOnly) return takeBackup(sys, cfg);
+      stageTemp = sys.mkdtemp(cfg.stateDir, 'stage-backup-');
+      return stageBackup(sys, cfg, { ref: ref_, hostDir: stageTemp });
+    });
     summary.backup = backup.archive;
     summary.backup_at = backup.at ?? new Date(sys.now()).toISOString();
     line(
       'backup',
       'pass',
-      `${stageOnly ? 'stage wrote one backup archive to production backup folder and nothing else:' : 'created verified'} ${backup.archive} (${backup.bytes} bytes); ${backup.prior} earlier backups kept`,
+      stageOnly
+        ? `stage wrote backup ${backup.archive} (${backup.bytes} bytes) to host scratch from a read-only production mount; production untouched`
+        : `created verified ${backup.archive} (${backup.bytes} bytes); ${backup.prior} earlier backups kept`,
       backup,
     );
 
@@ -190,7 +197,13 @@ export async function runDeploy(sys, cfg, opts = {}) {
       await gate('dev');
       const dev = await step(
         'dev',
-        () => devStage(sys, cfg, { ref: ref_, archive: backup.archive, expected }),
+        () =>
+          devStage(sys, cfg, {
+            ref: ref_,
+            archive: backup.archive,
+            archiveHostDir: stageTemp,
+            expected,
+          }),
         (e) => hold('dev', `${msg(e)}; production untouched`),
       );
       summary.dev_stage = 'passed';
@@ -316,5 +329,7 @@ export async function runDeploy(sys, cfg, opts = {}) {
       line('result', result, err.detail, { ...summary, stage: err.stage, exit: err.code });
     }
     return err.code;
+  } finally {
+    if (stageTemp) sys.rm(stageTemp);
   }
 }

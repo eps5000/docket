@@ -113,6 +113,8 @@ function fakeHost(over: Record<string, unknown> = {}) {
     repoDigests: `["${REF}"]`,
     backups: ['docket-2026-11-29.tar.gz'],
     backupOk: true,
+    stageArchiveBytes: 4096,
+    removed: [] as string[],
     receipt: '{"last_error": null, "last": "docket-2026-11-30.tar.gz"}',
     loseBackup: false,
     devMigrations: 31,
@@ -186,6 +188,10 @@ function fakeHost(over: Record<string, unknown> = {}) {
       if (a0 === 'pull') return h.pullOk ? ok() : fail('network');
       if (a0 === 'logs') return ok(h.devLog);
       if (a0 === 'run') {
+        if (args.includes('--stage'))
+          return h.backupOk
+            ? ok('Stage backup written and verified: /out/docket-2026-11-30.tar.gz\n')
+            : fail('backup failed');
         if (args.includes('--entrypoint') && args.includes('node')) return ok('{"exists":false}\n');
         if (args.includes('--entrypoint') && args.includes('/app/release.json'))
           return h.imageManifest
@@ -307,12 +313,15 @@ function fakeHost(over: Record<string, unknown> = {}) {
       if (!(key in h.files)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
       return Buffer.from(h.files[key]!);
     },
+    statFile: (_p: string) => ({ size: h.stageArchiveBytes }),
     writeFile: (p: string, d: string) => {
       h.written[p.replace(/\\/g, '/')] = d;
     },
     mkdirp: () => {},
     mkdtemp: (dir: string, prefix: string) => `${dir}/${prefix}x`,
-    rm: () => {},
+    rm: (p: string) => {
+      h.removed.push(p);
+    },
     out: (l: string) => h.out.push(l),
   };
   return { h, sys };
@@ -431,8 +440,9 @@ describe('deploy: the happy path', () => {
 });
 
 describe('stage: review candidate on the dev copy only', () => {
-  it('writes one verified archive, restores and smokes docket-dev without other production changes', async () => {
-    const { code, h } = await deploy({}, { stageOnly: true });
+  it('uses the candidate CLI over a read-only old production volume and leaves production unchanged', async () => {
+    const oldImage = 'ghcr.io/eps5000/docket:0.2.0';
+    const { code, h } = await deploy({ live: oldImage }, { stageOnly: true });
     expect(code).toBe(0);
     expect(last(h)).toMatchObject({
       stage: 'result',
@@ -446,12 +456,16 @@ describe('stage: review candidate on the dev copy only', () => {
     });
     expect(lines(h).find((l) => l.stage === 'backup')).toMatchObject({
       result: 'pass',
-      data: { stageOnly: true, archive: 'docket-2026-11-30.tar.gz' },
+      data: { archive: 'docket-2026-11-30.tar.gz', source: expect.stringContaining('read-only') },
     });
-    expect(lines(h).find((l) => l.stage === 'backup')?.detail).toContain(
-      'stage wrote one backup archive',
+    expect(lines(h).find((l) => l.stage === 'backup')?.detail).toContain('production untouched');
+    expect(h.backups).toEqual(['docket-2026-11-29.tar.gz']);
+    const backupRun = h.calls.find((c: string) =>
+      c.includes(`--entrypoint docket ${REF} backup now --stage`),
     );
-    expect(h.backups).toEqual(['docket-2026-11-29.tar.gz', 'docket-2026-11-30.tar.gz']);
+    expect(backupRun).toContain('docker run --rm --pull never --network none --read-only');
+    expect(backupRun).toContain('-v docket-data:/data:ro');
+    expect(backupRun).toContain(`--entrypoint docket ${REF} backup now --stage --out /out`);
     const productionExecs = h.calls.filter((c: string) =>
       /^docker exec (?:-w \/app\/server )?docket /.test(c),
     );
@@ -460,16 +474,22 @@ describe('stage: review candidate on the dev copy only', () => {
       productionExecs.every((c: string) =>
         c.includes('node -e')
           ? c.includes('readonly:true')
-          : c === 'docker exec docket docket backup now --stage' ||
-            /docker exec docket sh -c (ls|stat) /.test(c),
+          : /docker exec docket sh -c (ls|stat) /.test(c),
       ),
     ).toBe(true);
-    expect(h.calls.some((c: string) => c.startsWith('docker cp docket:/data/backups/'))).toBe(true);
+    expect(h.calls.some((c: string) => c.startsWith('docker cp docket:/data/backups/'))).toBe(
+      false,
+    );
     expect(Object.keys(h.written)).toHaveLength(0);
-    expect(h.calls.some((c: string) => c.includes('docket-data:/data'))).toBe(false);
-    expect(h.live).toBe(`ghcr.io/eps5000/docket@${OLD_DIGEST}`);
+    expect(
+      h.calls.some(
+        (c: string) => c.includes('docket-data:/data') && !c.includes('docket-data:/data:ro'),
+      ),
+    ).toBe(false);
+    expect(h.live).toBe(oldImage);
     expect(h.containerId).toBe(PROD_CONTAINER_ID);
     expect(h.census).toEqual(baseCensus());
+    expect(h.removed).toContain('C:/state/stage-backup-x');
     expect(h.calls.some((c: string) => c.includes('docker run -d --name docket-dev'))).toBe(true);
     expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
     expect(
@@ -500,7 +520,9 @@ describe('stage: review candidate on the dev copy only', () => {
     const { code, h } = await deploy({ live: REF }, { stageOnly: true });
     expect(code).toBe(0);
     expect(last(h).result).toBe('staged');
-    expect(h.calls.some((c: string) => c.includes('docket backup now --stage'))).toBe(true);
+    expect(
+      h.calls.some((c: string) => c.includes(`--entrypoint docket ${REF} backup now --stage`)),
+    ).toBe(true);
     expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
   });
 
@@ -508,8 +530,11 @@ describe('stage: review candidate on the dev copy only', () => {
     const { code, h } = await deploy({ backupOk: false }, { stageOnly: true });
     expect(code).toBe(2);
     expect(last(h).data?.stage).toBe('backup');
-    expect(h.calls.some((c: string) => c.includes('docket backup now --stage'))).toBe(true);
+    expect(
+      h.calls.some((c: string) => c.includes(`--entrypoint docket ${REF} backup now --stage`)),
+    ).toBe(true);
     expect(h.calls.some((c: string) => c.includes('docker cp'))).toBe(false);
+    expect(h.removed).toContain('C:/state/stage-backup-x');
     expect(Object.keys(h.written)).toHaveLength(0);
     expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
   });

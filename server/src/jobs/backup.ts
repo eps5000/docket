@@ -513,6 +513,8 @@ export interface BackupDeps {
   log: (line: string) => void;
   /** A review stage keeps only its new archive; no pruning, extra copy or status write. */
   stageOnly?: boolean;
+  /** Writable scratch folder separate from the read-only production data mount. */
+  stageDir?: string;
 }
 
 /** Why the extra copy failed, in the owner's terms. Never includes file contents. */
@@ -545,7 +547,8 @@ function mb(bytes: number): string {
  */
 export async function runBackup(deps: BackupDeps): Promise<BackupResult> {
   const { config, clock, log } = deps;
-  const dir = config.paths.backups;
+  const dir = deps.stageOnly ? deps.stageDir : config.paths.backups;
+  if (!dir) throw new Error('stage backup requires a separate output folder');
   mkdirSync(dir, { recursive: true });
   const now = clock();
   const extraDir = deps.stageOnly ? null : config.backupExtraDir;

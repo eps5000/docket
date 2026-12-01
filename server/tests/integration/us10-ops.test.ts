@@ -390,9 +390,11 @@ describe('restore (BUILD_SPEC §5.13; SC-008)', () => {
     expect(out.join('')).not.toContain(s.runtime.secrets.agentToken());
   });
 
-  it('stage backup leaves source rows and backup metadata unchanged and adds one archive', async () => {
+  it('stage backup leaves source rows and backup metadata unchanged and writes scratch only', async () => {
     const extra = join(tmp.dir, 'extra');
+    const scratch = join(tmp.dir, 'scratch');
     mkdirSync(extra);
+    mkdirSync(scratch);
     const s = server({ DOCKET_BACKUP_EXTRA_DIR: extra }, join(tmp.dir, 'stage-data'));
     loadSampleSeed(s.runtime.db, { now: NOW, docsDir: s.runtime.config.paths.docs });
     const before = checksumsOf(s.dataDir);
@@ -402,11 +404,12 @@ describe('restore (BUILD_SPEC §5.13; SC-008)', () => {
     const statusBefore = existsSync(statusPath) ? readFileSync(statusPath) : null;
     await s.runtime.close();
 
-    expect(await cli(['backup', 'now', '--stage', '--data-dir', s.dataDir])).toBe(0);
+    expect(await cli(['backup', 'now', '--stage', '--data-dir', s.dataDir, '--out', scratch])).toBe(
+      0,
+    );
     expect(checksumsOf(s.dataDir)).toEqual(before);
-    const added = readdirSync(backupDir).filter((name) => !filesBefore.includes(name));
-    expect(added).toHaveLength(1);
-    expect(added[0]).toMatch(/^docket-.*\.tar\.gz$/);
+    expect(readdirSync(backupDir)).toEqual(filesBefore);
+    expect(readdirSync(scratch)).toEqual([expect.stringMatching(/^docket-.*\.tar\.gz$/)]);
     expect(existsSync(statusPath) ? readFileSync(statusPath) : null).toEqual(statusBefore);
     expect(readdirSync(extra)).toEqual([]);
   }, 15_000);

@@ -36,7 +36,8 @@ const USAGE = `Usage:
   docket owner-key            Print the owner key
   docket agent-token          Print the agent bearer token
   docket backup now           Take a verified backup now
-  docket backup now --stage   Take one archive without changing source data or backup status
+  docket backup now --stage --out <dir>
+                                Take one archive outside the read-only source
   docket restore <file>       Restore a backup (stop the service first)
   docket checksums            Print item, event and document checksums
   docket export [--out <file>]
@@ -94,6 +95,10 @@ export async function main(argv: string[]): Promise<number> {
 
     case 'backup': {
       if (sub !== 'now' || rest.length > 0) break;
+      if (stageOnly && !outPath) {
+        err('docket backup now --stage requires --out <dir>.');
+        return 2;
+      }
       if (!stageOnly) ensureDataDirs(config);
       const db = stageOnly ? null : openDb(config.paths.db);
       const sqlite =
@@ -106,6 +111,7 @@ export async function main(argv: string[]): Promise<number> {
           clock: () => new Date(),
           log: () => {},
           stageOnly,
+          stageDir: stageOnly ? outPath : undefined,
         });
         out(
           `${stageOnly ? 'Stage backup' : 'Backup'} written and verified: ${result.archive_path}`,
