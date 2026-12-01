@@ -131,6 +131,9 @@ function fakeHost(over: Record<string, unknown> = {}) {
     devLog: '{"level":30,"msg":"ok"}',
     devRestarts: '0',
     devReady: true,
+    /** Paths the dev restore's ownership check reports as not owned by 10001 (DKT-150). */
+    devNotOwned: [] as string[],
+    devCopyOk: true,
     upOk: true,
     swapped: false,
     rollingBack: false,
@@ -206,6 +209,13 @@ function fakeHost(over: Record<string, unknown> = {}) {
           return h.imageManifest
             ? ok(JSON.stringify(h.imageManifest))
             : fail('cat: /app/release.json: No such file or directory');
+        const script = args[args.length - 1] ?? '';
+        if (script.includes('/data/.stage-in/') && script.includes('install -o'))
+          return h.devCopyOk ? ok() : fail('install: cannot stat');
+        if (script.includes('docket restore /data/.stage-in/'))
+          return ok(
+            ['Verifying...', '@@not-owned-by-runtime-user', ...h.devNotOwned, ''].join('\n'),
+          );
         if (args.includes('-d')) h.containers = [...new Set([...h.containers, 'docket-dev'])];
         return ok();
       }
@@ -596,6 +606,53 @@ describe('stage: review candidate on the dev copy only', () => {
     expect(h.swapped).toBe(false);
   });
 
+  it('restores docket-dev as the runtime user 10001 and checks every restored file is owned by it', async () => {
+    const { code, h } = await deploy({}, { stageOnly: true });
+    expect(code).toBe(0);
+    const runs = h.calls.filter((c: string) => c.startsWith('docker run'));
+    const copy = runs.findIndex((c: string) => c.includes('install -o 10001 -g 10001'));
+    const restore = runs.findIndex((c: string) => c.includes('docket restore /data/.stage-in/'));
+    const start = runs.findIndex((c: string) => c.includes('docker run -d --name docket-dev'));
+    expect(copy).toBeGreaterThanOrEqual(0);
+    expect(restore).toBeGreaterThan(copy);
+    expect(start).toBeGreaterThan(restore);
+    // Root only copies the root-owned 0640 scratch archive into the dev volume as 10001's.
+    expect(runs[copy]).toContain(
+      `docker run --rm --pull never --network none --user root -v docket-dev-data:/data -v C:/state/stage-backup-x:/in:ro --entrypoint sh ${REF} -c`,
+    );
+    // The restore runs as 10001 with the dev volume only, no root fallback, then checks ownership.
+    expect(runs[restore]).toContain(
+      `docker run --rm --pull never --network none --user 10001:10001 -v docket-dev-data:/data --entrypoint sh ${REF} -c`,
+    );
+    expect(runs[restore]).not.toContain('||');
+    expect(runs[restore]).not.toContain('/in');
+    expect(runs[restore]).toContain('find /data \\( ! -uid 10001 -o ! -gid 10001 \\) -print');
+    for (const c of [runs[copy], runs[restore]]) {
+      expect(c).not.toContain('docket-data:/data');
+      expect(c).not.toContain('docker.sock');
+    }
+    expect(last(h).result).toBe('staged');
+    expect(h.containerId).toBe(PROD_CONTAINER_ID);
+  });
+
+  it.each([
+    [
+      { devNotOwned: ['/data/docket.db', '/data/docs'] },
+      'not owned by 10001:10001: /data/docket.db, /data/docs',
+    ],
+    [{ devCopyOk: false }, 'copying the backup into docket-dev-data failed'],
+  ])('holds at dev before starting docket-dev when %j', async (over, detail) => {
+    const { code, h } = await deploy(over, { stageOnly: true });
+    expect(code).toBe(2);
+    expect(lines(h).find((l) => l.result === 'hold')).toMatchObject({ stage: 'dev' });
+    expect(last(h).detail).toContain(detail);
+    expect(last(h).detail).toContain('production untouched');
+    expect(h.calls.some((c: string) => c.includes('docker run -d --name docket-dev'))).toBe(false);
+    expect(h.containerId).toBe(PROD_CONTAINER_ID);
+    expect(Object.keys(h.written)).toHaveLength(0);
+    expect(h.removed).toContain('C:/state/stage-backup-x');
+  });
+
   it('holds if the host setting would skip the dev copy', async () => {
     const { code, h } = await deploy(
       {
@@ -972,6 +1029,8 @@ describe('deploy: the dev-copy stage', () => {
     devHolds({ devLog: '{"level":50,"msg":"bad"}' }, 'errors in the dev log'));
   it('a restart', () => devHolds({ devRestarts: '1' }, 'dev restarted 1 times'));
   it('not ready', () => devHolds({ devReady: false }, 'dev copy not ready'));
+  it('a restored file not owned by the runtime user', () =>
+    devHolds({ devNotOwned: ['/data/docket.db'] }, 'not owned by 10001:10001: /data/docket.db'));
   it('only the dev container and volume are replaced', async () => {
     const { h } = await deploy();
     const removals = h.calls.filter(
