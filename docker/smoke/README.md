@@ -6,24 +6,30 @@ alone does not verify the Settings compatibility matrix or BUILD_SPEC §12 V1–
 
 | Surface | Checklist | Pilot evidence |
 | --- | --- | --- |
-| Installed Codex CLI | [codex.md](codex.md) | RCP-32: connection, claim, plan, step, six-PASS check, release |
-| Installed Claude Code | [claude-code.md](claude-code.md) | RCP-33: the same receipts on a separate disposable ticket |
-| Orca Codex worker | [orca-codex.md](orca-codex.md) | RCP-32 on another instance: the same receipts through the worker's direct MCP SDK route |
-| Orca Claude worker | [orca-claude.md](orca-claude.md) | Not verified; requires its own supervised Claude Dispatch |
+| Installed Codex CLI | [codex.md](codex.md) | Historical RCP-32: complete client release; current RCP-32: six PASS and separate owner release |
+| Installed Claude Code | [claude-code.md](claude-code.md) | Current RCP-35: six PASS and client release using existing login |
+| Orca Codex worker | [orca-codex.md](orca-codex.md) | Current RCP-34: six PASS and client release inside its worker process |
+| Orca Claude worker | [orca-claude.md](orca-claude.md) | Current RCP-33: six PASS and client release inside its worker process |
 
-These are bounded DKT-10 pilot observations, not a four-surface pass. The historical
-installed-client and Orca Codex runs used separate disposable instances; repeated RCP-32
-identifies different disposable tickets. DKT-10 holds the separate installed-client
-phase-one document and later Orca Codex worker evidence. Interactive
-V1–V3/V6/V7 remain **Not verified** without direct observation. Record item and run IDs,
-client identity, and each actual receipt for any new attempt.
+These are bounded DKT-10 runtime receipts; independent review and the interactive matrix
+are separate gates. The historical runs used different disposable instances, so repeated
+RCP-32 identifies different tickets. DKT-10 holds the exact item/run and Dispatch receipts.
+Interactive V1–V3/V6/V7 remain **Not verified** without direct observation.
 
 ## Safe disposable route
 
-`smoke.mjs` defaults to `127.0.0.1:7420`, which may be the live Docket. The checked-in
-`compose.smoke.yaml` also assumes that port. **Do not run the compose file or an older
-checklist unchanged.** On this host, `127.0.0.1:7420` is live and `127.0.0.1:7421` is an
-unrelated dev instance. Neither is a pilot destination or a cleanup target.
+The checked-in `compose.smoke.yaml` assumes `127.0.0.1:7420`, which may be the live
+Docket. **Do not run the compose file or an older checklist unchanged.** `smoke.mjs`
+requires an explicit numeric IPv4 loopback `DOCKET_URL`, refuses this host's installed
+and dev routes, and never follows HTTP redirects.
+On this host, `127.0.0.1:7420` is live and `127.0.0.1:7421` is an unrelated dev instance.
+Neither is a pilot destination or a cleanup target.
+
+During DKT-10's guard RED test, the old runner used its implicit URL and sent one
+`create_item` to the installed Docket at `127.0.0.1:7420`. The server rejected it
+before allocation or insert because that instance has no RCP project; no item was
+created (DKT-10 activity cursor 44432; `server/src/domain/items.ts:557-565`). The
+guard at `07f2fd3` refuses that route, with no-contact tests for every command.
 
 1. Read the identity, bindings, mounts, and health of both existing containers. Confirm
    exact `127.0.0.2:7421` is free and reachable on loopback. Choose a unique disposable
@@ -60,17 +66,25 @@ node docker/smoke/smoke.mjs check <surface> <item-id>
 and prints six PASS/FAIL lines. Surface names are `codex`, `claude`, `orca-codex`, and
 `orca-claude`. The script does not print a token. Do not run `prepare`, `check`, or `pdf`
 without proving the route is disposable first.
+RCP may reserve Ready for the owner. In that case `prepare` moves its new item to Planning
+through MCP, then uses the **same disposable instance's local owner API** to move that
+exact item to Ready. A protected instance without an authorized owner session fails closed.
 
 ## Client configuration boundary
 
-Before and after each attempt, record **hashes and presence only** for default user Codex
-config/auth and Claude config/auth, plus relevant project MCP files. Do not copy, display,
-edit, or restore credential or config files as part of this pilot. Stop and preserve evidence
-for owner recovery if a default hash changes; do not overwrite a concurrent client's state.
-Use only a task-specific profile with already available isolated auth and a task-only MCP
-route. If isolated auth is absent, stop. See the surface checklists for the Codex and Claude
-startup gates. A standard Orca worker launch has no per-worker environment flag and does not
-automatically isolate Claude.
+Use the installed clients' **own existing logins** with an invocation-scoped MCP route;
+this pilot requires no API key, credential broker, account or billing setup (DKT-1 decision
+`dec_01M8QW93HY9GHBQY2JJ4ER6A17`). Before and after each attempt, record **hashes and
+presence only** for default user Codex config/auth and Claude config/auth, plus relevant
+project MCP files. Do not copy, display, edit, or restore credential or config files.
+Attribute a changed whole-file Codex config hash using its modification time and concurrent
+Codex worktree creation times: Codex appends project trust sections when worktrees open.
+If a change falls inside the attempt window and no concurrent worktree explains it, stop
+for owner recovery. Record other concurrent changes as such; do not silently call a hash
+change a client write. The earlier Claude `.claude.json` change remains a separate concern:
+stop on new unexplained drift and never restore over the owner's kept file. See each surface
+checklist for startup gates. A standard Orca worker launch has no per-worker environment
+flag; prove the route inside the actual worker process.
 
 ## Recording results
 

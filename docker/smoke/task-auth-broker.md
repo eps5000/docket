@@ -1,5 +1,11 @@
 # DKT-35 task-only broker source boundary
 
+**Historical fake/source-only artifact.** DKT-35 was canceled under DKT-1
+decision `dec_01M8QW93HY9GHBQY2JJ4ER6A17`. The real DKT-10 pilot uses
+installed clients' own existing logins; it requires no API key, broker,
+account or billing binding. This module is not a pilot prerequisite or a
+real-client receipt. See the [real-client smoke kit](README.md).
+
 This module is a **fake-provider contract probe**. It does not obtain an API
 credential, start Codex or Claude, connect an Orca worker, start Docker, change
 user or project configuration, or accept a real provider. It builds on the
@@ -40,7 +46,7 @@ flow into descendants unless an actual client/tool policy strips them. The
 `fakeToolEnvironment` helper is a test model only. The module has no real
 launcher and rejects a provider marked `real`.
 
-## Facts still required for real startup
+## Historical API-broker startup gaps (superseded)
 
 1. An approved dedicated API credential source and broker identity for both
    OpenAI and Anthropic, with account and billing binding, task-only scope,
@@ -124,13 +130,13 @@ value's `revoke_call_completed` means a callback returned, not that a backend
 proved revocation. This seam has a three-second fixture timeout; it does not
 establish immediate interruption of a native process or descendant on abort.
 
-The DKT-33 owner choice selected dedicated task-only credentials only. The
-DKT-1 broker decision packet still requires the approved provider and issuer,
+The superseded DKT-33 answer selected dedicated task-only credentials. Under
+that historical model, the DKT-1 broker decision packet required a provider and issuer,
 OpenAI project and Anthropic workspace/account with billing and spend
 controls, least-privilege runner identity, and lease/revocation protocol.
-No such identity or binding was in DKT-35 v4 at the source checkpoint. Until
-those decisions, independent runtime/security review, installed-version
-canaries and exact Orca process proof exist, **all four real surfaces STOP**.
+No such identity or binding was in DKT-35 v4 at the source checkpoint. Its
+historical **all four real surfaces STOP** verdict applied to that API-broker
+model; it does not gate the installed-login pilot.
 
 Current official documentation describes `CODEX_API_KEY` for non-interactive
 Codex Exec/review/SDK and requires an existing `CODEX_HOME`; it does not make

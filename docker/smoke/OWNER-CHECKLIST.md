@@ -2,23 +2,25 @@
 
 The owner remains responsible for the onboarding and Settings acceptance pass. Record a
 result for each observed surface and each interactive question; leave everything else
-**Not verified**. The three DKT-10 pilot receipts below are bounded runtime evidence, not
-a complete four-surface or owner verdict.
+**Not verified**. The four DKT-10 runtime receipts below do not constitute an owner verdict.
 
-| Surface               | Bounded pilot observation                                                                               | Owner result |
-| --------------------- | ------------------------------------------------------------------------------------------------------- | ------------ |
-| Installed Codex CLI   | RCP-32: connection, claim, plan, step, six-PASS check, release                                          |              |
-| Installed Claude Code | RCP-33: same receipts on another disposable item; default `.claude.json` changed and needs owner review |              |
-| Orca Codex worker     | RCP-32 on another instance: same receipts through its worker's direct MCP SDK route                     |              |
-| Orca Claude worker    | Not verified; separate supervised Claude Dispatch and startup isolation gate remain                     |              |
+| Surface               | Bounded pilot observation                                                                  | Owner result |
+| --------------------- | ------------------------------------------------------------------------------------------ | ------------ |
+| Installed Codex CLI   | Historical RCP-32 full client release; current RCP-32 six PASS with distinct owner release |              |
+| Installed Claude Code | Current RCP-35 six PASS and client release using existing login                            |              |
+| Orca Codex worker     | Current RCP-34 six PASS and client release from its worker process                         |              |
+| Orca Claude worker    | Current RCP-33 six PASS and client release from its worker process                         |              |
 
-DKT-10 holds the installed-client phase-one document and later Orca Codex worker evidence.
-Repeated RCP-32 identifies different disposable instances.
+DKT-10 holds the exact run and Dispatch receipts. Repeated RCP-32 identifies different
+disposable instances; independent review and interactive checks remain separate gates.
 
 ## 0. Prove the disposable boundary
 
 - [ ] Read live and dev container IDs, published addresses, mounts, volume names, and health.
-      The live `127.0.0.1:7420` and dev `127.0.0.1:7421` instances are outside this pilot.
+      The live `127.0.0.1:7420` and dev `127.0.0.1:7421` instances are not pilot
+      destinations. One guard RED test contacted live 7420 with `create_item`; the
+      server rejected it before allocation or insert (DKT-10 activity cursor 44432).
+      The corrected guard refuses that route. No dev contact was observed.
 - [ ] Use [README.md](README.md#safe-disposable-route) to create a uniquely named container
       and named volume with no host-code bind, publishing **only** `127.0.0.2:7421:7420`.
       Stop if the exact bind or readback fails. Do not use the checked-in compose file or an
@@ -29,13 +31,14 @@ Repeated RCP-32 identifies different disposable instances.
       disposable instance before any `prepare`, `check`, or `pdf` write.
 - [ ] Record only hashes and presence for default user Codex config/auth, default Claude
       config/auth including `.claude.json`, and relevant project MCP files. Do not copy,
-      print, edit, or restore those files. If a default hash changes, stop and preserve
-      evidence for owner recovery rather than overwriting concurrent state.
+      print, edit, or restore those files. Attribute Codex config hash drift against the
+      attempt window and concurrent worktree creation times (Codex adds trust sections).
+      Stop on unexplained drift; preserve evidence rather than overwriting concurrent state.
 
 ## 1. Installed Codex CLI
 
-- [ ] Follow [codex.md](codex.md) with task-only startup and already available isolated
-      auth. Stop if isolated auth or the invocation-scoped route cannot be proved.
+- [ ] Follow [codex.md](codex.md) with its installed login and invocation-scoped MCP route.
+      Stop if the actual process route cannot be proved.
 - [ ] Record the new item ID, client identity, Docket run ID, six smoke PASS/FAIL lines,
       and the claim, plan, first step, readback, and release receipts.
 - [ ] **V1:** Observe an interactive open session across the idle window; record live or
@@ -44,15 +47,16 @@ Repeated RCP-32 identifies different disposable instances.
 
 ## 2. Installed Claude Code
 
-- [ ] Follow [claude-code.md](claude-code.md). `CLAUDE_CONFIG_DIR` plus strict task-only
-      MCP is a candidate that needs invocation-scoped startup proof and isolated auth.
+- [ ] Follow [claude-code.md](claude-code.md) using its existing login and invocation-only
+      MCP file. The task-only `CLAUDE_CONFIG_DIR` auth check returned `loggedIn: false`;
+      it was not used for the successful RCP-35 receipt.
 - [ ] Record the same item, identity, run, six checks, and tool receipts as step 1.
 - [ ] **V1:** Observe an interactive idle window. **V3:** Observe the relevant expansion
       behavior without exposing a token. **V6:** Observe what reaches the model. **V7:**
       Observe skill loading from the isolated task location. Otherwise **Not verified**.
-- [ ] Compare the default `.claude.json` hash. If changed, stop for owner recovery; do not
-      restore a backup over it. The earlier pilot's config change is a separate owner-review
-      concern, even though the disposable-ticket receipts passed.
+- [ ] Compare the default `.claude.json` hash and modification time with the invocation
+      window and other Claude session starts. Stop on unexplained drift; do not restore a
+      backup over it. Eric kept the earlier pilot's changed file.
 
 ## 3. Orca Codex worker
 
@@ -64,13 +68,12 @@ Repeated RCP-32 identifies different disposable instances.
 
 ## 4. Orca Claude worker
 
-- [ ] Ask the DKT-1 producer for a **separate supervised Claude Dispatch** only after an
-      invocation-scoped startup route is proved. A standard Orca worker launch has no
-      per-worker environment flag and does not isolate Claude automatically.
-- [ ] Follow [orca-claude.md](orca-claude.md). Stop if isolated auth is absent, routing is
-      uncertain, or default `.claude.json` changes.
+- [ ] Ask the DKT-1 producer for a **separate supervised Claude Dispatch** with the exact
+      worker-process SDK route. A standard Orca launch does not prove MCP routing.
+- [ ] Follow [orca-claude.md](orca-claude.md). Stop if routing is uncertain or default
+      `.claude.json` has unexplained drift.
 - [ ] Record the item, worker/Dispatch identity, run, six checks, and actual tool receipts.
-      This surface and its V1–V3/V6/V7 observations remain **Not verified** until then.
+      Its interactive V1–V3/V6/V7 observations remain **Not verified** until performed.
 
 ## 5. Owner UI and accessibility review
 
