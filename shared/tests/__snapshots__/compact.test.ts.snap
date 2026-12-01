@@ -112,7 +112,7 @@ exports[`every tool has a renderer > get_item 1`] = `
 "RCP-14 Generate shopping list from week plan
   implementation · P1 · progress · epic RCP-1 Meal planning MVP · labels mobile · v7
   lead claude·orca-w3 live · run run_01JA… · lease until 12:02Z
-  blocked_by: none · blocks: RCP-24 planning, RCP-27 planning
+  blocked_by: none · blocks: RCP-24 planning (no reason given), RCP-27 planning (no reason given)
   outcome: When a week plan is saved, the user can produce one merged shopping list grouped by aisle and export it.
   acceptance:
   - Quantities for the same ingredient merge across recipes, with unit conversion
@@ -164,7 +164,7 @@ exports[`every tool has a renderer > heartbeat 1`] = `"Run run_01JA… live · l
 
 exports[`every tool has a renderer > link_artifact 1`] = `"Linked pr PR #52 on RCP-19"`;
 
-exports[`every tool has a renderer > link_items 1`] = `"Updated lnk_e · RCP-19 blocks RCP-16 · clears when merged"`;
+exports[`every tool has a renderer > link_items 1`] = `"Updated lnk_e · RCP-19 blocks RCP-16 · clears when merged · Needs the design."`;
 
 exports[`every tool has a renderer > list_decisions 1`] = `
 "Decisions: 1

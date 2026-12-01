@@ -1,7 +1,7 @@
 /**
  * Links, blocked state and cycle rejection (BUILD_SPEC §5.2): the `links` service.
  *
- * - `link` creates a link, or updates `satisfied_when` on an existing one
+ * - `link` creates a link, or updates its reason or `satisfied_when`
  *   (MCP_SPEC §5.3); `updated` is true whenever the link already existed,
  *   and an existing link whose rule doesn't change records no event. A `blocks` link that would close a cycle is refused with
  *   the path; `verified` needs the blocker to have human review items.
@@ -181,6 +181,7 @@ interface LinkDbRow {
   to_id: string;
   type: 'blocks' | 'relates';
   satisfied_when: SatisfiedWhen | null;
+  reason: string | null;
   version: number;
 }
 
@@ -214,6 +215,12 @@ export function createLinksService(_deps: ServiceDeps): LinksService {
   return {
     link(w, input) {
       assertCallerRun(w.db, w.actor, w.now);
+      const reason = input.reason?.trim();
+      if (input.reason !== undefined && (!reason || reason.length > 200)) {
+        throw new ToolError('validation', 'Give a link reason of 1–200 characters.', {
+          details: { field: 'reason' },
+        });
+      }
       const from = requireItem(w.db, input.from);
       const to = requireItem(w.db, input.to);
       if (from.id === to.id) {
@@ -232,6 +239,11 @@ export function createLinksService(_deps: ServiceDeps): LinksService {
           { details: { field: 'satisfied_when' } },
         );
       }
+      if (input.type === 'relates' && !reason) {
+        throw new ToolError('validation', 'Give a reason for a relates link.', {
+          details: { field: 'reason' },
+        });
+      }
       if (input.satisfied_when === 'verified' && !hasHumanReview(w, from.id)) {
         throw new ToolError('validation', `Declare human review on ${from.id}, or use done.`, {
           details: { field: 'satisfied_when' },
@@ -244,7 +256,11 @@ export function createLinksService(_deps: ServiceDeps): LinksService {
 
       if (existing) {
         const rule = input.satisfied_when;
-        if (existing.type === 'relates' || rule === undefined || rule === existing.satisfied_when) {
+        const nextReason = reason ?? existing.reason;
+        if (
+          (existing.type === 'relates' || rule === undefined || rule === existing.satisfied_when) &&
+          nextReason === existing.reason
+        ) {
           // Nothing to change: silence preserves (§3.3).
           const index = new BlockIndex(w.db);
           return {
@@ -252,25 +268,29 @@ export function createLinksService(_deps: ServiceDeps): LinksService {
             from: existing.from_id,
             to: existing.to_id,
             type: existing.type,
+            reason: existing.reason,
             satisfied_when: existing.type === 'blocks' ? index.rule(existing) : null,
             updated: true,
           };
         }
         const before = new BlockIndex(w.db);
-        const inverse = w.update('links', existing.id, { satisfied_when: rule });
+        const inverse = w.update('links', existing.id, {
+          ...(rule !== undefined ? { satisfied_when: rule } : {}),
+          reason: nextReason,
+        });
         const after = new BlockIndex(w.db);
         const diff = blockDiff(before, after, [to.id]);
         w.event({
           type: 'link.updated',
-          summary: `${linkName(existing)} now clears when ${rule}${changeLine(diff)}`,
+          summary: `${linkName(existing)}${nextReason !== existing.reason ? `: ${nextReason}` : ''}${rule ? ` now clears when ${rule}` : ''}${changeLine(diff)}`,
           item_id: to.id,
           project_key: to.project_key,
           data: {
             link_id: existing.id,
             from: from.id,
             to: to.id,
-            old: { satisfied_when: existing.satisfied_when },
-            new: { satisfied_when: rule },
+            old: { satisfied_when: existing.satisfied_when, reason: existing.reason },
+            new: { satisfied_when: rule ?? existing.satisfied_when, reason: nextReason },
             ...diff,
           },
           inverse: [inverse],
@@ -283,8 +303,12 @@ export function createLinksService(_deps: ServiceDeps): LinksService {
           link_id: existing.id,
           from: from.id,
           to: to.id,
-          type: 'blocks',
-          satisfied_when: rule,
+          type: existing.type,
+          reason: nextReason,
+          satisfied_when:
+            existing.type === 'blocks'
+              ? after.rule({ ...existing, satisfied_when: rule ?? existing.satisfied_when })
+              : null,
           updated: true,
         };
       }
@@ -307,6 +331,7 @@ export function createLinksService(_deps: ServiceDeps): LinksService {
         to_id: to.id,
         type: input.type,
         satisfied_when: input.type === 'blocks' ? (input.satisfied_when ?? null) : null,
+        reason: reason ?? null,
         created_by: who,
       });
       const after = new BlockIndex(w.db);
@@ -323,7 +348,7 @@ export function createLinksService(_deps: ServiceDeps): LinksService {
           : null;
       w.event({
         type: 'link.added',
-        summary: `${from.id} ${input.type} ${to.id}${input.satisfied_when ? ` · clears when ${input.satisfied_when}` : ''}`,
+        summary: `${from.id} ${input.type} ${to.id}${reason ? `: ${reason}` : ''}${input.satisfied_when ? ` · clears when ${input.satisfied_when}` : ''}`,
         item_id: to.id,
         project_key: to.project_key,
         data: {
@@ -331,6 +356,7 @@ export function createLinksService(_deps: ServiceDeps): LinksService {
           from: from.id,
           to: to.id,
           type: input.type,
+          reason: reason ?? null,
           satisfied_when: input.satisfied_when ?? null,
           ...diff,
         },
@@ -345,6 +371,7 @@ export function createLinksService(_deps: ServiceDeps): LinksService {
         from: from.id,
         to: to.id,
         type: input.type,
+        reason: reason ?? null,
         satisfied_when: rule,
         updated: false,
       };

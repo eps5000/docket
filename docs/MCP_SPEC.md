@@ -216,7 +216,7 @@ The format is inspired by TERSL's identity-first, low-punctuation layout (ROADMA
 RCP-14 Generate shopping list from week plan
   implementation · P1 · progress · epic RCP-1 Meal planning MVP · labels mobile · v7
   lead claude·orca-w3 live · run run_01JA… · lease until 12:02Z
-  blocked_by: none · blocks: RCP-24 planning, RCP-27 planning
+  blocked_by: none · blocks: RCP-24 planning (no reason given), RCP-27 planning (no reason given)
   outcome: When a week plan is saved, the user can produce one merged shopping list grouped by aisle and export it.
   acceptance:
   - Quantities for the same ingredient merge across recipes, with unit conversion
@@ -625,9 +625,9 @@ The format for each tool below:
 - **Notes:** Moving to `done` ends your open lead run as `finished` if you haven't, and records a complete exit (`via: 'done'`, decision 61). Moving to `progress` doesn't claim the item; use `claim_lead`.
 
 #### `link_items`
-**Description:** "Link two items: 'blocks' (from finishes before to starts) or 'relates' (informational). satisfied_when: done, merged or verified. Calling again updates it; a cycle is rejected."
-- **Input:** `from`, `to`, `type: 'blocks'|'relates'`, `satisfied_when?: 'done'|'merged'|'verified'` (blocks only; omit to use the project default).
-- **Output:** `{ link_id, from, to, type, satisfied_when, updated: boolean }`.
+**Description:** "Link items: 'blocks' or 'relates'. Give a reason for relates; optional for blocks. satisfied_when: done, merged or verified. Calling again updates; cycles fail."
+- **Input:** `from`, `to`, `type: 'blocks'|'relates'`, `reason?` (trimmed, 1–200 characters; required for relates), `satisfied_when?: 'done'|'merged'|'verified'` (blocks only; omit to use the project default).
+- **Output:** `{ link_id, from, to, type, reason: string|null, satisfied_when, updated: boolean }`. Older links return `reason: null`.
 - **Errors:** `validation`:
   - a cycle (`details.cycle: string[]`), or a self-link;
   - `verified` on a blocker with no human review items ("Declare human review on X, or use done.");

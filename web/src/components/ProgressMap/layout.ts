@@ -38,6 +38,7 @@ export const waitKindOf = (i: MapItem): WaitKind | null =>
 
 export interface MapEdge {
   link_id: string;
+  reason?: string | null;
   from: string;
   to: string;
   /** Dashed green when the blocker no longer blocks. */
@@ -255,7 +256,13 @@ export function layoutMap(
         (placedIds.has(l.from) || outsideIds.has(l.from)) &&
         !(cycleIds.has(l.from) && cycleIds.has(l.to)),
     )
-    .map((l) => ({ link_id: l.link_id, from: l.from, to: l.to, cleared: l.cleared === true }));
+    .map((l) => ({
+      link_id: l.link_id,
+      from: l.from,
+      to: l.to,
+      reason: l.reason,
+      cleared: l.cleared === true,
+    }));
 
   const counted = placed.filter((i) => i.status !== 'canceled' && !extraIds.has(i.id));
   const byStatus: Partial<Record<Status, number>> = {};

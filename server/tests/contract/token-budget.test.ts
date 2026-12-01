@@ -44,6 +44,10 @@ export const BEFORE_TEXT = 12_990;
  * 12,378 → 12,412 text-only (+34). Both caps rose by exactly those deltas,
  * preserving 22 / 18 tokens of margin. The owner-approved ~64 text tokens
  * remaining after DKT-60 now have ~30 left for the later DKT-114 tickets.
+ *
+ * DKT-143 adds link_items.reason (required for relates) and trims that tool's
+ * description. Measured text-only: 12,412 → 12,419 (+7); structured:
+ * 16,633 → 16,645 (+12). The caps stay 12,430 / 16,655.
  */
 const STRUCTURED_BUDGET = 16_655;
 const TEXT_BUDGET = 12_430;

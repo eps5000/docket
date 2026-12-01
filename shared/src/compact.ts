@@ -419,7 +419,7 @@ function resumeLine(resume: ItemResume): string {
 }
 
 const blockerRef = (l: LinkRef) =>
-  `${l.id} ${l.status}${l.waiting_for ? ` waiting for ${l.waiting_for}` : ''}`;
+  `${l.id} ${l.status}${l.waiting_for ? ` waiting for ${l.waiting_for}` : ''} (${l.reason || 'no reason given'})`;
 
 function linksLine(item: AnyItem): string | null {
   const hasLinks = item.links !== undefined;
@@ -430,10 +430,14 @@ function linksLine(item: AnyItem): string | null {
   const parts = [`blocked_by: ${blockers.length > 0 ? blockers.join(', ') : 'none'}`];
   if (hasLinks) {
     if (item.links!.blocks.length > 0) {
-      parts.push(`blocks: ${item.links!.blocks.map((l) => `${l.id} ${l.status}`).join(', ')}`);
+      parts.push(
+        `blocks: ${item.links!.blocks.map((l) => `${l.id} ${l.status} (${l.reason || 'no reason given'})`).join(', ')}`,
+      );
     }
     if (item.links!.relates.length > 0) {
-      parts.push(`relates: ${item.links!.relates.map((l) => l.id).join(', ')}`);
+      parts.push(
+        `relates: ${item.links!.relates.map((l) => `${l.id} (${l.reason || 'no reason given'})`).join(', ')}`,
+      );
     }
   } else if (item.unblocks) {
     parts.push(`unblocks ${item.unblocks}`);
@@ -1502,6 +1506,7 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
       ...r,
       verb: r.updated ? 'Updated' : 'Linked',
       rule: r.satisfied_when ? `${SEP}clears when ${r.satisfied_when}` : '',
+      why: r.reason || 'no reason given',
     }),
   unlink_items: (_r, a) =>
     s('unlink_items', { link: str(a.link_id) ?? `${str(a.from)} ${str(a.type)} ${str(a.to)}` }),

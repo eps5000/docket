@@ -10,6 +10,7 @@ import { useSteer } from '../../shared/steer';
 import type { ItemKind } from '../ItemPage';
 import { HelpLink } from '../../../help/HelpLink';
 import { parseImportedNote, type ImportedNote } from './importedNote';
+import { blockerClaim } from '../blockerClaim';
 
 /**
  * A "Comments from Jira sub-tasks" note (decision 33): each sub-task's
@@ -174,6 +175,14 @@ export function HistorySection({ kind, data }: { kind: ItemKind; data: ItemDetai
                 const note = parseImportedNote(a.summary);
                 return note ? <ImportedNoteView note={note} /> : a.summary;
               })()}
+              {['question.asked', 'note.added', 'producer_note.added', 'owner_note.added'].includes(
+                a.type,
+              ) &&
+                blockerClaim(a.summary, data.item.id, data.item.links).map((evidence) => (
+                  <div className="src" data-blocker-evidence="" key={evidence}>
+                    Link check: {evidence}
+                  </div>
+                ))}
               {/* Decision 35: approval notes kept as owner decisions; Details lists them, or
                   (decision 38) the project Decisions page, for notes kept for the project. */}
               {a.decision_ids && a.decision_ids.length > 0 && (

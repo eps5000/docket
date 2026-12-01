@@ -68,6 +68,7 @@ export function DependenciesTab({ data }: { data: ItemDetailResponse }) {
       return (
         <Link key={l.link_id} to={paths.item(l.id)} className="pm-node">
           <span className="mono muted">{l.id}</span> <span className="pm-title">{l.title}</span>
+          <span className="pm-link-reason">Why: {l.reason || 'no reason given'}</span>
         </Link>
       );
     }
@@ -77,6 +78,7 @@ export function DependenciesTab({ data }: { data: ItemDetailResponse }) {
         item={card}
         outside={mark(l)}
         waiting={blocker ? waitingOf(l) : null}
+        reason={l.reason ?? null}
       />
     );
   };
@@ -141,6 +143,8 @@ export function DependenciesTab({ data }: { data: ItemDetailResponse }) {
               <Link to={paths.item(l.id)} className="mono">
                 {l.id}
               </Link>
+              {' · '}
+              {l.reason || 'no reason given'}
             </span>
           ))}
         </div>

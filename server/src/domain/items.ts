@@ -1487,7 +1487,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
     const full = view === 'full';
     const linkRows = sql
       .prepare(
-        `SELECT l.id, l.from_id, l.to_id, l.type, l.satisfied_when, i.id AS other, i.title, i.status, i.project_key
+        `SELECT l.id, l.from_id, l.to_id, l.type, l.satisfied_when, l.reason, i.id AS other, i.title, i.status, i.project_key
          FROM links l JOIN items i ON i.id = CASE WHEN l.from_id = ? THEN l.to_id ELSE l.from_id END
          WHERE l.from_id = ? OR l.to_id = ? ORDER BY i.project_key, CAST(substr(i.id, instr(i.id, '-') + 1) AS INTEGER)`,
       )
@@ -1497,6 +1497,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       to_id: string;
       type: 'blocks' | 'relates';
       satisfied_when: 'done' | 'merged' | 'verified' | null;
+      reason: string | null;
       other: string;
       title: string;
       status: Status;
@@ -1504,6 +1505,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
     }[];
     const ref = (l: (typeof linkRows)[number]) => ({
       link_id: l.id,
+      reason: l.reason,
       id: l.other,
       title: l.title,
       status: l.status,

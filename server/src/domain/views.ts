@@ -1291,7 +1291,7 @@ function linkEdges(db: Db, index: BlockIndex, ids: Set<string>, mode: 'among' | 
   const list = [...ids];
   const rows = db.sqlite
     .prepare(
-      `SELECT id, from_id, to_id, type, satisfied_when FROM links
+      `SELECT id, from_id, to_id, type, satisfied_when, reason FROM links
        WHERE from_id IN ${placeholders(list.length)} OR to_id IN ${placeholders(list.length)}
        ORDER BY from_id, to_id, id`,
     )
@@ -1301,12 +1301,14 @@ function linkEdges(db: Db, index: BlockIndex, ids: Set<string>, mode: 'among' | 
     to_id: string;
     type: 'blocks' | 'relates';
     satisfied_when: 'done' | 'merged' | 'verified' | null;
+    reason: string | null;
   }[];
   const edges: LinkEdge[] = [];
   for (const l of rows) {
     if (mode === 'among' && !(ids.has(l.from_id) && ids.has(l.to_id))) continue;
     edges.push({
       link_id: l.id,
+      reason: l.reason,
       from: l.from_id,
       to: l.to_id,
       type: l.type,
