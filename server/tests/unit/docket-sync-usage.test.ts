@@ -139,7 +139,10 @@ const cli = (...args: string[]) =>
 
 const savedState = () =>
   JSON.parse(readFileSync(join(dir, 'state', 'state.json'), 'utf8')) as {
-    sources: Record<string, { state: { files?: Record<string, unknown> }; last_error: unknown }>;
+    sources: Record<
+      string,
+      { state: { files?: Record<string, unknown>; next?: string }; last_error: unknown }
+    >;
   };
 const filesTracked = () => Object.keys(savedState().sources.usage?.state.files ?? {}).length;
 const everything = () =>
@@ -244,17 +247,20 @@ describe('the real usage source under the runner', () => {
     failPosts = true;
     expect((await cli('once')).code).toBe(1);
     expect(filesTracked()).toBe(0);
+    expect(savedState().sources.usage!.state.next).toBeUndefined();
     expect(savedState().sources.usage!.last_error).toBe('docket_error');
 
     failPosts = false;
     expect((await cli('once')).code).toBe(0);
     expect(filesTracked()).toBe(1);
+    expect(savedState().sources.usage!.state.next).toBe('old');
     expect(savedState().sources.usage!.last_error).toBeNull();
     expect(posts.at(-1)!.records).toHaveLength(2);
 
     // Nothing new in the log: the saved offset means nothing is sent again.
     expect((await cli('once')).code).toBe(0);
     expect(posts.at(-1)!.records).toEqual([]);
+    expect(savedState().sources.usage!.state.next).toBe('recent');
 
     // One new line: only that one is sent.
     writeLog(
