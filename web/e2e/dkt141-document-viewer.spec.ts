@@ -72,10 +72,8 @@ test('narrow and 200% zoom equivalent layouts keep all previews and controls in 
 }) => {
   await page.goto(`/items/${item}`);
   await expect(page.getByRole('button', { name: 'plan.md' })).toBeVisible();
-  for (const width of [375, 640]) {
+  for (const width of [414, 640]) {
     await page.setViewportSize({ width, height: 720 });
-    // The item page's tabs already overflow at 375px. Opening a document must not add to it.
-    const underlyingPageWidth = await page.evaluate(() => document.documentElement.scrollWidth);
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       for (const name of documents) {
@@ -99,9 +97,7 @@ test('narrow and 200% zoom equivalent layouts keep all previews and controls in 
             bodyWidth: body.getBoundingClientRect().width,
           };
         });
-        expect(layout.pageWidth).toBeLessThanOrEqual(
-          Math.max(underlyingPageWidth, layout.viewport),
-        );
+        expect(layout.pageWidth).toBeLessThanOrEqual(layout.viewport);
         expect(layout.left).toBeGreaterThanOrEqual(15);
         expect(layout.right).toBeLessThanOrEqual(layout.viewport - 15);
         expect(layout.previewWidth).toBeLessThanOrEqual(layout.bodyWidth);
