@@ -28,7 +28,6 @@ import {
   type ItemDetailResponse,
   type ItemSummary,
   type ItemWait,
-  type LeadParked,
   type WaitingOn,
   type WorkResponse,
 } from '@docket/shared';
@@ -36,11 +35,14 @@ import type { Db } from '../db/client.js';
 import { checkInRoute, checkInScan, type CheckInRoute } from './check-ins.js';
 import { currentActivityOf, observationsOf, type ActivityObservation } from './current-activity.js';
 import { producerPresence } from './epic-producer.js';
-import { OPEN_STORED_SQL, type RunRow, type RunWindows } from './model.js';
+import { BlockIndex, OPEN_STORED_SQL, type RunRow, type RunWindows } from './model.js';
+import { parkInfo } from './recovery-model.js';
+import { producersByItem } from './run-activity.js';
 import { waitCoordinator } from './wait.js';
 
 /** What the card needs from the lead run, read once per response. */
 export interface RunFacts {
+  id: string;
   item_id: string;
   state: string;
   current: CurrentActivity;
@@ -49,16 +51,55 @@ export interface RunFacts {
   last_signal_kind: string;
   waiting_on: WaitingOn | null;
   parked_at: string | null;
+  /** A parked run whose wait has cleared (recovery-model.ts `parkInfo`). */
+  resume_ready: boolean;
   producer: string | null;
   updated_at: string;
 }
 
-/** The item fields the reading uses: Work rows, epic cards, map children and detail all have them. */
-export type ActivitySubject = Pick<ItemSummary, 'id' | 'status' | 'lead'> & {
+/**
+ * The item fields the reading uses, which every surface has: Work rows, epic
+ * cards, map children, 1-hop cards and the item itself. Everything else
+ * (park, producer, problems) comes from `ActivityFacts`, read from the
+ * database the same way for every surface, so they can't disagree (FR-010).
+ */
+export type ActivitySubject = Pick<ItemSummary, 'id' | 'type' | 'status' | 'lead'> & {
   wait?: ItemWait | undefined;
-  lead_parked?: LeadParked | null | undefined;
-  producer?: { name: string; between_workers: boolean } | undefined;
 };
+
+/** Everything the reading needs beyond the subject, read once per response. */
+export interface ActivityFacts {
+  runs: ReadonlyMap<string, RunFacts>;
+  triage: ReadonlyMap<string, Triage>;
+  /** Lead runs quiet as declared (DKT-136 `checkInScan` calm): a picked-up handoff among them. */
+  calm: ReadonlySet<string>;
+  /** Each item's producer, and whether the story is between workers (run-activity.ts). */
+  producers: ReadonlyMap<string, { name: string; between_workers: boolean }>;
+}
+
+export function activityFactsOf(
+  db: Db,
+  config: { liveWindowMs: number; staleAfterMs: number; producerGraceMs: number },
+  now: string,
+  subjects: readonly Pick<ItemSummary, 'id' | 'lead'>[],
+): ActivityFacts {
+  const windows: RunWindows = {
+    liveWindowMs: config.liveWindowMs,
+    staleAfterMs: config.staleAfterMs,
+  };
+  const { triage, calm } = triageOf(
+    db,
+    now,
+    config,
+    subjects.map((s) => s.id),
+  );
+  return {
+    runs: runFactsOf(db, windows, now, leadRunIds(subjects)),
+    triage,
+    calm,
+    producers: producersByItem(db),
+  };
+}
 
 const placeholders = (n: number) => `(${Array.from({ length: n }, () => '?').join(', ')})`;
 
@@ -88,8 +129,10 @@ export function runFactsOf(
   const rows = db.sqlite
     .prepare(`SELECT * FROM runs WHERE id IN ${placeholders(ids.length)}`)
     .all(...ids) as RunRow[];
+  const index = rows.some((r) => r.state === 'parked') ? new BlockIndex(db) : null;
   for (const row of rows) {
     out.set(row.id, {
+      id: row.id,
       item_id: row.item_id,
       state: row.state,
       current: currentActivityOf(row, windows, now),
@@ -98,6 +141,7 @@ export function runFactsOf(
       last_signal_kind: row.last_signal_kind,
       waiting_on: parse<WaitingOn>(row.waiting_on),
       parked_at: row.parked_at,
+      resume_ready: index ? parkInfo(db, row, now, index).resume_ready : false,
       producer: row.producer,
       updated_at: row.updated_at,
     });
@@ -124,11 +168,12 @@ export function triageOf(
   now: string,
   config: { liveWindowMs: number; staleAfterMs: number; producerGraceMs: number },
   itemIds: readonly string[],
-): Map<string, Triage> {
+): { triage: Map<string, Triage>; calm: Set<string> } {
   const out = new Map<string, Triage>();
   const ids = [...new Set(itemIds)];
-  if (ids.length === 0) return out;
-  for (const o of checkInScan(db, now, config, new Set(ids)).overdue) {
+  if (ids.length === 0) return { triage: out, calm: new Set() };
+  const scan = checkInScan(db, now, config, new Set(ids));
+  for (const o of scan.overdue) {
     out.set(o.run.item_id, {
       kind: o.pickup ? 'missed_pickup' : 'check_in_overdue',
       since: o.due_at,
@@ -159,7 +204,7 @@ export function triageOf(
     });
     out.set(r.item_id, { kind: 'failed_run', since: r.updated_at, actor: route.actor });
   }
-  return out;
+  return { triage: out, calm: scan.calm };
 }
 
 /** Line 2's triage owner: who checks first (DKT-136's route). */
@@ -351,14 +396,11 @@ function dependencyLines(wait: ItemWait): {
 }
 
 /** What a deliberate hold waits on, in fixed words, and who moves it. */
-function holdLines(
-  facts: RunFacts,
-  parked: LeadParked | null | undefined,
-): { text: string; next: CardActivityPart | null } {
+function holdLines(facts: RunFacts): { text: string; next: CardActivityPart | null } {
   if (facts.state === 'needs_input')
     return { text: 'On hold · your answer', next: { text: 'owner next' } };
-  if (parked?.resume_ready) return { text: 'On hold · can resume', next: { text: 'worker next' } };
-  const w = parked?.waiting_on ?? facts.waiting_on ?? {};
+  if (facts.resume_ready) return { text: 'On hold · can resume', next: { text: 'worker next' } };
+  const w = facts.waiting_on ?? {};
   const item = itemRef(w.items?.[0]);
   if (item) return { text: `On hold · for ${item}`, next: { text: `${item} next` } };
   if (w.items?.length) return { text: 'On hold · another item', next: null };
@@ -373,11 +415,12 @@ function holdLines(
 /** The reading for one item, or null when it has no run and no wait to describe. */
 export function cardActivityOf(
   subject: ActivitySubject,
-  runs: ReadonlyMap<string, RunFacts>,
+  facts: ActivityFacts,
   github: CardGithub | null | undefined,
   now: string,
-  triage: ReadonlyMap<string, Triage> = new Map(),
 ): CardActivity | null {
+  const { runs, triage } = facts;
+  const producer = facts.producers.get(subject.id);
   const docket: CardActivityPart = { text: 'Docket', age: now };
   const make = (
     kind: CardActivityKind,
@@ -398,8 +441,8 @@ export function cardActivityOf(
   };
 
   const lead = subject.lead;
-  const facts = lead ? runs.get(lead.run_id) : undefined;
-  const ownFacts = facts && facts.item_id === subject.id ? facts : undefined;
+  const leadFacts = lead ? runs.get(lead.run_id) : undefined;
+  const ownFacts = leadFacts && leadFacts.item_id === subject.id ? leadFacts : undefined;
   const wait = subject.wait;
 
   // 1. A held project or decision, and a Blocked dependency keep their priority (§5.40).
@@ -415,7 +458,7 @@ export function cardActivityOf(
   }
 
   const current = ownFacts?.current;
-  const producerNext = ownFacts?.producer || subject.producer ? { text: 'producer next' } : null;
+  const producerNext = ownFacts?.producer || producer ? { text: 'producer next' } : null;
 
   // 2. The run's own actionable problem: DKT-136's Blocked Problems, with their triage owner.
   const problem = triage.get(subject.id);
@@ -438,19 +481,29 @@ export function cardActivityOf(
       ],
     );
   }
-  if (lead && (lead.run_state === 'failed' || ownFacts?.state === 'failed')) {
-    return make(
-      'blocked',
-      { text: 'Blocked · run failed' },
-      [
-        { text: 'Docket', age: ownFacts?.updated_at ?? now },
-        producerNext ?? { text: 'owner next' },
-      ],
-      ownFacts,
-    );
-  }
   if (ownFacts && current?.state === 'overdue') {
     const handoff = current.phase === 'handoff';
+    // DKT-136: someone worked on the ticket since the handoff, so the producer picked it up.
+    if (handoff && !problem && facts.calm.has(ownFacts.id)) {
+      return make(
+        'waiting',
+        { text: 'Handoff picked up' },
+        [
+          {
+            text: current.source ? SOURCE_WORDS[current.source] : 'Agent claim',
+            ...(current.at ? { age: current.at } : {}),
+          },
+          producerNext,
+        ],
+        ownFacts,
+        [
+          {
+            label: 'Action',
+            text: 'Picked up: someone has worked on the ticket since the handoff',
+          },
+        ],
+      );
+    }
     const source = current.source ? SOURCE_WORDS[current.source] : 'Agent claim';
     return make(
       'overdue',
@@ -467,9 +520,7 @@ export function cardActivityOf(
           label: 'Action',
           text: problem
             ? TRIAGE_ACTION[problem.actor]
-            : handoff
-              ? 'No producer action raised: picked up since, or the project is paused'
-              : 'Producer or coordinator: check on the agent before asking the owner',
+            : 'No producer action raised: the project is paused or the lease ran out',
         },
       ],
     );
@@ -477,14 +528,14 @@ export function cardActivityOf(
 
   // 3. A deliberate hold: parked, or a question for the owner.
   if (ownFacts && current?.state === 'on_hold') {
-    const hold = holdLines(ownFacts, subject.lead_parked);
+    const hold = holdLines(ownFacts);
     return make(
       'on_hold',
       { text: hold.text },
       [
         {
           text: 'Docket',
-          age: subject.lead_parked?.since ?? ownFacts.parked_at ?? ownFacts.updated_at,
+          age: ownFacts.parked_at ?? ownFacts.updated_at,
         },
         hold.next,
       ],
@@ -506,7 +557,9 @@ export function cardActivityOf(
 
   // Between workers: the producer holds the story until its next worker claims it.
   if (!lead) {
-    if (subject.producer?.between_workers)
+    // An epic's activity is its producer's lead run; without one, its tickets speak for it.
+    if (subject.type === 'Epic') return null;
+    if (producer?.between_workers)
       return make('waiting', { text: 'Waiting on producer' }, [docket, { text: 'producer next' }]);
     // Handed to the owner: the review is the next step, not an unknown agent.
     if (subject.status === 'review')
@@ -594,7 +647,10 @@ export function cardActivityOf(
       { text: 'Current activity unknown' },
       [
         { text: SOURCE_WORDS[declared.source], age: declared.at },
-        declared.due_at ? { text: 'check-in late' } : producerNext,
+        // Late only in the overdue branch above: a check-in still ahead, or already met, isn't.
+        declared.due_at && Date.parse(declared.due_at) > Date.parse(now)
+          ? { text: 'check-in', clock: declared.due_at }
+          : producerNext,
       ],
       ownFacts,
     );
@@ -627,16 +683,15 @@ export function leadRunIds(subjects: readonly Pick<ItemSummary, 'lead'>[]): stri
 /** Work: every row and epic card, plus an epic's first live child. */
 export function withCardActivity(
   work: WorkResponse,
-  runs: ReadonlyMap<string, RunFacts>,
+  facts: ActivityFacts,
   github: { tickets: Map<string, CardGithub>; epics: Map<string, CardGithub> } | null,
   now: string,
-  triage: ReadonlyMap<string, Triage> = new Map(),
 ): WorkResponse {
   const items = work.items.map((item) => {
     const gh = github ? (github.tickets.get(item.id) ?? null) : item.github;
     return {
       ...item,
-      activity: cardActivityOf(item, runs, gh, now, triage),
+      activity: cardActivityOf(item, facts, gh, now),
       ...(github ? { github: gh } : {}),
     };
   });
@@ -656,7 +711,7 @@ export function withCardActivity(
     const gh = github ? (github.epics.get(epic.id) ?? null) : epic.github;
     return {
       ...epic,
-      activity: cardActivityOf(epic, runs, gh, now, triage),
+      activity: cardActivityOf(epic, facts, gh, now),
       child_activity: childActivity.get(epic.id) ?? null,
       ...(github ? { github: gh } : {}),
     };
@@ -667,32 +722,29 @@ export function withCardActivity(
 /** Item detail: the item itself, an epic's children (its map) and the 1-hop neighbours. */
 export function withDetailActivity(
   detail: ItemDetailResponse,
-  runs: ReadonlyMap<string, RunFacts>,
+  facts: ActivityFacts,
   github: Map<string, CardGithub> | null,
   now: string,
-  triage: ReadonlyMap<string, Triage> = new Map(),
 ): ItemDetailResponse {
   const gh = (id: string) => github?.get(id) ?? null;
   const item = detail.item;
   const subject: ActivitySubject = {
     id: item.id,
+    type: item.type,
     status: item.status,
     lead: item.lead,
     ...(detail.item_wait ? { wait: detail.item_wait } : {}),
-    ...(item.producer_hold && !item.lead
-      ? { producer: { name: item.producer_hold.producer, between_workers: true } }
-      : {}),
   };
   return {
     ...detail,
-    card_activity: cardActivityOf(subject, runs, gh(item.id), now, triage),
+    card_activity: cardActivityOf(subject, facts, gh(item.id), now),
     children: detail.children.map((c) => ({
       ...c,
-      activity: cardActivityOf(c, runs, gh(c.id), now, triage),
+      activity: cardActivityOf(c, facts, gh(c.id), now),
     })),
     outside: detail.outside.map((o) => ({
       ...o,
-      activity: cardActivityOf(o, runs, gh(o.id), now, triage),
+      activity: cardActivityOf(o, facts, gh(o.id), now),
     })),
   };
 }

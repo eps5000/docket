@@ -980,6 +980,7 @@
   position: relative;
   font-size: 12px;
 }
+.tl .epiccard-wrap > .wa-details,
 .tl .tcw > .wa-details,
 .tl td .wa-details {
   padding: 2px 4px 4px;

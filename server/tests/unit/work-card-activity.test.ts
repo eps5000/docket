@@ -148,10 +148,80 @@ describe('the state matrix on Work, Map and item detail', () => {
     d.write(d.agent('codex', { label: 'producer' }), (w, s) =>
       s.evidence.addNote(w, { id: 'RCP-17', text: 'Picked up the merge.' }),
     );
-    expect(lines(reading('RCP-17'))).toMatchObject({
-      kind: 'overdue',
-      line2: ['Agent claim', 'pickup late'],
+    // DKT-136 sees it picked up; the card says so instead of "Waiting on producer".
+    expect(lines(reading('RCP-17'))).toEqual({
+      kind: 'waiting',
+      live: false,
+      line1: 'Handoff picked up',
+      line2: ['Agent claim'],
     });
+  });
+
+  it('quiet work inside its check-in shows the check-in time, never "late" (review finding 1a)', () => {
+    declare('implementing', 30);
+    d.clock.advance(minutes(5));
+    const a = reading('RCP-17');
+    expect(lines(a)).toEqual({
+      kind: 'unknown',
+      live: false,
+      line1: 'Current activity unknown',
+      line2: ['Agent claim', 'check-in'],
+    });
+    expect(a!.line2[1]!.clock).toBe(new Date(d.clock.now().getTime() + minutes(25)).toISOString());
+  });
+
+  it('a check-in met by a later signal is not late (review finding 1b)', () => {
+    declare('implementing', 10);
+    d.clock.advance(minutes(12));
+    observe();
+    d.clock.advance(minutes(5));
+    const a = reading('RCP-17');
+    expect(lines(a)).toEqual({
+      kind: 'unknown',
+      live: false,
+      line1: 'Current activity unknown',
+      line2: ['Agent claim'],
+    });
+    expect(JSON.stringify(a!.line2)).not.toContain('late');
+  });
+
+  it('a park whose wait has cleared reads the same on Work, the item page and the map (finding 2)', () => {
+    const until = new Date(d.clock.now().getTime() + minutes(2)).toISOString();
+    d.write(worker, (w, s) =>
+      s.runs.park(w, { run_id: runId, reason: 'Wait a moment', waiting_on: { until } } as never),
+    );
+    d.clock.advance(minutes(5));
+    expect(lines(reading('RCP-17'))).toEqual({
+      kind: 'on_hold',
+      live: false,
+      line1: 'On hold · can resume',
+      line2: ['Docket', 'worker next'],
+    });
+  });
+
+  it('a story between workers reads the same on Work, the item page and the map (finding 3)', () => {
+    d.write(worker, (w, s) => s.runs.release(w, { id: 'RCP-17', run_id: runId, reason: 'x' }));
+    const producer = d.agent('codex', { label: 'p-claim' });
+    const id = d.write(producer, (w, s) =>
+      s.runs.claim(w, { id: 'RCP-17', agent_label: 'w2', producer: 'p1' }),
+    ).run_id;
+    d.write({ ...producer, run_id: id }, (w, s) =>
+      s.runs.release(w, { id: 'RCP-17', run_id: id, reason: 'Slice done' }),
+    );
+    expect(lines(reading('RCP-17'))).toEqual({
+      kind: 'waiting',
+      live: false,
+      line1: 'Waiting on producer',
+      line2: ['Docket', 'producer next'],
+    });
+  });
+
+  it('an epic with no lead of its own has no reading; its tickets speak for it (LOW 5)', () => {
+    const work = d.services.views.work(d.read(), { scope: 'all', layout: 'board' } as never);
+    const epic = work.epics.find((e) => e.id === 'RCP-1')!;
+    expect(epic.lead).toBeNull();
+    expect(epic.activity).toBeNull();
+    expect(d.services.views.itemDetail(d.read(), { id: 'RCP-1' }).card_activity).toBeNull();
   });
 
   it('an overdue check-in reads unknown and late, without the live mark', () => {

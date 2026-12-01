@@ -39,15 +39,8 @@ import { createUsageService } from './usage.js';
 import { createUndoService } from './undo.js';
 import { createViewsService } from './views.js';
 import { pendingReviewMoves } from './human-review.js';
-import { windowsOf } from './model.js';
 import { cardGithubOf } from './sync.js';
-import {
-  leadRunIds,
-  runFactsOf,
-  triageOf,
-  withCardActivity,
-  withDetailActivity,
-} from './work-card-activity.js';
+import { activityFactsOf, withCardActivity, withDetailActivity } from './work-card-activity.js';
 
 /** Replace some methods of some services (tests only). */
 export type ServiceOverrides = { [K in keyof Services]?: Partial<Services[K]> };
@@ -74,9 +67,9 @@ export function createServices(
       // DKT-135: one activity reading for Work, Map and item detail (work-card-activity.ts).
       work: (read, query) => {
         const work = baseViews.work(read, query);
-        const runs = runFactsOf(read.db, windowsOf(deps.config), read.now, [
-          ...leadRunIds(work.items),
-          ...leadRunIds(work.epics),
+        const facts = activityFactsOf(read.db, deps.config, read.now, [
+          ...work.items,
+          ...work.epics,
         ]);
         const github = cardGithubOf(
           read.db,
@@ -84,29 +77,19 @@ export function createServices(
           work.items.map((item) => item.id),
           work.epics.map((epic) => epic.id),
         );
-        const triage = triageOf(read.db, read.now, deps.config, [
-          ...work.items.map((item) => item.id),
-          ...work.epics.map((epic) => epic.id),
-        ]);
-        return withCardActivity(work, runs, github, read.now, triage);
+        return withCardActivity(work, facts, github, read.now);
       },
       itemDetail: (read, query) => {
         const detail = baseViews.itemDetail(read, query);
         const subjects = [detail.item, ...detail.children, ...detail.outside];
-        const runs = runFactsOf(read.db, windowsOf(deps.config), read.now, leadRunIds(subjects));
+        const facts = activityFactsOf(read.db, deps.config, read.now, subjects);
         const github = cardGithubOf(
           read.db,
           read.now,
           subjects.map((s) => s.id),
           [],
         ).tickets;
-        const triage = triageOf(
-          read.db,
-          read.now,
-          deps.config,
-          subjects.map((s) => s.id),
-        );
-        return withDetailActivity(detail, runs, github, read.now, triage);
+        return withDetailActivity(detail, facts, github, read.now);
       },
       // DKT-60 FR-107: agents' pending review moves are cards on Needs you, counted as for you.
       needsYou: (read, query) => {

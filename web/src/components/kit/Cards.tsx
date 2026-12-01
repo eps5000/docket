@@ -304,6 +304,7 @@ export function EpicCard({
         {/* Decision 64: the open bugs holding its release. */}
         {epic.release && <EpicReleaseNote release={epic.release} />}
       </Link>
+      {epic.activity && <ActivityDetails activity={epic.activity} subject={epic.id} />}
       <GithubCiLinks github={epic.github} />
     </div>
   );
