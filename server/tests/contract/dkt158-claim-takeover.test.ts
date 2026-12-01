@@ -217,25 +217,48 @@ describe('a safe takeover (DKT-158)', () => {
     expectConflict(await h!.call('heartbeat', { run_id: s.worker }, h!.b));
   });
 
-  it('uses the workspace record when the host helper has no facts', async () => {
+  it('without host facts, the holder’s own old clean report doesn’t count: triage', async () => {
     const s = await setup({ clean: true });
     h!.server.clock.advance(2 * HOUR + MIN);
-    expectOk(await takeOver(await s.producer()));
-    expect(status('RCP-16')).toBe('ready');
-    expect(events('note.added', 'RCP-16').at(-1)!.summary).toContain('(workspace record)');
+    const err = expectRefused(await takeOver(await s.producer()), 'takeover_needs_triage', [
+      'unknown_worktree',
+    ]);
+    expect(err.details?.worktree).toMatchObject({ state: 'unknown', source: 'record' });
+  });
+
+  it('refuses exit and release_story with take_over', async () => {
+    const s = await setup();
+    h!.server.clock.advance(2 * HOUR + MIN);
+    hostFacts(0, 0);
+    const producer = await s.producer();
+    for (const extra of [{ release_story: true }, { exit: { outcome: 'complete' } }]) {
+      const err = expectValidation(
+        await h!.call('release_lead', {
+          id: 'RCP-16',
+          run_id: producer,
+          reason: 'Its worker is gone.',
+          take_over: true,
+          ...extra,
+        }),
+      );
+      expect(err.message).toContain("exit and release_story don't apply");
+    }
+    expect(status('RCP-16')).toBe('progress');
   });
 
   it('takes over a holder whose lease ran out before the sweeper ended it', async () => {
-    const s = await setup({ clean: true, park: false });
+    const s = await setup({ park: false });
     h!.server.clock.advance(2 * HOUR + MIN);
+    hostFacts(0, 0);
     expectOk(await takeOver(await s.producer()));
     expect(run(s.worker).state).toBe('interrupted');
     expect(events('claim.released', 'RCP-16').at(-1)!.summary).toContain('(stale lease expired)');
   });
 
   it('takes over sooner when a fresh Orca audit says the holder’s worker is lost', async () => {
-    const s = await setup({ clean: true });
+    const s = await setup();
     h!.server.clock.advance(10 * MIN);
+    hostFacts(0, 0);
     const producer = await s.producer();
     expectRefused(await takeOver(producer), 'takeover_risky', ['recent_activity']);
     sql()
@@ -268,8 +291,9 @@ describe('a safe takeover (DKT-158)', () => {
 
 describe('risky takeovers are refused with takeover_risky (DKT-158)', () => {
   it('a requester who is not the epic’s recorded producer', async () => {
-    const s = await setup({ clean: true });
+    const s = await setup();
     h!.server.clock.advance(2 * HOUR + MIN);
+    hostFacts(0, 0);
     await s.producer();
     // Another agent with a live run of its own, on an epic it may claim.
     const other = runIdOf(
@@ -285,9 +309,39 @@ describe('risky takeovers are refused with takeover_risky (DKT-158)', () => {
     expect(rejected.summary).toContain('takeover_risky: not_epic_producer');
   });
 
+  it('the producer of another epic', async () => {
+    await setup();
+    h!.server.clock.advance(2 * HOUR + MIN);
+    hostFacts(0, 0);
+    expectOk(
+      await h!.call(
+        'update_item',
+        { id: 'RCP-2', expected_version: version('RCP-2'), producer: 'rcp-2-producer' },
+        h!.b,
+      ),
+    );
+    const other = runIdOf(
+      await h!.call('claim_lead', { id: 'RCP-2', agent_label: 'rcp-2-producer' }, h!.b),
+    );
+    expectRefused(await takeOver(other, h!.b), 'takeover_risky', ['not_epic_producer']);
+  });
+
+  it('a borrowed run_id: the producer’s run from another session is refused', async () => {
+    const s = await setup();
+    h!.server.clock.advance(2 * HOUR + MIN);
+    hostFacts(0, 0);
+    const producer = await s.producer();
+    // Same client, another MCP session, passing the producer's run_id (visible in reads).
+    const borrower = await h!.connect({ name: 'claude-code', version: '1.0.3' });
+    expectToolError(await takeOver(producer, borrower), 'forbidden');
+    expect(status('RCP-16')).toBe('progress');
+    expect(run(s.worker).state).toBe('parked');
+  });
+
   it('a live holder (and so recent activity)', async () => {
-    const s = await setup({ clean: true, park: false });
+    const s = await setup({ park: false });
     h!.server.clock.advance(20 * MIN);
+    hostFacts(0, 0);
     const err = expectRefused(await takeOver(await s.producer()), 'takeover_risky', [
       'live_holder',
       'recent_activity',
@@ -297,8 +351,9 @@ describe('risky takeovers are refused with takeover_risky (DKT-158)', () => {
   });
 
   it('recent holder activity: parked, but under the threshold', async () => {
-    const s = await setup({ clean: true });
+    const s = await setup();
     h!.server.clock.advance(HOUR + 59 * MIN);
+    hostFacts(0, 0);
     const err = expectRefused(await takeOver(await s.producer()), 'takeover_risky', [
       'recent_activity',
     ]);
@@ -307,8 +362,9 @@ describe('risky takeovers are refused with takeover_risky (DKT-158)', () => {
   });
 
   it('a ticket in Review', async () => {
-    const s = await setup({ clean: true });
+    const s = await setup();
     h!.server.clock.advance(2 * HOUR + MIN);
+    hostFacts(0, 0);
     sql().prepare("UPDATE items SET status = 'review' WHERE id = 'RCP-16'").run();
     const err = expectToolError(await takeOver(await s.producer()), 'takeover_risky');
     expect(err.details?.failed).toEqual(['in_review']);
@@ -316,8 +372,9 @@ describe('risky takeovers are refused with takeover_risky (DKT-158)', () => {
   });
 
   it('a ticket with an open packet', async () => {
-    const s = await setup({ clean: true });
+    const s = await setup();
     h!.server.clock.advance(2 * HOUR + MIN);
+    hostFacts(0, 0);
     sql()
       .prepare(
         "INSERT INTO packets (id, item_id, round, content_hash, created_by, state, created_at, updated_at) VALUES ('pkt_x', 'RCP-16', 1, 'abc', 'codex', 'open', ?, ?)",
@@ -429,9 +486,69 @@ describe('a worktree-only refusal goes to triage (DKT-158)', () => {
     );
   });
 
-  it('with no lead left there is nothing to take over', async () => {
-    const s = await setup({ clean: true });
+  it('fresh host facts saying dirty override a triage clean record; stale ones fall back to it', async () => {
+    const s = await setup();
     h!.server.clock.advance(2 * HOUR + MIN);
+    const producer = await s.producer();
+    const triage = await h!.connect({ name: 'claude-code', version: '1.0.4' });
+    const child = runIdOf(
+      await h!.call(
+        'start_run',
+        { id: 'RCP-16', parent_run_id: s.worker, agent_label: 'rcp-16-triage' },
+        triage,
+      ),
+    );
+    expectOk(
+      await h!.call(
+        'report_commit',
+        { id: 'RCP-16', sha: SHA2, branch: BRANCH, pushed: true, clean: true, run_id: child },
+        triage,
+      ),
+    );
+    h!.server.clock.advance(MIN);
+    hostFacts(1, 0);
+    expectRefused(await takeOver(producer), 'takeover_needs_triage', ['dirty_worktree']);
+    // The host facts age out (10 min) with no newer pass: the triage record decides.
+    h!.server.clock.advance(11 * MIN);
+    expectOk(await h!.call('heartbeat', { run_id: producer }));
+    expectOk(await takeOver(producer));
+    expect(events('note.added', 'RCP-16').at(-1)!.summary).toContain('(workspace record)');
+  });
+
+  it('report_commit clean falls back to the claim’s branch when the workspace has none', async () => {
+    const s = await setup();
+    sql()
+      .prepare("UPDATE runs SET workspace = json_remove(workspace, '$.branch') WHERE id = ?")
+      .run(s.worker);
+    const triage = await h!.connect({ name: 'claude-code', version: '1.0.5' });
+    const child = runIdOf(
+      await h!.call(
+        'start_run',
+        { id: 'RCP-16', parent_run_id: s.worker, agent_label: 'rcp-16-triage' },
+        triage,
+      ),
+    );
+    const wrong = expectValidation(
+      await h!.call(
+        'report_commit',
+        { id: 'RCP-16', sha: SHA2, branch: 'other', pushed: true, clean: true, run_id: child },
+        triage,
+      ),
+    );
+    expect(wrong.message).toContain(`other isn't RCP-16's branch (${BRANCH})`);
+    expectOk(
+      await h!.call(
+        'report_commit',
+        { id: 'RCP-16', sha: SHA2, branch: BRANCH, pushed: true, clean: true, run_id: child },
+        triage,
+      ),
+    );
+  });
+
+  it('with no lead left there is nothing to take over', async () => {
+    const s = await setup();
+    h!.server.clock.advance(2 * HOUR + MIN);
+    hostFacts(0, 0);
     const producer = await s.producer();
     expectOk(await takeOver(producer));
     expectConflict(await takeOver(producer));

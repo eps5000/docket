@@ -50,8 +50,9 @@ function moveWorkspace(
 
 /**
  * DKT-158: `report_commit { clean: true }` needs the caller's own run, `pushed`
- * and the branch, and an active lead on the item whose recorded branch (if any)
- * is that branch. Returns the lead run whose workspace it records.
+ * and the branch, and an active lead on the item whose branch (its workspace
+ * record, else its claim's) is that branch. Returns the lead run whose
+ * workspace it records.
  */
 function cleanTarget(
   w: WriteContext,
@@ -73,8 +74,21 @@ function cleanTarget(
       `${item.id} has no lead claim to record a clean worktree on.`,
     );
   }
-  const branch = storedWorkspace(lead)?.branch;
-  if (branch && branch !== input.branch) {
+  // The lead's branch: its workspace record, else the branch its claim named.
+  const claimed = w.db.sqlite
+    .prepare(
+      `SELECT json_extract(data, '$.branch') AS branch FROM events
+       WHERE type = 'claim.granted' AND json_extract(data, '$.run_id') = ? LIMIT 1`,
+    )
+    .get(lead.id) as { branch: string | null } | undefined;
+  const branch = storedWorkspace(lead)?.branch ?? claimed?.branch ?? null;
+  if (!branch) {
+    fail(
+      'branch',
+      'the lead has no recorded branch',
+      `${item.id}'s lead recorded no branch, so ${input.branch} can't be checked. Ask the owner, with your triage report.`,
+    );
+  } else if (branch !== input.branch) {
     fail(
       'branch',
       `the lead's branch is ${branch}`,

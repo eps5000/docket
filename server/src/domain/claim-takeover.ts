@@ -17,8 +17,10 @@
  * - the ticket isn't in Review and has no open packet;
  * - the holder's worktree is clean with its head pushed: from the host
  *   helper's fresh git facts; only without them, from the run's workspace
- *   record (`dirty: false` and the head pushed), which a triage agent sets
- *   with `report_commit { clean: true }` (evidence.ts).
+ *   record (`dirty: false` and the head pushed), and only when written after
+ *   the holder's last signal: a triage agent's `report_commit { clean: true }`
+ *   (evidence.ts), never the holder's own old report.
+ * - `run_id` is the caller's own run: its client and its MCP session.
  *
  * A refusal lists every failed condition. When the worktree is the only one,
  * it is `takeover_needs_triage` with the path and branch, so the producer
@@ -91,9 +93,11 @@ interface Worktree {
 /**
  * The holder's worktree. The host helper's fresh facts decide (docket-sync's
  * worktrees source reads `git status` and unpushed commits every 3 minutes);
- * the run's workspace record counts only when there are none.
+ * the run's workspace record counts only when there are none, and shows it
+ * clean only when written after the holder's last signal (a triage agent's
+ * `report_commit { clean: true }`), never the holder's own old report.
  */
-function worktreeOf(w: WriteContext, holder: RunRow, item: ItemRow): Worktree {
+function worktreeOf(w: WriteContext, holder: RunRow, item: ItemRow, lastSignal: string): Worktree {
   const facts = workspaceFacts(w.db, [holder], new Map());
   const ws = facts.merged;
   const path = ws.path ?? null;
@@ -128,12 +132,13 @@ function worktreeOf(w: WriteContext, holder: RunRow, item: ItemRow): Worktree {
     };
   }
   const head = ws.head_sha ?? null;
+  const verified = !!ws.updated_at && ms(ws.updated_at) > ms(lastSignal);
   const state =
     ws.dirty === true
       ? 'dirty'
       : head && facts.unpushed_commits !== null && facts.unpushed_commits > 0
         ? 'unpushed'
-        : ws.dirty === false && head && facts.unpushed_commits === 0
+        : verified && ws.dirty === false && head && facts.unpushed_commits === 0
           ? 'clean'
           : 'unknown';
   return { state, path, branch, head_sha: head, source: ws.updated_at ? 'record' : null };
@@ -162,15 +167,19 @@ function orcaSaysGone(holder: RunRow, now: string): boolean {
   );
 }
 
-/** Is the requesting run the epic's recorded producer? By label, normalised, or by session. */
+/** Is the requesting run the epic's recorded producer? By its label, normalised, or its session. */
 function isRecordedProducer(w: WriteContext, epicId: string | null, requester: RunRow): boolean {
   if (!epicId) return false;
   const producer = epicProducer(w.db, epicId);
   if (!producer || producer.source !== 'recorded') return false;
-  const label = requester.label ?? w.actor.label ?? null;
-  if (label && normaliseLabel(label) === normaliseLabel(producer.name)) return true;
-  const sessions = [requester.session_id, w.actor.session_id].filter((s): s is string => !!s);
-  return !!producer.session && sessions.some((s) => sessionFingerprint(s) === producer.session);
+  if (requester.label && normaliseLabel(requester.label) === normaliseLabel(producer.name)) {
+    return true;
+  }
+  return (
+    !!producer.session &&
+    !!requester.session_id &&
+    sessionFingerprint(requester.session_id) === producer.session
+  );
 }
 
 /** A refused takeover: rolled back with the call, so the adapter records it in a write of its own. */
@@ -207,6 +216,20 @@ export function takeOver(
   opts: { takeoverAfterMs: number; summary: (id: string) => ItemSummary },
 ): ItemSummary {
   const item = requireItem(w.db, input.id) as unknown as ItemRow;
+  if (input.exit || input.release_story !== undefined) {
+    throw new ToolError(
+      'validation',
+      `take_over ends another lead's run, so exit and release_story don't apply. Leave them out.`,
+      {
+        details: {
+          fields: {
+            ...(input.exit ? { exit: 'not with take_over' } : {}),
+            ...(input.release_story !== undefined ? { release_story: 'not with take_over' } : {}),
+          },
+        },
+      },
+    );
+  }
   const requester = getRun(w.db, input.run_id);
   if (!requester) {
     throw new ToolError(
@@ -214,7 +237,13 @@ export function takeOver(
       `No run ${input.run_id}. Pass your own live run as run_id to take over ${item.id}.`,
     );
   }
-  if (w.actor.kind === 'agent' && w.actor.client !== requester.client) {
+  // The run must be the caller's own: same client and the MCP session that started it.
+  if (
+    w.actor.kind === 'agent' &&
+    (w.actor.client !== requester.client ||
+      !w.actor.session_id ||
+      requester.session_id !== w.actor.session_id)
+  ) {
     throw new ToolError(
       'forbidden',
       `Run ${requester.id} isn't yours. Pass your own live run as run_id to take over ${item.id}.`,
@@ -245,7 +274,7 @@ export function takeOver(
   const silentMs = ms(w.now) - ms(lastSignal);
   const waitMs = gone ? 0 : opts.takeoverAfterMs;
   const live = holder.state !== 'parked' && !leaseExpired(holder, w.now);
-  const tree = worktreeOf(w, holder, item);
+  const tree = worktreeOf(w, holder, item, lastSignal);
   const failed = TAKEOVER_FAILURES.filter((f) => {
     switch (f) {
       case 'not_epic_producer':
