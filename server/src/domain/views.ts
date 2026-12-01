@@ -154,6 +154,9 @@ import {
   type RecoveryConfig,
 } from './recovery-model.js';
 import { hostGitFactsFor, hostGitState } from './host-git.js';
+import { checkInRoute, checkInText, overdueCheckIns, type OverdueCheckIn } from './check-ins.js';
+import { producerPresence } from './epic-producer.js';
+import type { Config } from '../config.js';
 
 type Scope = 'all' | string;
 
@@ -481,10 +484,12 @@ interface ProblemsInput {
   backupError: string | null;
   /** Decision 41: the nightly backup failed or is overdue. */
   backupTrouble: BackupTrouble | null;
-  /** The recovery thresholds (BUILD_SPEC §5.16). */
-  config: RecoveryConfig;
+  /** The recovery thresholds (BUILD_SPEC §5.16), and DKT-136's producer grace. */
+  config: RecoveryConfig & Pick<Config, 'producerGraceMs'>;
   /** Agent files changed outside Docket (decision 30), already scoped. */
   drift: Problem[];
+  /** DKT-136: lead runs whose declared check-in passed, already scoped and routed. */
+  checkIns: OverdueCheckIn[];
 }
 
 /** `RCP-12, RCP-13`, `the coordinator`, `a person`: what a parked run waits on. */
@@ -954,6 +959,7 @@ function problemsOf({
   backupTrouble,
   config,
   drift,
+  checkIns,
 }: ProblemsInput): Problem[] {
   const { index, items, now } = s;
   const base = { related: [] as string[], link_id: null, run_id: null, resource_ids: [] };
@@ -963,9 +969,31 @@ function problemsOf({
   const title = (id: string) => items.get(id)?.title ?? null;
   const sql = s.db.sqlite;
 
+  // DKT-136: an overdue check-in goes to the producer first, and is the one problem for its
+  // run: a lead silent past its own check-in is that problem, not a stale run for the owner.
+  const overdue = new Set(checkIns.map((o) => o.run.id));
+  for (const o of checkIns) {
+    const checkIn = checkInText(o, now);
+    push({
+      ...base,
+      kind: o.pickup ? 'missed_pickup' : 'check_in_overdue',
+      id: `${o.pickup ? 'missed_pickup' : 'check_in_overdue'}:${o.run.id}`,
+      item_id: o.run.item_id,
+      title: title(o.run.item_id),
+      reason: `${o.pickup ? 'Blocked: handoff not picked up' : 'Check-in overdue'} · ${checkIn} · next: ${o.route.name ?? 'you'}`,
+      run_id: o.run.id,
+      reached_you: o.route.reached,
+      explanation: (o.pickup ? explain.missed_pickup : explain.check_in_overdue)({
+        item: o.run.item_id,
+        checkIn,
+        route: o.route,
+      }),
+    });
+  }
+
   // Stale lead runs: unknown, never finished (Principle III).
   const staleRuns = runs.open.filter(
-    (r) => r.is_lead === 1 && displayRunState(r, s.windows, now) === 'stale',
+    (r) => r.is_lead === 1 && !overdue.has(r.id) && displayRunState(r, s.windows, now) === 'stale',
   );
   const rejected = new Map<string, string>();
   if (staleRuns.length > 0) {
@@ -1024,19 +1052,30 @@ function problemsOf({
     });
   }
 
-  // Failed lead runs nobody has picked up.
+  // Failed lead runs nobody has picked up. DKT-136: the epic's producer triages first.
   for (const r of failedRuns(s, runs)) {
+    const item = items.get(r.item_id);
+    const route = checkInRoute({
+      item: r.item_id,
+      producer: item?.epic_id ? producerPresence(s.db, item.epic_id, now) : null,
+      coordinator: item ? waitCoordinator(s.db, r, item.project_key) : null,
+      since: r.updated_at,
+      now,
+      graceMs: config.producerGraceMs,
+    });
     push({
       ...base,
       kind: 'failed_run',
       id: `failed_run:${r.id}`,
       item_id: r.item_id,
       title: title(r.item_id),
-      reason: `${r.error ? `Run failed: ${sentence(r.error)}` : 'Run failed.'} Nothing retries automatically.`,
+      reason: `${r.error ? `Run failed: ${sentence(r.error)}` : 'Run failed.'} Nothing retries automatically · Blocked · next: ${route.name ?? 'you'}`,
       run_id: r.id,
+      reached_you: route.reached,
       explanation: explain.failed_run({
         item: r.item_id,
         error: r.error ? sentence(r.error) : null,
+        route,
       }),
     });
   }
@@ -1561,6 +1600,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
       backupTrouble: backupTroubleOf(r),
       config: deps.config,
       drift: driftProblems(r.db, s.inScope, scope === 'all'),
+      checkIns: overdueCheckIns(r.db, r.now, deps.config, new Set(s.items.keys())),
     });
     const radar = radarProblems(
       r.db,

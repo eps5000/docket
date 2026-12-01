@@ -67,6 +67,7 @@ import {
 } from '../domain/wait.js';
 import { classifyLegacyOverlaps, expirePartLeases } from '../domain/shared-changes.js';
 import { checkProjectWorktrees } from '../domain/worktree-check.js';
+import { applyCheckInAlerts, planCheckInAlerts } from '../domain/check-ins.js';
 import { SYSTEM_ACTOR } from '../domain/write.js';
 import type { Runtime } from '../runtime.js';
 
@@ -191,6 +192,20 @@ export function waitCheckOnce(runtime: Runtime): {
 }
 
 /**
+ * DKT-136 (check-ins.ts): announce each overdue check-in once, so a producer
+ * waiting on the change feed wakes within two minutes and the relay can point
+ * the run's coordinator at it. Database only; finding nothing new writes nothing.
+ */
+export function checkInOnce(runtime: Runtime): string[] {
+  const due = planCheckInAlerts(runtime.db, runtime.clock().toISOString(), runtime.config);
+  if (due.length === 0) return [];
+  return runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'run.check_in', args: {} }, (w) =>
+    // Recheck inside the write: another tick may have announced it, or the run spoken since.
+    applyCheckInAlerts(w, planCheckInAlerts(w.db, w.now, runtime.config)),
+  ).result;
+}
+
+/**
  * Check parked and silent runs soon after startup and every two minutes, so a
  * flag shows within a few minutes (decision 42). Skips a tick still running.
  * The wait check (decision 45) runs on every tick, even while git is still busy.
@@ -210,6 +225,12 @@ export function startRunActivity(
       if (resumable.length > 0) runtime.log(`wait check: can resume ${resumable.join(', ')}`);
     } catch (err) {
       runtime.log(`wait check: failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    try {
+      const overdue = checkInOnce(runtime);
+      if (overdue.length > 0) runtime.log(`check-ins: overdue ${overdue.join(', ')}`);
+    } catch (err) {
+      runtime.log(`check-ins: failed: ${err instanceof Error ? err.message : String(err)}`);
     }
     if (running) return;
     running = runActivityOnce(runtime, stopping.signal)

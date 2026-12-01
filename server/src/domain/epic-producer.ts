@@ -160,6 +160,37 @@ function lastSeen(db: Db, epic: ProducerColumns, now: string): string {
   return seen;
 }
 
+/**
+ * DKT-136: an epic's producer and when it was last seen (its record, a
+ * labelled event under its name, or a recent signal from its run or session),
+ * for routing an overdue check-in. Null when the epic has no producer.
+ */
+export function producerPresence(
+  db: Db,
+  epicId: string,
+  now: string,
+): { name: string; source: ProducerSource; last_seen: string | null } | null {
+  const p = epicProducer(db, epicId);
+  if (!p) return null;
+  const row = db.sqlite
+    .prepare('SELECT project_key, producer_at FROM items WHERE id = ?')
+    .get(epicId) as { project_key: string; producer_at: string | null };
+  const seen = lastSeen(
+    db,
+    {
+      id: epicId,
+      project_key: row.project_key,
+      type: 'Epic',
+      status: '',
+      producer: p.name,
+      producer_at: p.source === 'recorded' ? row.producer_at : null,
+      producer_session: p.session,
+    },
+    now,
+  );
+  return { name: p.name, source: p.source, last_seen: seen || null };
+}
+
 /** `update_item` `producer`, and the owner's set or clear (FR-112). Writes in the caller's transaction. */
 export function setEpicProducer(w: WriteContext, input: SetEpicProducerInput): void {
   const epic = requireItem(w.db, input.id) as unknown as ProducerColumns;
