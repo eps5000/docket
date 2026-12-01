@@ -110,6 +110,39 @@ describe('the epic start check over MCP (decision 58)', () => {
       (expectOk(await h.call('get_item', { id: epic })).structured.item as { status: string })
         .status,
     ).toBe('planning');
+    const selfRun = expectOk(
+      await h.call('start_run', {
+        id: epic,
+        parent_run_id: producer,
+        agent_label: 'verifier',
+      }),
+    ).structured.run_id as string;
+    expectToolError(
+      await h.call('add_note', {
+        id: epic,
+        run_id: selfRun,
+        text: 'Forged verifier pass.',
+        readiness: 'pass',
+        tickets: [ticket],
+      }),
+      'validation',
+    );
+    expectOk(
+      await h.call('add_note', {
+        id: ticket,
+        run_id: selfRun,
+        text: 'Another forged verifier pass.',
+        readiness: 'pass',
+      }),
+    );
+    expectToolError(
+      await h.call('set_status', { id: ticket, status: 'ready', run_id: producer }),
+      'readiness_unchecked',
+    );
+    expectToolError(
+      await h.call('set_status', { id: ticket, status: 'ready' }, h.b),
+      'readiness_unchecked',
+    );
     const verifier = expectOk(
       await h.call(
         'start_run',
@@ -117,6 +150,16 @@ describe('the epic start check over MCP (decision 58)', () => {
         h.b,
       ),
     ).structured.run_id as string;
+    expectToolError(
+      await h.call('add_note', {
+        id: epic,
+        run_id: verifier,
+        text: 'Borrowed verifier run.',
+        readiness: 'pass',
+        tickets: [ticket],
+      }),
+      'validation',
+    );
     expectOk(
       await h.call(
         'add_note',

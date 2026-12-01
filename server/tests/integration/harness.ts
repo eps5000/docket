@@ -175,7 +175,13 @@ export function readinessPass(
   label = 'test-verifier',
   result: 'pass' | 'gaps' = 'pass',
 ): void {
-  const actor = { kind: 'agent' as const, client: 'claude', label, session_id: null, run_id: null };
+  const actor = {
+    kind: 'agent' as const,
+    client: 'claude',
+    label,
+    session_id: `test-verifier:${label}`,
+    run_id: null,
+  };
   runtime.write.run({ actor, operation: 'test_readiness', args: { id } }, (w) =>
     runtime.services.evidence.addNote(w, {
       id,

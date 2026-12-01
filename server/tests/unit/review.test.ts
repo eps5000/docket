@@ -641,7 +641,6 @@ describe('decision outcomes', () => {
   it("an epic-level packet doesn't close an epic with open children", () => {
     const epic = newTicket(d, { type: 'Epic', title: 'Planner v2' });
     newTicket(d, { epic: epic.id, title: 'Child' });
-    d.write(epic.agent, (w, s) => s.items.setStatus(w, { id: epic.id, status: 'progress' }));
     declare(d, epic, ['Walk through the whole feature.']);
     const p = submit(d, epic);
     const hr = hrOf(d, epic.id);

@@ -14,6 +14,7 @@
  *   implements it, no packet is reported stale.
  */
 import { isNotImplemented, type EvidenceService, type ServiceDeps } from './contracts.js';
+import { sessionFingerprint } from './epic-producer.js';
 import { newId } from './ids.js';
 import {
   EVENT_COLUMNS,
@@ -62,7 +63,13 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
           text: input.text,
           ...(input.to === 'producer' ? { to: 'producer' } : {}),
           ...(readiness
-            ? { readiness: readiness.result, tickets: readiness.tickets.map((t) => t.id) }
+            ? {
+                readiness: readiness.result,
+                tickets: readiness.tickets.map((t) => t.id),
+                ...(w.actor.session_id
+                  ? { readiness_session: sessionFingerprint(w.actor.session_id) }
+                  : {}),
+              }
             : {}),
         },
       });

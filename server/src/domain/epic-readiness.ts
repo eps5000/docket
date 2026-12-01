@@ -40,6 +40,7 @@ import {
   callerName,
   displayRunState,
   ms,
+  requireItem,
   type ItemRow,
   type RunRow,
   type RunWindows,
@@ -556,4 +557,30 @@ export function assertEpicReady(db: Db, item: Pick<ItemRow, 'id' | 'type' | 'sta
       { details: { epic: item.id, unshaped: [], release: null } },
     );
   }
+}
+
+/** Start a Ready parent in the same write that starts its first ticket. */
+export function startEpicForTicket(
+  w: WriteContext,
+  ticket: Pick<ItemRow, 'epic_id' | 'type'>,
+): void {
+  if (!ticket.epic_id || ticket.type === 'Exploration') return;
+  const epic = requireItem(w.db, ticket.epic_id);
+  assertEpicReady(w.db, epic);
+  if (epic.status === 'planning') {
+    throw new ToolError(
+      'validation',
+      `${epic.id} is Planning. Move the epic to Ready before starting its first ticket.`,
+      { details: { epic: epic.id, status: epic.status } },
+    );
+  }
+  if (epic.status !== 'ready') return;
+  w.update('items', epic.id, { status: 'progress' });
+  w.event({
+    type: 'item.status_changed',
+    summary: `${epic.id} moved from ready to progress: first ticket started`,
+    item_id: epic.id,
+    project_key: epic.project_key,
+    data: { status: { old: 'ready', new: 'progress' }, reason: 'first ticket started' },
+  });
 }

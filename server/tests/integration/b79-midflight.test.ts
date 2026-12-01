@@ -136,7 +136,6 @@ describe('tickets added after the epic started', () => {
     expect(detail(epic).epic_midflight).toBeUndefined();
     d.clock.advance(60_000);
     claim(breakdown);
-    d.write(producer, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
     d.clock.advance(60_000);
     const late = create('Bug', { epic });
     expect(detail(epic).epic_midflight!.added.map((t) => t.id)).toEqual([late]);

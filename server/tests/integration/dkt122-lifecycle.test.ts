@@ -15,8 +15,9 @@ describe('DKT-122 lifecycle warnings and close gate', () => {
     'flags an unstarted epic with a %s child run while retaining its start gate',
     (runState) => {
       const epic = newTicket(d, { type: 'Epic' });
-      forceStatus(d, epic.id, 'ready');
       const child = newTicket(d, { epic: epic.id });
+      // Restore a historical inconsistent state: current claims start the epic atomically.
+      forceStatus(d, epic.id, 'ready');
       d.sql
         .prepare("UPDATE runs SET state = ?, last_signal_kind = 'session' WHERE id = ?")
         .run(runState, child.run_id);

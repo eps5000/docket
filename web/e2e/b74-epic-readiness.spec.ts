@@ -2,7 +2,7 @@
  * B74 (owner decision 58): an epic starts only when its tickets are ready, on
  * the seeded projects with synthetic tickets an agent creates over MCP. Pick
  * next epic, the epic card and the epic page say "Not ready to start" with the
- * tickets; claim_lead is refused with epic_not_ready until they're shaped;
+ * tickets; the epic's start is refused with epic_not_ready until they're shaped;
  * known gaps are approved through the question form and on the item page; and
  * axe passes in both themes at 1440 x 900 and 1024 px, plus the PR's
  * screenshots (DOCKET_E2E_SCREENSHOTS).
@@ -89,13 +89,19 @@ async function seedEpic() {
   return { epic, release, shaped, idea };
 }
 
-test('an epic with unshaped tickets is Not ready to start everywhere, and its claim is refused until they are shaped', async ({
+test('an epic with unshaped tickets is Not ready to start everywhere, while its producer may claim it', async ({
   ownerPage: page,
 }) => {
   const { epic, release, shaped, idea } = await seedEpic();
 
-  // The agent can't start it, and hears which tickets and the four ways forward.
-  const refused = await agent.call('claim_lead', { id: epic, agent_label: 'e2e-producer' });
+  // A producer holds it for coordination; the start still names what must be shaped.
+  const lead = await ok('claim_lead', { id: epic, agent_label: 'e2e-producer' });
+  expect((lead.item as { status: string }).status).toBe('ready');
+  const refused = await agent.call('set_status', {
+    id: epic,
+    status: 'progress',
+    run_id: lead.run_id,
+  });
   expect(refused.isError).toBe(true);
   expect(refused.structured).toMatchObject({ code: 'epic_not_ready' });
   expect(refused.text).toContain(`${shaped} (Planning)`);
@@ -164,7 +170,7 @@ test('an epic with unshaped tickets is Not ready to start everywhere, and its cl
   await ok('declare_shared_changes', { id: release, none: true });
   await ownerReady(release);
   // Now every ticket, including the Release, is at least Ready: the epic starts.
-  await ok('claim_lead', { id: epic, agent_label: 'e2e-producer' });
+  await ok('set_status', { id: epic, status: 'progress', run_id: lead.run_id });
 });
 
 test('known gaps on the item page: the question dialog, approval in the header, and the implementer’s view', async ({
@@ -211,6 +217,12 @@ test('known gaps on the item page: the question dialog, approval in the header, 
   await expect(page.locator('[data-section="known-gaps"]')).toContainText('approved by you');
 
   // The implementer sees Known gaps to shape, and records how each was settled.
+  const release = await releaseOf(epic);
+  await ok('set_status', { id: release, status: 'planning' });
+  await ok('declare_shared_changes', { id: release, none: true });
+  await ownerReady(release);
+  await ok('declare_shared_changes', { id: epic, none: true });
+  await ownerReady(epic);
   const claim = await ok('claim_lead', { id: viaPage, agent_label: 'e2e-worker' });
   const run_id = claim.run_id as string;
   const context = await agent.call('get_context', { id: viaPage, run_id, budget: 'small' });

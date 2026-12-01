@@ -253,6 +253,32 @@ describe('the epic start check', () => {
     expect(status(tickets[0]!)).toBe('ready');
   });
 
+  it.each(['claim', 'set_status'] as const)(
+    'the first ticket %s starts a Ready epic atomically, so later work is mid-flight',
+    (route) => {
+      const { epic, tickets } = epicWith('ready', 'ready');
+      claim(epic, planner);
+      expect(status(epic)).toBe('ready');
+      if (route === 'claim') {
+        d.write(worker, (w, s) => s.runs.claim(w, { id: tickets[0]!, agent_label: 'implementer' }));
+      } else
+        d.write(worker, (w, s) => s.items.setStatus(w, { id: tickets[0]!, status: 'progress' }));
+      expect(status(epic)).toBe('progress');
+      expect(status(tickets[0]!)).toBe('progress');
+      d.clock.advance(60_000);
+      const late = create('Task', { epic, status: 'inbox' });
+      expect(detail(epic).epic_midflight?.added.map((t) => t.id)).toContain(late);
+    },
+  );
+
+  it('a fully shaped Planning epic still moves to Ready before its first ticket starts', () => {
+    const { epic, tickets } = epicWith('planning', 'ready');
+    const err = d.fails(worker, (w, s) => s.runs.claim(w, { id: tickets[0]! }), 'validation');
+    expect(err.message).toContain(`Move the epic to Ready`);
+    expect(status(epic)).toBe('planning');
+    expect(status(tickets[0]!)).toBe('ready');
+  });
+
   it('an Exploration can run while its epic is being planned', () => {
     const { epic } = epicWith('planning', 'inbox');
     claim(epic);

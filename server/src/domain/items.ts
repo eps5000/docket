@@ -29,7 +29,7 @@ import {
   type ReadContext,
   type ServiceDeps,
 } from './contracts.js';
-import { setEpicProducer } from './epic-producer.js';
+import { sessionFingerprint, setEpicProducer } from './epic-producer.js';
 import { LEASE_EXPIRED_SUMMARY, assertNoItemsLeft, recordExit } from './exit-reports.js';
 import { allocateItemId, newId } from './ids.js';
 import {
@@ -90,6 +90,7 @@ import {
   gapsOf,
   knownGapsView,
   openGaps,
+  startEpicForTicket,
   type StoredGaps,
 } from './epic-readiness.js';
 import {
@@ -617,7 +618,13 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         summary: `${who} created ${type.toLowerCase()} ${id} ${input.title}`,
         item_id: id,
         project_key: input.project,
-        data: { status, labels_created: createdLabels },
+        data: {
+          status,
+          labels_created: createdLabels,
+          ...(w.actor.session_id
+            ? { creator_session: sessionFingerprint(w.actor.session_id) }
+            : {}),
+        },
       });
       if (alias) w.warn(aliasNote(alias, id));
       for (const blocker of blockers) {
@@ -1202,6 +1209,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         set.closed_by = null;
         set.closed_at = null;
       }
+      if (from === 'ready' && to === 'progress') startEpicForTicket(w, item);
       w.update('items', item.id, set);
       w.event({
         type: 'item.status_changed',

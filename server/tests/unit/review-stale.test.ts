@@ -102,7 +102,6 @@ describe('stale packets: epic level', () => {
   it('a commit on any child of the epic makes the epic-level packet out of date', () => {
     const epic = newTicket(d, { type: 'Epic', title: 'Docs v2' });
     const child = newTicket(d, { epic: epic.id, client: 'claude', title: 'Child' });
-    d.write(epic.agent, (w, s) => s.items.setStatus(w, { id: epic.id, status: 'progress' }));
     declare(d, epic, ['Read the whole API reference as a new developer would.']);
     const p = submit(d, epic);
     d.clock.advance(60_000);
