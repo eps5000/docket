@@ -72,6 +72,7 @@ Something better settled while building? Name it as a **known gap** (`update_ite
 - **Soft dependency:** record **proceed**, **adjust**, **split**, or **upgrade to hard** in one `add_note`; choose with the verifier reference.
 - **If a blocker holds only some criteria, prefer a split:** `create_item` with `split_from` moves those criteria to a new ticket, and the rest goes ahead.
 - **A much newer ticket becoming a prerequisite of an older one usually means scope was added.** Check that the older ticket's criteria really need it. Usually the new part belongs in its own ticket.
+- **Before escalating a suspected blocker,** follow the blocker-verification reference. State why it blocks and cite the evidence in the question.
 
 ## 5. Dispatch in parallel
 
@@ -132,10 +133,11 @@ When `get_digest` shows `paused`, or a claim returns `project_paused`:
 
 ## References
 
-| File                                                         | Read when                                                                                                 | Don't read when                                                                         |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| [`references/partial-exits.md`](references/partial-exits.md) | The digest shows `finished partly`, or an implementer reports a partial exit.                             | No partial exit is waiting.                                                             |
-| [`references/takeover.md`](references/takeover.md)           | You take over an epic from another session, or find a ticket held under another `producer` name.          | You started producing this epic yourself in this session.                               |
-| [`references/release.md`](references/release.md)             | You shape, dispatch or close the epic's Release, or it reports `release_gates`.                           | The epic is still in ordinary ticket work.                                              |
-| [`references/verifier.md`](references/verifier.md)           | You prepare Ready, claim an epic, decide a soft dependency, check high-risk code, or prepare the Release. | No readiness, epic-start, soft-dependency, high-risk or integrated verification is due. |
-| [`references/lessons.md`](references/lessons.md)             | A QA handoff, mid-flight ticket or epic close needs triage or postmortem.                                 | No new work joined and the epic is not closing.                                         |
+| File                                                                       | Read when                                                                                                 | Don't read when                                                                         |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| [`references/partial-exits.md`](references/partial-exits.md)               | The digest shows `finished partly`, or an implementer reports a partial exit.                             | No partial exit is waiting.                                                             |
+| [`references/takeover.md`](references/takeover.md)                         | You take over an epic from another session, or find a ticket held under another `producer` name.          | You started producing this epic yourself in this session.                               |
+| [`references/release.md`](references/release.md)                           | You shape, dispatch or close the epic's Release, or it reports `release_gates`.                           | The epic is still in ordinary ticket work.                                              |
+| [`references/verifier.md`](references/verifier.md)                         | You prepare Ready, claim an epic, decide a soft dependency, check high-risk code, or prepare the Release. | No readiness, epic-start, soft-dependency, high-risk or integrated verification is due. |
+| [`references/lessons.md`](references/lessons.md)                           | A QA handoff, mid-flight ticket or epic close needs triage or postmortem.                                 | No new work joined and the epic is not closing.                                         |
+| [`references/blocker-verification.md`](references/blocker-verification.md) | You suspect another ticket blocks work or plan to escalate that claim.                                    | No blocker claim is being made.                                                         |

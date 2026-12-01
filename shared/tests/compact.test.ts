@@ -183,7 +183,7 @@ describe('format rules', () => {
       { view: 'standard', ...opts },
     );
     expect(text).toContain(
-      '  blocked_by: RCP-19 done waiting for merge · blocks: RCP-24 planning, RCP-27 planning',
+      '  blocked_by: RCP-19 done waiting for merge (no reason given) · blocks: RCP-24 planning (no reason given), RCP-27 planning (no reason given)',
     );
   });
 
@@ -711,6 +711,7 @@ const SAMPLES: Record<ToolName, { result: unknown; args?: Record<string, unknown
       from: 'RCP-19',
       to: 'RCP-16',
       type: 'blocks',
+      reason: 'Needs the design.',
       satisfied_when: 'merged',
       updated: true,
     },

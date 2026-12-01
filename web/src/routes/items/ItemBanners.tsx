@@ -10,6 +10,7 @@ import { QuestionAnswer, RecommendedLine } from '../shared/QuestionAnswer';
 import { HelpLink } from '../../help/HelpLink';
 import { PausedBanner } from '../shared/ProjectPause';
 import { ProblemBanners } from './ProblemBanners';
+import { blockerClaim } from './blockerClaim';
 
 /** Packet ready: amber banner with *Open packet* (UI_SPEC §6.3), and "out of date" when a newer commit came in. */
 export function PacketBanner({
@@ -54,6 +55,7 @@ export function QuestionBanner({
   agent,
   unread,
   form = null,
+  links,
 }: {
   itemId: string;
   question: NonNullable<ItemDetailResponse['item']['open_question']>;
@@ -63,6 +65,7 @@ export function QuestionBanner({
   unread: boolean;
   /** Decision 47: the answer dialog's content; null on an older question. */
   form?: QuestionForm | null;
+  links: ItemDetailResponse['item']['links'];
 }) {
   if (question.answer) {
     return (
@@ -80,6 +83,11 @@ export function QuestionBanner({
           <span title={isoTitle(question.asked_at)}>{formatClock(question.asked_at)}</span>:
         </b>{' '}
         “{question.text}”
+        {blockerClaim(question.text, itemId, links).map((evidence) => (
+          <div className="src" data-blocker-evidence="" key={evidence}>
+            Link check: {evidence}
+          </div>
+        ))}
         {form ? (
           <div className="q-banner-action">
             <RecommendedLine form={form} />
@@ -170,6 +178,7 @@ export function ItemBanners({ data }: { data: ItemDetailResponse }) {
           agent={askerOf(data)}
           unread={data.answer_unread}
           form={data.question_form ?? null}
+          links={item.links}
         />
       )}
       {data.from_review && <FromReviewBanner from={data.from_review} />}

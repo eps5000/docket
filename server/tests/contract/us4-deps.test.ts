@@ -101,7 +101,9 @@ describe('MCP_SPEC §7.11: stricter dependency, wait for the merge', () => {
       satisfied_when: 'merged',
       updated: true,
     });
-    expect(linked.text).toMatch(/^Updated lnk_\S+ · RCP-19 blocks RCP-16 · clears when merged$/);
+    expect(linked.text).toMatch(
+      /^Updated lnk_\S+ · RCP-19 blocks RCP-16 · clears when merged · no reason given$/,
+    );
 
     // RCP-19 closes as done: the owner approves its packet (US3's flow, through the API).
     const review = await owner('GET', '/api/review/RCP-19');
@@ -119,7 +121,7 @@ describe('MCP_SPEC §7.11: stricter dependency, wait for the merge', () => {
     expect((summary.structured.item as S).blocked_by).toEqual(['DOC-4', 'RCP-19']);
     const standard = await step('get_item', { id: 'RCP-16' });
     expect(standard.text).toContain(
-      'blocked_by: DOC-4 progress waiting for done, RCP-19 done waiting for merge',
+      'blocked_by: DOC-4 progress waiting for done (no reason given), RCP-19 done waiting for merge (no reason given)',
     );
     const blockers = ((standard.structured.item as S).links as { blocked_by: S[] }).blocked_by;
     expect(blockers.find((b) => b.id === 'RCP-19')).toMatchObject({

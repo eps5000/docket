@@ -224,14 +224,24 @@ export const linkItemsInput = mutationInput({
   from: itemId,
   to: itemId,
   type: z.enum(LINK_TYPES),
+  reason: z.string().trim().min(1).max(200).optional(),
   /** Blocks only; omit to use the project default. */
   satisfied_when: satisfiedWhenSchema.optional(),
+}).superRefine((value, ctx) => {
+  if (value.type === 'relates' && !value.reason) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['reason'],
+      message: 'Give a reason for a relates link.',
+    });
+  }
 });
 export const linkItemsOutput = mutationOutput({
   link_id: z.string(),
   from: z.string(),
   to: z.string(),
   type: z.enum(LINK_TYPES),
+  reason: z.string().nullable(),
   /** Null for relates links. */
   satisfied_when: satisfiedWhenSchema.nullable(),
   updated: z.boolean(),

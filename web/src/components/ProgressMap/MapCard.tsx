@@ -31,6 +31,8 @@ export interface MapCardProps {
   current?: boolean;
   /** "done · waiting for merge" on a done blocker that still blocks (1-hop view). */
   waiting?: { label: string; title: string } | null;
+  /** Why the one-hop dependency exists. */
+  reason?: string | null;
   /** Hover tracing (the map). */
   traced?: 'on' | 'dim' | null;
   onTrace?: (id: string | null) => void;
@@ -58,6 +60,7 @@ export function MapCard({
   outside,
   current,
   waiting,
+  reason,
   traced,
   onTrace,
   top,
@@ -203,6 +206,9 @@ export function MapCard({
           </>
         )}
       </span>{' '}
+      {reason !== undefined && (
+        <span className="pm-link-reason">Why: {reason || 'no reason given'}</span>
+      )}{' '}
       {release && (
         <span className="pm-finish" data-release-badge={release.openBugs}>
           Release

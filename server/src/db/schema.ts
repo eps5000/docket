@@ -484,6 +484,7 @@ export const links = sqliteTable(
     type: text('type', { enum: LINK_TYPES }).notNull(),
     /** null = the blocked item's project default (BUILD_SPEC §5.2). */
     satisfied_when: text('satisfied_when', { enum: SATISFIED_WHEN }),
+    reason: text('reason'),
     created_by: text('created_by').notNull(),
     version: version(),
     ...timestamps,

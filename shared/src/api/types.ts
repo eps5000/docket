@@ -206,6 +206,7 @@ export type EpicCard = z.infer<typeof epicCardSchema>;
 /** A link between two items on the map and the Dependencies tab. */
 export const linkEdgeSchema = z.object({
   link_id: z.string(),
+  reason: z.string().nullable().optional(),
   from: z.string(),
   to: z.string(),
   type: z.enum(['blocks', 'relates']),

@@ -128,6 +128,7 @@ export type ItemSummary = z.infer<typeof itemSummarySchema>;
 
 export const linkRefSchema = z.object({
   link_id: z.string(),
+  reason: z.string().nullable().optional(),
   id: z.string(),
   title: z.string(),
   status: statusSchema,

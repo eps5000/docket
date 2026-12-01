@@ -1310,7 +1310,7 @@
   },
   {
     "name": "link_items",
-    "description": "Link two items: 'blocks' (from finishes before to starts) or 'relates' (informational). satisfied_when: done, merged or verified. Calling again updates it; a cycle is rejected.",
+    "description": "Link items: 'blocks' or 'relates'. Give a reason for relates; optional for blocks. satisfied_when: done, merged or verified. Calling again updates; cycles fail.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1326,6 +1326,10 @@
             "blocks",
             "relates"
           ]
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 200
         },
         "satisfied_when": {
           "type": "string",
@@ -1367,6 +1371,7 @@
             "type": {
               "type": "string"
             },
+            "reason": {},
             "satisfied_when": {},
             "updated": {
               "type": "boolean"
@@ -1383,6 +1388,7 @@
             "from",
             "to",
             "type",
+            "reason",
             "satisfied_when",
             "updated"
           ]

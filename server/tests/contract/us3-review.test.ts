@@ -614,7 +614,14 @@ describe('packets built from documents (DKT-60 FR-115)', () => {
     // Exploration: its findings are linked to the ticket using them, as for any packet.
     const exp = await claimedWithReview('Exploration');
     docFixture(h, exp.id, 'findings.md', 1);
-    expectOk(await h.call('link_items', { from: exp.id, to: 'RCP-17', type: 'relates' }));
+    expectOk(
+      await h.call('link_items', {
+        from: exp.id,
+        to: 'RCP-17',
+        type: 'relates',
+        reason: 'Findings inform the review.',
+      }),
+    );
     expectOk(
       await h.call(
         'submit_packet',

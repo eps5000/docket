@@ -54,6 +54,7 @@ const edge = (from: string, to: string): LinkEdge => ({
 });
 const ref = (id: string, link_id: string): LinkRef => ({
   link_id,
+  reason: id === 'T-1' ? 'Needs its output.' : null,
   id,
   title: `Ticket ${id}`,
   status: 'ready',
@@ -105,6 +106,8 @@ describe('Dependencies tab: implied links (decision 60)', () => {
     expect(await screen.findByText('Also implied through T-2')).toBeTruthy();
     expect(api['items.get']).toHaveBeenCalledWith({ params: { id: 'T-100' } });
     expect(screen.getByText('Waits on 2 · unblocks 0')).toBeTruthy();
+    expect(screen.getByText('Why: Needs its output.')).toBeTruthy();
+    expect(screen.getByText('Why: no reason given')).toBeTruthy();
     // The note sits with T-1's card; T-2's direct link has none.
     const noted = [...container.querySelectorAll('[data-implied]')].map((n) =>
       n.getAttribute('data-implied'),

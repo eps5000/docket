@@ -389,7 +389,9 @@ describe("the producer's digest: Finished partly", () => {
       'linked',
       (id) => {
         const other = create('Synthetic switch ticket');
-        d.write(producer, (w, s) => s.links.link(w, { from: id, to: other, type: 'relates' }));
+        d.write(producer, (w, s) =>
+          s.links.link(w, { from: id, to: other, type: 'relates', reason: 'Related work.' }),
+        );
       },
     ],
     ['starting work', 'started', (id) => claim(id, d.agent('claude', { label: 'w4' }))],
