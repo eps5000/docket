@@ -414,12 +414,12 @@ describe('reading incrementally', () => {
     expect(keys.some((key) => key.startsWith('claude-code:old_'))).toBe(true);
   });
 
-  it('reaches a recent log beyond two partial hash batches within two passes', async () => {
+  it('reaches a recent log beyond two partial hash batches in a 10,000-file backlog', async () => {
     const { add, pass } = virtualLogs(1_510);
     const oldTime = Date.parse('2026-11-19T00:00:00.000Z');
     const hash = (name: string) =>
       createHash('sha256').update(join(roots.claude, name)).digest('hex').slice(0, 16);
-    const oldHashes = Array.from({ length: 1_500 }, (_, i) => {
+    const oldHashes = Array.from({ length: 10_000 }, (_, i) => {
       const name = `${i}.jsonl`;
       add(name, `old_${i}`, oldTime);
       return hash(name);
@@ -428,7 +428,7 @@ describe('reading incrementally', () => {
     for (let i = 0; i < 100; i += 1) {
       const candidate = `gameflow-${i}.jsonl`;
       const rank = oldHashes.filter((old) => old < hash(candidate)).length;
-      if (rank > 1_000 && rank < 1_400) {
+      if (rank > 5_000 && rank < 9_000) {
         recentName = candidate;
         break;
       }
@@ -437,13 +437,16 @@ describe('reading incrementally', () => {
 
     const limits = { maxRecords: 5, maxMs: 2_000 };
     const before = await pass(undefined, limits);
+    expect(before.records).toHaveLength(5);
+    expect((before.state as { scan_after?: string }).scan_after).toMatch(/^[0-9a-f]{16}$/);
     add(recentName, 'recent_gameflow', Date.parse('2026-11-21T00:00:00.000Z'));
     const first = await pass(before.state, limits);
     const second = await pass(first.state, limits);
     const keys = [...first.records, ...second.records].map((record) => record.key);
     expect(keys).toContain('claude-code:recent_gameflow');
     expect(keys.some((key) => key.startsWith('claude-code:old_'))).toBe(true);
-  }, 15_000);
+    expect(JSON.stringify(second.state)).not.toContain(recentName);
+  }, 20_000);
 
   it('advances its private scan cursor when metadata cannot all fit in a pass', async () => {
     const { add, pass } = virtualLogs(25);
