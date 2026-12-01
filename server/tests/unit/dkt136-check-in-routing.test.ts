@@ -59,7 +59,7 @@ const heartbeat = () =>
   d.services.runs.recordSignal(d.read(worker), {
     run_id: runId,
     kind: 'session',
-    session_id: worker.session_id,
+    session_id: worker.session_id ?? null,
   });
 const tick = () => checkInOnce(d.server.runtime);
 const view = (): NeedsYouResponse => d.services.views.needsYou(d.read(), { scope: 'all' });
