@@ -209,7 +209,10 @@ test.describe('notifications', () => {
         run_id,
         built_from_commit: 'abc1234',
         estimate: '5 min',
-        how: ['Open the planner, go to week 3 and reload.'],
+        how: [
+          'Verify target: preview at http://127.0.0.1:5173.',
+          'Open the planner, go to week 3 and reload.',
+        ],
         checked: [{ text: 'Regression test passes', provenance: 'ci', evidence: 'CI #90' }],
       });
       expect(packet.isError, packet.text).toBe(false);
@@ -253,7 +256,10 @@ test.describe('notifications', () => {
         run_id: claim.structured.run_id as string,
         built_from_commit: 'abc9999',
         estimate: '10 min',
-        how: ['Open the pantry screens on your phone.'],
+        how: [
+          'Verify target: preview at http://127.0.0.1:5173.',
+          'Open the pantry screens on your phone.',
+        ],
         checked: [],
       });
       expect(packet.isError, packet.text).toBe(false);
