@@ -15,7 +15,8 @@
  * **The epic start check.** A producer can claim a Planning or Ready epic
  * without starting it. Moving it to In progress is refused with
  * `epic_not_ready` while any non-archived ticket is in Inbox or Planning.
- * Ordinary ticket starts remain allowed; when the epic's full start gate
+ * Design and Exploration ticket starts remain allowed while the epic is
+ * unready; other ticket types wait for the owner to ready it. When the epic's full start gate
  * passes, the first ticket also starts the epic in that same write. An epic
  * already In progress is never blocked: resuming its claim works, and it
  * shows "Started with N unshaped tickets" instead.
@@ -601,6 +602,21 @@ export function assertEpicStartAllowed(
 ): void {
   const refusal = epicStartRefusal(w, epic, windows, owner);
   if (refusal) throw refusal;
+}
+
+/** Interim DKT-148 gate, until planning and release live on epics (DKT-118). */
+export function assertTicketStartAllowed(
+  db: Db,
+  ticket: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
+): void {
+  if (!ticket.epic_id || ticket.type === 'Design' || ticket.type === 'Exploration') return;
+  const epic = requireItem(db, ticket.epic_id);
+  if (epic.status === 'ready' || epic.status === 'progress') return;
+  throw new ToolError(
+    'epic_not_ready',
+    `${ticket.id} can't start: epic ${epic.id} is ${epic.status}. Only Design and Exploration tickets may start before the owner moves the epic to Ready.`,
+    { details: { epic: epic.id, epic_status: epic.status, ticket_type: ticket.type } },
+  );
 }
 
 /** Start a Ready parent in the same write that starts its first ticket. */

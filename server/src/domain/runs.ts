@@ -75,7 +75,7 @@ import {
   projectPause,
   projectPausedError,
 } from './project-pause.js';
-import { startEpicForTicket } from './epic-readiness.js';
+import { assertTicketStartAllowed, startEpicForTicket } from './epic-readiness.js';
 import { WaitReader } from './wait.js';
 import { assertDesignCleared } from './design-review.js';
 import { checkProducerClaim, setProducerGraceMs } from './epic-producer.js';
@@ -324,6 +324,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
    */
   function resumeRun(w: WriteContext, run: RunRow, by?: RunStatusUpdate): void {
     const item = requireItem(w.db, run.item_id);
+    if (item.type !== 'Epic') assertTicketStartAllowed(w.db, item);
     const asked = w.db.sqlite
       .prepare(
         'SELECT 1 FROM questions WHERE run_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
@@ -836,6 +837,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           },
         );
       }
+
+      if (item.type !== 'Epic') assertTicketStartAllowed(w.db, item);
 
       if (w.actor.kind === 'agent' && item.type !== 'Epic') {
         const admission = runAdmission(w.db, deps.config, item.project_key, item.epic_id);

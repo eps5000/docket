@@ -257,14 +257,14 @@ test.describe('Lead and runs', () => {
   test('after a failed run: its error output, then Return to Ready', async ({
     ownerPage: page,
   }) => {
-    const claim = await ok(codex, 'claim_lead', { id: 'RCP-25', agent_label: 'e2e-w2' });
+    const claim = await ok(codex, 'claim_lead', { id: 'DOC-5', agent_label: 'e2e-w2' });
     await ok(codex, 'finish_run', {
       run_id: claim.structured.run_id,
       result: 'failed',
-      summary: 'The pantry screen test fails.',
-      error: 'AssertionError: expected 3 rows, got 2\n    at pantry.test.ts:41',
+      summary: 'The docs search test fails.',
+      error: 'AssertionError: expected 3 rows, got 2\n    at search.test.ts:41',
     });
-    await openTab(page, 'RCP-25', 'Activity');
+    await openTab(page, 'DOC-5', 'Activity');
     const runs = section(page, 'runs');
     await expect(runs.locator('pre.err')).toContainText('AssertionError: expected 3 rows, got 2');
     await expect(runs).toContainText(
@@ -273,13 +273,13 @@ test.describe('Lead and runs', () => {
     await expectAxeClean(page, 'failed run', { include: 'section[data-section="runs"]' });
     await runs.getByRole('button', { name: 'Return to Ready' }).click();
     await expect(
-      toast(page, 'RCP-25 is back in Ready. A connected agent picks it up next.'),
+      toast(page, 'DOC-5 is back in Ready. A connected agent picks it up next.'),
     ).toBeVisible();
     await expect(page.locator('.tk-head .st-ready')).toBeVisible();
     await expect(runs.getByRole('button', { name: 'Return to Ready' })).toHaveCount(0);
     // Startable again.
-    const ready = await ok(codex, 'search_items', { project: 'RCP', filter: 'ready_to_start' });
-    expect((ready.structured.items as { id: string }[]).map((i) => i.id)).toContain('RCP-25');
+    const ready = await ok(codex, 'search_items', { project: 'DOC', filter: 'ready_to_start' });
+    expect((ready.structured.items as { id: string }[]).map((i) => i.id)).toContain('DOC-5');
   });
 });
 

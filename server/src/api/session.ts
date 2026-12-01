@@ -27,6 +27,8 @@
  *   foreign `Origin` is refused by the Origin guard before this runs;
  * - **from anything else** (no `Origin`, no `Sec-Fetch-Site`, no CSRF header:
  *   curl, scripts, an agent's shell): nothing more; it is recorded as a script.
+ * A request presenting an agent bearer credential or MCP session identity is
+ * an agent request, so the owner API refuses it in either mode.
  * Every owner mutation records how it was made (`via`): `browser`, or
  * `script` with the first token of its user agent (`curl/8.4.0`), shown in
  * Activity as "owner (script: curl/8.4.0)". In protected mode every owner
@@ -308,12 +310,7 @@ export function requireSession(
     const session = sessions.verify(sessionCookieValue(c, sessions));
     c.set('session', session);
     if (session?.refreshed) setSessionCookies(c, sessions, session);
-    if (!trust.protectedMode) {
-      ensureLocalCsrfCookie(c, sessions, session);
-      return next();
-    }
-    if (c.req.path === UNLOCK_PATH) return next();
-    if (!session) {
+    if (trust.protectedMode && c.req.path !== UNLOCK_PATH && !session) {
       return c.json(
         errorBody(
           'forbidden',
@@ -322,6 +319,22 @@ export function requireSession(
         401,
       );
     }
+    // The owner API must never reinterpret an explicitly identified agent as
+    // the owner merely because local trust permits credential-free scripts.
+    if (
+      /^Bearer(?:\s|$)/i.test(c.req.header('authorization') ?? '') ||
+      c.req.header('mcp-session-id')
+    ) {
+      return c.json(
+        errorBody('forbidden', 'Agent credentials cannot authorize an owner API request.'),
+        403,
+      );
+    }
+    if (!trust.protectedMode) {
+      ensureLocalCsrfCookie(c, sessions, session);
+      return next();
+    }
+    if (c.req.path === UNLOCK_PATH) return next();
     return next();
   };
 }
