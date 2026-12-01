@@ -3,7 +3,7 @@
  * server reads from `items.type_info` and `items.rollout`. The rules for
  * changing a type live in items.ts (`typeChange`); the Release's in release.ts.
  */
-import type { ItemSummary } from '@docket/shared';
+import type { ItemSummary, PlanningRequest } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import type { ItemRow } from './model.js';
 
@@ -14,6 +14,13 @@ export interface TypeInfo {
   generated?: true;
   /** DKT-77: the reconciliation ticket Docket creates for an existing project. */
   kind?: 'reconciliation';
+  /** DKT-153, Epic only: the owner's planning request (epic-planning.ts). */
+  planning_request?: StoredPlanningRequest;
+}
+
+/** A planning request as stored: the read shape plus when it was withdrawn. */
+export interface StoredPlanningRequest extends PlanningRequest {
+  withdrawn_at: string | null;
 }
 
 export function typeInfoOf(raw: unknown): TypeInfo | null {

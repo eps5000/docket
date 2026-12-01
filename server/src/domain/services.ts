@@ -34,6 +34,7 @@ import { createSharedChangesService } from './shared-changes.js';
 import { createSubgraphService } from './subgraph.js';
 import { createSyncService } from './sync.js';
 import { createUpdaterService } from './updater.js';
+import { createEpicPlanningService } from './epic-planning.js';
 import { createUsageService } from './usage.js';
 import { createUndoService } from './undo.js';
 import { createViewsService } from './views.js';
@@ -105,6 +106,7 @@ export function createServices(
     problems: createProblemsService(full),
     sync: createSyncService(full),
     updater: createUpdaterService(full),
+    epicPlanning: createEpicPlanningService(full),
     usage: createUsageService(full),
     undo: createUndoService(full),
   };
