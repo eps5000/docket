@@ -61,12 +61,13 @@ test('one reading on Work, Map and item detail; Details works by keyboard, point
     'Live · Implementing',
   );
   await expect(board('RCP-17').locator('[data-activity-line="2"]')).toHaveText(/^Session \d+[sm]$/);
-  await expect(board('RCP-16')).toHaveAttribute('data-work-activity', 'queued');
-  await expect(board('RCP-16').locator('[data-activity-line="1"]')).toHaveText(
-    'Queued · after RCP-19 +1',
+  // Ready cards behind a blocker fold into "Waiting · n" (decision 48); a Planning one shows.
+  await expect(board('RCP-23')).toHaveAttribute('data-work-activity', 'queued');
+  await expect(board('RCP-23').locator('[data-activity-line="1"]')).toHaveText(
+    'Queued · after RCP-12',
   );
-  await expect(board('RCP-16').locator('[data-activity-line="2"]')).toHaveText(
-    /^Docket \d+[sm] · RCP-19 next$/,
+  await expect(board('RCP-23').locator('[data-activity-line="2"]')).toHaveText(
+    /^Docket \d+[sm] · RCP-12 next$/,
   );
   // Only live cards carry the mark, and no card says only "reported".
   expect(await page.locator('.wa-dot').count()).toBe(
@@ -90,7 +91,7 @@ test('one reading on Work, Map and item detail; Details works by keyboard, point
   );
 
   // Map: at most two activity lines under the status, each one physical line at 200px.
-  await page.goto('/items/RCP-1');
+  await page.goto('/items/RCP-1?tab=map');
   const map = page.locator('[data-progress-map]');
   const node = map.locator('.pm-node[data-pid="RCP-17"]');
   await expect(node.locator('[data-activity-line]')).toHaveCount(2);
@@ -120,7 +121,7 @@ test('one reading on Work, Map and item detail; Details works by keyboard, point
   await page.keyboard.press('Escape');
   await expect(details).toHaveAttribute('aria-expanded', 'false');
   await expect(details).toBeFocused();
-  await expect(page).toHaveURL(/\/items\/RCP-1$/);
+  await expect(page).toHaveURL(/\/items\/RCP-1\?tab=map$/);
   // …by Space, by touch, and a click outside closes it.
   await page.keyboard.press('Space');
   await expect(details).toHaveAttribute('aria-expanded', 'true');
@@ -128,7 +129,7 @@ test('one reading on Work, Map and item detail; Details works by keyboard, point
   await expect(details).toHaveAttribute('aria-expanded', 'false');
   await details.tap();
   await expect(details).toHaveAttribute('aria-expanded', 'true');
-  await expect(page).toHaveURL(/\/items\/RCP-1$/);
+  await expect(page).toHaveURL(/\/items\/RCP-1\?tab=map$/);
   const box = await details.boundingBox();
   expect(box!.height).toBeGreaterThanOrEqual(24);
 
@@ -196,12 +197,12 @@ test('narrow width: the Board card and List row keep their lines and Details rea
   await inScope(page, 'RCP');
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.goto('/work?layout=board');
-  const card = page.locator('.tcw', { has: page.locator('a.tcard[data-item="RCP-16"]') });
-  await expect(card.locator('[data-activity-line="1"]')).toHaveText('Queued · after RCP-19 +1');
-  const button = card.getByRole('button', { name: 'Details: evidence for RCP-16' });
+  const card = page.locator('.tcw', { has: page.locator('a.tcard[data-item="RCP-23"]') });
+  await expect(card.locator('[data-activity-line="1"]')).toHaveText('Queued · after RCP-12');
+  const button = card.getByRole('button', { name: 'Details: evidence for RCP-23' });
   await button.click();
-  await expect(card.getByRole('region', { name: 'Activity evidence for RCP-16' })).toContainText(
-    'Starts after RCP-19 +1',
+  await expect(card.getByRole('region', { name: 'Activity evidence for RCP-23' })).toContainText(
+    'Starts after RCP-12',
   );
   // The card's own link still opens the item; the disclosure never did.
   await expect(page).toHaveURL(/\/work/);

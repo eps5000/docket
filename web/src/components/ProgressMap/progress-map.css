@@ -151,10 +151,19 @@
 .tl .pm-cardw > .pm-node {
   padding-bottom: 32px;
 }
+/* The panel opens under the card from its left edge, over the map; the button stays in the card. */
 .tl .pm-cardw > .wa-details {
+  position: static;
+}
+.tl .pm-cardw .wa-details-btn {
   position: absolute;
   right: 6px;
   bottom: 5px;
+}
+.tl .pm-cardw .wa-details-panel {
+  left: 0;
+  right: auto;
+  width: 280px;
 }
 .tl .pm-node .work-activity {
   margin-top: 3px;
