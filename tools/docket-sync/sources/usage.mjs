@@ -17,6 +17,9 @@
  * Read-only and incremental by byte offset. A partial last line waits for the
  * next pass, a rotated file starts again (keys make a re-read harmless), and
  * each pass has a limit on bytes, time, records and line length.
+ * Changed logs alternate recent-first and oldest-first passes. A new session
+ * gets a recent-first pass within two cycles, while older eligible files keep
+ * advancing even if new sessions continue to arrive.
  *
  * Counting:
  * - Codex: each `last_token_usage`, never the cumulative totals. A repeated
@@ -56,6 +59,9 @@ export const DEFAULT_LIMITS = Object.freeze({
 
 const MAX_DEPTH = 8;
 const MAX_ANCESTORS = 24;
+// One batch covers the measured 1,604-file backlog before the read-time reserve.
+// The cursor still advances when a larger or slower scan needs several passes.
+const STAT_BATCH = 2_048;
 
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MESSAGE_ID = /^[A-Za-z0-9_-]{1,120}$/;
@@ -408,43 +414,108 @@ export async function collect(ctx, options = {}) {
   const completeCodex = await findLogs(roots.codex, 'codex', limits, logs, io);
   const completeClaude = await findLogs(roots.claude, 'claude-code', limits, logs, io);
 
-  const seen = new Set();
+  // A bounded metadata scan must resume beyond the same prefix on the next
+  // pass. File hashes give a stable circular order without storing paths.
+  const candidates = logs.map((file) => ({ file, id: shortHash(file.path) }));
+  candidates.sort((a, b) => a.id.localeCompare(b.id));
+  const seen = new Set(candidates.map(({ id }) => id));
   const work = [];
-  let listed = completeCodex && completeClaude;
-  for (const file of logs) {
-    if (signal?.aborted || Date.now() - started >= limits.maxMs) {
-      listed = false;
-      break;
-    }
-    const id = shortHash(file.path);
-    seen.add(id);
-    let info;
-    try {
-      info = await io.stat(file.path);
-    } catch {
-      continue;
-    }
-    let entry = files[id];
-    if (!entry && now - info.mtimeMs > limits.maxAgeDays * 86_400_000) continue;
-    const inode = String(info.ino);
-    if (!entry || entry.i !== inode || info.size < entry.o) {
-      // New or rotated: start again. Keys make counting it twice impossible.
-      entry = { o: 0, i: inode };
-    } else if (becameKnown(entry, known)) {
-      entry = { o: 0, i: inode };
-    }
-    files[id] = entry;
-    if (info.size > entry.o) work.push({ file, id, mtime: info.mtimeMs });
+  const listed = completeCodex && completeClaude;
+  // Listing is much cheaper than metadata lookup. Remember only path hashes so
+  // a newly listed log is reachable even when old metadata spans many passes.
+  // An unfinished new file remains urgent until its offset catches up.
+  const previouslyListed = Array.isArray(previous.listed_ids) ? new Set(previous.listed_ids) : null;
+  const pending = new Set(Array.isArray(previous.pending_new) ? previous.pending_new : []);
+  if (listed && previouslyListed) {
+    for (const { id } of candidates) if (!previouslyListed.has(id)) pending.add(id);
   }
-  work.sort((a, b) => a.mtime - b.mtime);
+  for (const id of pending) if (!seen.has(id)) pending.delete(id);
+  const urgent = candidates.filter(({ id }) => pending.has(id));
+  const regular = candidates.filter(({ id }) => !pending.has(id));
+  const urgentFirst = previous.urgent_after
+    ? urgent.findIndex(({ id }) => id > previous.urgent_after)
+    : 0;
+  const urgentStart = urgentFirst < 0 ? 0 : urgentFirst;
+  const after = previous.scan_after;
+  const first = after ? regular.findIndex(({ id }) => id > after) : 0;
+  const startAt = first < 0 ? 0 : first;
+  let scanned = 0;
+  let scanAfter = after;
+  const inspect = (results) => {
+    for (const { file, id, info } of results) {
+      if (!info) continue;
+      let entry = files[id];
+      if (!entry && now - info.mtimeMs > limits.maxAgeDays * 86_400_000) {
+        pending.delete(id);
+        continue;
+      }
+      const inode = String(info.ino);
+      if (!entry || entry.i !== inode || info.size < entry.o) {
+        entry = { o: 0, i: inode };
+      } else if (becameKnown(entry, known)) {
+        entry = { o: 0, i: inode };
+      }
+      files[id] = entry;
+      if (info.size > entry.o) work.push({ file, id, mtime: info.mtimeMs, size: info.size });
+      else pending.delete(id);
+    }
+  };
+  const statBatch = async (batch) =>
+    Promise.all(
+      batch.map(async ({ file, id }) => {
+        try {
+          return { file, id, info: await io.stat(file.path) };
+        } catch {
+          return { file, id, info: null };
+        }
+      }),
+    );
+  // Give newly listed files and historical backfill slots in the same bounded
+  // metadata batch. A slow unfinished new file must not monopolize the scan.
+  let urgentBatch = Array.from(
+    { length: Math.min(STAT_BATCH / 2, urgent.length) },
+    (_, index) => urgent[(urgentStart + index) % urgent.length],
+  );
+  let urgentAfter = previous.urgent_after;
+  // Leave time to read and post after metadata discovery. One batch may cross
+  // this deadline, but the next pass resumes after every attempted member.
+  const scanUntil = started + limits.maxMs * 0.5;
+  while (
+    (urgentBatch.length || scanned < regular.length) &&
+    !signal?.aborted &&
+    Date.now() < (urgentBatch.length ? started + limits.maxMs : scanUntil)
+  ) {
+    const batch = Array.from(
+      { length: Math.min(STAT_BATCH - urgentBatch.length, regular.length - scanned) },
+      (_, index) => regular[(startAt + scanned + index) % regular.length],
+    );
+    const [urgentResults, regularResults] = await Promise.all([
+      statBatch(urgentBatch),
+      statBatch(batch),
+    ]);
+    inspect(urgentResults);
+    inspect(regularResults);
+    scanned += batch.length;
+    if (batch.length) scanAfter = batch.at(-1).id;
+    if (urgentBatch.length) urgentAfter = urgentBatch.at(-1).id;
+    urgentBatch = [];
+  }
+  // One file can spend the pass's byte, record or time budget. Alternating the
+  // starting end gives recent sessions bounded latency without starving the
+  // historical backfill when fresh files keep arriving.
+  const oldestFirst = previous.next === 'old';
+  work.sort(
+    (a, b) => (oldestFirst ? a.mtime - b.mtime : b.mtime - a.mtime) || a.id.localeCompare(b.id),
+  );
 
   let read = 0;
-  for (const { file, id } of work) {
+  for (const { file, id, size } of work) {
     if (budget.spent(records)) break;
     const entry = { ...files[id] };
     try {
       await readNew(file, entry, known, records, budget, io);
       files[id] = entry;
+      if (entry.o >= size) pending.delete(id);
       read += 1;
     } catch {
       // A file that vanished or can't be read is tried again next pass.
@@ -464,7 +535,22 @@ export async function collect(ctx, options = {}) {
     turns: out.length,
     long_lines: budget.longLines,
   });
-  return { records: out, state: { v: 1, files } };
+  return {
+    records: out,
+    state: {
+      v: 1,
+      files,
+      next: oldestFirst ? 'recent' : 'old',
+      ...(scanned < regular.length && scanAfter ? { scan_after: scanAfter } : {}),
+      ...(pending.size && urgentAfter ? { urgent_after: urgentAfter } : {}),
+      ...(listed
+        ? { listed_ids: [...seen] }
+        : previous.listed_ids
+          ? { listed_ids: previous.listed_ids }
+          : {}),
+      ...(pending.size ? { pending_new: [...pending] } : {}),
+    },
+  };
 }
 
 export default { name, intervalMs, enabled, collect };
