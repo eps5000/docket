@@ -40,7 +40,7 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 ## Scope and Ready
 
 - **Scope is the owner's.** The owner sets outcome and boundary; an added outcome needs `ask_owner` (add, defer or drop). Splits, rollouts and bugs within it aren't new scope.
-- **Ready authority** (Switches): `producer` lets the producer ready a checked ticket; others draft in Planning. `owner` reserves Ready; `planners` also allows planners. The owner may always move work.
+- **Ready authority** (Switches): only the owner moves an Epic to Ready. `producer` lets its producer ready a checked ticket; others draft in Planning. `owner` reserves ticket Ready; `planners` also allows planners.
 - **Readiness check:** before Ready, a read-only verifier who didn't write the ticket checks outcome, criteria, evidence, review, shared changes, links, outputs, size, questions and gaps. One note records pass or gaps. For Exploration check the question, time box and decision fed. The creator never readies alone.
 
 ## Roles and limits
@@ -56,7 +56,7 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 ## Size and work in progress
 
 - A ticket is about 1-2 hours of hands-on work and one PR of at most about 1,500 changed lines, not counting generated files. Don't split one journey by layer to look parallel; split the outcome in Docket.
-- **Start every Startable ticket** whose files don't collide with active work. The only limit is resources: Docket's run admission limit when it reports one, otherwise at most 4 active runs per epic (parked ones don't count), set by Switches' Epic run cap.
+- **Start every Startable ticket** without a file collision, limited by Docket admission or the Epic run cap (parked runs don't count).
 - Steps inside a ticket are its checklist, not new tickets.
 
 ## Parking and waits
@@ -67,7 +67,7 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 
 ## Epic boundaries and shared changes
 
-- Act only on your own epic. Work, deploys or host operations for another epic go to its producer or the coordinator.
+- Act only on your own epic or ticket; send other work, deploys or host operations to its producer or the coordinator. Until DKT-118, only Design and Exploration tickets start before an epic is Ready or In progress.
 - Declare shared parts before Ready. On `seam_conflict`, pick other work.
 - **A shared change belongs to the epic that needs it now,** sized to what it needs now. Don't prebuild for epics still in design.
 - **Add, don't change:** feature work only adds tables, fields and endpoints. Renames, removals and meaning changes get their own later ticket.
