@@ -32,7 +32,7 @@ export const SERVER_INSTRUCTIONS = [
   "- After any pause, call get_item: it delivers the owner's notes, answers and review decisions, each once.",
   '- Send only what changes. update_item, set_plan and set_checks patch: whatever you leave out stays as it is. Use get_item view "summary" when you only need status.',
   '',
-  'Errors are structured (code: validation | conflict | not_found | forbidden | unavailable | internal | seam_conflict | not_declared | lease_held | design_review | project_paused | epic_not_ready | release_gates | producer_cannot_lead | review_item_protected | acceptance_protected | ready_owner_only | readiness_unchecked). On conflict, read the current state in the error and retry only if your change still makes sense.',
+  'Errors are structured (code: validation | conflict | not_found | forbidden | unavailable | internal | seam_conflict | not_declared | lease_held | design_review | project_paused | epic_not_ready | release_gates | producer_cannot_lead | review_item_protected | acceptance_protected | ready_owner_only | readiness_unchecked | takeover_risky | takeover_needs_triage). On conflict, read the current state in the error and retry only if your change still makes sense.',
 ].join('\n');
 
 /** MCP_SPEC §5: the exact `description` registered for each tool. */
@@ -43,32 +43,32 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   search_items:
     'Find items. Filters: ready_to_start (what you may start), resumable (resume it), blocked, waiting_for_review, mine, deferred_review. Combine with project, status, type, label, epic or text.',
   get_item:
-    "Get one item: description, acceptance, blockers, checklist, runs, question and answer, owner notes, documents, packets, activity. Owner notes and answers are delivered once: read them now. view 'summary' for status only.",
+    "Get one item: description, acceptance, blockers, checklist, runs, question and answer, owner notes, documents, packets, activity. Notes and answers arrive once: read them now. view 'summary' for status only.",
   get_context:
-    "Everything needed to work on an item in one call: outcome, acceptance, decisions to follow, briefs, blockers, workflow notes, planning documents, the last review's notes. Sized to a budget. Read-only.",
+    "Everything needed to work on an item: outcome, acceptance, decisions to follow, briefs, blockers, workflow notes, planning documents, the last review's notes. Sized to a budget. Read-only.",
   dependency_subgraph:
     'Show what blocks an item and what it blocks, with status and planned dates. delay_days shows what a slip would push.',
   deferred_reviews:
     'List human review checks the owner deferred, with any follow-up ticket. For cleanup.',
   get_changes:
-    'Read changes since a cursor; without one, returns the latest cursor. To wait, run the installed docket-wait script (no tokens), or pass wait_s (at most 45). Never poll in a sleep loop.',
+    'Read changes since a cursor; without one, returns the latest cursor. To wait, run the installed docket-wait script (no tokens), or pass wait_s (≤ 45). Never poll in a sleep loop.',
   get_digest:
-    'One compact snapshot for coordinators: what to start next, bottlenecks, runs, blockers, producer notes, what waits on the owner, problems, leases and the change cursor. Pass cursor for only what changed. Read-only.',
+    'One compact snapshot for coordinators: what to start next, bottlenecks, runs, blockers, producer notes, what waits on the owner, problems, leases and the change cursor. Pass cursor for changes only. Read-only.',
   create_item:
-    "Create an item in Inbox or Planning; an Epic also gets its Release. Pass outcome_md, acceptance and shared (part keys or 'none'), or it Needs shaping. To split, use split_from with 1-based acceptance positions. An agent's ticket in a started epic lands in Inbox.",
+    "Create an item in Inbox or Planning; an Epic also gets its Release. Pass outcome_md, acceptance and shared (part keys or 'none'), or it Needs shaping. To split: split_from with 1-based acceptance positions. An agent's ticket in a started epic lands in Inbox.",
   update_item:
-    "Edit an item's fields; pass expected_version. Status goes through set_status, the plan through set_plan. known_gaps: what implementation will settle. producer: record yourself on an Epic. move_acceptance: move lines set at Ready. midflight_reason, midflight_note: why it joined a started epic. postmortem: an Epic's, at its Release.",
+    "Edit an item's fields; pass expected_version. Status: set_status; plan: set_plan. known_gaps: what implementation will settle. producer: record yourself on an Epic. move_acceptance: move lines set at Ready. midflight_reason, midflight_note: why it joined a started epic. postmortem: an Epic's, at its Release.",
   set_status:
-    'Move an item. Docket enforces the allowed moves and their gates (not_declared, design_review, release_gates, ready_owner_only, readiness_unchecked). Closing as done: pass changed_files and branch. Hand off for review with submit_packet. Details: docket-worker reference status-moves.',
+    'Move an item. Docket enforces allowed moves and gates (not_declared, design_review, release_gates, ready_owner_only, readiness_unchecked). Closing as done: pass changed_files and branch. Hand off for review with submit_packet. Details: docket-worker reference status-moves.',
   link_items:
     "Link items: 'blocks' or 'relates'. Give a reason for relates; optional for blocks. satisfied_when: done, merged or verified. Calling again updates; cycles fail.",
   unlink_items: 'Remove a link between two items.',
   upsert_label:
     'Create a label or update its brief: an initiative across epics, with its shared decisions.',
   claim_lead:
-    "Claim an item as its lead before working on it. Pass workspace, branch, brief and docket-check's output as instructions. Returns run_id: pass it on every call. Errors: conflict, seam_conflict, design_review, producer_cannot_lead: take other work.",
+    "Claim an item as its lead before working. Pass workspace, branch, brief and docket-check's output as instructions. Returns run_id: pass it on every call. Errors: conflict, seam_conflict, design_review, producer_cannot_lead: take other work.",
   release_lead:
-    'Give up the lead without finishing; pass exit. The item returns to Ready with your plan; under a producer it waits for the next worker unless you pass release_story.',
+    'Give up the lead without finishing; pass exit. The item returns to Ready with your plan; under a producer it waits for the next worker unless you pass release_story. Producers: take_over frees your epic ticket from a stale holder; follow any refusal.',
   start_run:
     'Start a child run under your lead run for a subagent with its own Docket connection; it passes the child run_id. Without a connection, use log_subagent.',
   recover_run_session:
@@ -95,15 +95,15 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   update_human_review:
     "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added and set-at-Ready items are the owner's: use move_to_check.",
   add_note:
-    "Add a short note to the item's activity: decisions, surprises, anything the owner should know. A sentence or two. to: producer delivers it to the producer's digest. readiness: the result of your readiness check (on an epic, tickets: those it covered).",
+    "Add a sentence or two to the item's activity: decisions, surprises, anything the owner should know. to: producer delivers it to the producer's digest. readiness: your readiness check's result (on an epic, tickets: those it covered).",
   put_document:
     'Store a document on an item or project; the same name makes a new version. content_text, or content_base64 up to 25 MB (larger: POST to /agent-upload, then pass document_version_id).',
   link_artifact:
     'Link external evidence: a PR, CI run, deployment, test report or URL. A link is evidence, never approval.',
   report_commit:
-    'Report every commit for its item, and set pushed true once it is on the remote. A packet built from an older commit is marked out of date.',
+    'Report every commit for its item, and set pushed true once it is on the remote. A packet built from an older commit is marked out of date. clean: triage verified the lead worktree.',
   submit_packet:
-    'Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must be able to verify without asking you. No code: built_from_documents. Details: docket-review-packet.',
+    'Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must verify without asking you. No code: built_from_documents. Details: docket-review-packet.',
   get_review:
     "Read the owner's review decisions, round by round. 'changes' notes became steps or Bugs (result_ref); approved items stay approved; deferred items aren't verified.",
   ask_owner:
@@ -119,15 +119,15 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   record_delegated_choice:
     'Record a delegated choice by index and bounded reason under a current reservation.',
   publish_decision:
-    'Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You can supersede an agent decision; only the owner changes owner decisions. An owner instruction you pass on: provenance relayed, with relayed_from.',
+    'Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You may supersede agent decisions, never owner ones. Passing on an owner instruction: provenance relayed, with relayed_from.',
   list_decisions:
     "List a project's decision records, optionally for one scope; active only unless include_inactive.",
   withdraw_decision:
     'Withdraw an agent decision that no longer applies, or pass question_id to retract an outdated, unanswered question.',
   recovery_report:
-    'After a crash or restart, or before pruning: interrupted, stale and parked runs, every workspace as in use, at risk or safe to prune, and resources left running; never prune a workspace in use or at risk. Details: docket-coordinator reference crash-recovery.',
+    'After a crash or restart, or before pruning: interrupted, stale and parked runs, each workspace (in use, at risk or safe to prune) and resources left running; never prune one in use or at risk. Details: docket-coordinator reference crash-recovery.',
   get_agent_files:
-    'Read the agent files (skills, references, AGENTS.md block) and Workflow notes in effect for a project, with version_id. Pass file for its text, and propose changes from it, not your installed copy.',
+    'Read the agent files (skills, references, AGENTS.md block) and Workflow notes a project uses, with version_id. Pass file for its text; propose changes from it, not your installed copy.',
   propose_agent_file_change:
     "Propose new content for an agent file or a project's Workflow notes, with a reason: the whole text and based_on_version_id from get_agent_files. Omit project for the default. The owner approves it.",
   onboard_project:
@@ -137,7 +137,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   get_step:
     'Read one checklist step in full: text, state, source, details, history and subagent notes. Read-only.',
   apply_batch:
-    'Run up to 100 writes in one call, in order, each a tool and its arguments; a failure doesn\'t undo the others. "$1" is the ID operation 1 wrote. Pass idempotency_key. Details: docket-planner reference batch-writes.',
+    'Run up to 100 writes in order, each a tool and its arguments; a failure doesn\'t undo the others. "$1" is the ID operation 1 wrote. Pass idempotency_key. Details: docket-planner reference batch-writes.',
   declare_shared_changes:
     'Declare the shared parts this item will change (add, change or remove, with a note), or none: true. Required before Ready; each call replaces it. design_impact pauses the item for the owner. Details: docket-worker reference shared-parts.',
   list_shared_parts:

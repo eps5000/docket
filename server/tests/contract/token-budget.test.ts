@@ -49,16 +49,25 @@ export const BEFORE_TEXT = 12_990;
  * description. Measured text-only: 12,412 → 12,419 (+7); structured:
  * 16,633 → 16,645 (+12). The caps stay 12,430 / 16,655.
  *
+ * DKT-158 adds release_lead `take_over`, report_commit `clean` and a sentence on
+ * each (+46 text-only, +47 structured), paid for by shorter wording in
+ * update_item, recovery_report, get_item, get_digest, add_note,
+ * publish_decision, get_changes, create_item, set_status, heartbeat,
+ * update_run_status, submit_packet, get_agent_files, apply_batch, claim_lead
+ * and get_context. Measured: 12,419 → 12,420 text-only (+1), 16,645 → 16,647
+ * structured (+2). The caps stay 12,430 / 16,655.
+ *
  * DKT-134 (DKT-131; BUILD_SPEC §14 T33): heartbeat and update_run_status take
  * an optional `phase` and `check_in_minutes`, and both descriptions were
- * rewritten (not lengthened by more than the new words). Measured from the
- * before/after tools/list snapshots: text-only 12,419 → 12,509 (+90),
- * structured 16,645 → 16,736 (+91). Both caps rose by exactly that, keeping
- * the 11 / 10 margin, under dec_01M8SG6KKYJC27FE0E50XYF54A (DKT-131 producer
- * decision: measured raises up to 300 text tokens across that epic; 210 remain).
+ * rewritten to say so (replacing DKT-158's shortened wording). Measured from
+ * the before/after tools/list snapshots on main 5e8d528: text-only
+ * 12,420 → 12,513 (+93), structured 16,647 → 16,739 (+92). Both caps rose by
+ * exactly that, keeping the 10 / 8 margin, under dec_01M8SG6KKYJC27FE0E50XYF54A
+ * (DKT-131 producer decision: measured raises up to 300 text tokens across that
+ * epic; 207 remain).
  */
-const STRUCTURED_BUDGET = 16_746;
-const TEXT_BUDGET = 12_520;
+const STRUCTURED_BUDGET = 16_747;
+const TEXT_BUDGET = 12_523;
 const PER_TOOL_CAP = 750;
 
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));
