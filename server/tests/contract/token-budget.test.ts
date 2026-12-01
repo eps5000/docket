@@ -48,6 +48,14 @@ export const BEFORE_TEXT = 12_990;
  * DKT-143 adds link_items.reason (required for relates) and trims that tool's
  * description. Measured text-only: 12,412 → 12,419 (+7); structured:
  * 16,633 → 16,645 (+12). The caps stay 12,430 / 16,655.
+ *
+ * DKT-158 adds release_lead `take_over`, report_commit `clean` and a sentence on
+ * each (+46 text-only, +47 structured), paid for by shorter wording in
+ * update_item, recovery_report, get_item, get_digest, add_note,
+ * publish_decision, get_changes, create_item, set_status, heartbeat,
+ * update_run_status, submit_packet, get_agent_files, apply_batch, claim_lead
+ * and get_context. Measured: 12,419 → 12,420 text-only (+1), 16,645 → 16,647
+ * structured (+2). The caps stay 12,430 / 16,655.
  */
 const STRUCTURED_BUDGET = 16_655;
 const TEXT_BUDGET = 12_430;

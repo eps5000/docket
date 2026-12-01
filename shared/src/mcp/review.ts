@@ -127,6 +127,11 @@ export const reportCommitInput = mutationInput({
   pr_url: url.optional(),
   /** True once the commit is on the remote; it updates the run's `pushed_sha` (§5.16). */
   pushed: z.boolean().default(false),
+  /**
+   * DKT-158: a triage agent, with its own run, verified the ticket's worktree is clean and
+   * this commit is its pushed head; recorded on the ticket's lead run (needs pushed: true).
+   */
+  clean: z.boolean().optional(),
 });
 export const reportCommitOutput = mutationOutput({
   recorded: z.literal(true),

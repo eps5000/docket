@@ -79,6 +79,7 @@ import { assertTicketStartAllowed, startEpicForTicket } from './epic-readiness.j
 import { WaitReader } from './wait.js';
 import { assertDesignCleared } from './design-review.js';
 import { checkProducerClaim, setProducerGraceMs } from './epic-producer.js';
+import { takeOver } from './claim-takeover.js';
 import { settleClaim } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { claimBranchHint } from './project-git.js';
@@ -957,6 +958,13 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     },
 
     release(w, input) {
+      // DKT-158: the epic's producer ends a stale holder's run, when Docket judges it safe.
+      if (input.take_over) {
+        return takeOver(w, input, {
+          takeoverAfterMs: deps.config.takeoverAfterMs,
+          summary: (id) => summary(w, id),
+        });
+      }
       const item = requireItem(w.db, input.id);
       const run = requireRun(w.db, input.run_id);
       if (run.item_id !== item.id) {
