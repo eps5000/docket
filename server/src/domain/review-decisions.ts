@@ -56,7 +56,7 @@ import { linkedCodePacketAwaitsMerge } from './review-merge.js';
 import { designHold } from './design-review.js';
 import { openPartialExit } from './exit-reports.js';
 import { onItemClosed } from './shared-changes.js';
-import { closeEpicWithRelease, releaseGates } from './release.js';
+import { closeEpicWithRelease, gatedEpicOf, releaseGates } from './release.js';
 import type { EventInput, InverseOp, WriteContext } from './write.js';
 
 const BUG_TITLE_MAX = 70;
@@ -413,7 +413,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
       // owner packet. A fully approved packet is the resolving action; bind the settlement
       // to that exact run so a different ticket's unfinished work remains a gate.
       const partial =
-        item.type === 'Release' &&
+        gatedEpicOf(w.db, item) !== null &&
         ready.length > 0 &&
         counts.approve === ready.length &&
         stillDeclared.length === 0
@@ -423,7 +423,8 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         partial?.exit.left.length === 1 && partial.exit.left[0]?.item === item.id
           ? partial.run.id
           : undefined;
-      // Decision 67: a Release isn't closed while one of its gates fails (64's open bugs among them).
+      // Decision 67: a Release, or an epic releasing on itself (DKT-151), isn't closed while one
+      // of its gates fails (64's open bugs among them).
       const gates = releaseGates(w.db, item, settlingPartialRunId);
       const releaseHold = gates.length > 0 ? gates : null;
       // A code packet with a linked PR stays open until the same merged-PR evidence
@@ -573,7 +574,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
               : stillDeclared.length > 0
                 ? `: ${plural(stillDeclared.length, 'newer review item')} still to come`
                 : releaseHold && openChildren.length === 0
-                  ? `: it's the Release of ${item.epic_id ?? ''} and ${releaseHold.map((g) => RELEASE_GATE_LABELS[g.gate].toLowerCase()).join('; ')} ${releaseHold.length === 1 ? 'fails' : 'fail'}`
+                  ? `: ${item.type === 'Epic' ? 'it releases on itself' : `it's the Release of ${item.epic_id ?? ''}`} and ${releaseHold.map((g) => RELEASE_GATE_LABELS[g.gate].toLowerCase()).join('; ')} ${releaseHold.length === 1 ? 'fails' : 'fail'}`
                   : awaitingMerge
                     ? ': waiting for its PR to merge'
                     : `: ${openChildren.join(', ')} still open`;

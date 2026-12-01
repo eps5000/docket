@@ -1,42 +1,42 @@
 /**
- * Every epic has one Release (owner decision 67; BUILD_SPEC §5.47). It replaces
- * decision 64's finish line (B81) and keeps its bug rules.
+ * How an epic releases (owner decision 67, changed by DKT-151; BUILD_SPEC §5.47).
  *
- * **One per epic, created with it.** Creating an epic creates "Release <epic
- * title>" in Inbox, in the same write (`createReleaseFor`). While the epic is
- * open, the Release can be renamed but not canceled, archived, moved out or
- * retyped (`assertReleaseStays`); canceling the epic cancels it too. A second
- * Release in one epic is refused, unless the first is a generated placeholder
- * nobody has worked on yet, which the new one replaces.
+ * **On the epic itself (DKT-151 R5).** An epic with no Release ticket (none, or
+ * only canceled or archived ones) releases on itself: the gates below run on the
+ * epic when it moves to Review (`submit_packet`) or Done, and Done closes it.
+ * Creating an epic creates no Release, and creating or retyping a ticket to
+ * Release is refused (`refuseNewRelease`; G1).
  *
- * **It depends on everything else in the epic, automatically.** Every other
- * open ticket in the epic, bugs included, is one of its blockers in the one
- * evaluator (`automaticBlockers`, read by `BlockIndex`), with no link rows. A
- * ticket added mid-epic is covered the moment it lands; one moved out or
- * canceled stops counting. Links between a Release and a ticket in its own
- * epic are refused either way (`checkReleaseLink`).
+ * **Through a legacy Release ticket.** An epic that still has its Release
+ * ticket releases through it, unchanged: the Release can be renamed but not
+ * canceled, archived, moved out or retyped while the epic is open
+ * (`assertReleaseStays`); canceling the epic cancels it too. Every other open
+ * ticket in the epic, bugs included, is one of its blockers in the one
+ * evaluator (`automaticBlockers`, read by `BlockIndex`), with no link rows, and
+ * links between it and its own epic are refused (`checkReleaseLink`). The epic
+ * closes when it is done (`closeEpicWithRelease`).
  *
- * **Gates before Review or Done** (`release_gates`): every other ticket Done,
- * canceled or moved out; no open bugs; no unsettled known gaps or partial
- * exits in the epic; its own checklist (work steps and agent checks) done;
- * every ticket added mid-flight has a reason (DKT-60 FR-402); the epic's
- * postmortem is set and answers every planning miss (FR-404).
+ * **Gates before Review or Done** (`release_gates`), on the Release ticket or
+ * the epic: every other ticket Done, canceled or moved out; no open bugs; no
+ * unsettled known gaps or partial exits in the epic; its own checklist (work
+ * steps and agent checks) done; every ticket added mid-flight has a reason
+ * (DKT-60 FR-402); the epic's postmortem is set and answers every planning
+ * miss (FR-404).
  *
- * **The epic closes when its Release is done** (`closeEpicWithRelease`).
- *
- * **Review** (DKT-146): a Release gets no automatic human review item.
- * Existing accept-or-defer items are marked for DKT-66 protection.
+ * **Review** (DKT-146): a release gets no automatic human review item.
+ * Existing accept-or-defer items on legacy Releases are marked for DKT-66 protection.
  */
 import {
   OPEN_STATUSES,
+  RELEASE_GATES,
   RELEASE_GATE_LABELS,
   RELEASE_NAMED_MAX,
   RELEASE_WAYS_FORWARD,
   ToolError,
   bugCount,
-  releaseTitle,
   ticketCount,
   type EpicRelease,
+  type EpicReleaseState,
   type ReleaseBug,
   type ReleaseDetail,
   type ReleaseGate,
@@ -45,15 +45,10 @@ import {
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { openPartialExit } from './exit-reports.js';
-import { ensureReleaseAccept } from './human-review.js';
-import { allocateItemId } from './ids.js';
-import { sessionFingerprint } from './epic-producer.js';
-import { activeLead, callerName, currentSteps, checkRows, type ItemRow } from './model.js';
+import { activeLead, currentSteps, checkRows, type ItemRow } from './model.js';
 import { unclassifiedOf } from './midflight.js';
 import { postmortemHold } from './postmortem.js';
 import { onItemClosed } from './shared-changes.js';
-import { typeInfoOf, type TypeInfo } from './ticket-types.js';
-import type { StoredShaping } from './shaping.js';
 import type { InverseOp, WriteContext } from './write.js';
 
 const OPEN: ReadonlySet<Status> = new Set(OPEN_STATUSES);
@@ -120,6 +115,25 @@ export function releasesOf(db: Db, epicIds: readonly string[]): Map<string, Rele
 
 export function releaseOf(db: Db, epicId: string): ReleaseRow | null {
   return releasesOf(db, [epicId]).get(epicId) ?? null;
+}
+
+/**
+ * DKT-151 R5: the epic's Release ticket when it releases through one (not
+ * canceled or archived); null when it releases on itself.
+ */
+export function releaseTicketOf(db: Db, epicId: string): ReleaseRow | null {
+  const r = releaseOf(db, epicId);
+  return r && r.status !== 'canceled' ? r : null;
+}
+
+/**
+ * The epic whose release gates `item` runs: a Release ticket's epic, or an
+ * epic that releases on itself; null for anything else.
+ */
+export function gatedEpicOf(db: Db, item: Pick<ItemRow, 'id' | 'epic_id' | 'type'>): string | null {
+  if (item.type === 'Release') return item.epic_id;
+  if (item.type === 'Epic' && !releaseTicketOf(db, item.id)) return item.id;
+  return null;
 }
 
 /** Each epic's other tickets (not the Release, not archived), by epic ID. */
@@ -201,15 +215,16 @@ export interface FailedGate {
   items: string[];
 }
 
-/** Each gate the Release fails, in order; empty when it may finish. */
+/** Each gate a Release, or an epic releasing on itself, fails, in order; empty when it may finish. */
 export function releaseGates(
   db: Db,
   item: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
   settlingPartialRunId?: string,
 ): FailedGate[] {
-  if (item.type !== 'Release' || !item.epic_id) return [];
+  const epic = gatedEpicOf(db, item);
+  if (!epic) return [];
   const failed: FailedGate[] = [];
-  const tickets = ticketsOf(db, [item.epic_id]).get(item.epic_id) ?? [];
+  const tickets = ticketsOf(db, [epic]).get(epic) ?? [];
   const open = tickets.filter((t) => OPEN.has(t.status)).sort(nearestFirst);
   const openOther = open.filter((t) => t.type !== 'Bug').map((t) => t.id);
   const openBugs = open.filter((t) => t.type === 'Bug').map((t) => t.id);
@@ -217,7 +232,7 @@ export function releaseGates(
   if (openBugs.length > 0) failed.push({ gate: 'open_bugs', items: openBugs });
 
   // Known gaps left open (decision 58) and partial exits nobody settled (decision 61), on
-  // any ticket in the epic that isn't canceled, the Release included.
+  // any ticket in the epic that isn't canceled, the Release (or the epic) included.
   const live = [...tickets.filter((t) => t.status !== 'canceled').map((t) => t.id), item.id];
   const unsettled = new Set<string>();
   for (const g of db.sqlite
@@ -247,12 +262,12 @@ export function releaseGates(
     });
   }
   // DKT-60 FR-402: every ticket added mid-flight carries a reason, stored or default.
-  const unclassified = unclassifiedOf(db, item.epic_id);
+  const unclassified = unclassifiedOf(db, epic);
   if (unclassified.length > 0) {
     failed.push({ gate: 'midflight_unclassified', items: unclassified.sort(compareKeys) });
   }
   // DKT-60 FR-404: the postmortem is set, and every planning miss is named or answered.
-  const pm = postmortemHold(db, item.epic_id);
+  const pm = postmortemHold(db, epic);
   if (pm) failed.push({ gate: 'postmortem_incomplete', items: [...pm.items].sort(compareKeys) });
   return failed;
 }
@@ -273,10 +288,12 @@ const listed = (ids: readonly string[], max = 5) =>
 
 /** The `release_gates` refusal: each failing gate, and what to do about it. */
 export function releaseGatesError(
-  item: Pick<ItemRow, 'id' | 'epic_id'>,
+  item: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
   failed: readonly FailedGate[],
   to: 'review' | 'done',
 ): ToolError {
+  const onEpic = item.type === 'Epic';
+  const epic = onEpic ? item.id : item.epic_id;
   const parts = failed.map((f) => {
     switch (f.gate) {
       case 'open_tickets':
@@ -291,18 +308,21 @@ export function releaseGatesError(
         return `${ticketCount(f.items.length)} added mid-flight without a reason: ${listed(f.items)} (set each with update_item midflight_reason and midflight_note)`;
       case 'postmortem_incomplete':
         return f.items.length === 0
-          ? `epic ${item.epic_id} has no postmortem yet (write it with update_item { id: ${item.epic_id}, postmortem }; send {} when there is nothing to report)`
+          ? `epic ${epic} has no postmortem yet (write it with update_item { id: ${epic}, postmortem }; send {} when there is nothing to report)`
           : `the postmortem doesn't answer ${f.items.length === 1 ? 'a planning miss' : `${f.items.length} planning misses`}: ${listed(f.items)} (name each in a lesson's evidence, or answer it with a reason)`;
     }
   });
   const holds = failed.some((f) => f.gate === 'open_tickets' || f.gate === 'open_bugs');
+  const who = onEpic
+    ? `Epic ${epic} releases on itself`
+    : `${item.id} is the Release of epic ${epic}`;
   return new ToolError(
     'release_gates',
-    `${item.id} is the Release of epic ${item.epic_id}, so it can't move to ${to === 'review' ? 'Review' : 'Done'} yet: ${parts.join('; ')}.${holds ? ` For each open ticket: ${RELEASE_WAYS_FORWARD.join('; or ')}.` : ''}`,
+    `${who}, so it can't move to ${to === 'review' ? 'Review' : 'Done'} yet: ${parts.join('; ')}.${holds ? ` For each open ticket: ${RELEASE_WAYS_FORWARD.join('; or ')}.` : ''}`,
     {
       details: {
-        epic: item.epic_id,
-        release: item.id,
+        epic,
+        release: onEpic ? null : item.id,
         gates: failed.map((f) => ({
           gate: f.gate,
           label: RELEASE_GATE_LABELS[f.gate],
@@ -314,7 +334,7 @@ export function releaseGatesError(
   );
 }
 
-/** Throw `release_gates` when a Release would move to Review or Done with a gate failing. */
+/** Throw `release_gates` when a Release, or an epic releasing on itself, would move to Review or Done with a gate failing. */
 export function assertReleaseClear(
   db: Db,
   item: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
@@ -324,93 +344,52 @@ export function assertReleaseClear(
   if (failed.length > 0) throw releaseGatesError(item, failed, to);
 }
 
-// ---- Creating ----
+// ---- The Release tab ----
 
-const RELEASE_DESCRIPTION = (epic: string) =>
-  `The closing ticket of ${epic}: it owns integrated journeys, deploy, smoke and evidence. It waits for every other epic ticket and finishes with no open bugs, unsettled gaps or partial exits, and its checklist done. Review reasons, in order: substantial UI the owner must experience (not small measurable fixes); combined feature behavior the owner must judge (not ticket count); personal risk acceptance (not agent-verifiable risk). Use the first match, or no review. See the producer release reference for guidance. When review is declared, stage the candidate on docket-dev with a fresh verified backup from a read-only production mount; the packet first step names its container, URL and version. Staging writes nothing to production. Production waits for owner acceptance. Shape the checklist with the epic.`;
-
-/**
- * Create the epic's Release in this write: "Release <epic title>" in Inbox,
- * with the epic's priority. `shaping` marks it Needs shaping (an ambiguous
- * migration). Returns its ID.
- */
-export function createReleaseFor(
-  w: WriteContext,
-  epic: Pick<ItemRow, 'id' | 'project_key' | 'title' | 'priority'>,
-  opts: { shaping?: StoredShaping; summary?: string } = {},
-): string {
-  const id = allocateItemId(w.db.sqlite, epic.project_key);
-  const title = releaseTitle(epic.title);
-  w.insert('items', {
-    id,
-    project_key: epic.project_key,
-    type: 'Release',
-    title,
-    description_md: RELEASE_DESCRIPTION(epic.id),
-    outcome_md: '',
-    status: 'inbox',
-    priority: epic.priority,
-    epic_id: epic.id,
-    imported: false,
-    type_info: JSON.stringify({ generated: true } satisfies TypeInfo),
-    ...(opts.shaping ? { shaping: JSON.stringify(opts.shaping) } : {}),
-  });
-  w.event({
-    type: 'item.created',
-    summary: opts.summary ?? `Docket created ${id} ${title}, the Release of epic ${epic.id}`,
-    item_id: id,
-    project_key: epic.project_key,
-    data: {
-      status: 'inbox',
-      release_of: epic.id,
-      labels_created: [],
-      ...(w.actor.session_id ? { creator_session: sessionFingerprint(w.actor.session_id) } : {}),
-    },
-    objects: [{ kind: 'item', id: epic.id }],
-  });
-  // Mark an existing accept-or-defer item, if any, for DKT-66 protection.
-  ensureReleaseAccept(w, id);
-  return id;
+/** DKT-151 FR-011: how an open epic releases, and each gate's state in order. */
+export function epicReleaseState(
+  db: Db,
+  epic: Pick<ItemRow, 'id' | 'type' | 'status'>,
+): EpicReleaseState | null {
+  if (epic.type !== 'Epic' || !OPEN.has(epic.status)) return null;
+  const ticket = releaseTicketOf(db, epic.id);
+  const failed = new Map(
+    releaseGates(
+      db,
+      ticket
+        ? { id: ticket.id, epic_id: epic.id, type: 'Release' }
+        : { id: epic.id, epic_id: null, type: 'Epic' },
+    ).map((f) => [f.gate, f.items]),
+  );
+  return {
+    on: ticket ? 'ticket' : 'epic',
+    release: ticket?.id ?? null,
+    gates: RELEASE_GATES.map((gate) => ({
+      gate,
+      label: RELEASE_GATE_LABELS[gate],
+      passed: !failed.has(gate),
+      items: failed.get(gate) ?? [],
+    })),
+  };
 }
 
+// ---- Creating (refused) ----
+
 /**
- * Making `item` the Release of `epicId` (a create or a type change): refused
- * when the epic already has one, unless that one is a generated placeholder
- * nobody has worked on (Inbox or Planning, never led), which this replaces:
- * it is canceled and archived in the same write. Returns the replaced ID.
+ * DKT-151 G1: a new Release ticket, or a ticket retyped to Release, is refused;
+ * the epic releases on itself. Existing Release tickets stay valid.
  */
-export function makeRoomForRelease(
-  w: WriteContext,
-  epicId: string,
-  item: { id?: string },
-): string | null {
-  // DKT-60 FR-108: a ticket retyped into the Release gets its accept item (a new ticket's
-  // row doesn't exist yet; the startup backfill gives it one).
-  if (item.id && w.get('items', item.id)) ensureReleaseAccept(w, item.id);
-  const current = releaseOf(w.db, epicId);
-  if (!current || current.id === item.id) return null;
-  const info = typeInfoOf(current.type_info);
-  const untouched =
-    info?.generated === true &&
-    (current.status === 'inbox' || current.status === 'planning') &&
-    !w.db.sqlite.prepare('SELECT 1 FROM runs WHERE item_id = ? LIMIT 1').get(current.id);
-  if (!untouched) {
-    throw new ToolError(
-      'validation',
-      `Epic ${epicId} already has its Release, ${current.id}; an epic has exactly one. Rename it, or fold this work into its checklist.`,
-      { details: { epic: epicId, release: current.id } },
-    );
-  }
-  const row = w.require('items', current.id) as unknown as ItemRow;
-  w.update('items', current.id, { status: 'canceled', archived_at: w.now, shaping: null });
-  w.event({
-    type: 'item.status_changed',
-    summary: `${callerName(w.db, w.actor)} replaced ${current.id}, the generated Release of ${epicId}, with ${item.id ?? 'a new Release'}: canceled and archived`,
-    item_id: current.id,
-    project_key: row.project_key,
-    data: { status: { old: row.status, new: 'canceled' }, reason: 'replaced as the Release' },
-  });
-  return current.id;
+export function refuseNewRelease(id?: string): never {
+  throw new ToolError(
+    'validation',
+    `${id ? `${id} can't become a Release` : "A Release ticket can't be created"}: an epic releases on itself now (DKT-151). Put integrated journeys, deploy and smoke checks on the epic's own checklist and follow its gates on the epic's Release tab. For an intermediate deploy others wait on, create an Implementation ticket with rollout: true.`,
+    {
+      details: {
+        fields: { type: 'Release tickets are no longer created' },
+        ways_forward: ['epic_release_tab', 'rollout_implementation'],
+      },
+    },
+  );
 }
 
 // ---- Keeping it ----
@@ -535,41 +514,6 @@ export function closeEpicWithRelease(
   });
   onItemClosed(w, epic.id, 'done');
   return inverse;
-}
-
-/**
- * Remove the `blocks` links between a new Release and tickets in its own epic:
- * its dependency on every other ticket is automatic, and nothing in the epic
- * may depend on it. Each removal is in Activity.
- */
-export function dropEpicLinks(
-  w: WriteContext,
-  release: Pick<ItemRow, 'id' | 'project_key'>,
-  epicId: string,
-): void {
-  const links = w.db.sqlite
-    .prepare(
-      `SELECT l.id, l.from_id, l.to_id FROM links l
-       JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
-       WHERE l.type = 'blocks' AND (l.from_id = ? OR l.to_id = ?)
-         AND a.epic_id = ? AND b.epic_id = ?`,
-    )
-    .all(release.id, release.id, epicId, epicId) as {
-    id: string;
-    from_id: string;
-    to_id: string;
-  }[];
-  for (const l of links) {
-    w.remove('links', l.id);
-    w.event({
-      type: 'link.removed',
-      summary: `${l.from_id} no longer blocks ${l.to_id}: ${release.id} is the Release of ${epicId}, which waits for every other ticket in it on its own`,
-      item_id: l.to_id,
-      project_key: release.project_key,
-      data: { link_id: l.id, from: l.from_id, to: l.to_id, type: 'blocks' },
-      objects: [{ kind: 'item', id: l.from_id }],
-    });
-  }
 }
 
 /**

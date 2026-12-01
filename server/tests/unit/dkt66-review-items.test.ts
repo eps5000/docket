@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { In } from '../../src/domain/contracts.js';
 import { hrList } from '../../src/domain/human-review.js';
 import { ensureReleaseAcceptItems } from '../../src/domain/release-migration.js';
+import { legacyRelease } from '../release-helpers.js';
 import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
 import { declareNone, startDomain, type Domain } from '../us1-helpers.js';
 import { hrOf, owner, undo } from '../us3-helpers.js';
@@ -317,11 +318,8 @@ const acceptItems = (release: string) =>
     "SELECT id, text, kind, added_by FROM hr_items WHERE item_id = ? AND kind = 'release_accept'",
     release,
   );
-const releaseOf = (epic: string) =>
-  d.row<{ id: string }>(
-    "SELECT id FROM items WHERE epic_id = ? AND type = 'Release' AND archived_at IS NULL",
-    epic,
-  ).id;
+/** DKT-151: new epics get no Release; a legacy one keeps its accept-item rules. */
+const releaseOf = (epic: string) => legacyRelease(d.server.runtime.write, epic);
 const newEpic = () =>
   d.write(planner, (w, s) =>
     s.items.create(w, {
@@ -338,7 +336,7 @@ const backfill = () =>
   ).result;
 
 describe('the Release accept item (guardrails.md G2b)', () => {
-  it('a new Release has no review item; a declared accept item is protected', () => {
+  it('a legacy Release has no review item; a declared accept item is protected', () => {
     const release = releaseOf(newEpic());
     expect(hrOf(d, release)).toEqual([]);
     d.write(planner, (w, s) =>

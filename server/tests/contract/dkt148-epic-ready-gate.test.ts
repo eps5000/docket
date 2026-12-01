@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { legacyRelease } from '../release-helpers.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
@@ -64,13 +65,7 @@ describe('DKT-148 epic Ready and start gates over MCP', () => {
       sql().prepare('UPDATE items SET status = ? WHERE id = ?').run(epicStatus, epic);
       const ticket =
         type === 'Release'
-          ? (
-              sql()
-                .prepare("SELECT id FROM items WHERE epic_id = ? AND type = 'Release'")
-                .get(epic) as {
-                id: string;
-              }
-            ).id
+          ? legacyRelease(h.server.runtime.write, epic)
           : await create(type, { epic });
       sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(ticket);
       const result = await h.call(
@@ -108,13 +103,7 @@ describe('DKT-148 epic Ready and start gates over MCP', () => {
         sql().prepare('UPDATE items SET status = ? WHERE id = ?').run(epicStatus, epic);
         const ticket =
           type === 'Release'
-            ? (
-                sql()
-                  .prepare("SELECT id FROM items WHERE epic_id = ? AND type = 'Release'")
-                  .get(epic) as {
-                  id: string;
-                }
-              ).id
+            ? legacyRelease(h.server.runtime.write, epic)
             : await create(type, { epic });
         sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(ticket);
         expectOk(
@@ -188,15 +177,7 @@ async function parkedTicket(type: 'Implementation' | 'Bug' | 'Release') {
   const epic = await create('Epic');
   sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);
   const ticket =
-    type === 'Release'
-      ? (
-          sql()
-            .prepare("SELECT id FROM items WHERE epic_id = ? AND type = 'Release'")
-            .get(epic) as {
-            id: string;
-          }
-        ).id
-      : await create(type, { epic });
+    type === 'Release' ? legacyRelease(h.server.runtime.write, epic) : await create(type, { epic });
   sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(ticket);
   const coordinator = (
     expectOk(await h.call('whoami', {}, h.b)).structured as { session_id: string }

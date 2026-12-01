@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
 import {
   addProject,
+  emptyPostmortem,
   forceStatus,
   minutes,
   readyRelease,
@@ -94,6 +95,8 @@ describe('Completed', () => {
 
   it('leaves out epics, canceled tickets and imports', () => {
     const epic = ticket('An epic', 'progress', { type: 'Epic' });
+    // DKT-151: the epic releases on itself; with nothing to report, it closes.
+    emptyPostmortem(d, epic);
     move(epic, 'done');
     move(ticket('Canceled', 'progress'), 'canceled');
     const imported = closed('Imported as done');

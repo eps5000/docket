@@ -19,6 +19,7 @@ import {
   addProject,
   allowAgentReady,
   declareNone,
+  emptyPostmortem,
   forceStatus,
   readinessPass,
   readyRelease,
@@ -203,8 +204,16 @@ describe('tickets added after the epic started', () => {
     // Triaged and finished: the epic closes.
     d.write(producer, (w, s) => s.items.setStatus(w, { id: bug, status: 'planning' }));
     forceStatus(d, bug, 'done');
-    // Decision 67: its Release is done too, so the epic closes.
-    forceStatus(d, readyRelease(d, epic)!, 'done');
+    // DKT-151: the epic releases on itself: the bug has its reason, nothing to report, it closes.
+    d.write(producer, (w, s) =>
+      s.items.update(w, {
+        id: bug,
+        expected_version: version(bug),
+        midflight_reason: 'defect',
+        midflight_note: 'Found while testing.',
+      }),
+    );
+    emptyPostmortem(d, epic);
     d.write(producer, (w, s) => s.items.setStatus(w, { id: epic, status: 'done' }));
     expect(status(epic)).toBe('done');
   });

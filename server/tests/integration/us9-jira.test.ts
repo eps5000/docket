@@ -310,11 +310,12 @@ describe('the commit (FR-091)', () => {
         "SELECT id, type, title, status, priority, epic_id, jira_key, imported, closed_by, closed_at, planned_start, planned_end, effort, dates_set_by, created_at FROM items WHERE project_key = 'TLI' ORDER BY CAST(substr(id, 5) AS INTEGER)",
       )
       .all() as Record<string, unknown>[];
-    expect(items).toHaveLength(19);
+    expect(items).toHaveLength(17);
     const importedItems = items.filter((i) => i.imported === 1);
     const releases = items.filter((i) => i.type === 'Release');
     expect(importedItems).toHaveLength(17);
-    expect(releases).toHaveLength(2);
+    // DKT-151: imported epics release on themselves; no Release ticket is created.
+    expect(releases).toHaveLength(0);
     expect(
       importedItems.every(
         (i) => i.imported === 1 && typeof i.jira_key === 'string' && i.created_at === importedAt,
@@ -478,7 +479,7 @@ describe('the commit (FR-091)', () => {
     });
     expect(full.status).toBe(409);
     expect(full.body.error!.message).toBe(
-      "Project EMP isn't empty (19 items). Import into a new project instead.",
+      "Project EMP isn't empty (17 items). Import into a new project instead.",
     );
   });
 });

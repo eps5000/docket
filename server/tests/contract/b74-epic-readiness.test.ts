@@ -48,11 +48,8 @@ describe('the epic start check over MCP (decision 58)', () => {
   it('claim_lead holds a Ready epic while starting it is refused with the unshaped tickets', async () => {
     const epic = await create('Epic');
     const ticket = await create('Task', { epic, status: 'inbox' });
-    const release = (
-      sql().prepare("SELECT id FROM items WHERE epic_id = ? AND type = 'Release'").get(epic) as {
-        id: string;
-      }
-    ).id;
+    // DKT-151: no Release with the epic; a second unshaped ticket keeps it unstarted.
+    const other = await create('Task', { epic, status: 'inbox' });
     sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);
     const claim = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }));
     expect((claim.structured.item as { status: string }).status).toBe('ready');
@@ -70,8 +67,8 @@ describe('the epic start check over MCP (decision 58)', () => {
     expect(err.details).toMatchObject({
       epic,
       unshaped: [
-        { id: release, status: 'inbox' },
         { id: ticket, status: 'inbox' },
+        { id: other, status: 'inbox' },
       ],
       ways_forward: ['shape', 'known_gaps', 'move', 'remove'],
     });
@@ -90,7 +87,7 @@ describe('the epic start check over MCP (decision 58)', () => {
     );
     expect(stillHeld.details).toMatchObject({
       epic,
-      unshaped: [{ id: release, status: 'inbox' }],
+      unshaped: [{ id: other, status: 'inbox' }],
     });
   });
 
@@ -107,10 +104,6 @@ describe('the epic start check over MCP (decision 58)', () => {
     );
     const epic = await create('Epic');
     const ticket = await create('Task', { epic });
-    const release = sql()
-      .prepare("SELECT id FROM items WHERE epic_id = ? AND type = 'Release'")
-      .get(epic) as { id: string };
-    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(release.id);
     expectOk(await h.call('declare_shared_changes', { id: ticket, none: true }));
     const producer = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
       .structured.run_id as string;

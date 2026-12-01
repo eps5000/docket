@@ -8,6 +8,7 @@
  *
  * The compact text of the §7.3 round trip is printed (PR evidence).
  */
+import { legacyRelease } from '../release-helpers.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { ownerReady, parseSetCookies } from '../integration/harness.js';
@@ -722,11 +723,8 @@ describe('packets built from documents (DKT-60 FR-115)', () => {
         }),
       ).item as { id: string }
     ).id;
-    const release = (
-      h.server.runtime.db.sqlite
-        .prepare("SELECT id FROM items WHERE epic_id = ? AND type = 'Release'")
-        .get(epic) as { id: string }
-    ).id;
+    // DKT-151: new epics release on themselves; a legacy Release keeps this path.
+    const release = legacyRelease(h.server.runtime.write, epic);
     docFixture(h, epic, 'plan.md', 3);
     h.server.runtime.db.sqlite
       .prepare("UPDATE items SET status = 'ready', shared_none_at = updated_at WHERE id IN (?, ?)")

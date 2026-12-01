@@ -9,7 +9,7 @@
  * | Story, Task | Implementation, marked inferred, Jira's type kept as a reference (decision 67) |
  * | Sub-task | a work step on its parent (state from the status category), source = its key, details = a header line (key, assignee, start and due dates, story points) plus its description as Markdown; its comments go into "Comments from Jira sub-tasks" owner notes on the parent; its attachments, labels and links drop out, listed |
  * | other issue types | Implementation, marked inferred, with the original type kept and noted in the description |
- * | an open epic | gets its Release (decision 67), from a ticket titled "Release …" or generated |
+ * | an open epic | releases on itself (DKT-151); no Release ticket is created |
  * | status category To Do / In Progress / Done | Inbox / In progress (no lead, no run) / Done (`closed_by=imported`); other status names noted |
  * | priority Highest, High / Medium / Low, Lowest | P1 / P2 / P3; anything else P2, noted |
  * | parent epic | `epic_id` |

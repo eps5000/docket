@@ -238,7 +238,8 @@ test.describe('the item page', () => {
   test('an epic shows its tickets and its Map count', async ({ page }) => {
     await page.goto('/items/RCP-1');
     const views = page.getByRole('tablist', { name: 'Epic views' });
-    await expect(views.getByRole('tab', { name: /^Map/ })).toContainText(/\d+\/13/);
+    // DKT-151: RCP-1 releases on itself, so no generated Release joins its 12 tickets.
+    await expect(views.getByRole('tab', { name: /^Map/ })).toContainText(/\d+\/12/);
     await expect(page.getByRole('tabpanel')).toContainText('Tickets in this epic');
     // Each ticket carries the coordination state its Board card shows (B20).
     const ticket = (id: string) => page.locator(`[data-ticket="${id}"]`);

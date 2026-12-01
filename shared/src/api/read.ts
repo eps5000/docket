@@ -33,7 +33,7 @@ import { onboardingSessionSchema } from './onboarding.js';
 import { WORK_CHECKS, WORK_QUICK, WORK_SHOWS, WORK_TYPES } from '../work-filter.js';
 import { itemWaitSchema } from '../wait-kind.js';
 import { epicReadinessSchema } from '../epic-readiness.js';
-import { releaseDetailSchema, releaseHoldSchema } from '../release.js';
+import { epicReleaseStateSchema, releaseDetailSchema, releaseHoldSchema } from '../release.js';
 import { epicMidflightSchema } from '../midflight.js';
 import { epicPostmortemSchema } from '../postmortem.js';
 import { epicPlanningSchema } from '../epic-planning.js';
@@ -595,6 +595,11 @@ export const itemDetailResponse = jsonResponse({
   epic_planning: epicPlanningSchema.optional(),
   /** Decision 67 (on an epic): its Release, and the open tickets and bugs that hold it. */
   release: releaseDetailSchema.optional(),
+  /**
+   * DKT-151 FR-011 (on an open epic): the Release tab, with whether it releases on
+   * itself or through its legacy Release ticket, and each gate's state.
+   */
+  epic_release: epicReleaseStateSchema.optional(),
   /** Decision 67 (on a Release): the other open tickets and bugs in its epic that hold it. */
   release_hold: releaseHoldSchema.optional(),
 });
