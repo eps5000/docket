@@ -366,6 +366,23 @@ describe('<ProgressMap>', () => {
     expect(last.getAttribute('class')).toContain('hl');
   });
 
+  it('shows each drawn link reason on its arrow, including older links', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <div className="tl">
+          <ProgressMap
+            items={items}
+            links={links.map((l, i) => (i === 0 ? { ...l, reason: 'Needs the design.' } : l))}
+            outsideTitle="Outside"
+          />
+        </div>
+      </MemoryRouter>,
+    );
+    const titles = [...container.querySelectorAll('path.pm-edge title')].map((t) => t.textContent);
+    expect(titles).toContain('RCP-11 blocks RCP-12: Needs the design.');
+    expect(titles).toContain('RCP-12 blocks RCP-22: no reason given');
+  });
+
   it('the bar and legend share the status tokens’ classes, and Queued and Blocked are their own segments', () => {
     const { container } = view();
     const bar = container.querySelector('.pbar')!;

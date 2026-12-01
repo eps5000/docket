@@ -61,7 +61,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   set_status:
     'Move an item. Docket enforces the allowed moves and their gates (not_declared, design_review, release_gates, ready_owner_only, readiness_unchecked). Closing as done: pass changed_files and branch. Hand off for review with submit_packet. Details: docket-worker reference status-moves.',
   link_items:
-    "Link two items: 'blocks' (from finishes before to starts) or 'relates' (informational). satisfied_when: done, merged or verified. Calling again updates it; a cycle is rejected.",
+    "Link items: 'blocks' or 'relates'. Give a reason for relates; optional for blocks. satisfied_when: done, merged or verified. Calling again updates; cycles fail.",
   unlink_items: 'Remove a link between two items.',
   upsert_label:
     'Create a label or update its brief: an initiative across epics, with its shared decisions.',
@@ -167,7 +167,7 @@ export const TOOL_SUMMARIES: Record<ToolName, string> = {
   create_item: 'Created {id} {title} · {status} · v{version}',
   update_item: 'Updated {id} · {changed} · v{version}',
   set_status: 'Moved {id} to {status} · v{version}',
-  link_items: '{verb} {link_id} · {from} {type} {to}{rule}',
+  link_items: '{verb} {link_id} · {from} {type} {to}{rule} · {why}',
   unlink_items: 'Removed link {link}',
   upsert_label: 'Saved label {name} in {project}',
   claim_lead: 'Claimed {id} · run {run_id} · lease until {lease} · v{version}',

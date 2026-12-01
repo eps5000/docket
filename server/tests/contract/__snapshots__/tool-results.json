@@ -631,6 +631,12 @@
                     "link_id": {
                       "type": "string"
                     },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "id": {
                       "type": "string"
                     },
@@ -697,6 +703,12 @@
                     "link_id": {
                       "type": "string"
                     },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "id": {
                       "type": "string"
                     },
@@ -762,6 +774,12 @@
                   "properties": {
                     "link_id": {
                       "type": "string"
+                    },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "id": {
                       "type": "string"
@@ -6866,6 +6884,12 @@
           "relates"
         ]
       },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "satisfied_when": {
         "anyOf": [
           {
@@ -6899,6 +6923,7 @@
       "from",
       "to",
       "type",
+      "reason",
       "satisfied_when",
       "updated"
     ],

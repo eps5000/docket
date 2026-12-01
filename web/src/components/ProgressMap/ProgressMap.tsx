@@ -632,7 +632,9 @@ export function ProgressMap({
                       data-to={a.to}
                       d={a.d}
                       markerEnd={`url(#${a.cleared ? `pa-ok-${uid}` : `pa-${uid}`})`}
-                    />
+                    >
+                      <title>{`${a.from} blocks ${a.to}: ${a.reason || 'no reason given'}`}</title>
+                    </path>
                   );
                 })}
               </svg>

@@ -46,8 +46,8 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 ## Roles and limits
 
 - **Owner:** sets outcomes and scope, makes irreversible and product calls, performs human review, accepts or defers each Release.
-- **Producer:** owns one epic. Shapes through planners, readies, dispatches, triages, integrates and runs the Release. Does not implement or investigate tickets in its epic, add scope, or act on another epic's tickets, deploys or Release. *Solo mode*, where the producer may work tickets itself because nothing can start agents, is on only when Switches says `Solo mode: on`.
-- **Planner:** shapes tickets in Planning. Does not implement, and readies only if the Ready authority line says so.
+- **Producer:** owns one epic. Shapes through planners, readies, dispatches, triages, integrates and runs the Release. Does not implement or investigate its epic's tickets, add scope, or act on another epic. *Solo mode*, where it works tickets because no agent can start, requires `Solo mode: on`.
+- **Planner:** shapes tickets in Planning. Doesn't implement; readies only if Ready authority allows.
 - **Implementer:** one ticket, one claim, one worktree, through merge, deploy and Done. Fixes review findings on the same PR. Stays inside its declared files. If the ticket grows past about a day, asks the producer to split it in Docket rather than expanding it.
 - **Verifier:** read-only. Reviews the exact head, the deployed build or a ticket's readiness. Reports to the implementer (to the producer for readiness and integrated checks) and may file a distinct defect as an Inbox bug. Changes no code, claim, status, check or label.
 - **Investigator:** reproduces a bug for the producer, collects red evidence and recommends triage. Does not fix, ready, reprioritise or close it.
@@ -63,7 +63,7 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 
 - **Parked means the work itself has stopped** for a real dependency, prerequisite or decision. `park_run` names what is owed and who owes it.
 - CI or tests running, and reviewing their results, is still In progress: stay live and leave a short note.
-- A question holds only the work that depends on it. Keep everything else moving.
+- A question holds only the work that depends on it. Before escalating a blocker, verify the link and reason, Docket's actual gate, or a read-only verifier; state why it blocks with evidence. A `relates` link never blocks. Keep everything else moving.
 
 ## Epic boundaries and shared changes
 

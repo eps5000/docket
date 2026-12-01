@@ -275,6 +275,13 @@ describe('limits and formats (§3 Types)', () => {
 });
 
 describe('either/or rules', () => {
+  it('link_items requires a short reason for relates, and allows blocks without one', () => {
+    ok('link_items', { from: 'RCP-1', to: 'RCP-2', type: 'blocks' });
+    ok('link_items', { from: 'RCP-1', to: 'RCP-2', type: 'relates', reason: 'Shares a design.' });
+    fails('link_items', { from: 'RCP-1', to: 'RCP-2', type: 'relates' });
+    fails('link_items', { from: 'RCP-1', to: 'RCP-2', type: 'relates', reason: '   ' });
+    fails('link_items', { from: 'RCP-1', to: 'RCP-2', type: 'blocks', reason: 'x'.repeat(201) });
+  });
   it('unlink_items takes link_id or (from, to, type)', () => {
     ok('unlink_items', { link_id: 'lnk_1' });
     ok('unlink_items', { from: 'RCP-19', to: 'RCP-16', type: 'blocks' });

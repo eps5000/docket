@@ -152,7 +152,7 @@ test.describe('Agent files (US13)', () => {
     const table = page.getByRole('table', { name: 'Default agent files' });
     // Seven skills, their 28 references (including DKT-82's six planning files), the AGENTS.md block and the
     // onboarding guide (B30), plus the header row.
-    await expect(table.getByRole('row')).toHaveCount(38);
+    await expect(table.getByRole('row')).toHaveCount(39);
     await expect(fileRow(page, 'skill:docket-planner--third-party-notices')).toBeVisible();
     // A reference is listed right after its skill, named by its path.
     const ref = fileRow(page, 'skill:docket-worker--exit-reports');

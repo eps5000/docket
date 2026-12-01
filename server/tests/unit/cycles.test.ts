@@ -108,7 +108,9 @@ describe('cycle rejection', () => {
     const b = create('DOC');
     link(a, b);
     expect(() =>
-      d.write(claude, (w, s) => s.links.link(w, { from: b, to: a, type: 'relates' })),
+      d.write(claude, (w, s) =>
+        s.links.link(w, { from: b, to: a, type: 'relates', reason: 'Cycle context.' }),
+      ),
     ).not.toThrow();
   });
 

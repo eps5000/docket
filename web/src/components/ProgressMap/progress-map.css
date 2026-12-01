@@ -295,6 +295,12 @@
   align-items: center;
   flex-wrap: wrap;
 }
+.tl .pm-node .pm-link-reason {
+  display: block;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
 .tl .pm-node .pm-blocked {
   color: var(--st-blocked-text);
   font-weight: 600;

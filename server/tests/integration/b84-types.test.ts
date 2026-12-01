@@ -268,7 +268,9 @@ describe('Exploration', () => {
     expect(unlinked.message).toContain('Link');
     const user = create();
     declareNone(d, user);
-    d.write(planner, (w, s) => s.links.link(w, { from: id, to: user, type: 'relates' }));
+    d.write(planner, (w, s) =>
+      s.links.link(w, { from: id, to: user, type: 'relates', reason: 'Related work.' }),
+    );
     d.write(lead, (w, s) => s.items.setStatus(w, { id, status: 'done', reason: findings }));
     expect(row(id).findings_md).toBe(findings);
   });

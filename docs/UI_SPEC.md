@@ -607,10 +607,13 @@ A vertical stack:
 5. "Then unblocks" plus a node per dependent.
 
 Nodes are the map cards from §6.3.4. A done blocker that still blocks shows "done · waiting for merge" or "done · waiting for your verification", with the link's rule in `title` ("This link needs RCP-12's PR merged (reported by the agent)"). Empty: "No blocking links."
+Each linked card shows "Why: <reason>" or "Why: no reason given" for an older link. The relates list shows each link's reason and says it does not block. A question or History note that claims another ticket blocks work shows a Link check beside it: direct blocks direction and reason, relates with its reason and "doesn't block", or "no blocks link exists".
 
 Every dependency stays listed (decision 60). A link the epic's map hides as implied gets a quiet line under its node, "Also implied through GF-2" (or "GF-2 → GF-5" for a longer chain), worked out from the epic's map data with the map's own code, so it matches the picture. There's no note without an epic, or when this browser shows implied links.
 
 #### 6.3.4 Progress map
+
+Each drawn blocking arrow exposes its link reason on hover; older links say "no reason given". Relates links remain in the ticket's Dependencies list, not the blocking map.
 
 **Decision 67:** an epic's Release sits alone in the last column, after the Bugs column, outside dependencies and waves. Its card says Release and the remaining ticket and bug counts; automatic dependencies create no arrows. Exploration, Design, Implementation, Bug and Release use distinct type icons; an intermediate Implementation rollout says Rollout in words. Work → Map and label maps keep their ordinary layouts.
 Used on the epic Map tab, label pages and Work → Map.

@@ -163,7 +163,9 @@ describe('satisfied_when: done', () => {
     const a = create('Related');
     const b = create('Dependent');
     move(b, 'ready');
-    d.write(claude, (w, s) => s.links.link(w, { from: a, to: b, type: 'relates' }));
+    d.write(claude, (w, s) =>
+      s.links.link(w, { from: a, to: b, type: 'relates', reason: 'Related test.' }),
+    );
     expect(block(b).blocked).toBe(false);
     expect(readyToStart()).toContain(b);
   });
@@ -518,6 +520,7 @@ describe('link_items and unlink_items', () => {
       from: a,
       to: b,
       type: 'blocks',
+      reason: null,
       satisfied_when: 'done',
       updated: false,
     });
@@ -538,9 +541,38 @@ describe('link_items and unlink_items', () => {
   it('relates links are symmetric: linking the other way finds the same link', () => {
     const a = create('A');
     const b = create('B');
-    const first = d.write(claude, (w, s) => s.links.link(w, { from: a, to: b, type: 'relates' }));
-    const again = d.write(claude, (w, s) => s.links.link(w, { from: b, to: a, type: 'relates' }));
+    const first = d.write(claude, (w, s) =>
+      s.links.link(w, { from: a, to: b, type: 'relates', reason: 'Shares a source.' }),
+    );
+    const again = d.write(claude, (w, s) =>
+      s.links.link(w, { from: b, to: a, type: 'relates', reason: 'Shares a source.' }),
+    );
     expect(again).toMatchObject({ link_id: first.link_id, satisfied_when: null, updated: true });
+  });
+
+  it('stores reasons on both ends, updates them, and reads older reasonless links', () => {
+    const a = create('A');
+    const b = create('B');
+    d.fails(claude, (w, s) => s.links.link(w, { from: a, to: b, type: 'relates' }), 'validation');
+    const first = d.write(claude, (w, s) =>
+      s.links.link(w, { from: a, to: b, type: 'relates', reason: 'Shares a source.' }),
+    );
+    expect(first.reason).toBe('Shares a source.');
+    const read = (id: string) =>
+      d.services.items.get(d.read(OWNER_ACTOR), { id, view: 'full' }).item.links!.relates[0];
+    expect(read(a)?.reason).toBe('Shares a source.');
+    expect(read(b)?.reason).toBe('Shares a source.');
+    const updated = d.write(claude, (w, s) =>
+      s.links.link(w, { from: b, to: a, type: 'relates', reason: 'Uses the same design.' }),
+    );
+    expect(updated).toMatchObject({
+      link_id: first.link_id,
+      reason: 'Uses the same design.',
+      updated: true,
+    });
+    expect(read(a)?.reason).toBe('Uses the same design.');
+    d.sql.prepare('UPDATE links SET reason = NULL WHERE id = ?').run(first.link_id);
+    expect(read(b)?.reason).toBeNull();
   });
 
   it('unlinks by id or by ends; an unknown link is not_found', () => {

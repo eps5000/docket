@@ -224,7 +224,10 @@ const INPUTS: Record<string, [string[], string[]]> = {
     ['id', 'status'],
     ['expected_version', 'reason', 'changed_files', 'branch'],
   ],
-  link_items: [['from', 'to', 'type'], ['satisfied_when']],
+  link_items: [
+    ['from', 'to', 'type'],
+    ['reason', 'satisfied_when'],
+  ],
   unlink_items: [[], ['link_id', 'from', 'to', 'type']],
   upsert_label: [['project', 'name'], ['brief_md']],
   claim_lead: [
@@ -400,7 +403,7 @@ const OUTPUTS: Record<string, string[]> = {
   create_item: ['item'],
   update_item: ['item'],
   set_status: ['item'],
-  link_items: ['link_id', 'from', 'to', 'type', 'satisfied_when', 'updated'],
+  link_items: ['link_id', 'from', 'to', 'type', 'reason', 'satisfied_when', 'updated'],
   unlink_items: ['removed'],
   upsert_label: ['project', 'name', 'brief_md'],
   claim_lead: ['run_id', 'item', 'lease_expires_at'],
