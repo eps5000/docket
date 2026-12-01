@@ -4,7 +4,15 @@
  * reach Docker, GitHub or a running Docket.
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 /** Run a command with no shell. Resolves `{ code, stdout, stderr }`; never throws. */
@@ -51,6 +59,7 @@ export function createSys({ out = (line) => process.stdout.write(line + '\n') } 
     now: () => Date.now(),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     readFile: (p) => readFileSync(p),
+    realpath: (p) => realpathSync(p),
     statFile: (p) => statSync(p),
     writeFile: (p, data) => writeFileSync(p, data),
     mkdirp: (p) => mkdirSync(p, { recursive: true }),

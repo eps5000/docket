@@ -13,7 +13,7 @@
  * Gates are re-read before every stage that acts. Exit 0 deployed, 10 nothing to
  * do, 2 held, 3 rolled back, or 4 rollback failed.
  */
-import { stageBackup, takeBackup } from './backup.mjs';
+import { stageBackup, takeBackup, verifyStageSource } from './backup.mjs';
 import { baselineOf } from './census.mjs';
 import { devStage } from './dev-stage.mjs';
 import { ciState, expectedAt, imageDigest, resolveCommit } from './expect.mjs';
@@ -174,10 +174,11 @@ export async function runDeploy(sys, cfg, opts = {}) {
     line('expect', 'pass', `migrations ${expected.migrations}, tools ${expected.tools}`, expected);
 
     await gate('backup');
-    const backup = await step('backup', () => {
+    const backup = await step('backup', async () => {
       if (!stageOnly) return takeBackup(sys, cfg);
+      const { mountpoint } = await verifyStageSource(sys, cfg);
       stageTemp = sys.mkdtemp(cfg.stateDir, 'stage-backup-');
-      return stageBackup(sys, cfg, { ref: ref_, hostDir: stageTemp });
+      return stageBackup(sys, cfg, { ref: ref_, hostDir: stageTemp, mountpoint });
     });
     summary.backup = backup.archive;
     summary.backup_at = backup.at ?? new Date(sys.now()).toISOString();

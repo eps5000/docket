@@ -4,6 +4,7 @@
  */
 import { must } from './proc.mjs';
 import { join } from 'node:path';
+import * as path from 'node:path';
 
 async function listBackups(sys, container) {
   const out = await must(sys, 'docker', ['exec', container, 'sh', '-c', 'ls -1 /data/backups'], {
@@ -47,7 +48,58 @@ export async function takeBackup(sys, cfg) {
 }
 
 /** Candidate CLI snapshots a read-only production mount into host scratch. */
-export async function stageBackup(sys, cfg, { ref, hostDir }) {
+export async function verifyStageSource(sys, cfg) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(cfg.volume))
+    throw new Error('production source must be a named Docker volume, never a socket or pipe path');
+  const raw = await must(sys, 'docker', [
+    'volume',
+    'inspect',
+    cfg.volume,
+    '--format',
+    '{{json .}}',
+  ]);
+  let volume;
+  try {
+    volume = JSON.parse(raw);
+  } catch {
+    throw new Error('production Docker volume inspection is invalid');
+  }
+  const mountpoint = volume?.Mountpoint;
+  const p = sys.platform === 'win32' ? path.win32 : path.posix;
+  if (
+    volume?.Name !== cfg.volume ||
+    volume?.Driver !== 'local' ||
+    (volume?.Options && Object.keys(volume.Options).length > 0) ||
+    typeof mountpoint !== 'string' ||
+    !p.isAbsolute(mountpoint) ||
+    /(?:^|[/\\])[^/\\]*\.sock(?:$|[/\\])|(?:^|[/\\])pipe(?:[/\\]|$)/i.test(mountpoint)
+  ) {
+    throw new Error('production source is not an ordinary named Docker volume');
+  }
+  const mounts = JSON.parse(
+    await must(sys, 'docker', ['inspect', cfg.container, '--format', '{{json .Mounts}}']),
+  );
+  if (
+    !Array.isArray(mounts) ||
+    !mounts.some((m) => m.Type === 'volume' && m.Name === cfg.volume && m.Destination === '/data')
+  )
+    throw new Error('production container does not use the verified named data volume');
+  const overlap = (a, b) => {
+    const rel = p.relative(a, b);
+    return !rel || (rel !== '..' && !rel.startsWith(`..${p.sep}`) && !p.isAbsolute(rel));
+  };
+  const scratchRoot = sys.realpath(cfg.stateDir);
+  if (overlap(scratchRoot, mountpoint) || overlap(mountpoint, scratchRoot))
+    throw new Error('stage scratch overlaps the production volume mountpoint');
+  return { mountpoint };
+}
+
+export async function stageBackup(sys, cfg, { ref, hostDir, mountpoint }) {
+  const p = sys.platform === 'win32' ? path.win32 : path.posix;
+  const scratch = sys.realpath(hostDir);
+  const rel = p.relative(p.resolve(mountpoint), p.resolve(scratch));
+  if (!rel || (rel !== '..' && !rel.startsWith(`..${p.sep}`) && !p.isAbsolute(rel)))
+    throw new Error('stage scratch overlaps the production volume mountpoint');
   const args = [
     'run',
     '--rm',

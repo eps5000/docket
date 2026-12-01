@@ -115,6 +115,13 @@ function fakeHost(over: Record<string, unknown> = {}) {
     backupOk: true,
     stageArchiveBytes: 4096,
     removed: [] as string[],
+    volumeInfo: {
+      Name: 'docket-data',
+      Driver: 'local',
+      Mountpoint: 'C:/docker/volumes/docket-data/_data',
+      Options: null,
+    },
+    containerMounts: [{ Type: 'volume', Name: 'docket-data', Destination: '/data' }],
     receipt: '{"last_error": null, "last": "docket-2026-11-30.tar.gz"}',
     loseBackup: false,
     devMigrations: 31,
@@ -165,6 +172,7 @@ function fakeHost(over: Record<string, unknown> = {}) {
       if (a0 === 'ps' && a1 === '--filter') return ok();
       if (a0 === 'ps' && a1 === '--format') return ok(h.containers.join('\n'));
       if (a0 === 'ps' && a1 === '-a') return ok(h.containers.join('\n'));
+      if (a0 === 'volume' && a1 === 'inspect') return ok(JSON.stringify(h.volumeInfo));
       if (a0 === 'volume' && a1 === 'ls') return ok('docket-data\ndocket-dev-data\n');
       if (a0 === 'volume' || a0 === 'rm' || a0 === 'cp') return ok();
       if (a0 === 'inspect') {
@@ -172,6 +180,7 @@ function fakeHost(over: Record<string, unknown> = {}) {
         if (name === 'docket-dev') return ok(h.devRestarts + '\n');
         if (fmt === '{{.State.Running}} {{.State.Status}}') return ok('false exited\n');
         if (fmt === '{{.Config.Image}}') return ok((h.swapped ? h.afterImage : h.live) + '\n');
+        if (fmt === '{{json .Mounts}}') return ok(JSON.stringify(h.containerMounts));
         if (fmt === '{{.Id}}') return ok(h.containerId + '\n');
         if (fmt === '{{.Image}}') return ok('sha256:oldimageid\n');
         return ok(
@@ -313,6 +322,7 @@ function fakeHost(over: Record<string, unknown> = {}) {
       if (!(key in h.files)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
       return Buffer.from(h.files[key]!);
     },
+    realpath: (p: string) => p,
     statFile: (_p: string) => ({ size: h.stageArchiveBytes }),
     writeFile: (p: string, d: string) => {
       h.written[p.replace(/\\/g, '/')] = d;
@@ -465,6 +475,7 @@ describe('stage: review candidate on the dev copy only', () => {
     );
     expect(backupRun).toContain('docker run --rm --pull never --network none --read-only');
     expect(backupRun).toContain('-v docket-data:/data:ro');
+    expect(h.calls).toContain('docker volume inspect docket-data --format {{json .}}');
     expect(backupRun).toContain(`--entrypoint docket ${REF} backup now --stage --out /out`);
     const productionExecs = h.calls.filter((c: string) =>
       /^docker exec (?:-w \/app\/server )?docket /.test(c),
@@ -537,6 +548,85 @@ describe('stage: review candidate on the dev copy only', () => {
     expect(h.removed).toContain('C:/state/stage-backup-x');
     expect(Object.keys(h.written)).toHaveLength(0);
     expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
+  });
+
+  it.each(['/var/run/docker.sock', '\\\\.\\pipe\\docker_engine'])(
+    'rejects a production source that is a socket or pipe path: %s',
+    async (volume) => {
+      const { code, h } = await deploy(
+        {
+          files: {
+            [CONFIG]: JSON.stringify({
+              composeDir: COMPOSE_DIR,
+              stateDir: 'C:/state',
+              volume,
+            }),
+          },
+        },
+        { stageOnly: true },
+      );
+      expect(code).toBe(2);
+      expect(last(h).detail).toMatch(/volume.*Docker volume|socket|pipe/i);
+      expect(h.calls.some((c: string) => c.startsWith('docker run'))).toBe(false);
+    },
+  );
+
+  it('rejects scratch that overlaps the inspected production volume mountpoint', async () => {
+    const { code, h } = await deploy(
+      {
+        files: {
+          [CONFIG]: JSON.stringify({
+            composeDir: COMPOSE_DIR,
+            stateDir: 'C:/docker/volumes/docket-data/_data/scratch',
+          }),
+        },
+      },
+      { stageOnly: true },
+    );
+    expect(code).toBe(2);
+    expect(last(h).detail).toContain('scratch overlaps');
+    expect(h.calls).toContain('docker volume inspect docket-data --format {{json .}}');
+    expect(
+      h.calls.some(
+        (c: string) => c.includes('--entrypoint docket') || c.includes('--name docket-dev'),
+      ),
+    ).toBe(false);
+    expect(h.removed).toHaveLength(0);
+  });
+
+  it('rejects a named volume backed by a socket path', async () => {
+    const { code, h } = await deploy(
+      {
+        volumeInfo: {
+          Name: 'docket-data',
+          Driver: 'local',
+          Mountpoint: 'C:/docker/volumes/docket-data/_data',
+          Options: { device: '/var/run/docker.sock', o: 'bind', type: 'none' },
+        },
+      },
+      { stageOnly: true },
+    );
+    expect(code).toBe(2);
+    expect(last(h).detail).toContain('ordinary named Docker volume');
+    expect(h.calls.some((c: string) => c.includes('--entrypoint docket'))).toBe(false);
+  });
+
+  it('rejects a volume name that is not mounted as production data', async () => {
+    const { code, h } = await deploy(
+      {
+        containerMounts: [
+          {
+            Type: 'bind',
+            Name: 'docket-data',
+            Destination: '/data',
+          },
+        ],
+      },
+      { stageOnly: true },
+    );
+    expect(code).toBe(2);
+    expect(last(h).detail).toContain('does not use the verified named data volume');
+    expect(h.calls.some((c: string) => c.includes('--entrypoint docket'))).toBe(false);
   });
 });
 
