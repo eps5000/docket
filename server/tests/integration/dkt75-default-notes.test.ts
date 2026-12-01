@@ -222,7 +222,7 @@ describe.skipIf(!HAS_GIT)('the constitution’s starter, read from main (FR-209)
     writeFileSync(join(repo, 'README.md'), '# App\n');
     writeFileSync(
       join(repo, '.specify', 'memory', 'constitution.md'),
-      CONSTITUTION.replace('Docket starter 1.0.0 |', 'Docket starter 0.9.0 |'),
+      CONSTITUTION.replace('Docket starter 1.1.0 |', 'Docket starter 0.9.0 |'),
     );
     git(repo, 'add', '-A');
     git(repo, 'commit', '-q', '-m', 'Start');
@@ -257,7 +257,7 @@ describe.skipIf(!HAS_GIT)('the constitution’s starter, read from main (FR-209)
     // Only the path asked for and the version leave the host.
     expect(JSON.stringify(record)).not.toContain('Principles');
     expect(notice()).toBe(
-      "starter 1.0.0 is out; RCP's constitution (.specify/memory/constitution.md) is based on 0.9.0: take it in by an amendment PR",
+      "starter 1.1.0 is out; RCP's constitution (.specify/memory/constitution.md) is based on 0.9.0: take it in by an amendment PR",
     );
     expect(d.services.agentFiles.workflow(d.read(), { key: 'RCP' })).toBeDefined();
   });
@@ -271,7 +271,7 @@ describe.skipIf(!HAS_GIT)('the constitution’s starter, read from main (FR-209)
     expect(sent.find((r) => r.kind === 'constitution')).toMatchObject({
       state: 'present',
       path: 'docs/CONSTITUTION.md',
-      starter: '1.0.0',
+      starter: '1.1.0',
     });
     expect(notice()).toBeUndefined();
   });

@@ -184,7 +184,7 @@ test.describe('Agent files (US13)', () => {
     await expect(templates.getByRole('row')).toHaveCount(5);
     for (const [key, name, label] of [
       ['template:workflow', 'Workflow notes', 'Docket default 1.0'],
-      ['template:constitution', 'Constitution', 'starter 1.0.0'],
+      ['template:constitution', 'Constitution', 'starter 1.1.0'],
       ['template:agents-paragraph', 'AGENTS.md paragraph', 'paragraph 1.0'],
       ['template:reconciliation', 'Reconciliation ticket', 'reconciliation 1.0'],
     ] as const) {

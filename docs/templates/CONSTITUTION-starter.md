@@ -1,6 +1,6 @@
 # `<Project>` Constitution
 
-> Docket starter constitution 1.0.0. Sections marked **[Fill in]** are the project's to write at onboarding. Sections marked **[Adapt]** are defaults the project may reword or drop with a reason. Everything else is the owner's general practice and stays unless the owner amends it. Delete these marker notes once filled in.
+> Docket starter constitution 1.1.0 (2026-12-01: adds principle XIX). Sections marked **[Fill in]** are the project's to write at onboarding. Sections marked **[Adapt]** are defaults the project may reword or drop with a reason. Everything else is the owner's general practice and stays unless the owner amends it. Delete these marker notes once filled in.
 
 ## Mission [Fill in]
 
@@ -82,6 +82,10 @@ Whoever adds scope does not approve it alone, and whoever builds does not certif
 
 Add a rule, review round or receipt only when measured delivery shows the need: verified completions per day, claim-to-Done time, wait time and tokens per completion. Scale evidence and review to the stakes. Ceremony that repeats what Docket or CI already shows slows delivery and MUST NOT be added.
 
+### XIX. Deterministic Tools Before Agent Instructions
+
+When a flow or check needs no judgment, build it as deterministic, idempotent code or a tool that uses data Docket or the repository already has, and whose result says what to do next. Agent files MUST carry only a short pointer to call it; condition tables live in the specs and code, not in skills. Use agents only for real judgment. Every added direction makes agent files longer and mistakes more likely, while code gives the same answer every time.
+
 ## Constraints and Source Ownership [Fill in]
 
 `<Stack, platforms, environments (for example a shared integration environment and production), and any hard external constraints.>` A ticket may propose a stack change with a reason and migration plan.
@@ -98,7 +102,7 @@ This constitution governs how work is done in this project; the Workflow notes a
 
 - **Amendments** are proposed by any agent or person as a reviewed change that states the reason and updates any conflicting Workflow notes, standards or architecture. Only the owner approves them. An owner instruction relayed by an agent is recorded as a decision before it is applied.
 - **Versions** follow semantic versioning: MAJOR removes or redefines a governing rule, MINOR adds or materially expands one, PATCH clarifies. Each amendment adds a one-line entry below saying what changed and why.
-- **Docket defaults:** this text starts from Docket starter constitution 1.0.0. When Docket publishes a new default, the project takes it through its own reviewed change, keeping its edits.
+- **Docket defaults:** this text starts from Docket starter constitution 1.1.0. When Docket publishes a new default, the project takes it through its own reviewed change, keeping its edits.
 - **Lessons:** at each epic close, lessons that change how work should run are proposed as amendments here or to the Workflow notes.
 
-**Version**: 1.0.0 | **Based on**: Docket starter 1.0.0 | **Ratified**: `<date>` | **Last Amended**: `<date>`
+**Version**: 1.0.0 | **Based on**: Docket starter 1.1.0 | **Ratified**: `<date>` | **Last Amended**: `<date>`
