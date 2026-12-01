@@ -1030,7 +1030,7 @@ On success, go to the page that was requested.
   - empty title: toast "Give it a title" and focus the title.
 - **Command palette:** an input "Search items, IDs, labels or views…", then grouped results. The "Go to" views are Needs you, Work, Timeline (Work), Agents, and Settings: projects and connections.
   - **Sub-task keys** (B35): a key held in a work step's source (a Jira sub-task imported as a step) finds the parent item, with the step named: "STR-203 · step: Prove SVG admission… · <item title>", the key in the row's meta. Choosing it opens the item's Checklist with that step's dialog (`/items/STR-203?tab=checklist&step=<id>`). An item whose own ID or Jira key matches exactly still ranks first; step hits come next, then text matches.
-- **Document viewer:** title + version + "by · when", the preview (BUILD_SPEC §5.10), and *Download*.
+- **Document viewer:** title + version + "by · when", the preview (BUILD_SPEC §5.10), and *Download*. Its dialog is roughly 75vw on desktop, bounded to 640–1280px and the viewport's 16px side gutters. On narrow screens and at 200% zoom it shrinks to the available width; header, footer and previews stay within the viewport without page-level horizontal scrolling.
 - **Checklist history:** each plan version, with its reason, author and time, and the steps added, removed or changed.
 
 ---

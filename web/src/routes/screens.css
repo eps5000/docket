@@ -1305,7 +1305,8 @@
   flex: none;
 }
 .tl .dlg.docdialog {
-  width: min(640px, 100%);
+  width: min(clamp(640px, 75vw, 1280px), 100%);
+  min-width: 0;
 }
 .tl .docview {
   min-height: 120px;
