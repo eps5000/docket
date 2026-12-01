@@ -137,9 +137,9 @@ test.describe('the packet screen', () => {
   test('Needs changes requires a note; the button says who it goes back to; Undo restores everything', async ({
     page,
   }) => {
-    // RCP-25 already has one declared item (the seed); the agent adds a second.
-    await handOff(codex, 'RCP-25', [TWO[1]!]);
-    await page.goto('/review/RCP-25');
+    // RCP-18 has no declared items in the seed; the agent declares both.
+    await handOff(codex, 'RCP-18', TWO);
+    await page.goto('/review/RCP-18');
     await radio(page, 1, 'Needs changes').click();
     await expect(page.getByLabel(/What needs to change/)).toBeVisible();
     await radio(page, 2, 'Defer').click();
@@ -155,7 +155,7 @@ test.describe('the packet screen', () => {
     const note = page.getByLabel(/What needs to change/);
     await expect(note).toBeFocused();
     await expect(page.getByText('Say what needs to change so the agent can fix it.')).toBeVisible();
-    expect(await itemStatus(page, 'RCP-25')).toBe('review');
+    expect(await itemStatus(page, 'RCP-18')).toBe('review');
 
     await note.fill('The pantry list scrolls behind the header on my phone.');
     await page
@@ -164,13 +164,13 @@ test.describe('the packet screen', () => {
       .click();
     await submitButton(page).click();
     const toast = page.getByRole('status');
-    await expect(toast).toContainText('Sent RCP-25 back to codex; created RCP-');
-    expect(await itemStatus(page, 'RCP-25')).toBe('progress');
+    await expect(toast).toContainText('Sent RCP-18 back to codex; created RCP-');
+    expect(await itemStatus(page, 'RCP-18')).toBe('progress');
 
     await toast.getByRole('button', { name: 'Undo' }).click();
     await expect(toast).toContainText('Undone.');
-    expect(await itemStatus(page, 'RCP-25')).toBe('review');
-    await page.goto('/review/RCP-25');
+    expect(await itemStatus(page, 'RCP-18')).toBe('review');
+    await page.goto('/review/RCP-18');
     await expect(page.getByRole('heading', { name: 'Your decision · round 1' })).toBeVisible();
     await expect(page.getByText('0 of 2 items decided')).toBeVisible();
   });

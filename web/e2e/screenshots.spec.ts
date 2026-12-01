@@ -123,7 +123,7 @@ test.describe('screenshots', () => {
 /**
  * B20 evidence: the coordination views with real agent state, driven through
  * MCP (the e2e fixtures' helper): RCP-17 parked on the coordinator, DOC-5
- * parked on RCP-11 (done, so ready to resume), RCP-25 released with work off
+ * parked on RCP-11 (done, so ready to resume), RCP-18 released with work off
  * the remote (at risk), RCP-14's seeded live lead, and RCP-18 In progress with
  * no lead (its run failed). The same file shoots the UI before and after the
  * change, so it waits only on what both have.
@@ -198,19 +198,19 @@ test.describe('screenshots: coordination states (B20)', () => {
       });
 
       const c = await ok(codex, 'claim_lead', {
-        id: 'RCP-25',
+        id: 'RCP-18',
         agent_label: 'orca-w2',
-        workspace: { path: 'C:/work/rcp-25', branch: 'rcp-25-pantry-screens' },
+        workspace: { path: 'C:/work/rcp-18-risk', branch: 'rcp-18-risk' },
       });
       await ok(codex, 'report_commit', {
-        id: 'RCP-25',
+        id: 'RCP-18',
         run_id: c.run_id,
         sha: '6f00e12',
         pushed: true,
       });
-      await ok(codex, 'report_commit', { id: 'RCP-25', run_id: c.run_id, sha: '77aa001' });
+      await ok(codex, 'report_commit', { id: 'RCP-18', run_id: c.run_id, sha: '77aa001' });
       await ok(codex, 'heartbeat', { run_id: c.run_id, workspace: { dirty: true } });
-      await ok(codex, 'release_lead', { id: 'RCP-25', run_id: c.run_id, reason: 'Session ends.' });
+      await ok(codex, 'release_lead', { id: 'RCP-18', run_id: c.run_id, reason: 'Session ends.' });
     } finally {
       await claude.close();
       await codex.close();

@@ -310,6 +310,15 @@ export function requireSession(
     const session = sessions.verify(sessionCookieValue(c, sessions));
     c.set('session', session);
     if (session?.refreshed) setSessionCookies(c, sessions, session);
+    if (trust.protectedMode && c.req.path !== UNLOCK_PATH && !session) {
+      return c.json(
+        errorBody(
+          'forbidden',
+          'Docket is locked. Unlock it with the owner key (docket owner-key).',
+        ),
+        401,
+      );
+    }
     // The owner API must never reinterpret an explicitly identified agent as
     // the owner merely because local trust permits credential-free scripts.
     if (
@@ -326,15 +335,6 @@ export function requireSession(
       return next();
     }
     if (c.req.path === UNLOCK_PATH) return next();
-    if (!session) {
-      return c.json(
-        errorBody(
-          'forbidden',
-          'Docket is locked. Unlock it with the owner key (docket owner-key).',
-        ),
-        401,
-      );
-    }
     return next();
   };
 }

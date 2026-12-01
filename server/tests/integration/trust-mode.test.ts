@@ -205,11 +205,12 @@ describe.each(MODES)('%s', (mode, env) => {
       },
       body: noteBody(),
     });
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(local ? 403 : 401);
   });
 
   it('agent credentials cannot ready an epic through either owner API path', async () => {
     seeded(env);
+    const b = await browser(mode);
     const before = s.runtime.db.sqlite
       .prepare('SELECT status, version FROM items WHERE id = ?')
       .get('RCP-2') as { status: string; version: number };
@@ -220,13 +221,25 @@ describe.each(MODES)('%s', (mode, env) => {
     for (const credential of credentials) {
       const patch = await s.request('/api/items/RCP-2', {
         method: 'PATCH',
-        headers: { 'content-type': 'application/json', ...credential },
+        headers: {
+          'content-type': 'application/json',
+          origin: ORIGIN,
+          cookie: b.cookie,
+          'x-docket-csrf': b.csrf,
+          ...credential,
+        },
         body: JSON.stringify({ expected_version: before.version, status: 'ready' }),
       });
       expect(patch.status).toBe(403);
       const label = await s.request('/api/labels/RCP/mobile/move-to-ready', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', ...credential },
+        headers: {
+          'content-type': 'application/json',
+          origin: ORIGIN,
+          cookie: b.cookie,
+          'x-docket-csrf': b.csrf,
+          ...credential,
+        },
         body: '{}',
       });
       expect(label.status).toBe(403);

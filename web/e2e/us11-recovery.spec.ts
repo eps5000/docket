@@ -146,28 +146,28 @@ test.describe.serial('US11 recovery', () => {
     const session_id = (await ok(agent, 'whoami', {})).structured.session_id as string;
     expect(session_id).toMatch(/^[A-Za-z0-9_-]+$/);
     const claim = await ok(agent, 'claim_lead', {
-      id: 'RCP-25',
+      id: 'DOC-5',
       agent_label: 'orca-w2',
       workspace: {
-        path: 'C:/work/rcp-25',
-        branch: 'rcp-25-pantry-screens',
+        path: 'C:/work/doc-5-risk',
+        branch: 'doc-5-risk',
         base_ref: 'origin/main',
       },
-      orchestrator: { name: 'orca', dispatch_id: 'ctx_6f2d91', task_id: 'task_25', session_id },
-      brief: 'Work Docket item RCP-25 using the docket-worker skill.\nWorktree: C:/work/rcp-25.',
+      orchestrator: { name: 'orca', dispatch_id: 'ctx_6f2d91', task_id: 'task_5', session_id },
+      brief: 'Work Docket item DOC-5 using the docket-worker skill.\nWorktree: C:/work/doc-5-risk.',
     });
     const run_id = (runs.unpushed = claim.structured.run_id as string);
     await ok(agent, 'set_plan', {
-      id: 'RCP-25',
+      id: 'DOC-5',
       run_id,
-      steps: [{ text: 'Empty pantry state' }, { text: 'Pantry list screen' }],
+      steps: [{ text: 'Index API terms' }, { text: 'Search docs index' }],
       reason: 'Plan',
     });
-    await ok(agent, 'report_commit', { id: 'RCP-25', run_id, sha: '6f00e12', pushed: true });
-    await ok(agent, 'report_commit', { id: 'RCP-25', run_id, sha: '77aa001' });
+    await ok(agent, 'report_commit', { id: 'DOC-5', run_id, sha: '6f00e12', pushed: true });
+    await ok(agent, 'report_commit', { id: 'DOC-5', run_id, sha: '77aa001' });
     await ok(agent, 'heartbeat', { run_id, workspace: { dirty: true } });
     await ok(agent, 'release_lead', {
-      id: 'RCP-25',
+      id: 'DOC-5',
       run_id,
       reason: 'Stopping; the session ends.',
     });
@@ -178,15 +178,15 @@ test.describe.serial('US11 recovery', () => {
     const r = page
       .locator('[data-more-problems="agents"]')
       .locator('[data-problem="unpushed_work"]', {
-        hasText: 'RCP-25',
+        hasText: 'DOC-5',
       });
     // Decision 37: what's wrong and what fixes it; the facts stay in `title`.
     await expect(r.locator('.prob-x dd').first()).toHaveAttribute(
       'title',
-      '1 commit not pushed · uncommitted changes · unverified · C:/work/rcp-25 · run ended (released by the agent)',
+      '1 commit not pushed · uncommitted changes · unverified · C:/work/doc-5-risk · run ended (released by the agent)',
     );
     await expect(r).toContainText(
-      "RCP-25's run ended (released by the agent). Still in its worktree: 1 commit not pushed and uncommitted changes, in C:/work/rcp-25.",
+      "DOC-5's run ended (released by the agent). Still in its worktree: 1 commit not pushed and uncommitted changes, in C:/work/doc-5-risk.",
     );
     await expect(r).toContainText('last reported state (unverified)');
     await expect(r).toContainText('Commit and push it from that worktree, or say it can go.');
@@ -381,12 +381,12 @@ test.describe.serial('US11 recovery', () => {
 
   test('Where the work lives and Copy resume note', async ({ ownerPage: page }) => {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-    await page.goto('/items/RCP-25?tab=activity');
+    await page.goto('/items/DOC-5?tab=activity');
     const block = page.locator(
       `[data-run="${runs.unpushed}"] [data-section="where-the-work-lives"]`,
     );
-    await expect(block.locator('[data-ws="path"]')).toContainText('rcp-25-pantry-screens');
-    await expect(block.locator('[data-ws="path"]')).toContainText('C:/work/rcp-25');
+    await expect(block.locator('[data-ws="path"]')).toContainText('doc-5-risk');
+    await expect(block.locator('[data-ws="path"]')).toContainText('C:/work/doc-5-risk');
     await expect(block.locator('[data-ws="path"]')).toContainText('At risk');
     await expect(block.locator('[data-ws="push"]')).toContainText('last commit 77aa001');
     await expect(block.locator('[data-ws="push"]')).toContainText('1 commit not pushed');
@@ -401,15 +401,15 @@ test.describe.serial('US11 recovery', () => {
     expect(dv).toBeTruthy();
     expect(note).toBe(
       [
-        'Resume RCP-25: worktree C:/work/rcp-25 on rcp-25-pantry-screens @ 6f00e12',
+        'Resume DOC-5: worktree C:/work/doc-5-risk on doc-5-risk @ 6f00e12',
         '(1 unpushed commit / uncommitted changes),',
         `brief ${dv} (${new URL(page.url()).origin}/api/documents/${dv}/content), checklist 0/2, claim_lead first`,
       ].join('\n'),
     );
 
     // Copy the worktree path.
-    await block.getByRole('button', { name: 'Copy worktree path C:/work/rcp-25' }).click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('C:/work/rcp-25');
+    await block.getByRole('button', { name: 'Copy worktree path C:/work/doc-5-risk' }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('C:/work/doc-5-risk');
 
     // The brief opens in the document viewer.
     await block.getByRole('button', { name: 'Brief' }).click();
@@ -425,7 +425,7 @@ test.describe.serial('US11 recovery', () => {
     await expect(r17.getByRole('button', { name: 'Mark released' })).toBeVisible();
     await expect(r17.locator('[data-ws="push"]')).toContainText('pushed ✓');
 
-    await page.goto('/items/RCP-25?tab=activity');
+    await page.goto('/items/DOC-5?tab=activity');
     await expect(block).toBeVisible();
     await expectAxeClean(page, 'lead and runs with where the work lives');
     await shoot(page, 'where-the-work-lives');
@@ -463,7 +463,7 @@ test.describe.serial('US11 recovery', () => {
     await expect(hide).toHaveAttribute('aria-pressed', 'true');
     const rowOf = (path: string) => card.locator(`tbody tr:has(td[title="${path}"])`);
     const stateOf = (path: string) => rowOf(path).locator('td').first();
-    await expect(stateOf('C:/work/rcp-25')).toHaveText('At risk');
+    await expect(stateOf('C:/work/doc-5-risk')).toHaveText('At risk');
     await expect(stateOf('C:/work/rcp-17-b')).toHaveText('Parked');
     await expect(stateOf('C:/work/rcp-18')).toHaveText('Parked');
     await expect(stateOf('C:/work/doc-5-c')).toHaveText('In use');
@@ -475,7 +475,7 @@ test.describe.serial('US11 recovery', () => {
     expect(states.map((x) => order.indexOf(x.trim()))).toEqual(
       [...states.map((x) => order.indexOf(x.trim()))].sort((a, b) => a - b),
     );
-    await expect(rowOf('C:/work/rcp-25')).toContainText('1 behind');
+    await expect(rowOf('C:/work/doc-5-risk')).toContainText('1 behind');
     // The header counts them (B20).
     const atRisk = states.filter((x) => x.trim() === 'At risk').length;
     expect(atRisk).toBeGreaterThan(0);
