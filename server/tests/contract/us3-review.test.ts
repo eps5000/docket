@@ -115,6 +115,7 @@ describe('§7.3 with human review: packet, changes, second round', () => {
       built_from_commit: '7d21aa3',
       estimate: '10 min',
       how: [
+        'Verify target: preview at http://127.0.0.1:5173 (branch rcp-17-planner).',
         'Open the preview build at http://127.0.0.1:5173 (branch rcp-17-planner).',
         'Drag three recipes.',
       ],
@@ -229,7 +230,11 @@ describe('§7.3 with human review: packet, changes, second round', () => {
         run_id: claim2.run_id,
         built_from_commit: '9c0e7f2',
         estimate: '10 min',
-        how: ['Open the preview build again.', 'Drag three recipes on your phone.'],
+        how: [
+          'Verify target: preview at http://127.0.0.1:5173.',
+          'Open the preview build again.',
+          'Drag three recipes on your phone.',
+        ],
         checked: [
           {
             text: 'Drop targets are 48px tall on touch',
@@ -259,7 +264,13 @@ describe('§7.3 with human review: packet, changes, second round', () => {
       (ok(await h.call('declare_human_review', { id: 'RCP-17', items: ITEMS })) as S)
         .human_review as { id: string }[]
     ).map((x) => x.id);
-    const base = { id: 'RCP-17', run_id, estimate: '5 min', how: ['Try it.'], checked: [] };
+    const base = {
+      id: 'RCP-17',
+      run_id,
+      estimate: '5 min',
+      how: ['Verify target: preview at http://127.0.0.1:5173.', 'Try it.'],
+      checked: [],
+    };
     expectOk(await h.call('submit_packet', { ...base, built_from_commit: '1111111' }));
     expect(
       (
@@ -359,6 +370,40 @@ describe('§7.9 cleanup of deferred checks', () => {
 });
 
 describe('review tool errors (FR-026)', () => {
+  it('requires a first-step verify target and refuses production URLs', async () => {
+    h = await startHarness();
+    const { run_id } = ok(await h.call('claim_lead', { id: 'RCP-17' })) as { run_id: string };
+    expectOk(
+      await h.call('declare_human_review', {
+        id: 'RCP-17',
+        run_id,
+        items: ['Judge the preview.'],
+      }),
+    );
+    const base = {
+      id: 'RCP-17',
+      run_id,
+      built_from_commit: 'abc1234',
+      estimate: '5 min',
+      checked: [],
+    };
+    for (const how of [
+      ['Try it.'],
+      ['Verify target: http://127.0.0.1:7420/items/RCP-17'],
+      ['Verify target: http://localhost:7420/'],
+    ]) {
+      expect(expectValidation(await h.call('submit_packet', { ...base, how })).message).toMatch(
+        /verify target|production/i,
+      );
+    }
+    expectOk(
+      await h.call('submit_packet', {
+        ...base,
+        how: ['Verify target: preview at http://127.0.0.1:7421.', 'Judge it.'],
+      }),
+    );
+  });
+
   it('submit_packet: validation for each guard, not_found for an unknown item', async () => {
     h = await startHarness();
     const { run_id } = ok(await h.call('claim_lead', { id: 'RCP-17' })) as { run_id: string };
@@ -367,7 +412,7 @@ describe('review tool errors (FR-026)', () => {
       run_id,
       built_from_commit: 'abc1234',
       estimate: '5 min',
-      how: ['Try it.'],
+      how: ['Verify target: preview at http://127.0.0.1:5173.', 'Try it.'],
       checked: [],
     };
     expect(expectValidation(await h.call('submit_packet', base)).message).toContain('set_status');
@@ -479,7 +524,7 @@ describe('idempotency and concurrency', () => {
       run_id,
       built_from_commit: 'abc1234',
       estimate: '5 min',
-      how: ['Try it.'],
+      how: ['Verify target: preview at http://127.0.0.1:5173.', 'Try it.'],
       checked: [],
       idempotency_key: 'pkt-1',
     };
@@ -498,7 +543,7 @@ describe('idempotency and concurrency', () => {
       id: 'RCP-17',
       built_from_commit: 'abc1234',
       estimate: '5 min',
-      how: ['Try it.'],
+      how: ['Verify target: preview at http://127.0.0.1:5173.', 'Try it.'],
       checked: [],
     };
     const results = await Promise.all([
@@ -561,7 +606,10 @@ const docPacket = (id: string, run_id: string, docs: { name: string; version: nu
   run_id,
   built_from_documents: docs,
   estimate: '10 min',
-  how: ['Read design-note.md v2, then the open questions.'],
+  how: [
+    'Verify target: document design-note.md v2.',
+    'Read design-note.md v2, then the open questions.',
+  ],
   checked: [],
 });
 
@@ -679,19 +727,19 @@ describe('packets built from documents (DKT-60 FR-115)', () => {
     ).id;
     expectOk(await h.call('report_commit', { id: side, sha: 'beefcafe', pushed: true }));
     const withCode = expectValidation(
-      await h.call(
-        'submit_packet',
-        docPacket(release, rel.run_id, [{ name: 'plan.md', version: 3 }]),
-      ),
+      await h.call('submit_packet', {
+        ...docPacket(release, rel.run_id, [{ name: 'plan.md', version: 3 }]),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version plan.md v3.'],
+      }),
     );
     expect(withCode.message).toContain('changed code');
     // Without it (the commit was on a ticket since moved out), documents are accepted.
     h.server.runtime.db.sqlite.prepare('UPDATE items SET epic_id = NULL WHERE id = ?').run(side);
     expectOk(
-      await h.call(
-        'submit_packet',
-        docPacket(release, rel.run_id, [{ name: 'plan.md', version: 3 }]),
-      ),
+      await h.call('submit_packet', {
+        ...docPacket(release, rel.run_id, [{ name: 'plan.md', version: 3 }]),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version plan.md v3.'],
+      }),
     );
 
     // An ordinary ticket is built from a commit.

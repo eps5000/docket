@@ -44,11 +44,18 @@ class Stop extends Error {
 const msg = (err) => String(err?.message ?? err);
 
 /**
- * `opts`: `{ ref, ownRun, checkOnly, configErrors }`. Returns the exit code.
+ * `opts`: `{ ref, ownRun, checkOnly, stageOnly, configErrors }`. Returns the exit code.
  * `check` runs everything up to and including preflight, and changes nothing.
  */
 export async function runDeploy(sys, cfg, opts = {}) {
-  const { ref, ownRun = '', checkOnly = false, configErrors = [], expectedDigest } = opts;
+  const {
+    ref,
+    ownRun = '',
+    checkOnly = false,
+    stageOnly = false,
+    configErrors = [],
+    expectedDigest,
+  } = opts;
   const progress = (stage, detail, data) => {
     if (opts.reportStages) line(stage, 'running', detail, data);
   };
@@ -93,6 +100,8 @@ export async function runDeploy(sys, cfg, opts = {}) {
   try {
     if (configErrors.length) throw hold('config', configErrors.join('; '));
     if (!cfg.composeDir) throw hold('config', 'composeDir is not set');
+    if (stageOnly && cfg.devStage === 'skip')
+      throw hold('config', 'stage requires devStage=required');
     if (cfg.devStage === 'skip')
       line('config', 'pass', 'dev-copy stage is skipped by the host setting devStage=skip');
 
@@ -120,7 +129,7 @@ export async function runDeploy(sys, cfg, opts = {}) {
     const ref_ = imageRef(cfg, digest);
     summary.digest = digest;
     const live = await step('image', () => liveImageRef(sys, cfg));
-    if (live.endsWith(digest))
+    if (!stageOnly && live.endsWith(digest))
       throw new Stop(EXIT.nothing, 'image', 'nothing', `live is already ${shortSha(sha)}`);
     line('image', 'pass', ref_);
 
@@ -182,6 +191,15 @@ export async function runDeploy(sys, cfg, opts = {}) {
       );
       summary.dev_stage = 'passed';
       line('dev', 'pass', `dev copy on ${cfg.devPort} passed`, dev);
+    }
+
+    if (stageOnly) {
+      line('result', 'staged', `staged ${shortSha(sha)} on ${cfg.devContainer}`, {
+        ...summary,
+        url: `http://127.0.0.1:${cfg.devPort}`,
+        exit: 0,
+      });
+      return 0;
     }
 
     await gate('swap');

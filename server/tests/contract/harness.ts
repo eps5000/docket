@@ -265,7 +265,7 @@ export const VALID_ARGS: Record<ToolName, Record<string, unknown>> = {
     id: 'RCP-12',
     built_from_commit: '9c0e7f2',
     estimate: '10 min',
-    how: ['Open the preview build.'],
+    how: ['Verify target: preview at http://127.0.0.1:5173.', 'Open the preview build.'],
     checked: [{ text: '214 tests pass', provenance: 'ci', evidence: 'CI build #91' }],
   },
   get_review: { id: 'RCP-12' },

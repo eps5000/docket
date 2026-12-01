@@ -128,7 +128,7 @@ When `get_digest` shows `paused`, or a claim returns `project_paused`:
 
 1. **Account for every ticket and bug.** With `search_items { project, epic }`, confirm each is Done or deliberately moved out or canceled with a reason. Resolve known gaps, partial exits and classify every mid-flight ticket.
 2. **Write the epic postmortem before Release Review or Done.** Read earlier postmortems, answer each planning miss and record up to five lessons. Read the lessons reference for choices and proposals.
-3. **Run the Release ticket.** It owns the integrated journeys, deploy and smoke evidence; its accept-or-defer choice is always a human-review item. Docket waits for other tickets and refuses Review or Done while gates fail. Read the release reference.
+3. **Run the Release ticket.** It owns integrated journeys, deploy and smoke evidence. Declare human review only for a reason in the review-reasons reference; if declared, stage the candidate on docket-dev before its packet. Docket refuses Review or Done while Release gates fail. Read the release reference.
 4. **Record deferrals** in one final `add_note`. When the Release is Done, Docket closes the epic automatically.
 
 ## References
@@ -140,4 +140,5 @@ When `get_digest` shows `paused`, or a claim returns `project_paused`:
 | [`references/release.md`](references/release.md)                           | You shape, dispatch or close the epic's Release, or it reports `release_gates`.                           | The epic is still in ordinary ticket work.                                              |
 | [`references/verifier.md`](references/verifier.md)                         | You prepare Ready, claim an epic, decide a soft dependency, check high-risk code, or prepare the Release. | No readiness, epic-start, soft-dependency, high-risk or integrated verification is due. |
 | [`references/lessons.md`](references/lessons.md)                           | A QA handoff, mid-flight ticket or epic close needs triage or postmortem.                                 | No new work joined and the epic is not closing.                                         |
+| [`references/review-reasons.md`](references/review-reasons.md)             | You shape an item, decide whether a Release needs owner review, or prepare a review packet.               | No item is being shaped or handed to the owner.                                         |
 | [`references/blocker-verification.md`](references/blocker-verification.md) | You suspect another ticket blocks work or plan to escalate that claim.                                    | No blocker claim is being made.                                                         |

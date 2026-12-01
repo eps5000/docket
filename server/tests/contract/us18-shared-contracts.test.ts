@@ -924,7 +924,7 @@ describe('leases (FR-161)', () => {
         id: handed.id,
         built_from_commit: '9c0e7f2',
         estimate: '2 min',
-        how: ['Open it.'],
+        how: ['Verify target: preview at http://127.0.0.1:5173.', 'Open it.'],
         checked: [],
       }),
     );
@@ -958,7 +958,7 @@ describe('changed files at hand-off (FR-162)', () => {
     id,
     built_from_commit: '9c0e7f2',
     estimate: '2 min',
-    how: ['Open it.'],
+    how: ['Verify target: preview at http://127.0.0.1:5173.', 'Open it.'],
     checked: [],
     ...extra,
   });
@@ -1812,7 +1812,7 @@ describe('B41: several branches per item', () => {
         id,
         built_from_commit: '9c0e7f2',
         estimate: '2 min',
-        how: ['Open it.'],
+        how: ['Verify target: preview at http://127.0.0.1:5173.', 'Open it.'],
         checked: [],
         branch: 'rcp-c',
       }),

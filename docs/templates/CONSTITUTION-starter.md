@@ -88,7 +88,7 @@ Add a rule, review round or receipt only when measured delivery shows the need: 
 
 ## Delivery and Review Gates
 
-Follow the project's Workflow notes: frame a bounded outcome, ask material questions, settle shared changes and ticket order on the epic, then deliver ready tickets in parallel as PRs through the project's merge path. Review changes to data ownership, authorization, deployment and migrations with an independent verifier. A ticket is complete only when its checks pass and any required human review has a recorded owner result. A Release keeps its owner accept-or-defer decision. Production release needs its own verified environment, secrets, backup and rollback plan.
+Follow the project's Workflow notes: frame a bounded outcome, ask material questions, settle shared changes and ticket order on the epic, then deliver ready tickets in parallel as PRs through the project's merge path. Review changes to data ownership, authorization, deployment and migrations with an independent verifier. A ticket is complete only when its checks pass and any declared human review has a recorded owner result. A Release needs owner review only for a stated reason. Production release needs its own verified environment, secrets, backup and rollback plan.
 
 Before asking the owner to review, put a review packet on the owning Docket ticket: scope, steps and expected results, direct links the owner can open, known limits, the decision requested and what it blocks. Never link a local-only file. Agent-run evidence MUST NOT be presented as human review. An unperformed human review stays visibly pending; it is not deferred, waived or passed without an explicit owner decision. A waiver is not a passed check.
 

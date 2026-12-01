@@ -64,7 +64,7 @@ export function packetArgs(id: string, args: PacketArgs = {}): In<'submit_packet
     id,
     built_from_commit: '7d21aa3',
     estimate: '10 min',
-    how: ['Open the preview build at http://127.0.0.1:5173.'],
+    how: ['Verify target: preview at http://127.0.0.1:5173.', 'Open the preview build.'],
     checked: [
       { text: '214 unit and integration tests pass', provenance: 'ci', evidence: 'CI #88' },
     ],

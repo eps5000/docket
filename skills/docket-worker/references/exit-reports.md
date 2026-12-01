@@ -28,7 +28,7 @@ Report how you finished on `finish_run`, `release_lead`, or `park_run` when your
 
 Your producer hears about a partial exit and resolves each item. Closing as Done is a complete exit: with items left, move them to the ticket that will do them (`move_acceptance` or a split), or report a partial exit. Never delete an acceptance line set at Ready (`acceptance_protected`).
 
-Never remove a human-review item set at Ready. If its step can be done by an agent, propose `move_to_check` with the replacement agent check; the owner decides. A Release accept-or-defer item remains owner review.
+Never remove a human-review item set at Ready. If its step can be done by an agent, propose `move_to_check` with the replacement agent check; the owner decides. A declared Release accept-or-defer item remains owner review.
 
 ## Stopping before the work is done
 

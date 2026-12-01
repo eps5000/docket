@@ -6,6 +6,7 @@ Node 22, no dependencies, Windows and Linux. It runs on the host, never in the c
 
 ```
 node tools/docket-deploy/docket-deploy.mjs deploy [--sha <commit>] [--own-run <run_id>] [--config <file>]
+node tools/docket-deploy/docket-deploy.mjs stage  [--sha <commit>] [--own-run <run_id>] [--config <file>]
 node tools/docket-deploy/docket-deploy.mjs check  [--sha <commit>] [--own-run <run_id>] [--config <file>]
 node tools/docket-deploy/docket-deploy.mjs config [--config <file>] [--json]
 node tools/docket-deploy/docket-deploy.mjs watch  [--seconds <n>] [--config <file>]
@@ -13,6 +14,8 @@ node tools/docket-deploy/docket-deploy.mjs releases [--report] [--config <file>]
 ```
 
 ## How the producer runs a staged deploy
+
+For a Release that needs owner review, run `stage --sha <candidate commit>` after CI and image publication. It follows the same target, gate, pull, verified production backup, restore into `docket-dev` and smoke stages as `deploy`, then exits 0 with `result: staged`, the commit, digest, backup and `http://127.0.0.1:7421`. It never runs the production swap or readback. The backup command writes the backup archive in production's data volume; the production container and image stay running unchanged. `stage` refuses a host configured with `devStage: skip`. Its dev container and volume are replaced, so coordinate use of docket-dev. Put the staged container, URL and version in the review packet's first step. Only after owner acceptance may the owner use Update or the producer run an authorized deploy.
 
 Run it from any checkout of the repo (it reads the target commit through `gh api`, not from the checkout).
 

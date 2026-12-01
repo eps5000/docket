@@ -423,6 +423,56 @@ describe('deploy: the happy path', () => {
   });
 });
 
+describe('stage: review candidate on the dev copy only', () => {
+  it('backs up production, restores and smokes docket-dev, then stops before the swap', async () => {
+    const { code, h } = await deploy({}, { stageOnly: true });
+    expect(code).toBe(0);
+    expect(last(h)).toMatchObject({
+      stage: 'result',
+      result: 'staged',
+      data: {
+        sha: SHA,
+        digest: DIGEST,
+        url: 'http://127.0.0.1:7421',
+        exit: 0,
+      },
+    });
+    expect(h.calls.some((c: string) => c.includes('docket backup now'))).toBe(true);
+    expect(h.calls.some((c: string) => c.includes('docker run -d --name docket-dev'))).toBe(true);
+    expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
+    expect(
+      h.calls.some((c: string) => /docker (rm -f docket|volume rm docket-data)(\s|$)/.test(c)),
+    ).toBe(false);
+    expect(h.swapped).toBe(false);
+  });
+
+  it('holds if the host setting would skip the dev copy', async () => {
+    const { code, h } = await deploy(
+      {
+        files: {
+          [CONFIG]: JSON.stringify({
+            composeDir: COMPOSE_DIR,
+            stateDir: 'C:/state',
+            devStage: 'skip',
+          }),
+        },
+      },
+      { stageOnly: true },
+    );
+    expect(code).toBe(2);
+    expect(last(h).detail).toContain('stage requires devStage=required');
+    expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
+  });
+
+  it('refreshes docket-dev even when production already runs the candidate digest', async () => {
+    const { code, h } = await deploy({ live: REF }, { stageOnly: true });
+    expect(code).toBe(0);
+    expect(last(h).result).toBe('staged');
+    expect(h.calls.some((c: string) => c.includes('docket backup now'))).toBe(true);
+    expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
+  });
+});
+
 describe('deploy: nothing to do (exit 10)', () => {
   it('waits while CI is running', async () => {
     const { code, h } = await deploy({
@@ -957,6 +1007,15 @@ describe('the command line', () => {
     });
     expect(parseArgs(['deploy', '--own-run', 'me']).error).toBe('bad --own-run');
     expect(parseArgs(['deploy', '--force']).error).toContain('--force');
+    expect(parseArgs(['stage', '--sha', SHA])).toEqual({ command: 'stage', opts: { sha: SHA } });
+  });
+
+  it('routes stage to the dev-copy flow and never swaps production', async () => {
+    const { h, sys } = fakeHost();
+    expect(await main(['stage', '--sha', SHA], sys)).toBe(0);
+    expect(last(h).result).toBe('staged');
+    expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
+    expect(h.swapped).toBe(false);
   });
 
   it('config exits 2 on an invalid file; deploy passes --own-run through', async () => {
