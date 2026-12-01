@@ -56,7 +56,7 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 ## Size and work in progress
 
 - A ticket is about 1-2 hours of hands-on work and one PR of at most about 1,500 changed lines, not counting generated files. Don't split one journey by layer to look parallel; split the outcome in Docket.
-- **Start every Startable ticket** without a file collision, limited by Docket admission or the Epic run cap (parked runs don't count).
+- **Start every Startable ticket** without a file collision, limited by resources: Docket admission or Epic run cap (parked runs don't count).
 - Steps inside a ticket are its checklist, not new tickets.
 
 ## Parking and waits
