@@ -159,6 +159,13 @@ const virtualLogs = (statDelayMs = 0) => {
       ino: files.size + 1,
     });
   };
+  const addPartial = (name: string, id: string, mtimeMs: number) => {
+    files.set(join(roots.claude, name), {
+      bytes: Buffer.from(JSON.stringify(claudeLine(id, usage(1, 2))).slice(0, 80)),
+      mtimeMs,
+      ino: files.size + 1,
+    });
+  };
   const io = {
     opendir: async (root: string) => ({
       async *[Symbol.asyncIterator]() {
@@ -190,7 +197,7 @@ const virtualLogs = (statDelayMs = 0) => {
       { state, log: logTo, settings: settingsFor() },
       { roots, io, now: Date.parse('2026-11-21T00:00:00.000Z'), limits },
     ) as Promise<Result>;
-  return { add, pass };
+  return { add, addPartial, pass };
 };
 
 describe('the source contract', () => {
@@ -453,6 +460,46 @@ describe('reading incrementally', () => {
     expect((second.state as { pending_new?: string[] }).pending_new).toHaveLength(1);
     expect((second.state as { scan_after?: string }).scan_after).toMatch(/^[0-9a-f]{16}$/);
     expect(JSON.stringify(second.state)).not.toContain(recentName);
+  }, 20_000);
+
+  it('rotates unfinished new logs so a later known log arrives within two passes', async () => {
+    const { add, addPartial, pass } = virtualLogs(1_510);
+    const oldTime = Date.parse('2026-11-19T00:00:00.000Z');
+    const partialTime = Date.parse('2026-11-20T00:00:00.000Z');
+    const recentTime = Date.parse('2026-11-21T00:00:00.000Z');
+    const hash = (name: string) =>
+      createHash('sha256').update(join(roots.claude, name)).digest('hex').slice(0, 16);
+    for (let i = 0; i < 1_500; i += 1) add(`old-${i}.jsonl`, `old_${i}`, oldTime);
+    const limits = { maxRecords: 5, maxMs: 2_000 };
+    const before = await pass(undefined, limits);
+
+    const partialHashes = Array.from({ length: 1_100 }, (_, i) => {
+      const name = `partial-${i}.jsonl`;
+      addPartial(name, `partial_${i}`, partialTime);
+      return hash(name);
+    });
+    let target = '';
+    for (let i = 0; i < 1_000; i += 1) {
+      const name = `gameflow-burst-${i}.jsonl`;
+      const rank = partialHashes.filter((old) => old < hash(name)).length;
+      if (rank > 1_040 && rank < 1_090) {
+        target = name;
+        break;
+      }
+    }
+    expect(target).not.toBe('');
+    add(target, 'recent_gameflow', recentTime);
+
+    const first = await pass(before.state, limits);
+    const second = await pass(first.state, limits);
+    const keys = [...first.records, ...second.records].map((record) => record.key);
+    expect(keys).toContain('claude-code:recent_gameflow');
+    expect(keys.some((key) => key.startsWith('claude-code:old_'))).toBe(true);
+    expect((first.state as { urgent_after?: string }).urgent_after).toMatch(/^[0-9a-f]{16}$/);
+    expect((second.state as { urgent_after?: string }).urgent_after).not.toBe(
+      (first.state as { urgent_after?: string }).urgent_after,
+    );
+    expect(JSON.stringify(second.state)).not.toContain(target);
   }, 20_000);
 
   it('advances its private scan cursor when metadata cannot all fit in a pass', async () => {

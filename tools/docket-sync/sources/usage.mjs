@@ -432,6 +432,10 @@ export async function collect(ctx, options = {}) {
   for (const id of pending) if (!seen.has(id)) pending.delete(id);
   const urgent = candidates.filter(({ id }) => pending.has(id));
   const regular = candidates.filter(({ id }) => !pending.has(id));
+  const urgentFirst = previous.urgent_after
+    ? urgent.findIndex(({ id }) => id > previous.urgent_after)
+    : 0;
+  const urgentStart = urgentFirst < 0 ? 0 : urgentFirst;
   const after = previous.scan_after;
   const first = after ? regular.findIndex(({ id }) => id > after) : 0;
   const startAt = first < 0 ? 0 : first;
@@ -468,7 +472,11 @@ export async function collect(ctx, options = {}) {
     );
   // Give newly listed files and historical backfill slots in the same bounded
   // metadata batch. A slow unfinished new file must not monopolize the scan.
-  let urgentBatch = urgent.slice(0, STAT_BATCH / 2);
+  let urgentBatch = Array.from(
+    { length: Math.min(STAT_BATCH / 2, urgent.length) },
+    (_, index) => urgent[(urgentStart + index) % urgent.length],
+  );
+  let urgentAfter = previous.urgent_after;
   // Leave time to read and post after metadata discovery. One batch may cross
   // this deadline, but the next pass resumes after every attempted member.
   const scanUntil = started + limits.maxMs * 0.5;
@@ -489,6 +497,7 @@ export async function collect(ctx, options = {}) {
     inspect(regularResults);
     scanned += batch.length;
     if (batch.length) scanAfter = batch.at(-1).id;
+    if (urgentBatch.length) urgentAfter = urgentBatch.at(-1).id;
     urgentBatch = [];
   }
   // One file can spend the pass's byte, record or time budget. Alternating the
@@ -533,6 +542,7 @@ export async function collect(ctx, options = {}) {
       files,
       next: oldestFirst ? 'recent' : 'old',
       ...(scanned < regular.length && scanAfter ? { scan_after: scanAfter } : {}),
+      ...(pending.size && urgentAfter ? { urgent_after: urgentAfter } : {}),
       ...(listed
         ? { listed_ids: [...seen] }
         : previous.listed_ids
