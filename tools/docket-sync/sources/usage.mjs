@@ -17,6 +17,9 @@
  * Read-only and incremental by byte offset. A partial last line waits for the
  * next pass, a rotated file starts again (keys make a re-read harmless), and
  * each pass has a limit on bytes, time, records and line length.
+ * Changed logs alternate recent-first and oldest-first passes. A new session
+ * gets a recent-first pass within two cycles, while older eligible files keep
+ * advancing even if new sessions continue to arrive.
  *
  * Counting:
  * - Codex: each `last_token_usage`, never the cumulative totals. A repeated
@@ -436,7 +439,13 @@ export async function collect(ctx, options = {}) {
     files[id] = entry;
     if (info.size > entry.o) work.push({ file, id, mtime: info.mtimeMs });
   }
-  work.sort((a, b) => a.mtime - b.mtime);
+  // One file can spend the pass's byte, record or time budget. Alternating the
+  // starting end gives recent sessions bounded latency without starving the
+  // historical backfill when fresh files keep arriving.
+  const oldestFirst = previous.next === 'old';
+  work.sort(
+    (a, b) => (oldestFirst ? a.mtime - b.mtime : b.mtime - a.mtime) || a.id.localeCompare(b.id),
+  );
 
   let read = 0;
   for (const { file, id } of work) {
@@ -464,7 +473,7 @@ export async function collect(ctx, options = {}) {
     turns: out.length,
     long_lines: budget.longLines,
   });
-  return { records: out, state: { v: 1, files } };
+  return { records: out, state: { v: 1, files, next: oldestFirst ? 'recent' : 'old' } };
 }
 
 export default { name, intervalMs, enabled, collect };
