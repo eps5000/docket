@@ -1222,6 +1222,21 @@ export interface UpdaterService {
   report(write: WritePath, body: UpdaterReportBody): UpdaterReportResponse;
 }
 
+/**
+ * Planning on the epic (DKT-153; BUILD_SPEC §5.51; epic-planning.ts). The
+ * owner's request for a producer to plan an epic, and its withdrawal; the
+ * owner's browser only. Docket starts no agent.
+ */
+export interface EpicPlanningService {
+  /** Inbox or Planning, no lead, none waiting; Inbox moves to Planning. Undoable. */
+  request(
+    w: WriteContext,
+    input: { id: string; expected_version: number; note?: string | undefined },
+  ): ItemSummary;
+  /** A request nobody has picked up. Undoable. */
+  withdraw(w: WriteContext, input: { id: string; expected_version: number }): ItemSummary;
+}
+
 /** Every service. Adapters reach the domain only through this. */
 export interface Services {
   items: ItemsService;
@@ -1260,6 +1275,8 @@ export interface Services {
   sync: SyncService;
   /** DKT-100: the owner's update request and the host updater's reports (updater.ts). */
   updater: UpdaterService;
+  /** DKT-153: the owner's planning request on an epic (epic-planning.ts). */
+  epicPlanning: EpicPlanningService;
   /** Decision 48 (B63): token use from the local agent logs (usage.ts). */
   usage: UsageService;
   undo: UndoService;

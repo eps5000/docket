@@ -226,6 +226,9 @@ const B2_ROUTES: readonly RouteId[] = [
   'updater.acknowledge',
   'updater.next',
   'updater.report',
+  // DKT-153: the owner's planning request on an epic (content in dkt151-planning-request.test.ts).
+  'items.planningRequest',
+  'items.planningWithdraw',
 ];
 
 interface Req {
@@ -363,6 +366,8 @@ const VALID: Record<RouteId, Req> = {
   'items.unarchive': { params: { id: 'RCP-3' }, body: {} },
   'archive.many': { body: { ids: ['RCP-3', 'RCP-4'] } },
   'items.cancel': { params: { id: 'RCP-31' }, body: { expected_version: 1 } },
+  'items.planningRequest': { params: { id: 'RCP-2' }, body: { expected_version: 1 } },
+  'items.planningWithdraw': { params: { id: 'RCP-2' }, body: { expected_version: 1 } },
   'labels.get': { params: { project: 'RCP', name: 'ui-refresh' } },
   'labels.moveToReady': { params: { project: 'RCP', name: 'ui-refresh' }, body: {} },
   'documents.content': { params: { versionId: 'dv_1' } },

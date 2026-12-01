@@ -20,8 +20,10 @@ export async function ownerReady(...ids: string[]): Promise<void> {
       const res = await api.post('/api/session/unlock', { data: { key: ownerKey() } });
       expect(res.status(), await res.text()).toBe(200);
     }
-    await api.get('/api/bootstrap');
-    const csrf = (await api.storageState()).cookies.find((c) => c.name === 'docket_csrf')?.value;
+    const boot = await api.get('/api/bootstrap');
+    // The cookie's name follows the instance (a hint header names it); docket_csrf on 7420.
+    const name = boot.headers()['x-docket-csrf-cookie'] ?? 'docket_csrf';
+    const csrf = (await api.storageState()).cookies.find((c) => c.name === name)?.value;
     for (const id of ids) {
       const got = await api.get(`/api/items/${id}`);
       expect(got.status(), await got.text()).toBe(200);

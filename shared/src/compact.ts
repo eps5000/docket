@@ -877,6 +877,18 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
     lines.push(...midflightLines(ctx.midflight, it.type === 'Epic' ? null : it.id));
   // DKT-60 FR-405: the epic's postmortem.
   if (ctx.postmortem !== undefined) lines.push(...postmortemLines(ctx.postmortem, it.id));
+  // DKT-153: the owner's planning request on the epic.
+  if (ctx.planning_request) {
+    const p = ctx.planning_request;
+    lines.push(
+      `${I1}${join([
+        p.picked_up_by
+          ? `planning request: picked up by ${p.picked_up_by} ${formatTime(p.picked_up_at ?? p.at, now)}`
+          : `planning request: the owner asked ${formatTime(p.at, now)}; waiting for a producer to claim_lead ${it.id}`,
+        p.note ? `note: ${p.note}` : null,
+      ])}`,
+    );
+  }
   // Decision 61: what the last lead left, never cut.
   if (ctx.finished_partly) {
     const p = ctx.finished_partly;
@@ -1362,9 +1374,24 @@ function renderDigest(d: Digest, now: Date): string {
       ]),
     ),
   };
+  // DKT-153: the owner asked for these epics to be planned; a producer claims each.
+  const planning = {
+    title: 'planning requested',
+    total: d.planning_requested?.total ?? 0,
+    rows: (d.planning_requested?.rows ?? []).map((x) =>
+      join([
+        x.picked_up_by
+          ? `${x.id} picked up by ${clip(x.picked_up_by, 30)}`
+          : `${x.id} waits for a producer since ${formatTime(x.at, now)}: claim_lead ${x.id}`,
+        x.note ? `note: ${clip(x.note, 60)}` : null,
+        clip(x.title, 30),
+      ]),
+    ),
+  };
   const rest = [
     producerNotes,
     partly,
+    planning,
     untriaged,
     nextWork,
     bottlenecks,

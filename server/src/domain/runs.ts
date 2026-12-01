@@ -76,6 +76,7 @@ import {
   projectPausedError,
 } from './project-pause.js';
 import { assertTicketStartAllowed, startEpicForTicket } from './epic-readiness.js';
+import { pickUpPlanningRequest } from './epic-planning.js';
 import { WaitReader } from './wait.js';
 import { assertDesignCleared } from './design-review.js';
 import { checkProducerClaim, setProducerGraceMs } from './epic-producer.js';
@@ -894,13 +895,17 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           )
           .run(item.id);
       }
+      // DKT-153: a producer's claim on the epic picks up the owner's planning request.
+      const pickedUp = pickUpPlanningRequest(w, item, label);
       const who = actorName({ kind: 'agent', client: w.actor.client, label });
       const minutes = Math.round(deps.config.leaseMs / 60_000);
-      const granted = hold
-        ? `${who} took over from ${hold.last_worker} under producer ${hold.producer} (${minutes} min lease)`
-        : status === 'ready' || status === 'planning'
-          ? `${who} claimed lead (${minutes} min lease)`
-          : `${who} claimed lead to resume (${minutes} min lease)`;
+      const granted = `${
+        hold
+          ? `${who} took over from ${hold.last_worker} under producer ${hold.producer} (${minutes} min lease)`
+          : status === 'ready' || status === 'planning'
+            ? `${who} claimed lead (${minutes} min lease)`
+            : `${who} claimed lead to resume (${minutes} min lease)`
+      }${pickedUp ? ', picking up your planning request' : ''}`;
       w.event({
         type: 'claim.granted',
         summary: producerSession
@@ -915,6 +920,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           ...(input.branch ? { branch: input.branch } : {}),
           ...(input.producer ? { producer: input.producer } : {}),
           ...(hold ? { handoff: true, from_run_id: hold.run_id } : {}),
+          ...(pickedUp ? { planning_request_picked_up: true } : {}),
           ...(producerSession
             ? { producer_session: true, producer_session_epic: producerSession.epic }
             : {}),
