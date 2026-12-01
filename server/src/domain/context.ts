@@ -67,6 +67,7 @@ import { contextResolutions } from './problems.js';
 import { knownGapsView } from './epic-readiness.js';
 import { releaseHoldOf } from './release.js';
 import { epicMidflight, midflightByEpic } from './midflight.js';
+import { openPlanningRequestOf } from './epic-planning.js';
 import { postmortemOf } from './postmortem.js';
 import { openPartialExit } from './exit-reports.js';
 import { pausedForAgents, projectPause } from './project-pause.js';
@@ -169,6 +170,8 @@ interface Full {
   midflight?: NonNullable<Bundle['midflight']>;
   /** DKT-60 FR-405: on a started or closed epic, its postmortem; null while not written. */
   postmortem?: Bundle['postmortem'];
+  /** DKT-153: on an Inbox or Planning epic, the owner's planning request. */
+  planning_request?: NonNullable<Bundle['planning_request']>;
   finished_partly?: NonNullable<Bundle['finished_partly']>;
   waiting_runs?: NonNullable<Bundle['waiting_runs']>;
   /** Decision 53: the line an agent reads while the owner has this project paused. */
@@ -405,8 +408,17 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
     ...releaseHoldSection(r, row),
     ...midflightSection(r, row),
     ...postmortemSection(r, row),
+    ...planningRequestSection(row),
     ...finishedPartlySection(r, row.id),
   };
+}
+
+/** DKT-153: the owner's planning request on an Inbox or Planning epic, picked up or not. */
+function planningRequestSection(
+  row: Parameters<typeof openPlanningRequestOf>[0],
+): Pick<Full, 'planning_request'> {
+  const request = openPlanningRequestOf(row);
+  return request ? { planning_request: request } : {};
 }
 
 /** Decision 61: the last lead's partial exit, while nobody has acted on it. */
@@ -578,6 +590,8 @@ export function assemble(
     ...(full.midflight ? { midflight: full.midflight } : {}),
     // DKT-60 FR-405: the epic's postmortem, counts and lessons with proposal states; never cut.
     ...(full.postmortem !== undefined ? { postmortem: full.postmortem } : {}),
+    // DKT-153: the owner's planning request on the epic; never cut.
+    ...(full.planning_request ? { planning_request: full.planning_request } : {}),
     // Decision 61: what the last lead left, never cut.
     ...(full.finished_partly ? { finished_partly: full.finished_partly } : {}),
     ...(full.waiting_runs ? { waiting_runs: full.waiting_runs } : {}),

@@ -161,7 +161,7 @@ const LABEL_OF = `coalesce(e.label, (SELECT r.label FROM runs r WHERE r.id = e.r
  * acceptance (an edit, or lines moved off by a split), type, known gaps or the
  * shared declaration. Its sequence number; 0 when none.
  */
-function lastShapeChange(db: Db, itemId: string): number {
+export function lastShapeChange(db: Db, itemId: string): number {
   const row = db.sqlite
     .prepare(
       `SELECT max(e.seq) AS seq FROM events e WHERE e.item_id = ? AND (
