@@ -1,5 +1,5 @@
 /**
- * The dev-copy stage (FR-006): restore the fresh backup into the dev container
+ * The dev-copy stage (FR-006): restore the selected backup into the dev container
  * (its own volume and port, no code mounts, no helpers) on the candidate image,
  * then smoke it. Production is only read. Only the dev container and dev volume
  * are ever replaced; config refuses a dev name equal to production's.

@@ -4,16 +4,16 @@
  * `{ stage: "result", ... }` with the exit code.
  *
  *   target, ci, image, expect      what to deploy and what it must look like
- *   gate:start, preflight           nothing changes before here
+ *   gate:start, preflight           deploy checks the compose pin; stage skips it
  *   gate:pull, pull                 the candidate image, verified by digest
- *   gate:backup, backup             a verified backup of production
+ *   gate:backup, backup             deploy creates one; stage reads a recent one
  *   gate:dev, dev                   the candidate on the dev copy of that backup
  *   gate:swap, swap, readback       production changes; then read it back
  *
  * Gates are re-read before every stage that acts. Exit 0 deployed, 10 nothing to
  * do, 2 held, 3 rolled back, or 4 rollback failed.
  */
-import { takeBackup } from './backup.mjs';
+import { recentBackup, takeBackup } from './backup.mjs';
 import { baselineOf } from './census.mjs';
 import { devStage } from './dev-stage.mjs';
 import { ciState, expectedAt, imageDigest, resolveCommit } from './expect.mjs';
@@ -147,14 +147,18 @@ export async function runDeploy(sys, cfg, opts = {}) {
     baseline = baselineOf(first.census);
     const previousMigrations = first.census.migrations;
 
-    const pin = writePin(sys, cfg, ref_, sha);
-    const mounts = await step('preflight', () => preflight(sys, cfg, ref_, pin));
-    const overrideBefore = cfg.overrideFile
-      ? await step('preflight', () => readOverride(sys, cfg))
-      : null;
-    line('preflight', 'pass', `compose resolves only to the digest; mounts ${mounts.join(' ')}`, {
-      pin,
-    });
+    let pin;
+    let overrideBefore;
+    if (!stageOnly) {
+      pin = writePin(sys, cfg, ref_, sha);
+      const mounts = await step('preflight', () => preflight(sys, cfg, ref_, pin));
+      overrideBefore = cfg.overrideFile
+        ? await step('preflight', () => readOverride(sys, cfg))
+        : null;
+      line('preflight', 'pass', `compose resolves only to the digest; mounts ${mounts.join(' ')}`, {
+        pin,
+      });
+    }
 
     if (checkOnly) {
       line('result', 'ready', `would deploy ${shortSha(sha)}`, { ...summary, exit: 0 });
@@ -169,13 +173,15 @@ export async function runDeploy(sys, cfg, opts = {}) {
     line('expect', 'pass', `migrations ${expected.migrations}, tools ${expected.tools}`, expected);
 
     await gate('backup');
-    const backup = await step('backup', () => takeBackup(sys, cfg));
+    const backup = await step('backup', () =>
+      stageOnly ? recentBackup(sys, cfg) : takeBackup(sys, cfg),
+    );
     summary.backup = backup.archive;
-    summary.backup_at = new Date(sys.now()).toISOString();
+    summary.backup_at = backup.at ?? new Date(sys.now()).toISOString();
     line(
       'backup',
       'pass',
-      `${backup.archive} (${backup.bytes} bytes); ${backup.prior} earlier backups kept`,
+      `${stageOnly ? 'reused verified' : 'created verified'} ${backup.archive} (${backup.bytes} bytes); ${backup.prior} earlier backups kept`,
       backup,
     );
 

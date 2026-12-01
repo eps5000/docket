@@ -404,6 +404,39 @@ describe('review tool errors (FR-026)', () => {
     );
   });
 
+  it('refuses configured production hostnames and nondefault ports', async () => {
+    h = await startHarness({
+      env: {
+        DOCKET_PORT: '9000',
+        DOCKET_ALLOWED_HOSTS: '127.0.0.1:7420,docket.local:9000,example.internal:9010',
+      },
+    });
+    const { run_id } = ok(await h.call('claim_lead', { id: 'RCP-17' })) as { run_id: string };
+    expectOk(
+      await h.call('declare_human_review', {
+        id: 'RCP-17',
+        run_id,
+        items: ['Judge the preview.'],
+      }),
+    );
+    const base = {
+      id: 'RCP-17',
+      run_id,
+      built_from_commit: 'abc1234',
+      estimate: '5 min',
+      checked: [],
+    };
+    for (const host of ['docket.local:9000', 'example.internal:9010', 'localhost:9000']) {
+      const error = expectValidation(
+        await h.call('submit_packet', {
+          ...base,
+          how: [`Verify target: http://${host}/items/RCP-17`],
+        }),
+      );
+      expect(error.message).toMatch(/production/i);
+    }
+  });
+
   it('submit_packet: validation for each guard, not_found for an unknown item', async () => {
     h = await startHarness();
     const { run_id } = ok(await h.call('claim_lead', { id: 'RCP-17' })) as { run_id: string };

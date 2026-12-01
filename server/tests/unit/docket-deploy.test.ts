@@ -238,6 +238,8 @@ function fakeHost(over: Record<string, unknown> = {}) {
         }
         const sh = args[args.length - 1] ?? '';
         if (sh.startsWith('ls')) return ok(h.backups.join('\n'));
+        if (sh === 'cat /data/backups/status.json') return ok(h.receipt);
+        if (sh.startsWith('stat -c %s /data/backups/')) return ok('4096\n');
         if (sh.startsWith('cat')) return ok(`${h.receipt}\n4096\n`);
       }
     }
@@ -424,8 +426,19 @@ describe('deploy: the happy path', () => {
 });
 
 describe('stage: review candidate on the dev copy only', () => {
-  it('backs up production, restores and smokes docket-dev, then stops before the swap', async () => {
-    const { code, h } = await deploy({}, { stageOnly: true });
+  const stageBackup = {
+    backups: ['docket-2026-11-30.tar.gz'],
+    receipt: JSON.stringify({
+      volume: {
+        last_archive: 'docket-2026-11-30.tar.gz',
+        last_success_at: '2026-11-30T02:58:00.000Z',
+        last_error: null,
+      },
+    }),
+  };
+
+  it('reuses a recent verified backup, restores and smokes docket-dev without production writes', async () => {
+    const { code, h } = await deploy(stageBackup, { stageOnly: true });
     expect(code).toBe(0);
     expect(last(h)).toMatchObject({
       stage: 'result',
@@ -437,7 +450,25 @@ describe('stage: review candidate on the dev copy only', () => {
         exit: 0,
       },
     });
-    expect(h.calls.some((c: string) => c.includes('docket backup now'))).toBe(true);
+    expect(lines(h).find((l) => l.stage === 'backup')).toMatchObject({
+      result: 'pass',
+      data: { reused: true, at: '2026-11-30T02:58:00.000Z' },
+    });
+    expect(last(h).data?.backup_at).toBe('2026-11-30T02:58:00.000Z');
+    const productionExecs = h.calls.filter((c: string) =>
+      /^docker exec (?:-w \/app\/server )?docket /.test(c),
+    );
+    expect(productionExecs.length).toBeGreaterThan(0);
+    expect(
+      productionExecs.every((c: string) =>
+        c.includes('node -e')
+          ? c.includes('readonly:true')
+          : /docker exec docket sh -c (cat|ls|stat) /.test(c),
+      ),
+    ).toBe(true);
+    expect(h.calls.some((c: string) => c.startsWith('docker cp docket:/data/backups/'))).toBe(true);
+    expect(Object.keys(h.written)).toHaveLength(0);
+    expect(h.calls.some((c: string) => c.includes('docket-data:/data'))).toBe(false);
     expect(h.calls.some((c: string) => c.includes('docker run -d --name docket-dev'))).toBe(true);
     expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
     expect(
@@ -465,10 +496,36 @@ describe('stage: review candidate on the dev copy only', () => {
   });
 
   it('refreshes docket-dev even when production already runs the candidate digest', async () => {
-    const { code, h } = await deploy({ live: REF }, { stageOnly: true });
+    const { code, h } = await deploy({ ...stageBackup, live: REF }, { stageOnly: true });
     expect(code).toBe(0);
     expect(last(h).result).toBe('staged');
-    expect(h.calls.some((c: string) => c.includes('docket backup now'))).toBe(true);
+    expect(h.calls.some((c: string) => c.includes('docket backup now'))).toBe(false);
+    expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
+  });
+
+  it.each([
+    ['missing', { backups: [], receipt: stageBackup.receipt }],
+    [
+      'stale',
+      {
+        ...stageBackup,
+        receipt: JSON.stringify({
+          volume: {
+            last_archive: 'docket-2026-11-30.tar.gz',
+            last_success_at: '2026-11-30T02:49:00.000Z',
+            last_error: null,
+          },
+        }),
+      },
+    ],
+  ])('holds on a %s backup without touching production', async (_case, backup) => {
+    const { code, h } = await deploy(backup, { stageOnly: true });
+    expect(code).toBe(2);
+    expect(last(h).data?.stage).toBe('backup');
+    expect(
+      h.calls.some((c: string) => c.includes('docket backup now') || c.includes('docker cp')),
+    ).toBe(false);
+    expect(Object.keys(h.written)).toHaveLength(0);
     expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
   });
 });
@@ -1011,7 +1068,16 @@ describe('the command line', () => {
   });
 
   it('routes stage to the dev-copy flow and never swaps production', async () => {
-    const { h, sys } = fakeHost();
+    const { h, sys } = fakeHost({
+      backups: ['docket-2026-11-30.tar.gz'],
+      receipt: JSON.stringify({
+        volume: {
+          last_archive: 'docket-2026-11-30.tar.gz',
+          last_success_at: '2026-11-30T02:58:00.000Z',
+          last_error: null,
+        },
+      }),
+    });
     expect(await main(['stage', '--sha', SHA], sys)).toBe(0);
     expect(last(h).result).toBe('staged');
     expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);

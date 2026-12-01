@@ -69,7 +69,7 @@ create_item { project: "RCP", type: "Implementation", title: "Pantry-aware recip
 
 ## 4. Human review: declare it now
 
-Use `../docket-producer/references/review-reasons.md` for every ticket, including a Release. If one applies, record the first reason and `declare_human_review` during Planning. Use plain instructions. Otherwise declare no human review.
+Use `../docket-producer/references/release.md` for every ticket, including a Release. If one applies, record the first reason and `declare_human_review` during Planning. Use plain instructions. Otherwise declare no human review.
 
 **If an epic ships as one PR,** declare it once on the epic, not on each child. See `docket-review-packet` for what makes a good item.
 

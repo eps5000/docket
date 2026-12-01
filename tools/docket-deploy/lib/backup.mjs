@@ -43,3 +43,46 @@ export async function takeBackup(sys, cfg) {
   if (missing.length) throw new Error(`earlier backups no longer present: ${missing.join(', ')}`);
   return { archive, bytes, prior: prior.length };
 }
+
+/** Stage uses only an existing, verified backup no more than ten minutes old. */
+export async function recentBackup(sys, cfg) {
+  const receipt = await must(
+    sys,
+    'docker',
+    ['exec', cfg.container, 'sh', '-c', 'cat /data/backups/status.json'],
+    { timeout: 30_000 },
+  );
+  let volume;
+  try {
+    volume = JSON.parse(receipt).volume;
+  } catch {
+    throw new Error('production backup receipt is invalid');
+  }
+  const archive = volume?.last_archive;
+  const at = volume?.last_success_at;
+  const age = sys.now() - Date.parse(at);
+  if (
+    volume?.last_error !== null ||
+    !/^[\w.-]+\.tar\.gz$/.test(archive ?? '') ||
+    !Number.isFinite(age) ||
+    age < 0 ||
+    age > 10 * 60_000
+  ) {
+    throw new Error('no clean production backup from the last 10 minutes; stage held');
+  }
+  const archives = await listBackups(sys, cfg.container);
+  if (!archives.includes(archive)) throw new Error('recent production backup archive is missing');
+  const bytes = Number(
+    (
+      await must(
+        sys,
+        'docker',
+        ['exec', cfg.container, 'sh', '-c', `stat -c %s /data/backups/${archive}`],
+        { timeout: 30_000 },
+      )
+    ).trim(),
+  );
+  if (!Number.isSafeInteger(bytes) || bytes <= 0)
+    throw new Error('recent production backup archive is empty');
+  return { archive, bytes, prior: archives.length - 1, at, reused: true };
+}

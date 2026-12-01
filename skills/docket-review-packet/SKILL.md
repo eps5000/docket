@@ -23,7 +23,7 @@ Use `declare_human_review`, ideally during Planning or at the latest when you wr
 - something only a person can judge (feel, wording, a real device), not what your tests already prove;
 - 1–5 items per packet.
 
-Declare review only for a reason in `../docket-producer/references/review-reasons.md`. A Release with no declared review closes through `set_status done` after its checks. For a reviewed Release, stage the candidate on docket-dev first; staging does not update production.
+Declare review only for a reason in `../docket-producer/references/release.md`. A Release with no declared review closes through `set_status done` after its checks. For a reviewed Release, stage the candidate on docket-dev first; staging does not update production.
 
 **If an epic ships as one PR,** declare once on the epic. With no human review items, you close the item yourself with `set_status done`.
 
