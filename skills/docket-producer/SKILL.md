@@ -133,7 +133,7 @@ When `get_digest` shows `paused`, or a claim returns `project_paused`:
 
 1. **Account for every ticket and bug.** With `search_items { project, epic }`, confirm each is Done or deliberately moved out or canceled with a reason. Resolve known gaps, partial exits and classify every mid-flight ticket.
 2. **Write the epic postmortem before Release Review or Done.** Read earlier postmortems, answer each planning miss and record up to five lessons. Read the lessons reference for choices and proposals.
-3. **Run the Release ticket.** It owns integrated journeys, deploy and smoke evidence. Declare human review only for a reason in the release reference; if declared, stage the candidate on docket-dev before its packet. Docket refuses Review or Done while Release gates fail. Read the release reference.
+3. **Run the Release ticket.** It owns journeys, deploy and smoke evidence. Read the release reference for review and gates. On `resources_held`, let `docket-sync` clean safe resources and route holds to triage.
 4. **Record deferrals** in one final `add_note`. When the Release is Done, Docket closes the epic automatically.
 
 ## References
