@@ -14,13 +14,14 @@ param(
   [ValidateSet('Install', 'Stop', 'Disable', 'Verify', 'Remove')][string]$Action,
   [ValidateSet('Stopped', 'Disabled', 'Removed')][string]$Expect = 'Stopped',
   [string]$Node,
+  [string]$WorktreeRoot,
   [string]$TaskName = 'Docket Sync'
 )
 
 $script:AppFiles = @('docket-sync.mjs', 'launch.ps1', 'manage.ps1', 'README.md')
 $script:LibFiles = @('docket.mjs', 'gh.mjs', 'git.mjs', 'github.mjs', 'runner.mjs', 'store.mjs')
 # A new source file is added here too, so Install copies it and Remove knows it.
-$script:SourceFiles = @('git.mjs', 'github.mjs', 'orca-audit.mjs', 'orca-presence.mjs', 'usage.mjs', 'worktrees.mjs')
+$script:SourceFiles = @('git.mjs', 'github.mjs', 'orca-audit.mjs', 'orca-presence.mjs', 'resource-cleanup.mjs', 'usage.mjs', 'worktrees.mjs')
 $script:StateFiles = @('state.json', 'sync.log', 'sync.log.1', 'instance.json', 'sync.sock')
 $script:StatePattern = '^(state\.json\.corrupt-\d+|(state|instance)\.json\.\d+\.tmp)$'
 # How far the recorded start may be from the one Windows reports.
@@ -180,8 +181,18 @@ function Get-UnsafeInstallEntry($Paths) {
   return $files | Where-Object { Test-UnsafeEntry $_ $false }
 }
 
-function Invoke-Install($Paths, [string]$Name, [string]$NodePath) {
+function Invoke-Install($Paths, [string]$Name, [string]$NodePath, [string]$TreeRoot) {
   if (-not $NodePath) { Write-Line 'FAILED: Node was not found.'; return 1 }
+  if (-not $TreeRoot -or $TreeRoot -notmatch '^[A-Za-z]:[\\/]' -or $TreeRoot -match '[^A-Za-z0-9 _.:\\/-]') {
+    Write-Line 'FAILED: Install needs a plain absolute -WorktreeRoot.'
+    return 1
+  }
+  $TreeRoot = [IO.Path]::GetFullPath($TreeRoot)
+  $treeFolder = Get-Item -LiteralPath $TreeRoot -Force -ErrorAction Stop
+  if (-not $treeFolder.PSIsContainer -or ($treeFolder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    Write-Line 'FAILED: -WorktreeRoot must be a real directory, not a link.'
+    return 1
+  }
   if ($PSScriptRoot.TrimEnd('\', '/') -ieq $Paths.App.TrimEnd('\', '/')) {
     Write-Line 'FAILED: run Install from a checkout of the repository, not the installed copy.'
     return 1
@@ -209,7 +220,7 @@ function Invoke-Install($Paths, [string]$Name, [string]$NodePath) {
   }
   $powershell = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
   $arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass " +
-    "-File `"$($Paths.Launcher)`" -Node `"$NodePath`""
+    "-File `"$($Paths.Launcher)`" -Node `"$NodePath`" -WorktreeRoot `"$TreeRoot`""
   $user = "$env:USERDOMAIN\$env:USERNAME"
   $taskAction = New-ScheduledTaskAction -Execute $powershell -Argument $arguments -WorkingDirectory $Paths.App
   $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
@@ -303,12 +314,12 @@ function Invoke-Remove($Paths, [string]$Name, [string]$NodePath) {
 }
 
 function Invoke-SyncAction {
-  param([string]$Do, [string]$Want, [string]$NodeGiven, [string]$Name)
+  param([string]$Do, [string]$Want, [string]$NodeGiven, [string]$Name, [string]$TreeRoot)
   try {
     $paths = Get-SyncPath
     $nodePath = Resolve-NodePath $NodeGiven
     switch ($Do) {
-      'Install' { return (Invoke-Install $paths $Name $nodePath) }
+      'Install' { return (Invoke-Install $paths $Name $nodePath $TreeRoot) }
       'Verify' { return (Invoke-Verify $Want $paths $Name) }
       'Stop' {
         if ((Stop-Sync $paths $Name $nodePath) -ne 0) { return 1 }
@@ -337,6 +348,6 @@ function Invoke-SyncAction {
 
 # Dot-sourcing loads the functions without acting, which is how the tests drive it.
 if ($MyInvocation.InvocationName -ne '.') {
-  $result = Invoke-SyncAction -Do $Action -Want $Expect -NodeGiven $Node -Name $TaskName
+  $result = Invoke-SyncAction -Do $Action -Want $Expect -NodeGiven $Node -Name $TaskName -TreeRoot $WorktreeRoot
   exit ([int]($result | Select-Object -Last 1))
 }

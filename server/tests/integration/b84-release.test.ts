@@ -341,6 +341,133 @@ describe('it depends on everything else in the epic, automatically', () => {
 });
 
 describe('the gates before Review and Done', () => {
+  it('records host actions and sends only changed unsafe reasons to the producer', () => {
+    const { a } = epicWithRelease();
+    forceStatus(d, a, 'ready');
+    const run = claim(a).run_id!;
+    forceStatus(d, a, 'done');
+    d.sql.prepare('UPDATE items SET closed_at = ? WHERE id = ?').run('2026-11-24T07:00:00.000Z', a);
+    d.sql
+      .prepare("UPDATE projects SET repo_path = ?, main_branch = 'main' WHERE key = 'TST'")
+      .run('C:/synthetic/repo');
+    d.sql
+      .prepare("UPDATE runs SET state = 'finished', workspace = ?, orchestrator = ? WHERE id = ?")
+      .run(
+        JSON.stringify({ path: 'C:/synthetic/tree' }),
+        JSON.stringify({ dispatch_id: 'ctx_synthetic' }),
+        run,
+      );
+    d.sql
+      .prepare(
+        `INSERT INTO artifacts
+      (id, item_id, kind, label, state, provenance, created_at, updated_at)
+      VALUES (?, ?, 'pr', 'Synthetic merged PR', 'merged', 'agent', ?, ?)`,
+      )
+      .run('art_synthetic', a, '2026-11-24T07:00:00.000Z', '2026-11-24T07:00:00.000Z');
+    const settings = d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+      targets: { run_id: string }[];
+    };
+    expect(settings.targets.some((t) => t.run_id === run)).toBe(true);
+    const base = { key: run, item_id: a, dispatch_id: 'ctx_synthetic' };
+    const post = (record: object) =>
+      d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
+        records: [{ ...base, ...record }],
+        run: { ok: true, interval_ms: 180_000 },
+      });
+    post({ observed_at: '2026-11-24T08:00:00.000Z', state: 'triage', reason: 'dirty_worktree' });
+    post({ observed_at: '2026-11-24T08:00:00.000Z', state: 'triage', reason: 'dirty_worktree' });
+    expect(
+      d.row<{ n: number }>(
+        "SELECT count(*) AS n FROM events WHERE item_id = ? AND type = 'producer_note.added'",
+        a,
+      ).n,
+    ).toBe(1);
+    post({
+      observed_at: '2026-11-24T08:00:01.000Z',
+      state: 'clean',
+      actions: ['worker_released', 'worktree_removed'],
+    });
+    expect(
+      d.row<{ n: number }>(
+        "SELECT count(*) AS n FROM events WHERE item_id = ? AND type = 'note.added' AND json_extract(data, '$.source') = 'resource-cleanup'",
+        a,
+      ).n,
+    ).toBe(2);
+    expect(d.services.sync.source(d.read(), 'resource-cleanup').settings).toMatchObject({
+      targets: [],
+    });
+  });
+
+  it('names each finished ticket resource and the next cleanup action before close', () => {
+    const { epic, release, a, b } = epicWithRelease();
+    forceStatus(d, a, 'ready');
+    forceStatus(d, b, 'ready');
+    const arun = claim(a).run_id!;
+    const brun = claim(b).run_id!;
+    forceStatus(d, a, 'done');
+    forceStatus(d, b, 'done');
+    const dispatches = [
+      [a, arun, 'ctx_a'],
+      [b, brun, 'ctx_b'],
+    ];
+    for (const [ticket, run, dispatch] of dispatches) {
+      d.sql
+        .prepare("UPDATE runs SET state = 'finished', workspace = ?, orchestrator = ? WHERE id = ?")
+        .run(
+          JSON.stringify({ path: `C:/synthetic/${ticket}` }),
+          JSON.stringify({ dispatch_id: dispatch }),
+          run,
+        );
+      d.sql
+        .prepare(
+          `INSERT INTO artifacts
+        (id, item_id, kind, label, state, provenance, created_at, updated_at)
+        VALUES (?, ?, 'pr', 'Synthetic merged PR', 'merged', 'agent', ?, ?)`,
+        )
+        .run(`art_${ticket}`, ticket, '2026-11-24T08:00:00.000Z', '2026-11-24T08:00:00.000Z');
+    }
+    let gates = releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' });
+    expect(gates.find((g) => g.gate === 'resources_held')?.items).toEqual([
+      `${a}: cleanup pending; run resource cleanup or send a triage agent`,
+      `${b}: cleanup pending; run resource cleanup or send a triage agent`,
+    ]);
+    const lead = claim(release);
+    const refusal = d.fails(
+      lead,
+      (w, s) => s.items.setStatus(w, { id: release, status: 'done' }),
+      'release_gates',
+    );
+    expect(refusal.message).toContain('resources still held');
+    expect(refusal.message).toContain(a);
+    expect(refusal.message).toContain(b);
+    d.sql
+      .prepare(
+        `INSERT INTO sync_sources
+      (name, records_total, detail, created_at, updated_at) VALUES ('resource-cleanup', 2, ?, ?, ?)`,
+      )
+      .run(
+        JSON.stringify({
+          rows: Object.fromEntries(
+            dispatches.map(([ticket, run, dispatch]) => [
+              run,
+              {
+                key: run,
+                item_id: ticket,
+                dispatch_id: dispatch,
+                observed_at: '2026-11-24T08:00:00.000Z',
+                state: 'clean',
+                actions: ['worker_released', 'worktree_removed'],
+              },
+            ]),
+          ),
+        }),
+        '2026-11-24T08:00:00.000Z',
+        '2026-11-24T08:00:00.000Z',
+      );
+    gates = releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' });
+    expect(gates.find((g) => g.gate === 'resources_held')).toBeUndefined();
+  });
+
   it('open tickets and open bugs are refused with release_gates, listing each', () => {
     const { epic, release } = epicWithRelease();
     const lead = claim(release);

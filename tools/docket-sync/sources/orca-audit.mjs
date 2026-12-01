@@ -1,6 +1,7 @@
 /** Read-only, bounded Orca dispatch and worktree audit. No command output leaves the host. */
 import { execFile } from 'node:child_process';
-import { lstatSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
 import { createGit } from '../lib/git.mjs';
 
@@ -222,8 +223,10 @@ export async function artifacts(path, mainBranch, signal) {
 }
 
 /** Matching a command line is suspicion only; this never proves parentage or stops a process. */
-export async function suspectProcesses(path, signal) {
-  if (!safeLocalPath(path) || process.platform !== 'win32') return { count: 0, read: false };
+export async function suspectProcesses(path, signal, { allowMissing = false } = {}) {
+  const safe =
+    safeLocalPath(path) || (allowMissing && !existsSync(path) && safeLocalPath(dirname(path)));
+  if (!safe || process.platform !== 'win32') return { count: 0, read: false };
   const script =
     '$a=$env:DOCKET_AUDIT_PATH.Replace("/", "\\"); $b=$a.Replace("\\", "/"); $n=@(Get-CimInstance Win32_Process | Where-Object { $c=$_.CommandLine; $c -and $_.ProcessId -ne $PID -and ($c.IndexOf($a, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $c.IndexOf($b, [StringComparison]::OrdinalIgnoreCase) -ge 0) }).Count; [Console]::Write($n)';
   try {

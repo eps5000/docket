@@ -51,6 +51,7 @@ import { sessionFingerprint } from './epic-producer.js';
 import { activeLead, callerName, currentSteps, checkRows, type ItemRow } from './model.js';
 import { unclassifiedOf } from './midflight.js';
 import { postmortemHold } from './postmortem.js';
+import { remainingResources } from './resource-cleanup.js';
 import { onItemClosed } from './shared-changes.js';
 import { typeInfoOf, type TypeInfo } from './ticket-types.js';
 import type { StoredShaping } from './shaping.js';
@@ -236,6 +237,9 @@ export function releaseGates(
     failed.push({ gate: 'unsettled', items: [...unsettled].sort(compareKeys) });
   }
 
+  const resources = remainingResources(db, item.epic_id);
+  if (resources.length > 0) failed.push({ gate: 'resources_held', items: resources });
+
   const steps = currentSteps(db, item.id).filter(
     (s) => s.state !== 'done' && s.state !== 'skipped',
   );
@@ -285,6 +289,8 @@ export function releaseGatesError(
         return `${bugCount(f.items.length)} open: ${listed(f.items)}`;
       case 'unsettled':
         return `unsettled known gaps or partial exits on ${listed(f.items)} (record how each gap was settled with update_item known_gaps; settle each partial exit)`;
+      case 'resources_held':
+        return `resources still held: ${listed(f.items, 10)}`;
       case 'checklist':
         return `its own checklist isn't done: ${listed(f.items, 3)}`;
       case 'midflight_unclassified':

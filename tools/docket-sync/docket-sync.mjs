@@ -2,7 +2,7 @@
 /**
  * docket-sync (owner decision 49): a small host process that collects data for
  * Docket, which runs in a container. It stores no token and never writes to an
- * outside service. README.md has the source contract and the install steps.
+ * outside service. The resource-cleanup source performs guarded local actions.
  *
  *   node docket-sync.mjs start    Run in the foreground (launch.ps1 runs this for the task)
  *   node docket-sync.mjs once     Run every source once, then exit
@@ -28,7 +28,7 @@ const DEFAULT_URL = 'http://127.0.0.1:7420';
 const EXIT_STATE = 3;
 const STOP_WAIT_MS = 60_000;
 
-const HELP = `docket-sync: collect data for Docket on this computer. Read-only, no stored token.
+const HELP = `docket-sync: collect data and reconcile finished resources on this computer. No stored token.
 
   start    Run in the foreground. Only one instance runs per state folder.
   once     Run every source once, then exit. Exit 1 if any source failed.
@@ -38,6 +38,7 @@ const HELP = `docket-sync: collect data for Docket on this computer. Read-only, 
 
   DOCKET_SYNC_URL    Docket's address (default ${DEFAULT_URL})
   DOCKET_SYNC_HOME   State and log folder (default %LOCALAPPDATA%\\docket-sync)
+  DOCKET_SYNC_WORKTREE_ROOT  Absolute parent of removable worktrees (required for cleanup)
 `;
 
 const baseUrl = (env) => env.DOCKET_SYNC_URL || DEFAULT_URL;

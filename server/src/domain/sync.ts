@@ -24,6 +24,7 @@ import {
   hostWorktreeRecord,
   orcaPresenceRecord,
   orcaAuditRecord,
+  resourceCleanupRecord,
   type GithubPrRecord,
   type GithubRecord,
   type GithubRepoRecord,
@@ -35,6 +36,7 @@ import {
   type HostWorktreeRecord,
   type OrcaPresenceRecord,
   type OrcaAuditRecord,
+  type ResourceCleanupRecord,
   type ItemGithubResponse,
   type ItemPr,
   type PutGithubProjectBody,
@@ -54,6 +56,7 @@ import { headRequest } from './worktree-check.js';
 import { requireItem } from './model.js';
 import { branchLacksKey, projectGit } from './project-git.js';
 import { radarRequest, reportedBranches } from './radar.js';
+import { cleanupTargets, currentCleanupRecord, type CleanupDetail } from './resource-cleanup.js';
 import { SYSTEM_ACTOR, type WriteContext, type WritePath } from './write.js';
 
 const GITHUB_SETTING = 'github_connection';
@@ -249,6 +252,7 @@ interface SyncHandler<R> {
     records: readonly R[],
     previous: Record<string, unknown>,
     now: string,
+    config: Config,
   ): Record<string, unknown>;
 }
 
@@ -1134,6 +1138,108 @@ const orcaAuditHandler: SyncHandler<OrcaAuditRecord> = {
   },
 };
 
+/** The host reports exact outcomes; changing triage reasons reach the producer once. */
+const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
+  settings(db, config) {
+    const inventory = cleanupTargets(db, config, true);
+    return { enabled: inventory.targets.length > 0 || inventory.more, ...inventory };
+  },
+  clean(raw) {
+    const records: ResourceCleanupRecord[] = [];
+    let dropped = 0;
+    for (const value of raw) {
+      const parsed = resourceCleanupRecord.safeParse(value);
+      if (parsed.success) records.push(parsed.data);
+      else dropped += 1;
+    }
+    return { records, dropped };
+  },
+  ingest(w, records, config) {
+    const targets = new Map(cleanupTargets(w.db, config).targets.map((t) => [t.run_id, t]));
+    const previous = parseDetail(sourceRow(w.db, 'resource-cleanup')) as unknown as CleanupDetail;
+    let accepted = 0;
+    let changed = 0;
+    for (const record of records) {
+      if (!currentCleanupRecord(record, targets, w.now)) continue;
+      accepted += 1;
+      const old = previous.rows?.[record.key];
+      if (old && Date.parse(old.observed_at) >= Date.parse(record.observed_at)) continue;
+      if (old?.state === 'clean' && record.state === 'clean') continue;
+      if (
+        old?.state === record.state &&
+        old?.reason === record.reason &&
+        (record.actions?.length ?? 0) === 0
+      )
+        continue;
+      changed += 1;
+      for (const action of record.actions ?? []) {
+        const message = `${record.item_id} resource cleanup: ${action.replaceAll('_', ' ')}`;
+        w.event({
+          type: 'note.added',
+          item_id: record.item_id,
+          project_key: record.item_id.split('-')[0],
+          summary: message,
+          data: { source: 'resource-cleanup', run_id: record.key, action, text: message },
+          objects: [{ kind: 'run', id: record.key }],
+        });
+      }
+      if (record.state === 'triage') {
+        if (old?.reason !== record.reason || old?.state !== 'triage') {
+          const message = `${record.item_id} resource cleanup needs triage: ${record.reason}. Send a triage agent for this run; escalate only if it cannot resolve the hold.`;
+          w.event({
+            type: 'producer_note.added',
+            item_id: record.item_id,
+            project_key: record.item_id.split('-')[0],
+            summary: message,
+            data: {
+              source: 'resource-cleanup',
+              run_id: record.key,
+              reason: record.reason,
+              next: 'triage',
+              to: 'producer',
+              text: message,
+            },
+            objects: [{ kind: 'run', id: record.key }],
+          });
+        }
+      } else if ((record.actions?.length ?? 0) === 0) {
+        w.event({
+          type: 'note.added',
+          item_id: record.item_id,
+          project_key: record.item_id.split('-')[0],
+          summary: `${record.item_id} resource cleanup verified`,
+          data: {
+            source: 'resource-cleanup',
+            run_id: record.key,
+            text: `${record.item_id} resource cleanup verified`,
+          },
+          objects: [{ kind: 'run', id: record.key }],
+        });
+      }
+    }
+    if (accepted > 0 && changed === 0)
+      w.event({
+        type: 'sync.ingested',
+        summary: 'Resource cleanup receipt refreshed',
+        data: { source: 'resource-cleanup' },
+      });
+    return { accepted, changed, ignored: records.length - accepted };
+  },
+  detail(db, records, previous, now, config) {
+    const rows = { ...((previous as unknown as CleanupDetail).rows ?? {}) };
+    const targets = new Map(cleanupTargets(db, config).targets.map((t) => [t.run_id, t]));
+    for (const record of records) {
+      if (!currentCleanupRecord(record, targets, now)) continue;
+      if (
+        !rows[record.key] ||
+        Date.parse(rows[record.key]!.observed_at) < Date.parse(record.observed_at)
+      )
+        rows[record.key] = record;
+    }
+    return { rows };
+  },
+};
+
 /** One entry per source in `tools/docket-sync/sources/`. */
 const HANDLERS: Record<string, SyncHandler<never>> = {
   github: githubHandler as unknown as SyncHandler<never>,
@@ -1141,6 +1247,7 @@ const HANDLERS: Record<string, SyncHandler<never>> = {
   git: gitHandler as unknown as SyncHandler<never>,
   'orca-presence': orcaPresenceHandler as unknown as SyncHandler<never>,
   'orca-audit': orcaAuditHandler as unknown as SyncHandler<never>,
+  'resource-cleanup': resourceCleanupHandler as unknown as SyncHandler<never>,
 };
 
 const handlerOf = (name: string) => {
@@ -1239,7 +1346,9 @@ export function createSyncService(deps: ServiceDeps): SyncService {
       );
       const before = parseDetail(sourceRow(write.db, name));
       const now = write.now().toISOString();
-      const detail = handler.detail ? handler.detail(write.db, records, before, now) : null;
+      const detail = handler.detail
+        ? handler.detail(write.db, records, before, now, deps.config)
+        : null;
       report(write.db, name, body.run, result.accepted, detail, now);
       return { ...result, ignored: result.ignored + dropped };
     },

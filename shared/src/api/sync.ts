@@ -236,6 +236,33 @@ export const orcaAuditRecord = z.strictObject({
 });
 export type OrcaAuditRecord = z.infer<typeof orcaAuditRecord>;
 
+/** Exact host cleanup receipt. No command line, PID or private file name crosses the API. */
+export const resourceCleanupRecord = z.strictObject({
+  key: z.string().regex(/^run_[A-Za-z0-9_-]{1,96}$/),
+  item_id: z.string().regex(/^[A-Z][A-Z0-9]*-[0-9]+$/),
+  dispatch_id: z.string().regex(/^ctx_[A-Za-z0-9_-]{1,96}$/),
+  observed_at: isoTime,
+  state: z.enum(['clean', 'triage']),
+  reason: z
+    .string()
+    .regex(/^[a-z_]{1,60}$/)
+    .optional(),
+  actions: z
+    .array(
+      z.enum([
+        'descendants_stopped',
+        'worker_released',
+        'worktree_removed',
+        'folder_removed',
+        'worktree_absent',
+        'folder_absent',
+      ]),
+    )
+    .max(6)
+    .optional(),
+});
+export type ResourceCleanupRecord = z.infer<typeof resourceCleanupRecord>;
+
 // ---- The git source (B76) ----
 
 /**
