@@ -450,6 +450,93 @@ describe('deploy: the happy path', () => {
 });
 
 describe('stage: review candidate on the dev copy only', () => {
+  it('stages with open runs and recent agent writes while retaining the other gates', async () => {
+    const census = {
+      ...baseCensus(),
+      open: [{ item_id: 'GF-9', id: 'run_O', is_lead: 1, state: 'open' }],
+      writes: [
+        { at: '2026-11-30T02:59:50Z', type: 'item.updated', item_id: 'GF-9', run_id: 'run_O' },
+      ],
+    };
+    const { code, h } = await deploy({ census }, { stageOnly: true });
+    expect(code).toBe(0);
+    expect(lines(h).filter((l) => l.stage.startsWith('gate:'))).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ stage: 'gate:start', result: 'pass' }),
+        expect.objectContaining({ stage: 'gate:dev', result: 'pass' }),
+      ]),
+    );
+    expect(lines(h).find((l) => l.stage === 'gate:start')?.detail).toContain(
+      'open runs and recent agent writes skipped because stage does not restart or write production',
+    );
+    expect(last(h).result).toBe('staged');
+    expect(h.census).toEqual(census);
+    expect(Object.keys(h.written)).toHaveLength(0);
+    expect(h.live).toBe(`ghcr.io/eps5000/docket@${OLD_DIGEST}`);
+    expect(h.containerId).toBe(PROD_CONTAINER_ID);
+    expect(swapped(h)).toBe(false);
+  });
+
+  it.each([
+    [{ freeKb: 1.2 * 1024 * 1024 }, 'free RAM'],
+    [{ procs: [{ Name: 'MSBuild.exe', CommandLine: 'msbuild' }] }, 'heavy processes'],
+  ])('retains the %s gate with open runs present', async (over, detail) => {
+    const { code, h } = await deploy(
+      {
+        census: {
+          ...baseCensus(),
+          open: [{ item_id: 'GF-9', id: 'run_O', is_lead: 1, state: 'open' }],
+        },
+        ...over,
+      },
+      { stageOnly: true },
+    );
+    expect(code).toBe(2);
+    expect(lines(h).find((l) => l.result === 'hold')).toMatchObject({ stage: 'gate:start' });
+    expect(last(h).detail).toContain(detail);
+    expect(swapped(h)).toBe(false);
+  });
+
+  it('keeps the heavy-process gate for stage even when the host uses runsRule live', async () => {
+    const { code, h } = await deploy(
+      {
+        files: {
+          [CONFIG]: JSON.stringify({
+            composeDir: COMPOSE_DIR,
+            stateDir: 'C:/state',
+            runsRule: 'live',
+          }),
+        },
+        census: {
+          ...baseCensus(),
+          open: [{ item_id: 'GF-9', id: 'run_O', is_lead: 1, state: 'open' }],
+        },
+        procs: [{ Name: 'MSBuild.exe', CommandLine: 'msbuild' }],
+      },
+      { stageOnly: true },
+    );
+    expect(code).toBe(2);
+    expect(last(h).detail).toContain('heavy processes running: MSBuild x1');
+    expect(swapped(h)).toBe(false);
+  });
+
+  it('checks the docket-dev copy even with an open run', async () => {
+    const { code, h } = await deploy(
+      {
+        census: {
+          ...baseCensus(),
+          open: [{ item_id: 'GF-9', id: 'run_O', is_lead: 1, state: 'open' }],
+        },
+        devReady: false,
+      },
+      { stageOnly: true },
+    );
+    expect(code).toBe(2);
+    expect(lines(h).find((l) => l.result === 'hold')).toMatchObject({ stage: 'dev' });
+    expect(last(h).detail).toContain('dev copy not ready');
+    expect(swapped(h)).toBe(false);
+  });
+
   it('uses the candidate CLI over a read-only old production volume and leaves production unchanged', async () => {
     const oldImage = 'ghcr.io/eps5000/docket:0.2.0';
     const { code, h } = await deploy({ live: oldImage }, { stageOnly: true });

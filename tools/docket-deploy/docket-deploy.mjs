@@ -25,6 +25,7 @@ const HELP = `docket-deploy: deploy Docket on this host through the dev copy, ga
            Exit 0 deployed, 10 nothing to do, 2 held, 3 rolled back,
            4 rollback failed (see README for recovery steps).
   stage    Back up and prove the candidate on docket-dev; stop before production swap.
+           Skip open-run and recent-agent-write gates: production is not restarted or written.
            Exit 0 staged, 10 image or CI pending, 2 held.
   check    Every gate and the compose preflight, changing nothing. Exit 0 would
            deploy, 10 nothing to do, 2 held.
