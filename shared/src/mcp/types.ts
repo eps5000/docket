@@ -14,6 +14,7 @@ import { releaseHoldSchema } from '../release.js';
 import { epicMidflightSchema } from '../midflight.js';
 import { epicPostmortemSchema } from '../postmortem.js';
 import { needsShapingSchema } from '../shaping.js';
+import { planningRequestSchema } from '../epic-planning.js';
 import {
   ADDED_BY,
   CHECK_STATES,
@@ -869,6 +870,11 @@ export const contextBundleSchema = z.object({
    * on a started epic whose postmortem isn't written yet. Never cut.
    */
   postmortem: epicPostmortemSchema.nullable().optional(),
+  /**
+   * DKT-153: on an Inbox or Planning epic, the owner's planning request, and
+   * who picked it up once a producer claimed the epic. Never cut.
+   */
+  planning_request: planningRequestSchema.optional(),
   /**
    * Decision 61: the last lead's partial exit, while nobody has acted on it:
    * what it left, why, and what would finish each. Never cut.

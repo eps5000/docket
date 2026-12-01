@@ -793,6 +793,10 @@ export const EVENT_TYPES = [
   'update.requested',
   'update.canceled',
   'update.finished',
+  // Planning on the epic (DKT-153; BUILD_SPEC §5.52): the owner's request for a producer to plan
+  // the epic, and its withdrawal. Docket starts no agent; coordinators read these.
+  'epic.planning_requested',
+  'epic.planning_request_withdrawn',
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

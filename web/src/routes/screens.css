@@ -2422,3 +2422,27 @@
 .tl .readyrefusal .btn.primary {
   color: var(--on-fill);
 }
+
+/* DKT-153: the epic's Planning section (UI_SPEC §6.3 Planning). */
+.tl .epicplan > * + * {
+  margin-top: 6px;
+}
+.tl .epicplan p {
+  margin: 0;
+}
+.tl .epicplan-request {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tl .epicplan-request textarea {
+  max-width: 560px;
+}
+.tl .epicplan-h {
+  margin: 12px 0 4px;
+  font-size: inherit;
+}
+.tl .epicplan-steps {
+  margin: 0;
+  padding-left: 20px;
+}
