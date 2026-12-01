@@ -7,6 +7,7 @@
  * shows the same derived values (Principle II). Later slices may reuse
  * them (US4's `links.blockState`, US2's views).
  */
+import { currentActivityOf } from './current-activity.js';
 import { exitReportOf, parkedSummary, storedExit } from './exit-reports.js';
 import {
   OPEN_STATUSES,
@@ -167,6 +168,8 @@ export interface RunRow {
   wait_flags: string | null;
   dispatch_observation: string | null;
   resource_observation: string | null;
+  /** DKT-134: the latest declared phase and check-in, as JSON (current-activity.ts). */
+  activity_assertion: string | null;
   /** Decision 61: how the run finished, as JSON (exit-reports.ts). */
   exit_report: string | null;
   version: number;
@@ -319,6 +322,8 @@ export function runView(
     if (park) view.coordinator_park = park;
     const flag = parseJson<{ flag: Run['activity'] | null }>(row.park_activity)?.flag;
     if (flag) view.activity = flag;
+    // DKT-134: one reading for every view; observation and declaration stay apart.
+    view.current_activity = currentActivityOf(row, windows, now);
   }
   return view;
 }

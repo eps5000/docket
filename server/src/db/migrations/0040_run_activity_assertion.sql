@@ -1,0 +1,1 @@
+ALTER TABLE `runs` ADD `activity_assertion` text;

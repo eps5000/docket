@@ -403,12 +403,28 @@ type Run = { run_id: string; parent_run_id: string|null; client: string; label: 
   brief_document_version_id: string|null;
   resources: Resource[];
   coordinator_park?: { by: string; at: string; until: string; ended_at?: string };   // decision 44: holding, or just run out
+  current_activity?: CurrentActivity;                    // DKT-134: open runs only (BUILD_SPEC §5.51)
   exit?: ExitReport;                                     // decision 61: once the run said how it finished
   external?: Record<string, unknown> };                  // view 'full' and recovery_report only
 // Decision 61: `summary` is never an earlier "doing" line once the run parks, is released or ends.
 // A parked run's summary is "Parked: <reason>" (led by "Finished partly: N items left · " after a
 // partial exit); an ended run's is how it ended: its finish_run summary, "Released: <reason>",
 // "Closed RCP-14 as Done", "Lease expired: the run stopped reporting", and so on.
+
+// DKT-134 (BUILD_SPEC §5.51): one current-activity reading, kept apart from liveness. `live` needs a
+// fresh observation (a same-session MCP signal or matched Orca presence); a declaration, a claim, a
+// report from another session or a pending CI run never earns it. `expected_wait`: a declared wait
+// (ci, review, handoff) inside its check-in. `overdue`: the check-in passed with no own signal or
+// Orca presence since. `on_hold`: parked or asking. `unknown`: no current evidence, or a failed or
+// exited dispatch newer than the fresh observation or the declaration (`conflict: true`). When `live`,
+// `source` is the observation and `phase` comes from `declared`: attribute it to `declared.source`.
+// `own_session`: the declaration came from the run's own MCP session, not a report or a coordinator.
+type ActivityPhase = 'implementing'|'checks'|'ci'|'review'|'handoff'|'investigating';
+type ActivityDeclaration = { phase: ActivityPhase; source: 'worker'|'coordinator'; by: string; client: string|null;
+  own_session: boolean; at: string; due_at: string|null; next_actor: 'worker'|'producer'|'reviewer' };
+type CurrentActivity = { state: 'live'|'expected_wait'|'overdue'|'on_hold'|'unknown'; phase: ActivityPhase|null;
+  source: 'session'|'orca'|'worker'|'coordinator'|null; at: string|null; due_at: string|null;
+  next_actor: 'worker'|'producer'|'reviewer'|null; conflict: boolean; declared: ActivityDeclaration|null };
 
 // Decision 45 (BUILD_SPEC §5.26): what a parked lead waits for. Advisory; it gates nothing.
 type WaitCard = { run_id: string; item_id: string; label: string|null; client: string;
@@ -457,6 +473,7 @@ type EventType =
   | 'run.park_expired'                         // decision 44
   | 'run.wait_flagged' | 'run.wait_cleared' | 'run.resume_ready'    // decision 45
   | 'run.finished_partly'                       // decision 61: a run exited with items left
+  | 'run.activity_declared'                     // DKT-134: a declared phase and check-in (quiet: wakes no waiter)
   | 'grant.confirmed' | 'grant.withdrawn' | 'grant.reserved' | 'grant.reconciled' | 'grant.choice_recorded' // DKT-36
   | 'item.producer_recorded' | 'review_move.filed' | 'review_move.decided';   // DKT-60 slice 1 (§5.17)
 
@@ -691,8 +708,9 @@ The format for each tool below:
 - **Rules:** The caller needs a server-authenticated new MCP session with an open GET stream, and the former stream must be closed. The prior ID must exactly match the persisted session for this same unexpired run. Implementers must match the recorded client and label; named coordinators must match the recorded name, exact dispatch and server-pinned client from claim/start. A missing or changed private ID or client holds recovery. The call changes only the private session binding; it does not renew the lease, signal, or resume a parked run. A subsequent `get_item` with the new session and exact run/label/dispatch can consume the one-time answer.
 
 #### `heartbeat`
-**Description:** "Say you're still working: current step, workspace, resources started or released. Any call with run_id keeps you live; use this only when nothing else does."
-- **Input:** `run_id`, `current_step_id?`, `note?` (short; shown as the run's "doing" line), `workspace?` (a patch: `head_sha?`, `pushed_sha?`, `dirty?`, `path?`, `branch?`), `resources_started?: [{ kind, label (≤ 120), locator }]` (≤ 10 per call), `resources_released?: [{ resource_id, note? }]`, `external?`.
+**Description:** "Say what you're doing: step, workspace, resources, phase. Waiting on CI, review or a handoff: pass phase and check_in_minutes, which name the wait but never keep you live. Any call with run_id does that."
+- **Input:** `run_id`, `current_step_id?`, `note?` (short; shown as the run's "doing" line), `workspace?` (a patch: `head_sha?`, `pushed_sha?`, `dirty?`, `path?`, `branch?`), `resources_started?: [{ kind, label (≤ 120), locator }]` (≤ 10 per call), `resources_released?: [{ resource_id, note? }]`, `external?`, `phase?: ActivityPhase`, `check_in_minutes?` (1–60; with `phase`, and required with a wait phase: `ci`, `review`, `handoff`).
+- **Declared activity (DKT-134; BUILD_SPEC §5.51):** `phase` and `check_in_minutes` record the run's own declaration (`source: 'worker'`) as `run.activity_declared` and as the run's latest `current_activity.declared`, in the same write as any resource changes and only after the heartbeat's step and `external` checks pass. The next actor follows the phase: `handoff` → producer, `review` → reviewer, otherwise worker. A declaration never parks the run, extends its lease or counts as an observation: only the heartbeat call itself is the run's signal, as before. The check-in must fall before the lease ends (`validation` otherwise). An `idempotency_key` replay records nothing twice.
 - **Output:** `{ run_state, lease_expires_at, resources: [{ id, label }] }`, where the new resources have IDs `rsc_…`.
 - **Note:** A heartbeat on a parked run resumes it, unless the owner has its project paused (decision 53): then any write records its work, adds a warning, and the run stays parked.
 - **Errors:** `not_found`, `conflict` (the run has ended: lease expired or released; `current` holds the item's lead).
@@ -718,8 +736,9 @@ The format for each tool below:
   - **Only work resumes it (decision 42):** `heartbeat` or any other mutating tool with its `run_id`. A read tool, `get_item` included, leaves its state, lease and park unchanged and writes no event.
 
 #### `update_run_status`
-**Description:** "Coordinators: set a lead run's status or wait, or report verified Orca dispatch liveness (dispatch_observation). No run_id; coordinator is your name. Reporting never resumes or releases the run. Details: docket-coordinator reference parked-workers."
-- **Input:** `id`, `coordinator` (≤ 40), `current_action?` (≤ 2,000), `park_reason?` (≤ 500), `waiting_on?`, `park_minutes?` (1–240; decision 44), `resume?` (`true`), `dispatch_observation?`. At least one optional field is required; `resume` not with `park_reason`, `waiting_on` or `park_minutes`. A new park needs `park_minutes`, `park_reason` and `waiting_on`.
+**Description:** "Coordinators: set a lead run's status, phase or wait, or report a verified Orca dispatch (dispatch_observation). No run_id; coordinator is your name. Never signals, resumes or releases the run. Details: docket-coordinator reference parked-workers."
+- **Input:** `id`, `coordinator` (≤ 40), `current_action?` (≤ 2,000), `phase?`, `check_in_minutes?` (as on `heartbeat`; DKT-134), `park_reason?` (≤ 500), `waiting_on?`, `park_minutes?` (1–240; decision 44), `resume?` (`true`), `dispatch_observation?`. At least one optional field is required; `resume` not with `park_reason`, `waiting_on` or `park_minutes`; `dispatch_observation` alone. A new park needs `park_minutes`, `park_reason` and `waiting_on`.
+- **Coordinator activity (DKT-134):** `phase` records the coordinator's own declaration (`source: 'coordinator'`, `by` its name, plus the calling client) as `run.activity_declared`. It is attributed to the coordinator and never shown as the worker's observation; it doesn't touch the run's signal or lease, and its check-in must fall before the lease ends.
 - **Output:** `{ id, run_state, updated_by, resume_ready, parked_until? }`.
 - **Errors:** `forbidden` (not the run's recorded orchestrator or a coordinator registered for the project), `validation` (no active lead; a park change or resume on a run that isn't parked; `park_minutes` over 240, past 24 hours since the run's last own signal, or on a run that parked itself; a new park without a reason or waiting-on; unknown item in `waiting_on.items`), `conflict` (the run's lease has run out).
 - **Rules:** names the item and takes no `run_id`, so it never counts as the run's signal and renews no lease. It grants no claim, close, review or owner power. Recorded as `run.status_updated` (or `run.parked`, `run.resumed`) naming the coordinator and the calling client. Runs show it as `status_update`, and the run's own next note replaces it.

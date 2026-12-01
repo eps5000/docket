@@ -144,16 +144,33 @@ export const runsHandlers: Pick<
   // Heartbeats are not events (contracts/events.md): a receipt write, outside the write path.
   // Declaring or releasing resources is (resource.declared / resource.released), so that part
   // goes through the write path first (MCP_SPEC §5.4; BUILD_SPEC §5.16).
+  // DKT-134: a declared phase is an event too (run.activity_declared), in the same write.
   heartbeat: (args, ctx) => {
     const input = serviceArgs(args);
-    if (input.resources_started || input.resources_released) {
-      ctx.mutate((w) =>
-        ctx.services.runs.updateResources(w, {
-          run_id: input.run_id,
-          resources_started: input.resources_started,
-          resources_released: input.resources_released,
-        }),
-      );
+    const phase = input.phase;
+    if (input.resources_started || input.resources_released || phase) {
+      ctx.mutate((w) => {
+        if (input.resources_started || input.resources_released) {
+          ctx.services.runs.updateResources(w, {
+            run_id: input.run_id,
+            resources_started: input.resources_started,
+            resources_released: input.resources_released,
+          });
+        }
+        if (phase) {
+          ctx.services.runs.declareActivity(w, {
+            run_id: input.run_id,
+            phase,
+            ...(input.check_in_minutes !== undefined
+              ? { check_in_minutes: input.check_in_minutes }
+              : {}),
+            ...(input.current_step_id !== undefined
+              ? { current_step_id: input.current_step_id }
+              : {}),
+            ...(input.external !== undefined ? { external: input.external } : {}),
+          });
+        }
+      });
     }
     return ctx.services.runs.heartbeat(ctx.read, input);
   },
