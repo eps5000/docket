@@ -17,7 +17,10 @@ disposable instances; independent review and interactive checks remain separate 
 ## 0. Prove the disposable boundary
 
 - [ ] Read live and dev container IDs, published addresses, mounts, volume names, and health.
-      The live `127.0.0.1:7420` and dev `127.0.0.1:7421` instances are outside this pilot.
+      The live `127.0.0.1:7420` and dev `127.0.0.1:7421` instances are not pilot
+      destinations. One guard RED test contacted live 7420 with `create_item`; the
+      server rejected it before allocation or insert (DKT-10 activity cursor 44432).
+      The corrected guard refuses that route. No dev contact was observed.
 - [ ] Use [README.md](README.md#safe-disposable-route) to create a uniquely named container
       and named volume with no host-code bind, publishing **only** `127.0.0.2:7421:7420`.
       Stop if the exact bind or readback fails. Do not use the checked-in compose file or an

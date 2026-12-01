@@ -25,6 +25,12 @@ and dev routes, and never follows HTTP redirects.
 On this host, `127.0.0.1:7420` is live and `127.0.0.1:7421` is an unrelated dev instance.
 Neither is a pilot destination or a cleanup target.
 
+During DKT-10's guard RED test, the old runner used its implicit URL and sent one
+`create_item` to the installed Docket at `127.0.0.1:7420`. The server rejected it
+before allocation or insert because that instance has no RCP project; no item was
+created (DKT-10 activity cursor 44432; `server/src/domain/items.ts:557-565`). The
+guard at `07f2fd3` refuses that route, with no-contact tests for every command.
+
 1. Read the identity, bindings, mounts, and health of both existing containers. Confirm
    exact `127.0.0.2:7421` is free and reachable on loopback. Choose a unique disposable
    container name and a unique named volume that do not already exist. Stop if any identity,
