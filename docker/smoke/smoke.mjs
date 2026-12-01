@@ -29,16 +29,23 @@
  * DOCKET_URL is required for actions and must point to the verified disposable
  * instance. The installed/dev routes are refused.
  */
+import { isIP } from 'node:net';
+
 const BASE = (process.env.DOCKET_URL ?? 'http://127.0.0.1:7420').replace(/\/$/, '');
 
 function requireDisposableRoute() {
   const url = process.env.DOCKET_URL ? new URL(BASE) : null;
-  const protectedHost = ['127.0.0.1', 'localhost', '[::1]'].includes(url?.hostname);
   if (
     !url ||
     url.protocol !== 'http:' ||
-    !(/^127\./.test(url.hostname) || protectedHost) ||
-    (protectedHost && ['7420', '7421'].includes(url.port))
+    isIP(url.hostname) !== 4 ||
+    !url.hostname.startsWith('127.') ||
+    (url.hostname === '127.0.0.1' && ['7420', '7421'].includes(url.port)) ||
+    url.username ||
+    url.password ||
+    url.pathname !== '/' ||
+    url.search ||
+    url.hash
   ) {
     fail('Set DOCKET_URL to the verified disposable Docket; refusing the installed/dev route.');
   }
@@ -84,6 +91,7 @@ async function connect() {
     if (!notify) body.id = ++id;
     const res = await fetch(`${BASE}/mcp`, {
       method: 'POST',
+      redirect: 'error',
       headers: session ? { ...headers, 'mcp-session-id': session } : headers,
       body: JSON.stringify(body),
     });
@@ -130,6 +138,7 @@ async function connect() {
       if (!session) return;
       await fetch(`${BASE}/mcp`, {
         method: 'DELETE',
+        redirect: 'error',
         headers: { ...headers, 'mcp-session-id': session },
       }).catch(() => {});
     },
@@ -143,9 +152,9 @@ function surfaceOf(name) {
 }
 
 async function preflight() {
-  const health = await fetch(`${BASE}/healthz`).catch(() => null);
+  const health = await fetch(`${BASE}/healthz`, { redirect: 'error' }).catch(() => null);
   if (!health?.ok) fail(`Nothing healthy answers at ${BASE}/healthz. Start the service first.`);
-  const ready = await fetch(`${BASE}/readyz`);
+  const ready = await fetch(`${BASE}/readyz`, { redirect: 'error' });
   say(`Service: ${BASE} · readyz ${ready.status} ${await ready.text()}`);
   const mcp = await connect();
   try {
@@ -199,6 +208,7 @@ async function prepare(surfaceName) {
       // In local trust, the UI API attributes this move to the invoking script.
       const response = await fetch(`${BASE}/api/items/${encodeURIComponent(id)}`, {
         method: 'PATCH',
+        redirect: 'error',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ expected_version: expectedVersion, status: 'ready' }),
       });

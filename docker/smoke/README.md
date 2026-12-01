@@ -6,23 +6,22 @@ alone does not verify the Settings compatibility matrix or BUILD_SPEC §12 V1–
 
 | Surface | Checklist | Pilot evidence |
 | --- | --- | --- |
-| Installed Codex CLI | [codex.md](codex.md) | RCP-32: connection, claim, plan, step, six-PASS check, release |
-| Installed Claude Code | [claude-code.md](claude-code.md) | RCP-33: the same receipts on a separate disposable ticket |
-| Orca Codex worker | [orca-codex.md](orca-codex.md) | RCP-32 on another instance: the same receipts through the worker's direct MCP SDK route |
-| Orca Claude worker | [orca-claude.md](orca-claude.md) | Not verified; requires its own supervised Claude Dispatch |
+| Installed Codex CLI | [codex.md](codex.md) | Historical RCP-32: complete client release; current RCP-32: six PASS and separate owner release |
+| Installed Claude Code | [claude-code.md](claude-code.md) | Current RCP-35: six PASS and client release using existing login |
+| Orca Codex worker | [orca-codex.md](orca-codex.md) | Current RCP-34: six PASS and client release inside its worker process |
+| Orca Claude worker | [orca-claude.md](orca-claude.md) | Current RCP-33: six PASS and client release inside its worker process |
 
-These are bounded DKT-10 pilot observations, not a four-surface pass. The historical
-installed-client and Orca Codex runs used separate disposable instances; repeated RCP-32
-identifies different disposable tickets. DKT-10 holds the separate installed-client
-phase-one document and later Orca Codex worker evidence. Interactive
-V1–V3/V6/V7 remain **Not verified** without direct observation. Record item and run IDs,
-client identity, and each actual receipt for any new attempt.
+These are bounded DKT-10 runtime receipts; independent review and the interactive matrix
+are separate gates. The historical runs used different disposable instances, so repeated
+RCP-32 identifies different tickets. DKT-10 holds the exact item/run and Dispatch receipts.
+Interactive V1–V3/V6/V7 remain **Not verified** without direct observation.
 
 ## Safe disposable route
 
 The checked-in `compose.smoke.yaml` assumes `127.0.0.1:7420`, which may be the live
 Docket. **Do not run the compose file or an older checklist unchanged.** `smoke.mjs`
-requires an explicit `DOCKET_URL` and refuses this host's installed and dev routes.
+requires an explicit numeric IPv4 loopback `DOCKET_URL`, refuses this host's installed
+and dev routes, and never follows HTTP redirects.
 On this host, `127.0.0.1:7420` is live and `127.0.0.1:7421` is an unrelated dev instance.
 Neither is a pilot destination or a cleanup target.
 

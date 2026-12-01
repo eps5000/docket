@@ -36,3 +36,5 @@ The DKT-10 Orca Codex worker pilot used a direct MCP SDK route in its own proces
 observed connection/claim/plan/step/check/release on a disposable item. This is bounded
 runtime evidence, not interactive V1–V3/V6/V7 or Settings acceptance. Those remain
 **Not verified** without direct observation.
+The current supervised worker repeated the six automatic PASS checks and exact client
+release on RCP-34; DKT-10 holds its Dispatch and run IDs.

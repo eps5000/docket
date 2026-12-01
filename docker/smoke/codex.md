@@ -41,3 +41,5 @@ The DKT-10 pilot observed the six connection/claim/plan/step/check/release recei
 installed Codex CLI on a separate disposable instance. That receipt does not settle
 interactive V1, V6, V7, Settings verification, or owner acceptance; write **Not verified**
 until directly checked.
+The current RCP-32 attempt passed six automatic checks, but its ephemeral client exited
+before release; the subsequent exact owner-route release is recorded separately.

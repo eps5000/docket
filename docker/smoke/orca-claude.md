@@ -1,7 +1,8 @@
 # Smoke checklist: Orca Claude worker
 
-Follow the [safe disposable route](README.md#safe-disposable-route). This fourth surface
-is **Not verified** by the DKT-10 pilot.
+Follow the [safe disposable route](README.md#safe-disposable-route). The current DKT-10
+pilot observed a direct worker-process receipt on RCP-33; interactive rows remain
+**Not verified**.
 
 ## Separate supervised Dispatch gate
 

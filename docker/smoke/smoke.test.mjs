@@ -6,10 +6,14 @@ import test from 'node:test';
 
 const runner = fileURLToPath(new URL('./smoke.mjs', import.meta.url));
 
-async function fakeDocket(rejectReady, run) {
+async function fakeDocket(rejectReady, run, redirectTarget) {
   const calls = [];
   const server = createServer(async (request, response) => {
     if (request.method === 'DELETE') {
+      if (rejectReady === 'close-redirect') {
+        response.writeHead(307, { location: redirectTarget }).end();
+        return;
+      }
       response.writeHead(202).end();
       return;
     }
@@ -24,6 +28,10 @@ async function fakeDocket(rejectReady, run) {
       if (rejectReady === 'owner-only-denied') {
         response.writeHead(403, { 'content-type': 'application/json' });
         response.end(JSON.stringify({ error: { code: 'owner_required' } }));
+        return;
+      }
+      if (rejectReady === 'owner-only-redirect') {
+        response.writeHead(307, { location: redirectTarget }).end();
         return;
       }
       response.writeHead(200, { 'content-type': 'application/json' });
@@ -62,7 +70,7 @@ async function fakeDocket(rejectReady, run) {
       const created = calls[0].args;
       const shaped =
         created.outcome_md?.trim() && created.acceptance?.length > 0 && created.shared === 'none';
-      if (!shaped || rejectReady) {
+      if (!shaped || (rejectReady && rejectReady !== 'close-redirect')) {
         reply({
           isError: true,
           structuredContent: rejectReady?.startsWith?.('owner-only')
@@ -96,15 +104,23 @@ async function fakeDocket(rejectReady, run) {
   }
 }
 
-function prepare(base) {
+function runSmoke(command, base, args = [], trapFetch = false) {
   return new Promise((resolve, reject) => {
     const env = { ...process.env, DOCKET_URL: base };
+    if (base === undefined) delete env.DOCKET_URL;
     delete env.DOCKET_TOKEN;
-    const child = spawn(process.execPath, [runner, 'prepare', 'codex'], {
-      env,
-      windowsHide: true,
-      signal: AbortSignal.timeout(10_000),
-    });
+    const noContactImport = `data:text/javascript,${encodeURIComponent(
+      "globalThis.fetch = async () => { process.stderr.write('CONTACT\\n'); throw new Error('CONTACT'); }",
+    )}`;
+    const child = spawn(
+      process.execPath,
+      [...(trapFetch ? ['--import', noContactImport] : []), runner, command, ...args],
+      {
+        env,
+        windowsHide: true,
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk) => (stdout += chunk));
@@ -114,12 +130,63 @@ function prepare(base) {
   });
 }
 
-test('prepare refuses an implicit or protected Docket URL before writing', async () => {
-  for (const base of [undefined, 'http://127.0.0.1:7420', 'http://127.0.0.1:7421']) {
-    const result = await prepare(base);
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /Set DOCKET_URL to the verified disposable Docket/);
-    assert.doesNotMatch(result.stdout, /Prepared|Paste this into the client/);
+function prepare(base) {
+  return runSmoke('prepare', base, ['codex']);
+}
+
+test('every command refuses implicit, installed, dev and hostname routes without contact', async () => {
+  const bases = [
+    undefined,
+    'http://127.0.0.1:7420',
+    'http://127.0.0.1:7421',
+    'http://localhost:7420',
+    'http://localhost:7421',
+    'http://127.0.0.1.:7420',
+  ];
+  for (const [command, args] of [
+    ['preflight', []],
+    ['prepare', ['codex']],
+    ['check', ['codex', 'RCP-101']],
+    ['pdf', []],
+  ]) {
+    for (const base of bases) {
+      const result = await runSmoke(command, base, args, true);
+      assert.equal(result.code, 1, `${command} ${base}`);
+      assert.match(result.stderr, /Set DOCKET_URL to the verified disposable Docket/);
+      assert.doesNotMatch(result.stderr, /CONTACT/);
+      assert.doesNotMatch(result.stdout, /Prepared|Paste this into the client/);
+    }
+  }
+});
+
+test('every command refuses a loopback redirect without contacting its target', async () => {
+  let targetCalls = 0;
+  const target = createServer((_request, response) => {
+    targetCalls++;
+    response.writeHead(200).end('target');
+  });
+  await new Promise((resolve) => target.listen(0, '127.0.0.1', resolve));
+  const targetUrl = `http://127.0.0.1:${target.address().port}`;
+  const redirect = createServer((_request, response) => {
+    response.writeHead(302, { location: targetUrl });
+    response.end();
+  });
+  await new Promise((resolve) => redirect.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = `http://127.0.0.1:${redirect.address().port}`;
+    for (const [command, args] of [
+      ['preflight', []],
+      ['prepare', ['codex']],
+      ['check', ['codex', 'RCP-101']],
+      ['pdf', []],
+    ]) {
+      const result = await runSmoke(command, base, args);
+      assert.equal(result.code, 1, command);
+      assert.equal(targetCalls, 0, command);
+    }
+  } finally {
+    await new Promise((resolve) => redirect.close(resolve));
+    await new Promise((resolve) => target.close(resolve));
   }
 });
 
@@ -182,4 +249,58 @@ test('prepare stops when the owner route is unavailable', async () => {
     assert.doesNotMatch(result.stdout, /Prepared|Paste this into the client/);
     assert.equal(calls.at(-1).name, 'ownerPatch');
   });
+});
+
+test('owner Ready and MCP close never follow redirects', async () => {
+  let targetCalls = 0;
+  const target = createServer((_request, response) => {
+    targetCalls++;
+    response.writeHead(200).end('target');
+  });
+  await new Promise((resolve) => target.listen(0, '127.0.0.1', resolve));
+  try {
+    const targetUrl = `http://127.0.0.1:${target.address().port}`;
+    await fakeDocket(
+      'owner-only-redirect',
+      async (base) => {
+        const result = await prepare(base);
+        assert.equal(result.code, 1);
+        assert.equal(targetCalls, 0);
+      },
+      targetUrl,
+    );
+    await fakeDocket(
+      'close-redirect',
+      async (base) => {
+        const result = await prepare(base);
+        assert.equal(result.code, 0, result.stderr);
+        assert.equal(targetCalls, 0);
+      },
+      targetUrl,
+    );
+  } finally {
+    await new Promise((resolve) => target.close(resolve));
+  }
+});
+
+test('preflight readyz never follows a redirect', async () => {
+  let targetCalls = 0;
+  const target = createServer((_request, response) => {
+    targetCalls++;
+    response.writeHead(200).end('target');
+  });
+  await new Promise((resolve) => target.listen(0, '127.0.0.1', resolve));
+  const source = createServer((request, response) => {
+    if (request.url === '/healthz') response.writeHead(200).end('healthy');
+    else response.writeHead(302, { location: `http://127.0.0.1:${target.address().port}` }).end();
+  });
+  await new Promise((resolve) => source.listen(0, '127.0.0.1', resolve));
+  try {
+    const result = await runSmoke('preflight', `http://127.0.0.1:${source.address().port}`);
+    assert.equal(result.code, 1);
+    assert.equal(targetCalls, 0);
+  } finally {
+    await new Promise((resolve) => source.close(resolve));
+    await new Promise((resolve) => target.close(resolve));
+  }
 });
