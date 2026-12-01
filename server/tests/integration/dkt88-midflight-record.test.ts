@@ -121,8 +121,6 @@ function startedEpic() {
   d.clock.advance(60_000);
   return { epic, first };
 }
-const releaseOf = (epic: string) =>
-  d.row<{ id: string }>("SELECT id FROM items WHERE epic_id = ? AND type = 'Release'", epic).id;
 
 describe('self-readied mid-flight tickets (FR-306, G3 test 8)', () => {
   it('shows in the digest owner section, Needs you and the epic page until the owner acknowledges it; Undo restores it', () => {
@@ -304,8 +302,8 @@ describe('the Release gate midflight_unclassified (FR-402, feedback-loop test 1)
   it('names each unclassified ticket, and setting a reason clears it', () => {
     const { epic } = startedEpic();
     const t = create('Task', { epic });
-    const release = releaseOf(epic);
-    const item = { id: release, epic_id: epic, type: 'Release' as const };
+    // DKT-151: a new epic releases on itself, so the gates run on the epic.
+    const item = { id: epic, epic_id: null, type: 'Epic' as const };
     const gate = releaseGates(d.server.runtime.db, item).find(
       (g) => g.gate === 'midflight_unclassified',
     );

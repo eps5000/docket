@@ -100,9 +100,7 @@ import {
   assertReleaseStays,
   checkReleaseLink,
   closeEpicWithRelease,
-  createReleaseFor,
-  dropEpicLinks,
-  makeRoomForRelease,
+  refuseNewRelease,
   releaseOf,
 } from './release.js';
 import { typeInfoOf } from './ticket-types.js';
@@ -338,11 +336,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
   ): {
     set: Record<string, unknown>;
     changed: Record<string, { old: unknown; new: unknown }>;
-    becameRelease: string | null;
   } {
     const set: Record<string, unknown> = {};
     const changed: Record<string, { old: unknown; new: unknown }> = {};
-    let becameRelease: string | null = null;
     const info = typeInfoOf(before.type_info);
     let type = before.type;
     if (input.type !== undefined) {
@@ -361,18 +357,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       if (before.type === 'Release' && type !== 'Release') {
         assertReleaseStays(w.db, before, 'retype');
       }
-      if (type === 'Release' && before.type !== 'Release') {
-        const epic = input.epic !== undefined ? input.epic : before.epic_id;
-        if (!epic) {
-          throw new ToolError(
-            'validation',
-            `A Release closes an epic, and ${before.id} has none. Set its epic too, or pick another type.`,
-            { details: { fields: { type: 'a Release needs an epic' } } },
-          );
-        }
-        makeRoomForRelease(w, epic, { id: before.id });
-        becameRelease = epic;
-      }
+      // DKT-151 G1: no new Release tickets; the epic releases on itself.
+      if (type === 'Release' && before.type !== 'Release') refuseNewRelease(before.id);
       if (type !== before.type || info?.inferred) {
         set.type = type;
         set.type_info = info?.original ? { original: info.original } : null;
@@ -394,7 +380,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       set.rollout = rollout;
       changed.rollout = { old: Boolean(before.rollout), new: rollout };
     }
-    return { set, changed, becameRelease };
+    return { set, changed };
   }
 
   /** Decision 67: canceling an epic cancels its open Release with it. */
@@ -567,13 +553,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // Decision 67: Story and Task are stored as Implementation, with a note.
       const { type, alias } = resolveType(input.type);
       if (input.epic) checkEpic(w, input.epic, { project: input.project, type });
-      if (type === 'Release' && !input.epic) {
-        throw new ToolError(
-          'validation',
-          'A Release closes an epic: pass epic. Every epic gets one when it is created.',
-          { details: { fields: { epic: 'a Release needs an epic' } } },
-        );
-      }
+      // DKT-151 G1: no new Release tickets; the epic releases on itself.
+      if (type === 'Release') refuseNewRelease();
       if (input.rollout && type !== 'Implementation') {
         throw new ToolError('validation', 'Only an Implementation ticket can be a rollout.', {
           details: { fields: { rollout: 'Implementation only' } },
@@ -590,8 +571,6 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // DKT-60 FR-307: an agent's ticket into a started epic waits in Inbox for triage.
       const status = midflightStatus(w, input.epic, input.status);
       const dated = input.planned_start !== undefined || input.planned_end !== undefined;
-      // Decision 67: an epic has one Release; a generated placeholder gives way.
-      if (type === 'Release') makeRoomForRelease(w, input.epic!, { id });
       w.insert('items', {
         id,
         project_key: input.project,
@@ -652,16 +631,6 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       }
       // Decision 65: declared on creation, or Needs shaping.
       if (input.shared !== undefined) declareOnCreate(w, id, input.shared);
-      // Decision 67: an epic is created with its Release.
-      if (type === 'Epic') {
-        const release = createReleaseFor(w, {
-          id,
-          project_key: input.project,
-          title: input.title,
-          priority: input.priority ?? 2,
-        });
-        w.warn(`${id} comes with its Release, ${release}: shape its checklist with the epic.`);
-      }
       return shapedSummary(w, id);
     },
 
@@ -780,7 +749,6 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       if (input.postmortem !== undefined) setPostmortem(w, before, input.postmortem);
       if (sent.every((k) => OWN_EVENT_FIELDS.has(k))) return summary(w, before.id);
       w.update('items', before.id, set);
-      if (typed.becameRelease) dropEpicLinks(w, before, typed.becameRelease);
       const names = Object.keys(changed).map((k) => (k === 'epic_id' ? 'epic' : k));
       // Decision 64: an open bug leaving its epic no longer holds that epic's release; say so.
       const bugLeft =
@@ -918,7 +886,6 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // Nothing differs: no write and no event (the write path allows an explicit no-op).
       if (!edited && !move) return itemText(w, before.id);
       inverse.push(w.update('items', before.id, set));
-      if (typed.becameRelease) dropEpicLinks(w, before, typed.becameRelease);
       if (edited) {
         const parts: string[] = [];
         if (texts.length > 0) parts.push(`edited the ${joinWords(texts)}`);
@@ -1025,7 +992,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // Decision 39: an unapproved change to an approved design pauses this item.
       if (to === 'done') assertDesignCleared(w.db, item, 'close', !agent);
       // Decision 67: a Release finishes only once its gates pass (64's open bugs among them).
-      if (to === 'done') assertReleaseClear(w.db, item, 'done');
+      // An epic releasing on itself (DKT-151) runs them after its triage check, below.
+      if (to === 'done' && item.type !== 'Epic') assertReleaseClear(w.db, item, 'done');
       // Decision 67: an Exploration finishes with its findings, linked to the tickets using them.
       if (to === 'done') assertExplorationFinish(w.db, item, input.reason);
       // Decision 61: not while a partial exit's items are left; the owner may close it anyway.
@@ -1086,6 +1054,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         if (item.type === 'Epic') {
           // Decision 62: tickets added after the epic started are triaged before it closes.
           assertEpicTriaged(w.db, item);
+          // DKT-151 FR-010: an epic without a Release ticket passes the release gates itself.
+          assertReleaseClear(w.db, item, 'done');
           const open = openChildren(w.db, item.id);
           if (open.length > 0) {
             // Decision 67: an epic closes on its own when its Release is done.

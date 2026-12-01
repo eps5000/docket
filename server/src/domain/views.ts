@@ -133,7 +133,7 @@ import {
   unshapedByEpic,
   unstartedActiveEpic,
 } from './epic-readiness.js';
-import { epicReleases, releaseDetails, releaseHoldOf } from './release.js';
+import { epicReleaseState, epicReleases, releaseDetails, releaseHoldOf } from './release.js';
 import { epicMidflight, midflightByEpic, selfReadiedRows } from './midflight.js';
 import { postmortemOf } from './postmortem.js';
 import { epicPlanningOf } from './epic-planning.js';
@@ -2133,6 +2133,8 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
         (postmortem !== null || row.status === 'progress' || row.status === 'review');
       // Decision 67: an epic's Release and what holds it, or what holds a Release.
       const release = row.type === 'Epic' ? releaseDetails(r.db, [row.id]).get(row.id) : undefined;
+      // DKT-151 FR-011: the Release tab, on an open epic.
+      const epicRelease = epicReleaseState(r.db, row);
       const releaseHold = releaseHoldOf(r.db, row);
       // DKT-153: the epic's Planning section.
       const planning = epicPlanningOf(r.db, row);
@@ -2164,6 +2166,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
         ...(showPostmortem ? { epic_postmortem: postmortem } : {}),
         ...(planning ? { epic_planning: planning } : {}),
         ...(release ? { release } : {}),
+        ...(epicRelease ? { epic_release: epicRelease } : {}),
         ...(releaseHold ? { release_hold: releaseHold } : {}),
       };
     },
