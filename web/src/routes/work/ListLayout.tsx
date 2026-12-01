@@ -13,7 +13,7 @@ import {
   leadName,
   leadReason,
 } from '../../components/kit';
-import { GithubCiLinks, WorkActivity } from '../../components/kit/WorkActivity';
+import { ActivityDetails, GithubCiLinks, WorkActivity } from '../../components/kit/WorkActivity';
 import { formatAge, isoTitle } from '../../lib/format';
 import { paths } from '../../lib/paths';
 import { useRenderLimit } from '../../lib/progressive';
@@ -89,7 +89,14 @@ export function ListLayout({ items }: { items: readonly WorkItem[] }) {
                 </td>
                 <td>
                   {i.activity !== undefined ? (
-                    <WorkActivity activity={i.activity} github={i.github} />
+                    <>
+                      <WorkActivity activity={i.activity} github={i.github} />
+                      {i.activity && (
+                        <div onClick={(event) => event.stopPropagation()}>
+                          <ActivityDetails activity={i.activity} subject={i.id} inline />
+                        </div>
+                      )}
+                    </>
                   ) : i.lead ? (
                     <RunLine
                       state={i.lead.run_state}
