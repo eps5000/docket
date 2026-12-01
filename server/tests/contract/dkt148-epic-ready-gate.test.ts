@@ -145,4 +145,71 @@ describe('DKT-148 epic Ready and start gates over MCP', () => {
     });
     expect(status(ticket)).toBe('progress');
   });
+
+  it.each(['Implementation', 'Bug', 'Release'] as const)(
+    'refuses a parked %s run resumed by its own MCP signal under a Planning epic',
+    async (type) => {
+      const { epic, ticket, runId } = await parkedTicket(type);
+      const before = runState(runId);
+      const refused = expectToolError(
+        await h.call('heartbeat', { run_id: runId, note: 'Returning to work' }),
+        'epic_not_ready',
+      );
+      expect(refused.details).toMatchObject({ epic, epic_status: 'planning', ticket_type: type });
+      expect(runState(runId)).toEqual(before);
+      expect(status(ticket)).toBe('progress');
+      expect(status(epic)).toBe('planning');
+    },
+  );
+
+  it.each(['Implementation', 'Bug', 'Release'] as const)(
+    'refuses a coordinator resume of a parked %s run under a Planning epic',
+    async (type) => {
+      const { epic, ticket, runId } = await parkedTicket(type);
+      const before = runState(runId);
+      const refused = expectToolError(
+        await h.call('update_run_status', { id: ticket, coordinator: 'orca', resume: true }, h.b),
+        'epic_not_ready',
+      );
+      expect(refused.details).toMatchObject({ epic, epic_status: 'planning', ticket_type: type });
+      expect(runState(runId)).toEqual(before);
+      expect(status(ticket)).toBe('progress');
+      expect(status(epic)).toBe('planning');
+    },
+  );
 });
+
+const runState = (runId: string) =>
+  sql()
+    .prepare('SELECT state, lease_expires_at, parked_at, version FROM runs WHERE id = ?')
+    .get(runId);
+
+async function parkedTicket(type: 'Implementation' | 'Bug' | 'Release') {
+  const epic = await create('Epic');
+  sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);
+  const ticket =
+    type === 'Release'
+      ? (
+          sql()
+            .prepare("SELECT id FROM items WHERE epic_id = ? AND type = 'Release'")
+            .get(epic) as {
+            id: string;
+          }
+        ).id
+      : await create(type, { epic });
+  sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(ticket);
+  const coordinator = (
+    expectOk(await h.call('whoami', {}, h.b)).structured as { session_id: string }
+  ).session_id;
+  const claim = expectOk(
+    await h.call('claim_lead', {
+      id: ticket,
+      agent_label: 'dkt148-resume-test',
+      orchestrator: { name: 'orca', session_id: coordinator },
+    }),
+  );
+  const runId = claim.structured.run_id as string;
+  expectOk(await h.call('park_run', { run_id: runId, reason: 'Waiting for approval' }));
+  sql().prepare("UPDATE items SET status = 'planning' WHERE id = ?").run(epic);
+  return { epic, ticket, runId };
+}

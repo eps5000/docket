@@ -324,6 +324,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
    */
   function resumeRun(w: WriteContext, run: RunRow, by?: RunStatusUpdate): void {
     const item = requireItem(w.db, run.item_id);
+    if (item.type !== 'Epic') assertTicketStartAllowed(w.db, item);
     const asked = w.db.sqlite
       .prepare(
         'SELECT 1 FROM questions WHERE run_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
