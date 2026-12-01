@@ -36,6 +36,7 @@ import { epicReadinessSchema } from '../epic-readiness.js';
 import { releaseDetailSchema, releaseHoldSchema } from '../release.js';
 import { epicMidflightSchema } from '../midflight.js';
 import { epicPostmortemSchema } from '../postmortem.js';
+import { epicPlanningSchema } from '../epic-planning.js';
 import { problemAckSchema, problemExplanationSchema, resolutionRowSchema } from './problems.js';
 import { reviewMoveRowSchema } from './review.js';
 import {
@@ -583,6 +584,12 @@ export const itemDetailResponse = jsonResponse({
    * started and before the producer writes it.
    */
   epic_postmortem: epicPostmortemSchema.nullable().optional(),
+  /**
+   * DKT-153 (on an epic, not canceled): where its planning stands, the owner's
+   * request, whether Start planning is offered, the latest readiness result
+   * recorded on the epic and how many tickets are Ready.
+   */
+  epic_planning: epicPlanningSchema.optional(),
   /** Decision 67 (on an epic): its Release, and the open tickets and bugs that hold it. */
   release: releaseDetailSchema.optional(),
   /** Decision 67 (on a Release): the other open tickets and bugs in its epic that hold it. */

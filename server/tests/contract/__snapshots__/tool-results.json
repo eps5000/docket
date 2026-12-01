@@ -2626,7 +2626,9 @@
                     "github.settings_changed",
                     "update.requested",
                     "update.canceled",
-                    "update.finished"
+                    "update.finished",
+                    "epic.planning_requested",
+                    "epic.planning_request_withdrawn"
                   ]
                 },
                 "summary": {
@@ -4425,6 +4427,44 @@
               }
             ]
           },
+          "planning_request": {
+            "type": "object",
+            "properties": {
+              "by": {
+                "type": "string",
+                "const": "owner"
+              },
+              "at": {
+                "type": "string"
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "picked_up_by": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "picked_up_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "by",
+              "at",
+              "note",
+              "picked_up_by",
+              "picked_up_at"
+            ],
+            "additionalProperties": false
+          },
           "finished_partly": {
             "type": "object",
             "properties": {
@@ -5091,7 +5131,9 @@
                 "github.settings_changed",
                 "update.requested",
                 "update.canceled",
-                "update.finished"
+                "update.finished",
+                "epic.planning_requested",
+                "epic.planning_request_withdrawn"
               ]
             },
             "summary": {
@@ -5859,6 +5901,52 @@
                 "title",
                 "text",
                 "at"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "total",
+          "rows"
+        ],
+        "additionalProperties": false
+      },
+      "planning_requested": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string"
+                },
+                "note": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "picked_up_by": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "at",
+                "note"
               ],
               "additionalProperties": false
             }
@@ -9096,7 +9184,9 @@
               "github.settings_changed",
               "update.requested",
               "update.canceled",
-              "update.finished"
+              "update.finished",
+              "epic.planning_requested",
+              "epic.planning_request_withdrawn"
             ]
           },
           "summary": {

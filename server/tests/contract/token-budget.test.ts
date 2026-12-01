@@ -65,8 +65,14 @@ export const BEFORE_TEXT = 12_990;
  * exactly that, keeping the 10 / 8 margin, under dec_01M8SG6KKYJC27FE0E50XYF54A
  * (DKT-131 producer decision: measured raises up to 300 text tokens across that
  * epic; 207 remain).
+ *
+ * DKT-153 (DKT-151 T1; BUILD_SPEC §14 T35) adds only the get_digest
+ * `planning_requested` output field. Measured on main 909fe07 (after DKT-134):
+ * text-only 12,513 → 12,513 (unchanged); structured 16,739 → 16,749 (+10).
+ * The structured cap rose by exactly that, 16,747 → 16,757 (producer decision
+ * on DKT-153); the text-only cap stays 12,523.
  */
-const STRUCTURED_BUDGET = 16_747;
+const STRUCTURED_BUDGET = 16_757;
 const TEXT_BUDGET = 12_523;
 const PER_TOOL_CAP = 750;
 

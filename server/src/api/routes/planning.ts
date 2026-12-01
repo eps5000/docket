@@ -57,6 +57,21 @@ export function planningRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): vo
     return { mutation_id, item: result };
   });
 
+  /** DKT-153: the owner's request for a producer to plan the epic; the service refuses a script. */
+  defineRoute(api, 'items.planningRequest', deps, ({ services, mutate, params, body }) => {
+    const { result, mutation_id } = mutate((w) =>
+      services.epicPlanning.request(w, { id: params.id, ...body }),
+    );
+    return { mutation_id, item: result };
+  });
+
+  defineRoute(api, 'items.planningWithdraw', deps, ({ services, mutate, params, body }) => {
+    const { result, mutation_id } = mutate((w) =>
+      services.epicPlanning.withdraw(w, { id: params.id, ...body }),
+    );
+    return { mutation_id, item: result };
+  });
+
   defineRoute(api, 'labels.get', deps, ({ services, read, params }) =>
     services.views.labelPage(read, params),
   );
