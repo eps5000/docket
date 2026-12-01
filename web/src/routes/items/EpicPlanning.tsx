@@ -71,7 +71,7 @@ function RequestBlock({ data, planning }: { data: ItemDetailResponse; planning: 
         <p>
           <b>Planning requested</b> by you{' '}
           <span title={isoTitle(request.at)}>{formatAge(request.at)} ago</span>. Waiting for a
-          producer to pick it up; Docket doesn’t start one.
+          producer.
         </p>
         {request.note && <p className="src">Your note: {request.note}</p>}
         <WithdrawButton data={data} />
@@ -140,13 +140,9 @@ function StartPlanning({ data, unplanned }: { data: ItemDetailResponse; unplanne
   return (
     <div className="epicplan-request" data-planning-request="none">
       <p>
-        {unplanned ? (
-          <b>This epic hasn’t been planned yet.</b>
-        ) : (
-          <b>Nobody is planning this epic now.</b>
-        )}{' '}
-        Start planning asks a producer to plan it here: a spec, a plan and its tickets. Docket
-        records the request; it doesn’t start an agent.
+        <b>
+          {unplanned ? 'This epic hasn’t been planned yet.' : 'Nobody is planning this epic now.'}
+        </b>
       </p>
       <label htmlFor={noteId} className="src">
         Note for the producer (optional)

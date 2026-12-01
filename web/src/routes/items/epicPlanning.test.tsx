@@ -85,7 +85,6 @@ describe('the epic Planning section (FR-005, FR-006)', () => {
     show(page(base, { status: 'inbox' }));
     expect(within(section()).getByText('· Not planned yet')).toBeTruthy();
     expect(screen.getByText('This epic hasn’t been planned yet.')).toBeTruthy();
-    expect(screen.getByText(/Docket records the request; it doesn’t start an agent/)).toBeTruthy();
     const note = screen.getByLabelText('Note for the producer (optional)');
     expect(note.getAttribute('maxlength')).toBe('500');
     fireEvent.change(note, { target: { value: '  Start with the import flow  ' } });
@@ -116,9 +115,9 @@ describe('the epic Planning section (FR-005, FR-006)', () => {
       }),
     );
     expect(within(section()).getByText('· Requested · waiting for a producer')).toBeTruthy();
-    const block = section().querySelector('[data-planning-request="waiting"]')!;
+    const block = section().querySelector('[data-planning-request="waiting"] p')!;
     expect(block.textContent).toMatch(
-      /Planning requested by you .* ago\. Waiting for a producer to pick it up; Docket doesn’t start one\./,
+      /^Planning requested by you .* ago\. Waiting for a producer\.$/,
     );
     expect(screen.getByText('Your note: Import first')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Start planning' })).toBeNull();

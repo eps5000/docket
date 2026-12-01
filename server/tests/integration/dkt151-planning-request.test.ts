@@ -151,6 +151,21 @@ describe('Start planning (FR-001, FR-002)', () => {
     });
   });
 
+  it('undo of a withdrawal brings the waiting request back', async () => {
+    const id = epic();
+    await request(id, 'Plan the import first.');
+    const w = await withdraw(id);
+    expect((await planning(id)).request).toBeNull();
+    const undo = await call('POST', `/api/mutations/${w.body.mutation_id}/undo`, {});
+    expect(undo.status).toBe(200);
+    expect(await planning(id)).toMatchObject({
+      state: 'requested',
+      can_request: false,
+      request: { note: 'Plan the import first.', picked_up_by: null },
+    });
+    expect(status(id)).toBe('planning');
+  });
+
   it('withdraws a request nobody picked up, once', async () => {
     const id = epic();
     await request(id);
@@ -229,5 +244,41 @@ describe('Start planning (FR-001, FR-002)', () => {
       { 'content-type': 'application/json', 'user-agent': 'curl/8.4.0' },
     );
     expect(viaScript.status).toBe(403);
+  });
+
+  it('refuses a withdrawal by a script, an agent credential or an MCP session: the request still waits', async () => {
+    const id = epic();
+    await request(id);
+    const body = () => ({ expected_version: version(id) });
+    const json = { 'content-type': 'application/json' };
+    const refused = [
+      await call('DELETE', `/api/items/${id}/planning-request`, body(), {
+        ...json,
+        'user-agent': 'curl/8.4.0',
+      }),
+      await call('DELETE', `/api/items/${id}/planning-request`, body(), {
+        ...json,
+        authorization: `Bearer ${s.runtime.secrets.agentToken()}`,
+      }),
+      await call('DELETE', `/api/items/${id}/planning-request`, body(), {
+        ...(await browserHeaders()),
+        'mcp-session-id': 'mcp_session',
+      }),
+    ];
+    expect(refused.map((r) => r.status)).toEqual([403, 403, 403]);
+    expect(refused.map((r) => r.body.error.code)).toEqual(['forbidden', 'forbidden', 'forbidden']);
+    expect((await planning(id)).state).toBe('requested');
+    expect(events('epic.planning_request_withdrawn', id)).toHaveLength(0);
+  });
+
+  it('refuses an owner write that did not come from the browser (no via)', () => {
+    const id = epic();
+    expect(() =>
+      write(OWNER_ACTOR, (w) =>
+        s.runtime.services.epicPlanning.request(w, { id, expected_version: version(id) }),
+      ),
+    ).toThrow(/Only the owner starts planning/);
+    expect(status(id)).toBe('inbox');
+    expect(events('epic.planning_requested', id)).toHaveLength(0);
   });
 });

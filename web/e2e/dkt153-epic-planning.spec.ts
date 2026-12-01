@@ -90,7 +90,7 @@ test('Start planning on an unplanned epic, then follow it to Ready tickets on th
   await expect(
     page.locator('.toast').filter({ hasText: `Planning requested for ${epic}.` }),
   ).toBeVisible();
-  await expect(section).toContainText('Waiting for a producer to pick it up');
+  await expect(section).toContainText('Waiting for a producer.');
   await expect(section).toContainText(`Your note: ${NOTE}`);
   await expect(page.locator('[data-section="header"] .chip.st-planning')).toBeVisible();
   for (const vp of SIZES) {
@@ -106,7 +106,7 @@ test('Start planning on an unplanned epic, then follow it to Ready tickets on th
   await section.getByRole('button', { name: 'Withdraw' }).click();
   await expect(section.getByRole('button', { name: 'Start planning' })).toBeVisible();
   await section.getByRole('button', { name: 'Start planning' }).click();
-  await expect(section).toContainText('Waiting for a producer to pick it up');
+  await expect(section).toContainText('Waiting for a producer.');
 
   // The producer claims the epic; a planner child run writes the plan and tickets.
   const run = (await ok(producer, 'claim_lead', { id: epic, agent_label: 'rcp-producer' }))

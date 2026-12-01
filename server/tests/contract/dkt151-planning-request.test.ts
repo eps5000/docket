@@ -30,11 +30,11 @@ const sql = () => h.server.runtime.db.sqlite;
 const version = (id: string) =>
   (sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }).version;
 
-async function ownerRequest(id: string, note?: string): Promise<J> {
+async function ownerCall(method: 'POST' | 'DELETE', id: string, note?: string): Promise<J> {
   const boot = await h.server.request('/api/bootstrap');
   const csrf = parseSetCookies(boot).docket_csrf!.value;
   const res = await h.server.request(`/api/items/${id}/planning-request`, {
-    method: 'POST',
+    method,
     headers: {
       'content-type': 'application/json',
       origin: ORIGIN,
@@ -47,6 +47,8 @@ async function ownerRequest(id: string, note?: string): Promise<J> {
   expect(res.status).toBe(200);
   return (await res.json()) as J;
 }
+const ownerRequest = (id: string, note?: string) => ownerCall('POST', id, note);
+const ownerWithdraw = (id: string) => ownerCall('DELETE', id);
 
 async function newEpic(): Promise<string> {
   const out = expectOk(
@@ -138,6 +140,13 @@ describe('the planning request for coordinators (FR-002 to FR-004)', () => {
   });
 
   it('lists nothing once the request is withdrawn or the epic is Ready', async () => {
+    const withdrawn = await newEpic();
+    await ownerRequest(withdrawn);
+    expect((await digest()).planning_requested.rows.map((r: J) => r.id)).toEqual([withdrawn]);
+    await ownerWithdraw(withdrawn);
+    expect((await digest()).planning_requested).toBeUndefined();
+    expect((await context(withdrawn)).planning_request).toBeUndefined();
+
     const epic = await newEpic();
     await ownerRequest(epic);
     sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);

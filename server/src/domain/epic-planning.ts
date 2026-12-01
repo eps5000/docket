@@ -76,8 +76,9 @@ function writeRequest(w: WriteContext, item: ItemRow, request: StoredPlanningReq
   return w.update('items', item.id, { type_info: info });
 }
 
+/** The owner's browser only, as updater.ts: a script, an agent or an unknown way is refused. */
 function assertOwnerBrowser(w: WriteContext, what: string): void {
-  if (w.actor.kind !== 'owner' || w.actor.via?.via === 'script') {
+  if (w.actor.kind !== 'owner' || w.actor.via?.via !== 'browser') {
     throw new ToolError(
       'forbidden',
       `Only the owner ${what}, with the button on the epic page. A script or an agent can not.`,
