@@ -1,5 +1,5 @@
 /**
- * DKT-153 (DKT-151 T1; FR-001, FR-002, FR-005; BUILD_SPEC §5.51): the owner's
+ * DKT-153 (DKT-151 T1; FR-001, FR-002, FR-005; BUILD_SPEC §5.52): the owner's
  * *Start planning* over the UI API, in local trust, with synthetic data.
  *
  * - `POST /api/items/:id/planning-request` from the owner's browser records

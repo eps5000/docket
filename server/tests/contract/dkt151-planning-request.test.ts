@@ -1,6 +1,6 @@
 /**
  * DKT-153 (DKT-151 T1; FR-002 to FR-007, SC-002 planning half; BUILD_SPEC
- * §5.51), over real MCP clients with synthetic data:
+ * §5.52), over real MCP clients with synthetic data:
  *
  * - the owner's planning request shows in `get_digest` (`planning_requested`,
  *   structured and text), in `get_context` on the epic and in the change feed

@@ -782,6 +782,8 @@ export const EVENT_TYPES = [
   'run.resume_ready',
   // Decision 61 (B78): a run exited with items left; the relay mails its producer
   'run.finished_partly',
+  // DKT-134 (BUILD_SPEC §5.51): a run's declared phase and check-in, from its heartbeat or a coordinator
+  'run.activity_declared',
   // The host collector (decision 49; B62): one event per batch that changed something, which
   // never wakes a waiter (QUIET_EVENT_TYPES), and the owner's GitHub settings
   'sync.ingested',
@@ -791,7 +793,7 @@ export const EVENT_TYPES = [
   'update.requested',
   'update.canceled',
   'update.finished',
-  // Planning on the epic (DKT-153; BUILD_SPEC §5.51): the owner's request for a producer to plan
+  // Planning on the epic (DKT-153; BUILD_SPEC §5.52): the owner's request for a producer to plan
   // the epic, and its withdrawal. Docket starts no agent; coordinators read these.
   'epic.planning_requested',
   'epic.planning_request_withdrawn',
@@ -808,6 +810,8 @@ export const QUIET_EVENT_TYPES: readonly string[] = [
   'update.requested',
   'update.canceled',
   'update.finished',
+  // DKT-134: a declared phase is frequent bookkeeping; overdue check-ins are routed on their own.
+  'run.activity_declared',
 ] satisfies EventType[];
 
 /**

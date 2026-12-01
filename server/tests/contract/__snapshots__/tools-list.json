@@ -2059,7 +2059,7 @@
   },
   {
     "name": "heartbeat",
-    "description": "Say you're still working: current step, workspace, resources started or released. Any call with run_id keeps you live; use this only when nothing else does.",
+    "description": "Say what you're doing: step, workspace, resources, phase. Waiting on CI, review or a handoff: pass phase and check_in_minutes, which name the wait but never keep you live. Any call with run_id does that.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2187,6 +2187,22 @@
             "maxLength": 40
           },
           "additionalProperties": {}
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "implementing",
+            "checks",
+            "ci",
+            "review",
+            "handoff",
+            "investigating"
+          ]
+        },
+        "check_in_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
         },
         "idempotency_key": {
           "type": "string"
@@ -2512,7 +2528,7 @@
   },
   {
     "name": "update_run_status",
-    "description": "Coordinators: set a lead run's status or wait, or report verified Orca dispatch liveness (dispatch_observation). No run_id; coordinator is your name. Reporting never resumes or releases the run. Details: docket-coordinator reference parked-workers.",
+    "description": "Coordinators: set a lead run's status, phase or wait, or report a verified Orca dispatch (dispatch_observation). No run_id; coordinator is your name. Never signals, resumes or releases the run. Details: docket-coordinator reference parked-workers.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2590,6 +2606,22 @@
         "resume": {
           "type": "boolean",
           "const": true
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "implementing",
+            "checks",
+            "ci",
+            "review",
+            "handoff",
+            "investigating"
+          ]
+        },
+        "check_in_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
         },
         "dispatch_observation": {
           "type": "object",

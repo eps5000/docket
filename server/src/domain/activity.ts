@@ -101,6 +101,7 @@ const WORK_EVENT: Record<EventType, boolean> = {
   'run.wait_cleared': false,
   'run.resume_ready': false,
   'run.finished_partly': false,
+  'run.activity_declared': true,
   'sync.ingested': false,
   'github.settings_changed': true,
   // DKT-100: updating Docket is about the service, never work on a ticket.

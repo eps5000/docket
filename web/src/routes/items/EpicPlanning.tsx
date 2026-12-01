@@ -24,7 +24,7 @@ const STEP_WORDS: Record<WorkStepState, string> = {
 
 /**
  * The epic's Planning section (DKT-153; UI_SPEC §6.3 Planning; BUILD_SPEC
- * §5.51), first on its Details tab. Unplanned: "This epic hasn't been planned
+ * §5.52), first on its Details tab. Unplanned: "This epic hasn't been planned
  * yet." with *Start planning* and an optional note for the producer.
  * Requested: who asked and when, "waiting for a producer", and *Withdraw*.
  * Then: who leads the planning, the planning documents with versions, the

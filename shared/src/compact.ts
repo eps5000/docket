@@ -38,6 +38,7 @@ import type {
   Check,
   ContextBundle,
   CoordinatorPark,
+  CurrentActivity,
   DecisionRecord,
   EventRow,
   HumanReviewItem,
@@ -278,6 +279,33 @@ export function activityText(a: RunActivity): string {
   return `${head}: ${parts.join(', ')}`;
 }
 
+const ACTIVITY_STATE_WORDS: Record<CurrentActivity['state'], string> = {
+  live: 'live',
+  expected_wait: 'waiting',
+  overdue: 'check-in overdue',
+  on_hold: 'on hold',
+  unknown: 'unknown',
+};
+
+/**
+ * DKT-134: `now: waiting · ci · worker 17:40Z · check-in 18:00Z · worker next`,
+ * then the latest declaration when the reading doesn't already show it.
+ */
+export function currentActivityText(a: CurrentActivity, now: Date = new Date()): string {
+  const d = a.declared;
+  const shown = d && a.source === d.source && a.at === d.at;
+  return join([
+    `now: ${ACTIVITY_STATE_WORDS[a.state]}${a.conflict ? ' (sources conflict)' : ''}`,
+    a.phase,
+    a.source && a.at ? `${a.source} ${formatTime(a.at, now)}` : null,
+    a.due_at ? `check-in ${formatTime(a.due_at, now)}` : null,
+    a.next_actor ? `${a.next_actor} next` : null,
+    d && !shown
+      ? `declared ${d.phase} by ${d.by} ${formatTime(d.at, now)}${d.due_at ? `, check-in ${formatTime(d.due_at, now)}` : ''}`
+      : null,
+  ]);
+}
+
 /** A time a park ends: today's clock, or the date and clock when it's another day. */
 function parkClock(iso: string, now: Date): string {
   const clock = iso.slice(11, 16);
@@ -382,6 +410,7 @@ function runRecoveryLines(run: Run, now: Date, indent: string): string[] {
     );
   }
   if (run.activity) out.push(`${indent}${activityText(run.activity)}`);
+  if (run.current_activity) out.push(`${indent}${currentActivityText(run.current_activity, now)}`);
   if (run.end_reason && run.end_reason !== run.run_state)
     out.push(`${indent}ended: ${run.end_reason}`);
   if (run.workspace) out.push(`${indent}${workspaceText(run.workspace)}`);

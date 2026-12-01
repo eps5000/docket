@@ -1,5 +1,5 @@
 /**
- * Planning on the epic (DKT-151 T1, DKT-153; BUILD_SPEC §5.51; shared
+ * Planning on the epic (DKT-151 T1, DKT-153; BUILD_SPEC §5.52; shared
  * epic-planning.ts has the rules in words).
  *
  * Storage, no migration: the request lives in the epic's `type_info`

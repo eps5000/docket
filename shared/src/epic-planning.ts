@@ -1,5 +1,5 @@
 /**
- * Planning on the epic (DKT-151 T1, DKT-153; BUILD_SPEC §5.51).
+ * Planning on the epic (DKT-151 T1, DKT-153; BUILD_SPEC §5.52).
  *
  * - **The request.** The owner's *Start planning* on an Inbox or Planning epic
  *   with no lead records a planning request on the epic (`type_info`), moves

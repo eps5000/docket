@@ -336,6 +336,71 @@ export const runActivitySchema = z.object({
 });
 export type RunActivity = z.infer<typeof runActivitySchema>;
 
+/**
+ * DKT-134 (BUILD_SPEC §5.51): what a run says it is doing. `ci`, `review` and
+ * `handoff` are waits it names through a quiet interval; the others are work.
+ */
+export const ACTIVITY_PHASES = [
+  'implementing',
+  'checks',
+  'ci',
+  'review',
+  'handoff',
+  'investigating',
+] as const;
+export type ActivityPhase = (typeof ACTIVITY_PHASES)[number];
+export const ACTIVITY_WAIT_PHASES = [
+  'ci',
+  'review',
+  'handoff',
+] as const satisfies readonly ActivityPhase[];
+/** Who acts next: the run itself, its producer (a handoff) or a reviewer. */
+export const ACTIVITY_NEXT_ACTORS = ['worker', 'producer', 'reviewer'] as const;
+export type ActivityNextActor = (typeof ACTIVITY_NEXT_ACTORS)[number];
+
+/** DKT-134: the latest declaration, attributed. Evidence of intent, never of liveness. */
+export const activityDeclarationSchema = z.object({
+  phase: z.enum(ACTIVITY_PHASES),
+  /** `worker`: the run's own heartbeat. `coordinator`: `update_run_status`. */
+  source: z.enum(['worker', 'coordinator']),
+  /** The run's actor name, or the coordinator's name. */
+  by: z.string(),
+  client: z.string().nullable(),
+  /** From the run's own MCP session; false for a report from another session or a coordinator. */
+  own_session: z.boolean(),
+  at: z.string(),
+  /** The bounded next check-in, if one was named. */
+  due_at: z.string().nullable(),
+  next_actor: z.enum(ACTIVITY_NEXT_ACTORS),
+});
+export type ActivityDeclaration = z.infer<typeof activityDeclarationSchema>;
+
+/**
+ * DKT-134: the one current-activity reading of an open run. `live` needs a
+ * fresh observation (a same-session MCP signal or Orca presence); a
+ * declaration, a claim or a pending CI run never earns it. `expected_wait`: a
+ * declared wait inside its check-in. `overdue`: the check-in passed with no
+ * signal since. `on_hold`: parked or asking. `unknown`: no current evidence,
+ * or fresh observations conflict.
+ */
+export const currentActivitySchema = z.object({
+  state: z.enum(['live', 'expected_wait', 'overdue', 'on_hold', 'unknown']),
+  phase: z.enum(ACTIVITY_PHASES).nullable(),
+  /**
+   * Where this reading comes from: an observation, or the declaration. When
+   * `live`, `phase` still comes from `declared`: attribute it to `declared.source`.
+   */
+  source: z.enum(['session', 'orca', 'worker', 'coordinator']).nullable(),
+  /** When that source last spoke. */
+  at: z.string().nullable(),
+  due_at: z.string().nullable(),
+  next_actor: z.enum(ACTIVITY_NEXT_ACTORS).nullable(),
+  /** A newer observation says the agent stopped while another says it is active. */
+  conflict: z.boolean(),
+  declared: activityDeclarationSchema.nullable(),
+});
+export type CurrentActivity = z.infer<typeof currentActivitySchema>;
+
 /** Decision 45: the two advisory flags on a parked run's wait. */
 export const WAIT_FLAG_KINDS = ['wait_no_next_step', 'wait_owner_unasked'] as const;
 export type WaitFlagKind = (typeof WAIT_FLAG_KINDS)[number];
@@ -444,6 +509,8 @@ export const runSchema = z.object({
   coordinator_park: coordinatorParkSchema.optional(),
   /** Decision 42: present while newer activity is flagged. */
   activity: runActivitySchema.optional(),
+  /** DKT-134: an open run's current activity reading. */
+  current_activity: currentActivitySchema.optional(),
   /** Decision 61: how the run finished, once it said (park, release, finish or Done). */
   exit: exitReportSchema.optional(),
 });

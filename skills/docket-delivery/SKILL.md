@@ -131,7 +131,7 @@ Never report green from memory, from an old run or from a different commit. A sk
 
 ## Tracking it in Docket
 
-Keep following `docket-worker`: report each commit, stay live while CI runs, and close the item only when the project's definition of done is met.
+Keep following `docket-worker`: report each commit, stay live while CI runs, and close the item only when the project's definition of done is met. Waiting on CI with nothing else to do, send `heartbeat` with `phase: "ci"` and `check_in_minutes` (when you'll look again): it names the wait for your producer, but never keeps you live or extends your lease, so check back by then.
 
 ## References
 

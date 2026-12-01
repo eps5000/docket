@@ -74,13 +74,13 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   recover_run_session:
     "Rebind a run's MCP session with its prior private ID and a new live stream; never resumes it.",
   heartbeat:
-    "Say you're still working: current step, workspace, resources started or released. Any call with run_id keeps you live; use this only when nothing else does.",
+    "Say what you're doing: step, workspace, resources, phase. Waiting on CI, review or a handoff: pass phase and check_in_minutes, which name the wait but never keep you live. Any call with run_id does that.",
   finish_run:
     "End your run: 'finished', or 'failed' with an error; exit: complete, or partial with what's left. Hand off or close the item first. Details: docket-worker reference exit-reports.",
   park_run:
     'Park when the work itself stops (another item, the coordinator, a person), not while CI runs. Keeps your claim; say what you wait on. Any write with your run_id resumes it. Details: docket-worker reference waiting.',
   update_run_status:
-    "Coordinators: set a lead run's status or wait, or report verified Orca dispatch liveness (dispatch_observation). No run_id; coordinator is your name. Reporting never resumes or releases the run. Details: docket-coordinator reference parked-workers.",
+    "Coordinators: set a lead run's status, phase or wait, or report a verified Orca dispatch (dispatch_observation). No run_id; coordinator is your name. Never signals, resumes or releases the run. Details: docket-coordinator reference parked-workers.",
   set_plan:
     "Publish or revise your plan as one-line steps, with optional details and source. Patches: steps with an id update, others are added, remove lists what goes; mode 'replace' restates it.",
   update_step:

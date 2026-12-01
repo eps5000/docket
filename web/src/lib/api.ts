@@ -476,6 +476,8 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'run.resume_ready': RUNS,
   // Decision 61: the card and the item page say it finished partly.
   'run.finished_partly': RUNS,
+  // DKT-134: the run's current activity reading.
+  'run.activity_declared': RUNS,
   'run.resumed': RUNS,
   'run.unpushed_handled': ['item', 'needsYou', 'bootstrap', 'workspaces'],
   'resource.declared': ['item', 'agents', 'workspaces'],

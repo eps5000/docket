@@ -24,6 +24,8 @@ import {
   COORDINATOR_PARK,
   jsonBytes,
   LIMITS,
+  type ActivityDeclaration,
+  type ActivityPhase,
   type ItemSummary,
   type OrchestratorRef,
   type ResourceKind,
@@ -267,6 +269,104 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       `${name} isn't ${item.id}'s coordinator. Only the run's recorded orchestrator, or a coordinator the owner registered for ${item.project_key} in Settings, can update its status.`,
       { details: { coordinator: name } },
     );
+  }
+
+  /**
+   * A heartbeat's step and `external` checks, before anything is written: a
+   * heartbeat's resources and declared activity (DKT-134) commit first, so a
+   * refused heartbeat must refuse before them. Returns the merged `external`.
+   */
+  function checkHeartbeatPatch(
+    db: WriteContext['db'],
+    run: RunRow,
+    input: { current_step_id?: string; external?: Record<string, unknown> },
+  ): Record<string, unknown> | null {
+    if (input.current_step_id) {
+      const step = db.sqlite
+        .prepare('SELECT item_id FROM work_steps WHERE id = ?')
+        .get(input.current_step_id) as { item_id: string } | undefined;
+      if (!step || step.item_id !== run.item_id) {
+        throw new ToolError(
+          'validation',
+          `${input.current_step_id} is not a work step on ${run.item_id}. Use a step id from get_item.`,
+          { details: { current_step_id: input.current_step_id } },
+        );
+      }
+    }
+    // `external` merges by namespace; the result must still fit (MCP_SPEC §3).
+    let external: Record<string, unknown> | null = null;
+    if (input.external) {
+      external = {
+        ...(parseJson<Record<string, unknown>>(run.external) ?? {}),
+        ...input.external,
+      };
+      if (jsonBytes(external) > LIMITS.external_bytes) {
+        throw new ToolError(
+          'validation',
+          `external would be ${jsonBytes(external)} bytes of JSON with your changes; the limit is ${LIMITS.external_bytes}. Send less, or replace a namespace.`,
+          { details: { fields: { external: `at most ${LIMITS.external_bytes} bytes` } } },
+        );
+      }
+    }
+    return external;
+  }
+
+  /**
+   * DKT-134 (BUILD_SPEC §5.51): record a declared phase and check-in. It writes
+   * the run's latest declaration and appends `run.activity_declared`; it never
+   * touches the run's signal, lease or state, so a declared wait proves nothing
+   * about liveness and parks nothing.
+   */
+  function declareActivity(
+    w: WriteContext,
+    run: RunRow,
+    item: { id: string; project_key: string },
+    input: { phase: ActivityPhase; check_in_minutes?: number },
+    by: { source: ActivityDeclaration['source']; name: string },
+  ): void {
+    const due_at =
+      input.check_in_minutes !== undefined ? isoPlus(w.now, input.check_in_minutes * 60_000) : null;
+    // A check-in never extends the lease, so it has to come before the lease runs out.
+    if (
+      due_at &&
+      run.state !== 'parked' &&
+      run.lease_expires_at &&
+      ms(due_at) > ms(run.lease_expires_at)
+    ) {
+      throw new ToolError(
+        'validation',
+        `A check-in at ${utcTime(due_at, w.now)} is after this run's lease ends (${utcTime(run.lease_expires_at, w.now)}); a check-in never extends the lease. Pass fewer check_in_minutes.`,
+        {
+          details: {
+            check_in_minutes: input.check_in_minutes,
+            lease_expires_at: run.lease_expires_at,
+          },
+        },
+      );
+    }
+    const declaration: ActivityDeclaration = {
+      phase: input.phase,
+      source: by.source,
+      by: by.name,
+      client: w.actor.client ?? null,
+      // Provenance: the run's own MCP session, or a report (another session, or a coordinator).
+      own_session:
+        by.source === 'worker' && !!w.actor.session_id && w.actor.session_id === run.session_id,
+      at: w.now,
+      due_at,
+      next_actor:
+        input.phase === 'handoff' ? 'producer' : input.phase === 'review' ? 'reviewer' : 'worker',
+    };
+    w.update('runs', run.id, { activity_assertion: declaration });
+    const holder = actorName({ kind: 'agent', client: run.client, label: run.label });
+    w.event({
+      type: 'run.activity_declared',
+      summary: `${by.source === 'coordinator' ? `${by.name} (coordinator) says ${holder} is` : `${by.name}:`} ${input.phase}${due_at ? ` · check-in by ${utcTime(due_at, w.now)}` : ''}`,
+      item_id: item.id,
+      project_key: item.project_key,
+      data: { run_id: run.id, ...declaration },
+      objects: [{ kind: 'run', id: run.id }],
+    });
   }
 
   /** The run a finding was read for, unless it has moved on since: the check reads outside a transaction. */
@@ -1171,33 +1271,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           `No run ${input.run_id}. Use the run_id claim_lead or start_run gave you.`,
         );
       if (!isRunOpen(run.state) || leaseExpired(run, r.now)) throw runEndedError(r.db, run, r.now);
-      if (input.current_step_id) {
-        const step = r.db.sqlite
-          .prepare('SELECT item_id FROM work_steps WHERE id = ?')
-          .get(input.current_step_id) as { item_id: string } | undefined;
-        if (!step || step.item_id !== run.item_id) {
-          throw new ToolError(
-            'validation',
-            `${input.current_step_id} is not a work step on ${run.item_id}. Use a step id from get_item.`,
-            { details: { current_step_id: input.current_step_id } },
-          );
-        }
-      }
-      // `external` merges by namespace; the result must still fit (MCP_SPEC §3).
-      let external: Record<string, unknown> | null = null;
-      if (input.external) {
-        external = {
-          ...(parseJson<Record<string, unknown>>(run.external) ?? {}),
-          ...input.external,
-        };
-        if (jsonBytes(external) > LIMITS.external_bytes) {
-          throw new ToolError(
-            'validation',
-            `external would be ${jsonBytes(external)} bytes of JSON with your changes; the limit is ${LIMITS.external_bytes}. Send less, or replace a namespace.`,
-            { details: { fields: { external: `at most ${LIMITS.external_bytes} bytes` } } },
-          );
-        }
-      }
+      const external = checkHeartbeatPatch(r.db, run, input);
       r.db.sqlite
         .transaction(() => {
           if (input.current_step_id !== undefined || input.note !== undefined) {
@@ -1242,6 +1316,17 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         lease_expires_at: after.lease_expires_at,
         resources: unreleasedOf(r.db, run.id),
       };
+    },
+
+    declareActivity(w, input) {
+      const run = requireRun(w.db, input.run_id);
+      assertOwnRun(w, run);
+      if (!isRunOpen(run.state) || leaseExpired(run, w.now)) throw runEndedError(w.db, run, w.now);
+      // The heartbeat's own checks first, so a refused heartbeat declares nothing.
+      checkHeartbeatPatch(w.db, run, input);
+      const item = requireItem(w.db, run.item_id);
+      declareActivity(w, run, item, input, { source: 'worker', name: callerName(w.db, w.actor) });
+      return {};
     },
 
     updateResources(w, input) {
@@ -1567,6 +1652,18 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           },
           objects: [{ kind: 'run', id: run.id }],
         });
+      }
+      if (input.phase !== undefined) {
+        declareActivity(
+          w,
+          getRun(w.db, run.id)!,
+          item,
+          { ...input, phase: input.phase },
+          {
+            source: 'coordinator',
+            name: input.coordinator,
+          },
+        );
       }
       const after = getRun(w.db, run.id)!;
       const held = activeCoordinatorPark(after);
