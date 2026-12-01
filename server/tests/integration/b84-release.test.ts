@@ -20,7 +20,7 @@ import {
   startDomain,
   type Domain,
 } from '../us1-helpers.js';
-import { decide, owner, packetArgs } from '../us3-helpers.js';
+import { decide, hrOf, owner, packetArgs } from '../us3-helpers.js';
 
 let d: Domain;
 let planner: Actor;
@@ -69,14 +69,14 @@ const claim = (id: string) =>
 const close = (id: string, actor: Actor) =>
   d.write(actor, (w, s) => s.items.setStatus(w, { id, status: 'done' }));
 const blockers = (id: string) => new BlockIndex(d.server.runtime.db).state(id).blocked_by;
-/** DKT-60 FR-108: the owner removes the Release's accept item (a design-only epic, say). */
+/** Releases without declared review have no accept item to remove. */
 const dropAccept = (release: string) => {
-  const hr = d.row<{ id: string }>(
-    "SELECT id FROM hr_items WHERE item_id = ? AND kind = 'release_accept'",
-    release,
-  );
-  owner(d, (w, s) => s.humanReview.ownerRemove(w, { id: release, hrId: hr.id }));
+  expect(hrOf(d, release)).toEqual([]);
 };
+const releasePacket = (release: string) =>
+  packetArgs(release, {
+    how: ['Verify target: docket-dev http://127.0.0.1:7421 version abc1234.', 'Judge the release.'],
+  });
 /** Approve every item in the Release's open packet (its own and the accept item). */
 const approveAll = (release: string) =>
   (
@@ -421,7 +421,11 @@ describe('the gates before Review and Done', () => {
       s.humanReview.declare(w, { id: release, items: ['Open the synthetic app'] }),
     );
     create('Bug', { epic, status: 'ready' });
-    const err = d.fails(lead, (w, s) => s.packets.submit(w, packetArgs(release)), 'release_gates');
+    const err = d.fails(
+      lead,
+      (w, s) => s.packets.submit(w, releasePacket(release)),
+      'release_gates',
+    );
     expect(err.message).toContain("can't move to Review yet");
   });
 });
@@ -457,7 +461,7 @@ describe('the epic closes when its Release is done', () => {
     d.write(lead, (w, s) =>
       s.humanReview.declare(w, { id: release, items: ['Open the synthetic app'] }),
     );
-    d.write(lead, (w, s) => s.packets.submit(w, packetArgs(release)));
+    d.write(lead, (w, s) => s.packets.submit(w, releasePacket(release)));
     decide(d, release, 1, approveAll(release));
     expect(status(release)).toBe('done');
     expect(status(epic)).toBe('done');
@@ -469,7 +473,7 @@ describe('the epic closes when its Release is done', () => {
     d.write(lead, (w, s) =>
       s.humanReview.declare(w, { id: release, items: ['Accept the synthetic walkthrough'] }),
     );
-    d.write(lead, (w, s) => s.packets.submit(w, packetArgs(release)));
+    d.write(lead, (w, s) => s.packets.submit(w, releasePacket(release)));
     d.write(lead, (w, s) =>
       s.runs.finish(w, {
         run_id: lead.run_id!,
@@ -507,7 +511,7 @@ describe('the epic closes when its Release is done', () => {
     d.write(lead, (w, s) =>
       s.humanReview.declare(w, { id: release, items: ['Accept the synthetic walkthrough'] }),
     );
-    d.write(lead, (w, s) => s.packets.submit(w, packetArgs(release)));
+    d.write(lead, (w, s) => s.packets.submit(w, releasePacket(release)));
     d.write(lead, (w, s) =>
       s.runs.finish(w, {
         run_id: lead.run_id!,

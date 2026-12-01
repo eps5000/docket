@@ -183,6 +183,19 @@ function lastShapeChange(db: Db, itemId: string): number {
  */
 export function assertReadyAllowed(w: WriteContext, item: ItemRow): void {
   if (w.actor.kind !== 'agent') return;
+  if (item.type === 'Epic') {
+    throw new ToolError(
+      'ready_owner_only',
+      `Only the owner moves an epic to Ready. Leave ${item.id} in Planning for the owner's decision.`,
+      {
+        details: {
+          authority: 'owner',
+          source: 'epic_rule',
+          ways_forward: ['add_note', 'ask_owner'],
+        },
+      },
+    );
+  }
   const sw = resolveSwitches(w.db, item.project_key);
   const authority = sw.ready_authority.value;
   if (authority === 'owner') {

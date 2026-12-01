@@ -53,7 +53,10 @@ async function handOff(agent: McpAgent, id: string) {
     run_id,
     built_from_commit: '7d21aa3',
     estimate: '2 min',
-    how: ['Open the planner, go to week 3 and reload.'],
+    how: [
+      'Verify target: preview at http://127.0.0.1:5173.',
+      'Open the planner, go to week 3 and reload.',
+    ],
     checked: [{ text: 'Unit tests pass', provenance: 'ci', evidence: 'CI #91' }],
   });
   expect(packet.isError, packet.text).toBe(false);

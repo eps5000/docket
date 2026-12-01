@@ -111,7 +111,7 @@ const toast = (page: Page, text: string | RegExp) =>
 
 test.describe.configure({ mode: 'serial' });
 
-/** RCP-25's run from test 3, released in test 4 so it can claim again. */
+/** RCP-17's run from test 3, released in test 4 so it can claim again. */
 let lastRun = '';
 
 test.describe('Drift (US14)', () => {
@@ -236,11 +236,17 @@ test.describe('Drift (US14)', () => {
       await expect(page.locator('[data-drift-section]')).toHaveCount(0);
 
       // The same content reported again raises nothing.
-      const again = await agent.call('claim_lead', { id: 'RCP-25', instructions: docketcheck() });
+      const firstRelease = await agent.call('release_lead', {
+        id: 'RCP-17',
+        run_id: claim.structured.run_id,
+        reason: 'Drift report checked',
+      });
+      expect(firstRelease.isError, firstRelease.text).toBe(false);
+      const again = await agent.call('claim_lead', { id: 'RCP-17', instructions: docketcheck() });
       expect(again.isError, again.text).toBe(false);
-      // Free RCP-25 for the next claim.
+      // Free RCP-17 for the next claim.
       const released = await agent.call('release_lead', {
-        id: 'RCP-25',
+        id: 'RCP-17',
         run_id: again.structured.run_id,
         reason: 'Reported only',
       });
@@ -258,7 +264,7 @@ test.describe('Drift (US14)', () => {
     sh(`printf -- '- One more local rule.\\n' >> ${WORKER_FILE}`);
     const agent = await connectAgent('codex', '0.50.0');
     try {
-      const claim = await agent.call('claim_lead', { id: 'RCP-25', instructions: docketcheck() });
+      const claim = await agent.call('claim_lead', { id: 'RCP-17', instructions: docketcheck() });
       expect(claim.isError, claim.text).toBe(false);
       lastRun = claim.structured.run_id as string;
     } finally {
@@ -287,12 +293,12 @@ test.describe('Drift (US14)', () => {
       const report = docketcheck();
       expect(JSON.stringify(report)).toContain(secret);
       const released = await agent.call('release_lead', {
-        id: 'RCP-25',
+        id: 'RCP-17',
         run_id: lastRun,
         reason: 'Again',
       });
       expect(released.isError, released.text).toBe(false);
-      const claim = await agent.call('claim_lead', { id: 'RCP-25', instructions: report });
+      const claim = await agent.call('claim_lead', { id: 'RCP-17', instructions: report });
       expect(claim.isError, claim.text).toBe(false);
     } finally {
       await agent.close();

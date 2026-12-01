@@ -209,7 +209,10 @@ test.describe('notifications', () => {
         run_id,
         built_from_commit: 'abc1234',
         estimate: '5 min',
-        how: ['Open the planner, go to week 3 and reload.'],
+        how: [
+          'Verify target: preview at http://127.0.0.1:5173.',
+          'Open the planner, go to week 3 and reload.',
+        ],
         checked: [{ text: 'Regression test passes', provenance: 'ci', evidence: 'CI #90' }],
       });
       expect(packet.isError, packet.text).toBe(false);
@@ -246,14 +249,23 @@ test.describe('notifications', () => {
     const before = Number(/^\((\d+)\)/.exec(await page.title())![1]);
     const agent = await connectAgent('codex');
     try {
-      const claim = await agent.call('claim_lead', { id: 'RCP-25', agent_label: 'e2e-w2' });
+      const claim = await agent.call('claim_lead', { id: 'DOC-5', agent_label: 'e2e-w2' });
       expect(claim.isError, claim.text).toBe(false);
+      const declared = await agent.call('declare_human_review', {
+        id: 'DOC-5',
+        run_id: claim.structured.run_id as string,
+        items: ['Search the API reference for a known term.'],
+      });
+      expect(declared.isError, declared.text).toBe(false);
       const packet = await agent.call('submit_packet', {
-        id: 'RCP-25',
+        id: 'DOC-5',
         run_id: claim.structured.run_id as string,
         built_from_commit: 'abc9999',
         estimate: '10 min',
-        how: ['Open the pantry screens on your phone.'],
+        how: [
+          'Verify target: preview at http://127.0.0.1:5173.',
+          'Search the API reference for a known term.',
+        ],
         checked: [],
       });
       expect(packet.isError, packet.text).toBe(false);

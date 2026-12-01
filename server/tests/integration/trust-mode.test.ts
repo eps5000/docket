@@ -195,7 +195,7 @@ describe.each(MODES)('%s', (mode, env) => {
     }
   });
 
-  it('the agent token is no owner credential in protected mode, and is just ignored in local trust', async () => {
+  it('an agent bearer credential never authorizes the owner API', async () => {
     seeded(env);
     const res = await s.request(NOTE_PATH, {
       method: 'POST',
@@ -205,7 +205,48 @@ describe.each(MODES)('%s', (mode, env) => {
       },
       body: noteBody(),
     });
-    expect(res.status).toBe(local ? 200 : 401);
+    expect(res.status).toBe(local ? 403 : 401);
+  });
+
+  it('agent credentials cannot ready an epic through either owner API path', async () => {
+    seeded(env);
+    const b = await browser(mode);
+    const before = s.runtime.db.sqlite
+      .prepare('SELECT status, version FROM items WHERE id = ?')
+      .get('RCP-2') as { status: string; version: number };
+    const credentials: Record<string, string>[] = [
+      { authorization: `Bearer ${s.runtime.secrets.agentToken()}` },
+      { 'mcp-session-id': 'agent-session-identity' },
+    ];
+    for (const credential of credentials) {
+      const patch = await s.request('/api/items/RCP-2', {
+        method: 'PATCH',
+        headers: {
+          'content-type': 'application/json',
+          origin: ORIGIN,
+          cookie: b.cookie,
+          'x-docket-csrf': b.csrf,
+          ...credential,
+        },
+        body: JSON.stringify({ expected_version: before.version, status: 'ready' }),
+      });
+      expect(patch.status).toBe(403);
+      const label = await s.request('/api/labels/RCP/mobile/move-to-ready', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: ORIGIN,
+          cookie: b.cookie,
+          'x-docket-csrf': b.csrf,
+          ...credential,
+        },
+        body: '{}',
+      });
+      expect(label.status).toBe(403);
+    }
+    expect(
+      s.runtime.db.sqlite.prepare('SELECT status, version FROM items WHERE id = ?').get('RCP-2'),
+    ).toEqual(before);
   });
 
   it('a foreign Origin is refused, with or without CSRF (Origin guard)', async () => {

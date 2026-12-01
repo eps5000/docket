@@ -1,8 +1,15 @@
 # DKT-34 no-copy client startup boundary
 
-This source artifact prepares a DKT-10 pilot; it does not authenticate or start a client.
-`auth-route.mjs` performs a read-only, hash-only preflight and reports `STOP` until a
-separately reviewed task-only authentication source and Orca process startup route exist.
+**Historical fake/source-only artifact.** DKT-1 decision
+`dec_01M8QW93HY9GHBQY2JJ4ER6A17` supersedes its task-only API credential
+premise: the real pilot uses installed Codex and Claude and their Orca worker
+forms with their own existing logins. This harness is not a prerequisite for
+DKT-10 and does not prove a real client route. Use the current
+[real-client smoke kit](README.md) for disposable-instance instructions.
+
+At its DKT-34 checkpoint, this source artifact was proposed for DKT-10; it does not
+authenticate or start a client. `auth-route.mjs` performs a read-only, hash-only
+preflight and reports `STOP` under that superseded task-only authentication model.
 Never treat its output as a four-client smoke receipt or an owner verdict.
 
 ## Synthetic containment contract
@@ -35,7 +42,7 @@ from v2.1.251 and task-only temp/XDG inheritance only; it does not replicate
 the native scrub. The modelled Codex shell policy does not establish coverage
 of hooks, notify commands, or stdio MCP servers; each needs real canary proof.
 
-## Candidate route
+## Historical candidate route
 
 - **Installed Codex:** Create an absolute task-only `CODEX_HOME` before launch.
   One-process `cli_auth_credentials_store=ephemeral` and an invocation-only MCP
@@ -64,7 +71,7 @@ boundary. The fake-process guard compares default/project hashes before and
 after and throws STOP with logical labels on drift. Real client launching is
 intentionally absent pending an independently reviewed auth source.
 
-## Child process containment remains a gate
+## Historical child process containment gate
 
 An API key placed in a client environment can also reach its shell, tool, or
 other child processes. The fake-client test demonstrates this inheritance for
@@ -122,7 +129,7 @@ approved account and billing context, restricted to the intended surface, and
 revoked on STOP, default/project drift, or release. No real key, lease, client,
 Docker resource, or host action is exercised by this harness.
 
-## Required gate sequence
+## Historical proposed gate sequence (superseded)
 
 1. Owner settles only the material account/auth-source choice after the options
    and costs are presented. A new API key or broker is never inferred from an

@@ -241,27 +241,27 @@ test('an overlap: the refused claim asks you once, Work shows it, and They’re 
 test('an undeclared hold: the packet waits, and Add to the declaration opens it', async ({
   page,
 }) => {
-  expect((await codex.call('declare_shared_changes', { id: 'RCP-25', none: true })).isError).toBe(
+  expect((await codex.call('declare_shared_changes', { id: 'RCP-18', none: true })).isError).toBe(
     false,
   );
-  const claim = await codex.call('claim_lead', { id: 'RCP-25' });
+  const claim = await codex.call('claim_lead', { id: 'RCP-18' });
   expect(claim.isError, claim.text).toBe(false);
   const run_id = claim.structured.run_id as string;
   expect(
     (
       await codex.call('declare_human_review', {
-        id: 'RCP-25',
+        id: 'RCP-18',
         run_id,
         items: ['Open the pantry.'],
       })
     ).isError,
   ).toBe(false);
   const packet = await codex.call('submit_packet', {
-    id: 'RCP-25',
+    id: 'RCP-18',
     run_id,
     built_from_commit: '7d21aa3',
     estimate: '2 min',
-    how: ['Open the pantry screen.'],
+    how: ['Verify target: preview at http://127.0.0.1:5173.', 'Open the pantry screen.'],
     checked: [],
     changed_files: ['server/src/db/decks/schema.ts', 'web/src/pantry/Empty.tsx'],
     branch: 'feat/b',
@@ -271,12 +271,12 @@ test('an undeclared hold: the packet waits, and Add to the declaration opens it'
 
   await page.goto('/');
   const card = page.locator('[data-card="shared-questions"] [data-hold]');
-  await expect(card).toContainText('RCP-25 changed shared parts it didn’t declare: table decks');
+  await expect(card).toContainText('RCP-18 changed shared parts it didn’t declare: table decks');
   await expect(card).toContainText('server/src/db/decks/schema.ts');
   await expectAxeClean(page, 'Needs you, an undeclared hold');
   await shoot(page, 'undeclared-hold', card);
   await card.getByRole('button', { name: 'Add to the declaration' }).click();
-  await expect(toast(page, 'Added table decks to RCP-25’s declaration.')).toBeVisible();
+  await expect(toast(page, 'Added table decks to RCP-18’s declaration.')).toBeVisible();
   await expect(card).toHaveCount(0);
 });
 
@@ -289,13 +289,13 @@ test('the item’s Shared changes: declaration, lease with Release lease, and a 
   });
   expect(lease.isError, lease.text).toBe(false);
 
-  // Run the radar: RCP-17 (feat/a) and RCP-25 (feat/b) both change shared.txt line 2.
+  // Run the radar: RCP-17 (feat/a) and RCP-18 (feat/b) both change shared.txt line 2.
   await helperPass(page);
   await page.goto('/settings/projects/RCP/shared-parts');
   const radar = page.locator('[data-card="radar"]');
   await radar.getByRole('button', { name: 'Run radar now' }).click();
   await expect(toast(page, 'Radar run: 1 conflict ahead.')).toBeVisible();
-  await expect(radar.locator('[data-finding]')).toContainText('RCP-17 (feat/a) and RCP-25');
+  await expect(radar.locator('[data-finding]')).toContainText('RCP-17 (feat/a) and RCP-18');
 
   await page.goto('/items/RCP-17?tab=details');
   const section = page.locator('section[data-section="shared"]');
@@ -305,7 +305,7 @@ test('the item’s Shared changes: declaration, lease with Release lease, and a 
     'file:server/src/db/migrations/meta/_journal.json',
   );
   await expect(section.locator('[data-finding]')).toContainText(
-    'Heading for a conflict with RCP-25: 1 file · feat/a vs feat/b',
+    'Heading for a conflict with RCP-18: 1 file · feat/a vs feat/b',
   );
   await settle(page);
   await expectAxeClean(page, 'item Details, Shared changes');
@@ -337,14 +337,14 @@ test('the item’s Shared changes: declaration, lease with Release lease, and a 
     .click();
   const row = page.locator('[data-more-problems="agents"] [data-problem="radar_conflict"]');
   await expect(row).toContainText(
-    "RCP-17's branch feat/a and RCP-25's branch feat/b change the same lines: 1 file conflicts (shared.txt).",
+    "RCP-17's branch feat/a and RCP-18's branch feat/b change the same lines: 1 file conflicts (shared.txt).",
   );
-  await expect(row).toContainText('An agent (the leads of RCP-17 and RCP-25)');
+  await expect(row).toContainText('An agent (the leads of RCP-17 and RCP-18)');
   await settle(page);
   await expectAxeClean(page, 'Needs you, a radar finding in Problems');
   await shoot(page, 'radar-finding', page.locator('[data-card="health"]'));
   const ctx = await codex.call('get_context', { id: 'RCP-17' });
-  expect(ctx.text).toContain('conflict ahead with RCP-25 (feat/a vs feat/b) · 1 file · shared.txt');
+  expect(ctx.text).toContain('conflict ahead with RCP-18 (feat/a vs feat/b) · 1 file · shared.txt');
 });
 
 test('B40, B41: the item’s branches: found by the radar, several matching, Add branch and Remove', async ({

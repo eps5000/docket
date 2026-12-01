@@ -25,6 +25,7 @@ const OWN = 'run_01M8N2H5D2EP6R9XX76S4B2VET';
 const START = Date.parse('2026-11-30T03:00:00.000Z');
 const COMPOSE_DIR = 'C:/Docket/docker';
 const CONFIG = 'C:/cfg/config.json';
+const PROD_CONTAINER_ID = 'prod-container-1';
 
 type Census = {
   open: { item_id: string; id: string; is_lead: number; state: string }[];
@@ -79,6 +80,7 @@ function fakeHost(over: Record<string, unknown> = {}) {
     ghFails: false,
     digest: DIGEST as string | null,
     live: `ghcr.io/eps5000/docket@${OLD_DIGEST}`,
+    containerId: PROD_CONTAINER_ID,
     journal: JSON.stringify({ entries: Array.from({ length: 31 }, (_, i) => ({ idx: i })) }) as
       string | null,
     snapshot:
@@ -111,6 +113,15 @@ function fakeHost(over: Record<string, unknown> = {}) {
     repoDigests: `["${REF}"]`,
     backups: ['docket-2026-11-29.tar.gz'],
     backupOk: true,
+    stageArchiveBytes: 4096,
+    removed: [] as string[],
+    volumeInfo: {
+      Name: 'docket-data',
+      Driver: 'local',
+      Mountpoint: 'C:/docker/volumes/docket-data/_data',
+      Options: null,
+    },
+    containerMounts: [{ Type: 'volume', Name: 'docket-data', Destination: '/data' }],
     receipt: '{"last_error": null, "last": "docket-2026-11-30.tar.gz"}',
     loseBackup: false,
     devMigrations: 31,
@@ -120,6 +131,9 @@ function fakeHost(over: Record<string, unknown> = {}) {
     devLog: '{"level":30,"msg":"ok"}',
     devRestarts: '0',
     devReady: true,
+    /** Paths the dev restore's ownership check reports as not owned by 10001 (DKT-150). */
+    devNotOwned: [] as string[],
+    devCopyOk: true,
     upOk: true,
     swapped: false,
     rollingBack: false,
@@ -161,6 +175,7 @@ function fakeHost(over: Record<string, unknown> = {}) {
       if (a0 === 'ps' && a1 === '--filter') return ok();
       if (a0 === 'ps' && a1 === '--format') return ok(h.containers.join('\n'));
       if (a0 === 'ps' && a1 === '-a') return ok(h.containers.join('\n'));
+      if (a0 === 'volume' && a1 === 'inspect') return ok(JSON.stringify(h.volumeInfo));
       if (a0 === 'volume' && a1 === 'ls') return ok('docket-data\ndocket-dev-data\n');
       if (a0 === 'volume' || a0 === 'rm' || a0 === 'cp') return ok();
       if (a0 === 'inspect') {
@@ -168,6 +183,8 @@ function fakeHost(over: Record<string, unknown> = {}) {
         if (name === 'docket-dev') return ok(h.devRestarts + '\n');
         if (fmt === '{{.State.Running}} {{.State.Status}}') return ok('false exited\n');
         if (fmt === '{{.Config.Image}}') return ok((h.swapped ? h.afterImage : h.live) + '\n');
+        if (fmt === '{{json .Mounts}}') return ok(JSON.stringify(h.containerMounts));
+        if (fmt === '{{.Id}}') return ok(h.containerId + '\n');
         if (fmt === '{{.Image}}') return ok('sha256:oldimageid\n');
         return ok(
           `${h.swapped ? h.afterImage : h.live}|sha256:${h.swapped ? 'newimageid' : 'oldimageid'}|running|${h.swapped ? h.afterRestarts : '0'}\n`,
@@ -183,11 +200,22 @@ function fakeHost(over: Record<string, unknown> = {}) {
       if (a0 === 'pull') return h.pullOk ? ok() : fail('network');
       if (a0 === 'logs') return ok(h.devLog);
       if (a0 === 'run') {
+        if (args.includes('--stage'))
+          return h.backupOk
+            ? ok('Stage backup written and verified: /out/docket-2026-11-30.tar.gz\n')
+            : fail('backup failed');
         if (args.includes('--entrypoint') && args.includes('node')) return ok('{"exists":false}\n');
         if (args.includes('--entrypoint') && args.includes('/app/release.json'))
           return h.imageManifest
             ? ok(JSON.stringify(h.imageManifest))
             : fail('cat: /app/release.json: No such file or directory');
+        const script = args[args.length - 1] ?? '';
+        if (script.includes('/data/.stage-in/') && script.includes('install -o'))
+          return h.devCopyOk ? ok() : fail('install: cannot stat');
+        if (script.includes('docket restore /data/.stage-in/'))
+          return ok(
+            ['Verifying...', '@@not-owned-by-runtime-user', ...h.devNotOwned, ''].join('\n'),
+          );
         if (args.includes('-d')) h.containers = [...new Set([...h.containers, 'docket-dev'])];
         return ok();
       }
@@ -234,10 +262,14 @@ function fakeHost(over: Record<string, unknown> = {}) {
           if (!h.backupOk) return fail('disk full');
           if (h.loseBackup) h.backups = [];
           h.backups = [...h.backups, 'docket-2026-11-30.tar.gz'];
-          return ok('Backup written and verified: /data/backups/docket-2026-11-30.tar.gz\n');
+          return ok(
+            `${args.includes('--stage') ? 'Stage backup' : 'Backup'} written and verified: /data/backups/docket-2026-11-30.tar.gz\n`,
+          );
         }
         const sh = args[args.length - 1] ?? '';
         if (sh.startsWith('ls')) return ok(h.backups.join('\n'));
+        if (sh === 'cat /data/backups/status.json') return ok(h.receipt);
+        if (sh.startsWith('stat -c %s /data/backups/')) return ok('4096\n');
         if (sh.startsWith('cat')) return ok(`${h.receipt}\n4096\n`);
       }
     }
@@ -300,12 +332,16 @@ function fakeHost(over: Record<string, unknown> = {}) {
       if (!(key in h.files)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
       return Buffer.from(h.files[key]!);
     },
+    realpath: (p: string) => p,
+    statFile: (_p: string) => ({ size: h.stageArchiveBytes }),
     writeFile: (p: string, d: string) => {
       h.written[p.replace(/\\/g, '/')] = d;
     },
     mkdirp: () => {},
     mkdtemp: (dir: string, prefix: string) => `${dir}/${prefix}x`,
-    rm: () => {},
+    rm: (p: string) => {
+      h.removed.push(p);
+    },
     out: (l: string) => h.out.push(l),
   };
   return { h, sys };
@@ -420,6 +456,321 @@ describe('deploy: the happy path', () => {
     expect(last(h)).toMatchObject({ stage: 'result', result: 'ready' });
     expect(changedProduction(h)).toBe(false);
     expect(h.calls.some((c) => c.startsWith('docker pull'))).toBe(false);
+  });
+});
+
+describe('stage: review candidate on the dev copy only', () => {
+  it('stages with open runs and recent agent writes while retaining the other gates', async () => {
+    const census = {
+      ...baseCensus(),
+      open: [{ item_id: 'GF-9', id: 'run_O', is_lead: 1, state: 'open' }],
+      writes: [
+        { at: '2026-11-30T02:59:50Z', type: 'item.updated', item_id: 'GF-9', run_id: 'run_O' },
+      ],
+    };
+    const { code, h } = await deploy({ census }, { stageOnly: true });
+    expect(code).toBe(0);
+    expect(lines(h).filter((l) => l.stage.startsWith('gate:'))).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ stage: 'gate:start', result: 'pass' }),
+        expect.objectContaining({ stage: 'gate:dev', result: 'pass' }),
+      ]),
+    );
+    expect(lines(h).find((l) => l.stage === 'gate:start')?.detail).toContain(
+      'open runs and recent agent writes skipped because stage does not restart or write production',
+    );
+    expect(last(h).result).toBe('staged');
+    expect(h.census).toEqual(census);
+    expect(Object.keys(h.written)).toHaveLength(0);
+    expect(h.live).toBe(`ghcr.io/eps5000/docket@${OLD_DIGEST}`);
+    expect(h.containerId).toBe(PROD_CONTAINER_ID);
+    expect(swapped(h)).toBe(false);
+  });
+
+  it.each([
+    [{ freeKb: 1.2 * 1024 * 1024 }, 'free RAM'],
+    [{ procs: [{ Name: 'MSBuild.exe', CommandLine: 'msbuild' }] }, 'heavy processes'],
+  ])('retains the %s gate with open runs present', async (over, detail) => {
+    const { code, h } = await deploy(
+      {
+        census: {
+          ...baseCensus(),
+          open: [{ item_id: 'GF-9', id: 'run_O', is_lead: 1, state: 'open' }],
+        },
+        ...over,
+      },
+      { stageOnly: true },
+    );
+    expect(code).toBe(2);
+    expect(lines(h).find((l) => l.result === 'hold')).toMatchObject({ stage: 'gate:start' });
+    expect(last(h).detail).toContain(detail);
+    expect(swapped(h)).toBe(false);
+  });
+
+  it('keeps the heavy-process gate for stage even when the host uses runsRule live', async () => {
+    const { code, h } = await deploy(
+      {
+        files: {
+          [CONFIG]: JSON.stringify({
+            composeDir: COMPOSE_DIR,
+            stateDir: 'C:/state',
+            runsRule: 'live',
+          }),
+        },
+        census: {
+          ...baseCensus(),
+          open: [{ item_id: 'GF-9', id: 'run_O', is_lead: 1, state: 'open' }],
+        },
+        procs: [{ Name: 'MSBuild.exe', CommandLine: 'msbuild' }],
+      },
+      { stageOnly: true },
+    );
+    expect(code).toBe(2);
+    expect(last(h).detail).toContain('heavy processes running: MSBuild x1');
+    expect(swapped(h)).toBe(false);
+  });
+
+  it('checks the docket-dev copy even with an open run', async () => {
+    const { code, h } = await deploy(
+      {
+        census: {
+          ...baseCensus(),
+          open: [{ item_id: 'GF-9', id: 'run_O', is_lead: 1, state: 'open' }],
+        },
+        devReady: false,
+      },
+      { stageOnly: true },
+    );
+    expect(code).toBe(2);
+    expect(lines(h).find((l) => l.result === 'hold')).toMatchObject({ stage: 'dev' });
+    expect(last(h).detail).toContain('dev copy not ready');
+    expect(swapped(h)).toBe(false);
+  });
+
+  it('uses the candidate CLI over a read-only old production volume and leaves production unchanged', async () => {
+    const oldImage = 'ghcr.io/eps5000/docket:0.2.0';
+    const { code, h } = await deploy({ live: oldImage }, { stageOnly: true });
+    expect(code).toBe(0);
+    expect(last(h)).toMatchObject({
+      stage: 'result',
+      result: 'staged',
+      data: {
+        sha: SHA,
+        digest: DIGEST,
+        url: 'http://127.0.0.1:7421',
+        exit: 0,
+      },
+    });
+    expect(lines(h).find((l) => l.stage === 'backup')).toMatchObject({
+      result: 'pass',
+      data: { archive: 'docket-2026-11-30.tar.gz', source: expect.stringContaining('read-only') },
+    });
+    expect(lines(h).find((l) => l.stage === 'backup')?.detail).toContain('production untouched');
+    expect(h.backups).toEqual(['docket-2026-11-29.tar.gz']);
+    const backupRun = h.calls.find((c: string) =>
+      c.includes(`--entrypoint docket ${REF} backup now --stage`),
+    );
+    expect(backupRun).toContain('docker run --rm --pull never --network none --read-only');
+    expect(backupRun).toContain('-v docket-data:/data:ro');
+    expect(h.calls).toContain('docker volume inspect docket-data --format {{json .}}');
+    expect(backupRun).toContain(`--entrypoint docket ${REF} backup now --stage --out /out`);
+    const productionExecs = h.calls.filter((c: string) =>
+      /^docker exec (?:-w \/app\/server )?docket /.test(c),
+    );
+    expect(productionExecs.length).toBeGreaterThan(0);
+    expect(
+      productionExecs.every((c: string) =>
+        c.includes('node -e')
+          ? c.includes('readonly:true')
+          : /docker exec docket sh -c (ls|stat) /.test(c),
+      ),
+    ).toBe(true);
+    expect(h.calls.some((c: string) => c.startsWith('docker cp docket:/data/backups/'))).toBe(
+      false,
+    );
+    expect(Object.keys(h.written)).toHaveLength(0);
+    expect(
+      h.calls.some(
+        (c: string) => c.includes('docket-data:/data') && !c.includes('docket-data:/data:ro'),
+      ),
+    ).toBe(false);
+    expect(h.live).toBe(oldImage);
+    expect(h.containerId).toBe(PROD_CONTAINER_ID);
+    expect(h.census).toEqual(baseCensus());
+    expect(h.removed).toContain('C:/state/stage-backup-x');
+    expect(h.calls.some((c: string) => c.includes('docker run -d --name docket-dev'))).toBe(true);
+    expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
+    expect(
+      h.calls.some((c: string) => /docker (rm -f docket|volume rm docket-data)(\s|$)/.test(c)),
+    ).toBe(false);
+    expect(h.swapped).toBe(false);
+  });
+
+  it('restores docket-dev as the runtime user 10001 and checks every restored file is owned by it', async () => {
+    const { code, h } = await deploy({}, { stageOnly: true });
+    expect(code).toBe(0);
+    const runs = h.calls.filter((c: string) => c.startsWith('docker run'));
+    const copy = runs.findIndex((c: string) => c.includes('install -o 10001 -g 10001'));
+    const restore = runs.findIndex((c: string) => c.includes('docket restore /data/.stage-in/'));
+    const start = runs.findIndex((c: string) => c.includes('docker run -d --name docket-dev'));
+    expect(copy).toBeGreaterThanOrEqual(0);
+    expect(restore).toBeGreaterThan(copy);
+    expect(start).toBeGreaterThan(restore);
+    // Root only copies the root-owned 0640 scratch archive into the dev volume as 10001's.
+    expect(runs[copy]).toContain(
+      `docker run --rm --pull never --network none --user root -v docket-dev-data:/data -v C:/state/stage-backup-x:/in:ro --entrypoint sh ${REF} -c`,
+    );
+    // The restore runs as 10001 with the dev volume only, no root fallback, then checks ownership.
+    expect(runs[restore]).toContain(
+      `docker run --rm --pull never --network none --user 10001:10001 -v docket-dev-data:/data --entrypoint sh ${REF} -c`,
+    );
+    expect(runs[restore]).not.toContain('||');
+    expect(runs[restore]).not.toContain('/in');
+    expect(runs[restore]).toContain('find /data \\( ! -uid 10001 -o ! -gid 10001 \\) -print');
+    for (const c of [runs[copy], runs[restore]]) {
+      expect(c).not.toContain('docket-data:/data');
+      expect(c).not.toContain('docker.sock');
+    }
+    expect(last(h).result).toBe('staged');
+    expect(h.containerId).toBe(PROD_CONTAINER_ID);
+  });
+
+  it.each([
+    [
+      { devNotOwned: ['/data/docket.db', '/data/docs'] },
+      'not owned by 10001:10001: /data/docket.db, /data/docs',
+    ],
+    [{ devCopyOk: false }, 'copying the backup into docket-dev-data failed'],
+  ])('holds at dev before starting docket-dev when %j', async (over, detail) => {
+    const { code, h } = await deploy(over, { stageOnly: true });
+    expect(code).toBe(2);
+    expect(lines(h).find((l) => l.result === 'hold')).toMatchObject({ stage: 'dev' });
+    expect(last(h).detail).toContain(detail);
+    expect(last(h).detail).toContain('production untouched');
+    expect(h.calls.some((c: string) => c.includes('docker run -d --name docket-dev'))).toBe(false);
+    expect(h.containerId).toBe(PROD_CONTAINER_ID);
+    expect(Object.keys(h.written)).toHaveLength(0);
+    expect(h.removed).toContain('C:/state/stage-backup-x');
+  });
+
+  it('holds if the host setting would skip the dev copy', async () => {
+    const { code, h } = await deploy(
+      {
+        files: {
+          [CONFIG]: JSON.stringify({
+            composeDir: COMPOSE_DIR,
+            stateDir: 'C:/state',
+            devStage: 'skip',
+          }),
+        },
+      },
+      { stageOnly: true },
+    );
+    expect(code).toBe(2);
+    expect(last(h).detail).toContain('stage requires devStage=required');
+    expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
+  });
+
+  it('refreshes docket-dev even when production already runs the candidate digest', async () => {
+    const { code, h } = await deploy({ live: REF }, { stageOnly: true });
+    expect(code).toBe(0);
+    expect(last(h).result).toBe('staged');
+    expect(
+      h.calls.some((c: string) => c.includes(`--entrypoint docket ${REF} backup now --stage`)),
+    ).toBe(true);
+    expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
+  });
+
+  it('holds when the fresh backup fails, without touching the dev or live containers', async () => {
+    const { code, h } = await deploy({ backupOk: false }, { stageOnly: true });
+    expect(code).toBe(2);
+    expect(last(h).data?.stage).toBe('backup');
+    expect(
+      h.calls.some((c: string) => c.includes(`--entrypoint docket ${REF} backup now --stage`)),
+    ).toBe(true);
+    expect(h.calls.some((c: string) => c.includes('docker cp'))).toBe(false);
+    expect(h.removed).toContain('C:/state/stage-backup-x');
+    expect(Object.keys(h.written)).toHaveLength(0);
+    expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
+  });
+
+  it.each(['/var/run/docker.sock', '\\\\.\\pipe\\docker_engine'])(
+    'rejects a production source that is a socket or pipe path: %s',
+    async (volume) => {
+      const { code, h } = await deploy(
+        {
+          files: {
+            [CONFIG]: JSON.stringify({
+              composeDir: COMPOSE_DIR,
+              stateDir: 'C:/state',
+              volume,
+            }),
+          },
+        },
+        { stageOnly: true },
+      );
+      expect(code).toBe(2);
+      expect(last(h).detail).toMatch(/volume.*Docker volume|socket|pipe/i);
+      expect(h.calls.some((c: string) => c.startsWith('docker run'))).toBe(false);
+    },
+  );
+
+  it('rejects scratch that overlaps the inspected production volume mountpoint', async () => {
+    const { code, h } = await deploy(
+      {
+        files: {
+          [CONFIG]: JSON.stringify({
+            composeDir: COMPOSE_DIR,
+            stateDir: 'C:/docker/volumes/docket-data/_data/scratch',
+          }),
+        },
+      },
+      { stageOnly: true },
+    );
+    expect(code).toBe(2);
+    expect(last(h).detail).toContain('scratch overlaps');
+    expect(h.calls).toContain('docker volume inspect docket-data --format {{json .}}');
+    expect(
+      h.calls.some(
+        (c: string) => c.includes('--entrypoint docket') || c.includes('--name docket-dev'),
+      ),
+    ).toBe(false);
+    expect(h.removed).toHaveLength(0);
+  });
+
+  it('rejects a named volume backed by a socket path', async () => {
+    const { code, h } = await deploy(
+      {
+        volumeInfo: {
+          Name: 'docket-data',
+          Driver: 'local',
+          Mountpoint: 'C:/docker/volumes/docket-data/_data',
+          Options: { device: '/var/run/docker.sock', o: 'bind', type: 'none' },
+        },
+      },
+      { stageOnly: true },
+    );
+    expect(code).toBe(2);
+    expect(last(h).detail).toContain('ordinary named Docker volume');
+    expect(h.calls.some((c: string) => c.includes('--entrypoint docket'))).toBe(false);
+  });
+
+  it('rejects a volume name that is not mounted as production data', async () => {
+    const { code, h } = await deploy(
+      {
+        containerMounts: [
+          {
+            Type: 'bind',
+            Name: 'docket-data',
+            Destination: '/data',
+          },
+        ],
+      },
+      { stageOnly: true },
+    );
+    expect(code).toBe(2);
+    expect(last(h).detail).toContain('does not use the verified named data volume');
+    expect(h.calls.some((c: string) => c.includes('--entrypoint docket'))).toBe(false);
   });
 });
 
@@ -678,6 +1029,8 @@ describe('deploy: the dev-copy stage', () => {
     devHolds({ devLog: '{"level":50,"msg":"bad"}' }, 'errors in the dev log'));
   it('a restart', () => devHolds({ devRestarts: '1' }, 'dev restarted 1 times'));
   it('not ready', () => devHolds({ devReady: false }, 'dev copy not ready'));
+  it('a restored file not owned by the runtime user', () =>
+    devHolds({ devNotOwned: ['/data/docket.db'] }, 'not owned by 10001:10001: /data/docket.db'));
   it('only the dev container and volume are replaced', async () => {
     const { h } = await deploy();
     const removals = h.calls.filter(
@@ -957,6 +1310,15 @@ describe('the command line', () => {
     });
     expect(parseArgs(['deploy', '--own-run', 'me']).error).toBe('bad --own-run');
     expect(parseArgs(['deploy', '--force']).error).toContain('--force');
+    expect(parseArgs(['stage', '--sha', SHA])).toEqual({ command: 'stage', opts: { sha: SHA } });
+  });
+
+  it('routes stage to the dev-copy flow and never swaps production', async () => {
+    const { h, sys } = fakeHost();
+    expect(await main(['stage', '--sha', SHA], sys)).toBe(0);
+    expect(last(h).result).toBe('staged');
+    expect(h.calls.some((c: string) => c.includes(' up -d'))).toBe(false);
+    expect(h.swapped).toBe(false);
   });
 
   it('config exits 2 on an invalid file; deploy passes --own-run through', async () => {

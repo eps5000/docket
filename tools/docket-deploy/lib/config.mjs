@@ -126,6 +126,11 @@ export function loadConfig(sys, { path } = {}) {
     }
   }
   // The dev copy must never be production.
+  const namedVolume = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+  if (!namedVolume.test(values.volume))
+    errors.push('volume must name a Docker volume, not a host path, socket or pipe');
+  if (!namedVolume.test(values.devVolume))
+    errors.push('devVolume must name a Docker volume, not a host path, socket or pipe');
   if (values.devContainer === values.container)
     errors.push('devContainer must differ from container');
   if (values.devVolume === values.volume) errors.push('devVolume must differ from volume');

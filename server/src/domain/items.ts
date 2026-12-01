@@ -90,6 +90,7 @@ import {
   knownGapsView,
   openGaps,
   assertEpicStartAllowed,
+  assertTicketStartAllowed,
   startEpicForTicket,
   type StoredGaps,
 } from './epic-readiness.js';
@@ -1013,11 +1014,13 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // The Ready gate (decision 36; FR-159): planning → ready needs a declaration, or none.
       // Giving up work (progress → ready) isn't gated: the item was Ready before.
       if (from === 'planning' && to === 'ready') {
+        // DKT-148: the owner's epic Ready decision precedes ticket gap handling.
+        if (item.type === 'Epic') assertReadyAllowed(w, item);
         assertReadyGate(w.db, item);
         // Decision 58: open known gaps need the owner's approval; the refusal asks for it.
         if (w.actor.kind !== 'owner') assertGapsApproved(w, item);
         // DKT-60 FR-303, FR-304: the Ready switch, then a current pass by someone else.
-        assertReadyAllowed(w, item);
+        if (item.type !== 'Epic') assertReadyAllowed(w, item);
       }
       // Decision 39: an unapproved change to an approved design pauses this item.
       if (to === 'done') assertDesignCleared(w.db, item, 'close', !agent);
@@ -1032,6 +1035,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         // under an unstarted epic and only starts it when its gate passes.
         if (item.type === 'Epic') assertEpicStartAllowed(w, item, windows(), !agent);
         else {
+          assertTicketStartAllowed(w.db, item);
           assertDesignCleared(w.db, item, 'start', !agent);
           const s = summary(w, item.id);
           if (s.blocked) {

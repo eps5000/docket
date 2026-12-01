@@ -228,7 +228,11 @@ describe('the Workflow notes starter (DKT-53 default notes 1.0; DKT-60 FR-101, F
     expect(WORKFLOW_STARTER).toContain('**Ready authority** (Switches)');
     expect(WORKFLOW_STARTER).toContain('`Solo mode: on`');
     expect(WORKFLOW_STARTER).toContain(
-      "at most 4 active runs per epic (parked ones don't count), set by Switches' Epic run cap",
+      "Docket's admission limit, else the Epic run cap (parked runs don't count)",
+    );
+    expect(WORKFLOW_STARTER).toContain('only the owner moves an Epic to Ready');
+    expect(WORKFLOW_STARTER).toContain(
+      'only Design and Exploration tickets start before their epic is Ready or In progress',
     );
     expect(WORKFLOW_STARTER).not.toContain('edit this line');
     expect(WORKFLOW_STARTER).not.toContain('Edit the cap here');
