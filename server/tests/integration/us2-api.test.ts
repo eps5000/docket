@@ -132,7 +132,10 @@ describe('GET /api/needs-you', () => {
     );
     expect(stale.run_id).toBeTruthy();
     const failed = n.problems.find((p) => p.kind === 'failed_run')!;
-    expect(failed.reason).toMatch(/^Run failed: .+ Nothing retries automatically\.$/);
+    // DKT-136: Blocked, with its triage owner (the seed's RCP-1 producer, else you).
+    expect(failed.reason).toMatch(
+      /^Run failed: .+ Nothing retries automatically · Blocked · next: .+$/,
+    );
     const cycle = n.problems.find((p) => p.kind === 'cycle')!;
     expect(cycle.related).toEqual(['DOC-7', 'DOC-8']);
     expect(cycle.reason).toContain('DOC-7 ⇄ DOC-8');
