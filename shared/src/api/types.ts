@@ -84,13 +84,47 @@ export const leadParkedSchema = z.object({
 });
 export type LeadParked = z.infer<typeof leadParkedSchema>;
 
+/**
+ * DKT-135 (UI_SPEC §5 "Activity lines"): the one activity classification Work,
+ * Map and item detail show, separate from workflow status. `live` is the only
+ * kind with the live mark, and only on fresh observed agent evidence.
+ */
+export const CARD_ACTIVITY_KINDS = [
+  'live',
+  'waiting',
+  'overdue',
+  'on_hold',
+  'queued',
+  'blocked',
+  'unknown',
+] as const;
+export type CardActivityKind = (typeof CARD_ACTIVITY_KINDS)[number];
+
+/**
+ * A piece of an activity line, in fixed server words. `age` is shown as its
+ * age after the text ("Orca 42s"; on line 1 "· 12m"); `clock` as a local time
+ * ("check-in 14:40"). The web formats times; it never re-classifies.
+ */
+export const cardActivityPartSchema = z.object({
+  text: z.string(),
+  age: z.string().optional(),
+  clock: z.string().optional(),
+});
+export type CardActivityPart = z.infer<typeof cardActivityPartSchema>;
+
 /** A fresh, owner-facing reading of run and wait evidence, separate from workflow status. */
 export const cardActivitySchema = z.object({
-  state: z.enum(['live', 'reported', 'waiting', 'stale', 'failed', 'unknown']),
-  /** A short action or wait, when the evidence contains one. */
-  action: z.string().nullable(),
-  actor: z.string().nullable(),
-  observed_at: z.string().nullable(),
+  kind: z.enum(CARD_ACTIVITY_KINDS),
+  /** The live mark: a fresh same-session or Orca observation only (FR-002). */
+  live: z.boolean(),
+  /** Line 1: the action or wait, or "Current activity unknown". */
+  line1: cardActivityPartSchema,
+  /** Line 2: the source and its age, then the next event or actor. */
+  line2: z.array(cardActivityPartSchema).max(3),
+  /** The evidence disclosure: each fact with its source and exact time. */
+  details: z
+    .array(z.object({ label: z.string(), text: z.string(), at: z.string().optional() }))
+    .max(12),
 });
 export type CardActivity = z.infer<typeof cardActivitySchema>;
 

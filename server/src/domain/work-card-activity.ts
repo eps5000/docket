@@ -1,165 +1,587 @@
 /**
- * Project the existing run and wait evidence onto Work cards. This is a read
- * adapter: views.ts remains the owner of run-state calculation and the Agents
- * response supplies the exact run and lease. Free-form run text never reaches
- * these compact owner-facing cards.
+ * DKT-135 (UI_SPEC §5 "Activity lines"; BUILD_SPEC §5.51): the one activity
+ * reading Work, Map and item detail show. It composes the item's dependency
+ * wait (§5.40, unchanged) with its lead run's `current_activity` (DKT-134),
+ * in this order: a held or Blocked dependency, the run's own actionable
+ * problem (failed, check-in overdue), a deliberate hold, a Queued dependency,
+ * then the run's observed or declared activity. Only a fresh observation
+ * earns `live` and its mark (FR-002); everything else says what is known,
+ * its source and age, and who moves next, or that activity is unknown.
+ *
+ * A read adapter: views.ts keeps the run-state rules, current-activity.ts the
+ * classification. Fixed words only: run summaries, labels, paths and free
+ * text never reach these owner-facing lines; item IDs are echoed only when
+ * they look like item IDs.
  */
-import type {
-  AgentRow,
-  AgentsResponse,
-  CardActivity,
-  EpicCard,
-  LeadParked,
-  WorkItem,
-  WorkResponse,
+import {
+  BLOCKED_REASON_LABELS,
+  STATUS_LABELS,
+  type ActivityNextActor,
+  type ActivityPhase,
+  type CardActivity,
+  type CardActivityKind,
+  type CardActivityPart,
+  type CardGithub,
+  type CurrentActivity,
+  type EpicCard,
+  type ItemDetailResponse,
+  type ItemSummary,
+  type ItemWait,
+  type LeadParked,
+  type WaitingOn,
+  type WorkResponse,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
-import { cardGithubOf } from './sync.js';
+import { currentActivityOf, observationsOf, type ActivityObservation } from './current-activity.js';
+import type { RunRow, RunWindows } from './model.js';
 
-/** Return only a fixed phrase; summaries, paths, IDs and secrets are never echoed. */
-function classifiedAction(doing: string | null): string {
-  if (!doing) return 'Working on this item';
-  if (/\b(review(?:ing)?|inspect(?:ing)?|audit(?:ing)?)\b/i.test(doing)) return 'Reviewing work';
-  if (/\b(test(?:ing)?|checks?|verif(?:y|ying)|validat(?:e|ing))\b/i.test(doing))
-    return 'Running checks';
-  if (/\b(implement(?:ing)?|cod(?:e|ing)|fix(?:ing)?|edit(?:ing)?)\b/i.test(doing))
-    return 'Updating work';
-  if (/\b(investigat(?:e|ing)|diagnos(?:e|ing)|triag(?:e|ing))\b/i.test(doing))
-    return 'Investigating';
-  return 'Working on this item';
+/** What the card needs from the lead run, read once per response. */
+export interface RunFacts {
+  item_id: string;
+  state: string;
+  current: CurrentActivity;
+  observations: ActivityObservation[];
+  last_signal_at: string;
+  last_signal_kind: string;
+  waiting_on: WaitingOn | null;
+  parked_at: string | null;
+  producer: string | null;
+  updated_at: string;
 }
 
-function classifiedWait(wait: NonNullable<WorkItem['wait']>): string {
-  if (wait.kind === 'queued') return 'Queued behind another item';
-  if (wait.kind === 'blocked') return 'Blocked by a dependency';
-  if (wait.reason === 'paused') return 'Project is paused';
-  if (wait.reason === 'decision') return 'Waiting for an owner decision';
-  return 'Work is held';
-}
+/** The item fields the reading uses: Work rows, epic cards, map children and detail all have them. */
+export type ActivitySubject = Pick<ItemSummary, 'id' | 'status' | 'lead'> & {
+  wait?: ItemWait | undefined;
+  lead_parked?: LeadParked | null | undefined;
+  producer?: { name: string; between_workers: boolean } | undefined;
+};
 
-/** Park custody is typed; never show the free-form parked reason or item IDs. */
-function classifiedPark(parked: LeadParked | null | undefined): string {
-  if (!parked) return 'Work is paused';
-  if (parked.resume_ready) return 'Ready to resume';
-  if (parked.activity) return 'New activity since paused';
-  const waiting = parked.waiting_on;
-  const kinds = [
-    waiting.items?.length ? 'another item' : null,
-    waiting.orchestrator ? 'the coordinator' : null,
-    waiting.person ? 'a person' : null,
-  ].filter(Boolean);
-  if (kinds.length) return `Waiting on ${kinds.join(' and ')}`;
-  if (waiting.until) return 'Waiting until a scheduled time';
-  if (waiting.wake) return 'Waiting for a scheduled event';
-  return 'Work is paused';
-}
+const placeholders = (n: number) => `(${Array.from({ length: n }, () => '?').join(', ')})`;
 
-function runActivity(
-  item: Pick<WorkItem | EpicCard, 'id' | 'lead' | 'status'>,
-  rows: Map<string, AgentRow>,
-  parked?: LeadParked | null,
-): CardActivity | null {
-  const lead = item.lead;
-  if (!lead)
-    return item.status === 'progress' || item.status === 'review'
-      ? { state: 'unknown', action: null, actor: null, observed_at: null }
-      : null;
-  const row = rows.get(lead.run_id);
-  if (!row || row.item_id !== item.id) {
-    return { state: 'unknown', action: null, actor: null, observed_at: null };
+const ITEM_ID = /^[A-Z][A-Z0-9]{0,15}-\d{1,9}$/;
+const itemRef = (id: string | null | undefined): string | null =>
+  id && ITEM_ID.test(id) ? id : null;
+
+const parse = <T>(json: string | null): T | null => {
+  if (!json) return null;
+  try {
+    return JSON.parse(json) as T;
+  } catch {
+    return null;
   }
-  const base = {
-    actor: 'Lead',
-    observed_at: row.last_signal_at,
+};
+
+/** The lead runs' facts, by run ID, in one query. */
+export function runFactsOf(
+  db: Db,
+  windows: RunWindows,
+  now: string,
+  runIds: readonly string[],
+): Map<string, RunFacts> {
+  const out = new Map<string, RunFacts>();
+  const ids = [...new Set(runIds)];
+  if (ids.length === 0) return out;
+  const rows = db.sqlite
+    .prepare(`SELECT * FROM runs WHERE id IN ${placeholders(ids.length)}`)
+    .all(...ids) as RunRow[];
+  for (const row of rows) {
+    out.set(row.id, {
+      item_id: row.item_id,
+      state: row.state,
+      current: currentActivityOf(row, windows, now),
+      observations: observationsOf(row),
+      last_signal_at: row.last_signal_at,
+      last_signal_kind: row.last_signal_kind,
+      waiting_on: parse<WaitingOn>(row.waiting_on),
+      parked_at: row.parked_at,
+      producer: row.producer,
+      updated_at: row.updated_at,
+    });
+  }
+  return out;
+}
+
+const LIVE_WORDS: Record<ActivityPhase, string> = {
+  implementing: 'Implementing',
+  checks: 'Running checks',
+  ci: 'Watching PR CI',
+  review: 'In review',
+  handoff: 'Handing off',
+  investigating: 'Investigating',
+};
+
+const WAIT_WORDS: Partial<Record<ActivityPhase, string>> = {
+  ci: 'Waiting for PR CI',
+  review: 'Waiting for review',
+  handoff: 'Waiting on producer',
+};
+
+const KIND_WORDS: Record<CardActivityKind, string> = {
+  live: 'live, observed now',
+  waiting: 'a declared wait',
+  overdue: 'check-in overdue',
+  on_hold: 'on hold',
+  queued: 'queued behind a dependency',
+  blocked: 'blocked',
+  unknown: 'current activity unknown',
+};
+
+const SOURCE_WORDS: Record<NonNullable<CurrentActivity['source']>, string> = {
+  session: 'Session',
+  orca: 'Orca',
+  worker: 'Agent claim',
+  coordinator: 'Coordinator',
+};
+
+const NEXT_WORDS: Record<ActivityNextActor, string> = {
+  worker: 'worker next',
+  producer: 'producer next',
+  reviewer: 'reviewer next',
+};
+
+type Detail = CardActivity['details'][number];
+
+/** The newest exact GitHub observation the card can cite, unless the source is out of date. */
+function githubSeen(github: CardGithub | null | undefined): string | null {
+  if (!github || github.stale) return null;
+  const times = github.workflow_runs.map((run) => run.observed_at).sort();
+  return times.at(-1) ?? null;
+}
+
+function githubDetails(github: CardGithub | null | undefined): Detail[] {
+  if (!github) return [];
+  if (github.stale)
+    return [
+      { label: 'PR checks', text: 'CI details unavailable: the GitHub source is out of date' },
+    ];
+  const seen = githubSeen(github);
+  const state =
+    github.state === 'open' ? `PR checks ${github.checks_status}` : `PR ${github.state}`;
+  return [{ label: 'GitHub', text: state, ...(seen ? { at: seen } : {}) }];
+}
+
+const OBSERVED_WORDS = (o: ActivityObservation): string =>
+  o.state === 'idle'
+    ? 'Orca reported the dispatch stopped'
+    : o.source === 'orca'
+      ? 'Orca saw the agent working'
+      : 'The agent’s own Docket session signalled';
+
+/** The evidence disclosure, the same everywhere the reading shows. */
+function detailsOf(
+  subject: ActivitySubject,
+  kind: CardActivityKind,
+  facts: RunFacts | undefined,
+  next: CardActivityPart | undefined,
+  extra: Detail[],
+  github: CardGithub | null | undefined,
+  now: string,
+): Detail[] {
+  const out: Detail[] = [
+    { label: 'Status', text: `${STATUS_LABELS[subject.status]} · ${KIND_WORDS[kind]}` },
+  ];
+  if (facts) {
+    for (const o of facts.observations)
+      out.push({ label: 'Observed', text: OBSERVED_WORDS(o), at: o.at });
+    if (facts.last_signal_kind !== 'session')
+      out.push({
+        label: 'Reported',
+        text:
+          facts.last_signal_kind === 'relayed'
+            ? 'Relayed by its lead, not observed'
+            : 'Agent report, not observed',
+        at: facts.last_signal_at,
+      });
+    const d = facts.current.declared;
+    if (d) {
+      out.push({
+        label: 'Declared',
+        text: `${d.phase} by ${d.source === 'coordinator' ? 'the coordinator' : 'the agent'}`,
+        at: d.at,
+      });
+      if (d.due_at)
+        out.push({
+          label: 'Check-in',
+          text: kind === 'overdue' ? 'Passed with no signal since' : 'Expected by',
+          at: d.due_at,
+        });
+    }
+    if (facts.current.conflict)
+      out.push({
+        label: 'Conflict',
+        text: 'Orca says the agent stopped while other evidence says it is active; neither is assumed',
+      });
+  }
+  out.push(...extra);
+  if (next)
+    out.push({
+      label: 'Next',
+      text: next.clock ? `${next.text} by` : next.text,
+      ...(next.clock ? { at: next.clock } : {}),
+    });
+  out.push(...githubDetails(github));
+  out.push({ label: 'Docket checked', text: 'This reading', at: now });
+  return out.slice(0, 12);
+}
+
+/** Line 1 text for a Held, Blocked or Queued dependency wait (§5.40). */
+function dependencyLines(wait: ItemWait): {
+  kind: CardActivityKind;
+  text: string;
+  next: string | null;
+  detail: string;
+} {
+  const after = itemRef(wait.after);
+  const on = itemRef(wait.on);
+  const named = after ? `${after}${wait.more > 0 ? ` +${wait.more}` : ''}` : 'another item';
+  if (wait.kind === 'held') {
+    const paused = wait.reason === 'paused';
+    return {
+      kind: 'on_hold',
+      text: paused ? 'On hold · project paused' : 'On hold · owner decision',
+      next: 'owner next',
+      detail: paused
+        ? 'The project is paused'
+        : `Held for an owner decision${on ? ` on ${on}` : ''}`,
+    };
+  }
+  if (wait.kind === 'blocked') {
+    const reason = wait.reason
+      ? (BLOCKED_REASON_LABELS as Record<string, string>)[wait.reason]
+      : undefined;
+    return {
+      kind: 'blocked',
+      text: `Blocked · ${(reason ?? 'dependency').toLowerCase()}`,
+      next: wait.reason === 'owner_unasked' ? 'owner next' : 'producer next',
+      detail: `Blocked${on ? ` by ${on}` : ''}${reason ? `: ${reason.toLowerCase()}` : ''}`,
+    };
+  }
+  return {
+    kind: 'queued',
+    text: `Queued · after ${named}`,
+    next: after ? `${after} next` : null,
+    detail: `Starts after ${named}`,
   };
-  // A recent report does not prove a working session. A live run with a lost
-  // lead lease likewise cannot be called Live.
-  if (lead.run_state === 'live' && row.run_state === 'live' && row.lease === 'held') {
-    return { ...base, state: 'live', action: classifiedAction(row.doing) };
-  }
-  if (row.run_state === 'parked' || row.run_state === 'needs_input') {
-    return {
-      ...base,
-      state: 'waiting',
-      action: row.run_state === 'needs_input' ? 'Waiting for input' : classifiedPark(parked),
-    };
-  }
-  if (row.run_state === 'stale' || row.lease === 'expired') {
-    return { ...base, state: 'stale', action: 'Latest update is out of date' };
-  }
-  if (row.run_state === 'failed') return { ...base, state: 'failed', action: 'Run failed' };
-  if (row.run_state === 'reported' && row.lease === 'held') {
-    return { ...base, state: 'reported', action: 'Recent activity reported' };
-  }
-  return { ...base, state: 'unknown', action: null };
 }
 
-function ticketActivity(item: WorkItem, rows: Map<string, AgentRow>): CardActivity | null {
-  if (item.wait) {
-    return {
-      state: 'waiting',
-      action: classifiedWait(item.wait),
-      actor: null,
-      observed_at: null,
-    };
-  }
-  if (item.producer?.between_workers && !item.lead) {
-    return {
-      state: 'waiting',
-      action: 'Between workers',
-      actor: 'Producer',
-      observed_at: null,
-    };
-  }
-  return runActivity(item, rows, item.lead_parked);
+/** What a deliberate hold waits on, in fixed words, and who moves it. */
+function holdLines(
+  facts: RunFacts,
+  parked: LeadParked | null | undefined,
+): { text: string; next: CardActivityPart | null } {
+  if (facts.state === 'needs_input')
+    return { text: 'On hold · question for owner', next: { text: 'owner next' } };
+  if (parked?.resume_ready)
+    return { text: 'On hold · ready to resume', next: { text: 'worker next' } };
+  const w = parked?.waiting_on ?? facts.waiting_on ?? {};
+  const item = itemRef(w.items?.[0]);
+  if (item) return { text: `On hold · waiting on ${item}`, next: { text: `${item} next` } };
+  if (w.items?.length) return { text: 'On hold · another item', next: null };
+  if (w.orchestrator) return { text: 'On hold · coordinator', next: { text: 'coordinator next' } };
+  if (w.person) return { text: 'On hold · a person', next: { text: 'person next' } };
+  if (w.until)
+    return { text: 'On hold · until a set time', next: { text: 'resumes', clock: w.until } };
+  if (w.wake)
+    return { text: 'On hold · scheduled wake', next: { text: 'wakes', clock: w.wake.due_at } };
+  return { text: 'On hold', next: facts.producer ? { text: 'producer next' } : null };
 }
 
-/** One bounded Agents read, keyed by exact Docket run ID, for the Work response. */
+/** The reading for one item, or null when it has no run and no wait to describe. */
+export function cardActivityOf(
+  subject: ActivitySubject,
+  runs: ReadonlyMap<string, RunFacts>,
+  github: CardGithub | null | undefined,
+  now: string,
+): CardActivity | null {
+  const docket: CardActivityPart = { text: 'Docket', age: now };
+  const make = (
+    kind: CardActivityKind,
+    line1: CardActivityPart,
+    line2: (CardActivityPart | null)[],
+    facts?: RunFacts,
+    extra: Detail[] = [],
+  ): CardActivity => {
+    const parts = line2.filter((p): p is CardActivityPart => p !== null).slice(0, 3);
+    const next = parts.find((p) => p.text.endsWith(' next') || p.clock !== undefined);
+    return {
+      kind,
+      live: kind === 'live',
+      line1,
+      line2: parts,
+      details: detailsOf(subject, kind, facts, next, extra, github, now),
+    };
+  };
+
+  const lead = subject.lead;
+  const facts = lead ? runs.get(lead.run_id) : undefined;
+  const ownFacts = facts && facts.item_id === subject.id ? facts : undefined;
+  const wait = subject.wait;
+
+  // 1. A held project or decision, and a Blocked dependency keep their priority (§5.40).
+  if (wait && wait.kind !== 'queued') {
+    const dep = dependencyLines(wait);
+    return make(
+      dep.kind,
+      { text: dep.text },
+      [docket, dep.next ? { text: dep.next } : null],
+      ownFacts,
+      [{ label: 'Dependency', text: dep.detail }],
+    );
+  }
+
+  const current = ownFacts?.current;
+  const producerNext = ownFacts?.producer || subject.producer ? { text: 'producer next' } : null;
+
+  // 2. The run's own actionable problem.
+  if (lead && (lead.run_state === 'failed' || ownFacts?.state === 'failed')) {
+    return make(
+      'blocked',
+      { text: 'Blocked · run failed' },
+      [
+        { text: 'Docket', age: ownFacts?.updated_at ?? now },
+        producerNext ?? { text: 'owner next' },
+      ],
+      ownFacts,
+    );
+  }
+  if (ownFacts && current?.state === 'overdue') {
+    const handoff = current.phase === 'handoff';
+    const source = current.source ? SOURCE_WORDS[current.source] : 'Agent claim';
+    return make(
+      'overdue',
+      handoff
+        ? { text: 'Waiting on producer', ...(current.at ? { age: current.at } : {}) }
+        : { text: 'Current activity unknown' },
+      [
+        { text: source, ...(current.at ? { age: current.at } : {}) },
+        { text: handoff ? 'pickup late' : 'check-in late' },
+      ],
+      ownFacts,
+      [
+        {
+          label: 'Action',
+          text: 'Producer or coordinator: check on the agent before asking the owner',
+        },
+      ],
+    );
+  }
+
+  // 3. A deliberate hold: parked, or a question for the owner.
+  if (ownFacts && current?.state === 'on_hold') {
+    const hold = holdLines(ownFacts, subject.lead_parked);
+    return make(
+      'on_hold',
+      { text: hold.text },
+      [
+        {
+          text: 'Docket',
+          age: subject.lead_parked?.since ?? ownFacts.parked_at ?? ownFacts.updated_at,
+        },
+        hold.next,
+      ],
+      ownFacts,
+    );
+  }
+
+  // 4. An ordinary dependency.
+  if (wait) {
+    const dep = dependencyLines(wait);
+    return make(
+      dep.kind,
+      { text: dep.text },
+      [docket, dep.next ? { text: dep.next } : null],
+      ownFacts,
+      [{ label: 'Dependency', text: dep.detail }],
+    );
+  }
+
+  // Between workers: the producer holds the story until its next worker claims it.
+  if (!lead) {
+    if (subject.producer?.between_workers)
+      return make('waiting', { text: 'Waiting on producer' }, [docket, { text: 'producer next' }]);
+    // Handed to the owner: the review is the next step, not an unknown agent.
+    if (subject.status === 'review')
+      return make('waiting', { text: 'Waiting on owner review' }, [docket, { text: 'owner next' }]);
+    if (subject.status === 'progress')
+      return make('unknown', { text: 'Current activity unknown' }, [
+        { text: 'No agent on this' },
+        producerNext,
+      ]);
+    return null;
+  }
+  if (!ownFacts || !current) {
+    return make('unknown', { text: 'Current activity unknown' }, [
+      { text: 'No fresh source' },
+      producerNext,
+    ]);
+  }
+
+  const gh = githubSeen(github);
+  // 5. Fresh observed work: the only live mark.
+  if (current.state === 'live') {
+    const failedCi = github?.state === 'open' && github.checks_status === 'failed' && !github.stale;
+    const phase = current.phase;
+    const words =
+      failedCi && (phase === null || phase === 'implementing' || phase === 'investigating')
+        ? 'Fixing failed CI'
+        : phase
+          ? LIVE_WORDS[phase]
+          : 'Working';
+    const second: CardActivityPart | null =
+      (phase === 'ci' || failedCi) && gh
+        ? { text: 'GitHub', age: gh }
+        : current.due_at
+          ? { text: 'next', clock: current.due_at }
+          : null;
+    return make(
+      'live',
+      { text: `Live · ${words}` },
+      [
+        {
+          text: current.source ? SOURCE_WORDS[current.source] : 'Session',
+          ...(current.at ? { age: current.at } : {}),
+        },
+        second,
+      ],
+      ownFacts,
+    );
+  }
+  // 6. A declared wait inside its check-in: named, sourced, no live mark.
+  if (current.state === 'expected_wait' && current.phase) {
+    const handoff = current.phase === 'handoff';
+    const source =
+      current.phase === 'ci' && gh
+        ? { text: 'GitHub', age: gh }
+        : {
+            text: current.source ? SOURCE_WORDS[current.source] : 'Agent claim',
+            ...(current.at ? { age: current.at } : {}),
+          };
+    return make(
+      'waiting',
+      { text: WAIT_WORDS[current.phase] ?? 'Waiting', ...(current.at ? { age: current.at } : {}) },
+      [
+        source,
+        current.due_at
+          ? { text: handoff ? 'pickup' : 'check-in', clock: current.due_at }
+          : current.next_actor
+            ? { text: NEXT_WORDS[current.next_actor] }
+            : null,
+      ],
+      ownFacts,
+    );
+  }
+  // 7. Unknown: say what Docket last heard and from whom, never "reported" alone (FR-003).
+  if (current.conflict)
+    return make(
+      'unknown',
+      { text: 'Current activity unknown' },
+      [{ text: 'Sources conflict' }, producerNext],
+      ownFacts,
+    );
+  const declared = current.declared;
+  if (declared)
+    return make(
+      'unknown',
+      { text: 'Current activity unknown' },
+      [
+        { text: SOURCE_WORDS[declared.source], age: declared.at },
+        declared.due_at ? { text: 'check-in late' } : producerNext,
+      ],
+      ownFacts,
+    );
+  const ageMs = Date.parse(now) - Date.parse(ownFacts.last_signal_at);
+  const recent = Number.isFinite(ageMs) && ageMs <= RECENT_MS;
+  return make(
+    'unknown',
+    { text: 'Current activity unknown' },
+    [
+      recent
+        ? {
+            text: ownFacts.last_signal_kind === 'relayed' ? 'Relayed' : 'Agent report',
+            age: ownFacts.last_signal_at,
+          }
+        : { text: 'No fresh source' },
+      producerNext,
+    ],
+    ownFacts,
+  );
+}
+
+/** A report older than this is no fresh source (the STALE_AFTER default, §5.4). */
+const RECENT_MS = 30 * 60_000;
+
+/** The lead run IDs a Work response or item detail needs. */
+export function leadRunIds(subjects: readonly Pick<ItemSummary, 'lead'>[]): string[] {
+  return subjects.flatMap((s) => (s.lead ? [s.lead.run_id] : []));
+}
+
+/** Work: every row and epic card, plus an epic's first live child. */
 export function withCardActivity(
   work: WorkResponse,
-  agents: AgentsResponse,
-  db?: Db,
-  now?: string,
+  runs: ReadonlyMap<string, RunFacts>,
+  github: { tickets: Map<string, CardGithub>; epics: Map<string, CardGithub> } | null,
+  now: string,
 ): WorkResponse {
-  const github =
-    db && now
-      ? cardGithubOf(
-          db,
-          now,
-          work.items.map((item) => item.id),
-          work.epics.map((epic) => epic.id),
-        )
-      : null;
-  const rows = new Map(
-    agents.rows
-      .filter(
-        (row): row is AgentRow & { run_id: string } =>
-          row.row_kind === 'run' && row.run_id !== null,
-      )
-      .map((row) => [row.run_id, row]),
-  );
-  const items = work.items.map((item) => ({
-    ...item,
-    activity: ticketActivity(item, rows),
-    ...(github ? { github: github.tickets.get(item.id) ?? null } : {}),
-  }));
+  const items = work.items.map((item) => {
+    const gh = github ? (github.tickets.get(item.id) ?? null) : item.github;
+    return {
+      ...item,
+      activity: cardActivityOf(item, runs, gh, now),
+      ...(github ? { github: gh } : {}),
+    };
+  });
   const childActivity = new Map<string, CardActivity>();
   for (const item of items) {
-    if (item.epic && item.activity?.state === 'live' && !childActivity.has(item.epic)) {
+    if (item.epic && item.activity?.live && !childActivity.has(item.epic)) {
       childActivity.set(item.epic, {
         ...item.activity,
-        action: item.activity.action ? `Child item: ${item.activity.action}` : 'Child item active',
+        line1: {
+          ...item.activity.line1,
+          text: item.activity.line1.text.replace(/^Live · /, `Live · ${item.id} · `),
+        },
       });
     }
   }
-  const epics = work.epics.map((epic) => {
-    const own = runActivity(epic, rows);
+  const epics = work.epics.map((epic: EpicCard) => {
+    const gh = github ? (github.epics.get(epic.id) ?? null) : epic.github;
     return {
       ...epic,
-      activity: own,
+      activity: cardActivityOf(epic, runs, gh, now),
       child_activity: childActivity.get(epic.id) ?? null,
-      ...(github ? { github: github.epics.get(epic.id) ?? null } : {}),
+      ...(github ? { github: gh } : {}),
     };
   });
   return { ...work, items, epics };
+}
+
+/** Item detail: the item itself, an epic's children (its map) and the 1-hop neighbours. */
+export function withDetailActivity(
+  detail: ItemDetailResponse,
+  runs: ReadonlyMap<string, RunFacts>,
+  github: Map<string, CardGithub> | null,
+  now: string,
+): ItemDetailResponse {
+  const gh = (id: string) => github?.get(id) ?? null;
+  const item = detail.item;
+  const subject: ActivitySubject = {
+    id: item.id,
+    status: item.status,
+    lead: item.lead,
+    ...(detail.item_wait ? { wait: detail.item_wait } : {}),
+    ...(item.producer_hold && !item.lead
+      ? { producer: { name: item.producer_hold.producer, between_workers: true } }
+      : {}),
+  };
+  return {
+    ...detail,
+    card_activity: cardActivityOf(subject, runs, gh(item.id), now),
+    children: detail.children.map((c) => ({
+      ...c,
+      activity: cardActivityOf(c, runs, gh(c.id), now),
+    })),
+    outside: detail.outside.map((o) => ({
+      ...o,
+      activity: cardActivityOf(o, runs, gh(o.id), now),
+    })),
+  };
 }

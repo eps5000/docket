@@ -1,190 +1,224 @@
-import { describe, expect, it } from 'vitest';
-import type { AgentRow, AgentsResponse, EpicCard, WorkItem, WorkResponse } from '@docket/shared';
-import { withCardActivity } from '../../src/domain/work-card-activity.js';
+/**
+ * DKT-135 (UI_SPEC §5 "Activity lines"; BUILD_SPEC §5.51): one activity
+ * reading for Work, Map and item detail. Each scenario goes through the real
+ * write path and asserts the Work card, the item page and the epic map's
+ * child card carry the identical reading (FR-010), that only fresh observed
+ * agent evidence earns the live mark (FR-002), and that no card says only
+ * "reported" (FR-003).
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { CardActivity } from '@docket/shared';
+import type { Actor } from '../../src/domain/write.js';
+import { minutes, startDomain, type Domain } from '../us1-helpers.js';
 
-const lead = (id: string, run_state: 'live' | 'reported' | 'stale' | 'parked') => ({
-  client: 'codex',
-  label: 'worker',
-  run_id: id,
-  run_state,
+let d: Domain;
+let worker: Actor;
+let runId: string;
+
+beforeEach(() => {
+  d = startDomain();
+  worker = d.agent('claude', { label: 'worker-1' });
+  runId = d.write(worker, (w, s) =>
+    s.runs.claim(w, { id: 'RCP-17', agent_label: 'worker-1' }),
+  ).run_id;
+  worker = { ...worker, run_id: runId };
+});
+afterEach(() => d.cleanup());
+
+/** A fresh same-session MCP signal: what the MCP layer records on the run's own call. */
+const observe = (kind: 'session' | 'orca' = 'session') =>
+  kind === 'session'
+    ? d.sql
+        .prepare("UPDATE runs SET last_signal_at = ?, last_signal_kind = 'session' WHERE id = ?")
+        .run(d.clock.now().toISOString(), runId)
+    : d.sql
+        .prepare('UPDATE runs SET orca_presence_at = ? WHERE id = ?')
+        .run(d.clock.now().toISOString(), runId);
+const declare = (phase: string, check_in_minutes?: number) =>
+  d.write(worker, (w, s) =>
+    s.runs.declareActivity(w, {
+      run_id: runId,
+      phase,
+      ...(check_in_minutes ? { check_in_minutes } : {}),
+    } as never),
+  );
+
+/** The reading on Work, on the item page and on its epic's map; they must be identical. */
+function reading(id: string, epic: string | null = 'RCP-1'): CardActivity | null {
+  const work = d.services.views.work(d.read(), { scope: 'all', layout: 'board' } as never);
+  const onWork = work.items.find((i) => i.id === id)?.activity ?? null;
+  const onDetail = d.services.views.itemDetail(d.read(), { id }).card_activity ?? null;
+  expect(onDetail).toEqual(onWork);
+  if (epic) {
+    const onMap = d.services.views
+      .itemDetail(d.read(), { id: epic })
+      .children.find((c) => c.id === id)?.activity;
+    expect(onMap).toEqual(onWork);
+  }
+  return onWork;
+}
+
+const lines = (a: CardActivity | null) => ({
+  kind: a?.kind,
+  live: a?.live,
+  line1: a?.line1.text,
+  line2: a?.line2.map((p) => p.text),
 });
 
-const item = (id: string, run_state: 'live' | 'reported' | 'stale' | 'parked'): WorkItem =>
-  ({
-    id,
-    status: 'progress',
-    epic: 'DKT-1',
-    lead: lead(`run_${id}`, run_state),
-    wait: undefined,
-  }) as WorkItem;
-
-const epic = (): EpicCard =>
-  ({
-    id: 'DKT-1',
-    status: 'progress',
-    lead: lead('run_epic', 'reported'),
-    children: { total: 2, done: 0, by_status: { progress: 2 }, for_you: 0, queued: 0, blocked: 0 },
-  }) as EpicCard;
-
-const row = (
-  id: string,
-  run_state: AgentRow['run_state'],
-  lease: AgentRow['lease'] = 'held',
-  doing: string | null = 'Lead · Reviewing the source',
-): AgentRow =>
-  ({
-    row_kind: 'run',
-    run_id: id,
-    item_id: id === 'run_epic' ? 'DKT-1' : id.slice(4),
-    run_state,
-    lease,
-    doing,
-    client: 'codex',
-    label: 'worker',
-    last_signal_at: '2026-11-28T05:00:00Z',
-    producer: 'dkt-1-producer',
-  }) as AgentRow;
-
-const project = (items: WorkItem[], rows: AgentRow[], epics: EpicCard[] = [epic()]) =>
-  withCardActivity({ layout: 'board', items, epics } as WorkResponse, { rows } as AgentsResponse);
-
-describe('Work card activity', () => {
-  it('shows Live only for an exact live lead with a held lease and its reported action', () => {
-    const result = project(
-      [item('DKT-41', 'live')],
-      [row('run_DKT-41', 'live'), row('run_epic', 'reported')],
-    );
-    expect(result.items[0]?.activity).toMatchObject({
-      state: 'live',
-      action: 'Reviewing work',
-      actor: 'Lead',
+describe('the state matrix on Work, Map and item detail', () => {
+  it('live implementation: the live mark, its observed source and age', () => {
+    declare('implementing');
+    observe();
+    const a = reading('RCP-17');
+    expect(lines(a)).toEqual({
+      kind: 'live',
+      live: true,
+      line1: 'Live · Implementing',
+      line2: ['Session'],
     });
-    expect(result.epics[0]?.activity?.state).toBe('reported');
-    expect(result.epics[0]?.child_activity).toMatchObject({
-      state: 'live',
-      action: 'Child item: Reviewing work',
+    expect(a!.line2[0]!.age).toBe(d.clock.now().toISOString());
+    expect(a!.details.map((r) => r.label)).toEqual(
+      expect.arrayContaining(['Status', 'Observed', 'Declared', 'Docket checked']),
+    );
+  });
+
+  it('live checks with a check-in: Orca presence is observed too, and the next check-in shows', () => {
+    declare('checks', 10);
+    observe('orca');
+    const a = reading('RCP-17');
+    expect(lines(a)).toEqual({
+      kind: 'live',
+      live: true,
+      line1: 'Live · Running checks',
+      line2: ['Orca', 'next'],
+    });
+    expect(a!.line2[1]!.clock).toBe(new Date(d.clock.now().getTime() + minutes(10)).toISOString());
+  });
+
+  it('a quiet declared CI wait is named with its source and check-in, without the live mark', () => {
+    declare('ci', 20);
+    d.clock.advance(minutes(5));
+    const a = reading('RCP-17');
+    expect(lines(a)).toEqual({
+      kind: 'waiting',
+      live: false,
+      line1: 'Waiting for PR CI',
+      line2: ['Agent claim', 'check-in'],
+    });
+    expect(a!.line1.age).toBeDefined();
+  });
+
+  it('quiet work is unknown: the claim stays attributed, never Live and never "reported" alone', () => {
+    declare('implementing');
+    d.clock.advance(minutes(5));
+    const a = reading('RCP-17');
+    expect(lines(a)).toMatchObject({
+      kind: 'unknown',
+      live: false,
+      line1: 'Current activity unknown',
+    });
+    expect(a!.line2[0]!.text).toBe('Agent claim');
+    expect(JSON.stringify([a!.line1, a!.line2])).not.toMatch(/reported/i);
+  });
+
+  it('a handoff names the producer and its pickup; past it, the pickup is late', () => {
+    declare('handoff', 10);
+    d.clock.advance(minutes(3));
+    expect(lines(reading('RCP-17'))).toEqual({
+      kind: 'waiting',
+      live: false,
+      line1: 'Waiting on producer',
+      line2: ['Agent claim', 'pickup'],
+    });
+    d.clock.advance(minutes(12));
+    const late = reading('RCP-17');
+    expect(lines(late)).toEqual({
+      kind: 'overdue',
+      live: false,
+      line1: 'Waiting on producer',
+      line2: ['Agent claim', 'pickup late'],
+    });
+    expect(late!.details.find((r) => r.label === 'Action')?.text).toContain(
+      'Producer or coordinator',
+    );
+  });
+
+  it('a deliberate hold names who moves it and has no live mark, even right after a signal', () => {
+    observe();
+    d.write(worker, (w, s) =>
+      s.runs.park(w, {
+        run_id: runId,
+        reason: 'C:\\Users\\private ghp_secret123 waiting',
+        waiting_on: { orchestrator: true },
+      } as never),
+    );
+    const a = reading('RCP-17');
+    expect(lines(a)).toEqual({
+      kind: 'on_hold',
+      live: false,
+      line1: 'On hold · coordinator',
+      line2: ['Docket', 'coordinator next'],
+    });
+    expect(JSON.stringify(a)).not.toMatch(/private|ghp_secret|worker-1/);
+  });
+
+  it('a question for the owner is a hold', () => {
+    expect(lines(reading('DOC-4', null))).toEqual({
+      kind: 'on_hold',
+      live: false,
+      line1: 'On hold · question for owner',
+      line2: ['Docket', 'owner next'],
     });
   });
 
-  it('keeps a recent report and an expired live lease out of Live', () => {
-    const result = project(
-      [item('DKT-41', 'reported'), item('DKT-42', 'live')],
-      [row('run_DKT-41', 'reported'), row('run_DKT-42', 'live', 'expired')],
-    );
-    expect(result.items[0]?.activity?.state).toBe('reported');
-    expect(result.items[1]?.activity?.state).toBe('stale');
-  });
-
-  it('shows stale, parked, explicit waits and missing evidence truthfully', () => {
-    const parked = item('DKT-42', 'parked');
-    const waiting = {
-      ...item('DKT-43', 'reported'),
-      lead: null,
-      wait: {
-        kind: 'queued',
-        reason: null,
-        after: 'DKT-42',
-        more: 0,
-        on: null,
-        text: 'Waits for DKT-42',
-      },
-    };
-    const result = project(
-      [item('DKT-41', 'stale'), parked, waiting as WorkItem, item('DKT-44', 'live')],
-      [
-        row('run_DKT-41', 'stale'),
-        row('run_DKT-42', 'parked', 'paused', 'Parked · waiting on the coordinator'),
-      ],
-    );
-    expect(result.items.map((i) => i.activity?.state)).toEqual([
-      'stale',
-      'waiting',
-      'waiting',
-      'unknown',
-    ]);
-    expect(result.items[2]?.activity?.action).toBe('Queued behind another item');
-    expect(result.items[1]?.activity?.action).toBe('Work is paused');
-  });
-
-  it('classifies free-form activity and waits without copying secrets, paths or identifiers', () => {
-    const secret = 'ghp_exampleSecret123';
-    const path = 'C:\\Users\\private\\notes.txt';
-    const privateId = 'run_private_identifier';
-    const live = {
-      ...item('DKT-41', 'live'),
-      lead: { ...lead('run_DKT-41', 'live'), label: `${path} ${privateId}` },
-    } as WorkItem;
-    const blocked = {
-      ...item('DKT-43', 'reported'),
-      lead: null,
-      producer: { name: `${secret} ${privateId}`, between_workers: false },
-      wait: {
-        kind: 'held',
-        reason: 'decision',
-        after: 'DKT-42',
-        more: 0,
-        on: 'DKT-42',
-        text: `Waiting for ${path} ${secret} ${privateId}`,
-      },
-    } as WorkItem;
-    const result = project(
-      [live, item('DKT-42', 'parked'), blocked],
-      [
-        {
-          ...row('run_DKT-41', 'live', 'held', `Lead · Reviewing ${path} ${secret} ${privateId}`),
-          producer: secret,
-        },
-        row('run_DKT-42', 'parked', 'paused', `Parked · ${path} ${secret} ${privateId}`),
-      ],
-    );
-    const projected = JSON.stringify({
-      items: result.items.map((entry) => entry.activity),
-      epics: result.epics.map((entry) => [entry.activity, entry.child_activity]),
+  it('an ordinary dependency is Queued and names what moves next', () => {
+    expect(lines(reading('RCP-16'))).toEqual({
+      kind: 'queued',
+      live: false,
+      line1: 'Queued · after RCP-19 +1',
+      line2: ['Docket', 'RCP-19 next'],
     });
-    expect(result.items.map((entry) => entry.activity?.action)).toEqual([
-      'Reviewing work',
-      'Work is paused',
-      'Waiting for an owner decision',
-    ]);
-    for (const sensitive of [secret, path, privateId]) expect(projected).not.toContain(sensitive);
   });
 
-  it('keeps typed parked waits and ready-to-resume distinct on Work cards and rows', () => {
-    const parked = (
-      id: string,
-      waiting_on: { orchestrator?: boolean; person?: boolean; items?: string[] },
-      resume_ready = false,
-    ): WorkItem =>
-      ({
-        ...item(id, 'parked'),
-        lead_parked: {
-          waiting_on,
-          resume_ready,
-          since: '2026-11-28T05:00:00Z',
-        },
-      }) as WorkItem;
-    const items = [
-      parked('DKT-41', { orchestrator: true }),
-      parked('DKT-42', { items: ['DKT-99'] }, true),
-      parked('DKT-43', { person: true }),
-      parked('DKT-44', { items: ['DKT-88'] }),
-    ];
-    for (const layout of ['board', 'list'] as const) {
-      const result = withCardActivity(
-        { layout, items, epics: [] } as unknown as WorkResponse,
-        {
-          rows: items.map((entry) =>
-            row(`run_${entry.id}`, 'parked', 'paused', 'Parked · secret C:\\private'),
-          ),
-        } as AgentsResponse,
-      );
-      expect(result.items.map((entry) => entry.activity?.action)).toEqual([
-        'Waiting on the coordinator',
-        'Ready to resume',
-        'Waiting on a person',
-        'Waiting on another item',
-      ]);
-      expect(JSON.stringify(result.items.map((entry) => entry.activity))).not.toContain('DKT-99');
-    }
+  it('an actionable dependency problem is Blocked with who triages it', () => {
+    expect(lines(reading('DOC-7', null))).toEqual({
+      kind: 'blocked',
+      live: false,
+      line1: 'Blocked · blocker loop',
+      line2: ['Docket', 'producer next'],
+    });
+  });
+
+  it('a claim with no evidence since is unknown, and an ended run leaves no live mark', () => {
+    d.clock.advance(minutes(40));
+    expect(lines(reading('RCP-17'))).toMatchObject({
+      kind: 'unknown',
+      live: false,
+      line1: 'Current activity unknown',
+      line2: ['No fresh source'],
+    });
+    d.write(worker, (w, s) =>
+      s.runs.finish(w, { run_id: runId, result: 'finished', summary: 'done' } as never),
+    );
+    const after = reading('RCP-17');
+    expect(after?.live ?? false).toBe(false);
+  });
+
+  it('a review with no lead waits on the owner', () => {
+    expect(lines(reading('RCP-12'))).toEqual({
+      kind: 'waiting',
+      live: false,
+      line1: 'Waiting on owner review',
+      line2: ['Docket', 'owner next'],
+    });
+  });
+
+  it('a pending CI run alone never makes the card live', () => {
+    declare('ci', 20);
+    d.clock.advance(minutes(5));
+    // The GitHub source may report a pending run; only an agent observation earns live.
+    const a = reading('RCP-17');
+    expect(a?.live).toBe(false);
+    expect(a?.kind).toBe('waiting');
   });
 });
