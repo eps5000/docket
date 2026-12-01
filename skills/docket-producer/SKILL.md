@@ -89,6 +89,7 @@ Something better settled while building? Name it as a **known gap** (`update_ite
   - `run.wait_flagged`: a wait has no next step, or needs an owner decision nobody asked for. Fix that;
   - `run.resume_ready`: its blockers cleared. Tell that dispatch to continue;
   - a stale or interrupted claim: read `recovery_report`, then recover it as `docket-coordinator` says;
+  - your ticket held by a stale claim: `release_lead { id, run_id, reason, take_over: true }`, then do what its result says;
   - a QA bug report or new ticket in your epic: route bug investigation, then triage it (§8).
 - **Every wait names what's owed and who owes it,** in `waiting_on` and a plain reason. For a coordinator-only wait, name the external event, actor and deadline in `waiting_on.wake`; the coordinator's parked-workers reference explains the relay and custody report. Every listed item must clear, so a report on one ticket alone does not wake the producer.
 - **Own every blocker:** shape, dispatch or ask.
