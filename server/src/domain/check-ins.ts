@@ -12,7 +12,8 @@
  *   prompt (`check_in_overdue`). A missed handoff (`phase: 'handoff'`, the
  *   producer next) that nobody has acted on since it was declared is a
  *   confirmed missed pickup (`missed_pickup`): the ticket is Blocked until
- *   its triage owner acts.
+ *   its triage owner acts. Any work on the ticket by another agent or the
+ *   owner (a note, a claim, a status change) is the pickup, and clears it.
  * - **Clears by itself.** Both are derived on read from the run's current
  *   reading: a new signal, a revised check-in, an explicit handoff, a park or
  *   the run's end clears them, with nothing stored to go stale.
@@ -154,8 +155,10 @@ export function overdueCheckIns(
     if (paused.get(run.project_key)) continue;
     const declared = reading.declared;
     const due_at = declared.due_at!;
-    const pickup =
-      declared.next_actor === 'producer' && !pickedUp.get(run.item_id, declared.at, run.id);
+    // A handoff is the producer's to pick up: once anyone else works on the ticket, it has been.
+    const handoff = declared.next_actor === 'producer';
+    if (handoff && pickedUp.get(run.item_id, declared.at, run.id)) continue;
+    const pickup = handoff;
     const producer = run.epic_id ? producerPresence(db, run.epic_id, now) : null;
     out.push({
       run,

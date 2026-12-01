@@ -33,6 +33,11 @@
  *   the lease sweep, so a live agent continues and a dead one ends by lease
  *   expiry. A deadline that passed while Docket was down is handled at boot.
  *
+ * - **Overdue check-ins** (DKT-136; BUILD_SPEC §5.52), on the two-minute
+ *   run-activity tick: one `run.check_in_overdue` per run and declared
+ *   check-in that passed, which wakes the producer and the relay. The routed
+ *   Problems themselves are derived on read.
+ *
  * - **The drift check** (owner decision 30; BUILD_SPEC §5.19), at startup and
  *   every `DOCKET_DRIFT_CHECK_INTERVAL`: each push install's location is
  *   read (never written) and compared with its manifest; see
