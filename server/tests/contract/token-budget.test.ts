@@ -48,6 +48,10 @@ export const BEFORE_TEXT = 12_990;
  * DKT-143 adds link_items.reason (required for relates) and trims that tool's
  * description. Measured text-only: 12,412 → 12,419 (+7); structured:
  * 16,633 → 16,645 (+12). The caps stay 12,430 / 16,655.
+ *
+ * DKT-153 (DKT-151 T1) adds only the get_digest `planning_requested` output
+ * field. Measured text-only: 12,419 → 12,419 (unchanged); structured:
+ * 16,645 → 16,655 (+10), at the structured cap. The caps stay 12,430 / 16,655.
  */
 const STRUCTURED_BUDGET = 16_655;
 const TEXT_BUDGET = 12_430;
