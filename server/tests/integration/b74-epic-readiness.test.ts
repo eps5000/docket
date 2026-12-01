@@ -283,24 +283,31 @@ describe('the epic start check', () => {
     },
   );
 
-  it('a ticket may start under a fully shaped Planning epic, which stays Planning', () => {
+  it('an implementation ticket cannot start under a fully shaped Planning epic', () => {
     const { epic, tickets } = epicWith('planning', 'ready');
-    d.write(worker, (w, s) => s.runs.claim(w, { id: tickets[0]!, agent_label: 'implementer' }));
+    d.fails(
+      worker,
+      (w, s) => s.runs.claim(w, { id: tickets[0]!, agent_label: 'implementer' }),
+      'epic_not_ready',
+    );
     expect(status(epic)).toBe('planning');
-    expect(status(tickets[0]!)).toBe('progress');
+    expect(status(tickets[0]!)).toBe('ready');
   });
 
   it.each(['claim', 'set_status'] as const)(
-    'a ticket %s starts under a Planning epic with an Inbox sibling',
+    'an implementation ticket %s is refused under a Planning epic with an Inbox sibling',
     (route) => {
       const { epic, tickets } = epicWith('planning', 'ready', 'inbox');
       claim(epic, planner);
-      d.write(worker, (w, s) =>
-        route === 'claim'
-          ? s.runs.claim(w, { id: tickets[0]!, agent_label: 'implementer' })
-          : s.items.setStatus(w, { id: tickets[0]!, status: 'progress' }),
+      d.fails(
+        worker,
+        (w, s) =>
+          route === 'claim'
+            ? s.runs.claim(w, { id: tickets[0]!, agent_label: 'implementer' })
+            : s.items.setStatus(w, { id: tickets[0]!, status: 'progress' }),
+        'epic_not_ready',
       );
-      expect(status(tickets[0]!)).toBe('progress');
+      expect(status(tickets[0]!)).toBe('ready');
       expect(status(epic)).toBe('planning');
     },
   );

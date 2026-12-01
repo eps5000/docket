@@ -1,6 +1,6 @@
 # Workflow (Docket default 1.0)
 
-Project rules for agents. The owner edits them and approves agent proposals. Detail: the constitution (`<path, set at onboarding>`) and `docket-*` skills. Current owner instructions and recorded decisions resolve conflicts.
+Project rules for agents. The owner edits and approves proposals. See the constitution (`<path, set at onboarding>`) and `docket-*` skills. Owner instructions and decisions resolve conflicts.
 
 ## Switches
 
@@ -34,13 +34,13 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 - **Acceptance criteria** must be finishable by their ticket. One needing another ticket's deploy or switch belongs there or is a known gap.
 - **Agent checks** (`set_checks`) hold verifiable steps and evidence.
 - **Human review** holds owner-only judgment. Use it for substantial UI (owner needs to feel the journey; not a small copy/style fix), a relatively complex feature (owner must judge the whole behavior; not many straightforward tickets), or personal risk (owner must decide the consequence; not agent-verifiable risk). If several fit, record the first in that order. No reason means no review, including for a Release. A moved step becomes an agent check. Declared items stay protected.
-- **No silent gaps.** Record every unfixed, deferred or accepted issue, at any severity, on its ticket with why or when settled. Record false findings with the reason.
+- **No silent gaps.** Record every unfixed, deferred or accepted issue, at any severity, on its ticket with why or when settled; explain false findings.
 - **Agents never remove** owner-set criteria or human review to close a ticket. Move them to a ticket that can do them or report a partial exit. A proposed review move names its replacement agent check for owner decision.
 
 ## Scope and Ready
 
 - **Scope is the owner's.** The owner sets outcome and boundary; an added outcome needs `ask_owner` (add, defer or drop). Splits, rollouts and bugs within it aren't new scope.
-- **Ready authority** (Switches): `producer` lets the producer ready a checked ticket; others draft in Planning. `owner` reserves Ready; `planners` also allows planners. The owner may always move work.
+- **Ready authority** (Switches): only the owner moves an Epic to Ready. `producer` lets its producer ready a checked ticket; others draft in Planning. `owner` reserves ticket Ready; `planners` also allows planners.
 - **Readiness check:** before Ready, a read-only verifier who didn't write the ticket checks outcome, criteria, evidence, review, shared changes, links, outputs, size, questions and gaps. One note records pass or gaps. For Exploration check the question, time box and decision fed. The creator never readies alone.
 
 ## Roles and limits
@@ -48,15 +48,15 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 - **Owner:** sets outcomes and scope, makes irreversible and product calls, performs declared human review.
 - **Producer:** owns one epic. Shapes through planners, readies, dispatches, triages, integrates and runs the Release. Does not implement or investigate its epic's tickets, add scope, or act on another epic. *Solo mode*, where it works tickets because no agent can start, requires `Solo mode: on`.
 - **Planner:** shapes tickets in Planning. Doesn't implement; readies only if Ready authority allows.
-- **Implementer:** one ticket, one claim, one worktree, through merge, deploy and Done. Fixes review findings on the same PR. Stays in declared files; asks for a split if work grows past a day.
-- **Verifier:** read-only. Reviews the exact head, the deployed build or a ticket's readiness. Reports to the implementer (to the producer for readiness and integrated checks) and may file a distinct defect as an Inbox bug. Changes no code, claim, status, check or label.
+- **Implementer:** owns one ticket, claim and worktree through merge, deploy and Done. Fixes its PR review findings; stays in declared files; asks for a split past a day. Stops when its ticket is done; never starts another ticket, producer role or epic.
+- **Verifier:** read-only. Reviews exact head, deployed build or ticket readiness. Reports to implementer (producer for readiness/integrated checks); may file a distinct defect as an Inbox bug. Changes no code, claim, status, check or label.
 - **Investigator:** reproduces a bug for the producer, collects red evidence and recommends triage. Does not fix, ready, reprioritise or close it.
 - **Coordinator:** dispatch, recovery, scarce shared resources and relays across epics. Does not produce epics, implement or answer for the owner.
 
 ## Size and work in progress
 
 - A ticket is about 1-2 hours of hands-on work and one PR of at most about 1,500 changed lines, not counting generated files. Don't split one journey by layer to look parallel; split the outcome in Docket.
-- **Start every Startable ticket** whose files don't collide with active work. The only limit is resources: Docket's run admission limit when it reports one, otherwise at most 4 active runs per epic (parked ones don't count), set by Switches' Epic run cap.
+- **Start every Startable ticket** without a file collision, limited by resources: Docket's admission limit, else the Epic run cap (parked runs don't count).
 - Steps inside a ticket are its checklist, not new tickets.
 
 ## Parking and waits
@@ -67,7 +67,7 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 
 ## Epic boundaries and shared changes
 
-- Act only on your own epic. Work, deploys or host operations for another epic go to its producer or the coordinator.
+- Act only on your own epic or ticket; send other work, deploys or host operations to its producer or the coordinator. Until DKT-118, only Design and Exploration tickets start before their epic is Ready or In progress.
 - Declare shared parts before Ready. On `seam_conflict`, pick other work.
 - **A shared change belongs to the epic that needs it now,** sized to what it needs now. Don't prebuild for epics still in design.
 - **Add, don't change:** feature work only adds tables, fields and endpoints. Renames, removals and meaning changes get their own later ticket.
@@ -83,7 +83,7 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 ## Decisions
 
 - Record conventions an epic's workers must share with `publish_decision`, scoped narrowly.
-- An owner instruction relayed through an agent is recorded as a decision, saying it was relayed, before anyone acts on it; the owner confirms it.
+- An owner instruction relayed through an agent is recorded as an unverified decision; no one acts on it until the owner confirms it.
 
 ## Release and epic close
 

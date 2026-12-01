@@ -5,9 +5,9 @@ description: Work one Docket item end to end through the docket MCP server. Cove
 
 # Working a Docket item
 
-Docket enforces claims, dependencies and review gates for you. This skill is the **efficient order of calls** and the habits that keep your runs cheap and recoverable. Rare paths live in reference files: read one only when the table at the end says so.
+Docket enforces claims, dependencies and review gates. Work one item; read a reference only when its gate says so.
 
-The project's **Workflow notes** decide what this project allows (who moves work to Ready, human review, branch naming, the checks to run); they start as Docket's default. `get_context` gives them as `workflow:`, and the switches in force as `rules:`; the repo's `AGENTS.md` / `CLAUDE.md` points you there. Where they differ from this skill, they decide.
+**Workflow notes** decide what this project allows (Ready moves, review, branches and checks). `get_context` gives them as `workflow:` and the switches as `rules:`; the repo's `AGENTS.md` / `CLAUDE.md` points you there. They govern conflicts with this skill.
 
 **Asked to onboard a repo or set up a project?** That isn't item work: call `onboard_project` and follow the guide it returns.
 
@@ -121,6 +121,8 @@ Don't edit installed files (this skill, its references, the Docket section of `A
 ## Don't
 
 - Work on an item you haven't claimed, or one someone else holds.
+- Start another ticket or epic after yours; stay inside the assigned item. Only Design and Exploration tickets start before their epic is Ready or In progress.
+- Present relayed owner words as verified; record the relay and wait for owner confirmation.
 - Create tickets for checklist steps.
 - Move items to Ready unless the project rules allow it.
 - Leave a dev server, session or container running without declaring it.
