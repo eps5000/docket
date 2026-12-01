@@ -113,7 +113,7 @@ describe('a missed check-in reaches the producer within two minutes', () => {
     const [p] = mine(v.agent_problems);
     expect(p).toMatchObject({
       kind: 'check_in_overdue',
-      id: `check_in_overdue:${runId}`,
+      id: `check_in_overdue:${runId}:${due}`,
       run_id: runId,
       reached_you: null,
     });
@@ -176,6 +176,35 @@ describe('a missed check-in reaches the producer within two minutes', () => {
     expect(kinds(v.agent_problems)).toEqual(['check_in_overdue']);
   });
 
+  it('a CI wait longer than STALE_AFTER stays calm inside its check-in: no stale run for the owner', () => {
+    declare('ci', 45);
+    d.clock.advance(minutes(35)); // silent 35 minutes, past STALE_AFTER, inside the check-in
+    let v = view();
+    expect(kinds(v.problems)).toEqual([]);
+    expect(kinds(v.agent_problems)).toEqual([]);
+    expect(tick()).toEqual([]);
+    // Past the check-in it is the producer's overdue check-in, still not the owner's stale run.
+    d.clock.advance(minutes(11));
+    recordProducer();
+    v = view();
+    expect(kinds(v.problems)).toEqual([]);
+    expect(kinds(v.agent_problems)).toEqual(['check_in_overdue']);
+  });
+
+  it('acknowledging one missed check-in never hides a later one on the same run', () => {
+    declare('ci', 10);
+    d.clock.advance(minutes(11));
+    const [first] = mine(view().agent_problems);
+    d.write(OWNER, (w, s) => s.problems.acknowledge(w, { problem_id: first!.id! }));
+    expect(kinds(view().acknowledged)).toEqual(['check_in_overdue']);
+    heartbeat();
+    declare('ci', 10);
+    d.clock.advance(minutes(11));
+    const v = view();
+    expect(kinds(v.agent_problems)).toEqual(['check_in_overdue']);
+    expect(mine(v.agent_problems)[0]!.id).not.toBe(first!.id);
+  });
+
   it('reaches the owner once it stays unresolved for the producer grace', () => {
     declare('ci', 20);
     d.clock.advance(minutes(21));
@@ -231,6 +260,20 @@ describe('who acts: producer present, absent, stale and recovered', () => {
     );
   });
 
+  it('a coordinator-only route reaches the owner once unresolved for the grace', () => {
+    claim({ coordinator: true });
+    declare('ci', 20);
+    d.clock.advance(minutes(21));
+    const [p] = mine(view().agent_problems);
+    expect(p!.explanation!.who_text).toBe(`Your coordinator (${CO})`);
+    d.clock.advance(minutes(30));
+    const [owner] = mine(view().problems);
+    expect(owner).toMatchObject({
+      kind: 'check_in_overdue',
+      reached_you: 'Not handled by an agent for 30 minutes',
+    });
+  });
+
   it('recovered: the producer coming back takes it over from the owner', () => {
     recordProducer(new Date(d.clock.now().getTime() - minutes(120)).toISOString());
     claim();
@@ -270,7 +313,10 @@ describe('a handoff nobody picks up is Blocked with a triage owner', () => {
     expect(alerts()[0]!.data).toMatchObject({ pickup: true });
     expect(alerts()[0]!.summary).toContain('handoff not picked up');
     const [p] = mine(view().agent_problems);
-    expect(p).toMatchObject({ kind: 'missed_pickup', id: `missed_pickup:${runId}` });
+    expect(p).toMatchObject({
+      kind: 'missed_pickup',
+      id: `missed_pickup:${runId}:${String(alerts()[0]!.data.due_at)}`,
+    });
     expect(p!.reason).toMatch(/^Blocked: handoff not picked up · handoff check-in due/);
     expect(p!.explanation).toMatchObject({ who: 'agent', who_text: `The producer (${PRODUCER})` });
     expect(p!.explanation!.what).toContain(`${ITEM} is Blocked`);
@@ -281,6 +327,33 @@ describe('a handoff nobody picks up is Blocked with a triage owner', () => {
     );
     expect(kinds(view().agent_problems)).toEqual([]);
     expect(kinds(view().problems)).toEqual([]);
+  });
+
+  it('a picked-up handoff leaves no stale run for the owner while the lead keeps its lease', () => {
+    declare('handoff', 10);
+    d.clock.advance(minutes(5));
+    d.write(d.agent('claude', { label: PRODUCER }), (w, s) =>
+      s.evidence.addNote(w, { id: ITEM, text: 'Picked up.' }),
+    );
+    d.clock.advance(minutes(30)); // the lead silent 35 minutes, past STALE_AFTER
+    recordProducer();
+    const v = view();
+    expect(kinds(v.problems)).toEqual([]);
+    expect(kinds(v.agent_problems)).toEqual([]);
+  });
+
+  it('an unanswered missed pickup reaches the owner after the grace, producer present', () => {
+    declare('handoff', 10);
+    d.clock.advance(minutes(11));
+    expect(kinds(view().agent_problems)).toEqual(['missed_pickup']);
+    d.clock.advance(minutes(28));
+    recordProducer();
+    d.clock.advance(minutes(2));
+    const [p] = mine(view().problems);
+    expect(p).toMatchObject({
+      kind: 'missed_pickup',
+      reached_you: 'Not handled by an agent for 30 minutes',
+    });
   });
 
   it("an explicit handoff before the check-in replaces the worker's overdue wait", () => {
@@ -314,6 +387,15 @@ describe('failed work reads Blocked with a triage owner', () => {
     expect(p!.reason).toContain('Blocked · next: rcp-1-producer');
     expect(p!.explanation).toMatchObject({ who: 'agent', who_text: `The producer (${PRODUCER})` });
     expect(p!.explanation!.what).toContain('Blocked until someone triages it');
+
+    // Unresolved for the grace while the producer is around: the owner sees it.
+    d.clock.advance(minutes(29));
+    recordProducer();
+    d.clock.advance(minutes(1));
+    expect(mine(view().problems)[0]).toMatchObject({
+      kind: 'failed_run',
+      reached_you: 'Not handled by an agent for 30 minutes',
+    });
 
     d.sql.prepare('UPDATE items SET producer = NULL, producer_at = NULL WHERE id = ?').run(EPIC);
     const [owner] = mine(view().problems);

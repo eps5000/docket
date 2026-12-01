@@ -126,6 +126,23 @@ export function overdueCheckIns(
   config: Config,
   items?: ReadonlySet<string>,
 ): OverdueCheckIn[] {
+  return checkInScan(db, now, config, items).overdue;
+}
+
+/**
+ * One pass over the declared check-ins. `overdue`: as `overdueCheckIns`.
+ * `calm`: runs that are quiet as declared, so their silence is no stale run
+ * for the owner: a declared wait inside its check-in (CI may take longer
+ * than `DOCKET_STALE_AFTER`), or a handoff someone has picked up. A check-in
+ * never extends the lease, so a run that never speaks again still ends by
+ * lease expiry, with the usual recovery.
+ */
+export function checkInScan(
+  db: Db,
+  now: string,
+  config: Config,
+  items?: ReadonlySet<string>,
+): { overdue: OverdueCheckIn[]; calm: Set<string> } {
   const rows = db.sqlite
     .prepare(
       `SELECT r.*, i.project_key AS project_key, i.epic_id AS epic_id FROM runs r
@@ -145,10 +162,12 @@ export function overdueCheckIns(
        AND ${workEventSql('e')} LIMIT 1`,
   );
   const out: OverdueCheckIn[] = [];
+  const calm = new Set<string>();
   for (const run of rows) {
     if (items && !items.has(run.item_id)) continue;
     if (leaseExpired(run, now)) continue;
     const reading = currentActivityOf(run, windows, now);
+    if (reading.state === 'expected_wait') calm.add(run.id);
     if (reading.state !== 'overdue' || !reading.declared?.due_at) continue;
     if (!paused.has(run.project_key))
       paused.set(run.project_key, projectPause(db, run.project_key) !== null);
@@ -157,7 +176,10 @@ export function overdueCheckIns(
     const due_at = declared.due_at!;
     // A handoff is the producer's to pick up: once anyone else works on the ticket, it has been.
     const handoff = declared.next_actor === 'producer';
-    if (handoff && pickedUp.get(run.item_id, declared.at, run.id)) continue;
+    if (handoff && pickedUp.get(run.item_id, declared.at, run.id)) {
+      calm.add(run.id);
+      continue;
+    }
     const pickup = handoff;
     const producer = run.epic_id ? producerPresence(db, run.epic_id, now) : null;
     out.push({
@@ -176,7 +198,7 @@ export function overdueCheckIns(
       }),
     });
   }
-  return out;
+  return { overdue: out, calm };
 }
 
 /** "ci check-in due 18:00 UTC (declared by dkt-136-implementer at 17:40 UTC)". */

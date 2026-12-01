@@ -155,7 +155,12 @@ import {
   type RecoveryConfig,
 } from './recovery-model.js';
 import { hostGitFactsFor, hostGitState } from './host-git.js';
-import { checkInRoute, checkInText, overdueCheckIns, type OverdueCheckIn } from './check-ins.js';
+import { checkInRoute, checkInScan, checkInText, type OverdueCheckIn } from './check-ins.js';
+
+const checkInsOf = (scan: ReturnType<typeof checkInScan>) => ({
+  checkIns: scan.overdue,
+  calmRuns: scan.calm,
+});
 import { producerPresence } from './epic-producer.js';
 import type { Config } from '../config.js';
 
@@ -489,8 +494,9 @@ interface ProblemsInput {
   config: RecoveryConfig & Pick<Config, 'producerGraceMs'>;
   /** Agent files changed outside Docket (decision 30), already scoped. */
   drift: Problem[];
-  /** DKT-136: lead runs whose declared check-in passed, already scoped and routed. */
+  /** DKT-136: lead runs whose declared check-in passed (scoped and routed), and runs quiet as declared. */
   checkIns: OverdueCheckIn[];
+  calmRuns: ReadonlySet<string>;
 }
 
 /** `RCP-12, RCP-13`, `the coordinator`, `a person`: what a parked run waits on. */
@@ -961,6 +967,7 @@ function problemsOf({
   config,
   drift,
   checkIns,
+  calmRuns,
 }: ProblemsInput): Problem[] {
   const { index, items, now } = s;
   const base = { related: [] as string[], link_id: null, run_id: null, resource_ids: [] };
@@ -978,7 +985,8 @@ function problemsOf({
     push({
       ...base,
       kind: o.pickup ? 'missed_pickup' : 'check_in_overdue',
-      id: `${o.pickup ? 'missed_pickup' : 'check_in_overdue'}:${o.run.id}`,
+      // One problem per check-in: acknowledging one never hides a later miss on the same run.
+      id: `${o.pickup ? 'missed_pickup' : 'check_in_overdue'}:${o.run.id}:${o.due_at}`,
       item_id: o.run.item_id,
       title: title(o.run.item_id),
       reason: `${o.pickup ? 'Blocked: handoff not picked up' : 'Check-in overdue'} · ${checkIn} · next: ${o.route.name ?? 'you'}`,
@@ -994,7 +1002,12 @@ function problemsOf({
 
   // Stale lead runs: unknown, never finished (Principle III).
   const staleRuns = runs.open.filter(
-    (r) => r.is_lead === 1 && !overdue.has(r.id) && displayRunState(r, s.windows, now) === 'stale',
+    (r) =>
+      r.is_lead === 1 &&
+      !overdue.has(r.id) &&
+      // DKT-136: quiet as declared (a wait inside its check-in, a picked-up handoff) isn't stale.
+      !calmRuns.has(r.id) &&
+      displayRunState(r, s.windows, now) === 'stale',
   );
   const rejected = new Map<string, string>();
   if (staleRuns.length > 0) {
@@ -1601,7 +1614,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
       backupTrouble: backupTroubleOf(r),
       config: deps.config,
       drift: driftProblems(r.db, s.inScope, scope === 'all'),
-      checkIns: overdueCheckIns(r.db, r.now, deps.config, new Set(s.items.keys())),
+      ...checkInsOf(checkInScan(r.db, r.now, deps.config, new Set(s.items.keys()))),
     });
     const radar = radarProblems(
       r.db,
