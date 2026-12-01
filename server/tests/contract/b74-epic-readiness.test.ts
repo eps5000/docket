@@ -76,11 +76,19 @@ describe('the epic start check over MCP (decision 58)', () => {
       ways_forward: ['shape', 'known_gaps', 'move', 'remove'],
     });
     sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(ticket);
-    const firstTicket = expectToolError(
+    const firstTicket = expectOk(
       await h.call('claim_lead', { id: ticket, agent_label: 'implementer' }, h.b),
+    );
+    expect((firstTicket.structured.item as { status: string }).status).toBe('progress');
+    expect(
+      (expectOk(await h.call('get_item', { id: epic })).structured.item as { status: string })
+        .status,
+    ).toBe('ready');
+    const stillHeld = expectToolError(
+      await h.call('set_status', { id: epic, status: 'progress', run_id: claim.structured.run_id }),
       'epic_not_ready',
     );
-    expect(firstTicket.details).toMatchObject({
+    expect(stillHeld.details).toMatchObject({
       epic,
       unshaped: [{ id: release, status: 'inbox' }],
     });

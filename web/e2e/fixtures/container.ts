@@ -89,14 +89,6 @@ export async function resetSeededContainer(): Promise<void> {
   ]);
   docker(['start', CONTAINER]);
   await waitReady();
-  // Sample RCP-2 predates generated Releases and is still Planning. Shape its
-  // generated Release and epic for unrelated ticket-start flows in this fixture.
-  const script =
-    "const D=require('better-sqlite3');const db=new D('/data/docket.db');" +
-    "db.prepare(\"UPDATE items SET status = 'ready' WHERE epic_id = 'RCP-2' AND type = 'Release' AND status = 'inbox'\").run();" +
-    "db.prepare(\"UPDATE items SET status = 'ready' WHERE id = 'RCP-2' AND status = 'planning'\").run();" +
-    'db.close();';
-  docker(['exec', '-w', '/app/server', CONTAINER, 'node', '-e', script]);
 }
 
 /**

@@ -75,7 +75,7 @@ import {
   projectPause,
   projectPausedError,
 } from './project-pause.js';
-import { assertEpicReady, startEpicForTicket } from './epic-readiness.js';
+import { startEpicForTicket } from './epic-readiness.js';
 import { WaitReader } from './wait.js';
 import { assertDesignCleared } from './design-review.js';
 import { checkProducerClaim, setProducerGraceMs } from './epic-producer.js';
@@ -809,12 +809,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       // Decision 39: an unapproved change to an approved design pauses this item, at any claim.
       assertDesignCleared(w.db, item, 'claim');
       const status = requireItem(w.db, item.id).status;
-      // A producer may hold a Planning or Ready epic to shape it. Starting a
-      // non-Exploration ticket in an unstarted epic still needs every ticket Ready.
-      if (item.epic_id && item.type !== 'Exploration') {
-        const epic = requireItem(w.db, item.epic_id);
-        assertEpicReady(w.db, epic);
-      }
+      // Ticket work may begin while its epic remains unstarted. The first
+      // ticket starts the parent only when its full start gate passes below.
       if (status === 'ready') {
         const deps2 = summary(w, item.id);
         if (deps2.blocked) {

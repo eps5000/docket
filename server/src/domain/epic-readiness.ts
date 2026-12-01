@@ -13,11 +13,12 @@
  * each was settled with `update_item known_gaps`.
  *
  * **The epic start check.** A producer can claim a Planning or Ready epic
- * without starting it. Moving it to In progress, or claiming a non-Exploration
- * ticket before it starts, is refused with `epic_not_ready` while any of its
- * non-archived tickets is in Inbox or Planning. An epic already In progress is
- * never blocked: resuming its claim works, and it shows "Started with N
- * unshaped tickets" instead. Ordinary tickets are unaffected.
+ * without starting it. Moving it to In progress is refused with
+ * `epic_not_ready` while any non-archived ticket is in Inbox or Planning.
+ * Ordinary ticket starts remain allowed; when the epic's full start gate
+ * passes, the first ticket also starts the epic in that same write. An epic
+ * already In progress is never blocked: resuming its claim works, and it
+ * shows "Started with N unshaped tickets" instead.
  */
 import {
   EPIC_WAYS_FORWARD,
@@ -540,9 +541,9 @@ export function epicNotReady(epic: Pick<ItemRow, 'id'>, unshaped: readonly Unsha
 }
 
 /**
- * Throw `epic_not_ready` when starting this epic: moving it to In progress,
- * or claiming a non-Exploration child while it has yet to start. A lead claim
- * on the epic itself is coordination, so it does not call this check.
+ * Throw `epic_not_ready` when explicitly starting this epic before its tickets
+ * are Ready. The opportunistic first-ticket start treats this as a reason to
+ * leave the epic unstarted, while the ticket itself proceeds.
  */
 export function assertEpicReady(db: Db, item: Pick<ItemRow, 'id' | 'type' | 'status'>): void {
   if (item.type !== 'Epic' || (item.status !== 'ready' && item.status !== 'planning')) return;
@@ -561,18 +562,27 @@ export function assertEpicReady(db: Db, item: Pick<ItemRow, 'id' | 'type' | 'sta
   }
 }
 
-/** Every explicit or implicit Ready epic start uses the same hold and dependency gates. */
-export function assertEpicStartAllowed(
+/** The shared gate for explicit and opportunistic first-ticket epic starts. */
+function epicStartRefusal(
   w: WriteContext,
   epic: ItemRow,
   windows: RunWindows,
   owner = false,
-): void {
-  assertEpicReady(w.db, epic);
-  assertDesignCleared(w.db, epic, 'start', owner);
+): ToolError | null {
+  try {
+    assertEpicReady(w.db, epic);
+    assertDesignCleared(w.db, epic, 'start', owner);
+  } catch (error) {
+    if (
+      error instanceof ToolError &&
+      (error.code === 'epic_not_ready' || error.code === 'design_review')
+    )
+      return error;
+    throw error;
+  }
   const blocked = summaryOf({ db: w.db, windows, now: w.now }, epic.id);
   if (blocked.blocked) {
-    throw new ToolError(
+    return new ToolError(
       'validation',
       `${epic.id} is blocked by ${blocked.blocked_by.join(', ')}. It can start once they clear.`,
       {
@@ -580,6 +590,17 @@ export function assertEpicStartAllowed(
       },
     );
   }
+  return null;
+}
+
+export function assertEpicStartAllowed(
+  w: WriteContext,
+  epic: ItemRow,
+  windows: RunWindows,
+  owner = false,
+): void {
+  const refusal = epicStartRefusal(w, epic, windows, owner);
+  if (refusal) throw refusal;
 }
 
 /** Start a Ready parent in the same write that starts its first ticket. */
@@ -590,16 +611,8 @@ export function startEpicForTicket(
 ): void {
   if (!ticket.epic_id || ticket.type === 'Exploration') return;
   const epic = requireItem(w.db, ticket.epic_id);
-  assertEpicReady(w.db, epic);
-  if (epic.status === 'planning') {
-    throw new ToolError(
-      'validation',
-      `${epic.id} is Planning. Move the epic to Ready before starting its first ticket.`,
-      { details: { epic: epic.id, status: epic.status } },
-    );
-  }
   if (epic.status !== 'ready') return;
-  assertEpicStartAllowed(w, epic, windows, w.actor.kind === 'owner');
+  if (epicStartRefusal(w, epic, windows, w.actor.kind === 'owner')) return;
   w.update('items', epic.id, { status: 'progress' });
   w.event({
     type: 'item.status_changed',

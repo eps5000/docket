@@ -82,7 +82,6 @@ import { producerHold } from './run-activity.js';
 import { splitItem } from './split.js';
 import {
   approveGaps,
-  assertEpicReady,
   assertGapsApproved,
   clearApproval,
   editGaps,
@@ -1029,9 +1028,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // Decision 61: not while a partial exit's items are left; the owner may close it anyway.
       if (to === 'done' && agent) assertNoItemsLeft(w.db, item, w.actor.run_id);
       if (from === 'ready' && to === 'progress') {
-        // Decision 58: an epic starts only when every ticket is at least Ready.
-        if (item.epic_id && item.type !== 'Exploration')
-          assertEpicReady(w.db, requireItem(w.db, item.epic_id));
+        // Decision 58: an explicit epic start is gated. A ticket may start
+        // under an unstarted epic and only starts it when its gate passes.
         if (item.type === 'Epic') assertEpicStartAllowed(w, item, windows(), !agent);
         else {
           assertDesignCleared(w.db, item, 'start', !agent);

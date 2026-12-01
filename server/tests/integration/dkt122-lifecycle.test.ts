@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { addProject, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
+import { addProject, startDomain, type Domain } from '../us1-helpers.js';
 import { decide, declare, newTicket, packetArgs } from '../us3-helpers.js';
 
 let d: Domain;
@@ -15,9 +15,17 @@ describe('DKT-122 lifecycle warnings and close gate', () => {
     'flags an unstarted epic with a %s child run while retaining its start gate',
     (runState) => {
       const epic = newTicket(d, { type: 'Epic' });
+      d.write(d.agent('codex'), (w, s) =>
+        s.items.create(w, {
+          project: 'RCP',
+          type: 'Task',
+          title: 'Unready sibling',
+          status: 'planning',
+          priority: 2,
+          epic: epic.id,
+        }),
+      );
       const child = newTicket(d, { epic: epic.id });
-      // Restore a historical inconsistent state: current claims start the epic atomically.
-      forceStatus(d, epic.id, 'ready');
       d.sql
         .prepare("UPDATE runs SET state = ?, last_signal_kind = 'session' WHERE id = ?")
         .run(runState, child.run_id);
