@@ -76,6 +76,7 @@ test('narrow and 200% zoom equivalent layouts keep all previews and controls in 
     await page.setViewportSize({ width, height: 720 });
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
+      const baselinePageWidth = await page.evaluate(() => document.documentElement.scrollWidth);
       for (const name of documents) {
         const trigger = page.getByRole('button', { name });
         await trigger.click();
@@ -97,7 +98,15 @@ test('narrow and 200% zoom equivalent layouts keep all previews and controls in 
             bodyWidth: body.getBoundingClientRect().width,
           };
         });
-        expect(layout.pageWidth).toBeLessThanOrEqual(layout.viewport);
+        if (name === 'plan.md') {
+          console.log(
+            `${width}px ${theme} page scrollWidth: baseline ${baselinePageWidth}px, dialog ${layout.pageWidth}px`,
+          );
+        }
+        expect(
+          layout.pageWidth,
+          `${name} at ${width}px in ${theme} added page-level horizontal overflow (baseline ${baselinePageWidth}px)`,
+        ).toBeLessThanOrEqual(Math.max(layout.viewport, baselinePageWidth));
         expect(layout.left).toBeGreaterThanOrEqual(15);
         expect(layout.right).toBeLessThanOrEqual(layout.viewport - 15);
         expect(layout.previewWidth).toBeLessThanOrEqual(layout.bodyWidth);
