@@ -171,7 +171,11 @@ export function AgentBar({ data }: { data: ItemDetailResponse }) {
   if (!lead || !run) {
     // Decision 45: a blocker nobody leads is exactly where "this frees a parked run" matters.
     const frees = data.waiting_runs ? <WaitingRunsLine waiting={data.waiting_runs} /> : null;
-    const activity = data.card_activity ? <CurrentActivityBlock data={data} /> : null;
+    // Ready items show their Queued, Blocked or Held wait in the banners already.
+    const activity =
+      data.card_activity && (item.status === 'progress' || item.status === 'review') ? (
+        <CurrentActivityBlock data={data} />
+      ) : null;
     if (item.status !== 'progress' && !frees && !activity)
       return <div className="agentbar-none">{live}</div>;
     const hold = item.producer_hold;

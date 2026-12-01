@@ -282,7 +282,8 @@ test.describe('the item page', () => {
 
     // No lead: a quiet line while In progress (RCP-18's run failed), nothing in Ready.
     await page.goto('/items/RCP-18');
-    await expect(bar).toHaveText('No agent on this');
+    await expect(bar.locator('[data-activity-line="1"]')).toHaveText('Current activity unknown');
+    await expect(bar.locator('[data-activity-line="2"]')).toHaveText('No agent on this');
     await page.goto('/items/RCP-16');
     await expect(page.getByRole('tabpanel')).toBeVisible();
     await expect(bar).toHaveCount(0);
