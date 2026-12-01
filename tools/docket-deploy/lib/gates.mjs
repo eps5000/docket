@@ -86,10 +86,11 @@ export async function runningContainers(sys) {
  */
 export async function readGates(sys, cfg, ctx = {}) {
   const facts = {};
+  const rule = ctx.stageOnly ? 'quiet' : cfg.runsRule;
   let census;
   try {
     facts.free_gib = Math.round((await freeRamGiB(sys)) * 100) / 100;
-    facts.heavy = cfg.runsRule === 'live' ? [] : await heavyProcesses(sys, cfg.heavyProcesses);
+    facts.heavy = rule === 'live' ? [] : await heavyProcesses(sys, cfg.heavyProcesses);
     facts.containers = await runningContainers(sys);
     census = await readCensus(sys, cfg.container, {
       windowS: cfg.agentWriteWindowS,
@@ -112,12 +113,14 @@ export async function readGates(sys, cfg, ctx = {}) {
   if (facts.heavy.length) holds.push(`heavy processes running: ${facts.heavy.join(', ')}`);
   holds.push(
     ...censusHolds(census, {
-      rule: cfg.runsRule,
+      rule,
       ownRun: ctx.ownRun,
       baseline: ctx.baseline,
       phase: ctx.phase,
       allowEndedRuns: ctx.allowEndedRuns,
       requireParked: ctx.requireParked,
+      skipOpenRuns: ctx.skipOpenRuns,
+      skipAgentWrites: ctx.skipAgentWrites,
       now: sys.now(),
     }),
   );
