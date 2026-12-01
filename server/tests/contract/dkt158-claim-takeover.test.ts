@@ -226,6 +226,23 @@ describe('a safe takeover (DKT-158)', () => {
     expect(err.details?.worktree).toMatchObject({ state: 'unknown', source: 'record' });
   });
 
+  it('a plain pushed report_commit after the holder’s old clean report still needs triage', async () => {
+    const s = await setup({ clean: true });
+    h!.server.clock.advance(2 * HOUR + MIN);
+    // A later plain report moves the lead's workspace record, but verifies nothing.
+    const other = await h!.connect({ name: 'claude-code', version: '1.0.6' });
+    expectOk(
+      await h!.call(
+        'report_commit',
+        { id: 'RCP-16', sha: SHA2, branch: BRANCH, pushed: true },
+        other,
+      ),
+    );
+    expectRefused(await takeOver(await s.producer()), 'takeover_needs_triage', [
+      'unknown_worktree',
+    ]);
+  });
+
   it('refuses exit and release_story with take_over', async () => {
     const s = await setup();
     h!.server.clock.advance(2 * HOUR + MIN);

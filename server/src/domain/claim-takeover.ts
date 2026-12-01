@@ -46,7 +46,7 @@ import {
 } from './model.js';
 import { auditFreshAt, PARKED_AUDIT_FRESH_MS } from './orca-audit-freshness.js';
 import { openPacketOf } from './packets.js';
-import { parseJson, treeKey, workspaceFacts } from './recovery-model.js';
+import { parseJson, storedWorkspace, treeKey, workspaceFacts } from './recovery-model.js';
 import type { WriteContext } from './write.js';
 
 /** Each condition a takeover can fail, in the order a refusal names them (the tie-break). */
@@ -132,7 +132,9 @@ function worktreeOf(w: WriteContext, holder: RunRow, item: ItemRow, lastSignal: 
     };
   }
   const head = ws.head_sha ?? null;
-  const verified = !!ws.updated_at && ms(ws.updated_at) > ms(lastSignal);
+  // Only a triage agent's clean report stamps this; a plain report_commit moving the record doesn't.
+  const stamp = storedWorkspace(holder)?.clean_verified_at;
+  const verified = !!stamp && ms(stamp) > ms(lastSignal);
   const state =
     ws.dirty === true
       ? 'dirty'

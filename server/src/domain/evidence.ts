@@ -41,7 +41,10 @@ import type { WriteContext } from './write.js';
 function moveWorkspace(
   w: WriteContext,
   run: RunRow | undefined,
-  patch: Pick<StoredWorkspace, 'head_sha' | 'pushed_sha' | 'dirty' | 'branch'>,
+  patch: Pick<
+    StoredWorkspace,
+    'head_sha' | 'pushed_sha' | 'dirty' | 'branch' | 'clean_verified_at'
+  >,
 ): void {
   if (!run) return;
   const ws: StoredWorkspace = { ...(storedWorkspace(run) ?? {}), ...patch, updated_at: w.now };
@@ -183,6 +186,7 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
           pushed_sha: sha,
           dirty: false,
           branch: input.branch!,
+          clean_verified_at: w.now,
         });
         w.event({
           type: 'commit.reported',
