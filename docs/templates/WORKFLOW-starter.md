@@ -55,35 +55,36 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 
 ## Size and work in progress
 
-- A ticket is about 1-2 hours of hands-on work and one PR of at most about 1,500 changed lines, not counting generated files. Don't split one journey by layer to look parallel; split the outcome in Docket.
+- A ticket is about 1-2 hours of work and one PR of at most about 1,500 changed lines, generated files aside. Never split one journey by layer; split the outcome in Docket.
 - **Start every Startable ticket** without a file collision, limited by resources: Docket's admission limit, else the Epic run cap (parked runs don't count).
 - Steps inside a ticket are its checklist, not new tickets.
 
 ## Parking and waits
 
 - **Parked means the work itself has stopped** for a real dependency, prerequisite or decision. `park_run` names what is owed and who owes it.
-- CI or tests running, and reviewing their results, is still In progress: stay live and leave a short note.
-- A question holds only the work that depends on it. Before escalating a blocker, verify the link and reason, Docket's actual gate, or a read-only verifier; state why it blocks with evidence. A `relates` link never blocks. Keep everything else moving.
+- CI or tests running is still In progress: stay live and leave a short note.
+- **Keeping tickets moving is critical.** Never idle-wait on a ticket held by another claimant, parked run or stale lease: verify holder, since when and last signal; ask the owner at once to release it.
+- A question holds only the work that depends on it. Verify a blocker (link, Docket's gate or a read-only verifier) and give why and evidence before escalating. A `relates` link never blocks. Keep everything else moving.
 
 ## Epic boundaries and shared changes
 
 - Act only on your own epic or ticket; send other work, deploys or host operations to its producer or the coordinator. Until DKT-118, only Design and Exploration tickets start before their epic is Ready or In progress.
 - Declare shared parts before Ready. On `seam_conflict`, pick other work.
 - **A shared change belongs to the epic that needs it now,** sized to what it needs now. Don't prebuild for epics still in design.
-- **Add, don't change:** feature work only adds tables, fields and endpoints. Renames, removals and meaning changes get their own later ticket.
+- **Add, don't change:** feature work only adds tables, fields and endpoints. Renames, removals and meaning changes get a later ticket.
 - Tickets that edit the same hot file run in order.
 
 ## Evidence
 
-- Proportionate to the stakes: focused checks for routine work, a verifier for privacy, security, data loss, migrations, payments and infrastructure.
-- Evidence lives in Docket (checks, notes, documents) or GitHub (PR, CI, deploy), never in a local or temporary path.
-- Record each fact once. No repeated receipts, read-backs or re-approvals of what Docket or CI already shows. Notes are a sentence or two; a planning document is updated in place.
-- Agent-run evidence is never human review. An unperformed review stays pending until the owner decides.
+- Proportionate: focused checks for routine work, a verifier for privacy, security, data loss, migrations, payments and infrastructure.
+- Evidence lives in Docket or GitHub (PR, CI, deploy), never in a local or temporary path.
+- Record each fact once. No repeated receipts, read-backs or re-approvals of what Docket or CI shows. Notes are a sentence or two; a planning document is updated in place.
+- Agent-run evidence is never human review; an unperformed review stays pending.
 
 ## Decisions
 
 - Record conventions an epic's workers must share with `publish_decision`, scoped narrowly.
-- An owner instruction relayed through an agent is recorded as an unverified decision; no one acts on it until the owner confirms it.
+- An owner instruction relayed by an agent is an unverified decision; no one acts on it until the owner confirms.
 
 ## Release and epic close
 
