@@ -12,6 +12,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { open, opendir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -413,11 +414,42 @@ describe('reading incrementally', () => {
     expect(keys.some((key) => key.startsWith('claude-code:old_'))).toBe(true);
   });
 
-  it('advances its private scan cursor when metadata cannot all fit in a pass', async () => {
-    const { add, pass } = virtualLogs(10);
+  it('reaches a recent log beyond two partial hash batches within two passes', async () => {
+    const { add, pass } = virtualLogs(1_510);
     const oldTime = Date.parse('2026-11-19T00:00:00.000Z');
-    for (let i = 0; i < 1_500; i += 1) add(`${i}.jsonl`, `old_${i}`, oldTime);
-    const limits = { maxRecords: 5, maxMs: 40 };
+    const hash = (name: string) =>
+      createHash('sha256').update(join(roots.claude, name)).digest('hex').slice(0, 16);
+    const oldHashes = Array.from({ length: 1_500 }, (_, i) => {
+      const name = `${i}.jsonl`;
+      add(name, `old_${i}`, oldTime);
+      return hash(name);
+    });
+    let recentName = '';
+    for (let i = 0; i < 100; i += 1) {
+      const candidate = `gameflow-${i}.jsonl`;
+      const rank = oldHashes.filter((old) => old < hash(candidate)).length;
+      if (rank > 1_000 && rank < 1_400) {
+        recentName = candidate;
+        break;
+      }
+    }
+    expect(recentName).not.toBe('');
+
+    const limits = { maxRecords: 5, maxMs: 2_000 };
+    const before = await pass(undefined, limits);
+    add(recentName, 'recent_gameflow', Date.parse('2026-11-21T00:00:00.000Z'));
+    const first = await pass(before.state, limits);
+    const second = await pass(first.state, limits);
+    const keys = [...first.records, ...second.records].map((record) => record.key);
+    expect(keys).toContain('claude-code:recent_gameflow');
+    expect(keys.some((key) => key.startsWith('claude-code:old_'))).toBe(true);
+  }, 15_000);
+
+  it('advances its private scan cursor when metadata cannot all fit in a pass', async () => {
+    const { add, pass } = virtualLogs(25);
+    const oldTime = Date.parse('2026-11-19T00:00:00.000Z');
+    for (let i = 0; i < 5_000; i += 1) add(`${i}.jsonl`, `old_${i}`, oldTime);
+    const limits = { maxRecords: 5, maxMs: 70 };
     const first = await pass(undefined, limits);
     const firstCursor = (first.state as { scan_after?: string }).scan_after;
     expect(firstCursor).toMatch(/^[0-9a-f]{16}$/);

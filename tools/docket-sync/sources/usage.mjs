@@ -59,7 +59,9 @@ export const DEFAULT_LIMITS = Object.freeze({
 
 const MAX_DEPTH = 8;
 const MAX_ANCESTORS = 24;
-const STAT_BATCH = 256;
+// One batch covers the measured 1,604-file backlog before the read-time reserve.
+// The cursor still advances when a larger or slower scan needs several passes.
+const STAT_BATCH = 2_048;
 
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MESSAGE_ID = /^[A-Za-z0-9_-]{1,120}$/;
@@ -426,7 +428,7 @@ export async function collect(ctx, options = {}) {
   let scanAfter = after;
   // Leave time to read and post after metadata discovery. One batch may cross
   // this deadline, but the next pass resumes after every attempted member.
-  const scanUntil = started + limits.maxMs * 0.75;
+  const scanUntil = started + limits.maxMs * 0.5;
   while (scanned < candidates.length && !signal?.aborted && Date.now() < scanUntil) {
     const batch = Array.from(
       { length: Math.min(STAT_BATCH, candidates.length - scanned) },
