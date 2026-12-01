@@ -13,6 +13,8 @@ Before the Release, run a separate read-only coverage and integrated-readiness c
 
 ## Epic start and soft dependencies
 
+Only the owner moves an Epic to Ready, regardless of the Workflow Ready switch; producer authority applies to checked tickets. For now, only Design and Exploration tickets may start while their epic is neither Ready nor In progress. Implementation, Bug and Release tickets wait.
+
 The epic has one Release, shaped during planning. Before claiming the epic, `search_items { project, epic }`: every ticket, Release included, must be at least Ready; canceled tickets do not count. A failed claim lists `epic_not_ready` items. An Exploration may run while shaping and needs no shared-change declaration. Resolve an Inbox or Planning ticket as follows:
 
 | Choice                | Use when                                                                                                                      | Don't use when                                               |
