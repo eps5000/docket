@@ -94,20 +94,6 @@ test('an epic with unshaped tickets is Not ready to start everywhere, while its 
 }) => {
   const { epic, release, shaped, idea } = await seedEpic();
 
-  // A producer holds it for coordination; the start still names what must be shaped.
-  const lead = await ok('claim_lead', { id: epic, agent_label: 'e2e-producer' });
-  expect((lead.item as { status: string }).status).toBe('ready');
-  const refused = await agent.call('set_status', {
-    id: epic,
-    status: 'progress',
-    run_id: lead.run_id,
-  });
-  expect(refused.isError).toBe(true);
-  expect(refused.structured).toMatchObject({ code: 'epic_not_ready' });
-  expect(refused.text).toContain(`${shaped} (Planning)`);
-  expect(refused.text).toContain(`${idea} (Inbox)`);
-  expect(refused.text).toContain(`${release} (Inbox)`);
-
   for (const vp of SIZES) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     // Pick next epic: its own group, the tickets linked, never Best next.
@@ -145,6 +131,20 @@ test('an epic with unshaped tickets is Not ready to start everywhere, while its 
   ).toContainText('Started with 5 unshaped tickets');
   await shots(page, 'cards-1440');
   await expectAxeClean(page, 'epic cards', { include: '.epiccard' });
+
+  // A producer holds it for coordination; the start still names what must be shaped.
+  const lead = await ok('claim_lead', { id: epic, agent_label: 'e2e-producer' });
+  expect((lead.item as { status: string }).status).toBe('ready');
+  const refused = await agent.call('set_status', {
+    id: epic,
+    status: 'progress',
+    run_id: lead.run_id,
+  });
+  expect(refused.isError).toBe(true);
+  expect(refused.structured).toMatchObject({ code: 'epic_not_ready' });
+  expect(refused.text).toContain(`${shaped} (Planning)`);
+  expect(refused.text).toContain(`${idea} (Inbox)`);
+  expect(refused.text).toContain(`${release} (Inbox)`);
 
   // Shaping the way forward: the idea leaves the epic, the gaps are approved.
   await ok('update_item', { id: idea, expected_version: await versionOf(idea), epic: null });
