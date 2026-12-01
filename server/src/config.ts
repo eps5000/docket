@@ -61,6 +61,8 @@ export interface Config {
   restartGraceMs: number;
   /** Decision 42: how long a story with no worker stays with its producer (DOCKET_PRODUCER_GRACE). */
   producerGraceMs: number;
+  /** DKT-158: how long a parked or expired holder must be silent before its producer takes over (DOCKET_TAKEOVER_AFTER). */
+  takeoverAfterMs: number;
   /** A parked run `resume_ready` this long shows as "Ready to resume, unattended" (§5.16). */
   resumeUnattendedMs: number;
   /** A resource unreleased this long after its run ended is orphaned (§5.16). */
@@ -142,6 +144,8 @@ export const DEFAULTS = {
   DOCKET_RESTART_GRACE_MINUTES: '15',
   // Decision 42: a story between workers stays with its producer this long.
   DOCKET_PRODUCER_GRACE: '30m',
+  // DKT-158: a stale holder's silence before its epic's producer may take the ticket over.
+  DOCKET_TAKEOVER_AFTER: '2h',
   DOCKET_EPIC_RUN_CAP: '4',
   DOCKET_RUN_ADMISSION: '4',
   DOCKET_RESUME_UNATTENDED: '30m',
@@ -356,6 +360,7 @@ export function loadConfig(
     epicRunCap,
     runAdmission,
     producerGraceMs: parseDuration(get('DOCKET_PRODUCER_GRACE'), 'DOCKET_PRODUCER_GRACE'),
+    takeoverAfterMs: parseDuration(get('DOCKET_TAKEOVER_AFTER'), 'DOCKET_TAKEOVER_AFTER'),
     resumeUnattendedMs: parseDuration(get('DOCKET_RESUME_UNATTENDED'), 'DOCKET_RESUME_UNATTENDED'),
     orphanAfterMs: parseDuration(get('DOCKET_ORPHAN_AFTER'), 'DOCKET_ORPHAN_AFTER'),
     backupAt,

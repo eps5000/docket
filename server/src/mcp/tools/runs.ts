@@ -105,9 +105,15 @@ export const runsHandlers: Pick<
     firstSignal(ctx, out.run_id);
     return out;
   },
-  release_lead: (args, ctx) => ({
-    item: ctx.mutate((w) => ctx.services.runs.release(w, serviceArgs(args))),
-  }),
+  release_lead: (args, ctx) => {
+    try {
+      return { item: ctx.mutate((w) => ctx.services.runs.release(w, serviceArgs(args))) };
+    } catch (err) {
+      // DKT-158: a refused takeover is recorded as claim.rejected, like a refused claim.
+      recordRejection(ctx, 'release_lead', args, err);
+      throw err;
+    }
+  },
   start_run: (args, ctx) => {
     const coordinatorClient = requireCoordinatorSession(ctx, args.orchestrator);
     const input = {
