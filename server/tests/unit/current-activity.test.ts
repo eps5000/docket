@@ -142,6 +142,35 @@ describe('current activity', () => {
     ).toMatchObject({ state: 'unknown', conflict: false });
   });
 
+  it('reads unknown when the dispatch failed or exited after the declaration, at any age', () => {
+    for (const [state, when] of [
+      ['exited', -1],
+      ['failed', -5],
+    ] as const) {
+      const facts = run(
+        {
+          last_signal_at: at(-10),
+          dispatch_observation: JSON.stringify({ dispatch_id: 'ctx_1', state, at: at(when) }),
+        },
+        { phase: 'ci', at: at(-10), due_at: at(20) },
+      );
+      expect(read(facts)).toMatchObject({ state: 'unknown', conflict: true, phase: null });
+      expect(read(facts, at(25))).toMatchObject({ state: 'unknown', conflict: true });
+    }
+    // A dispatch that stopped before the declaration doesn't override it.
+    const earlier = run(
+      {
+        dispatch_observation: JSON.stringify({
+          dispatch_id: 'ctx_1',
+          state: 'exited',
+          at: at(-20),
+        }),
+      },
+      { phase: 'ci', at: at(-10), due_at: at(20) },
+    );
+    expect(read(earlier)).toMatchObject({ state: 'expected_wait', conflict: false });
+  });
+
   it('refuses future timestamps: a clock error cannot make a run live', () => {
     expect(read(run({ last_signal_at: at(1), last_signal_kind: 'session' }))).toMatchObject({
       state: 'unknown',

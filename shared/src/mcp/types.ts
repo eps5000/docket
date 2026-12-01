@@ -365,6 +365,8 @@ export const activityDeclarationSchema = z.object({
   /** The run's actor name, or the coordinator's name. */
   by: z.string(),
   client: z.string().nullable(),
+  /** From the run's own MCP session; false for a report from another session or a coordinator. */
+  own_session: z.boolean(),
   at: z.string(),
   /** The bounded next check-in, if one was named. */
   due_at: z.string().nullable(),
@@ -383,7 +385,10 @@ export type ActivityDeclaration = z.infer<typeof activityDeclarationSchema>;
 export const currentActivitySchema = z.object({
   state: z.enum(['live', 'expected_wait', 'overdue', 'on_hold', 'unknown']),
   phase: z.enum(ACTIVITY_PHASES).nullable(),
-  /** Where this reading comes from: an observation, or the declaration. */
+  /**
+   * Where this reading comes from: an observation, or the declaration. When
+   * `live`, `phase` still comes from `declared`: attribute it to `declared.source`.
+   */
   source: z.enum(['session', 'orca', 'worker', 'coordinator']).nullable(),
   /** When that source last spoke. */
   at: z.string().nullable(),

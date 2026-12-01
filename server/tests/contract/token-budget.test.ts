@@ -54,7 +54,8 @@ export const BEFORE_TEXT = 12_990;
  * rewritten (not lengthened by more than the new words). Measured from the
  * before/after tools/list snapshots: text-only 12,419 → 12,509 (+90),
  * structured 16,645 → 16,736 (+91). Both caps rose by exactly that, keeping
- * the 11 / 10 margin, within the owner-approved bound of about 500 per epic.
+ * the 11 / 10 margin, under dec_01M8SG6KKYJC27FE0E50XYF54A (DKT-131 producer
+ * decision: measured raises up to 300 text tokens across that epic; 210 remain).
  */
 const STRUCTURED_BUDGET = 16_746;
 const TEXT_BUDGET = 12_520;

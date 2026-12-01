@@ -1783,6 +1783,9 @@
                                 "null"
                               ]
                             },
+                            "own_session": {
+                              "type": "boolean"
+                            },
                             "at": {
                               "type": "string"
                             },
@@ -1806,6 +1809,7 @@
                             "source",
                             "by",
                             "client",
+                            "own_session",
                             "at",
                             "due_at",
                             "next_actor"
@@ -11445,6 +11449,9 @@
                                 "null"
                               ]
                             },
+                            "own_session": {
+                              "type": "boolean"
+                            },
                             "at": {
                               "type": "string"
                             },
@@ -11468,6 +11475,7 @@
                             "source",
                             "by",
                             "client",
+                            "own_session",
                             "at",
                             "due_at",
                             "next_actor"
@@ -12568,6 +12576,9 @@
                                 "null"
                               ]
                             },
+                            "own_session": {
+                              "type": "boolean"
+                            },
                             "at": {
                               "type": "string"
                             },
@@ -12591,6 +12602,7 @@
                             "source",
                             "by",
                             "client",
+                            "own_session",
                             "at",
                             "due_at",
                             "next_actor"
@@ -13593,6 +13605,9 @@
                                 "null"
                               ]
                             },
+                            "own_session": {
+                              "type": "boolean"
+                            },
                             "at": {
                               "type": "string"
                             },
@@ -13616,6 +13631,7 @@
                             "source",
                             "by",
                             "client",
+                            "own_session",
                             "at",
                             "due_at",
                             "next_actor"

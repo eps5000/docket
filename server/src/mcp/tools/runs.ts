@@ -158,6 +158,10 @@ export const runsHandlers: Pick<
             ...(input.check_in_minutes !== undefined
               ? { check_in_minutes: input.check_in_minutes }
               : {}),
+            ...(input.current_step_id !== undefined
+              ? { current_step_id: input.current_step_id }
+              : {}),
+            ...(input.external !== undefined ? { external: input.external } : {}),
           });
         }
       });

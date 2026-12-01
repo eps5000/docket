@@ -104,15 +104,23 @@ export function currentActivityOf(
   if (run.state === 'parked' || run.state === 'needs_input') return { ...base, state: 'on_hold' };
 
   // Observations from the future (a clock error) never count.
-  const fresh = observationsOf(run).filter((o) => {
+  const seen = observationsOf(run).filter((o) => {
     const at = t(o.at);
-    return Number.isFinite(at) && at <= nowMs && nowMs - at <= windows.liveWindowMs;
+    return Number.isFinite(at) && at <= nowMs;
   });
-  const newest = (state: ActivityObservation['state']) =>
-    fresh.filter((o) => o.state === state).sort((a, b) => t(b.at) - t(a.at))[0];
-  const active = newest('active');
-  const idle = newest('idle');
-  if (active && idle && t(idle.at) >= t(active.at)) return { ...base, conflict: true };
+  const newest = (list: ActivityObservation[], state: ActivityObservation['state']) =>
+    list.filter((o) => o.state === state).sort((a, b) => t(b.at) - t(a.at))[0];
+  const active = newest(
+    seen.filter((o) => nowMs - t(o.at) <= windows.liveWindowMs),
+    'active',
+  );
+  // A verified failed or exited dispatch counts at any age: it says the agent stopped.
+  const stopped = newest(seen, 'idle');
+  if (active && stopped && t(stopped.at) >= t(active.at)) return { ...base, conflict: true };
+  // Stopped after it declared: the declaration no longer describes anyone working or waiting.
+  if (!active && stopped && declared && t(stopped.at) >= t(declared.at)) {
+    return { ...base, conflict: true };
+  }
 
   const holds = declared !== null && declarationHolds(declared, windows, nowMs);
   if (active) {

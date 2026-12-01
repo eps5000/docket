@@ -415,11 +415,13 @@ type Run = { run_id: string; parent_run_id: string|null; client: string; label: 
 // fresh observation (a same-session MCP signal or matched Orca presence); a declaration, a claim, a
 // report from another session or a pending CI run never earns it. `expected_wait`: a declared wait
 // (ci, review, handoff) inside its check-in. `overdue`: the check-in passed with no own signal or
-// Orca presence since. `on_hold`: parked or asking. `unknown`: no current evidence, or a newer failed
-// or exited dispatch conflicts with a fresh observation (`conflict: true`).
+// Orca presence since. `on_hold`: parked or asking. `unknown`: no current evidence, or a failed or
+// exited dispatch newer than the fresh observation or the declaration (`conflict: true`). When `live`,
+// `source` is the observation and `phase` comes from `declared`: attribute it to `declared.source`.
+// `own_session`: the declaration came from the run's own MCP session, not a report or a coordinator.
 type ActivityPhase = 'implementing'|'checks'|'ci'|'review'|'handoff'|'investigating';
 type ActivityDeclaration = { phase: ActivityPhase; source: 'worker'|'coordinator'; by: string; client: string|null;
-  at: string; due_at: string|null; next_actor: 'worker'|'producer'|'reviewer' };
+  own_session: boolean; at: string; due_at: string|null; next_actor: 'worker'|'producer'|'reviewer' };
 type CurrentActivity = { state: 'live'|'expected_wait'|'overdue'|'on_hold'|'unknown'; phase: ActivityPhase|null;
   source: 'session'|'orca'|'worker'|'coordinator'|null; at: string|null; due_at: string|null;
   next_actor: 'worker'|'producer'|'reviewer'|null; conflict: boolean; declared: ActivityDeclaration|null };
@@ -700,7 +702,7 @@ The format for each tool below:
 #### `heartbeat`
 **Description:** "Say what you're doing: step, workspace, resources, phase. Waiting on CI, review or a handoff: pass phase and check_in_minutes, which name the wait but never keep you live. Any call with run_id does that."
 - **Input:** `run_id`, `current_step_id?`, `note?` (short; shown as the run's "doing" line), `workspace?` (a patch: `head_sha?`, `pushed_sha?`, `dirty?`, `path?`, `branch?`), `resources_started?: [{ kind, label (≤ 120), locator }]` (≤ 10 per call), `resources_released?: [{ resource_id, note? }]`, `external?`, `phase?: ActivityPhase`, `check_in_minutes?` (1–60; with `phase`, and required with a wait phase: `ci`, `review`, `handoff`).
-- **Declared activity (DKT-134; BUILD_SPEC §5.51):** `phase` and `check_in_minutes` record the run's own declaration (`source: 'worker'`) as `run.activity_declared` and as the run's latest `current_activity.declared`, in the same write as any resource changes. The next actor follows the phase: `handoff` → producer, `review` → reviewer, otherwise worker. A declaration never parks the run, extends its lease or counts as an observation: only the heartbeat call itself is the run's signal, as before. The check-in must fall before the lease ends (`validation` otherwise). An `idempotency_key` replay records nothing twice.
+- **Declared activity (DKT-134; BUILD_SPEC §5.51):** `phase` and `check_in_minutes` record the run's own declaration (`source: 'worker'`) as `run.activity_declared` and as the run's latest `current_activity.declared`, in the same write as any resource changes and only after the heartbeat's step and `external` checks pass. The next actor follows the phase: `handoff` → producer, `review` → reviewer, otherwise worker. A declaration never parks the run, extends its lease or counts as an observation: only the heartbeat call itself is the run's signal, as before. The check-in must fall before the lease ends (`validation` otherwise). An `idempotency_key` replay records nothing twice.
 - **Output:** `{ run_state, lease_expires_at, resources: [{ id, label }] }`, where the new resources have IDs `rsc_…`.
 - **Note:** A heartbeat on a parked run resumes it, unless the owner has its project paused (decision 53): then any write records its work, adds a warning, and the run stays parked.
 - **Errors:** `not_found`, `conflict` (the run has ended: lease expired or released; `current` holds the item's lead).

@@ -55,6 +55,7 @@ describe("a worker's declaration", () => {
       source: 'worker',
       by: 'claude · worker-1',
       client: 'claude',
+      own_session: true,
       at: now(),
       due_at: due,
       next_actor: 'worker',

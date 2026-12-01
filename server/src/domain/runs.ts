@@ -270,6 +270,46 @@ export function createRunsService(deps: ServiceDeps): RunsService {
   }
 
   /**
+   * A heartbeat's step and `external` checks, before anything is written: a
+   * heartbeat's resources and declared activity (DKT-134) commit first, so a
+   * refused heartbeat must refuse before them. Returns the merged `external`.
+   */
+  function checkHeartbeatPatch(
+    db: WriteContext['db'],
+    run: RunRow,
+    input: { current_step_id?: string; external?: Record<string, unknown> },
+  ): Record<string, unknown> | null {
+    if (input.current_step_id) {
+      const step = db.sqlite
+        .prepare('SELECT item_id FROM work_steps WHERE id = ?')
+        .get(input.current_step_id) as { item_id: string } | undefined;
+      if (!step || step.item_id !== run.item_id) {
+        throw new ToolError(
+          'validation',
+          `${input.current_step_id} is not a work step on ${run.item_id}. Use a step id from get_item.`,
+          { details: { current_step_id: input.current_step_id } },
+        );
+      }
+    }
+    // `external` merges by namespace; the result must still fit (MCP_SPEC §3).
+    let external: Record<string, unknown> | null = null;
+    if (input.external) {
+      external = {
+        ...(parseJson<Record<string, unknown>>(run.external) ?? {}),
+        ...input.external,
+      };
+      if (jsonBytes(external) > LIMITS.external_bytes) {
+        throw new ToolError(
+          'validation',
+          `external would be ${jsonBytes(external)} bytes of JSON with your changes; the limit is ${LIMITS.external_bytes}. Send less, or replace a namespace.`,
+          { details: { fields: { external: `at most ${LIMITS.external_bytes} bytes` } } },
+        );
+      }
+    }
+    return external;
+  }
+
+  /**
    * DKT-134 (BUILD_SPEC §5.51): record a declared phase and check-in. It writes
    * the run's latest declaration and appends `run.activity_declared`; it never
    * touches the run's signal, lease or state, so a declared wait proves nothing
@@ -307,6 +347,9 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       source: by.source,
       by: by.name,
       client: w.actor.client ?? null,
+      // Provenance: the run's own MCP session, or a report (another session, or a coordinator).
+      own_session:
+        by.source === 'worker' && !!w.actor.session_id && w.actor.session_id === run.session_id,
       at: w.now,
       due_at,
       next_actor:
@@ -1214,33 +1257,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           `No run ${input.run_id}. Use the run_id claim_lead or start_run gave you.`,
         );
       if (!isRunOpen(run.state) || leaseExpired(run, r.now)) throw runEndedError(r.db, run, r.now);
-      if (input.current_step_id) {
-        const step = r.db.sqlite
-          .prepare('SELECT item_id FROM work_steps WHERE id = ?')
-          .get(input.current_step_id) as { item_id: string } | undefined;
-        if (!step || step.item_id !== run.item_id) {
-          throw new ToolError(
-            'validation',
-            `${input.current_step_id} is not a work step on ${run.item_id}. Use a step id from get_item.`,
-            { details: { current_step_id: input.current_step_id } },
-          );
-        }
-      }
-      // `external` merges by namespace; the result must still fit (MCP_SPEC §3).
-      let external: Record<string, unknown> | null = null;
-      if (input.external) {
-        external = {
-          ...(parseJson<Record<string, unknown>>(run.external) ?? {}),
-          ...input.external,
-        };
-        if (jsonBytes(external) > LIMITS.external_bytes) {
-          throw new ToolError(
-            'validation',
-            `external would be ${jsonBytes(external)} bytes of JSON with your changes; the limit is ${LIMITS.external_bytes}. Send less, or replace a namespace.`,
-            { details: { fields: { external: `at most ${LIMITS.external_bytes} bytes` } } },
-          );
-        }
-      }
+      const external = checkHeartbeatPatch(r.db, run, input);
       r.db.sqlite
         .transaction(() => {
           if (input.current_step_id !== undefined || input.note !== undefined) {
@@ -1291,6 +1308,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       const run = requireRun(w.db, input.run_id);
       assertOwnRun(w, run);
       if (!isRunOpen(run.state) || leaseExpired(run, w.now)) throw runEndedError(w.db, run, w.now);
+      // The heartbeat's own checks first, so a refused heartbeat declares nothing.
+      checkHeartbeatPatch(w.db, run, input);
       const item = requireItem(w.db, run.item_id);
       declareActivity(w, run, item, input, { source: 'worker', name: callerName(w.db, w.actor) });
       return {};

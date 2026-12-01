@@ -81,7 +81,13 @@ describe('heartbeat phase and check_in_minutes', () => {
     expect(declared.run_state).toBe('live');
     expect(runRow().state).toBe('open');
     const [e] = events();
-    expect(e).toMatchObject({ run_id: runId, phase: 'ci', source: 'worker', next_actor: 'worker' });
+    expect(e).toMatchObject({
+      run_id: runId,
+      phase: 'ci',
+      source: 'worker',
+      next_actor: 'worker',
+      own_session: true,
+    });
     expect(e!.by).toContain('worker');
 
     const run = await leadRun();
@@ -94,6 +100,29 @@ describe('heartbeat phase and check_in_minutes', () => {
     });
     const text = textOf(await h.call('get_item', { id: 'RCP-17' }));
     expect(text).toMatch(/now: live · ci · session /);
+  });
+
+  it('declares nothing when the heartbeat itself is refused', async () => {
+    const before = events().length;
+    const snapshot = runRow().activity_assertion;
+    expectValidation(
+      await h.call('heartbeat', {
+        run_id: runId,
+        phase: 'ci',
+        check_in_minutes: 20,
+        current_step_id: 'wst_NOT_A_STEP',
+      }),
+    );
+    expectValidation(
+      await h.call('heartbeat', {
+        run_id: runId,
+        phase: 'ci',
+        check_in_minutes: 20,
+        external: { big: 'x'.repeat(3000) },
+      }),
+    );
+    expect(events()).toHaveLength(before);
+    expect(runRow().activity_assertion).toBe(snapshot);
   });
 
   it('replays an idempotent heartbeat without a second event', async () => {
@@ -130,6 +159,7 @@ describe('update_run_status phase', () => {
       client: 'codex',
       phase: 'review',
       next_actor: 'reviewer',
+      own_session: false,
     });
   });
 
