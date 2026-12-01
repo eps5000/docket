@@ -5,7 +5,7 @@ description: Produce one epic through independent implementers. Covers sequencin
 
 # Producing an epic
 
-A producer owns the **outcome of one epic** and gets it finished through other agents. This skill is about that role. The mechanics live elsewhere:
+A producer owns the **outcome of one epic** and gets it finished through other agents. The mechanics live elsewhere:
 
 | For                                        | Follow               |
 | ------------------------------------------ | -------------------- |
@@ -20,6 +20,12 @@ A producer owns the **outcome of one epic** and gets it finished through other a
 
 **Any orchestrator, or none.** Dispatch fresh agents. **You don't implement tickets yourself:** Docket refuses producer claims (`producer_cannot_lead`). Only `Solo mode: on` in `rules:` permits that; then follow `docket-worker` one ticket at a time. If you cannot start agents and solo mode is off, ask the owner (`ask_owner`) whether to turn it on; keep other producer work moving. Route QA intake to a separate investigator.
 
+**Critical: keep tickets moving.** Never accept an idle wait of any length on a ticket held by another claimant, a parked run or a stale lease:
+
+1. **Verify the hold:** the holder, since when, and its last signal.
+2. **Your epic's ticket?** `release_lead { id, run_id, reason, take_over: true }`, and follow its result.
+3. **Otherwise, escalate to the owner at once,** naming the exact claim (ticket, holder label, run), and ask the owner to release it. Keep other work moving; the blocker-verification reference has the details.
+
 Rare paths live in reference files: read one only when the table at the end says so.
 
 ## 1. Own one epic version
@@ -28,8 +34,7 @@ Rare paths live in reference files: read one only when the table at the end says
 - **Check nobody else is producing it.** Read the epic and digest for a recorded producer and live runs. If another producer is active, don't co-produce.
 - **Say it's yours at first dispatch:** `update_item { id: <epic>, producer: <your label> }`, plus one `add_note` naming you as producer. Docket refuses a second producer with `conflict`; call it again with the same name after a restart. Implementers claim with their own label, without a `producer` field; a named producer needs an open MCP stream.
 - **Keep its record current:** outcome, acceptance and narrowly scoped decisions reach workers through `get_context`.
-
-**Taking over?** Read the takeover reference first; old handoffs are never approval.
+- **Taking over?** Read the takeover reference first; old handoffs are never approval.
 
 ## 2. Choose and sequence by real dependencies
 
@@ -89,9 +94,8 @@ Something better settled while building? Name it as a **known gap** (`update_ite
   - `run.wait_flagged`: a wait has no next step, or needs an owner decision nobody asked for. Fix that;
   - `run.resume_ready`: its blockers cleared. Tell that dispatch to continue;
   - a stale or interrupted claim: read `recovery_report`, then recover it as `docket-coordinator` says;
-  - your ticket held by a stale claim: `release_lead { id, run_id, reason, take_over: true }`, then do what its result says;
   - a QA bug report or new ticket in your epic: route bug investigation, then triage it (§8).
-- **Every wait names what's owed and who owes it,** in `waiting_on` and a plain reason. For a coordinator-only wait, name the external event, actor and deadline in `waiting_on.wake`; the coordinator's parked-workers reference explains the relay and custody report. Every listed item must clear, so a report on one ticket alone does not wake the producer.
+- **Every wait names what's owed and who owes it,** in `waiting_on` and a plain reason. A coordinator-only wait needs `waiting_on.wake`, as the coordinator's parked-workers reference says. Every listed item must clear.
 - **Own every blocker:** shape, dispatch or ask.
 - **Read implementers' questions directly** through their dispatch, not ticket notes.
 
@@ -101,22 +105,21 @@ Every implementer reports how it finished. A **partial** exit lists what's left,
 
 ## 8. Triage what joins mid-flight
 
-New tickets land in Inbox, even in a running epic: nothing joins it as Ready without triage, and the epic can't close until each is triaged. A QA handoff may arrive before a ticket exists. **For a bug report, do brief intake and delegate red-evidence collection to a separate QA investigator; do not investigate it in the producer turn.** Read the lessons reference for triage. **A story adds scope, so it's the owner's:** ask, never add it yourself.
+New tickets land in Inbox, even in a running epic: nothing joins it as Ready without triage, and the epic can't close until each is triaged. **For a bug report, do brief intake and delegate red-evidence collection to a separate QA investigator; do not investigate it in the producer turn.** Read the lessons reference for triage. **A story adds scope, so it's the owner's:** ask, never add it yourself.
 
 ## 9. Decide what you can
 
 - **Yours:** choices within the approved design, recorded owner expectations and delegated bounds, including product details needed to deliver them. Decide and proceed. Use a narrowly scoped `publish_decision` when other tickets must follow; otherwise a ticket note suffices. Routine covered choices need no owner notification.
-- **The owner's:** a change to an approved outcome or constraint, conflicting owner decisions, a material risk or cost the owner did not accept, or a destructive or irreversible action without explicit authority. Ask with a recommendation and consequences. A category such as product behavior or deployment does not by itself require another approval when the design already settles it; project rules and explicit approval gates still apply.
+- **The owner's:** a change to an approved outcome or constraint, conflicting owner decisions, a material risk or cost the owner did not accept, or a destructive or irreversible action without explicit authority. Ask with a recommendation and consequences. Product behavior or deployment needs no extra approval when the design settles it; project gates still apply.
 - **Check first:** decisions, the ticket, the plan and design docs, Workflow notes and the code.
 - **Relayed owner words stay unconfirmed.** Record provenance; do not treat them as verified or act until owner confirmation.
-- **Then ask** with the `ask_owner` form: one plain `question`, its `context`, `why_it_matters`, two to four `options` with one recommended, and `recommendation_reason`. IDs and paths go in `details`.
+- **Then ask** with the full `ask_owner` form, one option recommended; IDs and paths go in `details`.
 - **A question holds only what depends on it.** Keep everything else moving.
 
 ## 10. Don't create ceremony
 
 - No extra approvals, receipts, status reports or read-backs when Docket's state or CI already proves the fact.
 - Don't ask implementers to confirm what Docket shows, or the owner to re-approve what's already decided.
-- Steps inside a ticket are its checklist, not new tickets.
 
 ## 11. Respect a paused project
 
@@ -142,4 +145,4 @@ When `get_digest` shows `paused`, or a claim returns `project_paused`:
 | [`references/release.md`](references/release.md)                           | You shape any ticket's human review, prepare a review packet, or shape, dispatch or close an epic's Release or its `release_gates`. | No human review or Release decision is in scope.                                        |
 | [`references/verifier.md`](references/verifier.md)                         | You prepare Ready, claim an epic, decide a soft dependency, check high-risk code, or prepare the Release.                           | No readiness, epic-start, soft-dependency, high-risk or integrated verification is due. |
 | [`references/lessons.md`](references/lessons.md)                           | A QA handoff, mid-flight ticket or epic close needs triage or postmortem.                                                           | No new work joined and the epic is not closing.                                         |
-| [`references/blocker-verification.md`](references/blocker-verification.md) | You suspect another ticket blocks work or plan to escalate that claim.                                                              | No blocker claim is being made.                                                         |
+| [`references/blocker-verification.md`](references/blocker-verification.md) | You suspect another ticket blocks work, find a ticket held by a claim, or plan to escalate either.                                  | No blocker or held ticket is in question.                                               |
