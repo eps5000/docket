@@ -348,7 +348,11 @@ export const ACTIVITY_PHASES = [
   'investigating',
 ] as const;
 export type ActivityPhase = (typeof ACTIVITY_PHASES)[number];
-export const ACTIVITY_WAIT_PHASES = ['ci', 'review', 'handoff'] as const satisfies readonly ActivityPhase[];
+export const ACTIVITY_WAIT_PHASES = [
+  'ci',
+  'review',
+  'handoff',
+] as const satisfies readonly ActivityPhase[];
 /** Who acts next: the run itself, its producer (a handoff) or a reviewer. */
 export const ACTIVITY_NEXT_ACTORS = ['worker', 'producer', 'reviewer'] as const;
 export type ActivityNextActor = (typeof ACTIVITY_NEXT_ACTORS)[number];

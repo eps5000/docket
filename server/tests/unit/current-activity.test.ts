@@ -149,7 +149,10 @@ describe('current activity', () => {
   });
 
   it('a coordinator declaration is never an observation', () => {
-    const facts = run({}, { phase: 'ci', source: 'coordinator', by: 'orca', at: at(0), due_at: at(20) });
+    const facts = run(
+      {},
+      { phase: 'ci', source: 'coordinator', by: 'orca', at: at(0), due_at: at(20) },
+    );
     expect(read(facts)).toMatchObject({ state: 'expected_wait', source: 'coordinator' });
     expect(read(facts).state).not.toBe('live');
   });

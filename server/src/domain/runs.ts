@@ -285,11 +285,21 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     const due_at =
       input.check_in_minutes !== undefined ? isoPlus(w.now, input.check_in_minutes * 60_000) : null;
     // A check-in never extends the lease, so it has to come before the lease runs out.
-    if (due_at && run.state !== 'parked' && run.lease_expires_at && ms(due_at) > ms(run.lease_expires_at)) {
+    if (
+      due_at &&
+      run.state !== 'parked' &&
+      run.lease_expires_at &&
+      ms(due_at) > ms(run.lease_expires_at)
+    ) {
       throw new ToolError(
         'validation',
         `A check-in at ${utcTime(due_at, w.now)} is after this run's lease ends (${utcTime(run.lease_expires_at, w.now)}); a check-in never extends the lease. Pass fewer check_in_minutes.`,
-        { details: { check_in_minutes: input.check_in_minutes, lease_expires_at: run.lease_expires_at } },
+        {
+          details: {
+            check_in_minutes: input.check_in_minutes,
+            lease_expires_at: run.lease_expires_at,
+          },
+        },
       );
     }
     const declaration: ActivityDeclaration = {
@@ -1611,10 +1621,16 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         });
       }
       if (input.phase !== undefined) {
-        declareActivity(w, getRun(w.db, run.id)!, item, { ...input, phase: input.phase }, {
-          source: 'coordinator',
-          name: input.coordinator,
-        });
+        declareActivity(
+          w,
+          getRun(w.db, run.id)!,
+          item,
+          { ...input, phase: input.phase },
+          {
+            source: 'coordinator',
+            name: input.coordinator,
+          },
+        );
       }
       const after = getRun(w.db, run.id)!;
       const held = activeCoordinatorPark(after);
