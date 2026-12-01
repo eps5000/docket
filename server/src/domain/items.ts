@@ -1022,6 +1022,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       if (to === 'done' && agent) assertNoItemsLeft(w.db, item, w.actor.run_id);
       if (from === 'ready' && to === 'progress') {
         // Decision 58: an epic starts only when every ticket is at least Ready.
+        if (item.epic_id && item.type !== 'Exploration')
+          assertEpicReady(w.db, requireItem(w.db, item.epic_id));
         assertEpicReady(w.db, item);
         assertDesignCleared(w.db, item, 'start', !agent);
         const s = summary(w, item.id);

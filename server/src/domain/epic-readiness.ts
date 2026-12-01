@@ -12,8 +12,9 @@
  * the approval. The implementer reads them in `get_context` and records how
  * each was settled with `update_item known_gaps`.
  *
- * **The epic start check.** Claiming an epic that is Ready or Planning, or
- * moving it to In progress, is refused with `epic_not_ready` while any of its
+ * **The epic start check.** A producer can claim a Planning or Ready epic
+ * without starting it. Moving it to In progress, or claiming a non-Exploration
+ * ticket before it starts, is refused with `epic_not_ready` while any of its
  * non-archived tickets is in Inbox or Planning. An epic already In progress is
  * never blocked: resuming its claim works, and it shows "Started with N
  * unshaped tickets" instead. Ordinary tickets are unaffected.
@@ -536,9 +537,9 @@ export function epicNotReady(epic: Pick<ItemRow, 'id'>, unshaped: readonly Unsha
 }
 
 /**
- * Throw `epic_not_ready` when starting this epic: its lead claim while it is
- * Ready or Planning, or moving it to In progress. An epic already In progress
- * (or anything that isn't an epic) passes.
+ * Throw `epic_not_ready` when starting this epic: moving it to In progress,
+ * or claiming a non-Exploration child while it has yet to start. A lead claim
+ * on the epic itself is coordination, so it does not call this check.
  */
 export function assertEpicReady(db: Db, item: Pick<ItemRow, 'id' | 'type' | 'status'>): void {
   if (item.type !== 'Epic' || (item.status !== 'ready' && item.status !== 'planning')) return;

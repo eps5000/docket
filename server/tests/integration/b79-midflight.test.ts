@@ -75,11 +75,12 @@ const lastMutation = () =>
     .mutation_id;
 const needsYou = () => d.services.views.needsYou(d.read(), { scope: 'TST' });
 
-/** An epic with one Ready ticket, started by its lead's claim and then the ticket's; then a minute passes. */
+/** An epic with one Ready ticket, explicitly started after its lead's claim. */
 function startedEpic() {
   const epic = create('Epic', { status: 'ready' });
   const before = create('Task', { epic, status: 'ready' });
   claim(epic, producer);
+  d.write(producer, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
   expect(status(epic)).toBe('progress');
   d.clock.advance(60_000);
   claim(before);
@@ -135,6 +136,7 @@ describe('tickets added after the epic started', () => {
     expect(detail(epic).epic_midflight).toBeUndefined();
     d.clock.advance(60_000);
     claim(breakdown);
+    d.write(producer, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
     d.clock.advance(60_000);
     const late = create('Bug', { epic });
     expect(detail(epic).epic_midflight!.added.map((t) => t.id)).toEqual([late]);
@@ -213,6 +215,7 @@ describe('tickets added after the epic started', () => {
     const reliability = create('Epic', { status: 'ready', title: 'Synthetic test reliability' });
     const flakyOld = create('Task', { epic: reliability, status: 'ready' });
     claim(reliability, producer);
+    d.write(producer, (w, s) => s.items.setStatus(w, { id: reliability, status: 'progress' }));
     claim(flakyOld);
     d.clock.advance(60_000);
     const flaky = create('Bug', { epic, title: 'Synthetic flaky test' });

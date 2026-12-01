@@ -421,6 +421,7 @@ describe("the producer's digest: Finished partly", () => {
 
   it('clears when the owner is asked on the epic', () => {
     const epic = create('Synthetic epic', { type: 'Epic' });
+    forceStatus(d, epic, 'progress');
     const id = create('Synthetic export ticket', { epic });
     const run = claim(id);
     d.write(as(run), (w, s) =>

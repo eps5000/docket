@@ -109,7 +109,7 @@ import {
  * The run is not part of the owner's undo: undo restores the item's
  * status, not the run (BUILD_SPEC §5.1). A regular release's inverse only
  * touches the item; its caller moves the item with a status event. An Epic
- * handoff keeps the item In progress and is not undoable.
+ * handoff keeps the Epic's lifecycle status and is not undoable.
  *
  * Returns the run it ended, or undefined when the item has no lead. Child
  * runs are left as they are, as on lease expiry: they end themselves.
@@ -138,7 +138,7 @@ export function endLeadForOwner(
     summary:
       endReason === 'owner_released'
         ? opts.handoffEpic
-          ? `You handed ${item.id} from ${holder} to its next producer; the epic stays In progress and its plan is kept${opts.reason ? ` (${opts.reason})` : ''}`
+          ? `You handed ${item.id} from ${holder} to its next producer; the epic keeps its status and plan${opts.reason ? ` (${opts.reason})` : ''}`
           : `You released ${holder}’s lead claim on ${item.id}; its run is interrupted and the plan kept`
         : `${holder}’s lead run on ${item.id} was interrupted: you canceled the item`,
     item_id: item.id,
@@ -809,9 +809,12 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       // Decision 39: an unapproved change to an approved design pauses this item, at any claim.
       assertDesignCleared(w.db, item, 'claim');
       const status = requireItem(w.db, item.id).status;
-      // Decision 58: an epic starts only when every ticket is at least Ready. Resuming one
-      // already In progress isn't starting it, so it passes.
-      assertEpicReady(w.db, { ...item, status });
+      // A producer may hold a Planning or Ready epic to shape it. Starting a
+      // non-Exploration ticket in an unstarted epic still needs every ticket Ready.
+      if (item.epic_id && item.type !== 'Exploration') {
+        const epic = requireItem(w.db, item.epic_id);
+        assertEpicReady(w.db, epic);
+      }
       if (status === 'ready') {
         const deps2 = summary(w, item.id);
         if (deps2.blocked) {
@@ -824,11 +827,17 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         // Decisions 36 and 39 (FR-160, FR-179): overlaps that can safely run together let the
         // claim go on; the rest refuse it, sequenced by Docket or asked of the owner.
         settleClaim(w, deps.services().links, item);
-      } else if (status !== 'progress') {
+      } else if (status !== 'progress' && !(item.type === 'Epic' && status === 'planning')) {
         throw new ToolError(
           'validation',
-          `${item.id} is ${status}; only Ready items, or In progress items with no lead, can be claimed. Pick one from search_items "ready_to_start" or "resumable".`,
-          { details: { status, allowed: ['ready', 'progress'] } },
+          `${item.id} is ${status}; only Planning or Ready epics, Ready items, or In progress items with no lead can be claimed. Pick one from search_items "ready_to_start" or "resumable".`,
+          {
+            details: {
+              status,
+              allowed:
+                item.type === 'Epic' ? ['planning', 'ready', 'progress'] : ['ready', 'progress'],
+            },
+          },
         );
       }
 
@@ -889,7 +898,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       const minutes = Math.round(deps.config.leaseMs / 60_000);
       const granted = hold
         ? `${who} took over from ${hold.last_worker} under producer ${hold.producer} (${minutes} min lease)`
-        : status === 'ready'
+        : status === 'ready' || status === 'planning'
           ? `${who} claimed lead (${minutes} min lease)`
           : `${who} claimed lead to resume (${minutes} min lease)`;
       w.event({
@@ -914,7 +923,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       });
       // B41: the claim's branch (or its workspace's) joins the item's reported branches.
       addReportedBranch(w, item.id, input.branch ?? input.workspace?.branch);
-      if (status === 'ready')
+      if (status === 'ready' && item.type !== 'Epic')
         moveItem(w, item.id, item.project_key, 'ready', 'progress', `claimed by ${who}`);
       else w.update('items', item.id, {});
       // Decision 30: the installed docket-check report, stored on the run in this
@@ -1032,10 +1041,10 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     ownerHandoffEpic(w, input) {
       const item = w.checkVersion('items', input.id, input.expected_version) as unknown as ItemRow;
       requireItem(w.db, item.id);
-      if (item.type !== 'Epic' || item.status !== 'progress') {
+      if (item.type !== 'Epic' || !['planning', 'ready', 'progress'].includes(item.status)) {
         throw new ToolError(
           'validation',
-          `${item.id} must be an In progress Epic to hand off its lead.`,
+          `${item.id} must be a Planning, Ready or In progress Epic to hand off its lead.`,
         );
       }
       const lead = endLeadForOwner(w, item, 'owner_released', {
@@ -1051,8 +1060,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           },
         );
       }
-      // Keep the Epic started. Moving it to Ready would rerun the start gate on
-      // children added mid-epic and could prevent the next producer claiming it.
+      // Preserve the epic's lifecycle stage: a planning handoff must not start it,
+      // and moving a started epic to Ready would rerun the start gate.
       w.update('items', item.id, {});
       return summary(w, item.id);
     },

@@ -268,7 +268,7 @@ describe('one Release per epic, created with it', () => {
       .run(releaseOf(epic));
     const err = d.fails(
       worker,
-      (w, s) => s.runs.claim(w, { id: epic, agent_label: 'worker' }),
+      (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }),
       'epic_not_ready',
     );
     expect(err.message).toContain('it has no Release');
@@ -435,6 +435,7 @@ describe('the epic closes when its Release is done', () => {
       run_id: d.write(planner, (w, s) => s.runs.claim(w, { id: epic, agent_label: 'producer' }))
         .run_id,
     });
+    d.write(producer, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
     expect(status(epic)).toBe('progress');
     dropAccept(release);
     close(release, claim(release));

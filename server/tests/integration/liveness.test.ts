@@ -182,6 +182,7 @@ describe('pings (every 60 s to sessions of open runs)', () => {
   });
 
   it('an unanswered ping is no signal; a session without a stream is not pinged', async () => {
+    s.runtime.db.sqlite.prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-2'").run();
     const a = await session();
     const stream = await a.openStream();
     const b = await session('codex-mcp-client');

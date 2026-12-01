@@ -29,6 +29,7 @@ import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
 import {
   addProject,
   declareNone,
+  forceStatus,
   startDomain,
   withoutRelease,
   type Domain,
@@ -297,6 +298,8 @@ describe('burn-down', () => {
     const epic = create('Epic', { type: 'Epic' });
     const a = create('A', { effort: 2, epic });
     const b = create('B', { effort: 5 });
+    // This historical burn-down fixture predates the epic start gate.
+    forceStatus(d, epic, 'progress');
     at('2026-11-03T10:00:00Z');
     finish(a);
     at('2026-11-04T10:00:00Z');
