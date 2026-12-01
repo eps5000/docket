@@ -103,7 +103,7 @@ Rationale: the fastest way to never ship is to build the control plane before th
 
 ## Delivery Principles
 
-Principles IX-XXIV are the delivery principles of Docket starter constitution 1.0.0, kept in the starter's wording so later starter versions apply cleanly. Starter numbering: IX-XI are starter I-III, XII-XVI are starter V-IX, XVII is starter X, and XVIII-XXIV are starter XII-XVIII. Starter IV and XI are left out (see the 2.0.0 entry under Governance).
+Principles IX-XXV are the delivery principles of Docket starter constitution 1.1.0, kept in the starter's wording so later starter versions apply cleanly. Starter numbering: IX-XI are starter I-III, XII-XVI are starter V-IX, XVII is starter X, and XVIII-XXV are starter XII-XIX. Starter IV and XI are left out (see the 2.0.0 entry under Governance).
 
 ### IX. One Reviewable Outcome at a Time
 
@@ -168,6 +168,10 @@ Whoever adds scope does not approve it alone, and whoever builds does not certif
 ### XXIV. Measure Before Adding Process
 
 Add a rule, review round or receipt only when measured delivery shows the need: verified completions per day, claim-to-Done time, wait time and tokens per completion. Scale evidence and review to the stakes. Ceremony that repeats what Docket or CI already shows slows delivery and MUST NOT be added.
+
+### XXV. Deterministic Tools Before Agent Instructions
+
+When a flow or check needs no judgment, build it as deterministic, idempotent code or a tool that uses data Docket or the repository already has, and whose result says what to do next. Agent files MUST carry only a short pointer to call it; condition tables live in the specs and code, not in skills. Use agents only for real judgment. Every added direction makes agent files longer and mistakes more likely, while code gives the same answer every time.
 
 ## Technology and Operational Constraints
 
@@ -239,7 +243,7 @@ continues.
   - PATCH: wording and clarifications.
 
   Each amendment adds a one-line entry under "Amendments" below saying what changed and why.
-- **Docket defaults:** this text is based on Docket starter 1.0.0. When Docket publishes a new
+- **Docket defaults:** this text is based on Docket starter 1.1.0. When Docket publishes a new
   starter, this project takes it through its own amendment PR, keeping its edits.
 - **Lessons:** at each epic close, lessons that change how work should run are proposed as
   amendments here or to the Workflow notes.
@@ -249,6 +253,7 @@ continues.
 
 ### Amendments
 
+- **2.1.0** (2026-12-01, DKT-160): adds XXV, deterministic tools before agent instructions (starter XIX, so Docket starter 1.1.0), because most rules and risk signals need no judgment and agent directions bloat agent files (decision dec_01M8SE8XQ02HKCAZ79TRKJHVC4).
 - **2.0.1** (2026-11-30, DKT-96): moved the unchanged 2.0.0 principles to `docs/CONSTITUTION.md` and marked V1 artifacts as history when Docket retired its own Spec Kit install.
 - **2.0.0** (2026-11-30, DKT-71): Docket now runs on Docket's default workflow, with its work
   tracked in Docket, so the V1 build rules are retired: one batch per agent session, branch and PR
@@ -263,4 +268,4 @@ continues.
 - **1.1.0** (2026-11-15): the build runs contracts first, with the batch run plan.
 - **1.0.0** (2026-11-14): ratified with the V1 Spec Kit build.
 
-**Version**: 2.0.1 | **Based on**: Docket starter 1.0.0 | **Ratified**: 2026-11-14 | **Last Amended**: 2026-11-30
+**Version**: 2.1.0 | **Based on**: Docket starter 1.1.0 | **Ratified**: 2026-11-14 | **Last Amended**: 2026-12-01
