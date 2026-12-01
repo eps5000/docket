@@ -69,7 +69,3 @@ export const epicPlanningSchema = z.object({
   tickets: z.object({ ready: z.number().int(), total: z.number().int() }),
 });
 export type EpicPlanning = z.infer<typeof epicPlanningSchema>;
-
-/** Whether a (not withdrawn) request still waits for a producer. */
-export const planningRequestWaits = (r: PlanningRequest | null | undefined): boolean =>
-  !!r && r.picked_up_by === null;

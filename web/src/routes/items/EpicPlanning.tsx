@@ -1,6 +1,11 @@
 import { useId, useState } from 'react';
 import { Link } from 'react-router';
-import type { EpicPlanning as Planning, ItemDetailResponse, WorkStepState } from '@docket/shared';
+import {
+  PLANNING_NOTE_MAX,
+  type EpicPlanning as Planning,
+  type ItemDetailResponse,
+  type WorkStepState,
+} from '@docket/shared';
 import { Button, Section } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
@@ -8,9 +13,6 @@ import { formatAge, isoTitle } from '../../lib/format';
 import { paths } from '../../lib/paths';
 import { runOwnerMutation, showToast } from '../../lib/undo';
 import { DocumentList } from './details/DocumentsSection';
-
-/** The owner's note to the producer, as the route allows (shared PLANNING_NOTE_MAX). */
-const NOTE_MAX = 500;
 
 const STEP_WORDS: Record<WorkStepState, string> = {
   done: 'Done',
@@ -154,7 +156,7 @@ function StartPlanning({ data, unplanned }: { data: ItemDetailResponse; unplanne
         className="input"
         rows={2}
         value={note}
-        maxLength={NOTE_MAX}
+        maxLength={PLANNING_NOTE_MAX}
         onChange={(e) => setNote(e.target.value)}
         placeholder="e.g. Start with the import flow"
       />
