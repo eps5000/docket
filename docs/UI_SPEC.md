@@ -2,7 +2,7 @@
 
 Status: ready to build, 2026-11-07. This is the screen-by-screen contract for the web UI. Read it together with [BUILD_SPEC.md](BUILD_SPEC.md), which covers data, rules and API.
 
-**Decision 67 update (2026-11-24):** Release replaces the earlier inferred or marked "finish line" everywhere. Every epic receives a Release when created; it is always shown as the final Map column. Older finish-line wording in this document is superseded by §5.47 of BUILD_SPEC and the decision 67 notes in §6.2.5 and §6.3.4.
+**Decision 67 update (2026-11-24):** Release replaces the earlier inferred or marked "finish line" everywhere. DKT-151 (BUILD_SPEC §5.47): an epic created from then on gets no Release ticket and releases on itself; an epic that still has a Release ticket shows it as the final Map column, and one without has no Release column. Older finish-line wording in this document is superseded by §5.47 of BUILD_SPEC and the decision 67 notes in §6.2.5 and §6.3.4.
 
 **References:**
 - **Visual reference:** [design/prototype.html](../design/prototype.html) (revision 22). Its CSS is the source for every token and measurement here. Copy its token block into `web/src/styles/tokens.css` unchanged.
@@ -435,7 +435,7 @@ A `ProgressMap` of the filtered set, titled "Outside this view". When no epic or
 
 #### 6.2.5 Pick next epic (decision 54; BUILD_SPEC §5.38)
 
-**Decision 67:** every epic has one Release ticket made during shaping. Its row names that ticket, how many other tickets it waits for and its open bugs. There is no finish-line selection or "No finish line" state. An unready Release keeps an epic in Not ready to start, as any unready child does.
+**Decision 67:** an epic with a legacy Release ticket names that ticket in its row, how many other tickets it waits for and its open bugs; an epic releasing on itself (DKT-151) has no Release ticket to name. There is no finish-line selection or "No finish line" state. An unready Release keeps an epic in Not ready to start, as any unready child does.
 
 - **Where:** a **Pick next epic** button in Work's header with one project chosen opens `/projects/:key/next-epic`. With All projects there's no button.
 - **The limit,** once, under the h1: "Based on dependencies recorded in Docket."
@@ -621,7 +621,7 @@ Every dependency stays listed (decision 60). A link the epic's map hides as impl
 
 Each drawn blocking arrow exposes its link reason on hover; older links say "no reason given". Relates links remain in the ticket's Dependencies list, not the blocking map.
 
-**Decision 67:** an epic's Release sits alone in the last column, after the Bugs column, outside dependencies and waves. Its card says Release and the remaining ticket and bug counts; automatic dependencies create no arrows. Exploration, Design, Implementation, Bug and Release use distinct type icons; an intermediate Implementation rollout says Rollout in words. Work → Map and label maps keep their ordinary layouts.
+**Decision 67:** an epic's legacy Release ticket sits alone in the last column, after the Bugs column, outside dependencies and waves; an epic releasing on itself (DKT-151) has no Release column. Its card says Release and the remaining ticket and bug counts; automatic dependencies create no arrows. Exploration, Design, Implementation, Bug and Release use distinct type icons; an intermediate Implementation rollout says Rollout in words. Work → Map and label maps keep their ordinary layouts.
 Used on the epic Map tab, label pages and Work → Map.
 
 - **Header:**
@@ -1034,7 +1034,7 @@ On success, go to the page that was requested.
 
 ### 6.9 Dialogs
 - **Quick capture (+ New item):**
-  - fields: Title (required, focused), Type (Implementation default; Release is created with its epic and is not offered), Project (the current scope, else the first project), Epic (optional; prefilled and fixed when opened from *+ New item in this epic*), Notes;
+  - fields: Title (required, focused), Type (Implementation default; Release is not offered: an epic releases on itself, DKT-151), Project (the current scope, else the first project), Epic (optional; prefilled and fixed when opened from *+ New item in this epic*), Notes;
   - *Create* puts the item in Inbox and opens it. From an epic, you stay on the epic and get a toast "RCP-31 added to Pantry";
   - empty title: toast "Give it a title" and focus the title.
 - **Command palette:** an input "Search items, IDs, labels or views…", then grouped results. The "Go to" views are Needs you, Work, Timeline (Work), Agents, and Settings: projects and connections.

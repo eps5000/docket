@@ -67,9 +67,9 @@ It only changes the picture. The links are still there: the ticket's Dependencie
 
 ## Bugs hold the release
 
-Every epic has exactly one **Release** ticket, created with the epic and shaped with it. Docket makes it wait for every other ticket in the epic, including tickets added later, without any manual links. Its Map card is alone in the last column. An epic closes when its Release is Done.
+An epic **releases on itself**: before it can go to Review or Done, Docket checks the release gates on the epic, counting every ticket in it, including tickets added later, without any manual links. Done closes it. Older epics may still have a **Release** ticket; such an epic releases through it instead: the Release waits for every other ticket, its Map card is alone in the last column, and the epic closes when its Release is Done. New Release tickets can't be created.
 
-**Every open bug in the epic holds the Release**, with no link needed. It can't go to Review or Done while a bug in the epic is open; the agent is told which bugs and the three ways forward:
+**Every open bug in the epic holds the release**, with no link needed. Neither the epic nor its Release ticket can go to Review or Done while a bug in the epic is open; the agent is told which bugs and the three ways forward:
 
 - fix the bug;
 - move it to another epic, as a follow-up;
@@ -77,9 +77,9 @@ Every epic has exactly one **Release** ticket, created with the epic and shaped 
 
 Shipping without a fix is a choice you can see: moving the bug out or canceling it shows in Activity, and canceling a bug in an epic always asks why. Bugs in other epics don't count, and a bug that a story really waits on keeps its ordinary link too.
 
-On the epic's **Map**, bugs with no links sit in a **Bugs** column on the left, with their status, instead of looking like starting work in Wave 1; its header counts the open ones. A bug that's part of the chain stays in its wave, marked "bug". The Release card says **Release · Waiting on 2 bugs**. The epic page, its card and Pick next epic show the same count.
+On the epic's **Map**, bugs with no links sit in a **Bugs** column on the left, with their status, instead of looking like starting work in Wave 1; its header counts the open ones. A bug that's part of the chain stays in its wave, marked "bug". A Release ticket's card says **Release · Waiting on 2 bugs**. The epic page, its card and Pick next epic show the same count.
 
-The Release also waits for every other ticket to finish, every known gap and partial exit to be settled, and its own checklist to be done. An intermediate deploy or cutover that other work waits on is its own **Implementation** ticket marked **Rollout**, with links from its dependent tickets. A Release reaches real users. Two such releases are two epics.
+The release also waits for every other ticket to finish, every known gap and partial exit to be settled, its own checklist to be done, every ticket added mid-flight to have a reason, and the postmortem. An intermediate deploy or cutover that other work waits on is its own **Implementation** ticket marked **Rollout**, with links from its dependent tickets. A Release reaches real users. Two such releases are two epics.
 
 ## What's holding up a goal?
 
