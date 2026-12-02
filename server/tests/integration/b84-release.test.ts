@@ -645,6 +645,135 @@ describe('the gates before Review and Done', () => {
     }
   });
 
+  it.each([
+    ['done', 'Design'],
+    ['canceled', 'Bug'],
+  ] as const)(
+    '%s %s without a PR reaches a clean receipt and clears the Release gate',
+    async (state, type) => {
+      const root = mkdtempSync(join(tmpdir(), 'dkt169-no-pr-'));
+      const inside = relative(tmpdir(), root);
+      if (!inside || inside.startsWith('..') || isAbsolute(inside))
+        throw new Error('unsafe test root');
+      try {
+        const tree = join(root, 'tree');
+        const repo = join(root, 'repo');
+        mkdirSync(repo);
+        const { epic, release } = epicWithRelease();
+        const ticket = create(type, { epic, status: 'ready' });
+        const run = claim(ticket).run_id!;
+        forceStatus(d, ticket, state);
+        if (state === 'canceled')
+          d.sql
+            .prepare('UPDATE items SET archived_at = ? WHERE id = ?')
+            .run(d.clock.now().toISOString(), ticket);
+        d.sql.prepare("UPDATE projects SET repo_path = ? WHERE key = 'TST'").run(repo);
+        d.sql
+          .prepare(
+            "UPDATE runs SET state = 'finished', workspace = ?, orchestrator = ? WHERE id = ?",
+          )
+          .run(JSON.stringify({ path: tree }), JSON.stringify({ dispatch_id: 'ctx_no_pr' }), run);
+        const settings = d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+          targets: { run_id: string; state: string; merged: boolean }[];
+        };
+        const target = settings.targets.find((t) => t.run_id === run)!;
+        expect(target).toMatchObject({ state, merged: false });
+        expect(
+          releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }).find(
+            (g) => g.gate === 'resources_remaining',
+          )?.items,
+        ).toHaveLength(4);
+        const workerId = `repo::${tree}`;
+        const worker = {
+          dispatch: {
+            id: 'ctx_no_pr',
+            status: 'completed',
+            completedAt: '2026-11-24T06:00:00.000Z',
+            runId: 'orc_run',
+            hostScope: { kind: 'local' },
+          },
+          projection: {
+            id: 'ctx_no_pr',
+            dispatchId: 'ctx_no_pr',
+            runId: 'orc_run',
+            outcome: 'succeeded',
+            stage: { worker: 'succeeded' },
+            host: { kind: 'local' },
+            workspace: { id: workerId },
+          },
+          worker: { dispatchId: 'ctx_no_pr', state: 'succeeded', residualResources: [] },
+          terminalResource: {
+            worktreeId: workerId,
+            ownerDispatchId: 'ctx_no_pr',
+            releaseState: 'released',
+            retainedReason: null,
+          },
+        };
+        const ports = {
+          current: async () => target,
+          tree: async () => ({ registered: false }),
+          worker: async () => worker,
+          processes: async () => ({ read: true, count: 0, items: [] }),
+          terminals: async () => ({
+            truncated: false,
+            hostScope: { omittedHostIds: [] },
+            totalCount: 0,
+            terminals: [],
+          }),
+          folder: () => 'absent',
+        };
+        const collected = await cleanupTool.collect(
+          { settings: { targets: [target] } },
+          { root, ports, observedAt: () => '2026-11-24T08:00:00.000Z' },
+        );
+        expect(collected.records[0]).toMatchObject({ state: 'clean', actions: [] });
+        expect(
+          d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
+            records: collected.records,
+            run: { ok: true, interval_ms: 180_000 },
+          }).accepted,
+        ).toBe(1);
+        expect(
+          releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }).some(
+            (g) => g.gate === 'resources_remaining',
+          ),
+        ).toBe(false);
+        expect(
+          cleanupTool.decide(target, worker, {
+            registered: true,
+            is_main: false,
+            locked: false,
+            dirty: 0,
+            unpushed: 0,
+            merged: true,
+          }),
+        ).toMatchObject({ state: 'ready' });
+        expect(
+          cleanupTool.decide(target, worker, {
+            registered: true,
+            is_main: false,
+            locked: false,
+            dirty: 1,
+            unpushed: 0,
+            merged: true,
+          }),
+        ).toMatchObject({ state: 'triage', reason: 'dirty_worktree' });
+        expect(
+          cleanupTool.decide(target, worker, {
+            registered: true,
+            is_main: false,
+            locked: false,
+            dirty: 0,
+            unpushed: 0,
+            merged: false,
+          }),
+        ).toMatchObject({ state: 'triage', reason: 'unmerged_worktree' });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('open tickets and open bugs are refused with release_gates, listing each', () => {
     const { epic, release } = epicWithRelease();
     const lead = claim(release);

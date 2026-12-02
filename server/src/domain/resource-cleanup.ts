@@ -8,8 +8,9 @@ export interface CleanupTarget {
   run_id: string;
   item_id: string;
   dispatch_id: string | null;
-  state: 'done';
-  merged: true;
+  state: 'done' | 'canceled';
+  /** Whether a merged PR is linked; host safety is decided by the exact git tree. */
+  merged: boolean;
   path: string;
   repo_path: string;
   main_branch: string;
@@ -45,11 +46,13 @@ type Candidate = {
   workspace: string | null;
   repo_path: string | null;
   main_branch: string;
+  state: 'done' | 'canceled';
+  merged: number;
   closed_at: string | null;
   run_ended_at: string;
 };
 
-/** Docket chooses only Done tickets with a merged PR; the host rechecks every action. */
+/** All settled ticket runs need observation, including canceled and document-only work. */
 export function cleanupTargets(
   db: Db,
   config: Config,
@@ -59,16 +62,18 @@ export function cleanupTargets(
     .prepare(
       `
     SELECT r.id AS run_id, r.item_id, r.orchestrator, r.workspace,
-           r.last_signal_at AS run_ended_at, i.closed_at, p.repo_path, p.main_branch
+           r.last_signal_at AS run_ended_at, i.status AS state,
+           COALESCE(i.closed_at, i.updated_at) AS closed_at,
+           p.repo_path, p.main_branch,
+           (EXISTS (SELECT 1 FROM artifacts a WHERE a.item_id = i.id
+                    AND a.kind = 'pr' AND lower(a.state) = 'merged')
+            OR EXISTS (SELECT 1 FROM github_pr_links l JOIN github_prs pr ON pr.id = l.pr_id
+                       WHERE l.item_id = i.id AND l.kind = 'primary' AND pr.state = 'merged')) AS merged
     FROM runs r JOIN items i ON i.id = r.item_id
     JOIN projects p ON p.key = i.project_key
-    WHERE i.status = 'done' AND i.archived_at IS NULL
+    WHERE i.status IN ('done', 'canceled')
       AND r.state IN ('finished', 'failed', 'interrupted')
       AND (r.orchestrator IS NOT NULL OR r.workspace IS NOT NULL)
-      AND (EXISTS (SELECT 1 FROM artifacts a WHERE a.item_id = i.id
-                   AND a.kind = 'pr' AND lower(a.state) = 'merged')
-           OR EXISTS (SELECT 1 FROM github_pr_links l JOIN github_prs pr ON pr.id = l.pr_id
-                      WHERE l.item_id = i.id AND l.kind = 'primary' AND pr.state = 'merged'))
     ORDER BY r.id LIMIT 5001`,
     )
     .all() as Candidate[];
@@ -83,8 +88,8 @@ export function cleanupTargets(
       run_id: row.run_id,
       item_id: row.item_id,
       dispatch_id,
-      state: 'done',
-      merged: true,
+      state: row.state,
+      merged: !!row.merged,
       path: path ?? '',
       repo_path: repo_path ?? '',
       main_branch: row.main_branch,
