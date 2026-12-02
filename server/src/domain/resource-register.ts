@@ -339,10 +339,15 @@ export function createResourceRegisterService(): ResourceRegisterService {
         FROM run_resources rr JOIN runs r ON r.id = rr.run_id
         UNION ALL
         SELECT 'legacyclaim_' || r.id, 'legacyclaim_' || r.id, '', r.item_id, r.id, NULL,
-          CASE WHEN json_valid(r.orchestrator) THEN json_extract(r.orchestrator, '$.dispatch_id') ELSE NULL END,
+          CASE WHEN json_valid(r.orchestrator) THEN
+            CASE WHEN json_type(r.orchestrator, '$.dispatch_id') = 'text'
+              THEN json_extract(r.orchestrator, '$.dispatch_id') ELSE NULL END
+          ELSE NULL END,
           'worker',
           CASE WHEN r.state IN ('open','needs_input','parked') THEN 'active' ELSE 'unknown' END,
-          CASE WHEN json_valid(r.orchestrator) AND json_extract(r.orchestrator, '$.dispatch_id') IS NOT NULL THEN 'declared' ELSE 'held' END,
+          CASE WHEN json_valid(r.orchestrator) THEN
+            CASE WHEN json_type(r.orchestrator, '$.dispatch_id') = 'text' THEN 'declared' ELSE 'held' END
+          ELSE 'held' END,
           'unknown', NULL, NULL, 'after_start', r.id, COALESCE(r.lease_expires_at, r.created_at),
           r.last_signal_at, 'client_claim', NULL, NULL, 'Legacy claim lacks verified host receipt',
           NULL, r.created_at, r.updated_at, r.version

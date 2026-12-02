@@ -209,6 +209,14 @@ describe('managed register', () => {
       dispatch_id: null,
     });
     expect(JSON.stringify(rows)).not.toContain('C:/Users/private');
+    t.db.sqlite
+      .prepare("UPDATE runs SET orchestrator = '{\"dispatch_id\":123}' WHERE id = 'run_1'")
+      .run();
+    expect(
+      service
+        .list(readContext(t.db, OWNER_ACTOR, clock.now()), { limit: 50 })
+        .rows.find((x) => x.id === 'legacyclaim_run_1'),
+    ).toMatchObject({ custody: 'held', dispatch_id: null });
   });
 
   it('rejects arbitrary host payload fields at the shared contract', () => {
