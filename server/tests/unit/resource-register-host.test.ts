@@ -273,6 +273,18 @@ it('holds a worker whose Orca worktree belongs to another host', async () => {
     worker: { dispatchId: dispatch.id, worktreeId: workspace },
   };
   expect(await source.verifyWorker(observation, { intent: { host_id: 'local' }, host })).toBeNull();
+  const local = {
+    ...host,
+    showWorktree: async () => ({
+      hostId: 'local',
+      repoId: 'repo_1',
+      identity: { instanceId: 'instance_1', executionHostId: 'local' },
+    }),
+  };
+  expect(
+    (await source.verifyWorker(observation, { intent: { host_id: 'local' }, host: local }))
+      ?.dispatch,
+  ).toBe(dispatch.id);
 });
 
 it('publishes bounded held coverage for every kind without a host action', async () => {
