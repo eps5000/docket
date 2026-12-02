@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -144,6 +144,7 @@ function fixture() {
       },
     );
   return {
+    folder,
     input,
     ledger,
     calls,
@@ -246,6 +247,28 @@ it('holds a lost local ledger rather than repeating worktree creation', async ()
   expect(f.calls.filter((name: string) => name === 'worktree create')).toHaveLength(1);
 });
 
+it('holds a lost manifest without weakening the request payload binding', async () => {
+  const f = fixture();
+  await f.run();
+  const manifest = readdirSync(f.ledger.dir).find((name) => name.startsWith('manifest_'))!;
+  rmSync(join(f.ledger.dir, manifest));
+  await expect(f.run({ task: 'task_87654321' })).rejects.toMatchObject({
+    code: 'ledger_incomplete',
+  });
+  expect(f.calls.filter((name: string) => name === 'worktree create')).toHaveLength(1);
+  expect(f.calls.filter((name: string) => name === 'orchestration worker-start')).toHaveLength(1);
+});
+
+it('holds replay after losing the worker ledger without a second start', async () => {
+  const f = fixture();
+  await f.run();
+  const worker = readdirSync(f.ledger.dir).find((name) => name.startsWith('worker_'))!;
+  rmSync(join(f.ledger.dir, worker));
+  await expect(f.run()).rejects.toMatchObject({ code: 'worker_identity_unknown' });
+  expect(f.calls.filter((name: string) => name === 'orchestration worker-start')).toHaveLength(1);
+  expect(f.calls).toContain('hostOutcome');
+});
+
 it('parses the documented host CLI arguments', () => {
   const f = fixture();
   const args = [
@@ -273,6 +296,9 @@ it('parses the documented host CLI arguments', () => {
     f.input.specFile,
   ];
   expect(cli.parseArgs(args)).toEqual(f.input);
+  const bad = [...args];
+  bad[bad.indexOf('--from') + 1] = '-other-flag';
+  expect(() => cli.parseArgs(bad)).toThrow();
 });
 
 it('reports an explicit coverage hold and plain Orca fallback without claiming custody', () => {
@@ -283,41 +309,60 @@ it('reports an explicit coverage hold and plain Orca fallback without claiming c
   });
   expect(cli.capabilityFallback(f.input).fallback).toContain('new-top-level');
   expect(f.calls).toEqual([]);
-  const command = spawnSync(
-    process.execPath,
-    [
-      join(root, 'managed-dispatch.mjs'),
-      '--item',
-      f.input.itemId,
-      '--run',
-      f.input.runId,
-      '--request-key',
-      f.input.requestKey,
-      '--repo-id',
-      f.input.repoId,
-      '--repo-path',
-      f.input.repoPath,
-      '--root',
-      f.input.root,
-      '--root-alias',
-      f.input.rootAlias,
-      '--from',
-      f.input.from,
-      '--task',
-      f.input.task,
-      '--agent',
-      f.input.agent,
-      '--spec-file',
-      f.input.specFile,
-    ],
-    {
-      encoding: 'utf8',
-      env: { ...process.env, DOCKET_SYNC_HOST_KEY_FILE: join(f.ledger.dir, 'missing-key') },
-    },
-  );
+  const args = [
+    join(root, 'managed-dispatch.mjs'),
+    '--item',
+    f.input.itemId,
+    '--run',
+    f.input.runId,
+    '--request-key',
+    f.input.requestKey,
+    '--repo-id',
+    f.input.repoId,
+    '--repo-path',
+    f.input.repoPath,
+    '--root',
+    f.input.root,
+    '--root-alias',
+    f.input.rootAlias,
+    '--from',
+    f.input.from,
+    '--task',
+    f.input.task,
+    '--agent',
+    f.input.agent,
+    '--spec-file',
+    f.input.specFile,
+  ];
+  const command = spawnSync(process.execPath, args, {
+    encoding: 'utf8',
+    env: { ...process.env, DOCKET_SYNC_HOST_KEY_FILE: join(f.ledger.dir, 'missing-key') },
+  });
   expect(command.status).toBe(3);
   expect(JSON.parse(command.stdout)).toMatchObject({
     coverage_hold: 'orca_dispatch_host_capability_absent',
     custody: 'held',
   });
+  const key = join(f.folder, 'host-capability');
+  writeFileSync(key, 'fake-capability-for-tests-only-1234567890');
+  const missingHome = spawnSync(process.execPath, args, {
+    encoding: 'utf8',
+    env: { ...process.env, DOCKET_SYNC_HOST_KEY_FILE: key, DOCKET_SYNC_HOME: '' },
+  });
+  expect(missingHome.status).toBe(3);
+  expect(JSON.parse(missingHome.stdout).coverage_hold).toBe(
+    'orca_dispatch_ledger_home_unavailable',
+  );
+  const missingOrca = spawnSync(process.execPath, args, {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      DOCKET_SYNC_HOST_KEY_FILE: key,
+      DOCKET_SYNC_HOME: f.folder,
+      DOCKET_SYNC_ORCA: join(f.folder, 'missing-orca'),
+    },
+  });
+  expect(missingOrca.status).toBe(3);
+  expect(JSON.parse(missingOrca.stdout).coverage_hold).toBe('orca_dispatch_orca_unavailable');
+  expect(f.calls).toEqual([]);
 });
