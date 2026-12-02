@@ -53,13 +53,16 @@ function firstSignal(ctx: ToolContext, runId: string): void {
 function requireCoordinatorSession(
   ctx: ToolContext,
   orchestrator: { dispatch_id?: string; session_id?: string } | undefined,
+  child: boolean,
 ): string | undefined {
   const id = orchestrator?.session_id;
   const session = id ? ctx.runtime.mcp.session(id) : undefined;
   if ((orchestrator && !id) || (id && (!session || !ctx.runtime.mcp.hasStream(id)))) {
     throw new ToolError(
       'validation',
-      'A named coordinator needs an open MCP stream. Connect the coordinator and use its whoami session before starting this run.',
+      child
+        ? 'If you are a child worker, omit orchestrator; parent_run_id is enough. Only a coordinator attaches orchestrator, using its own live whoami session.'
+        : 'If you are the claimed worker, omit orchestrator. Only a coordinator attaches orchestrator, using its own live whoami session.',
     );
   }
   return session?.client;
@@ -77,7 +80,7 @@ export const runsHandlers: Pick<
   | 'update_run_status'
 > = {
   claim_lead: (args, ctx) => {
-    const coordinatorClient = requireCoordinatorSession(ctx, args.orchestrator);
+    const coordinatorClient = requireCoordinatorSession(ctx, args.orchestrator, false);
     // Reporting instructions must never block claiming (decision 30): a reported file
     // whose text looks like a secret keeps its key and hash, and loses its text, before
     // the write check sees the arguments. The text is never stored or logged.
@@ -115,7 +118,7 @@ export const runsHandlers: Pick<
     }
   },
   start_run: (args, ctx) => {
-    const coordinatorClient = requireCoordinatorSession(ctx, args.orchestrator);
+    const coordinatorClient = requireCoordinatorSession(ctx, args.orchestrator, true);
     const input = {
       ...serviceArgs(args),
       ...(args.orchestrator && coordinatorClient

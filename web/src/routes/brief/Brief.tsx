@@ -242,8 +242,8 @@ function NeedsYou({ view, past }: { view: NeedsYouResponse; past: boolean }) {
   const lines: BriefLine[] = needsYouLines(view);
   const count = ownerNeedsYouCount(view);
   const groups = needsYouProblemGroups(view);
-  const heldCount = groups.heldCount;
-  const reachedCount = groups.reached.length;
+  const heldCount = view.handled_by_others?.length ?? groups.heldCount;
+  const reachedCount = view.owner_actions ? 0 : groups.reached.length;
   return (
     <Section
       id="needs-you"
@@ -272,7 +272,10 @@ function NeedsYou({ view, past }: { view: NeedsYouResponse; past: boolean }) {
       )}
       {heldCount > 0 && (
         <p className="brief-none">
-          {plural(heldCount, 'coordinator hold')} {heldCount === 1 ? 'is' : 'are'} tracked in the{' '}
+          {view.owner_actions
+            ? `${heldCount} handled by others`
+            : plural(heldCount, 'coordinator hold')}{' '}
+          {heldCount === 1 ? 'is' : 'are'} tracked in the{' '}
           <Link to={`${paths.overview()}#needs-you`}>Overview</Link>.
         </p>
       )}

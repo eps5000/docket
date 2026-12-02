@@ -1232,3 +1232,43 @@ describe('text equivalents', () => {
     expect(stats).not.toMatch(/token|estimate/i);
   });
 });
+
+describe('computed owner actions', () => {
+  it('uses the one routed count and keeps non-owner findings visible without raising the badge', async () => {
+    needs = {
+      ...busy(),
+      owner_actions: [
+        {
+          id: 'ticket:RCP-1',
+          kind: 'review',
+          reason: 'Current human review packet',
+          action_text: 'Review RCP-1: 2 personal review steps. Approve, request changes, or defer.',
+          sources: ['pkt_1'],
+          target: '/items/RCP-1',
+          item_id: 'RCP-1',
+        },
+      ],
+      handled_by_others: [
+        {
+          id: 'problem:dispatch_resources:RCP-9',
+          kind: 'dispatch_resources',
+          reason: 'Custody unknown',
+          resolver: 'coordinator',
+          next_step: 'Verify exact custody.',
+          target: '/items/RCP-9',
+          item_id: 'RCP-9',
+          escalated: true,
+        },
+      ],
+    };
+    renderAt();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Needs you · 1' })).toBeTruthy();
+    expect(document.querySelector('[data-owner-actions]')?.getAttribute('data-owner-actions')).toBe(
+      '1',
+    );
+    expect(document.querySelector('[data-nav="overview"] .badge')?.textContent).toContain('1');
+    expect(screen.getByRole('heading', { name: 'Handled by others · 1' })).toBeTruthy();
+    expect(screen.getByText(/Verify exact custody/)).toBeTruthy();
+    expect(screen.queryByText('Which way?')).toBeNull();
+  });
+});

@@ -257,7 +257,7 @@
   },
   {
     "name": "get_item",
-    "description": "Get one item: description, acceptance, blockers, checklist, runs, question and answer, owner notes, documents, packets, activity. Notes and answers arrive once: read them now. view 'summary' for status only.",
+    "description": "Get an item; deliver notes and answers once. Read planning text with document_name and document_offset; view 'summary' for status only.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -327,6 +327,14 @@
             ]
           }
         },
+        "document_name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "document_offset": {
+          "type": "integer",
+          "minimum": 0
+        },
         "agent_label": {
           "type": "string",
           "maxLength": 100
@@ -351,6 +359,9 @@
           "type": "object",
           "properties": {
             "item": {
+              "type": "object"
+            },
+            "document_text": {
               "type": "object"
             }
           },

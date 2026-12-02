@@ -123,7 +123,7 @@ function startedEpic() {
 }
 
 describe('self-readied mid-flight tickets (FR-306, G3 test 8)', () => {
-  it('shows in the digest owner section, Needs you and the epic page until the owner acknowledges it; Undo restores it', () => {
+  it('shows producer triage and the epic marker until acknowledgement; Undo restores it', () => {
     const { epic } = startedEpic();
     const t = create('Task', { epic });
     ready(t);
@@ -138,11 +138,10 @@ describe('self-readied mid-flight tickets (FR-306, G3 test 8)', () => {
     expect(boot.counts.for_you).toBeGreaterThanOrEqual(1);
 
     const digest = d.services.digest.get(d.read(producer), { project: 'TST' });
-    expect(digest.owner.rows).toContainEqual({
-      kind: 'self_readied',
-      item_id: t,
-      text: 'Added mid-flight and readied by its creator (tst-producer)',
-    });
+    expect(digest.owner.rows.some((r) => r.kind === 'self_readied')).toBe(false);
+    expect(needsYou().handled_by_others).toContainEqual(
+      expect.objectContaining({ kind: 'self_readied', item_id: t, resolver: 'producer' }),
+    );
 
     // It never blocks a claim.
     claim(t);

@@ -27,6 +27,32 @@ type Fixtures = {
 
 export { needsYouTitle } from './needs-you-count';
 export const test = base.extend<Fixtures>({
+  // The existing Chromium journeys assert the older server's full Needs You
+  // ledger. Exercise the supported response-without-owner_actions fallback;
+  // kit.spec.ts covers the current routed response and both themes.
+  page: async ({ page }, use, testInfo) => {
+    if (testInfo.project.name === 'chromium') {
+      await page.route('**/api/needs-you**', async (route) => {
+        try {
+          const response = await route.fetch();
+          if (!response.ok()) return route.fulfill({ response });
+          const body = await response.json();
+          delete body.owner_actions;
+          delete body.handled_by_others;
+          await route.fulfill({ response, json: body });
+        } catch (error) {
+          // Navigation or teardown may dispose a background refresh mid-fetch.
+          if (
+            !/Response has been disposed|Target page, context or browser has been closed|Test ended/.test(
+              String(error),
+            )
+          )
+            throw error;
+        }
+      });
+    }
+    await use(page);
+  },
   makeAxeBuilder: async ({ page }, use) => {
     await use(() => new AxeBuilder({ page }).withTags(WCAG_TAGS));
   },
