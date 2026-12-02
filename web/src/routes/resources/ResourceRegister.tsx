@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router';
 import {
   REGISTER_KINDS,
   REGISTER_STATES,
+  type RegisterCoverage,
   type RegisterKind,
   type RegisterRow,
   type RegisterState,
@@ -47,16 +48,7 @@ const SOURCES: Record<string, string> = {
   client_claim: 'Client claim',
 };
 const STALE_MS = 15 * 60_000;
-type CoverageRow = {
-  kind: RegisterKind;
-  source: 'orca' | 'git' | 'process' | 'port' | 'docker' | 'filesystem';
-  observed_at: string;
-  complete: boolean;
-  unmatched_count: number;
-  next_actor: 'coordinator' | 'producer';
-  held: boolean;
-};
-const COVERAGE_SOURCES: Record<CoverageRow['source'], string> = {
+const COVERAGE_SOURCES: Record<RegisterCoverage['source'], string> = {
   orca: 'Orca',
   git: 'Git',
   process: 'Process scan',
@@ -66,11 +58,11 @@ const COVERAGE_SOURCES: Record<CoverageRow['source'], string> = {
 };
 
 /** DKT-175's additive read; 404 is expected until its host capture lands. */
-async function readCoverage(): Promise<{ rows: CoverageRow[]; fetchedAt: number }> {
+async function readCoverage(): Promise<{ rows: RegisterCoverage[]; fetchedAt: number }> {
   const response = await fetch('/api/resource-register/coverage');
   if (response.status === 404) return { rows: [], fetchedAt: Date.now() };
   if (!response.ok) throw new Error('Coverage unavailable');
-  const data = (await response.json()) as { rows?: CoverageRow[] };
+  const data = (await response.json()) as { rows?: RegisterCoverage[] };
   if (!Array.isArray(data.rows)) throw new Error('Coverage unavailable');
   return { rows: data.rows, fetchedAt: Date.now() };
 }
@@ -336,7 +328,7 @@ export function ResourceRegister() {
                 {row.held ? 'Held' : 'Observed'} ·{' '}
                 {row.complete ? 'Complete scan' : 'Incomplete scan'} · {row.unmatched_count}{' '}
                 unmatched ·{' '}
-                <span title={row.observed_at}>
+                <span title={row.observed_at ?? undefined}>
                   {age(row.observed_at, coverage.data?.fetchedAt ?? 0)}
                 </span>{' '}
                 · Next: {row.next_actor === 'coordinator' ? 'Coordinator' : 'Producer'}
