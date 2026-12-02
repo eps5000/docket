@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, open, readFile, realpath, rename, writeFile } from 'node:fs/promises';
-import { isAbsolute, join, relative } from 'node:path';
+import { join, posix, win32 } from 'node:path';
 import { linkCheck, safeHostPath } from './worktrees.mjs';
 import { parseWorktreeList } from './worktrees.mjs';
 import { orcaExecutable } from './orca-presence.mjs';
@@ -28,14 +28,24 @@ const SOURCE = {
 const boundary = (kind) =>
   ['worktree', 'container', 'temp_dir'].includes(kind) ? 'before_use' : 'after_start';
 const problem = (code) => Object.assign(new Error(code), { code });
+const pathApi = (path) => (/^[A-Za-z]:[\\/]/.test(path) ? win32 : posix);
+const safeLocalPath = (path) =>
+  safeHostPath(path, pathApi(path) === win32 ? 'win32' : process.platform);
 const underRoot = (root, path) => {
-  const part = relative(root, path).replaceAll('\\', '/');
-  return !!part && part !== '..' && !part.startsWith('../') && !isAbsolute(part);
+  const api = pathApi(root);
+  const part = api.relative(root, path).replaceAll('\\', '/');
+  return !!part && part !== '..' && !part.startsWith('../') && !api.isAbsolute(part);
 };
 
 /** Absolute roots only. Each ancestor is lstat'd and resolved so junctions cannot escape. */
 export async function confined(root, path, fs = { realpath, linkCheck }) {
-  if (!safeHostPath(root) || !safeHostPath(path) || !isAbsolute(root) || !isAbsolute(path))
+  const api = pathApi(root);
+  if (
+    !safeLocalPath(root) ||
+    !safeLocalPath(path) ||
+    !api.isAbsolute(root) ||
+    !api.isAbsolute(path)
+  )
     return null;
   if ((await fs.linkCheck(root)) !== 'ok' || (await fs.linkCheck(path)) !== 'ok') return null;
   let resolvedRoot, resolvedPath;
@@ -45,12 +55,12 @@ export async function confined(root, path, fs = { realpath, linkCheck }) {
   } catch {
     return null;
   }
-  const inside = relative(resolvedRoot, resolvedPath).replaceAll('\\', '/');
+  const inside = api.relative(resolvedRoot, resolvedPath).replaceAll('\\', '/');
   if (
     !inside ||
     inside.startsWith('../') ||
     inside === '..' ||
-    isAbsolute(inside) ||
+    api.isAbsolute(inside) ||
     inside.split('/').includes('..')
   )
     return null;
@@ -570,7 +580,7 @@ async function exactRegisterRows(docket, signal) {
 
 export async function inventoryWorktrees({ docket, signal }, options = {}) {
   const root = options.root ?? process.env.DOCKET_SYNC_WORKTREE_ROOT;
-  if (!root || !safeHostPath(root) || (await (options.linkCheck ?? linkCheck)(root)) !== 'ok')
+  if (!root || !safeLocalPath(root) || (await (options.linkCheck ?? linkCheck)(root)) !== 'ok')
     return null;
   const [reply, exact] = await Promise.all([
     options.orcaList?.(signal) ?? orcaWorktrees(signal),
@@ -610,7 +620,7 @@ export async function inventoryWorktrees({ docket, signal }, options = {}) {
 
 export async function inventoryWorkers({ docket, signal }, options = {}) {
   const root = options.root ?? process.env.DOCKET_SYNC_WORKTREE_ROOT;
-  if (!root || !safeHostPath(root) || (await (options.linkCheck ?? linkCheck)(root)) !== 'ok')
+  if (!root || !safeLocalPath(root) || (await (options.linkCheck ?? linkCheck)(root)) !== 'ok')
     return null;
   const exact = await exactRegisterRows(docket, signal);
   if (!exact) return null;
