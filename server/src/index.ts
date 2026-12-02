@@ -5,8 +5,21 @@ import { APP_NAME } from '@docket/shared';
 import { createApp } from './app.js';
 import { describeSeed, isDatabaseEmpty, loadSampleSeed } from './db/seed/loader.js';
 import { readContext } from './domain/contracts.js';
+import {
+  compactAuditDetail,
+  isAuditCutoverBlocked,
+  readAuditMarker,
+  setAuditCutoverBlocked,
+} from './domain/audit-evidence-lifecycle.js';
 import { SYSTEM_ACTOR } from './domain/write.js';
-import { holdServerLock, startBackupJob } from './jobs/backup.js';
+import {
+  holdServerLock,
+  runBackup,
+  sha256File,
+  startBackupJob,
+  verifyIsolatedRestore,
+} from './jobs/backup.js';
+import { join } from 'node:path';
 import { syncBundledFiles } from './jobs/bundled.js';
 import { startupHousekeeping } from './jobs/startup.js';
 import {
@@ -61,6 +74,35 @@ if (config.seed === 'sample') {
 const { added } = syncBundledFiles(runtime);
 if (added.length > 0) console.log(`Loaded bundled agent files: ${added.join(', ')}.`);
 
+// Before the first audit ingest can create a cutover marker, retain and rehearse
+// a verified pre-change backup. A failure holds the cutover while service continues.
+let auditMarkerPresent = false;
+try {
+  auditMarkerPresent = readAuditMarker(runtime.db.sqlite) !== null;
+} catch {
+  // A damaged marker disables retention, but must not stop new observations.
+  runtime.log('Orca audit lifecycle marker is invalid; retention is disabled.');
+  auditMarkerPresent = true;
+}
+if (!auditMarkerPresent) {
+  setAuditCutoverBlocked(runtime.db.sqlite, true);
+  try {
+    const preCutover = await runBackup({
+      config,
+      sqlite: runtime.db.sqlite,
+      clock: runtime.clock,
+      log: runtime.log,
+    });
+    const proof = await verifyIsolatedRestore(config, preCutover.archive_path);
+    setAuditCutoverBlocked(runtime.db.sqlite, false);
+    runtime.log(
+      `Orca audit pre-cutover backup and isolated restore verified: archive sha256 ${proof.archive_sha256}.`,
+    );
+  } catch (error) {
+    runtime.log(`Orca audit cutover held: ${(error as Error).message}`);
+  }
+}
+
 // `docket restore` refuses while this lock is fresh (BUILD_SPEC §5.13).
 const lock = holdServerLock(config);
 
@@ -89,8 +131,35 @@ const app = createApp(runtime, { webRoot });
 const backups = startBackupJob({
   config,
   log: runtime.log,
-  backup: () =>
-    runtime.services.backup.runNow(readContext(runtime.db, SYSTEM_ACTOR, runtime.clock())),
+  backup: async () => {
+    const saved = await runtime.services.backup.runNow(
+      readContext(runtime.db, SYSTEM_ACTOR, runtime.clock()),
+    );
+    try {
+      const marker = readAuditMarker(runtime.db.sqlite);
+      if (!marker) {
+        if (isAuditCutoverBlocked(runtime.db.sqlite)) {
+          const proof = await verifyIsolatedRestore(config, saved.archive_path);
+          setAuditCutoverBlocked(runtime.db.sqlite, false);
+          runtime.log(
+            `Orca audit cutover released after nightly backup and isolated restore: archive sha256 ${proof.archive_sha256}.`,
+          );
+        }
+        return saved;
+      }
+      const proof = await verifyIsolatedRestore(config, saved.archive_path);
+      const result = compactAuditDetail(runtime.db.sqlite, runtime.clock(), {
+        archiveChecksums: proof.checksums,
+        fileSha: (path) => sha256File(join(config.paths.docs, path)),
+      });
+      runtime.log(
+        `Orca audit retention verified: archive sha256 ${proof.archive_sha256}; pre-pass items ${proof.checksums.items.count}/${proof.checksums.items.sha256}, events ${proof.checksums.events.count}/${proof.checksums.events.sha256}, documents ${proof.checksums.documents.count}/${proof.checksums.documents.sha256}; cutover ${marker.cutover_seq}; candidates ${result.candidate_first_seq ?? '-'}..${result.candidate_last_seq ?? '-'}; deleted ${result.deleted}; anchors ${result.anchors}; watermark ${result.pruned_through_seq}.`,
+      );
+    } catch (error) {
+      runtime.log(`Orca audit retention skipped after good backup: ${(error as Error).message}`);
+    }
+    return saved;
+  },
 });
 // Lease expiry and the 60 s pings to sessions of open runs (BUILD_SPEC §5.3, §5.4).
 // Decision 39: overlaps from before it get the new rule once.

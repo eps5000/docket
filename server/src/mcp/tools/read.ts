@@ -120,6 +120,8 @@ export const readHandlers: Pick<
       timeoutMs: wait_s * 1000,
       signal: ctx.abort,
     });
+    // The original cursor may have been compacted while the call was asleep.
+    ctx.services.search.getChanges(ctx.read, { ...args, limit: 1 });
     return ctx.services.search.getChanges(ctx.read, { ...args, cursor: String(waited.cursor) });
   },
   get_digest: (args, ctx) => ctx.services.digest.get(ctx.read, args),
