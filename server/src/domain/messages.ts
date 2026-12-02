@@ -87,10 +87,17 @@ export function questionSuccessorCandidates(
     QuestionRow | undefined;
   if (!q) throw new ToolError('not_found', 'No question with that ID. Reload the item.');
   if (q.run_id || !q.asking_session_id || !q.asking_client) {
-    throw new ToolError(
-      'validation',
-      'Only a session-bound no-claim question can name a successor.',
-    );
+    return {
+      question: {
+        id: q.id,
+        item_id: q.item_id,
+        client: q.asking_client ?? q.asked_by,
+        label: q.asked_by,
+        since: q.created_at,
+      },
+      status: 'not_session_bound' as const,
+      candidates: [],
+    };
   }
   const live = sessions.filter((s) => s.stream_open);
   const askerLive = live.some((s) => s.session_id === q.asking_session_id);

@@ -57,6 +57,14 @@ function setup() {
 }
 
 describe('owner successor picker', () => {
+  it('stays quiet for a run-bound answer with no successor recovery', async () => {
+    mocks.list.mockResolvedValue({ ...response, status: 'not_session_bound', candidates: [] });
+    setup();
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('button', { name: 'Choose successor' })).toBeNull();
+    expect(screen.queryByText(/Asking session lost/)).toBeNull();
+  });
+
   it('names the asker and candidate, requires a selection, and submits only the opaque handle', async () => {
     mocks.list.mockResolvedValue(response);
     mocks.review.mockResolvedValue({
