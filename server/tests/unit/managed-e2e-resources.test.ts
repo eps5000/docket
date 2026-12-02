@@ -479,9 +479,20 @@ it('never treats a failed process probe as host absence', async () => {
         ...io,
         readFile: async (path: string) => {
           if (path === '/proc/123/stat') throw missing;
+          if (path === '/proc/sys/kernel/random/boot_id') return 'boot_current';
           return 'unused';
         },
       }),
     ),
   ).toEqual({ state: 'gone' });
+  expect(
+    await inspectors.probeProcess(123, () =>
+      inspectors.linuxProcess(123, {
+        ...io,
+        readFile: async () => {
+          throw missing;
+        },
+      }),
+    ),
+  ).toEqual({ state: 'unknown' });
 });

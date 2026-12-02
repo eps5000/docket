@@ -125,6 +125,10 @@ export const registerSettleBody = input({
     input({ result: z.literal('never_created'), ledger: z.literal('action_not_started') }),
   ]),
 });
+export const registerOwnerDispositionBody = input({
+  action: z.enum(['stop', 'keep']),
+  triage_seq: z.number().int().positive(),
+});
 const idParams = input({ id: token });
 const registerRow = z.object({
   id: z.string(),
@@ -336,6 +340,15 @@ export const resourceRegisterRoutes = {
     params: idParams,
     query: noInput,
     body: registerSettleBody,
+    response: json(rowResponse),
+  }),
+  'resourceRegister.ownerDisposition': route({
+    method: 'POST',
+    path: '/api/resource-register/:id/owner-disposition',
+    group: 'recovery',
+    params: idParams,
+    query: noInput,
+    body: registerOwnerDispositionBody,
     response: json(rowResponse),
   }),
 } as const;

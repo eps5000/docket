@@ -262,6 +262,7 @@ export const ownerActionSchema = z.object({
   sources: z.array(z.string()),
   target: z.string(),
   item_id: z.string().nullable(),
+  resource_decision: z.object({ resource_id: z.string(), triage_seq: z.number().int() }).optional(),
 });
 export type OwnerAction = z.infer<typeof ownerActionSchema>;
 export const handledByOthersSchema = z.object({

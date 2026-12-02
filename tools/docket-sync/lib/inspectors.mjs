@@ -117,7 +117,12 @@ export async function linuxProcess(pid, io = { readFile, exec }) {
   try {
     statText = await io.readFile(`/proc/${pid}/stat`, 'utf8');
   } catch (error) {
-    if (error?.code === 'ENOENT') return null;
+    if (error?.code === 'ENOENT') {
+      // A missing PID proves absence only while the current /proc boot source is readable.
+      const boot = (await io.readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim();
+      if (!boot) throw issue('process_probe_unknown');
+      return null;
+    }
     throw error;
   }
   const [bootId, osStat, hzOutput] = await Promise.all([

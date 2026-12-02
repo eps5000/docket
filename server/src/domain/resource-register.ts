@@ -6,6 +6,7 @@ import {
   registerReceiptBody,
   registerHostReceiptBody,
   registerSettleBody,
+  registerOwnerDispositionBody,
   type RegisterIdentity,
   type RegisterHostReceipt,
   type RegisterCoverage,
@@ -16,6 +17,7 @@ import {
 import type { Db } from '../db/client.js';
 import type { ReadContext, WriteContext } from './contracts.js';
 import { newId } from './ids.js';
+import { heldResourceTriage } from './held-resource-triage.js';
 
 type Raw = {
   id: string;
@@ -139,14 +141,19 @@ function view(raw: Raw, now: string): RegisterRow {
                   : 'producer_triage',
   };
 }
-function event(w: WriteContext, r: Raw, action: string): void {
+function event(
+  w: WriteContext,
+  r: Raw,
+  action: string,
+  detail: Record<string, unknown> = {},
+): void {
   const project = r.item_id.split('-')[0]!;
   w.event({
     type: 'resource.register_changed',
     summary: `Resource ${r.id}: ${action}`,
     item_id: r.item_id,
     project_key: project,
-    data: { resource_id: r.id, action, state: r.state, custody: r.custody },
+    data: { resource_id: r.id, action, state: r.state, custody: r.custody, ...detail },
     objects: [{ kind: 'run', id: r.run_id }],
   });
 }
@@ -192,6 +199,11 @@ export interface ResourceRegisterService {
     hostVerified?: boolean,
   ): RegisterRow;
   settle(w: WriteContext, id: string, input: RouteBody<'resourceRegister.hostSettle'>): RegisterRow;
+  ownerDisposition(
+    w: WriteContext,
+    id: string,
+    input: RouteBody<'resourceRegister.ownerDisposition'>,
+  ): RegisterRow;
 }
 
 export function createResourceRegisterService(): ResourceRegisterService {
@@ -800,6 +812,56 @@ export function createResourceRegisterService(): ResourceRegisterService {
         current,
         input.proof.result === 'absent' ? 'settled_absent' : 'settled_never_created',
       );
+      return view(current, w.now);
+    },
+    ownerDisposition(w, id, input) {
+      if (w.actor.kind !== 'owner' || w.actor.via?.via !== 'browser')
+        throw new ToolError(
+          'forbidden',
+          'Only the owner can choose a held resource disposition in Docket.',
+        );
+      if (!registerOwnerDispositionBody.safeParse(input).success)
+        throw new ToolError('validation', 'Choose stop or keep for the current triage.');
+      const old = row(w.db, id);
+      if (
+        old.state === 'released' &&
+        old.observation_source === 'owner_kept' &&
+        input.action === 'keep'
+      )
+        return view(old, w.now);
+      const triage = heldResourceTriage(w.db, w.now).find((entry) => entry.id === id);
+      if (
+        !triage ||
+        !triage.present ||
+        triage.triage_seq !== input.triage_seq ||
+        (triage.stop_authorized && !triage.retriage_due)
+      )
+        throw new ToolError(
+          'conflict',
+          'The held resource needs fresh host presence and producer triage.',
+        );
+      if (input.action === 'stop') {
+        w.update('resource_register', id, { hold_reason: 'owner_stop_authorized' });
+        const current = row(w.db, id);
+        event(w, current, 'owner_stop_authorized', {
+          triage_seq: input.triage_seq,
+          identity_key: old.identity_key,
+        });
+        return view(current, w.now);
+      }
+      w.update('resource_register', id, {
+        state: 'released',
+        custody: 'held',
+        released_at: w.now,
+        observation_source: 'owner_kept',
+        observed_at: w.now,
+        hold_reason: null,
+      });
+      const current = row(w.db, id);
+      event(w, current, 'owner_kept', {
+        triage_seq: input.triage_seq,
+        identity_key: old.identity_key,
+      });
       return view(current, w.now);
     },
   };
