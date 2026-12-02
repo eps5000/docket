@@ -7,6 +7,10 @@
  * of existing epics (converted, generated, ambiguous).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, relative } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { renderResult, type ItemType, type Status } from '@docket/shared';
 import { ensureReleases, DOCKET_ACTOR } from '../../src/domain/release-migration.js';
 import { releaseGates } from '../../src/domain/release.js';
@@ -21,6 +25,15 @@ import {
   type Domain,
 } from '../us1-helpers.js';
 import { decide, hrOf, owner, packetArgs } from '../us3-helpers.js';
+
+const cleanupTool = await import(
+  /* @vite-ignore */ pathToFileURL(
+    join(
+      fileURLToPath(new URL('../../../tools/docket-sync/sources', import.meta.url)),
+      'resource-cleanup.mjs',
+    ),
+  ).href
+);
 
 let d: Domain;
 let planner: Actor;
@@ -496,6 +509,105 @@ describe('the gates before Review and Done', () => {
         expect.objectContaining({ kind: 'worktree', name: 'C:/synthetic/tree' }),
       ]),
     );
+  });
+
+  it('ingests a clean receipt after collecting an artifact-only leftover', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dkt167-receipt-'));
+    const inside = relative(tmpdir(), root);
+    if (!inside || inside.startsWith('..') || isAbsolute(inside))
+      throw new Error('unsafe test root');
+    try {
+      const tree = join(root, 'tree');
+      const repo = join(root, 'repo');
+      const coverage = join(tree, 'coverage');
+      mkdirSync(coverage, { recursive: true });
+      mkdirSync(repo);
+      const report = join(coverage, 'index.html');
+      writeFileSync(report, '<html/>');
+      const old = new Date('2026-11-24T06:00:00.000Z');
+      for (const entry of [report, coverage]) utimesSync(entry, old, old);
+      const { a } = epicWithRelease();
+      forceStatus(d, a, 'ready');
+      const run = claim(a).run_id!;
+      forceStatus(d, a, 'done');
+      d.sql
+        .prepare('UPDATE items SET closed_at = ? WHERE id = ?')
+        .run('2026-11-24T07:00:00.000Z', a);
+      d.sql.prepare("UPDATE projects SET repo_path = ? WHERE key = 'TST'").run(repo);
+      d.sql
+        .prepare("UPDATE runs SET state = 'finished', workspace = ?, orchestrator = ? WHERE id = ?")
+        .run(JSON.stringify({ path: tree }), JSON.stringify({ dispatch_id: 'ctx_receipt' }), run);
+      d.sql
+        .prepare(
+          `INSERT INTO artifacts (id, item_id, kind, label, state, provenance, created_at, updated_at)
+        VALUES (?, ?, 'pr', 'Merged PR', 'merged', 'agent', ?, ?)`,
+        )
+        .run('art_receipt', a, '2026-11-24T07:00:00.000Z', '2026-11-24T07:00:00.000Z');
+      const target = (
+        d.services.sync.source(d.read(), 'resource-cleanup').settings as { targets: object[] }
+      ).targets[0];
+      const host = cleanupTool.hostPorts(null);
+      const workerId = `repo::${tree}`;
+      const ports = {
+        current: async () => target,
+        tree: async () => ({ registered: false }),
+        worker: async () => ({
+          dispatch: {
+            id: 'ctx_receipt',
+            status: 'completed',
+            completedAt: old.toISOString(),
+            runId: 'orc_run',
+            hostScope: { kind: 'local' },
+          },
+          projection: {
+            id: 'ctx_receipt',
+            dispatchId: 'ctx_receipt',
+            runId: 'orc_run',
+            outcome: 'succeeded',
+            stage: { worker: 'succeeded' },
+            host: { kind: 'local' },
+            workspace: { id: workerId },
+          },
+          worker: { dispatchId: 'ctx_receipt', state: 'succeeded', residualResources: [] },
+          terminalResource: {
+            worktreeId: workerId,
+            ownerDispatchId: 'ctx_receipt',
+            releaseState: 'released',
+            retainedReason: null,
+          },
+        }),
+        processes: async () => ({ read: true, count: 0, items: [] }),
+        terminals: async () => ({
+          truncated: false,
+          hostScope: { omittedHostIds: [] },
+          totalCount: 0,
+          terminals: [],
+        }),
+        folder: host.folder,
+        artifactDirs: host.artifactDirs,
+        removeArtifacts: host.removeArtifacts,
+        rmdir: host.rmdir,
+      };
+      const collected = await cleanupTool.collect(
+        { settings: { targets: [target] } },
+        { root, ports, observedAt: () => '2026-11-24T08:00:00.000Z' },
+      );
+      expect(collected.records[0]).toMatchObject({
+        state: 'clean',
+        actions: ['artifacts_removed', 'folder_removed'],
+      });
+      expect(collected.records[0].resources).toContainEqual(
+        expect.objectContaining({ kind: 'folder', state: 'absent', name: join(tree, 'coverage') }),
+      );
+      expect(
+        d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
+          records: collected.records,
+          run: { ok: true, interval_ms: 180_000 },
+        }).accepted,
+      ).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('open tickets and open bugs are refused with release_gates, listing each', () => {

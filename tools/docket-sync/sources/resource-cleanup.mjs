@@ -14,9 +14,15 @@ export const enabled = (settings) => settings?.enabled === true;
 const RUN = /^run_[A-Za-z0-9_-]{1,96}$/;
 const DISPATCH = /^ctx_[A-Za-z0-9_-]{1,96}$/;
 const SHA = /^[0-9a-f]{40}$/i;
-const ARTIFACTS = new Set(['node_modules', 'dist', 'build', '.turbo', 'coverage', '.cache']);
-const COMPILED =
-  /\.(?:js|mjs|cjs|map|css|html|json|wasm|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|eot|txt)$/i;
+const ARTIFACTS = new Set([
+  'node_modules',
+  '.turbo',
+  '.cache',
+  'coverage',
+  'test-results',
+  'playwright-report',
+  'blob-report',
+]);
 const CACHE = /\.(?:json|gz|bin|pack|log|txt|html|css|js|map|info|xml)$/i;
 const hold = (reason, actions = []) =>
   actions.length ? { state: 'triage', reason, actions } : { state: 'triage', reason };
@@ -50,7 +56,7 @@ const extraResources = (target, worker) =>
       ),
   );
 
-function observedResources(target, seen) {
+function observedResources(target, seen, result) {
   const path = target.path || '(missing worktree path)';
   const processes = seen.processes?.read
     ? seen.processes.count === 0
@@ -91,9 +97,15 @@ function observedResources(target, seen) {
       name: path,
       state: seen.folder === 'absent' ? 'absent' : seen.folder ? 'present' : 'unknown',
     },
-    ...(seen.artifactDirs ?? [])
-      .slice(0, 6)
-      .map((name) => ({ kind: 'folder', name: join(path, name), state: 'present' })),
+    ...(seen.artifactDirs ?? []).slice(0, 6).map((name) => ({
+      kind: 'folder',
+      name: join(path, name),
+      state: result.actions?.includes('artifacts_removed')
+        ? 'absent'
+        : result.reason === 'artifact_removal_failed'
+          ? 'unknown'
+          : 'present',
+    })),
   ];
 }
 
@@ -128,6 +140,12 @@ function plainPath(path) {
 function artifactProof(base, kind, endedAt, root) {
   const cutoff = Date.parse(endedAt);
   if (!Number.isFinite(cutoff) || cutoff > Date.now()) return false;
+  if (
+    kind === 'node_modules' &&
+    !existsSync(join(base, '.modules.yaml')) &&
+    !existsSync(join(base, '.package-lock.json'))
+  )
+    return false;
   let count = 0;
   const packageFile = (file) => {
     const relativeName = relative(base, file).replaceAll('\\', '/');
@@ -166,8 +184,6 @@ function artifactProof(base, kind, endedAt, root) {
     if (stat.isDirectory()) return readdirSync(path).every((name) => walk(join(path, name)));
     if (!stat.isFile()) return false;
     if (kind === 'node_modules') return packageFile(path);
-    if (kind === 'dist' || kind === 'build')
-      return COMPILED.test(path) || /\.d\.ts(?:\.map)?$/i.test(path);
     return CACHE.test(path) || /^[a-f0-9]{16,64}$/i.test(path.split(sep).at(-1) ?? '');
   };
   try {
@@ -665,7 +681,7 @@ export async function collect({ settings, state, log, signal, docket }, options 
       key: original.run_id,
       dispatch_id: target.dispatch_id,
       item_id: original.item_id,
-      observed_at: new Date().toISOString(),
+      observed_at: options.observedAt?.() ?? new Date().toISOString(),
       resolution: original.dispatch_id
         ? 'recorded'
         : matches.length === 1
@@ -680,7 +696,7 @@ export async function collect({ settings, state, log, signal, docket }, options 
           }
         : {}),
       ...result,
-      resources: observedResources(target, seen),
+      resources: observedResources(target, seen, result),
     });
   }
   log?.('resource_cleanup', {

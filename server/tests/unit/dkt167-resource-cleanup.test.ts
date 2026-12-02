@@ -175,15 +175,17 @@ describe('finished resource cleanup', () => {
     mkdirSync(pkg, { recursive: true });
     const manifest = join(pkg, 'package.json');
     const compiled = join(pkg, 'index.js');
+    const metadata = join(dir, '.modules.yaml');
     writeFileSync(manifest, '{}');
     writeFileSync(compiled, 'compiled');
+    writeFileSync(metadata, 'layout');
     const old = new Date(Date.parse(f.target.run_ended_at) - 1000);
-    for (const file of [manifest, compiled, pkg, dir]) utimesSync(file, old, old);
+    for (const file of [manifest, compiled, metadata, pkg, dir]) utimesSync(file, old, old);
     const fake = vi.fn(async (_exe: string, args: string[]) => {
       if (args.includes('list'))
         return `worktree ${f.target.path}\nHEAD ${'a'.repeat(40)}\nbranch refs/heads/test\n\n`;
       if (args.includes('--ignored'))
-        return 'node_modules/pkg/package.json\0node_modules/pkg/index.js\0';
+        return 'node_modules/.modules.yaml\0node_modules/pkg/package.json\0node_modules/pkg/index.js\0';
       if (args.includes('rev-list')) return '0\n';
       return '';
     });
@@ -361,7 +363,7 @@ describe('finished resource cleanup', () => {
     const f = fixture();
     f.worker.terminalResource.releaseState = 'released';
     f.setRemoved();
-    const dir = join(f.target.path, 'dist');
+    const dir = join(f.target.path, 'coverage');
     mkdirSync(dir);
     const file = join(dir, 'bundle.js');
     writeFileSync(file, 'compiled');
@@ -382,7 +384,7 @@ describe('finished resource cleanup', () => {
     'holds a leftover artifact folder containing %s',
     async (name) => {
       const f = fixture();
-      const dir = join(f.target.path, 'dist');
+      const dir = join(f.target.path, 'coverage');
       mkdirSync(dir);
       const entry = join(dir, name);
       writeFileSync(entry, 'keep');
@@ -392,7 +394,7 @@ describe('finished resource cleanup', () => {
       await expect(
         hostPorts(null).removeArtifacts(
           f.target.path,
-          ['dist'],
+          ['coverage'],
           f.root,
           false,
           f.target.run_ended_at,
@@ -401,6 +403,25 @@ describe('finished resource cleanup', () => {
       expect(existsSync(entry)).toBe(true);
     },
   );
+
+  it('keeps private dist content even below a package.json ancestor', async () => {
+    const f = fixture();
+    f.worker.terminalResource.releaseState = 'released';
+    f.setRemoved();
+    const pkg = join(f.target.path, 'dist', 'pkg');
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(join(pkg, 'package.json'), '{}');
+    const privateFile = join(pkg, 'private.txt');
+    writeFileSync(privateFile, 'keep');
+    const host = hostPorts(null);
+    f.ports.folder.mockImplementation(host.folder);
+    f.ports.artifactDirs.mockImplementation(host.artifactDirs);
+    expect(await cleanup(f.target, f.ports, f.root)).toMatchObject({
+      state: 'triage',
+      reason: 'leftover_folder_has_files',
+    });
+    expect(existsSync(privateFile)).toBe(true);
+  });
 
   it('holds a partial artifact deletion before removing a registered worktree', async () => {
     const f = fixture();
