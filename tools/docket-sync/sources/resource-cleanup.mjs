@@ -41,15 +41,27 @@ const sameTarget = (a, b) =>
     'closed_at',
     'run_ended_at',
   ].every((key) => a[key] === b[key]);
-const normalizedPath = (path) => {
-  const value = path?.replaceAll('\\', '/').replace(/\/+$/, '');
-  return process.platform === 'win32' ? value?.toLowerCase() : value;
+const canonicalPath = (path) => {
+  if (typeof path !== 'string' || !path) return null;
+  const slashed = path.replaceAll('\\', '/');
+  const unc = /^\/\/([^/]+)\/([^/]+)(?:\/|$)/.exec(slashed);
+  if (
+    !isAbsolute(slashed) ||
+    (slashed.startsWith('//') &&
+      (!unc || [unc[1], unc[2]].some((part) => ['.', '..'].includes(part)))) ||
+    (process.platform === 'win32' && !/^[A-Za-z]:\//.test(slashed) && !unc)
+  )
+    return null;
+  const absolute = resolve(slashed);
+  if (!isAbsolute(absolute)) return null;
+  const trimmed = absolute.replaceAll('\\', '/').replace(/\/+$/, '');
+  const value = !trimmed ? '/' : /^[A-Za-z]:$/.test(trimmed) ? `${trimmed}/` : trimmed;
+  return process.platform === 'win32' ? value.toLowerCase() : value;
 };
 const inventoryPath = (id) => {
   const separator = typeof id === 'string' ? id.indexOf('::') : -1;
   if (separator <= 0) return null;
-  const path = id.slice(separator + 2);
-  return path && isAbsolute(path) ? normalizedPath(path) : null;
+  return canonicalPath(id.slice(separator + 2));
 };
 const pathEntry = (path) => {
   try {
@@ -396,8 +408,8 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
         throw new Error('terminal_inventory_unknown');
       const matching = all.terminals.filter(
         (terminal) =>
-          normalizedPath(terminal.worktreePath) === normalizedPath(path) ||
-          inventoryPath(terminal.worktreeId) === normalizedPath(path),
+          canonicalPath(terminal.worktreePath) === canonicalPath(path) ||
+          inventoryPath(terminal.worktreeId) === canonicalPath(path),
       );
       return { ...all, terminals: matching, totalCount: matching.length };
     },
@@ -698,10 +710,8 @@ async function settledLegacyWorker(summary, path, ports) {
     exact?.projection?.dispatchId !== summary.dispatchId ||
     exact?.dispatch?.hostScope?.kind !== 'local' ||
     exact?.projection?.host?.kind !== 'local' ||
-    normalizedPath(exact?.worker?.worktreeId?.split('::').slice(1).join('::')) !==
-      normalizedPath(path) ||
-    normalizedPath(exact?.projection?.workspace?.id?.split('::').slice(1).join('::')) !==
-      normalizedPath(path) ||
+    inventoryPath(exact?.worker?.worktreeId) !== canonicalPath(path) ||
+    inventoryPath(exact?.projection?.workspace?.id) !== canonicalPath(path) ||
     !Array.isArray(exact?.worker?.residualResources)
   )
     return false;
@@ -758,9 +768,7 @@ export async function observeLegacyAbsent(target, ports, root) {
     const workers = await ports.workers().catch(() => null);
     if (!workers) return report(hold('legacy_worker_inventory_unknown'));
     const matching = workers.filter(
-      (worker) =>
-        normalizedPath(worker.workspace?.split('::').slice(1).join('::')) ===
-        normalizedPath(target.path),
+      (worker) => inventoryPath(worker.workspace) === canonicalPath(target.path),
     );
     if (
       !(
@@ -789,7 +797,7 @@ export async function observeLegacyAbsent(target, ports, root) {
     agents.hostScope.omittedHostIds.length ||
     !Array.isArray(agents?.agents) ||
     agents.agents.some((agent) => !inventoryPath(agent?.worktreeId)) ||
-    agents.agents.some((agent) => inventoryPath(agent.worktreeId) === normalizedPath(target.path))
+    agents.agents.some((agent) => inventoryPath(agent.worktreeId) === canonicalPath(target.path))
   )
     return report(hold('legacy_agent_unproven'));
   const after = ports.current ? await ports.current(target).catch(() => null) : target;
@@ -874,7 +882,7 @@ export async function pruneRegistered(target, siblings, ports, root, docket, sig
   if (
     !ownedPath(root, path) ||
     !ownedPath(root, repo_path) ||
-    normalizedPath(path) === normalizedPath(repo_path)
+    canonicalPath(path) === canonicalPath(repo_path)
   )
     return hold('outside_worktree_root');
   const legacyTarget = {
@@ -933,7 +941,7 @@ export async function pruneRegistered(target, siblings, ports, root, docket, sig
       liveWorker?.projection?.taskId !== worker.identity.orca_task ||
       liveWorker?.worker?.dispatchId !== worker.identity.dispatch ||
       !workspace?.startsWith(`${identity.repo.repo_id}::`) ||
-      normalizedPath(workspace.slice(identity.repo.repo_id.length + 2)) !== normalizedPath(path) ||
+      canonicalPath(workspace.slice(identity.repo.repo_id.length + 2)) !== canonicalPath(path) ||
       !verifiedCustody(legacyTarget, liveWorker)
     )
       return false;
@@ -945,7 +953,7 @@ export async function pruneRegistered(target, siblings, ports, root, docket, sig
         exact?.identity?.instanceId !== identity.instance ||
         exact?.repoId !== identity.repo.repo_id ||
         exact?.hostId !== identity.host ||
-        normalizedPath(exact?.path) !== normalizedPath(path)
+        canonicalPath(exact?.path) !== canonicalPath(path)
       )
         return false;
     } else if (tree?.registered !== false || !['absent', 'empty'].includes(ports.folder(path))) {

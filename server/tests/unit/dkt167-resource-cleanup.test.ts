@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -799,6 +799,33 @@ describe('finished resource cleanup', () => {
       { ports: f.ports, root: f.root },
     );
     expect(result.records[0]).toMatchObject({ state: 'triage', reason: 'legacy_agent_unproven' });
+    const otherSlash = sep === '\\' ? '/' : '\\';
+    const equivalentPaths = [
+      `${f.target.path}${sep}..${sep}${basename(f.target.path)}`,
+      f.target.path.replace(sep, otherSlash),
+      `${f.target.path}${sep}`,
+      ...(process.platform === 'win32' ? [f.target.path.toUpperCase()] : []),
+    ];
+    for (const equivalent of equivalentPaths) {
+      f.ports.allAgents.mockResolvedValueOnce({
+        truncated: false,
+        hostScope: { hostIds: ['local'], omittedHostIds: [] },
+        agents: [{ worktreeId: `repo::${equivalent}`, state: 'blocked' }],
+      });
+      const matched = await collect(
+        {
+          settings: { targets: [f.target] },
+          state: {},
+          signal: new AbortController().signal,
+          docket: { hostList: async () => ({ rows: [] }) },
+        },
+        { ports: f.ports, root: f.root },
+      );
+      expect(matched.records[0]).toMatchObject({
+        state: 'triage',
+        reason: 'legacy_agent_unproven',
+      });
+    }
     for (const malformedId of ['repo::', 'repo::relative']) {
       f.ports.allAgents.mockResolvedValueOnce({
         truncated: false,
@@ -942,7 +969,10 @@ describe('finished resource cleanup', () => {
             ok: true,
             result: {
               terminals: [
-                { worktreeId: 'repo::/another/worktree', worktreePath: '/another/worktree' },
+                {
+                  worktreeId: `repo::${join(f.root, 'another')}`,
+                  worktreePath: join(f.root, 'another'),
+                },
               ],
               totalCount: 1,
               truncated: false,
@@ -953,6 +983,30 @@ describe('finished resource cleanup', () => {
     const result = await hostPorts('orca', undefined, execute, 'git').terminals(f.target.path);
     expect(result).toMatchObject({ terminals: [], totalCount: 0, truncated: false });
     expect(execute).toHaveBeenCalledTimes(2);
+  });
+
+  it('matches an equivalent terminal path after resolving separators and dot segments', async () => {
+    const f = fixture();
+    const otherSlash = sep === '\\' ? '/' : '\\';
+    const variant = `${f.target.path.replace(sep, otherSlash)}${sep}..${sep}${basename(f.target.path)}${sep}`;
+    const execute = vi.fn(async (_exe: string, args: string[]) =>
+      args.includes('--worktree')
+        ? JSON.stringify({ ok: false, error: { code: 'selector_not_found' } })
+        : JSON.stringify({
+            ok: true,
+            result: {
+              terminals: [{ worktreeId: `repo::${variant}`, worktreePath: variant }],
+              totalCount: 1,
+              truncated: false,
+              hostScope: { hostIds: ['local'], omittedHostIds: [] },
+            },
+          }),
+    );
+    const result = await hostPorts('orca', undefined, execute, 'git').terminals(f.target.path);
+    expect(result).toMatchObject({
+      totalCount: 1,
+      terminals: [{ worktreeId: `repo::${variant}` }],
+    });
   });
 
   it('holds when the global terminal inventory is incomplete', async () => {
