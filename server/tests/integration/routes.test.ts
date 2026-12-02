@@ -100,6 +100,7 @@ const B2_ROUTES: readonly RouteId[] = [
   'resourceRegister.hostRenew',
   'resourceRegister.hostRelease',
   'resourceRegister.hostSettle',
+  'resourceRegister.ownerDisposition',
   'runs.unpushedHandled',
   // US4 (B11, T107): removing a link, the project's blocker rule, and Settings (its project rows).
   'links.delete',
@@ -517,6 +518,10 @@ const VALID: Record<RouteId, Req> = {
       observed_at: '2026-12-02T00:00:00.000Z',
       proof: { result: 'never_created', ledger: 'action_not_started' },
     },
+  },
+  'resourceRegister.ownerDisposition': {
+    params: { id: 'rrg_1' },
+    body: { action: 'keep', triage_seq: 1 },
   },
   'runs.unpushedHandled': { params: { runId: 'run_21' }, body: {} },
   'agentUpload.post': { body: { item_id: 'RCP-2', kind: 'planning' } },

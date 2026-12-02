@@ -1309,4 +1309,29 @@ describe('computed owner actions', () => {
     expect(screen.getByText(/Verify exact custody/)).toBeTruthy();
     expect(screen.queryByText('Which way?')).toBeNull();
   });
+
+  it('shows the exact stop and keep choices for a triaged held resource', async () => {
+    needs = quiet({
+      owner_actions: [
+        {
+          id: 'resource:rrg_held',
+          kind: 'triage',
+          reason: 'Producer triage is unresolved.',
+          action_text: 'Decide RCP-17 container rrg_held: Stop it or keep it.',
+          sources: ['producer-note:42'],
+          target: '/#needs-you',
+          item_id: 'RCP-17',
+          resource_decision: { resource_id: 'rrg_held', triage_seq: 42 },
+        },
+      ],
+    });
+    renderAt();
+    await userEvent.click(await screen.findByRole('button', { name: 'Stop it' }));
+    expect(
+      screen.getByText(/The coordinator must verify and stop the exact resource/),
+    ).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    expect(screen.getByText(/clears the register hold without a host action/)).toBeTruthy();
+  });
 });

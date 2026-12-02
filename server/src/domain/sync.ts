@@ -1459,7 +1459,13 @@ const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord | RegisterCleanu
           (!register_rows[record.key] ||
             Date.parse(register_rows[record.key]!.observed_at) < Date.parse(record.observed_at))
         )
-          register_rows[record.key] = record;
+          register_rows[record.key] = {
+            ...record,
+            host_verified_presence:
+              hostVerified &&
+              record.state === 'triage' &&
+              record.reason === 'resource_still_present',
+          };
         continue;
       }
       if (!currentCleanupRecord(record, targets, now)) continue;

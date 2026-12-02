@@ -489,6 +489,12 @@ type Resource = { id: string; kind: 'process'|'dev_server'|'session'|'container'
 //   within 5m and after the row's hold update. Absence releases the recorded
 //   exact incarnation; a keyed action that never started becomes failed.
 //   Changed, partial, stale and client-supplied proof cannot settle it.
+// POST /api/resource-register/:id/owner-disposition (owner browser session): action stop|keep,
+//   triage_seq from the current computed owner action. Requires a Done ticket,
+//   ended run, 24h hold, fresh host-verified presence, and a matching unresolved note
+//   from the recorded epic producer. Stop records authorization only and keeps
+//   the row held; after 24h still present, fresh triage can offer the choice again.
+//   Keep records owner_kept and releases without host action.
 // All host mutations require X-Docket-Host-Capability matching the configured
 // DOCKET_HOST_RECEIPT_KEY (at least 32 characters); absent or invalid fails 403.
 // The key is never a body, event, response or MCP field.

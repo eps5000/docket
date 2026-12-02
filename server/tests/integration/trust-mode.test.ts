@@ -195,6 +195,18 @@ describe.each(MODES)('%s', (mode, env) => {
     }
   });
 
+  it('a script cannot choose keep or stop for a held resource', async () => {
+    seeded(env);
+    for (const action of ['keep', 'stop'] as const) {
+      const res = await s.request('/api/resource-register/rrg_unresolved/owner-disposition', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'user-agent': 'curl/8.4.0' },
+        body: JSON.stringify({ action, triage_seq: 1 }),
+      });
+      expect(res.status).toBe(local ? 403 : 401);
+    }
+  });
+
   it('an agent bearer credential never authorizes the owner API', async () => {
     seeded(env);
     const res = await s.request(NOTE_PATH, {
