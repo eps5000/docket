@@ -1,4 +1,4 @@
-/** Deterministic cleanup of settled, merged Docket work. Host actions stay here. */
+/** Deterministic cleanup of settled Docket work. Host actions stay here. */
 import { execFile } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, realpathSync, rmdirSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
@@ -197,7 +197,7 @@ function artifactProof(base, kind, endedAt, root) {
 export function decide(target, worker, tree) {
   if (!RUN.test(target?.run_id ?? '') || !DISPATCH.test(target?.dispatch_id ?? ''))
     return hold('unknown_identity');
-  if (target.state !== 'done' || target.merged !== true) return hold('ticket_not_eligible');
+  if (!['done', 'canceled'].includes(target.state)) return hold('ticket_not_eligible');
   const age = Math.min(
     Date.now() - Date.parse(target.closed_at),
     Date.now() - Date.parse(target.run_ended_at),

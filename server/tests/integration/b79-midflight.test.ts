@@ -191,6 +191,8 @@ describe('tickets added after the epic started', () => {
     const { epic, before } = startedEpic();
     const bug = create('Bug', { epic });
     forceStatus(d, before, 'done');
+    // This fixture bypasses normal Done, so settle its worker run as Done would.
+    d.sql.prepare("UPDATE runs SET state = 'finished' WHERE item_id = ?").run(before);
     const err = d.fails(
       producer,
       (w, s) => s.items.setStatus(w, { id: epic, status: 'done' }),

@@ -111,13 +111,16 @@ describe('stale packets: epic level', () => {
     const child = newTicket(d, { epic: epic.id, client: 'claude', title: 'Child' });
     // DKT-151: the epic releases on itself, so it reaches Review with its gates passing.
     forceStatus(d, child.id, 'done');
+    // forceStatus bypasses Done's normal lead-run finish.
+    d.sql.prepare("UPDATE runs SET state = 'finished' WHERE item_id = ?").run(child.id);
     emptyPostmortem(d, epic.id);
     declare(d, epic, ['Read the whole API reference as a new developer would.']);
     const p = submit(d, epic, {
       how: ['Verify target: docket-dev at http://127.0.0.1:7421, version 7d21aa3.'],
     });
     d.clock.advance(60_000);
-    const out = commit(d, child, 'beef123');
+    // A late owner-side report can still stale the packet after the child's run ended.
+    const out = commit(d, { id: child.id, agent: OWNER_ACTOR }, 'beef123');
     expect(out.stale_packets).toEqual([{ item_id: epic.id, packet_id: p.packet_id, round: 1 }]);
     expect(review(epic.id).rounds[0]!.stale).toBe(true);
     expect(screen(epic.id).packet.stale).toBe(true);

@@ -49,6 +49,7 @@ import { openPartialExit } from './exit-reports.js';
 import { activeLead, currentSteps, checkRows, type ItemRow } from './model.js';
 import { unclassifiedOf } from './midflight.js';
 import { postmortemHold } from './postmortem.js';
+import { remainingTicketResources } from './resource-cleanup.js';
 import { onItemClosed } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
 
@@ -253,6 +254,20 @@ export function releaseGates(
     failed.push({ gate: 'unsettled', items: [...unsettled].sort(compareKeys) });
   }
 
+  const resources = remainingTicketResources(db, epic);
+  if (resources.length > 0) {
+    failed.push({
+      gate: 'resources_remaining',
+      items: resources.map((resource) => {
+        const name =
+          resource.kind === 'process' && resource.pid
+            ? `PID ${resource.pid}${resource.started_at ? ` started ${resource.started_at}` : ''} at ${resource.name}`
+            : resource.name;
+        return `${resource.item_id} ${resource.run_id} ${resource.kind} ${name} (${resource.state}): ${resource.next}`;
+      }),
+    });
+  }
+
   const steps =
     to === 'review'
       ? []
@@ -309,6 +324,8 @@ export function releaseGatesError(
         return `${bugCount(f.items.length)} open: ${listed(f.items)}`;
       case 'unsettled':
         return `unsettled known gaps or partial exits on ${listed(f.items)} (record how each gap was settled with update_item known_gaps; settle each partial exit)`;
+      case 'resources_remaining':
+        return `ticket resources remain: ${f.items.join('; ')}`;
       case 'checklist':
         return `its own checklist isn't done: ${listed(f.items, 3)}`;
       case 'midflight_unclassified':

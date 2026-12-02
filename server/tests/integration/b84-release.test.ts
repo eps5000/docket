@@ -101,6 +101,59 @@ const approveAll = (release: string) =>
     }[]
   ).map((h) => ({ hr_item_id: h.id, kind: 'approve' as const }));
 
+function heldTicketResources(ticket: string) {
+  forceStatus(d, ticket, 'ready');
+  const run = claim(ticket).run_id!;
+  forceStatus(d, ticket, 'done');
+  d.sql
+    .prepare("UPDATE runs SET state = 'finished', workspace = ?, orchestrator = ? WHERE id = ?")
+    .run(
+      JSON.stringify({ path: 'C:/synthetic/tree' }),
+      JSON.stringify({ dispatch_id: 'ctx_synthetic' }),
+      run,
+    );
+  const resources = [
+    {
+      kind: 'worker',
+      name: 'ctx_synthetic',
+      state: 'present',
+      next: 'verify exact custody and release',
+    },
+    {
+      kind: 'process',
+      name: 'C:/synthetic/tree',
+      state: 'unknown',
+      pid: 314,
+      started_at: '2026-11-24T07:00:00.000Z',
+      next: 'prove parentage through DKT-175; triage unknown candidates without stopping them',
+    },
+    {
+      kind: 'worktree',
+      name: 'C:/synthetic/tree',
+      state: 'present',
+      next: 'verify clean pushed merged state, then remove without force',
+    },
+    {
+      kind: 'folder',
+      name: 'C:/synthetic/tree/coverage',
+      state: 'present',
+      next: 'classify artifact contents and remove inside the configured root',
+    },
+  ];
+  d.sql
+    .prepare(
+      `INSERT INTO sync_sources (name, detail, created_at, updated_at)
+     VALUES ('resource-cleanup', ?, ?, ?)
+     ON CONFLICT(name) DO UPDATE SET detail = excluded.detail`,
+    )
+    .run(
+      JSON.stringify({ rows: { [run]: { item_id: ticket, resources } } }),
+      d.clock.now().toISOString(),
+      d.clock.now().toISOString(),
+    );
+  return { run, resources };
+}
+
 /** An epic in progress with two finished tickets and its Release, Ready. */
 function epicWithRelease() {
   const epic = create('Epic', { status: 'progress', title: 'Synthetic checkout' });
@@ -250,8 +303,84 @@ describe('it depends on everything else in the epic, automatically', () => {
 });
 
 describe('the gates before Review and Done', () => {
+  it('refuses agent and owner close and packet submission with every held resource and next action', () => {
+    const { epic, release, a } = epicWithRelease();
+    const { run } = heldTicketResources(a);
+    const lead = claim(release);
+    const gate = releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' });
+    const resources = gate.find((g) => g.gate === 'resources_remaining');
+    expect(resources?.items).toHaveLength(4);
+    const agent = d.fails(
+      lead,
+      (w, s) => s.items.setStatus(w, { id: release, status: 'done' }),
+      'release_gates',
+    );
+    const owned = d.fails(
+      { kind: 'owner', client: null, label: null, session_id: null, run_id: null },
+      (w, s) => s.items.setStatus(w, { id: release, status: 'done' }),
+      'release_gates',
+    );
+    for (const refusal of [agent, owned]) {
+      expect(refusal.message).toContain(
+        `${a} ${run} worker ctx_synthetic (present): verify exact custody and release`,
+      );
+      expect(refusal.message).toContain(
+        'process PID 314 started 2026-11-24T07:00:00.000Z at C:/synthetic/tree (unknown): prove parentage through DKT-175',
+      );
+      expect(refusal.message).toContain(
+        'worktree C:/synthetic/tree (present): verify clean pushed merged state',
+      );
+      expect(refusal.message).toContain(
+        'folder C:/synthetic/tree/coverage (present): classify artifact contents',
+      );
+      expect(refusal.details?.gates).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ gate: 'resources_remaining', items: resources?.items }),
+        ]),
+      );
+    }
+    d.write(lead, (w, s) =>
+      s.humanReview.declare(w, { id: release, items: ['Accept synthetic release'] }),
+    );
+    const packet = d.fails(
+      lead,
+      (w, s) => s.packets.submit(w, releasePacket(release)),
+      'release_gates',
+    );
+    expect(packet.message).toContain('ticket resources remain');
+    expect(status(release)).toBe('progress');
+    expect(status(epic)).toBe('progress');
+  });
+
+  it('treats a missing cleanup receipt as unknown and allows close only after all resources are clear', () => {
+    const { epic, release, a } = epicWithRelease();
+    const { run, resources } = heldTicketResources(a);
+    d.sql
+      .prepare("UPDATE sync_sources SET detail = '{\"rows\":{}}' WHERE name = 'resource-cleanup'")
+      .run();
+    const lead = claim(release);
+    const missing = d.fails(
+      lead,
+      (w, s) => s.items.setStatus(w, { id: release, status: 'done' }),
+      'release_gates',
+    );
+    expect(missing.message).toContain('run resource-cleanup host sync');
+    expect(missing.message).toContain('DKT-175');
+    const cleared = resources.map((r) => ({
+      ...r,
+      state: r.kind === 'worker' ? 'released' : 'absent',
+    }));
+    d.sql
+      .prepare('UPDATE sync_sources SET detail = ? WHERE name = ?')
+      .run(
+        JSON.stringify({ rows: { [run]: { item_id: a, resources: cleared } } }),
+        'resource-cleanup',
+      );
+    close(release, lead);
+    expect(status(epic)).toBe('done');
+  });
   it('records host actions and sends only changed unsafe reasons to the producer', () => {
-    const { a } = epicWithRelease();
+    const { a, epic, release } = epicWithRelease();
     forceStatus(d, a, 'ready');
     const run = claim(a).run_id!;
     forceStatus(d, a, 'done');
@@ -295,6 +424,11 @@ describe('the gates before Review and Done', () => {
         run: { ok: true, interval_ms: 180_000 },
       });
     post({ observed_at: '2026-11-24T08:00:00.000Z', state: 'triage', reason: 'dirty_worktree' });
+    expect(
+      releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }).find(
+        (g) => g.gate === 'resources_remaining',
+      )?.items,
+    ).toHaveLength(4);
     post({ observed_at: '2026-11-24T08:00:01.000Z', state: 'triage', reason: 'dirty_worktree' });
     expect(
       d.row<{ n: number }>(
@@ -349,6 +483,11 @@ describe('the gates before Review and Done', () => {
     expect(d.services.sync.source(d.read(), 'resource-cleanup').settings).toMatchObject({
       targets: [],
     });
+    expect(
+      releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }).some(
+        (g) => g.gate === 'resources_remaining',
+      ),
+    ).toBe(false);
   });
 
   it('routes an unbound workspace run to producer triage with named candidates', () => {
@@ -506,6 +645,135 @@ describe('the gates before Review and Done', () => {
     }
   });
 
+  it.each([
+    ['done', 'Design'],
+    ['canceled', 'Bug'],
+  ] as const)(
+    '%s %s without a PR reaches a clean receipt and clears the Release gate',
+    async (state, type) => {
+      const root = mkdtempSync(join(tmpdir(), 'dkt169-no-pr-'));
+      const inside = relative(tmpdir(), root);
+      if (!inside || inside.startsWith('..') || isAbsolute(inside))
+        throw new Error('unsafe test root');
+      try {
+        const tree = join(root, 'tree');
+        const repo = join(root, 'repo');
+        mkdirSync(repo);
+        const { epic, release } = epicWithRelease();
+        const ticket = create(type, { epic, status: 'ready' });
+        const run = claim(ticket).run_id!;
+        forceStatus(d, ticket, state);
+        if (state === 'canceled')
+          d.sql
+            .prepare('UPDATE items SET archived_at = ? WHERE id = ?')
+            .run(d.clock.now().toISOString(), ticket);
+        d.sql.prepare("UPDATE projects SET repo_path = ? WHERE key = 'TST'").run(repo);
+        d.sql
+          .prepare(
+            "UPDATE runs SET state = 'finished', workspace = ?, orchestrator = ? WHERE id = ?",
+          )
+          .run(JSON.stringify({ path: tree }), JSON.stringify({ dispatch_id: 'ctx_no_pr' }), run);
+        const settings = d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+          targets: { run_id: string; state: string; merged: boolean }[];
+        };
+        const target = settings.targets.find((t) => t.run_id === run)!;
+        expect(target).toMatchObject({ state, merged: false });
+        expect(
+          releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }).find(
+            (g) => g.gate === 'resources_remaining',
+          )?.items,
+        ).toHaveLength(4);
+        const workerId = `repo::${tree}`;
+        const worker = {
+          dispatch: {
+            id: 'ctx_no_pr',
+            status: 'completed',
+            completedAt: '2026-11-24T06:00:00.000Z',
+            runId: 'orc_run',
+            hostScope: { kind: 'local' },
+          },
+          projection: {
+            id: 'ctx_no_pr',
+            dispatchId: 'ctx_no_pr',
+            runId: 'orc_run',
+            outcome: 'succeeded',
+            stage: { worker: 'succeeded' },
+            host: { kind: 'local' },
+            workspace: { id: workerId },
+          },
+          worker: { dispatchId: 'ctx_no_pr', state: 'succeeded', residualResources: [] },
+          terminalResource: {
+            worktreeId: workerId,
+            ownerDispatchId: 'ctx_no_pr',
+            releaseState: 'released',
+            retainedReason: null,
+          },
+        };
+        const ports = {
+          current: async () => target,
+          tree: async () => ({ registered: false }),
+          worker: async () => worker,
+          processes: async () => ({ read: true, count: 0, items: [] }),
+          terminals: async () => ({
+            truncated: false,
+            hostScope: { omittedHostIds: [] },
+            totalCount: 0,
+            terminals: [],
+          }),
+          folder: () => 'absent',
+        };
+        const collected = await cleanupTool.collect(
+          { settings: { targets: [target] } },
+          { root, ports, observedAt: () => '2026-11-24T08:00:00.000Z' },
+        );
+        expect(collected.records[0]).toMatchObject({ state: 'clean', actions: [] });
+        expect(
+          d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
+            records: collected.records,
+            run: { ok: true, interval_ms: 180_000 },
+          }).accepted,
+        ).toBe(1);
+        expect(
+          releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }).some(
+            (g) => g.gate === 'resources_remaining',
+          ),
+        ).toBe(false);
+        expect(
+          cleanupTool.decide(target, worker, {
+            registered: true,
+            is_main: false,
+            locked: false,
+            dirty: 0,
+            unpushed: 0,
+            merged: true,
+          }),
+        ).toMatchObject({ state: 'ready' });
+        expect(
+          cleanupTool.decide(target, worker, {
+            registered: true,
+            is_main: false,
+            locked: false,
+            dirty: 1,
+            unpushed: 0,
+            merged: true,
+          }),
+        ).toMatchObject({ state: 'triage', reason: 'dirty_worktree' });
+        expect(
+          cleanupTool.decide(target, worker, {
+            registered: true,
+            is_main: false,
+            locked: false,
+            dirty: 0,
+            unpushed: 0,
+            merged: false,
+          }),
+        ).toMatchObject({ state: 'triage', reason: 'unmerged_worktree' });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('open tickets and open bugs are refused with release_gates, listing each', () => {
     const { epic, release } = epicWithRelease();
     const lead = claim(release);
@@ -630,6 +898,19 @@ describe('the epic closes when its Release is done', () => {
     decide(d, release, 1, approveAll(release));
     expect(status(release)).toBe('done');
     expect(status(epic)).toBe('done');
+  });
+
+  it('packet approval rechecks resources and keeps the Release and epic open', () => {
+    const { epic, release, a } = epicWithRelease();
+    const lead = claim(release);
+    d.write(lead, (w, s) =>
+      s.humanReview.declare(w, { id: release, items: ['Accept the synthetic release'] }),
+    );
+    d.write(lead, (w, s) => s.packets.submit(w, releasePacket(release)));
+    heldTicketResources(a);
+    decide(d, release, 1, approveAll(release));
+    expect(status(release)).toBe('progress');
+    expect(status(epic)).toBe('progress');
   });
 
   it('approval settles a single owner-review partial exit and closes the Release and epic', () => {
