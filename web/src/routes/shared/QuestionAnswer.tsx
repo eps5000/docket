@@ -29,7 +29,6 @@ export function QuestionAnswer({
   questionId,
   question,
   form,
-  agent,
   buttonLabel,
 }: {
   itemId: string;
@@ -57,7 +56,6 @@ export function QuestionAnswer({
           questionId={questionId}
           question={question}
           form={form}
-          agent={agent}
           draft={draft}
           onDraft={setDraft}
           onClose={() => setOpen(false)}
@@ -71,7 +69,27 @@ export function QuestionAnswer({
 export function RecommendedLine({ form }: { form: QuestionForm }) {
   return (
     <div className="q-rec">
+      {form.gap?.kind === 'action' && (
+        <div data-question-boundary="action">
+          Uncovered field: {form.gap.uncovered_field}. Boundary: {form.gap.operation} on{' '}
+          {form.gap.target} in {form.gap.environment} as {form.gap.role}.
+        </div>
+      )}
+      {form.gap?.kind === 'non_action' && (
+        <div data-question-boundary="non-action">
+          Uncovered choice: {form.gap.choice}. Boundary: {form.gap.boundary}.
+        </div>
+      )}
       <span className="q-rec-tag">Recommended</span> {recommendedOption(form).label}
+      {form.gap && (
+        <ul aria-label="Option effects and downsides">
+          {form.options.map((option) => (
+            <li key={option.label}>
+              {option.label}: {option.consequences}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -81,7 +99,6 @@ function QuestionDialog({
   questionId,
   question,
   form,
-  agent,
   draft,
   onDraft,
   onClose,
@@ -90,7 +107,6 @@ function QuestionDialog({
   questionId: string;
   question: string;
   form: QuestionForm;
-  agent: string;
   draft: Draft;
   onDraft: (d: Draft) => void;
   onClose: () => void;
@@ -124,7 +140,7 @@ function QuestionDialog({
     setBusy(true);
     const res = await steer(
       () => apiClient['items.answer']({ params: { id: itemId }, body }),
-      `Answer posted to ${itemId}. ${agent} reads it on its next query.`,
+      `Answer saved on ${itemId}. Delivery is pending.`,
     );
     setBusy(false);
     if (res) onClose();
@@ -149,7 +165,7 @@ function QuestionDialog({
       initialFocus={() => checkedRef.current}
       footer={
         <>
-          <span className="src q-foot">{agent} reads it on its next query.</span>
+          <span className="src q-foot">Coordinator relay and answer delivery are separate.</span>
           <DialogCancel onClick={onClose}>Cancel</DialogCancel>
           <Button type="submit" form={formId} variant="primary" disabled={busy}>
             Send answer

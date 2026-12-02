@@ -179,4 +179,26 @@ describe('RecommendedLine', () => {
     expect(screen.getByText('Recommended')).toBeTruthy();
     expect(screen.getByText(/Per serving/)).toBeTruthy();
   });
+
+  it('shows only a validated typed uncovered boundary and every option consequence', () => {
+    const typed: QuestionForm = {
+      ...form,
+      gap: {
+        kind: 'action',
+        operation: 'deploy',
+        target: 'service',
+        environment: 'dev',
+        role: 'implementer',
+        uncovered_field: 'use limit',
+      },
+    };
+    render(<RecommendedLine form={typed} />);
+    expect(screen.getByText(/Uncovered field: use limit/).textContent).toContain(
+      'deploy on service in dev as implementer',
+    );
+    const options = screen.getByRole('list', { name: 'Option effects and downsides' });
+    expect(options.querySelectorAll('li')).toHaveLength(2);
+    expect(options.textContent).toContain('people must work out their portion');
+    expect(options.textContent).toContain('portions differ between recipes');
+  });
 });
