@@ -42,12 +42,13 @@ it('releases a failed-startup audit cutover only after the nightly backup restor
   vi.doMock('../../src/domain/contracts.js', () => ({ readContext: () => ({}) }));
   vi.doMock('../../src/app.js', () => ({ createApp: () => ({ fetch: vi.fn() }) }));
   vi.doMock('@hono/node-server', () => ({ serve: () => ({ close: vi.fn() }) }));
-  vi.doMock('../../src/jobs/backup.js', async (original) => ({
-    ...(await original<typeof import('../../src/jobs/backup.js')>()),
+  vi.doMock('../../src/jobs/backup.js', () => ({
     runBackup: vi.fn(async () => {
       throw new Error('startup disk full');
     }),
     verifyIsolatedRestore: restore,
+    dataChecksums: vi.fn(),
+    sha256File: vi.fn(),
     holdServerLock: () => ({ stop: vi.fn() }),
     startBackupJob: (opts: { backup: () => Promise<unknown> }) => {
       nightly = opts.backup;
