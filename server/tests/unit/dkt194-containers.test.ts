@@ -268,7 +268,7 @@ it('never starts a protected, collided or unknown container', async () => {
   ).toBeNull();
 });
 
-it('holds coverage and retains the exact row if teardown fails', async () => {
+it('holds the resource row and coverage if teardown fails', async () => {
   const f = fixture();
   const started = await source.startDockerE2e({
     docket: f.docket,
@@ -281,7 +281,7 @@ it('holds coverage and retains the exact row if teardown fails', async () => {
   await expect(
     source.stopDockerE2e({ docket: f.docket, host: f.host, started }),
   ).rejects.toMatchObject({ code: 'container_teardown_held' });
-  expect(f.row.state).toBe('active');
+  expect(f.row).toMatchObject({ state: 'unknown', custody: 'held' });
   expect(f.events.at(-1)).toBe('coverage_hold');
   expect(f.events).not.toContain('release');
 });

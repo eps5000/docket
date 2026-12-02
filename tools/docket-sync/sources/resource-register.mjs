@@ -464,6 +464,20 @@ async function holdContainerCoverage(docket) {
   }
 }
 
+async function holdContainerResource(docket, started) {
+  if (started.resource_id) {
+    try {
+      await docket.hostOutcome(started.resource_id, {
+        request_key: started.request_key,
+        outcome: 'unknown',
+      });
+    } catch {
+      // A failed host write cannot prove a row transition. Coverage stays held.
+    }
+  }
+  await holdContainerCoverage(docket);
+}
+
 /** CI and an unavailable register still run against a newly labelled disposable instance. */
 export async function startDockerE2e({ docket, ledger, host, intent, requestKey }) {
   if (
@@ -556,7 +570,7 @@ export async function stopDockerE2e({ docket, host, started }) {
     requireCreated: false,
   });
   if (!identity || identity.container_id !== started.container_id) {
-    await holdContainerCoverage(docket);
+    await holdContainerResource(docket, started);
     throw problem('container_identity_unknown');
   }
   try {
@@ -571,7 +585,7 @@ export async function stopDockerE2e({ docket, host, started }) {
       if (row.state !== 'released') throw problem('container_release_unverified');
     }
   } catch {
-    await holdContainerCoverage(docket);
+    await holdContainerResource(docket, started);
     throw problem('container_teardown_held');
   }
 }
