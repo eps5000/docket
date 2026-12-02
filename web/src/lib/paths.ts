@@ -5,8 +5,15 @@
 import type { OverviewMetric, OverviewWindow, WORK_LAYOUTS, WorkQuick } from '@docket/shared';
 
 export type WorkLayout = (typeof WORK_LAYOUTS)[number];
-export type ItemTab = 'details' | 'checklist' | 'deps' | 'map' | 'activity';
-export const ITEM_TABS: readonly ItemTab[] = ['details', 'checklist', 'deps', 'map', 'activity'];
+export type ItemTab = 'details' | 'checklist' | 'deps' | 'map' | 'release' | 'activity';
+export const ITEM_TABS: readonly ItemTab[] = [
+  'details',
+  'checklist',
+  'deps',
+  'map',
+  'release',
+  'activity',
+];
 
 function withQuery(path: string, query: Record<string, string | number | undefined | null>) {
   const qs = new URLSearchParams();

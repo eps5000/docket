@@ -1,6 +1,6 @@
 /**
- * Every epic has one Release (owner decision 67; UI_SPEC §6.2.5, §6.3), which
- * replaced decision 64's finish line and keeps its bug rules: the Release
+ * Every epic has a release path (owner decision 67; UI_SPEC §6.2.5, §6.3), which
+ * replaced decision 64's finish line and keeps its bug rules: the release
  * waits for every other ticket in the epic, and its open bugs are counted.
  * Always words, with a mark.
  */
@@ -17,14 +17,13 @@ import {
 } from '@docket/shared';
 import { paths } from '../../lib/paths';
 
-/** "Release RCP-30 · waits for 3 tickets · Waiting on 2 bugs", or "Release RCP-30 · ready to finish". */
+/** Pick next epic: name the legacy ticket, or say that the epic releases on itself. */
 export function epicReleaseText(r: EpicRelease): string {
-  if (r.id === null) return 'No Release';
-  const parts = [`Release ${r.id}`];
+  const parts = [r.id === null ? 'Releases on itself' : `Release ${r.id}`];
   const others = r.left - r.open_bugs;
   if (others > 0) parts.push(`waits for ${ticketCount(others)}`);
   if (r.open_bugs > 0) parts.push(waitingOnBugsText(r.open_bugs));
-  if (r.left === 0) parts.push('nothing left before it');
+  if (r.left === 0) parts.push(r.id === null ? 'no tickets holding it' : 'nothing left before it');
   return parts.join(' · ');
 }
 
@@ -76,7 +75,7 @@ export function EpicReleaseLine({
     >
       <span aria-hidden="true">⚑</span>{' '}
       {release.id === null ? (
-        <b>No Release</b>
+        <b>This epic releases on itself</b>
       ) : (
         <>
           Release{' '}

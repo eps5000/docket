@@ -43,6 +43,7 @@ export function AgentReviewSection({ kind, data }: { kind: ItemKind; data: ItemD
             </span>
             <div style={{ minWidth: 0 }}>
               <b>{c.text}</b>
+              {c.after_review && <span className="src"> · after your review</span>}
               <span className="sr"> ({c.state === 'todo' ? 'not run yet' : c.state})</span>
               {c.evidence && <div className="src">{c.evidence}</div>}
               {c.added_by === 'owner' && <div className="hrby">added by you</div>}

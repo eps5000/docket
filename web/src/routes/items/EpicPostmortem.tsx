@@ -10,7 +10,7 @@ import { paths } from '../../lib/paths';
 
 /**
  * The epic postmortem (DKT-60 FR-403–FR-405; UI_SPEC §6.3 Postmortem): on an
- * epic's Details tab once it started. The mid-flight counts and planning
+ * epic's Release tab once it started. The mid-flight counts and planning
  * misses from the record, the signals Docket counted, up to 5 lessons each
  * with its cause step, tags, evidence, route and proposal state (a lesson
  * whose evidence names an earlier epic's lessons is marked recurring), and
@@ -20,7 +20,8 @@ import { paths } from '../../lib/paths';
 export function EpicPostmortem({ data }: { data: ItemDetailResponse }) {
   const pm = data.epic_postmortem;
   if (pm === undefined) return null;
-  const releaseOpen = data.release?.status === 'progress' || data.release?.status === 'review';
+  const releaseStatus = data.epic_release?.on === 'epic' ? data.item.status : data.release?.status;
+  const releaseOpen = releaseStatus === 'progress' || releaseStatus === 'review';
   return (
     <Section sectionKey="postmortem" title="Postmortem" summary={summaryText(pm, releaseOpen)}>
       {pm ? (

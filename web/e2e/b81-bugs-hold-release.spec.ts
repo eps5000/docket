@@ -86,7 +86,7 @@ test('the epic names the bugs, and canceling one requires a reason', async ({ pa
   await expect(line.getByRole('link', { name: chainBug })).toBeVisible();
 
   await page.goto('/items/RCP-17');
-  await expect(page.locator('[data-bug-holds="RCP-1"]')).toContainText('holds RCP-1’s Release');
+  await expect(page.locator('[data-bug-holds="RCP-1"]')).toContainText('holds RCP-1’s release');
   await page.getByRole('button', { name: 'More actions' }).click();
   await page.getByRole('menuitem', { name: 'Cancel item…' }).click();
   const box = page.locator('[data-cancel-confirm]');
