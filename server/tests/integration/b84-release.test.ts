@@ -8,7 +8,7 @@
  * wording, and what the views and agents read.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -644,7 +644,7 @@ describe('the gates before Review and Done', () => {
     );
   });
 
-  it('ingests a clean receipt after collecting an artifact-only leftover', async () => {
+  it('ingests a held receipt and keeps an artifact-only leftover visible', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dkt167-receipt-'));
     const inside = relative(tmpdir(), root);
     if (!inside || inside.startsWith('..') || isAbsolute(inside))
@@ -726,18 +726,23 @@ describe('the gates before Review and Done', () => {
         { root, ports, observedAt: () => '2026-11-24T08:00:00.000Z' },
       );
       expect(collected.records[0]).toMatchObject({
-        state: 'clean',
-        actions: ['artifacts_removed', 'folder_removed'],
+        state: 'triage',
+        reason: 'nonempty_held',
       });
-      expect(collected.records[0].resources).toContainEqual(
-        expect.objectContaining({ kind: 'folder', state: 'absent', name: join(tree, 'coverage') }),
-      );
+      expect(existsSync(report)).toBe(true);
       expect(
         d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
           records: collected.records,
           run: { ok: true, interval_ms: 180_000 },
         }).accepted,
       ).toBe(1);
+      expect(
+        (
+          d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+            targets: { run_id: string }[];
+          }
+        ).targets.some((row) => row.run_id === run),
+      ).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

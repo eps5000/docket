@@ -279,6 +279,35 @@ describe('finished resource cleanup', () => {
     expect(readFileSync(join(outside, 'sentinel'), 'utf8')).toBe('intact');
   });
 
+  it('holds a link-free non-empty folder without deleting any entry', () => {
+    const f = fixture();
+    const artifact = join(f.target.path, 'coverage');
+    mkdirSync(artifact);
+    writeFileSync(join(artifact, 'bundle.js'), 'kept');
+    expect(() => removeTreeNoFollow(artifact, f.root)).toThrow('nonempty_held');
+    expect(readFileSync(join(artifact, 'bundle.js'), 'utf8')).toBe('kept');
+  });
+
+  it('removes an empty, link-free folder without recursion', () => {
+    const f = fixture();
+    const artifact = join(f.target.path, 'coverage');
+    mkdirSync(artifact);
+    removeTreeNoFollow(artifact, f.root);
+    expect(existsSync(artifact)).toBe(false);
+  });
+
+  it('holds a non-empty worktree before releasing its worker', async () => {
+    const f = fixture();
+    writeFileSync(join(f.target.path, 'source.ts'), 'kept');
+    expect(await cleanup(f.target, f.ports, f.root)).toEqual({
+      state: 'triage',
+      reason: 'nonempty_held',
+    });
+    expect(f.ports.release).not.toHaveBeenCalled();
+    expect(f.ports.remove).not.toHaveBeenCalled();
+    expect(readFileSync(join(f.target.path, 'source.ts'), 'utf8')).toBe('kept');
+  });
+
   it('holds a worktree with a nested junction before releasing its worker', async () => {
     const f = fixture();
     const outside = join(f.root, 'outside');
@@ -362,7 +391,7 @@ describe('finished resource cleanup', () => {
     ]);
   });
 
-  it('classifies and rechecks only ignored artifact directories before deletion', async () => {
+  it('classifies ignored artifact directories but holds their non-empty contents', async () => {
     const f = fixture();
     const dir = join(f.target.path, 'node_modules');
     const pkg = join(dir, 'pkg');
@@ -385,14 +414,10 @@ describe('finished resource cleanup', () => {
     });
     const host = hostPorts('orca', undefined, fake, 'git');
     expect(await host.tree(f.target)).toMatchObject({ dirty: 0, artifactDirs: ['node_modules'] });
-    await host.removeArtifacts(
-      f.target.path,
-      ['node_modules'],
-      f.root,
-      true,
-      f.target.run_ended_at,
-    );
-    expect(existsSync(dir)).toBe(false);
+    await expect(
+      host.removeArtifacts(f.target.path, ['node_modules'], f.root, true, f.target.run_ended_at),
+    ).rejects.toThrow('nonempty_held');
+    expect(existsSync(dir)).toBe(true);
     expect(fake.mock.calls.some(([, args]) => args.includes('--cached'))).toBe(true);
   });
 
@@ -536,7 +561,7 @@ describe('finished resource cleanup', () => {
     f.ports.folder.mockImplementation(hostPorts(null).folder);
     expect(await cleanup(f.target, f.ports, f.root)).toEqual({
       state: 'triage',
-      reason: 'leftover_folder_has_files',
+      reason: 'nonempty_held',
     });
     expect(f.ports.rmdir).not.toHaveBeenCalled();
   });
@@ -553,7 +578,7 @@ describe('finished resource cleanup', () => {
     expect(f.ports.rmdir).toHaveBeenCalledOnce();
   });
 
-  it('removes an artifact-only leftover folder after checking its contents', async () => {
+  it('holds an artifact-only leftover folder without deleting its contents', async () => {
     const f = fixture();
     f.worker.terminalResource.releaseState = 'released';
     f.setRemoved();
@@ -569,9 +594,11 @@ describe('finished resource cleanup', () => {
     f.ports.removeArtifacts.mockImplementation(host.removeArtifacts);
     f.ports.rmdir.mockImplementation(host.rmdir);
     expect(await cleanup(f.target, f.ports, f.root)).toMatchObject({
-      state: 'clean',
-      actions: ['artifacts_removed', 'folder_removed'],
+      state: 'triage',
+      reason: 'nonempty_held',
     });
+    expect(f.ports.removeArtifacts).not.toHaveBeenCalled();
+    expect(readFileSync(file, 'utf8')).toBe('compiled');
   });
 
   it.each(['.git', 'source.ts', 'late.js'])(
@@ -612,7 +639,7 @@ describe('finished resource cleanup', () => {
     f.ports.artifactDirs.mockImplementation(host.artifactDirs);
     expect(await cleanup(f.target, f.ports, f.root)).toMatchObject({
       state: 'triage',
-      reason: 'leftover_folder_has_files',
+      reason: 'nonempty_held',
     });
     expect(existsSync(privateFile)).toBe(true);
   });

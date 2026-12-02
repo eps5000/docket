@@ -1,6 +1,6 @@
 /** Deterministic cleanup of settled Docket work. Host actions stay here. */
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync, rmdirSync } from 'node:fs';
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
 import { verifiedCustody, suspectProcesses } from './orca-audit.mjs';
@@ -103,7 +103,12 @@ function observedResources(target, seen, result) {
     {
       kind: 'folder',
       name: path,
-      state: seen.folder === 'absent' ? 'absent' : seen.folder ? 'present' : 'unknown',
+      state:
+        seen.folder === 'absent'
+          ? 'absent'
+          : seen.folder || ['link_bearing_held', 'nonempty_held'].includes(result.reason)
+            ? 'present'
+            : 'unknown',
     },
     ...(seen.artifactDirs ?? []).slice(0, 6).map((name) => ({
       kind: 'folder',
@@ -131,34 +136,15 @@ export function ownedPath(root, path) {
   return true;
 }
 
-/** A link-bearing tree is held; no deletion pass may remove even the link. */
+/** Only an empty, link-free folder may be removed, with non-recursive rmdir. */
 export function removeTreeNoFollow(base, root) {
+  if (pathEntry(base)?.isSymbolicLink()) throw new Error('link_bearing_held');
   if (!ownedPath(root, base)) throw new Error('artifact_path');
   const entry = pathEntry(base);
-  if (!entry?.isDirectory() || entry.isSymbolicLink()) throw new Error('artifact_link');
-  const scan = (current) => {
-    const stat = lstatSync(current);
-    if (stat.isSymbolicLink()) throw new Error('link_bearing_held');
-    if (!stat.isDirectory()) {
-      if (!stat.isFile()) throw new Error('artifact_special_file');
-      return;
-    }
-    for (const name of readdirSync(current)) {
-      if (name === '.git') throw new Error('artifact_git');
-      scan(join(current, name));
-    }
-  };
-  scan(base);
-  const removePlain = (current) => {
-    const stat = lstatSync(current);
-    if (stat.isSymbolicLink()) throw new Error('link_bearing_held');
-    if (stat.isDirectory()) {
-      for (const name of readdirSync(current)) removePlain(join(current, name));
-      rmdirSync(current);
-    } else if (stat.isFile()) unlinkSync(current);
-    else throw new Error('artifact_special_file');
-  };
-  removePlain(base);
+  if (!entry?.isDirectory()) throw new Error('artifact_path');
+  if (containsLink(base)) throw new Error('link_bearing_held');
+  if (readdirSync(base).length) throw new Error('nonempty_held');
+  rmdirSync(base);
   if (pathEntry(base)) throw new Error('artifact_removal_unverified');
 }
 
@@ -170,7 +156,9 @@ function containsLink(path) {
 
 const artifactHold = (error, actions = []) =>
   hold(
-    error?.message === 'link_bearing_held' ? 'link_bearing_held' : 'artifact_removal_failed',
+    ['link_bearing_held', 'nonempty_held'].includes(error?.message)
+      ? error.message
+      : 'artifact_removal_failed',
     actions,
   );
 
@@ -505,8 +493,10 @@ export async function cleanup(target, ports, root) {
       resolve(target.repo_path).replaceAll('\\', '/').toLowerCase()
   )
     return hold('outside_worktree_root');
-  if (pathEntry(target.path)?.isDirectory() && containsLink(target.path))
-    return hold('link_bearing_held');
+  if (pathEntry(target.path)?.isDirectory()) {
+    if (containsLink(target.path)) return hold('link_bearing_held');
+    if (readdirSync(target.path).length) return hold('nonempty_held');
+  }
   let worker, tree;
   try {
     worker = await ports.worker(target.dispatch_id);
