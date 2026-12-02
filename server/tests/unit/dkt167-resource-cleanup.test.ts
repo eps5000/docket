@@ -1768,3 +1768,69 @@ describe('finished resource cleanup', () => {
     expect(f.ports.workers).not.toHaveBeenCalled();
   });
 });
+
+describe('DKT-208 worktrees without a resolvable upstream', () => {
+  const upstreamCases = ['unset', 'gone', 'detached'] as const;
+  const safetyCases = [
+    { name: 'merged and clean', merged: true, dirty: false, reason: null },
+    { name: 'unmerged', merged: false, dirty: false, reason: 'unknown_worktree' },
+    { name: 'dirty', merged: true, dirty: true, reason: 'unknown_worktree' },
+    { name: 'stale origin ref', merged: false, dirty: false, reason: 'unknown_worktree' },
+    { name: 'missing origin ref', merged: false, dirty: false, reason: 'unknown_worktree' },
+  ] as const;
+
+  it.each(
+    upstreamCases.flatMap((upstream) =>
+      safetyCases.flatMap((safety) =>
+        (['legacy', 'register'] as const).map((path) => [upstream, safety, path] as const),
+      ),
+    ),
+  )('%s upstream, %s, %s path preserves the worktree proof', async (upstream, safety, path) => {
+    const f = registeredFixture();
+    const gitCalls: string[][] = [];
+    const fakeGit = vi.fn(async (_exe: string, args: string[]) => {
+      gitCalls.push(args);
+      if (args.includes('list')) {
+        const branch = upstream === 'detached' ? 'detached' : 'branch refs/heads/test';
+        return `worktree ${f.target.path}\nHEAD ${'a'.repeat(40)}\n${branch}\n\n`;
+      }
+      if (args.includes('status')) return safety.dirty ? ' M source.ts\n' : '';
+      if (args.includes('rev-list')) throw new Error(`upstream ${upstream}`);
+      if (args.includes('merge-base') && !safety.merged)
+        throw new Error(`${safety.name}: origin/main cannot prove ancestry`);
+      return '';
+    });
+    const host = hostPorts('orca', undefined, fakeGit, 'git');
+    let removed = false;
+    f.ports.tree.mockImplementation(async () =>
+      removed ? { registered: false } : host.tree(f.target),
+    );
+    f.ports.remove.mockImplementation(async () => {
+      removed = true;
+      f.setRemoved();
+    });
+    const run = () =>
+      path === 'register'
+        ? pruneRegistered(
+            f.registerTree,
+            [f.registerTree, f.registerWorker],
+            f.ports,
+            f.root,
+            f.docket,
+            new AbortController().signal,
+          )
+        : cleanup(f.target, f.ports, f.root);
+    const result = await run();
+    if (safety.reason) {
+      expect(result).toMatchObject({ state: 'triage', reason: safety.reason });
+      expect(f.ports.release).not.toHaveBeenCalled();
+      expect(f.ports.remove).not.toHaveBeenCalled();
+    } else {
+      expect(result).toMatchObject({ state: 'clean' });
+      expect(f.ports.remove).toHaveBeenCalledOnce();
+      await run();
+      expect(f.ports.remove).toHaveBeenCalledOnce();
+    }
+    expect(gitCalls.some((args) => args.includes('merge-base'))).toBe(true);
+  });
+});
