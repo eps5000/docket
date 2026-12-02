@@ -244,6 +244,37 @@ it('requires an Orca instance, repo identity, confined roots, and git membership
   ).toBeNull();
 });
 
+it('holds a worker whose Orca worktree belongs to another host', async () => {
+  const host = {
+    root: 'C:/approved',
+    repoPath: 'C:/approved/repo',
+    rootAlias: 'approved',
+    repoId: 'repo_1',
+    fs: { linkCheck: async () => 'ok', realpath: async (path: string) => path },
+    gitWorktreeContains: async () => true,
+    showWorktree: async () => ({
+      hostId: 'remote',
+      repoId: 'repo_1',
+      identity: { instanceId: 'instance_1', executionHostId: 'remote' },
+    }),
+  };
+  const dispatch = { id: 'ctx_12345678', runId: 'orca_run_1', taskId: 'task_12345678' };
+  const workspace = 'repo_1::C:/approved/tree';
+  const observation = {
+    dispatch,
+    projection: {
+      id: dispatch.id,
+      dispatchId: dispatch.id,
+      runId: dispatch.runId,
+      taskId: dispatch.taskId,
+      workspace: { id: workspace },
+      host: { id: 'local' },
+    },
+    worker: { dispatchId: dispatch.id, worktreeId: workspace },
+  };
+  expect(await source.verifyWorker(observation, { intent: { host_id: 'local' }, host })).toBeNull();
+});
+
 it('publishes bounded held coverage for every kind without a host action', async () => {
   const sent: unknown[] = [];
   const result = await source.collect(

@@ -247,6 +247,8 @@ export async function verifyWorker(observation, { intent, host }) {
   const treePath = await confined(host.root, split[1], host.fs);
   if (
     !tree?.identity?.instanceId ||
+    tree.hostId !== intent.host_id ||
+    tree.identity.executionHostId !== intent.host_id ||
     tree.repoId !== host.repoId ||
     !repoPath ||
     !treePath ||
@@ -518,9 +520,13 @@ export async function captureOrcaWorker({
     worktreeResource?.kind !== 'worktree' ||
     worktreeResource.state !== 'active' ||
     worktreeResource.custody !== 'exact' ||
+    worktreeResource.lease_recheck_due === true ||
     worktreeResource.item_id !== intent.item_id ||
     worktreeResource.run_id !== intent.run_id ||
+    worktreeResource.identity?.host !== intent.host_id ||
     worktreeResource.identity?.repo?.repo_id !== host.repoId ||
+    worktreeResource.identity?.repo?.root !== host.rootAlias ||
+    worktreeResource.identity?.worktree?.root !== host.rootAlias ||
     start?.worktree !== `wt2:${intent.host_id}:${worktreeResource.identity?.instance}`
   )
     throw problem('worktree_custody_unknown');
@@ -531,7 +537,10 @@ export async function captureOrcaWorker({
     intent: { ...intent, kind: 'worker' },
     action: (key) => host.startWorker(key, start),
     inspect: (key, record) => host.inspectWorker(key, record),
-    verify: verifyWorker,
+    verify: async (observation, context) => {
+      const identity = await verifyWorker(observation, context);
+      return identity?.orca_task === start.task ? identity : null;
+    },
   });
 }
 
