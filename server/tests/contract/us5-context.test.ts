@@ -36,7 +36,14 @@ afterAll(() => {
 });
 
 type S = Record<string, unknown>;
-type Decision = { id: string; title: string; authority: string; status: string; version: number };
+type Decision = {
+  id: string;
+  title: string;
+  authority: string;
+  status: string;
+  version: number;
+  source_event_seq?: number | null;
+};
 
 async function step(
   name: string,
@@ -109,7 +116,7 @@ describe('flow §7.10: recording and following decisions', () => {
       ['dec_1', 'owner'],
     ]);
     expect(ctx16.text).toContain(
-      `${dec7.id} Nutrition is per serving; 100 g goes in a footnote (owner) · item RCP-16`,
+      `${dec7.id} Nutrition is per serving; 100 g goes in a footnote (owner) · v${dec7.version} · owner source ${dec7.source_event_seq} · item RCP-16`,
     );
     expect(ctx16.text.split('\n')[0]).toBe(
       'Context for RCP-16 Nutrition summary card · budget medium',
@@ -263,7 +270,7 @@ describe('MCP_SPEC §10 test 13: decisions', () => {
       { id: 'dec_3', status: 'superseded', superseded_by_id: neu.id },
     ]);
     expect(all.text).toContain(
-      'dec_3 Use design tokens v2 spacing (8 px grid) (agent) · superseded · label ui-refresh',
+      'dec_3 Use design tokens v2 spacing (8 px grid) (agent) · v2 · owner source unverified · superseded · label ui-refresh',
     );
 
     // Withdraw the new one: it drops out of RCP-12's context, and stays in history.

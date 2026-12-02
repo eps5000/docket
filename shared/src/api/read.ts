@@ -595,6 +595,21 @@ export const itemDetailResponse = jsonResponse({
     .nullable(),
   /** "Waiting for <agent> to read it" (BUILD_SPEC §5.7). */
   answer_unread: z.boolean(),
+  /** Latest answered question: relay wake and one-time answer delivery are independent. */
+  latest_question_status: z
+    .strictObject({
+      question_id: z.string(),
+      answered_at: z.string(),
+      coordinator: z.string().nullable(),
+      relay_state: z.enum(['none', 'pending', 'attempted', 'acknowledged', 'withdrawn']),
+      relay_attempt_count: z.number().int().nonnegative(),
+      relay_acknowledged_at: z.string().nullable(),
+      /** Both names reflect the same persisted run-bound read timestamp. */
+      delivered_at: z.string().nullable(),
+      read_by_agent_at: z.string().nullable(),
+    })
+    .nullable()
+    .optional(),
   /** Decision 47: the open question's answer dialog content; null on an older question. */
   question_form: questionFormSchema.nullable().optional(),
   notes_unread: z.number().int(),

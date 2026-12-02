@@ -18,6 +18,30 @@ export const questionOptionInput = z.strictObject({
   recommended: z.boolean().optional(),
 });
 
+export const exactActionField = z
+  .string()
+  .trim()
+  .min(1)
+  .max(300)
+  .refine((s) => !s.includes('*'));
+/** The stored question boundary uses the same validation as ask_owner. */
+export const ownerGapSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('action'),
+    operation: exactActionField,
+    target: exactActionField,
+    environment: exactActionField,
+    role: exactActionField,
+    uncovered_field: z.string().trim().min(1).max(100),
+  }),
+  z.strictObject({
+    kind: z.literal('non_action'),
+    category: z.enum(['product_behavior', 'work_scope', 'priority', 'review_feedback']),
+    choice: z.string().trim().min(1).max(300),
+    boundary: z.string().trim().min(1).max(500),
+  }),
+]);
+
 /** What the answer dialog shows. Absent on questions asked before decision 47. */
 export const questionFormSchema = z.object({
   context: z.string(),
@@ -37,6 +61,7 @@ export const questionFormSchema = z.object({
    * Picking "Approve with these gaps" approves them and moves it to Ready.
    */
   ready_with_gaps: z.object({ gaps: z.array(z.string()) }).optional(),
+  gap: ownerGapSchema.optional(),
 });
 export type QuestionForm = z.infer<typeof questionFormSchema>;
 

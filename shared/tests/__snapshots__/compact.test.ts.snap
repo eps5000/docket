@@ -64,7 +64,7 @@ exports[`every tool has a renderer > get_context 1`] = `
   - Export as a Markdown checklist
   question: none · notes_unread: 1
 decisions:
-  - dec_1 Units are metric internally; convert on display (owner) · epic RCP-1
+  - dec_1 Units are metric internally; convert on display (owner) · v1 · owner source unverified · epic RCP-1
       Store g and ml. Convert cups and spoons on import and display.
       why: One canonical unit keeps merging simple.
 epic RCP-1 Meal planning MVP
@@ -168,7 +168,7 @@ exports[`every tool has a renderer > link_items 1`] = `"Updated lnk_e · RCP-19 
 
 exports[`every tool has a renderer > list_decisions 1`] = `
 "Decisions: 1
-dec_1 Units are metric internally; convert on display (owner) · epic RCP-1
+dec_1 Units are metric internally; convert on display (owner) · v1 · owner source unverified · epic RCP-1
   Store g and ml. Convert cups and spoons on import and display."
 `;
 

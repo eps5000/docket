@@ -691,6 +691,8 @@ export const decisionRecordSchema = z.object({
   created_at: z.string(),
   confirmed_at: z.string().nullable(),
   version: z.number().int(),
+  /** Exact active owner publish/confirm source, or null when it cannot be proven. */
+  source_event_seq: z.number().int().nullable().optional(),
   /**
    * DKT-60 FR-406: `relayed` for an owner instruction an agent passed on,
    * shown "(relayed, unconfirmed)" until the owner confirms it. Absent means

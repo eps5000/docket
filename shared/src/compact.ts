@@ -871,6 +871,8 @@ function decisionRow(d: DecisionRecord): string {
     d.provenance === 'relayed' && d.authority !== 'owner' ? 'relayed, unconfirmed' : d.authority;
   return join([
     `${d.id} ${d.title} (${authority})`,
+    `v${d.version}`,
+    `owner source ${d.source_event_seq ?? 'unverified'}`,
     d.status !== 'active' ? d.status : null,
     scope,
   ]);
