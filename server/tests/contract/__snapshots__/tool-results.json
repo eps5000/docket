@@ -2687,6 +2687,45 @@
           "version"
         ],
         "additionalProperties": false
+      },
+      "document_text": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "document_version_id": {
+            "type": "string"
+          },
+          "version_no": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "content": {
+            "type": "string"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "document_version_id",
+          "version_no",
+          "offset",
+          "content",
+          "next_offset"
+        ],
+        "additionalProperties": false
       }
     },
     "required": [

@@ -375,6 +375,7 @@ H08, H14, A18.
 ### 5.10 Documents
 H10.
 - Each upload with the same `(item, name)` becomes a new immutable version.
+- An agent reads a textual planning document through `get_item` with `document_name` and optional `document_offset`, in UTF-8 chunks of at most 8,192 bytes. The read is scoped to that item and latest document version; `next_offset` tells the agent how to continue.
 - **Limits:** 25 MB through MCP (base64 inside JSON-RPC). Up to 500 MB through `POST /agent-upload` (bearer, multipart), which returns a `document_version_id` to reference from tools.
 - Bytes are streamed to disk, `sha256` is recorded, and nothing is ever overwritten.
 - **Preview formats** (rendered by the UI):
@@ -996,7 +997,7 @@ Off by default. Docket starts and works fully with no GitHub access, stores no G
 - **Storage and use** (`domain/host-git.ts`). The latest pass per project is bookkeeping in `sync_sources.detail`, like the worktree facts: no event, no migration. A pass for another repository or main branch, older than the stored one, dated over 2 minutes ahead, or with no answer is ignored; a deleted project's facts go with it. Facts older than 10 minutes (about three passes) are **stale**: the radar card says so and nothing is decided from them. A trial merge git couldn't do (`failed`) is unknown, never clean, and so is a conflict whose file list the caps cut short (`more`) wherever the cut list could change the judgement: such a finding neither opens nor clears on it. The radar scheduler looks for a new pass every 30 seconds and runs soon after one.
 - **Upgrade in either order.** A new Docket with an old helper shows "Waiting for the host helper" for everything only the git source reads, and worktree facts keep working. A new helper with an old Docket gets a 404 for an absent source and marks it unavailable, and a source that isn't asked for something reads nothing for it. The DKT-178 helper also sends the compatible GitHub and usage shapes to the `19403f9` server. DKT-144 may install that helper before the server update after its host and owner gates pass.
 
-**Naming** (`domain/git-naming.ts`). A key is a whole token, ignoring case, after the `<owner>/` segment. Rule **Warn** (the default) or **Off** per project, with exempt patterns where `*` is any text. A claim with no branch gets `branch_hint`. A reported branch that lacks the key adds one `!` warning line for the agent and shows on the ticket. It never refuses anything.
+**Naming** (`domain/git-naming.ts`). A key is a whole token, ignoring case, after the `<owner>/` segment. Rule **Warn** (the default) or **Off** per project, with exempt patterns where `*` is any text. A ticket claim with no branch gets `branch_hint`. A reported ticket branch that lacks the key adds one `!` warning line for the agent and shows on the ticket. Epic producer branches are exempt because their worktree may span planning of the epic. It never refuses anything.
 
 **Matching.** Primary: the branch names exactly one ticket of the repository's projects, by ID or imported Jira key. A branch naming several makes each one related. Keys in the title or body are related only. The link's run is the lead run on that branch, or else the lead active when the PR opened. Mergify's `merge queue:` PRs are excluded by the source and again on ingest.
 
