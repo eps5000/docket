@@ -113,7 +113,9 @@ describe('stale packets: epic level', () => {
     forceStatus(d, child.id, 'done');
     emptyPostmortem(d, epic.id);
     declare(d, epic, ['Read the whole API reference as a new developer would.']);
-    const p = submit(d, epic);
+    const p = submit(d, epic, {
+      how: ['Verify target: docket-dev at http://127.0.0.1:7421, version 7d21aa3.'],
+    });
     d.clock.advance(60_000);
     const out = commit(d, child, 'beef123');
     expect(out.stale_packets).toEqual([{ item_id: epic.id, packet_id: p.packet_id, round: 1 }]);
