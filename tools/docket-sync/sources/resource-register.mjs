@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, open, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { join, posix, win32 } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { linkCheck, safeHostPath } from './worktrees.mjs';
 import { parseWorktreeList } from './worktrees.mjs';
 import { orcaExecutable } from './orca-presence.mjs';
@@ -140,7 +141,6 @@ export async function captureManaged({ docket, ledger, host, intent, action, ins
     if (typeof host.protectedContainer !== 'function' || host.protectedContainer(intent) !== false)
       throw problem('protected_identity');
   }
-  if (['process', 'port', 'temp_dir'].includes(intent.kind)) throw problem('capture_held_dkt_196');
   if ((await host.isAuthorized?.(intent)) !== true) throw problem('host_not_authorized');
   const request = { ...intent, receipt_boundary: boundary(intent.kind) };
   const existing = await ledger.read(intent.request_key);
@@ -166,7 +166,8 @@ export async function captureManaged({ docket, ledger, host, intent, action, ins
   )
     throw problem('intent_mismatch');
   await ledger.record(intent.request_key, { resource_id: row.id });
-  if (row.state === 'active' && row.custody === 'exact') return row;
+  const recheck = ['process', 'port', 'temp_dir'].includes(intent.kind);
+  if (row.state === 'active' && row.custody === 'exact' && !recheck) return row;
   if (row.state === 'failed' || row.state === 'released') throw problem('terminal_intent');
   if (first && staged.created === true) {
     await ledger.record(intent.request_key, { phase: 'action_started' });
@@ -190,6 +191,10 @@ export async function captureManaged({ docket, ledger, host, intent, action, ins
   const identity = observation
     ? await verify(observation, { intent, host }).catch(() => null)
     : null;
+  if (row.state === 'active' && row.custody === 'exact') {
+    if (identity && isDeepStrictEqual(identity, row.identity)) return row;
+    return docket.hostOutcome(row.id, { request_key: intent.request_key, outcome: 'unknown' });
+  }
   if (!identity || identity.kind !== intent.kind || identity.host !== intent.host_id)
     return docket.hostOutcome(row.id, { request_key: intent.request_key, outcome: 'unknown' });
   return docket.hostReceipt(row.id, {
