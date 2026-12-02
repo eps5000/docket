@@ -133,11 +133,7 @@ export async function linuxProcess(pid, io = { readFile, exec }) {
   const startTicks = Number(fields[19]);
   const hz = Number(hzOutput.trim());
   const bootSeconds = Number(osStat.match(/^btime (\d+)$/m)?.[1]);
-  if (
-    ![parentPid, startTicks, hz, bootSeconds].every(Number.isFinite) ||
-    hz <= 0 ||
-    !bootId.trim()
-  )
+  if (![parentPid, startTicks, hz, bootSeconds].every(Number.isFinite) || hz <= 0 || !bootId.trim())
     throw issue('process_probe_unknown');
   let parentCreated = null;
   try {
