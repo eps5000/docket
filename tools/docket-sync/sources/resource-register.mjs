@@ -1,5 +1,5 @@
 /** Managed allocation and read-only reconciliation. Host commands are injected so tests never launch one. */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, open, readFile, realpath, rename, writeFile } from 'node:fs/promises';
@@ -114,9 +114,10 @@ export class RequestLedger {
     const safe = Object.fromEntries(
       Object.entries(receipt).filter(
         ([name, value]) =>
-          ['request_id', 'dispatch_id', 'instance_id'].includes(name) &&
-          typeof value === 'string' &&
-          TOKEN.test(value),
+          (['request_id', 'dispatch_id', 'instance_id', 'resource_id'].includes(name) &&
+            typeof value === 'string' &&
+            TOKEN.test(value)) ||
+          (name === 'phase' && value === 'action_started'),
       ),
     );
     const path = this.path(key),
@@ -138,7 +139,6 @@ export async function captureManaged({ docket, ledger, host, intent, action, ins
   if (intent.kind === 'container') {
     if (typeof host.protectedContainer !== 'function' || host.protectedContainer(intent) !== false)
       throw problem('protected_identity');
-    throw problem('capture_held_dkt_194');
   }
   if (['process', 'port', 'temp_dir'].includes(intent.kind)) throw problem('capture_held_dkt_196');
   if ((await host.isAuthorized?.(intent)) !== true) throw problem('host_not_authorized');
@@ -165,9 +165,11 @@ export async function captureManaged({ docket, ledger, host, intent, action, ins
     row.host_id !== intent.host_id
   )
     throw problem('intent_mismatch');
+  await ledger.record(intent.request_key, { resource_id: row.id });
   if (row.state === 'active' && row.custody === 'exact') return row;
   if (row.state === 'failed' || row.state === 'released') throw problem('terminal_intent');
   if (first && staged.created === true) {
+    await ledger.record(intent.request_key, { phase: 'action_started' });
     try {
       const receipt = await action(intent.request_key);
       if (receipt) await ledger.record(intent.request_key, receipt);
@@ -273,6 +275,361 @@ export async function verifyWorker(observation, { intent, host }) {
 
 /** A caller must supply a cryptographically random key; this helper is for that caller. */
 export const newRequestKey = () => `req_${randomBytes(24).toString('base64url')}`;
+
+const CONTAINER_ID = /^[a-f0-9]{64}$/;
+const PROTECTED_CONTAINERS = new Set(['docket', 'docket-dev']);
+const PROTECTED_VOLUMES = new Set(['docket-data', 'tasklite-data', 'docket-dev-data']);
+export const E2E_REQUEST_LABEL = 'com.docket.e2e.request';
+
+/** Fixed categories keep Docker's paths, build output and credentials out of diagnostics. */
+function dockerFailureDiagnostic(error, stderr) {
+  if (error?.killed) return 'timeout';
+  if (error?.code === 'ENOBUFS') return 'output_limit';
+  if (error?.code === 'ENOENT') return 'docker_missing';
+  const output = String(stderr).toLowerCase();
+  if (/no space left on device|disk full/.test(output)) return 'disk_full';
+  if (/cannot connect to the docker daemon|docker daemon is not running/.test(output))
+    return 'daemon_unavailable';
+  if (/permission denied|access is denied/.test(output)) return 'permission_denied';
+  if (/failed to (?:solve|build)|build failed|dockerfile/.test(output)) return 'build_failed';
+  return 'other_failure';
+}
+
+/** Docker output is inspected only on the host. No inspect blob or label set reaches Docket. */
+export async function dockerCall(args, extraEnv = {}, timeoutMs = 30_000) {
+  const composeBuild = args[0] === 'compose' && args.includes('create') && args.includes('--build');
+  return new Promise((resolve, reject) =>
+    execFile(
+      'docker',
+      args,
+      {
+        windowsHide: true,
+        timeout: timeoutMs,
+        maxBuffer: composeBuild ? 32 * 1024 * 1024 : 2 * 1024 * 1024,
+        env: { ...process.env, ...extraEnv },
+      },
+      (error, stdout, stderr) =>
+        error
+          ? reject(
+              Object.assign(problem('docker_unavailable'), {
+                diagnostic: composeBuild ? dockerFailureDiagnostic(error, stderr) : undefined,
+              }),
+            )
+          : resolve(stdout.trim()),
+    ),
+  );
+}
+
+/** Only the one disposable Compose project is eligible for this staged wrapper. */
+export function createDockerHost({
+  docker = dockerCall,
+  composeFiles,
+  project = 'docket-e2e',
+  containerName = 'docket-e2e',
+  hostId = 'local',
+} = {}) {
+  if (
+    !Array.isArray(composeFiles) ||
+    composeFiles.length < 2 ||
+    project !== 'docket-e2e' ||
+    containerName !== 'docket-e2e'
+  )
+    throw problem('container_scope_invalid');
+  const composeArgs = ['compose', '-p', project, ...composeFiles.flatMap((file) => ['-f', file])];
+  const runCompose = (args, key) =>
+    docker(
+      [...composeArgs, ...args],
+      {
+        DOCKET_E2E_REQUEST_KEY: key,
+        DOCKET_E2E_ALLOWED_HOSTS: `127.0.0.1:${process.env.DOCKET_HOST_PORT ?? 7420},127.0.0.1:7420`,
+        DOCKET_SEED: 'sample',
+        DOCKET_SEED_STRESS: process.env.DOCKET_SEED_STRESS ?? '1',
+      },
+      600_000,
+    );
+  return {
+    hostId,
+    project,
+    containerName,
+    protectedContainer: (intent) =>
+      intent.kind !== 'container' ||
+      intent.host_id !== hostId ||
+      PROTECTED_CONTAINERS.has(containerName),
+    async isAuthorized(intent) {
+      return intent.host_id === hostId && this.protectedContainer(intent) === false;
+    },
+    async engine() {
+      const raw = await docker(['info', '--format', '{{.ID}}']);
+      if (!raw || raw.length > 200) throw problem('docker_identity_unknown');
+      return `eng_${createHash('sha256').update(raw).digest('hex').slice(0, 32)}`;
+    },
+    async assertVacant() {
+      const named = await docker([
+        'ps',
+        '-a',
+        '--filter',
+        `name=^/${containerName}$`,
+        '--format',
+        '{{.ID}}',
+      ]);
+      const projectRows = await docker([
+        'ps',
+        '-a',
+        '--filter',
+        `label=com.docker.compose.project=${project}`,
+        '--format',
+        '{{.ID}}',
+      ]);
+      if (named.trim() || projectRows.trim())
+        throw Object.assign(problem('container_name_taken'), { noEffect: true });
+    },
+    async createContainer(key) {
+      await this.assertVacant();
+      try {
+        await runCompose(['create', '--build', '--no-recreate', 'docket'], key);
+      } catch (err) {
+        console.warn(`Disposable e2e Compose create failed: ${err?.diagnostic ?? 'other_failure'}`);
+        throw err;
+      }
+    },
+    async inspectContainer(key) {
+      const ids = (
+        await docker([
+          'ps',
+          '-a',
+          '--filter',
+          `label=${E2E_REQUEST_LABEL}=${key}`,
+          '--format',
+          '{{.ID}}',
+        ])
+      )
+        .split(/\r?\n/)
+        .filter(Boolean);
+      if (ids.length !== 1) return null;
+      const containers = JSON.parse(await docker(['inspect', '--type', 'container', ids[0]]));
+      return Array.isArray(containers) && containers.length === 1 ? containers[0] : null;
+    },
+    async startContainer(id) {
+      if (!CONTAINER_ID.test(id)) throw problem('container_identity_unknown');
+      await docker(['start', id]);
+    },
+    async down(key) {
+      await runCompose(['down'], key);
+    },
+    async assertSoleContainer(id) {
+      const rows = (
+        await docker([
+          'ps',
+          '-a',
+          '--no-trunc',
+          '--filter',
+          `label=com.docker.compose.project=${project}`,
+          '--format',
+          '{{.ID}}',
+        ])
+      )
+        .split(/\r?\n/)
+        .filter(Boolean);
+      if (rows.length !== 1 || rows[0] !== id) throw problem('container_project_unknown');
+    },
+  };
+}
+
+/** The request label, full ID, engine and creation time must all agree before use. */
+export async function verifyDockerContainer(observation, { intent, host, requireCreated = true }) {
+  const name = observation?.Name?.replace(/^\//, '');
+  const labels = observation?.Config?.Labels;
+  const mounts = observation?.Mounts;
+  if (
+    !CONTAINER_ID.test(observation?.Id ?? '') ||
+    name !== host.containerName ||
+    PROTECTED_CONTAINERS.has(name) ||
+    labels?.[E2E_REQUEST_LABEL] !== intent.request_key ||
+    labels?.['com.docker.compose.project'] !== host.project ||
+    labels?.['com.docker.compose.service'] !== 'docket' ||
+    observation?.Config?.Image !== 'docket:e2e' ||
+    !observation?.Config?.Env?.includes('DOCKET_SEED=sample') ||
+    !Array.isArray(mounts) ||
+    mounts.some((mount) => PROTECTED_VOLUMES.has(mount?.Name)) ||
+    !mounts.some((mount) => mount?.Destination === '/data' && mount?.Name === 'docket-e2e-data') ||
+    (requireCreated && observation?.State?.Status !== 'created') ||
+    !Number.isFinite(Date.parse(observation?.Created ?? ''))
+  )
+    return null;
+  return {
+    kind: 'container',
+    host: intent.host_id,
+    engine: await host.engine(),
+    container_id: observation.Id,
+    created_at: new Date(observation.Created).toISOString(),
+  };
+}
+
+export const captureDockerContainer = ({ docket, ledger, host, intent }) =>
+  captureManaged({
+    docket,
+    ledger,
+    host,
+    intent: { ...intent, kind: 'container' },
+    action: (key) => host.createContainer(key),
+    inspect: (key) => host.inspectContainer(key),
+    verify: verifyDockerContainer,
+  });
+
+async function holdContainerCoverage(docket) {
+  try {
+    await docket?.hostCoverage?.({
+      kind: 'container',
+      source: 'docker',
+      observed_at: new Date().toISOString(),
+      complete: false,
+      unmatched_count: 1,
+      next_actor: 'producer',
+    });
+  } catch {
+    // The local hold remains visible to the caller even when Docket is unreachable.
+  }
+}
+
+async function holdContainerResource(docket, started) {
+  if (started.resource_id) {
+    try {
+      await docket.hostOutcome(started.resource_id, {
+        request_key: started.request_key,
+        outcome: 'unknown',
+      });
+    } catch {
+      // A failed host write cannot prove a row transition. Coverage stays held.
+    }
+  }
+  await holdContainerCoverage(docket);
+}
+
+/** CI and an unavailable register still run against a newly labelled disposable instance. */
+export async function startDockerE2e({ docket, ledger, host, intent, requestKey }) {
+  if (
+    !TOKEN.test(requestKey) ||
+    host?.protectedContainer?.({
+      kind: 'container',
+      host_id: host.hostId,
+    }) !== false
+  )
+    throw problem('protected_identity');
+  let resource = null;
+  let captureFailed = false;
+  if (intent) {
+    if (intent.request_key !== requestKey || intent.host_id !== host.hostId)
+      throw problem('invalid_intent');
+    try {
+      resource = await captureDockerContainer({ docket, ledger, host, intent });
+    } catch (err) {
+      if (
+        [
+          'protected_identity',
+          'invalid_intent',
+          'host_not_authorized',
+          'request_conflict',
+          'intent_mismatch',
+          'terminal_intent',
+        ].includes(err?.code)
+      )
+        throw err;
+      captureFailed = true;
+    }
+  }
+  let observation = await host.inspectContainer(requestKey);
+  if (!observation) {
+    const record = intent ? await ledger.read(requestKey) : null;
+    if (record?.phase === 'action_started') throw problem('container_outcome_unknown');
+    try {
+      await host.createContainer(requestKey);
+    } catch {
+      // A lost Compose response may follow a successful create. Read the same
+      // request label instead of issuing another create.
+    }
+    observation = await host.inspectContainer(requestKey);
+  }
+  const identity = await verifyDockerContainer(observation, {
+    intent: { request_key: requestKey, host_id: host.hostId },
+    host,
+  });
+  if (!identity) throw problem('container_identity_unknown');
+  if (
+    resource?.custody === 'exact' &&
+    (resource.state !== 'active' || resource.identity?.container_id !== identity.container_id)
+  )
+    throw problem('container_receipt_mismatch');
+  const exact = resource?.state === 'active' && resource.custody === 'exact';
+  const ledgerRecord = intent ? await ledger.read(requestKey) : null;
+  if (!exact) await holdContainerCoverage(docket);
+  const started = {
+    request_key: requestKey,
+    container_id: identity.container_id,
+    resource_id: exact ? resource.id : (ledgerRecord?.resource_id ?? null),
+    exact,
+    coverage_hold: !exact,
+    hold_reason: !exact
+      ? !intent
+        ? 'no_run_binding'
+        : captureFailed
+          ? 'register_unavailable'
+          : 'no_exact_receipt'
+      : null,
+  };
+  try {
+    await host.startContainer(identity.container_id);
+  } catch {
+    try {
+      await stopDockerE2e({ docket, host, started });
+    } catch {
+      throw problem('container_start_held');
+    }
+    throw problem('container_start_failed');
+  }
+  return started;
+}
+
+/** Down is allowed only for the exact labelled ID this setup created. */
+export async function stopDockerE2e({ docket, host, started }) {
+  try {
+    const observation = await host.inspectContainer(started.request_key);
+    const identity = await verifyDockerContainer(observation, {
+      intent: { request_key: started.request_key, host_id: host.hostId },
+      host,
+      requireCreated: false,
+    });
+    if (!identity || identity.container_id !== started.container_id)
+      throw problem('container_identity_unknown');
+    await host.assertSoleContainer(identity.container_id);
+    await host.down(started.request_key);
+    if (await host.inspectContainer(started.request_key))
+      throw problem('container_down_unverified');
+    if (started.resource_id && started.exact) {
+      const row = await docket.hostRelease(started.resource_id, {
+        request_key: started.request_key,
+      });
+      if (row.state !== 'released') throw problem('container_release_unverified');
+    } else if (started.resource_id) {
+      // A staged but unreceipted row cannot be released. Its coverage is
+      // already held; a failed outcome write cannot undo verified Docker down.
+      try {
+        await docket.hostOutcome(started.resource_id, {
+          request_key: started.request_key,
+          outcome: 'unknown',
+        });
+      } catch {
+        // The row remains pending or held for producer reconciliation.
+      }
+    }
+  } catch (err) {
+    await holdContainerResource(docket, started);
+    throw problem(
+      err?.code === 'container_identity_unknown'
+        ? 'container_identity_unknown'
+        : 'container_teardown_held',
+    );
+  }
+}
 
 async function orcaCall(args, { cwd, signal } = {}) {
   const exe = orcaExecutable();
@@ -692,7 +1049,46 @@ export async function inventoryWorkers({ docket, signal }, options = {}) {
   return { complete, unmatched_count: unmatched };
 }
 
-/** The periodic source never creates a resource. Missing coverage remains held. */
+/** Read-only e2e Compose census. Other Docker paths remain a named coverage hold. */
+export async function inventoryContainers({ docket, signal }, options = {}) {
+  const docker = options.docker ?? dockerCall;
+  const [exact, raw, engineRaw] = await Promise.all([
+    exactRegisterRows(docket, signal),
+    docker([
+      'ps',
+      '-a',
+      '--no-trunc',
+      '--filter',
+      'label=com.docker.compose.project=docket-e2e',
+      '--format',
+      '{{.ID}}|{{.Names}}',
+    ]),
+    docker(['info', '--format', '{{.ID}}']),
+  ]);
+  if (!exact || !engineRaw || engineRaw.length > 200) return null;
+  const engine = `eng_${createHash('sha256').update(engineRaw).digest('hex').slice(0, 32)}`;
+  const lines = raw ? raw.split(/\r?\n/).filter(Boolean) : [];
+  if (lines.length > 1000) return null;
+  const owned = new Set(
+    exact
+      .filter(
+        (row) =>
+          row.kind === 'container' &&
+          row.identity?.host === 'local' &&
+          row.identity?.engine === engine,
+      )
+      .map((row) => row.identity.container_id),
+  );
+  let unmatched = 0;
+  for (const line of lines) {
+    const [id, name, ...extra] = line.split('|');
+    if (!CONTAINER_ID.test(id ?? '') || !name || extra.length) return null;
+    if (PROTECTED_CONTAINERS.has(name)) continue;
+    if (!owned.has(id)) unmatched++;
+  }
+  return { complete: false, unmatched_count: unmatched };
+}
+
 export async function collect({ docket, state, signal }, options = {}) {
   const now = new Date().toISOString();
   const rows = [];
@@ -705,7 +1101,9 @@ export async function collect({ docket, state, signal }, options = {}) {
           ? await inventoryWorktrees({ docket, signal })
           : kind === 'worker'
             ? await inventoryWorkers({ docket, signal })
-            : null;
+            : kind === 'container'
+              ? await inventoryContainers({ docket, signal })
+              : null;
     } catch {
       /* incomplete */
     }
