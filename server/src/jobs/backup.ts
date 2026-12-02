@@ -889,6 +889,10 @@ export async function verifyIsolatedRestore(
   };
   try {
     const restored = await restoreBackup({ config: copy, file: archive });
+    if (restored.manifest.missing.length > 0)
+      throw new ArchiveError(
+        'Isolated audit restore is incomplete: document versions are missing.',
+      );
     const readback = liveChecksums({ db: copy.paths.db, docs: copy.paths.docs });
     if (!sameChecksums(restored.manifest.checksums, readback))
       throw new ArchiveError('Isolated restore does not match the verified archive.');
