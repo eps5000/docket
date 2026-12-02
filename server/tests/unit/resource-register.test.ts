@@ -187,6 +187,31 @@ describe('managed register', () => {
     ).toMatchObject({ identity_key: expect.any(String) });
   });
 
+  it('refuses an unknown outcome for released and failed resources', () => {
+    const released = intent();
+    receipt(released.id);
+    mutate('host release', {}, (w) =>
+      service.release(w, released.id, { request_key: request(1) }, true),
+    );
+    expect(() =>
+      mutate('released unknown', {}, (w) =>
+        service.outcome(w, released.id, { request_key: request(1), outcome: 'unknown' }, true),
+      ),
+    ).toThrow(/Only a pending intent/);
+    const failed = intent(request(2));
+    mutate('failed', {}, (w) =>
+      service.outcome(w, failed.id, { request_key: request(2), outcome: 'failed' }, true),
+    );
+    expect(() =>
+      mutate('failed unknown', {}, (w) =>
+        service.outcome(w, failed.id, { request_key: request(2), outcome: 'unknown' }, true),
+      ),
+    ).toThrow(/Only a pending intent/);
+    const rows = service.list(readContext(t.db, OWNER_ACTOR, clock.now()), { limit: 50 }).rows;
+    expect(rows.find((row) => row.id === released.id)?.state).toBe('released');
+    expect(rows.find((row) => row.id === failed.id)?.state).toBe('failed');
+  });
+
   it('keeps transfer pending until verified release and matching host receipt', () => {
     const first = intent();
     receipt(first.id);

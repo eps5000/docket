@@ -26,6 +26,8 @@ function fixture() {
   let lostCreate = false;
   let failDown = false;
   let failStart = false;
+  let failReceipt = false;
+  let holdReceipt = false;
   const docker = async (args: string[], env?: Record<string, string>) => {
     if (args[0] === 'info') return 'docker-engine-1';
     if (args[0] === 'ps') {
@@ -93,6 +95,11 @@ function fixture() {
     },
     async hostReceipt(_id: string, body: { identity: unknown }) {
       events.push('receipt');
+      if (failReceipt) throw new Error('receipt failed');
+      if (holdReceipt) {
+        Object.assign(row, { state: 'unknown', custody: 'held' });
+        return row;
+      }
       Object.assign(row, { state: 'active', custody: 'exact', identity: body.identity });
       return row;
     },
@@ -128,6 +135,12 @@ function fixture() {
     failStart: () => {
       failStart = true;
     },
+    failReceipt: () => {
+      failReceipt = true;
+    },
+    holdReceipt: () => {
+      holdReceipt = true;
+    },
     observation: () => container,
   };
 }
@@ -151,6 +164,40 @@ it('records an exact host receipt before starting, then releases after Compose d
   await source.stopDockerE2e({ docket: f.docket, host: f.host, started });
   expect(f.events).toEqual(['intent', 'create', 'receipt', 'start', 'down', 'release']);
 });
+
+it.each(['failed', 'held'] as const)(
+  'finishes verified down without release when the staged receipt is %s',
+  async (receiptResult) => {
+    const f = fixture();
+    if (receiptResult === 'failed') f.failReceipt();
+    else f.holdReceipt();
+    const started = await source.startDockerE2e({
+      docket: f.docket,
+      ledger: f.ledger,
+      host: f.host,
+      intent: f.intent,
+      requestKey: f.requestKey,
+    });
+    expect(started).toMatchObject({
+      resource_id: 'rrg_194_container',
+      exact: false,
+      coverage_hold: true,
+    });
+    await source.stopDockerE2e({ docket: f.docket, host: f.host, started });
+    expect(f.events).toEqual([
+      'intent',
+      'create',
+      'receipt',
+      'coverage_hold',
+      'start',
+      'down',
+      'outcome',
+    ]);
+    expect(f.events).not.toContain('release');
+    expect(f.row).toMatchObject({ state: 'unknown', custody: 'held' });
+    expect(f.observation()).toBeNull();
+  },
+);
 
 it('reconciles a lost create response by the request label without creating twice', async () => {
   const f = fixture();

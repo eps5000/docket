@@ -23,7 +23,7 @@ services:
       DOCKET_DATA_VOLUME: docket-data
     ports:
       # Loopback only (O02). Never publish on 0.0.0.0.
-      - '127.0.0.1:${DOCKET_HOST_PORT:-7420}:7420'
+      - '127.0.0.1:7420:7420'
     volumes:
       # The data volume. Before the rename it was tasklite-data, which is never touched
       # automatically: the README, "Moving from Task Lite", copies it into docket-data

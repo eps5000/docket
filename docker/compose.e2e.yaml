@@ -8,6 +8,8 @@ services:
   docket:
     image: docket:e2e
     container_name: docket-e2e
+    ports: !override
+      - '127.0.0.1:${DOCKET_HOST_PORT:-7420}:7420'
     labels:
       com.docket.e2e.request: ${DOCKET_E2E_REQUEST_KEY:-}
     environment:

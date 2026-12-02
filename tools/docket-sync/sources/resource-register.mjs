@@ -281,8 +281,23 @@ const PROTECTED_CONTAINERS = new Set(['docket', 'docket-dev']);
 const PROTECTED_VOLUMES = new Set(['docket-data', 'tasklite-data', 'docket-dev-data']);
 export const E2E_REQUEST_LABEL = 'com.docket.e2e.request';
 
+/** Fixed categories keep Docker's paths, build output and credentials out of diagnostics. */
+function dockerFailureDiagnostic(error, stderr) {
+  if (error?.killed) return 'timeout';
+  if (error?.code === 'ENOBUFS') return 'output_limit';
+  if (error?.code === 'ENOENT') return 'docker_missing';
+  const output = String(stderr).toLowerCase();
+  if (/no space left on device|disk full/.test(output)) return 'disk_full';
+  if (/cannot connect to the docker daemon|docker daemon is not running/.test(output))
+    return 'daemon_unavailable';
+  if (/permission denied|access is denied/.test(output)) return 'permission_denied';
+  if (/failed to (?:solve|build)|build failed|dockerfile/.test(output)) return 'build_failed';
+  return 'other_failure';
+}
+
 /** Docker output is inspected only on the host. No inspect blob or label set reaches Docket. */
 export async function dockerCall(args, extraEnv = {}, timeoutMs = 30_000) {
+  const composeBuild = args[0] === 'compose' && args.includes('create') && args.includes('--build');
   return new Promise((resolve, reject) =>
     execFile(
       'docker',
@@ -290,10 +305,17 @@ export async function dockerCall(args, extraEnv = {}, timeoutMs = 30_000) {
       {
         windowsHide: true,
         timeout: timeoutMs,
-        maxBuffer: 2 * 1024 * 1024,
+        maxBuffer: composeBuild ? 32 * 1024 * 1024 : 2 * 1024 * 1024,
         env: { ...process.env, ...extraEnv },
       },
-      (error, stdout) => (error ? reject(problem('docker_unavailable')) : resolve(stdout.trim())),
+      (error, stdout, stderr) =>
+        error
+          ? reject(
+              Object.assign(problem('docker_unavailable'), {
+                diagnostic: composeBuild ? dockerFailureDiagnostic(error, stderr) : undefined,
+              }),
+            )
+          : resolve(stdout.trim()),
     ),
   );
 }
@@ -363,7 +385,12 @@ export function createDockerHost({
     },
     async createContainer(key) {
       await this.assertVacant();
-      await runCompose(['create', '--build', '--no-recreate', 'docket'], key);
+      try {
+        await runCompose(['create', '--build', '--no-recreate', 'docket'], key);
+      } catch (err) {
+        console.warn(`Disposable e2e Compose create failed: ${err?.diagnostic ?? 'other_failure'}`);
+        throw err;
+      }
     },
     async inspectContainer(key) {
       const ids = (
@@ -539,6 +566,7 @@ export async function startDockerE2e({ docket, ledger, host, intent, requestKey 
     request_key: requestKey,
     container_id: identity.container_id,
     resource_id: exact ? resource.id : (ledgerRecord?.resource_id ?? null),
+    exact,
     coverage_hold: !exact,
     hold_reason: !exact
       ? !intent
@@ -576,11 +604,22 @@ export async function stopDockerE2e({ docket, host, started }) {
     await host.down(started.request_key);
     if (await host.inspectContainer(started.request_key))
       throw problem('container_down_unverified');
-    if (started.resource_id) {
+    if (started.resource_id && started.exact) {
       const row = await docket.hostRelease(started.resource_id, {
         request_key: started.request_key,
       });
       if (row.state !== 'released') throw problem('container_release_unverified');
+    } else if (started.resource_id) {
+      // A staged but unreceipted row cannot be released. Its coverage is
+      // already held; a failed outcome write cannot undo verified Docker down.
+      try {
+        await docket.hostOutcome(started.resource_id, {
+          request_key: started.request_key,
+          outcome: 'unknown',
+        });
+      } catch {
+        // The row remains pending or held for producer reconciliation.
+      }
     }
   } catch (err) {
     await holdContainerResource(docket, started);
@@ -1010,7 +1049,6 @@ export async function inventoryWorkers({ docket, signal }, options = {}) {
   return { complete, unmatched_count: unmatched };
 }
 
-/** The periodic source never creates a resource. Missing coverage remains held. */
 /** Read-only e2e Compose census. Other Docker paths remain a named coverage hold. */
 export async function inventoryContainers({ docket, signal }, options = {}) {
   const docker = options.docker ?? dockerCall;

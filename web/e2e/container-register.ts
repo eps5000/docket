@@ -12,6 +12,7 @@ const docketPath = fileURLToPath(
 const REQUEST = 'DOCKET_E2E_REGISTER_REQUEST';
 const CONTAINER_ID = 'DOCKET_E2E_REGISTER_CONTAINER_ID';
 const RESOURCE_ID = 'DOCKET_E2E_REGISTER_RESOURCE_ID';
+const EXACT = 'DOCKET_E2E_REGISTER_EXACT';
 
 function assertBaseURL(): void {
   const url = new URL(baseURL);
@@ -62,6 +63,7 @@ export async function startDisposable(): Promise<void> {
   process.env[REQUEST] = started.request_key;
   process.env[CONTAINER_ID] = started.container_id;
   if (started.resource_id) process.env[RESOURCE_ID] = started.resource_id;
+  process.env[EXACT] = started.exact ? '1' : '0';
   if (started.coverage_hold) console.warn(`E2E container coverage held: ${started.hold_reason}`);
 }
 
@@ -78,6 +80,7 @@ export async function stopDisposable(): Promise<void> {
       request_key: requestKey,
       container_id: containerId,
       resource_id: process.env[RESOURCE_ID] ?? null,
+      exact: process.env[EXACT] === '1',
     },
   });
 }
