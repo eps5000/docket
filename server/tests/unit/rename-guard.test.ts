@@ -55,7 +55,15 @@ const FILES: Record<string, { lines: number; why: string }> = {
   'server/src/domain/drift.ts': { lines: 3, why: 'old keys, "old name, edited locally"' },
   'server/src/domain/agent-proposals.ts': { lines: 2, why: 'old keys are mapped' },
   'web/src/routes/agent-files/Drift.tsx': { lines: 1, why: 'old-name drift card' },
-  'web/e2e/fixtures/container.ts': { lines: 2, why: 'never reset the old data volume' },
+  'web/e2e/fixtures/container.ts': { lines: 1, why: 'never reset the old data volume' },
+  'tools/docket-sync/sources/resource-register.mjs': {
+    lines: 1,
+    why: 'protect the old data volume from e2e capture',
+  },
+  'web/src/lib/e2e-container-safety.test.ts': {
+    lines: 1,
+    why: 'prove the old data volume stays protected',
+  },
   'docker/Dockerfile': { lines: 2, why: 'the health check reads TASKLITE_PORT' },
   'docker/compose.yaml': { lines: 3, why: 'the old volume, never touched' },
   'docker/.env.example': { lines: 4, why: 'documents the TASKLITE_* fallback' },

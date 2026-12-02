@@ -149,6 +149,90 @@ it('refuses exact host writes when the capability is not configured', async () =
   expect(await result.text()).not.toContain('host_test_capability_1234567890123456');
 });
 
+it.each(['off', 'on'])(
+  'holds an active exact row only through the host outcome route in protected mode %s',
+  async (mode) => {
+    const capability = 'host_test_capability_1234567890123456';
+    server = createTestServer({
+      env: {
+        DOCKET_PROTECTED_MODE: mode,
+        DOCKET_HOST_RECEIPT_KEY: capability,
+      },
+    });
+    const at = server.clock.now().toISOString();
+    const db = server.runtime.db.sqlite;
+    insertProject(server.runtime.db, 'HST');
+    insertItem(server.runtime.db, { id: 'HST-1', status: 'progress' });
+    db.prepare(
+      "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,lease_expires_at,created_at,updated_at) VALUES ('run_host_1','HST-1','codex','host-test',1,'open',?,'session',?,?,?)",
+    ).run(at, new Date(Date.parse(at) + 3_600_000).toISOString(), at, at);
+    const id = server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'seed exact container', args: {} },
+      (w) => {
+        const row = server.runtime.services.resourceRegister.intent(w, {
+          request_key: 'request_container_1',
+          item_id: 'HST-1',
+          run_id: 'run_host_1',
+          kind: 'container',
+          host_id: 'host_1',
+          receipt_boundary: 'before_use',
+          lease_seconds: 3600,
+        });
+        server.runtime.services.resourceRegister.hostReceipt(w, row.id, {
+          request_key: 'request_container_1',
+          observed_at: at,
+          identity: {
+            kind: 'container',
+            host: 'host_1',
+            engine: 'engine_1',
+            container_id: 'a'.repeat(64),
+            created_at: at,
+          },
+        });
+        return row.id;
+      },
+    ).result;
+    const body = JSON.stringify({ request_key: 'request_container_1', outcome: 'unknown' });
+    const client = () =>
+      server.request(`/api/resource-register/${id}/outcome`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+      });
+    const host = () =>
+      server.request(`/api/resource-register/${id}/host-outcome`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-docket-host-capability': capability,
+        },
+        body,
+      });
+    expect((await client()).status).toBe(mode === 'on' ? 401 : 403);
+    const held = await host();
+    expect(held.status).toBe(200);
+    const row = (await held.json()) as {
+      resource: {
+        state: string;
+        custody: string;
+        next_action: string;
+        version: number;
+        released_at: string | null;
+      };
+    };
+    expect(row.resource).toMatchObject({
+      state: 'unknown',
+      custody: 'held',
+      next_action: 'producer_triage',
+      released_at: null,
+    });
+    expect(((await (await host()).json()) as typeof row).resource.version).toBe(
+      row.resource.version,
+    );
+    expect((await client()).status).toBe(mode === 'on' ? 401 : 403);
+  },
+);
+
 it.each([
   ['host_test_capability_1234567890123456', 'wrong_capability_12345678901234567890'],
   ['short_host_key', 'short_host_key'],

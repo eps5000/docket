@@ -1,27 +1,42 @@
-import { E2E_CONTAINER, STARTED_FLAG, baseURL, compose, isHealthy } from './container';
+import { E2E_CONTAINER, STARTED_FLAG, baseURL, isHealthy } from './container';
+import { startDisposable, stopDisposable } from './container-register';
 
 /**
  * Fixture: make sure a seeded Docket container answers at baseURL.
  *
- * If one is already running (CI starts it before Playwright, or a developer
- * started a disposable one), use it. Otherwise build and start the
- * disposable e2e instance (docker/compose.e2e.yaml: container
- * `docket-e2e`, volume `docket-e2e-data`, DOCKET_SEED=sample) and
- * wait for the healthcheck. Set DOCKET_E2E_NO_START=1 to fail instead of
- * starting one. Resets refuse your real `docket-data` volume
- * (fixtures/container.ts).
+ * Hosted CI starts its stack before Playwright; global setup creates nothing
+ * there. Otherwise it stages one new labelled disposable container, records
+ * a host receipt before start when a Docket run is supplied, then waits for
+ * health. An existing local service is refused so tests cannot reset the
+ * owner's docket or docket-dev service. Set DOCKET_E2E_NO_START=1 to require
+ * the CI-owned stack.
  *
  * The sample seed is loaded from Phase 2 (T031) on; until then the variable
  * is passed through and ignored.
  */
 export default async function globalSetup(): Promise<void> {
-  if (await isHealthy()) return;
+  if (await isHealthy()) {
+    // Hosted CI starts and owns its stack before Playwright. A local service on
+    // the default port may be the owner's Docket and is never used as a fixture.
+    if (process.env.CI && process.env.DOCKET_E2E_NO_START === '1') {
+      process.env.DOCKET_E2E_CONTAINER = 'docket';
+      return;
+    }
+    throw new Error(
+      'An existing local service answers at the e2e URL; choose a free disposable port',
+    );
+  }
   if (process.env.DOCKET_E2E_NO_START === '1') {
     throw new Error(`Nothing answers at ${baseURL}/healthz and DOCKET_E2E_NO_START=1`);
   }
-  // A disposable instance (docker/compose.e2e.yaml), never the docket-data volume.
-  compose('up', '-d', '--build', '--wait', '--wait-timeout', '120');
+  await startDisposable();
   process.env[STARTED_FLAG] = '1';
-  process.env.DOCKET_E2E_CONTAINER ??= E2E_CONTAINER;
-  if (!(await isHealthy())) throw new Error(`Container started but ${baseURL}/healthz fails`);
+  process.env.DOCKET_E2E_CONTAINER = E2E_CONTAINER;
+  const until = Date.now() + 120_000;
+  while (Date.now() < until) {
+    if (await isHealthy()) return;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  await stopDisposable();
+  throw new Error(`Container started but ${baseURL}/healthz fails`);
 }

@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 export const baseURL = process.env.DOCKET_BASE_URL ?? 'http://127.0.0.1:7420';
@@ -24,30 +23,4 @@ export async function isHealthy(): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-export function compose(...args: string[]): void {
-  execFileSync(
-    'docker',
-    [
-      'compose',
-      '-p',
-      E2E_PROJECT,
-      '-f',
-      composeFile,
-      '-f',
-      e2eComposeFile,
-      '-f',
-      pushE2eComposeFile,
-      ...args,
-    ],
-    {
-      stdio: 'inherit',
-      env: {
-        ...process.env,
-        DOCKET_SEED: process.env.DOCKET_SEED ?? 'sample',
-        DOCKET_SEED_STRESS: process.env.DOCKET_SEED_STRESS ?? '1',
-      },
-    },
-  );
 }
