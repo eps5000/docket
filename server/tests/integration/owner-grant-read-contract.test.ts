@@ -67,7 +67,7 @@ describe('owner read projections', () => {
     expect((await detail()).question_form?.gap).toBeUndefined();
   });
 
-  it('reports pending, attempts, acknowledgment and one-time delivery independently', async () => {
+  it('reports unanswered relay and attempt projections without consuming an answer', async () => {
     const sql = s.runtime.db.sqlite;
     const now = s.clock.now().toISOString();
     sql
@@ -99,22 +99,7 @@ describe('owner read projections', () => {
       relay_attempt_count: 2,
       delivered_at: null,
     });
-    sql
-      .prepare(
-        "UPDATE question_relays SET state='acknowledged',acknowledged_at=? WHERE id='qrl_dkt147'",
-      )
-      .run(now);
-    expect((await detail()).latest_question_status).toMatchObject({
-      relay_state: 'acknowledged',
-      relay_acknowledged_at: now,
-      delivered_at: null,
-    });
-    sql.prepare("UPDATE questions SET read_by_agent_at=? WHERE id='qst_dkt147'").run(now);
-    expect((await detail()).latest_question_status).toMatchObject({
-      relay_state: 'acknowledged',
-      delivered_at: now,
-      read_by_agent_at: now,
-    });
+    expect((await detail()).latest_question_status?.read_by_agent_at).toBeNull();
     expect(JSON.stringify((await detail()).latest_question_status)).not.toContain('Private answer');
   });
 

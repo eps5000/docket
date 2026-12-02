@@ -35,6 +35,7 @@ import { readdirSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   END_REASON_LABELS,
+  activityRowSchema,
   ToolError,
   OPEN_STATUSES,
   LEGACY_WORK_FILTERS,
@@ -193,13 +194,13 @@ function grantChoice(type: string, raw: string | null): Pick<ActivityRow, 'grant
     const data: unknown = JSON.parse(raw);
     if (!data || typeof data !== 'object') return {};
     const value = data as Record<string, unknown>;
-    const reasons = ['fit', 'clarity', 'reversibility', 'owner_preference'];
+    const reasons = activityRowSchema.shape.grant_choice.unwrap().shape.reason_code.options;
     if (
       typeof value.grant_id !== 'string' ||
       !/^grt_[A-Za-z0-9]+$/.test(value.grant_id) ||
       !Number.isSafeInteger(value.grant_version) ||
       (value.grant_version as number) < 1 ||
-      !reasons.includes(value.reason_code as string)
+      !reasons.some((reason) => reason === value.reason_code)
     )
       return {};
     return {
@@ -220,7 +221,8 @@ function activityRows(db: Db, itemId: string, limit: number, before?: number): A
   return (
     db.sqlite
       .prepare(
-        `SELECT ${EVENT_COLUMNS}, e.project_key, json_extract(e.data, '$.kept') AS kept, e.data AS grant_data
+        `SELECT ${EVENT_COLUMNS}, e.project_key, json_extract(e.data, '$.kept') AS kept,
+           CASE WHEN e.type = 'grant.choice_recorded' THEN e.data END AS grant_data
          FROM ${EVENT_FROM} WHERE e.item_id = ?${cursorFilter} ORDER BY e.seq DESC LIMIT ?`,
       )
       .all(...args) as (StoredEvent & {

@@ -63,7 +63,11 @@ interface DecisionDbRow {
   source_event_seq: number | null;
 }
 
-const SELECT = `SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS superseded_by_id,
+const SELECT = `WITH undone AS MATERIALIZED (
+  SELECT json_extract(data, '$.undo_of') AS mutation_id FROM events
+  WHERE json_valid(data) AND json_type(data, '$.undo_of') IS NOT NULL
+)
+SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS superseded_by_id,
   CASE WHEN d.authority = 'owner' AND d.status = 'active' THEN (
     SELECT e.seq FROM events e
     WHERE e.type = CASE WHEN d.confirmed_at IS NULL THEN 'decision.published' ELSE 'decision.confirmed' END
@@ -73,14 +77,12 @@ const SELECT = `SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.superse
         THEN CASE WHEN json_valid(e.data) THEN json_extract(e.data, '$.authority') END = 'owner'
         ELSE CASE WHEN json_valid(e.data) THEN json_extract(e.data, '$.authority.new') END = 'owner'
       END
-      AND NOT EXISTS (SELECT 1 FROM events undo WHERE
-        CASE WHEN json_valid(undo.data) THEN json_extract(undo.data, '$.undo_of') END = e.mutation_id)
+      AND NOT EXISTS (SELECT 1 FROM undone WHERE undone.mutation_id = e.mutation_id)
       AND d.version = CASE WHEN d.confirmed_at IS NULL THEN 1 ELSE 2 + (
         SELECT count(*) FROM events ack WHERE ack.type = 'decision.acknowledged'
           AND ack.seq < e.seq
           AND CASE WHEN json_valid(ack.data) THEN json_extract(ack.data, '$.decision_id') END = d.id
-          AND NOT EXISTS (SELECT 1 FROM events undo WHERE
-            CASE WHEN json_valid(undo.data) THEN json_extract(undo.data, '$.undo_of') END = ack.mutation_id)
+          AND NOT EXISTS (SELECT 1 FROM undone WHERE undone.mutation_id = ack.mutation_id)
       ) END
     ORDER BY e.seq DESC LIMIT 1
   ) ELSE NULL END AS source_event_seq
