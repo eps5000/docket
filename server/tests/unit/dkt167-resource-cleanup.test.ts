@@ -1768,3 +1768,165 @@ describe('finished resource cleanup', () => {
     expect(f.ports.workers).not.toHaveBeenCalled();
   });
 });
+
+describe('DKT-208 worktrees without a resolvable upstream', () => {
+  const upstreamCases = ['unset', 'gone', 'detached'] as const;
+  const safetyCases = [
+    { name: 'merged and clean', merged: true, dirty: false, reason: null },
+    { name: 'unmerged', merged: false, dirty: false, reason: 'unknown_worktree' },
+    { name: 'dirty', merged: true, dirty: true, reason: 'unknown_worktree' },
+    { name: 'stale origin ref', merged: false, dirty: false, reason: 'unknown_worktree' },
+    { name: 'missing origin ref', merged: false, dirty: false, reason: 'unknown_worktree' },
+  ] as const;
+
+  it.each(
+    upstreamCases.flatMap((upstream) =>
+      safetyCases.flatMap((safety) =>
+        (['legacy', 'register'] as const).map((path) => [upstream, safety, path] as const),
+      ),
+    ),
+  )('%s upstream, %s, %s path preserves the worktree proof', async (upstream, safety, path) => {
+    const f = registeredFixture();
+    const gitCalls: string[][] = [];
+    const fakeGit = vi.fn(async (_exe: string, args: string[]) => {
+      gitCalls.push(args);
+      if (args.includes('list')) {
+        const branch = upstream === 'detached' ? 'detached' : 'branch refs/heads/test';
+        return `worktree ${f.target.path}\nHEAD ${'a'.repeat(40)}\n${branch}\n\n`;
+      }
+      if (args.includes('status')) return safety.dirty ? ' M source.ts\n' : '';
+      if (args.includes('@{upstream}..HEAD')) throw new Error(`upstream ${upstream}`);
+      if (args.includes('rev-parse')) throw new Error(`upstream ${upstream}`);
+      if (args.includes('reflog')) return `${'a'.repeat(40)}\n`;
+      if (args.includes('rev-list')) return '0\n';
+      if (args.includes('merge-base') && !safety.merged) {
+        if (safety.name === 'missing origin ref')
+          throw Object.assign(new Error('remote main ref does not exist'), { code: 128 });
+        if (safety.name === 'stale origin ref')
+          throw Object.assign(new Error('remote main ref is behind HEAD'), { code: 1 });
+        throw Object.assign(new Error('HEAD diverges from remote main'), { code: 1 });
+      }
+      return '';
+    });
+    const host = hostPorts('orca', undefined, fakeGit, 'git');
+    let removed = false;
+    f.ports.tree.mockImplementation(async () =>
+      removed ? { registered: false } : host.tree(f.target),
+    );
+    f.ports.remove.mockImplementation(async () => {
+      removed = true;
+      f.setRemoved();
+    });
+    const run = () =>
+      path === 'register'
+        ? pruneRegistered(
+            f.registerTree,
+            [f.registerTree, f.registerWorker],
+            f.ports,
+            f.root,
+            f.docket,
+            new AbortController().signal,
+          )
+        : cleanup(f.target, f.ports, f.root);
+    const result = await run();
+    if (safety.reason) {
+      expect(result).toMatchObject({ state: 'triage', reason: safety.reason });
+      expect(f.ports.release).not.toHaveBeenCalled();
+      expect(f.ports.remove).not.toHaveBeenCalled();
+    } else {
+      expect(result).toMatchObject({ state: 'clean' });
+      expect(f.ports.remove).toHaveBeenCalledOnce();
+      await run();
+      expect(f.ports.remove).toHaveBeenCalledOnce();
+    }
+    expect(gitCalls.some((args) => args.includes('merge-base'))).toBe(true);
+  });
+
+  it.each(['legacy', 'register'] as const)(
+    '%s path holds a rev-list failure when upstream still resolves',
+    async (path) => {
+      const f = registeredFixture();
+      const fakeGit = vi.fn(async (_exe: string, args: string[]) => {
+        if (args.includes('list'))
+          return `worktree ${f.target.path}\nHEAD ${'a'.repeat(40)}\nbranch refs/heads/test\n\n`;
+        if (args.includes('@{upstream}..HEAD')) throw new Error('rev-list timeout');
+        if (args.includes('rev-parse')) return 'origin/test\n';
+        return '';
+      });
+      f.ports.tree.mockImplementation(async () =>
+        hostPorts('orca', undefined, fakeGit, 'git').tree(f.target),
+      );
+      const result =
+        path === 'register'
+          ? await pruneRegistered(
+              f.registerTree,
+              [f.registerTree, f.registerWorker],
+              f.ports,
+              f.root,
+              f.docket,
+              new AbortController().signal,
+            )
+          : await cleanup(f.target, f.ports, f.root);
+      expect(result).toMatchObject({ state: 'triage', reason: 'unknown_worktree' });
+      expect(f.ports.remove).not.toHaveBeenCalled();
+    },
+  );
+
+  it('ignores a local origin/main name when the remote main ref cannot prove ancestry', async () => {
+    const f = fixture();
+    const calls: string[][] = [];
+    const fakeGit = vi.fn(async (_exe: string, args: string[]) => {
+      calls.push(args);
+      if (args.includes('list'))
+        return `worktree ${f.target.path}\nHEAD ${'a'.repeat(40)}\nbranch refs/heads/test\n\n`;
+      if (args.includes('@{upstream}..HEAD') || args.includes('rev-parse'))
+        throw new Error('no upstream');
+      if (args.includes('merge-base') && args.includes('refs/remotes/origin/main'))
+        throw new Error('remote main is behind HEAD');
+      return '';
+    });
+    const tree = await hostPorts('orca', undefined, fakeGit, 'git').tree(f.target);
+    expect(tree).toMatchObject({ merged: false, unpushed: null });
+    expect(calls).toContainEqual(
+      expect.arrayContaining(['merge-base', '--is-ancestor', 'HEAD', 'refs/remotes/origin/main']),
+    );
+  });
+
+  it('holds a reflog-only commit that would be lost with detached HEAD', async () => {
+    const f = fixture();
+    const calls: string[][] = [];
+    const fakeGit = vi.fn(async (_exe: string, args: string[]) => {
+      calls.push(args);
+      if (args.includes('list'))
+        return `worktree ${f.target.path}\nHEAD ${'a'.repeat(40)}\ndetached\n\n`;
+      if (args.includes('@{upstream}..HEAD') || args.includes('rev-parse'))
+        throw new Error('detached');
+      if (args.includes('reflog')) return `${'a'.repeat(40)}\n${'b'.repeat(40)}\n`;
+      if (args.includes('rev-list')) return '1\n';
+      return '';
+    });
+    const tree = await hostPorts('orca', undefined, fakeGit, 'git').tree(f.target);
+    expect(tree).toMatchObject({ merged: true, unpushed: null });
+    expect(calls).toContainEqual(
+      expect.arrayContaining(['rev-list', '--count', 'refs/remotes/origin/main']),
+    );
+  });
+
+  it('holds ignored files outside known artifact directories', async () => {
+    const f = fixture();
+    const fakeGit = vi.fn(async (_exe: string, args: string[]) => {
+      if (args.includes('list'))
+        return `worktree ${f.target.path}\nHEAD ${'a'.repeat(40)}\nbranch refs/heads/test\n\n`;
+      if (args.includes('--ignored')) return 'private/secret.txt\0';
+      if (args.includes('@{upstream}..HEAD') || args.includes('rev-parse'))
+        throw new Error('no upstream');
+      return '';
+    });
+    const host = hostPorts('orca', undefined, fakeGit, 'git');
+    const tree = await host.tree(f.target);
+    expect(tree).toMatchObject({ dirty: 1, unpushed: null });
+    f.ports.tree.mockImplementation(async () => host.tree(f.target));
+    expect(await cleanup(f.target, f.ports, f.root)).toMatchObject({ state: 'triage' });
+    expect(f.ports.remove).not.toHaveBeenCalled();
+  });
+});

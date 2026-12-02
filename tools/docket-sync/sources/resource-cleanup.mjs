@@ -477,17 +477,45 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
       } catch {
         /* Unknown upstream needs triage. */
       }
+      const mainRef = `refs/remotes/origin/${target.main_branch}`;
       let merged = false;
       try {
-        await git(target.path, [
-          'merge-base',
-          '--is-ancestor',
-          'HEAD',
-          `origin/${target.main_branch}`,
-        ]);
+        await git(target.path, ['merge-base', '--is-ancestor', 'HEAD', mainRef]);
         merged = true;
       } catch {
         /* Unique commits must be retained. */
+      }
+      const dirty =
+        (status ? status.trimEnd().split(/\r?\n/).length : 0) +
+        (artifactOnly ? 0 : ignoredFiles.length);
+      if (unpushed === null && merged && dirty === 0) {
+        try {
+          await git(target.path, [
+            'rev-parse',
+            '--abbrev-ref',
+            '--symbolic-full-name',
+            '@{upstream}',
+          ]);
+        } catch {
+          try {
+            const reflog = (await git(target.path, ['reflog', 'show', '--format=%H', 'HEAD']))
+              .trim()
+              .split(/\r?\n/);
+            // An oversized or incomplete proof stays held for triage.
+            if (
+              reflog.length > 0 &&
+              reflog.length <= 500 &&
+              reflog.includes(head) &&
+              reflog.every((sha) => SHA.test(sha)) &&
+              (
+                await git(target.path, ['rev-list', '--count', ...reflog, '--not', mainRef])
+              ).trim() === '0'
+            )
+              unpushed = 0;
+          } catch {
+            /* Unknown reflog or remote ref must hold. */
+          }
+        }
       }
       return {
         registered: true,
@@ -497,9 +525,7 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
             target.repo_path.replaceAll('\\', '/').toLowerCase(),
         locked: /(?:^|\n)locked(?:\n|$)/.test(row),
         head,
-        dirty:
-          (status ? status.trimEnd().split(/\r?\n/).length : 0) +
-          (artifactOnly ? 0 : ignoredFiles.length),
+        dirty,
         artifactDirs: artifactOnly ? artifactDirs : [],
         unpushed: Number.isInteger(unpushed) && unpushed >= 0 ? unpushed : null,
         merged,
