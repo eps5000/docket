@@ -108,6 +108,78 @@ export interface CleanupResource {
   next: string;
 }
 
+export interface RemainingTicketResource extends CleanupResource {
+  item_id: string;
+  run_id: string;
+}
+
+/** A Release reads the host's last exact observations, not a guessed process or worker state. */
+export function remainingTicketResources(db: Db, epic: string): RemainingTicketResource[] {
+  const records = cleanupDetail(db).rows;
+  const runs = db.sqlite
+    .prepare(
+      `SELECT r.id AS run_id, r.item_id, r.state, r.workspace, r.orchestrator
+       FROM runs r JOIN items i ON i.id = r.item_id
+       WHERE i.epic_id = ? AND i.type NOT IN ('Epic', 'Release')
+       ORDER BY i.id, r.id`,
+    )
+    .all(epic) as {
+    run_id: string;
+    item_id: string;
+    state: string;
+    workspace: string | null;
+    orchestrator: string | null;
+  }[];
+  const remaining: RemainingTicketResource[] = [];
+  for (const run of runs) {
+    const record = records[run.run_id];
+    // An ended run with no recorded resource identity has nothing for the host to inspect.
+    if (
+      !record &&
+      !run.workspace &&
+      !run.orchestrator &&
+      ['finished', 'failed', 'interrupted'].includes(run.state)
+    )
+      continue;
+    const path = pathOf(run.workspace) ?? `(unknown worktree for ${run.run_id})`;
+    const dispatch = dispatchOf(run.orchestrator) ?? `(unknown dispatch for ${run.run_id})`;
+    const resources: CleanupResource[] =
+      record?.item_id === run.item_id
+        ? record.resources
+        : [
+            {
+              kind: 'worker',
+              name: dispatch,
+              state: 'unknown',
+              next: 'run resource-cleanup host sync; verify exact custody and release or triage',
+            },
+            {
+              kind: 'process',
+              name: path,
+              state: 'unknown',
+              next: 'run resource-cleanup host sync; prove parentage through DKT-175 and triage unknown candidates without stopping them',
+            },
+            {
+              kind: 'worktree',
+              name: path,
+              state: 'unknown',
+              next: 'run resource-cleanup host sync; verify clean pushed merged state, then remove without force',
+            },
+            {
+              kind: 'folder',
+              name: path,
+              state: 'unknown',
+              next: 'run resource-cleanup host sync; classify contents and remove inside the configured root',
+            },
+          ];
+    for (const resource of resources) {
+      if (resource.state === 'released' || resource.state === 'absent') continue;
+      remaining.push({ item_id: run.item_id, run_id: run.run_id, ...resource });
+    }
+  }
+  return remaining;
+}
+
 /** Store explicit resource names and next actions for producer triage and DKT-169. */
 export function cleanupResources(
   _target: CleanupTarget,
