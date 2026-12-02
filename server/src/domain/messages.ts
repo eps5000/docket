@@ -38,7 +38,15 @@ import type { LiveQuestionSession, MessagesService, ServiceDeps } from './contra
 import type { Db } from '../db/client.js';
 import { newId } from './ids.js';
 import { applicableGrants, evaluateGrant } from './owner-grants.js';
-import { activeLead, assertCallerRun, callerName, getRun, ms, requireItem } from './model.js';
+import {
+  OPEN_STORED_SQL,
+  activeLead,
+  assertCallerRun,
+  callerName,
+  getRun,
+  ms,
+  requireItem,
+} from './model.js';
 import { namesCoordinator, projectCoordinators } from './run-activity.js';
 import type { Actor } from './write.js';
 import { choiceField, parseQuestionForm } from './question-form.js';
@@ -107,7 +115,7 @@ export function questionSuccessorCandidates(
           .map((s) => {
             const run = db.sqlite
               .prepare(
-                'SELECT r.label, r.item_id FROM runs r WHERE r.session_id = ? AND r.client = ? ORDER BY r.created_at DESC LIMIT 1',
+                `SELECT r.label, r.item_id FROM runs r WHERE r.session_id = ? AND r.client = ? AND r.state IN ${OPEN_STORED_SQL} ORDER BY r.created_at DESC LIMIT 1`,
               )
               .get(s.session_id, s.client) as { label: string | null; item_id: string } | undefined;
             return {
