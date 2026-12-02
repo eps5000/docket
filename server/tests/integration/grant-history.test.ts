@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { confirmGrant, grantHistory } from '../../src/domain/owner-grants.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
+import { PROTECTED_MODE, parseSetCookies } from './harness.js';
 
 let d: Domain;
 beforeEach(() => {
@@ -72,6 +73,7 @@ describe('bounded owner grant history projection', () => {
 
   it('reports expiry separately and refuses a malformed cursor', () => {
     grant('service');
+    expect(() => grantHistory(d.read(d.agent()), 'RCP-17')).toThrow(/Only the owner/);
     d.clock.advance(3_600_001);
     expect(grantHistory(d.read(OWNER_ACTOR), 'RCP-17').grants[0]?.status).toBe('expired');
     expect(() => grantHistory(d.read(OWNER_ACTOR), 'RCP-17', 'bad')).toThrow(
@@ -88,5 +90,26 @@ describe('bounded owner grant history projection', () => {
     expect(second.grants).toHaveLength(1);
     expect(second.next_cursor).toBeNull();
     expect(new Set([...first.grants, ...second.grants].map((row) => row.id)).size).toBe(101);
+  });
+
+  it('requires the protected owner session and redacts history over the API', async () => {
+    await d.cleanup();
+    d = startDomain({ env: PROTECTED_MODE });
+    grant('C:/private/scratch/token.txt');
+    const path = '/api/grants/history?item_id=RCP-17';
+    expect((await d.server.request(path)).status).toBe(401);
+    const login = await d.server.request('/api/session/unlock', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key: d.server.runtime.secrets.ownerKey() }),
+    });
+    expect(login.status).toBe(200);
+    const cookies = parseSetCookies(login);
+    const cookie = `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`;
+    const response = await d.server.request(path, { headers: { cookie } });
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).toContain('source_event_seq');
+    expect(body).not.toMatch(/private|scratch|token.txt/);
   });
 });

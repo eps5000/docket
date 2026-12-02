@@ -246,6 +246,8 @@ export function grantHistory(
   itemId: string,
   cursor?: string,
 ): { grants: GrantHistoryRow[]; next_cursor: string | null } {
+  if (r.actor.kind !== 'owner')
+    throw new ToolError('forbidden', 'Only the owner can inspect grant history.');
   const item = requireItem(r.db, itemId);
   let before: { at: string; id: string } | null = null;
   if (cursor) {

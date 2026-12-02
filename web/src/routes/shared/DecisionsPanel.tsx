@@ -139,7 +139,8 @@ export function DecisionsPanel({
     alsoApply === 0 &&
     !form &&
     !grantSource &&
-    !grants.data?.grants.length
+    !grants.data?.grants.length &&
+    !grants.isError
   )
     return null;
   const byAgents = active.filter((d) => d.authority === 'agent').length;
@@ -270,6 +271,13 @@ export function DecisionsPanel({
             void refresh();
           }}
         />
+      )}
+      {itemId && grants.isPending && <p className="src">Loading typed grants…</p>}
+      {itemId && grants.isError && (
+        <Callout tone="warn">Typed grants unavailable. Refresh to try again.</Callout>
+      )}
+      {itemId && grants.data?.grants.length === 0 && (
+        <p className="src">No active typed grants for this item.</p>
       )}
       {grants.data && grants.data.grants.length > 0 && (
         <div aria-label="Typed grants" className="stack1">
