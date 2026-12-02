@@ -93,14 +93,31 @@ export async function resetSeededContainer(): Promise<void> {
 
 /**
  * A reset deletes the container's database and documents, so refuse anything that may
- * be the owner's real instance (B18, T149): the default `docket-data` volume (or
- * `tasklite-data`, its name before the rename, B28), unless
- * DOCKET_E2E_ALLOW_RESET=1 says it is disposable (CI's fresh runner), and a container
+ * be the owner's real instance (B18, T149): `docket`, `docket-dev`, and their
+ * volumes, unless CI explicitly identifies its fresh runner, and a container
  * without DOCKET_SEED=sample (its reset would leave an empty database, not the seed).
  */
-const REAL_VOLUMES = ['docket-data', 'tasklite-data'];
+const REAL_VOLUMES = ['docket-data', 'tasklite-data', 'docket-dev-data'];
+
+export function protectedResetTarget(
+  name: string,
+  volume: string | null,
+  ci: boolean,
+  ciResetAllowed: boolean,
+): boolean {
+  if (name === 'docket-dev' || (!ci && name === 'docket')) return true;
+  if (!volume || !REAL_VOLUMES.includes(volume)) return false;
+  return volume === 'docket-dev-data' || !ci || !ciResetAllowed;
+}
 
 export function assertDisposable(): void {
+  // Hosted CI deliberately names its fresh runner container `docket`. A local
+  // container with a protected service name is never an e2e reset target.
+  const ci = !!process.env.CI;
+  const ciResetAllowed = process.env.DOCKET_E2E_ALLOW_RESET === '1';
+  if (protectedResetTarget(CONTAINER, null, ci, ciResetAllowed)) {
+    throw new Error(`Refusing to reset protected service "${CONTAINER}"`);
+  }
   const volume = docker([
     'inspect',
     '--format',
@@ -108,11 +125,10 @@ export function assertDisposable(): void {
     CONTAINER,
   ]);
   const env = docker(['inspect', '--format', '{{json .Config.Env}}', CONTAINER]);
-  if (REAL_VOLUMES.includes(volume) && process.env.DOCKET_E2E_ALLOW_RESET !== '1') {
+  if (protectedResetTarget(CONTAINER, volume, ci, ciResetAllowed)) {
     throw new Error(
       `Refusing to reset "${CONTAINER}": it uses the ${volume} volume, which may hold your real data. ` +
-        'Stop it and let the tests start their own disposable instance (docker/compose.e2e.yaml), ' +
-        'or set DOCKET_E2E_ALLOW_RESET=1 if this volume is disposable.',
+        'Let the tests start their own disposable instance (docker/compose.e2e.yaml).',
     );
   }
   if (!(JSON.parse(env) as string[]).includes('DOCKET_SEED=sample')) {

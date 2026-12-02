@@ -3,13 +3,16 @@
 # must never be your real instance. web/e2e/global-setup.ts starts it when nothing answers
 # on 127.0.0.1:7420:
 #   docker compose -p docket-e2e -f docker/compose.yaml -f docker/compose.e2e.yaml up -d --build --wait
-# Remove it afterwards with `… down --volumes`.
+# The harness removes its container with `… down` after verifying its request label.
 services:
   docket:
     image: docket:e2e
     container_name: docket-e2e
+    labels:
+      com.docket.e2e.request: ${DOCKET_E2E_REQUEST_KEY:-}
     environment:
       DOCKET_SEED: sample
+      DOCKET_ALLOWED_HOSTS: ${DOCKET_E2E_ALLOWED_HOSTS:-127.0.0.1:7420,localhost:7420}
       # B35: the stress project (STR) too, so layout checks see realistic data.
       DOCKET_SEED_STRESS: '1'
 volumes:

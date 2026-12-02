@@ -187,7 +187,7 @@ it.each(['process', 'port', 'temp_dir'])(
   },
 );
 
-it('holds container capture for DKT-194 and fails closed without a protected-identity check', async () => {
+it('fails closed before container creation without a protected-identity or host-authority check', async () => {
   const f = fixture();
   let actions = 0;
   const args = {
@@ -203,8 +203,10 @@ it('holds container capture for DKT-194 and fails closed without a protected-ide
   await expect(
     source.captureManaged({ ...args, host: { isAuthorized: () => true } }),
   ).rejects.toMatchObject({ code: 'protected_identity' });
-  await expect(source.captureManaged({ ...args, host: f.host })).rejects.toMatchObject({
-    code: 'capture_held_dkt_194',
+  await expect(
+    source.captureManaged({ ...args, host: { ...f.host, isAuthorized: () => false } }),
+  ).rejects.toMatchObject({
+    code: 'host_not_authorized',
   });
   expect(actions).toBe(0);
 });
