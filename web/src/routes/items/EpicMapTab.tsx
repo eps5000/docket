@@ -48,6 +48,7 @@ export function EpicMapTab({ data }: { data: ItemDetailResponse }) {
   const left = data.release?.left.length ?? 0;
   // Stable too: a closed epic draws no Bugs column.
   const open = data.item.status !== 'done' && data.item.status !== 'canceled';
+  // Keep release context for the Bugs column even when the epic releases on itself.
   const hasRelease = open && data.release !== undefined;
   const release = useMemo(
     () => (hasRelease ? { id: releaseId, left, openBugs } : null),
@@ -70,7 +71,7 @@ export function EpicMapTab({ data }: { data: ItemDetailResponse }) {
       )}
       <Card padded>
         {data.children.length === 0 ? (
-          <EmptyState text="No items yet. When planned, the agent breaks this epic into explorations, designs, implementation and bugs, before its Release." />
+          <EmptyState text="No items yet. Planning adds explorations, designs, implementation and bugs here." />
         ) : (
           <GoalMap
             items={children}

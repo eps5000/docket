@@ -297,7 +297,7 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
             <Link className="mono" to={paths.item(item.epic)}>
               {item.epic}
             </Link>
-            ’s Release: fix it, move it to another epic as a follow-up, or cancel it with a reason.
+            ’s release: fix it, move it to another epic as a follow-up, or cancel it with a reason.
           </div>
         )}
         {/* Decision 61: how the lead finished, when it left items. */}
