@@ -96,9 +96,41 @@ const statusOf = async (id: string) =>
 test('a bug and a story added mid-flight are untriaged in the digest, marked everywhere, and hold the epic open', async ({
   ownerPage: page,
 }) => {
-  const epic = await ready('Epic', 'Synthetic offline sync');
-  const first = await ready('Task', 'Synthetic sync queue', { epic });
-  await ok(producer, 'claim_lead', { id: epic, agent_label: 'e2e-producer' });
+  const epic = await create('Epic', 'Synthetic offline sync', { status: 'planning' });
+  await ok(producer, 'declare_shared_changes', { id: epic, none: true });
+  const lead = await ok(producer, 'claim_lead', { id: epic, agent_label: 'e2e-producer' });
+  for (const name of ['spec.md', 'plan.md']) {
+    await ok(producer, 'put_document', {
+      item_id: epic,
+      kind: 'planning',
+      name,
+      content_text: `# Synthetic offline sync ${name}`,
+      run_id: lead.run_id,
+    });
+  }
+  const first = await ready('Task', 'Synthetic sync queue', {
+    epic,
+    outcome_md: 'Queue offline changes for later sync.',
+    acceptance: ['An offline change enters the sync queue.'],
+  });
+  const verifier = await ok(worker, 'start_run', {
+    id: epic,
+    parent_run_id: lead.run_id,
+    agent_label: 'e2e-verifier',
+  });
+  await ok(worker, 'add_note', {
+    id: epic,
+    run_id: verifier.run_id,
+    text: 'Synthetic spec, plan and current queue ticket checked.',
+    readiness: 'pass',
+    tickets: [first],
+  });
+  await ok(worker, 'finish_run', {
+    run_id: verifier.run_id,
+    result: 'finished',
+    summary: 'Synthetic planning verification complete.',
+  });
+  await ownerReady(epic);
   await ok(worker, 'claim_lead', { id: first, agent_label: 'e2e-worker' });
   await new Promise((resolve) => setTimeout(resolve, 50));
   const bug = await create('Bug', 'Synthetic crash when the queue is empty', { epic });
