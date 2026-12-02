@@ -198,9 +198,7 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
     async run(signal, tickMs = TICK_MS) {
       const failure = new AbortController();
       const runSignal = AbortSignal.any([signal, failure.signal]);
-      const independent = sources.filter(
-        (source) => source.name === 'orca-audit' && source.independent,
-      );
+      const independent = sources.filter((source) => source.independent === true);
       const serial = sources.filter((source) => !independent.includes(source));
       const serialLoop = async () => {
         while (!runSignal.aborted) {

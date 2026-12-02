@@ -8,6 +8,10 @@
  * wording, and what the views and agents read.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, relative } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { renderResult, type ItemType, type Status } from '@docket/shared';
 import { releaseGates } from '../../src/domain/release.js';
 import { BlockIndex } from '../../src/domain/model.js';
@@ -22,6 +26,15 @@ import {
 } from '../us1-helpers.js';
 import { legacyRelease } from '../release-helpers.js';
 import { decide, hrOf, owner, packetArgs } from '../us3-helpers.js';
+
+const cleanupTool = await import(
+  /* @vite-ignore */ pathToFileURL(
+    join(
+      fileURLToPath(new URL('../../../tools/docket-sync/sources', import.meta.url)),
+      'resource-cleanup.mjs',
+    ),
+  ).href
+);
 
 let d: Domain;
 let planner: Actor;
@@ -237,6 +250,262 @@ describe('it depends on everything else in the epic, automatically', () => {
 });
 
 describe('the gates before Review and Done', () => {
+  it('records host actions and sends only changed unsafe reasons to the producer', () => {
+    const { a } = epicWithRelease();
+    forceStatus(d, a, 'ready');
+    const run = claim(a).run_id!;
+    forceStatus(d, a, 'done');
+    d.sql.prepare('UPDATE items SET closed_at = ? WHERE id = ?').run('2026-11-24T07:00:00.000Z', a);
+    d.sql
+      .prepare("UPDATE projects SET repo_path = ?, main_branch = 'main' WHERE key = 'TST'")
+      .run('C:/synthetic/repo');
+    d.sql
+      .prepare("UPDATE runs SET state = 'finished', workspace = ?, orchestrator = ? WHERE id = ?")
+      .run(
+        JSON.stringify({ path: 'C:/synthetic/tree' }),
+        JSON.stringify({ dispatch_id: 'ctx_synthetic' }),
+        run,
+      );
+    d.sql
+      .prepare(
+        `INSERT INTO artifacts
+      (id, item_id, kind, label, state, provenance, created_at, updated_at)
+      VALUES (?, ?, 'pr', 'Synthetic merged PR', 'merged', 'agent', ?, ?)`,
+      )
+      .run('art_synthetic', a, '2026-11-24T07:00:00.000Z', '2026-11-24T07:00:00.000Z');
+    const settings = d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+      targets: { run_id: string }[];
+    };
+    expect(settings.targets.some((t) => t.run_id === run)).toBe(true);
+    const base = { key: run, item_id: a, dispatch_id: 'ctx_synthetic' };
+    const post = (record: object) =>
+      d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
+        records: [
+          {
+            ...base,
+            resources: [
+              { kind: 'worker', name: 'ctx_synthetic', state: 'present' },
+              { kind: 'process', name: 'C:/synthetic/tree', state: 'unknown' },
+              { kind: 'worktree', name: 'C:/synthetic/tree', state: 'present' },
+              { kind: 'folder', name: 'C:/synthetic/tree', state: 'unknown' },
+            ],
+            ...record,
+          },
+        ],
+        run: { ok: true, interval_ms: 180_000 },
+      });
+    post({ observed_at: '2026-11-24T08:00:00.000Z', state: 'triage', reason: 'dirty_worktree' });
+    post({ observed_at: '2026-11-24T08:00:01.000Z', state: 'triage', reason: 'dirty_worktree' });
+    expect(
+      d.row<{ n: number }>(
+        "SELECT count(*) AS n FROM events WHERE item_id = ? AND type = 'producer_note.added'",
+        a,
+      ).n,
+    ).toBe(1);
+    const note = d.row<{ data: string }>(
+      "SELECT data FROM events WHERE item_id = ? AND type = 'producer_note.added'",
+      a,
+    );
+    expect(JSON.parse(note.data).resources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'worker', name: 'ctx_synthetic' }),
+        expect.objectContaining({ kind: 'worktree', name: 'C:/synthetic/tree' }),
+        expect.objectContaining({ kind: 'folder', name: 'C:/synthetic/tree' }),
+      ]),
+    );
+    const detail = d.row<{ detail: string }>(
+      "SELECT detail FROM sync_sources WHERE name = 'resource-cleanup'",
+    );
+    expect(JSON.parse(detail.detail).rows[run].observed_at).toBe('2026-11-24T08:00:00.000Z');
+    post({
+      observed_at: '2026-11-24T08:00:02.000Z',
+      state: 'triage',
+      reason: 'dirty_worktree',
+      actions: ['worker_released'],
+    });
+    post({
+      observed_at: '2026-11-24T08:00:03.000Z',
+      state: 'triage',
+      reason: 'dirty_worktree',
+      actions: ['worker_released'],
+    });
+    post({
+      observed_at: '2026-11-24T08:00:04.000Z',
+      state: 'clean',
+      actions: ['worker_released', 'worktree_removed'],
+      resources: [
+        { kind: 'worker', name: 'ctx_synthetic', state: 'released' },
+        { kind: 'process', name: 'C:/synthetic/tree', state: 'absent' },
+        { kind: 'worktree', name: 'C:/synthetic/tree', state: 'absent' },
+        { kind: 'folder', name: 'C:/synthetic/tree', state: 'absent' },
+      ],
+    });
+    expect(
+      d.row<{ n: number }>(
+        "SELECT count(*) AS n FROM events WHERE item_id = ? AND type = 'note.added' AND json_extract(data, '$.source') = 'resource-cleanup'",
+        a,
+      ).n,
+    ).toBe(2);
+    expect(d.services.sync.source(d.read(), 'resource-cleanup').settings).toMatchObject({
+      targets: [],
+    });
+  });
+
+  it('routes an unbound workspace run to producer triage with named candidates', () => {
+    const { a } = epicWithRelease();
+    forceStatus(d, a, 'ready');
+    const run = claim(a).run_id!;
+    forceStatus(d, a, 'done');
+    d.sql.prepare('UPDATE items SET closed_at = ? WHERE id = ?').run('2026-11-24T07:00:00.000Z', a);
+    d.sql.prepare("UPDATE projects SET repo_path = 'C:/synthetic/repo' WHERE key = 'TST'").run();
+    d.sql
+      .prepare(
+        "UPDATE runs SET state = 'finished', workspace = ?, orchestrator = NULL WHERE id = ?",
+      )
+      .run(JSON.stringify({ path: 'C:/synthetic/tree' }), run);
+    d.sql
+      .prepare(
+        `INSERT INTO artifacts (id, item_id, kind, label, state, provenance, created_at, updated_at)
+      VALUES (?, ?, 'pr', 'Merged PR', 'merged', 'agent', ?, ?)`,
+      )
+      .run('art_unbound', a, '2026-11-24T07:00:00.000Z', '2026-11-24T07:00:00.000Z');
+    const settings = d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+      targets: { run_id: string; dispatch_id: string | null }[];
+    };
+    expect(settings.targets.find((t) => t.run_id === run)?.dispatch_id).toBeNull();
+    d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
+      records: [
+        {
+          key: run,
+          item_id: a,
+          dispatch_id: null,
+          resolution: 'none',
+          candidate_count: 0,
+          candidates: [],
+          observed_at: '2026-11-24T08:00:00.000Z',
+          state: 'triage',
+          reason: 'dispatch_no_match',
+          resources: [
+            { kind: 'worker', name: '(unknown dispatch)', state: 'unknown' },
+            { kind: 'process', name: 'C:/synthetic/tree', state: 'unknown' },
+            { kind: 'worktree', name: 'C:/synthetic/tree', state: 'unknown' },
+            { kind: 'folder', name: 'C:/synthetic/tree', state: 'unknown' },
+          ],
+        },
+      ],
+      run: { ok: true, interval_ms: 180_000 },
+    });
+    const note = d.row<{ data: string }>(
+      "SELECT data FROM events WHERE item_id = ? AND type = 'producer_note.added'",
+      a,
+    );
+    expect(JSON.parse(note.data).resources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'worker', name: '(unknown dispatch)' }),
+        expect.objectContaining({ kind: 'worktree', name: 'C:/synthetic/tree' }),
+      ]),
+    );
+  });
+
+  it('ingests a clean receipt after collecting an artifact-only leftover', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dkt167-receipt-'));
+    const inside = relative(tmpdir(), root);
+    if (!inside || inside.startsWith('..') || isAbsolute(inside))
+      throw new Error('unsafe test root');
+    try {
+      const tree = join(root, 'tree');
+      const repo = join(root, 'repo');
+      const coverage = join(tree, 'coverage');
+      mkdirSync(coverage, { recursive: true });
+      mkdirSync(repo);
+      const report = join(coverage, 'index.html');
+      writeFileSync(report, '<html/>');
+      const old = new Date('2026-11-24T06:00:00.000Z');
+      for (const entry of [report, coverage]) utimesSync(entry, old, old);
+      const { a } = epicWithRelease();
+      forceStatus(d, a, 'ready');
+      const run = claim(a).run_id!;
+      forceStatus(d, a, 'done');
+      d.sql
+        .prepare('UPDATE items SET closed_at = ? WHERE id = ?')
+        .run('2026-11-24T07:00:00.000Z', a);
+      d.sql.prepare("UPDATE projects SET repo_path = ? WHERE key = 'TST'").run(repo);
+      d.sql
+        .prepare("UPDATE runs SET state = 'finished', workspace = ?, orchestrator = ? WHERE id = ?")
+        .run(JSON.stringify({ path: tree }), JSON.stringify({ dispatch_id: 'ctx_receipt' }), run);
+      d.sql
+        .prepare(
+          `INSERT INTO artifacts (id, item_id, kind, label, state, provenance, created_at, updated_at)
+        VALUES (?, ?, 'pr', 'Merged PR', 'merged', 'agent', ?, ?)`,
+        )
+        .run('art_receipt', a, '2026-11-24T07:00:00.000Z', '2026-11-24T07:00:00.000Z');
+      const target = (
+        d.services.sync.source(d.read(), 'resource-cleanup').settings as { targets: object[] }
+      ).targets[0];
+      const host = cleanupTool.hostPorts(null);
+      const workerId = `repo::${tree}`;
+      const ports = {
+        current: async () => target,
+        tree: async () => ({ registered: false }),
+        worker: async () => ({
+          dispatch: {
+            id: 'ctx_receipt',
+            status: 'completed',
+            completedAt: old.toISOString(),
+            runId: 'orc_run',
+            hostScope: { kind: 'local' },
+          },
+          projection: {
+            id: 'ctx_receipt',
+            dispatchId: 'ctx_receipt',
+            runId: 'orc_run',
+            outcome: 'succeeded',
+            stage: { worker: 'succeeded' },
+            host: { kind: 'local' },
+            workspace: { id: workerId },
+          },
+          worker: { dispatchId: 'ctx_receipt', state: 'succeeded', residualResources: [] },
+          terminalResource: {
+            worktreeId: workerId,
+            ownerDispatchId: 'ctx_receipt',
+            releaseState: 'released',
+            retainedReason: null,
+          },
+        }),
+        processes: async () => ({ read: true, count: 0, items: [] }),
+        terminals: async () => ({
+          truncated: false,
+          hostScope: { omittedHostIds: [] },
+          totalCount: 0,
+          terminals: [],
+        }),
+        folder: host.folder,
+        artifactDirs: host.artifactDirs,
+        removeArtifacts: host.removeArtifacts,
+        rmdir: host.rmdir,
+      };
+      const collected = await cleanupTool.collect(
+        { settings: { targets: [target] } },
+        { root, ports, observedAt: () => '2026-11-24T08:00:00.000Z' },
+      );
+      expect(collected.records[0]).toMatchObject({
+        state: 'clean',
+        actions: ['artifacts_removed', 'folder_removed'],
+      });
+      expect(collected.records[0].resources).toContainEqual(
+        expect.objectContaining({ kind: 'folder', state: 'absent', name: join(tree, 'coverage') }),
+      );
+      expect(
+        d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
+          records: collected.records,
+          run: { ok: true, interval_ms: 180_000 },
+        }).accepted,
+      ).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('open tickets and open bugs are refused with release_gates, listing each', () => {
     const { epic, release } = epicWithRelease();
     const lead = claim(release);
