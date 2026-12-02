@@ -75,11 +75,28 @@ describe('the epic card and Pick next epic text', () => {
     expect(epicReleaseText({ id: 'TST-30', left: 0, open_bugs: 0 })).toBe(
       'Release TST-30 · nothing left before it',
     );
-    expect(epicReleaseText({ id: null, left: 0, open_bugs: 0 })).toBe('No Release');
+    expect(epicReleaseText({ id: null, left: 0, open_bugs: 0 })).toBe(
+      'Releases on itself · no tickets holding it',
+    );
+    expect(epicReleaseText({ id: null, left: 3, open_bugs: 1 })).toBe(
+      'Releases on itself · waits for 2 tickets · Waiting on 1 bug',
+    );
   });
 });
 
 describe('the epic page (decision 67)', () => {
+  it('says a self-releasing epic releases on itself and keeps its holders', () => {
+    wrap(
+      <EpicReleaseLine
+        release={{ id: null, title: null, status: null, left: ['TST-11'], open_bugs: BUGS }}
+      />,
+    );
+    const line = document.querySelector('[data-release="none"]')!;
+    expect(line.textContent).toContain('This epic releases on itself');
+    expect(line.textContent).toContain('waits for 1 ticket');
+    expect(within(line as HTMLElement).getByRole('link', { name: 'TST-11' })).toBeTruthy();
+  });
+
   it('links the Release, the tickets it waits for, and each open bug with its status', () => {
     wrap(
       <EpicReleaseLine
@@ -152,7 +169,7 @@ describe('the ticket page (decision 67)', () => {
       <ItemHeader id="TST-20" data={ticket({ id: 'TST-20', type: 'Bug' })} />,
     );
     expect(document.querySelector('[data-bug-holds="TST-1"]')!.textContent).toContain(
-      'this bug holds TST-1’s Release',
+      'this bug holds TST-1’s release',
     );
     unmount();
     wrap(<ItemHeader id="TST-20" data={ticket({ id: 'TST-20', type: 'Bug', epic: null })} />);

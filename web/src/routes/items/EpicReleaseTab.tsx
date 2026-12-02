@@ -1,0 +1,232 @@
+import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router';
+import {
+  ITEM_ID_RE,
+  midflightReasonWords,
+  type ItemDetailResponse,
+  type ReleaseGateState,
+} from '@docket/shared';
+import { Card, EmptyState, HumanReviewChip, Section } from '../../components/kit';
+import { apiClient } from '../../app/queryClient';
+import { queryKeys } from '../../lib/api';
+import { paths } from '../../lib/paths';
+import { DocumentList } from './details/DocumentsSection';
+import { EpicPostmortem } from './EpicPostmortem';
+
+type Item = ItemDetailResponse['item'];
+const CHECK_STATE_LABELS = {
+  todo: 'Not run',
+  pass: 'Passed',
+  fail: 'Failed',
+  skipped: 'Skipped',
+} satisfies Record<Item['checklist']['checks'][number]['state'], string>;
+const WORK_STATE_LABELS = {
+  todo: 'To do',
+  current: 'Current',
+  done: 'Done',
+  blocked: 'Blocked',
+  skipped: 'Skipped',
+} satisfies Record<Item['checklist']['work'][number]['state'], string>;
+
+/** The epic owns release work unless it still has a legacy Release ticket. */
+export function EpicReleaseTab({ data }: { data: ItemDetailResponse }) {
+  const legacyId =
+    data.epic_release?.on === 'ticket'
+      ? data.epic_release.release
+      : data.epic_release
+        ? null
+        : (data.release?.id ?? null);
+  const legacy = useQuery({
+    queryKey: queryKeys.item(legacyId ?? ''),
+    queryFn: () => apiClient['items.get']({ params: { id: legacyId! } }),
+    enabled: legacyId !== null,
+  });
+  const source = legacyId ? legacy.data : data;
+  const sourceId = legacyId ?? data.item.id;
+  const state = data.epic_release;
+
+  return (
+    <div className="stack1" data-section="release-tab">
+      <Card padded>
+        {legacyId ? (
+          <div>
+            Release ticket <Link to={paths.item(legacyId)}>{legacyId}</Link>
+          </div>
+        ) : (
+          <div>
+            {data.item.status === 'done'
+              ? 'Epic release · Done'
+              : data.item.status === 'canceled'
+                ? 'Epic release · Canceled'
+                : 'This epic releases on itself'}
+          </div>
+        )}
+      </Card>
+      <Section sectionKey="release-gates" title="Release gates">
+        {state ? (
+          <ul className="release-gates">
+            {state.gates.map((gate) => (
+              <GateRow key={gate.gate} gate={gate} />
+            ))}
+          </ul>
+        ) : data.item.status === 'done' ? (
+          <div>Release closed · Done</div>
+        ) : (
+          <EmptyState text="Release gates are unavailable." />
+        )}
+      </Section>
+      {legacyId && legacy.isPending ? (
+        <Card padded>Loading {legacyId} checks and review.</Card>
+      ) : legacyId && legacy.isError ? (
+        <Card padded>Could not load {legacyId} checks and review.</Card>
+      ) : source ? (
+        <>
+          <ReleaseChecks item={source.item} sourceId={sourceId} />
+          <ReleaseReview data={source} sourceId={sourceId} />
+        </>
+      ) : null}
+      <Midflight data={data} />
+      <EpicPostmortem data={data} />
+    </div>
+  );
+}
+
+function GateRow({ gate }: { gate: ReleaseGateState }) {
+  return (
+    <li data-release-gate={gate.gate}>
+      <div className="lrow">
+        <span className="grow">{gate.label}</span>
+        <b>{gate.passed ? 'Passed' : 'Holding'}</b>
+      </div>
+      {!gate.passed && gate.items.length > 0 && (
+        <ul>
+          {gate.items.map((item, index) => (
+            <li key={`${item}-${index}`}>
+              {ITEM_ID_RE.test(item) ? <Link to={paths.item(item)}>{item}</Link> : item}
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function CheckRow({ row }: { row: Item['checklist']['checks'][number] }) {
+  return (
+    <div className="lrow" data-release-check={row.id}>
+      <span className="grow">
+        {row.text}
+        {row.after_review && <span className="src"> · after your review</span>}
+      </span>
+      <span>
+        {CHECK_STATE_LABELS[row.state]}
+        {row.evidence && ` · ${row.evidence}`}
+      </span>
+    </div>
+  );
+}
+
+function ReleaseChecks({ item, sourceId }: { item: Item; sourceId: string }) {
+  const checks = item.checklist.checks;
+  const steps = item.checklist.work;
+  const journeys = checks.filter((c) => /journey|end.to.end|smoke|integrat/i.test(c.text));
+  const journeySteps = steps.filter((s) => /journey|end.to.end|smoke|integrat/i.test(s.text));
+  const coverage = checks.filter((c) => /coverage/i.test(c.text));
+  const coverageDocs = item.documents.filter((d) => /coverage/i.test(d.name));
+  return (
+    <Section
+      sectionKey="epic-release-checks"
+      title="Coverage and integrated journeys"
+      extraHead={<Link to={paths.item(sourceId, 'checklist')}>Checklist</Link>}
+    >
+      <h4>Coverage</h4>
+      {coverage.map((c) => (
+        <CheckRow key={c.id} row={c} />
+      ))}
+      {coverageDocs.length > 0 && <DocumentList docs={coverageDocs} />}
+      {coverage.length === 0 && coverageDocs.length === 0 && (
+        <EmptyState text="No coverage result recorded." />
+      )}
+      <h4>Integrated journeys</h4>
+      {journeys.map((c) => (
+        <CheckRow key={c.id} row={c} />
+      ))}
+      {journeySteps.map((s) => (
+        <div className="lrow" key={s.id}>
+          {s.text} · {WORK_STATE_LABELS[s.state]}
+        </div>
+      ))}
+      {journeys.length === 0 && journeySteps.length === 0 && (
+        <EmptyState text="No integrated journey check recorded." />
+      )}
+    </Section>
+  );
+}
+
+function ReleaseReview({ data, sourceId }: { data: ItemDetailResponse; sourceId: string }) {
+  const items = data.item.checklist.human_review;
+  const packet = data.open_packet;
+  return (
+    <Section
+      sectionKey="epic-release-review"
+      title="Owner review"
+      summary={
+        packet
+          ? `Packet ready · round ${packet.round}`
+          : items.length
+            ? `${items.length} items`
+            : 'None declared'
+      }
+      extraHead={packet ? <Link to={paths.review(sourceId)}>Open packet</Link> : undefined}
+    >
+      {items.length > 0 ? (
+        items.map((item) => (
+          <div className="lrow" key={item.id} data-release-review={item.id}>
+            <span className="grow">{item.text}</span>
+            <HumanReviewChip state={item.state} />
+          </div>
+        ))
+      ) : (
+        <EmptyState text="No owner review declared." />
+      )}
+      {packet && (
+        <div className="lrow" data-release-packet={packet.packet_id}>
+          <span className="grow">
+            Open packet · round {packet.round} · {packet.to_verify} to verify
+          </span>
+          <span>Verify target: {packet.verify_target ?? 'Not recorded'}</span>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function Midflight({ data }: { data: ItemDetailResponse }) {
+  const added = data.epic_midflight?.added ?? [];
+  return (
+    <Section
+      sectionKey="epic-release-midflight"
+      title="Added mid-flight"
+      summary={`${added.length} ticket${added.length === 1 ? '' : 's'}`}
+    >
+      {added.length > 0 ? (
+        added.map((ticket) => (
+          <div className="lrow" key={ticket.id} data-release-midflight={ticket.id}>
+            <span className="grow">
+              <Link to={paths.item(ticket.id)} style={{ textDecoration: 'underline' }}>
+                {ticket.id}
+              </Link>{' '}
+              · {ticket.title}
+            </span>
+            <span>
+              {ticket.reason ? midflightReasonWords(ticket.reason) : 'No reason recorded'}
+              {ticket.note && ` · ${ticket.note}`}
+            </span>
+          </div>
+        ))
+      ) : (
+        <EmptyState text="No tickets added mid-flight." />
+      )}
+    </Section>
+  );
+}

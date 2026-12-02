@@ -15,7 +15,7 @@ import { ChecklistTab } from './ChecklistTab';
 import { DependenciesTab } from './DependenciesTab';
 import { DetailsTab } from './DetailsTab';
 import { EpicMapTab } from './EpicMapTab';
-import { EpicPostmortem } from './EpicPostmortem';
+import { EpicReleaseTab } from './EpicReleaseTab';
 import { ItemBanners } from './ItemBanners';
 import { ItemHeader } from './ItemHeader';
 import { claimConflict } from './activity/LeadAndRunsSection';
@@ -24,7 +24,7 @@ import '../screens.css';
 export type ItemKind = 'ticket' | 'epic';
 
 const TICKET_TABS: readonly ItemTab[] = ['details', 'checklist', 'deps', 'activity'];
-const EPIC_TABS: readonly ItemTab[] = ['details', 'checklist', 'map', 'activity'];
+const EPIC_TABS: readonly ItemTab[] = ['details', 'checklist', 'map', 'release', 'activity'];
 
 /**
  * The view tab to show: the URL's, else the tab you last used for this item,
@@ -37,7 +37,7 @@ export function resolveTab(kind: ItemKind, fromUrl: string | null, remembered?: 
   return (kind === 'epic' ? EPIC_TABS : TICKET_TABS).includes(wanted) ? wanted : 'details';
 }
 
-/** The four view tabs with their counts and dots (UI_SPEC §6.3 table). */
+/** The view tabs with their counts and dots (UI_SPEC §6.3 table). */
 export function itemTabs(
   kind: ItemKind,
   data?: ItemDetailResponse,
@@ -85,6 +85,9 @@ export function itemTabs(
           dot: opts.inCycle ? { tone: 'bad', text: 'in a dependency cycle' } : undefined,
           hint: 'Where it sits: what it waits on and what it unblocks',
         },
+    ...(kind === 'epic'
+      ? [{ key: 'release' as const, label: 'Release', hint: 'Release gates and review' }]
+      : []),
     {
       key: 'activity',
       label: 'Activity',
@@ -101,7 +104,7 @@ export function itemTabs(
 
 /**
  * The ticket and epic page (`/items/:id`, UI_SPEC §6.3): header, the agent
- * bar (B20), banners, the four view tabs, and one column of sections per tab. Tab memory lives in
+ * bar (B20), banners, the view tabs, and one column of sections per tab. Tab memory lives in
  * the open-item tab (sessionStorage). US2 (T083) fills the read views.
  */
 export function ItemPage() {
@@ -196,19 +199,15 @@ export function ItemPage() {
 function TabBody({ tab, kind, data }: { tab: ItemTab; kind: ItemKind; data: ItemDetailResponse }) {
   switch (tab) {
     case 'details':
-      return (
-        <>
-          <DetailsTab kind={kind} data={data} />
-          {/* DKT-60 FR-405: the epic's postmortem, once it started. */}
-          {kind === 'epic' && <EpicPostmortem data={data} />}
-        </>
-      );
+      return <DetailsTab kind={kind} data={data} />;
     case 'checklist':
       return <ChecklistTab kind={kind} data={data} />;
     case 'deps':
       return <DependenciesTab data={data} />;
     case 'map':
       return <EpicMapTab data={data} />;
+    case 'release':
+      return <EpicReleaseTab data={data} />;
     case 'activity':
       return <ActivityTab kind={kind} data={data} />;
   }
