@@ -36,7 +36,7 @@ import {
 import type { MessagesService, ServiceDeps } from './contracts.js';
 import type { Db } from '../db/client.js';
 import { newId } from './ids.js';
-import { evaluateGrant } from './owner-grants.js';
+import { applicableGrants, evaluateGrant } from './owner-grants.js';
 import { activeLead, assertCallerRun, callerName, getRun, ms, requireItem } from './model.js';
 import { namesCoordinator, projectCoordinators } from './run-activity.js';
 import type { Actor } from './write.js';
@@ -48,6 +48,11 @@ interface QuestionRow {
   id: string;
   item_id: string;
   run_id: string | null;
+  asking_session_id: string | null;
+  asking_client: string | null;
+  successor_session_id: string | null;
+  successor_client: string | null;
+  successor_reviewed_at: string | null;
   text: string;
   asked_by: string;
   answer: string | null;
@@ -85,13 +90,28 @@ function recordedCoordinator(run: { orchestrator: string | null } | undefined) {
 export function canDeliverAnswer(
   db: Db,
   actor: Actor,
-  q: Pick<QuestionRow, 'run_id' | 'item_id' | 'asked_by'>,
+  q: Pick<QuestionRow, 'run_id' | 'item_id' | 'asked_by'> &
+    Partial<
+      Pick<
+        QuestionRow,
+        | 'asking_session_id'
+        | 'asking_client'
+        | 'successor_session_id'
+        | 'successor_client'
+        | 'successor_reviewed_at'
+      >
+    >,
   coordinatorDispatchId?: string,
 ): boolean {
   if (actor.kind !== 'agent') return false;
   const run = q.run_id ? getRun(db, q.run_id) : undefined;
-  // Historical questions without a run have no authenticated session to bind.
-  if (q.run_id === null) return false;
+  if (q.run_id === null) {
+    if (!actor.session_id) return false;
+    if (q.successor_reviewed_at) {
+      return q.successor_session_id === actor.session_id && q.successor_client === actor.client;
+    }
+    return q.asking_session_id === actor.session_id && q.asking_client === actor.client;
+  }
   if (!run || run.item_id !== q.item_id) return false;
   if (
     actor.run_id === run.id &&
@@ -164,9 +184,69 @@ function resolveAnswer(
 
 export function createMessagesService(deps: ServiceDeps): MessagesService {
   return {
+    reviewQuestionSuccessor(w, input) {
+      if (w.actor.kind !== 'owner') {
+        throw new ToolError(
+          'forbidden',
+          'Only the owner can review a successor for a lost question session.',
+        );
+      }
+      const q = w.get('questions', input.question_id) as QuestionRow | undefined;
+      if (!q) throw new ToolError('not_found', 'No question with that ID. Reload the item.');
+      if (q.run_id || !q.asking_session_id || !q.asking_client) {
+        throw new ToolError(
+          'validation',
+          'Only a session-bound no-claim question can name a successor.',
+        );
+      }
+      if (q.withdrawn_at || q.read_by_agent_at) {
+        throw new ToolError(
+          'conflict',
+          'This question is withdrawn or its answer was already delivered.',
+        );
+      }
+      if (input.session_id === q.asking_session_id || input.isSessionActive(q.asking_session_id)) {
+        throw new ToolError(
+          'conflict',
+          'The asking MCP session is still available. Let it read the answer.',
+        );
+      }
+      if (q.successor_session_id && input.isSessionActive(q.successor_session_id)) {
+        throw new ToolError(
+          'conflict',
+          'The reviewed successor session is still available. Let it read the answer.',
+        );
+      }
+      const item = requireItem(w.db, q.item_id);
+      const inverse = w.update('questions', q.id, {
+        successor_session_id: input.session_id,
+        successor_client: input.client,
+        successor_reviewed_at: w.now,
+      });
+      w.event({
+        type: 'question.successor_reviewed',
+        summary: 'You reviewed a successor for a lost no-claim question session.',
+        item_id: item.id,
+        project_key: item.project_key,
+        data: { question_id: q.id, successor_client: input.client },
+        objects: [{ kind: 'question', id: q.id }],
+        inverse: [inverse],
+      });
+      return { question_id: q.id, successor_client: input.client, reviewed_at: w.now };
+    },
     askOwner(w, input) {
       const named = assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
+      const lead = !named && w.actor.kind === 'agent' ? activeLead(w.db, item.id) : undefined;
+      const askingRun = named ?? lead;
+      const runId = askingRun?.id ?? null;
+      const askingSessionId = w.actor.kind === 'agent' ? w.actor.session_id : null;
+      const grantVersions =
+        input.gap.kind === 'action'
+          ? applicableGrants({ db: w.db, actor: w.actor, now: w.now }, item.id)
+              .map((grant) => `${grant.id}:${grant.version}`)
+              .sort()
+          : null;
       if (input.gap.kind === 'action') {
         const evaluated = evaluateGrant(
           { db: w.db, actor: w.actor, now: w.now },
@@ -211,8 +291,31 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         )
         .get(item.id) as QuestionRow | undefined;
       if (open) {
-        const oldGap = open.form ? (JSON.parse(open.form) as { gap?: unknown }).gap : undefined;
-        if (open.text === input.question && JSON.stringify(oldGap) === JSON.stringify(input.gap)) {
+        const oldForm = open.form
+          ? (JSON.parse(open.form) as { gap?: typeof input.gap; grant_versions?: string[] })
+          : null;
+        const oldGap = oldForm?.gap;
+        const currentAction = input.gap.kind === 'action' ? input.gap : null;
+        const sameAction =
+          !!currentAction &&
+          oldGap?.kind === 'action' &&
+          oldGap.operation === currentAction.operation &&
+          oldGap.target === currentAction.target &&
+          oldGap.environment === currentAction.environment &&
+          oldGap.role === currentAction.role &&
+          oldGap.uncovered_field === currentAction.uncovered_field &&
+          JSON.stringify(oldForm?.grant_versions) === JSON.stringify(grantVersions);
+        const sameNonAction =
+          input.gap.kind === 'non_action' &&
+          open.text === input.question &&
+          JSON.stringify(oldGap) === JSON.stringify(input.gap);
+        if (
+          open.run_id === runId &&
+          (runId !== null ||
+            (open.asking_session_id === askingSessionId &&
+              open.asking_client === w.actor.client)) &&
+          (sameAction || sameNonAction)
+        ) {
           return { question_id: open.id };
         }
         throw new ToolError(
@@ -237,16 +340,25 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       }
       const settled = settledQuestion(w.db, deps, item, input.question);
       if (settled) return { settled };
-      // The asking run: the one the call names (on this item), else the caller's own lead here.
-      let runId: string | null = null;
-      if (named && named.item_id === item.id) runId = named.id;
-      else if (!named && w.actor.kind === 'agent') {
-        const lead = activeLead(w.db, item.id);
-        if (lead && lead.client === w.actor.client) runId = lead.id;
+      // Reads and grant checks can resolve a call without storing a question.
+      // A stored question needs either the authenticated run or the exact
+      // server-issued session of an unclaimed Planning/onboarding agent.
+      if (
+        !askingSessionId ||
+        (askingRun &&
+          (askingRun.item_id !== item.id ||
+            askingRun.client !== w.actor.client ||
+            askingRun.session_id !== askingSessionId))
+      ) {
+        throw new ToolError(
+          'validation',
+          'Ask from your authenticated run on this item, or an exact MCP session before claiming, so the owner answer can be delivered.',
+        );
       }
+      const boundRunId = askingRun?.id ?? null;
       const id = newId('q', ms(w.now));
       const who = callerName(w.db, w.actor);
-      const form: QuestionForm & { gap: typeof input.gap } = {
+      const form: QuestionForm & { gap: typeof input.gap; grant_versions: string[] | null } = {
         context: input.context,
         why_it_matters: input.why_it_matters,
         options: input.options.map(({ label, description, consequences, recommended }) => ({
@@ -258,11 +370,14 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         recommendation_reason: input.recommendation_reason,
         details: input.details ?? null,
         gap: input.gap,
+        grant_versions: grantVersions,
       };
       w.insert('questions', {
         id,
         item_id: item.id,
-        run_id: runId,
+        run_id: boundRunId,
+        asking_session_id: boundRunId ? null : askingSessionId,
+        asking_client: boundRunId ? null : w.actor.client,
         text: input.question,
         asked_by: who,
         answer: null,
@@ -271,19 +386,20 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         form: JSON.stringify(form),
         answer_choice: null,
       });
-      if (runId) {
-        const run = w.get('runs', runId) as { state: string } | undefined;
-        if (run && run.state === 'open') w.update('runs', runId, { state: 'needs_input' });
-      }
+      const run = boundRunId
+        ? (w.get('runs', boundRunId) as { state: string } | undefined)
+        : undefined;
+      if (boundRunId && run?.state === 'open')
+        w.update('runs', boundRunId, { state: 'needs_input' });
       w.event({
         type: 'question.asked',
         summary: `${who} asks: ${quote(input.question, 200)}`,
         item_id: item.id,
         project_key: item.project_key,
-        data: { question_id: id, run_id: runId },
+        data: { question_id: id, run_id: boundRunId },
         objects: [
           { kind: 'question', id },
-          ...(runId ? [{ kind: 'run' as const, id: runId }] : []),
+          ...(boundRunId ? [{ kind: 'run' as const, id: boundRunId }] : []),
         ],
       });
       return { question_id: id };
@@ -341,7 +457,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         });
         w.event({
           type: 'question.relayed',
-          summary: `Answer relay ${relayId} ready for named coordinator ${coordinator.name}`,
+          summary: `Answer relay ${relayId} for asking run ${q.run_id} ready for named coordinator ${coordinator.name}`,
           item_id: item.id,
           project_key: item.project_key,
           data: {
@@ -456,16 +572,17 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         if (receipt.question_id) {
           const q = sql
             .prepare(
-              'SELECT id, run_id, asked_by FROM questions WHERE id = ? AND item_id = ? AND answered_at IS NOT NULL AND read_by_agent_at IS NULL',
+              `SELECT id, run_id, asked_by, asking_session_id, asking_client,
+                      successor_session_id, successor_client, successor_reviewed_at
+               FROM questions WHERE id = ? AND item_id = ? AND answered_at IS NOT NULL AND read_by_agent_at IS NULL`,
             )
-            .get(receipt.question_id, receipt.item_id) as
-            { id: string; run_id: string | null; asked_by: string } | undefined;
+            .get(receipt.question_id, receipt.item_id) as QuestionRow | undefined;
           if (q) {
             if (
               !canDeliverAnswer(
                 r.db,
                 r.actor,
-                { run_id: q.run_id, item_id: receipt.item_id, asked_by: q.asked_by },
+                { ...q, item_id: receipt.item_id },
                 receipt.coordinator_dispatch_id,
               )
             )

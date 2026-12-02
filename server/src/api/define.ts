@@ -66,6 +66,8 @@ export interface RouteDeps {
   services: Services;
   write: WritePath;
   log: (line: string) => void;
+  /** A session issued by the live MCP hub; absent after it is lost. */
+  agentSession?: (id: string) => { client: string; stream_open: boolean } | undefined;
   /** The agent token, for Settings → *Reveal token* only. Never logged. */
   agentToken?: () => string;
 }

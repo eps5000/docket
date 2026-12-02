@@ -158,6 +158,12 @@ export function createApp(runtime: Runtime, { webRoot }: AppOptions): Hono {
       protectedMode: config.protectedMode,
       hostReceiptKey: config.hostReceiptKey,
       services: runtime.services,
+      agentSession: (id) => {
+        const session = runtime.mcp.session(id);
+        return session
+          ? { client: session.client, stream_open: runtime.mcp.hasStream(id) }
+          : undefined;
+      },
       bus: runtime.bus,
       streamKeepAliveMs: runtime.streamKeepAliveMs,
       log: runtime.log,

@@ -61,6 +61,7 @@ export interface ApiDeps {
   protectedMode: boolean;
   hostReceiptKey?: string | null;
   services: Services;
+  agentSession?: (id: string) => { client: string; stream_open: boolean } | undefined;
   bus: EventEmitter;
   streamKeepAliveMs?: number;
   log?: (line: string) => void;
@@ -102,6 +103,7 @@ export function createApiApp(deps: ApiDeps): Hono<ApiEnv> {
     services: deps.services,
     write: deps.write,
     log,
+    agentSession: deps.agentSession,
     // Local trust: no route reveals the token (decision 32); see settings.ts.
     agentToken: deps.protectedMode ? deps.agentToken : undefined,
   };

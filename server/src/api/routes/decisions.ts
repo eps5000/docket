@@ -5,11 +5,29 @@
  * Placeholders (tasks.md T045): each route is guarded and validated, and
  * calls its service; stubs answer 501 until US5 (T101) implements them.
  */
-import { LIMITS } from '@docket/shared';
+import { LIMITS, ToolError } from '@docket/shared';
 import type { Env, Hono } from 'hono';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 export function decisionsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
+  defineRoute(api, 'questionSuccessors.review', deps, ({ services, mutate, params, body }) => {
+    const session = deps.agentSession?.(body.session_id);
+    if (!session?.stream_open) {
+      throw new ToolError(
+        'validation',
+        'Choose a live, server-issued MCP session for the successor.',
+      );
+    }
+    const { result, mutation_id } = mutate((w) =>
+      services.messages.reviewQuestionSuccessor(w, {
+        question_id: params.id,
+        session_id: body.session_id,
+        client: session.client,
+        isSessionActive: (id) => deps.agentSession?.(id)?.stream_open === true,
+      }),
+    );
+    return { mutation_id, ...result };
+  });
   defineRoute(api, 'grants.list', deps, ({ services, read, query }) => ({
     grants: services.decisions.listGrants(read, query.item_id),
   }));

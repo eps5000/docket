@@ -3965,7 +3965,7 @@
   },
   {
     "name": "ask_owner",
-    "description": "Ask a typed owner question. Settled sources return before storage; covered actions return a grant. Answers stay bound to run or recorded coordinator.",
+    "description": "Ask a typed owner question. Return settled sources or covered grants. Bind answers to its run, coordinator, or exact no-claim session.",
     "inputSchema": {
       "type": "object",
       "properties": {

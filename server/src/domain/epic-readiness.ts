@@ -269,14 +269,22 @@ function askAboutGaps(
   if (state.open || state.unread) return;
   const who = callerName(w.db, w.actor);
   const { text, form } = gapsQuestion(item, gaps, who);
-  // The asking run: the caller's own lead here, if it has one (a planner usually doesn't).
+  // The asking run or the exact no-claim MCP session (a planner usually has no run).
   const lead = activeLead(w.db, item.id);
-  const runId = lead && w.actor.kind === 'agent' && lead.client === w.actor.client ? lead.id : null;
+  const runId =
+    lead &&
+    w.actor.kind === 'agent' &&
+    lead.client === w.actor.client &&
+    lead.session_id === w.actor.session_id
+      ? lead.id
+      : null;
   const id = newId('q', ms(w.now));
   w.insert('questions', {
     id,
     item_id: item.id,
     run_id: runId,
+    asking_session_id: runId ? null : (w.actor.session_id ?? null),
+    asking_client: runId ? null : w.actor.client,
     text,
     asked_by: who,
     answer: null,

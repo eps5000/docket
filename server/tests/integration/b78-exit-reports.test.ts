@@ -11,7 +11,6 @@ import { DIGEST_MAX_CHARS, renderResult, type ExitReport, type Run } from '@dock
 import { LEASE_EXPIRED_SUMMARY } from '../../src/domain/exit-reports.js';
 import { NO_EXIT_WARNING } from '../../src/domain/runs.js';
 import { SYSTEM_ACTOR, type Actor } from '../../src/domain/write.js';
-import { askForm } from '../helpers.js';
 import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 
 const OWNER: Actor = { kind: 'owner', client: null, label: null, session_id: null, run_id: null };
@@ -87,6 +86,29 @@ const finishedPartly = (title = 'Synthetic export ticket', item?: string) => {
   );
   return { id, run };
 };
+/** Replay a historical runless question without an MCP session to test partial exits. */
+const legacyAsk = (id: string) =>
+  d.write(producer, (w) => {
+    const question_id = 'q_legacy_exit';
+    w.insert('questions', {
+      id: question_id,
+      item_id: id,
+      run_id: null,
+      text: 'Which ticket should check the export?',
+      asked_by: 'producer',
+      answer: null,
+      answered_at: null,
+      read_by_agent_at: null,
+    });
+    w.event({
+      type: 'question.asked',
+      summary: 'Producer asks which ticket should check the export',
+      item_id: id,
+      project_key: 'TST',
+      data: { question_id, run_id: null },
+      objects: [{ kind: 'question', id: question_id }],
+    });
+  });
 
 describe("a run's summary once it parks, is released or ends", () => {
   it('a parked run leads with its reason, never the line from before', () => {
@@ -395,14 +417,7 @@ describe("the producer's digest: Finished partly", () => {
       },
     ],
     ['starting work', 'started', (id) => claim(id, d.agent('claude', { label: 'w4' }))],
-    [
-      'asking the owner on the ticket',
-      'asked',
-      (id) =>
-        d.write(producer, (w, s) =>
-          s.messages.askOwner(w, { id, ...askForm('Which ticket should check the export?') }),
-        ),
-    ],
+    ['asking the owner on the ticket', 'asked', (id) => legacyAsk(id)],
     [
       'closing them with a note',
       'noted',
@@ -429,9 +444,7 @@ describe("the producer's digest: Finished partly", () => {
     d.write(as(run), (w, s) =>
       s.runs.finish(w, { run_id: run, result: 'finished', summary: 'Merged', exit: partial() }),
     );
-    d.write(producer, (w, s) =>
-      s.messages.askOwner(w, { id: epic, ...askForm('Which ticket should check the export?') }),
-    );
+    legacyAsk(epic);
     expect(digest().finished_partly).toBeUndefined();
     expect(runOf(id, run).exit?.settled?.how).toBe('asked');
   });

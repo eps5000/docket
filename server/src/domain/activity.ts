@@ -64,6 +64,7 @@ const WORK_EVENT: Record<EventType, boolean> = {
   'question.relayed': true,
   'question.relay_attempted': false,
   'question.relay_acknowledged': true,
+  'question.successor_reviewed': true,
   'agent_file.updated': true,
   'agent_file.reverted': true,
   'workflow.updated': true,
