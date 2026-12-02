@@ -7,8 +7,9 @@
  * "reported" (FR-003).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { CardActivity } from '@docket/shared';
+import type { CardActivity, CardGithub } from '@docket/shared';
 import type { Actor } from '../../src/domain/write.js';
+import { activityFactsOf, cardActivityOf } from '../../src/domain/work-card-activity.js';
 import { minutes, startDomain, type Domain } from '../us1-helpers.js';
 
 let d: Domain;
@@ -318,5 +319,85 @@ describe('the state matrix on Work, Map and item detail', () => {
     const a = reading('RCP-17');
     expect(a?.live).toBe(false);
     expect(a?.kind).toBe('waiting');
+  });
+
+  it('projects one exact CI reading onto Work, Map and detail without another line or a live mark', () => {
+    declare('ci', 20);
+    d.clock.advance(minutes(5));
+    const read = d.read();
+    const work = d.services.views.work(read, { scope: 'all', layout: 'board' } as never);
+    const item = work.items.find((i) => i.id === 'RCP-17')!;
+    const detail = d.services.views.itemDetail(read, { id: 'RCP-17' });
+    const map = d.services.views
+      .itemDetail(read, { id: 'RCP-1' })
+      .children.find((i) => i.id === 'RCP-17')!;
+    const facts = activityFactsOf(read.db, d.server.runtime.config, read.now, [item]);
+    const started = new Date(d.clock.now().getTime() - minutes(4)).toISOString();
+    const jobsObserved = new Date(d.clock.now().getTime() - minutes(3)).toISOString();
+    const github: CardGithub = {
+      item_id: 'RCP-17',
+      repo: 'acme/web',
+      number: 7,
+      state: 'open',
+      checks_status: 'pending',
+      stale: false,
+      workflow_runs: [
+        {
+          phase: 'pr_head',
+          run_id: 90,
+          attempt: 2,
+          head_sha: 'a'.repeat(40),
+          status: 'pending',
+          started_at: started,
+          observed_at: read.now,
+          jobs: {
+            total: 12,
+            completed: 3,
+            running: 2,
+            partial: false,
+            names: ['build', 'test'],
+            observed_at: jobsObserved,
+          },
+        },
+      ],
+    };
+    const project = (subject: typeof item | typeof detail.item | typeof map, source: CardGithub) =>
+      cardActivityOf(subject, facts, source, read.now);
+    const expected = project(item, github);
+    expect(project(detail.item, github)).toEqual(expected);
+    expect(project(map, github)).toEqual(expected);
+    expect(expected).toMatchObject({
+      kind: 'waiting',
+      live: false,
+      line1: {
+        text: 'PR CI pending · 3/12 jobs',
+        age: started,
+        segments: ['PR CI pending', '3/12 jobs'],
+      },
+      line2: expect.arrayContaining([{ text: 'jobs checked', age: jobsObserved }]),
+    });
+    expect(expected!.details).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          label: 'Exact CI',
+          url: 'https://github.com/acme/web/actions/runs/90/attempts/2',
+        }),
+        expect.objectContaining({
+          label: 'CI jobs',
+          text: expect.stringContaining('running: build, test'),
+          at: jobsObserved,
+        }),
+      ]),
+    );
+    expect(project(item, { ...github, stale: true })!.line1.text).toBe('CI out of date');
+    expect(project(item, { ...github, workflow_runs: [] })!.line1.text).toBe(
+      'Exact CI run unknown',
+    );
+    expect(
+      project(item, {
+        ...github,
+        workflow_runs: [{ ...github.workflow_runs[0]!, status: 'failed' }],
+      })!.line1.text,
+    ).toBe('PR CI failed · 3/12 jobs');
   });
 });

@@ -117,6 +117,14 @@ export function assertReadOnly(args) {
   if (
     first === 'api' &&
     args.length === 2 &&
+    /^repos\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/actions\/runs\/[1-9]\d*\/attempts\/[1-9]\d*\/jobs\?per_page=100$/.test(
+      second,
+    )
+  )
+    return;
+  if (
+    first === 'api' &&
+    args.length === 2 &&
     /^repos\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/commits\/[0-9a-f]{40}\/pulls\?per_page=100$/i.test(
       second,
     )
@@ -185,7 +193,7 @@ function run(exe, args, { env, signal, timeoutMs = TIMEOUT_MS, keepOutput = true
   });
 }
 
-/** `{ authStatus, graphql, workflowRuns, commitPulls }`, for one `gh` on this machine. */
+/** `{ authStatus, graphql, workflowRuns, workflowJobs, commitPulls }`, for one `gh` on this machine. */
 export function createGh({ env = process.env, platform = process.platform } = {}) {
   const exe = () => {
     const found = findGh(env, platform);
@@ -237,6 +245,28 @@ export function createGh({ env = process.env, platform = process.platform } = {}
         env,
         signal,
       });
+      try {
+        return JSON.parse(output);
+      } catch {
+        throw new GhError('gh_error');
+      }
+    },
+
+    /** One page for an exact run attempt. Never fetches logs or output. */
+    async workflowJobs(repo, runId, attempt, signal) {
+      if (
+        !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ||
+        !Number.isSafeInteger(runId) ||
+        runId < 1 ||
+        !Number.isSafeInteger(attempt) ||
+        attempt < 1
+      )
+        throw new GhError('not_read_only');
+      const output = await run(
+        exe(),
+        ['api', `repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`],
+        { env, signal },
+      );
       try {
         return JSON.parse(output);
       } catch {

@@ -230,6 +230,9 @@ describe('ingest', () => {
         head_sha: head,
         status: 'failed' as const,
         observed_at: at,
+        started_at: at,
+        completed_at: at,
+        jobs: { total: 2, completed: 2, running: 0, partial: false, names: [], observed_at: at },
       },
       {
         phase: 'main' as const,
@@ -238,6 +241,15 @@ describe('ingest', () => {
         head_sha: merged,
         status: 'pending' as const,
         observed_at: at,
+        started_at: at,
+        jobs: {
+          total: 12,
+          completed: 3,
+          running: 2,
+          partial: false,
+          names: ['build', 'browser'],
+          observed_at: at,
+        },
       },
       {
         phase: 'combined' as const,
@@ -315,6 +327,65 @@ describe('ingest', () => {
     },
   );
 
+  it('retains same-attempt jobs for a bounded time, but never across a retry or changed head', () => {
+    start();
+    const id = ticket('Rotating jobs');
+    const head = 'a'.repeat(40);
+    const first = pr(84, {
+      head_branch: `dev/${id}-x`,
+      head_sha: head,
+      workflow_runs: [
+        {
+          phase: 'pr_head',
+          run_id: 444,
+          attempt: 1,
+          head_sha: head,
+          status: 'pending',
+          observed_at: d.clock.now().toISOString(),
+          jobs: {
+            total: 4,
+            completed: 1,
+            running: 2,
+            partial: false,
+            names: ['build'],
+            observed_at: d.clock.now().toISOString(),
+          },
+        },
+      ],
+    });
+    const refresh = (record: typeof first) => {
+      const at = d.clock.now().toISOString();
+      ingest([
+        {
+          ...record,
+          workflow_runs: record.workflow_runs?.map((run) => ({ ...run, observed_at: at })),
+        },
+        { key: `repo:${REPO}`, kind: 'repo', repo: REPO, ok: true, error: null, at },
+      ]);
+    };
+    refresh(first);
+    const exact = first.workflow_runs![0]!;
+    const withoutJobs = {
+      ...first,
+      workflow_runs: [{ ...exact, jobs: undefined }],
+    };
+    d.clock.advance(minutes(5));
+    refresh(withoutJobs);
+    expect(panel(id).primary[0]?.workflow_runs?.[0]?.jobs).toEqual(exact.jobs);
+    expect(panel(id).primary[0]?.workflow_runs?.[0]?.observed_at).toBe(d.clock.now().toISOString());
+    expect(panel(id).primary[0]?.workflow_runs?.[0]?.jobs?.observed_at).toBe(
+      exact.jobs?.observed_at,
+    );
+    d.clock.advance(minutes(11));
+    refresh(withoutJobs);
+    expect(panel(id).primary[0]?.workflow_runs?.[0]?.jobs).toBeUndefined();
+    refresh(first);
+    refresh({ ...withoutJobs, workflow_runs: [{ ...exact, jobs: undefined, attempt: 2 }] });
+    expect(panel(id).primary[0]?.workflow_runs?.[0]?.jobs).toBeUndefined();
+    refresh({ ...first, head_sha: 'b'.repeat(40), workflow_runs: [] });
+    expect(panel(id).primary[0]?.workflow_runs).toEqual([]);
+  });
+
   it('fails closed on stale GitHub observations', () => {
     start();
     const id = ticket('Old CI');
@@ -378,6 +449,32 @@ describe('ingest', () => {
     expect(JSON.stringify(d.rows('SELECT * FROM github_prs'))).not.toContain(token);
     expect(JSON.stringify(d.rows('SELECT * FROM events'))).not.toContain(token);
     expect(panel(id).primary[0]!.title).toContain('withheld');
+  });
+
+  it('withholds a secret-looking job name from exact CI bookkeeping', () => {
+    start();
+    const id = ticket('Careful CI');
+    const token = `ghp_${'a1B2'.repeat(10)}`;
+    const at = d.clock.now().toISOString();
+    ingest([
+      pr(84, {
+        head_branch: `dev/${id}-x`,
+        workflow_runs: [
+          {
+            phase: 'pr_head',
+            run_id: 84,
+            attempt: 1,
+            head_sha: 'a'.repeat(40),
+            status: 'pending',
+            observed_at: at,
+            jobs: { total: 1, completed: 0, running: 1, partial: false, names: [token] },
+          },
+        ],
+      }),
+      { key: `repo:${REPO}`, kind: 'repo', repo: REPO, ok: true, error: null, at },
+    ]);
+    expect(JSON.stringify(d.rows('SELECT detail FROM sync_sources'))).not.toContain(token);
+    expect(panel(id).primary[0]?.workflow_runs?.[0]?.jobs?.names).toEqual(['Job name withheld']);
   });
 
   it('drops a malformed record and keeps the rest', () => {
