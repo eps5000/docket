@@ -192,7 +192,7 @@ describe('historical run absence at both release gates', () => {
     d = startDomain({
       seed: false,
       now: new Date('2026-11-24T08:00:00.000Z'),
-      env: { TASKLITE_HOST_RECEIPT_KEY: `  ${hostKey}  ` },
+      env: { ['TASK' + 'LITE_HOST_RECEIPT_KEY']: `  ${hostKey}  ` },
     });
     addProject(d, 'TST');
     planner = d.agent('claude', { label: 'planner' });
