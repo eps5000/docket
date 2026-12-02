@@ -157,6 +157,7 @@ import {
 import { hostGitFactsFor, hostGitState } from './host-git.js';
 import { checkInRoute, checkInScan, checkInText, type OverdueCheckIn } from './check-ins.js';
 import { quietLeadsOf } from './quiet-lead.js';
+import { routeNeedsYou } from './needs-you-routing.js';
 
 const checkInsOf = (scan: ReturnType<typeof checkInScan>) => ({
   checkIns: scan.overdue,
@@ -351,6 +352,7 @@ export function openPackets(db: Db, itemIds: string[]): Map<string, OpenPacket> 
 interface OpenQuestion {
   id: string;
   item_id: string;
+  run_id: string | null;
   text: string;
   asked_by: string;
   form: string | null;
@@ -363,8 +365,10 @@ function openQuestions(db: Db, itemIds: string[]): Map<string, OpenQuestion> {
   if (itemIds.length === 0) return out;
   for (const q of db.sqlite
     .prepare(
-      `SELECT id, item_id, text, asked_by, form, created_at FROM questions
-       WHERE answered_at IS NULL AND withdrawn_at IS NULL AND item_id IN ${placeholders(itemIds.length)}`,
+      `SELECT q.id, q.item_id, CASE WHEN r.state IN ('open', 'needs_input', 'parked') THEN q.run_id ELSE NULL END AS run_id,
+              q.text, q.asked_by, q.form, q.created_at FROM questions q
+       LEFT JOIN runs r ON r.id = q.run_id
+       WHERE q.answered_at IS NULL AND q.withdrawn_at IS NULL AND q.item_id IN ${placeholders(itemIds.length)}`,
     )
     .all(...itemIds) as OpenQuestion[]) {
     out.set(q.item_id, q);
@@ -1608,6 +1612,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
         title: s.items.get(q.item_id)!.title,
         project: s.items.get(q.item_id)!.project_key,
         question_id: q.id,
+        run_id: q.run_id,
         asked_by: q.asked_by,
         text: q.text,
         asked_at: q.created_at,
@@ -1676,7 +1681,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
     const reviews = projectReviews(r.db, scope);
     // DKT-60 FR-306: tickets added mid-flight and readied by their creator, until acknowledged.
     const selfReadied = selfReadiedRows(r.db, scope);
-    return {
+    const view: NeedsYouResponse = {
       for_you_now: forYouRows(s, att),
       problems,
       agent_problems: all.filter((p) => !p.acknowledged && handledByAgents(p)),
@@ -1701,6 +1706,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
       project_decision_groups: reviews.groups,
       ...(selfReadied.length > 0 ? { self_readied: selfReadied } : {}),
     };
+    return { ...view, ...routeNeedsYou(view, r.db, scope) };
   }
 
   return {

@@ -185,7 +185,7 @@ export function Overview() {
       {metrics.data && <OverviewCharts metrics={metrics.data} />}
       <UsageCard scope={scope} window={metrics.data?.window ?? window} />
       {/* Radar insights go here (design: "Later: Radar insights"). */}
-      {needs.data && (
+      {needs.data && !needs.data.owner_actions && (
         <div className="dash-row two">
           <PlanningQueueCard items={needs.data.planning_queue} />
           <DeferredCard rows={needs.data.deferred} />
@@ -210,6 +210,84 @@ function OverviewCharts({ metrics }: { metrics: OverviewResponse }) {
  * counts only actions the owner owes.
  */
 function NeedsYouSection({
+  data,
+  workspaces,
+}: {
+  data: NeedsYouResponse;
+  workspaces: readonly WorkspaceRow[];
+}) {
+  return data.owner_actions ? (
+    <RoutedNeedsYouSection data={data} />
+  ) : (
+    <LegacyNeedsYouSection data={data} workspaces={workspaces} />
+  );
+}
+
+function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
+  const actions = data.owner_actions ?? [];
+  const handled = data.handled_by_others ?? [];
+  const sources = new Set(actions.flatMap((a) => a.sources));
+  return (
+    <section id="needs-you" className="needs-you" tabIndex={-1} aria-labelledby="needs-you-title">
+      <h2 id="needs-you-title" className="ov-h2" tabIndex={-1}>
+        Needs you{actions.length ? ` · ${actions.length}` : ''}
+      </h2>
+      {actions.length === 0 ? (
+        <Card padded data-card="nothing-needs-you">
+          <p className="ov-nothing">
+            <span aria-hidden="true">✓ </span>Nothing needs you
+          </p>
+        </Card>
+      ) : (
+        <div className="card pad" data-owner-actions={actions.length}>
+          <ul>
+            {actions.map((a) => (
+              <li key={a.id}>
+                <Link to={a.target}>{a.action_text}</Link>
+                <p className="src">{a.reason}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <ForYouNow
+        rows={data.for_you_now.filter((r) =>
+          sources.has(r.kind === 'packet' ? r.packet_id : r.question_id),
+        )}
+      />
+      <OnboardingReviews
+        sessions={(data.onboarding_reviews ?? []).filter((r) => sources.has(r.id))}
+      />
+      <SharedQuestions
+        overlaps={NO_OVERLAPS}
+        holds={NO_HOLDS}
+        designReviews={(data.design_reviews ?? []).filter((r) => sources.has(r.id))}
+      />
+      <ReviewMoveCards moves={(data.review_moves ?? []).filter((r) => sources.has(r.id))} />
+      <ResolutionCards resolutions={(data.resolutions ?? []).filter((r) => sources.has(r.id))} />
+      <section className="card pad" id="handled-by-others" aria-label="Handled by others">
+        <h3>Handled by others · {handled.length}</h3>
+        <p className="src">
+          Docket, producers and coordinators own these findings. Each has a next step.
+        </p>
+        <details>
+          <summary>Show assigned work</summary>
+          <ul>
+            {handled.map((row) => (
+              <li key={row.id}>
+                <Link to={row.target}>{row.item_id ?? row.kind}</Link>: {row.reason} ·{' '}
+                {row.resolver} — {row.next_step}
+                {row.escalated ? ' · Coordinator follow-up due' : ''}
+              </li>
+            ))}
+          </ul>
+        </details>
+      </section>
+    </section>
+  );
+}
+
+function LegacyNeedsYouSection({
   data,
   workspaces,
 }: {

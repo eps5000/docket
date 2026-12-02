@@ -117,6 +117,8 @@ export const forYouRowSchema = z.discriminatedUnion('kind', [
     title: z.string(),
     project: z.string(),
     question_id: z.string(),
+    /** The live asking run; older questions may have no recoverable recipient. */
+    run_id: z.string().nullable().optional(),
     /** `codex · orca-w3`. */
     asked_by: z.string(),
     text: z.string(),
@@ -243,7 +245,32 @@ export const projectDecisionGroupSchema = z.object({
 export type ProjectDecisionGroup = z.infer<typeof projectDecisionGroupSchema>;
 
 export const needsYouQuery = input({ scope: scopeSchema });
+export const ownerActionSchema = z.object({
+  /** Stable underlying ticket, resource, install or onboarding identity. */
+  id: z.string(),
+  kind: z.enum(['review', 'question', 'agent_file', 'scope', 'triage', 'recovery', 'governance']),
+  reason: z.string(),
+  action_text: z.string(),
+  sources: z.array(z.string()),
+  target: z.string(),
+  item_id: z.string().nullable(),
+});
+export type OwnerAction = z.infer<typeof ownerActionSchema>;
+export const handledByOthersSchema = z.object({
+  id: z.string(),
+  kind: z.string(),
+  reason: z.string(),
+  resolver: z.enum(['docket', 'producer', 'coordinator']),
+  next_step: z.string(),
+  target: z.string(),
+  item_id: z.string().nullable(),
+  escalated: z.boolean(),
+});
+export type HandledByOthers = z.infer<typeof handledByOthersSchema>;
 export const needsYouResponse = jsonResponse({
+  /** Computed once by the server. Optional so older deployed servers still parse. */
+  owner_actions: z.array(ownerActionSchema).optional(),
+  handled_by_others: z.array(handledByOthersSchema).optional(),
   for_you_now: z.array(forYouRowSchema),
   problems: z.array(problemSchema),
   deferred: z.array(deferredRowSchema),
@@ -343,6 +370,7 @@ export function needsYouProblemActor(problem: Problem): 'owner' | 'agent' {
 
 /** The sidebar, tab title and owner metric count only decisions the owner owes. */
 export function ownerNeedsYouCount(view: NeedsYouResponse): number {
+  if (view.owner_actions) return view.owner_actions.length;
   return (
     needsYouCount(view) - view.problems.filter((p) => needsYouProblemActor(p) === 'agent').length
   );

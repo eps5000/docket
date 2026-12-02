@@ -303,6 +303,8 @@ What a Docket with **no projects** shows. Deleted projects don't count: the test
 - **After the first project is created,** the New project dialog lands on its "What next" choices (§6.7d) and the scope switches to the new project. Closing it leaves the Welcome page for the normal Needs you.
 
 ### 6.1 Overview (`/`; decision 43)
+
+**DKT-181 owner-action view:** When `owner_actions` is present, Needs you shows only current owner requests, each with its action text and target, and retains inline review/question controls. A separate collapsed **Handled by others · N** section counts and lists producer, coordinator and Docket findings with their next steps. The badge, tab title, Overview metric and Daily brief use `owner_actions.length`; Overview metrics stay metrics. The older presentation below remains as a compatibility path for a server response without `owner_actions`.
 Answers three questions in about ten seconds: are agents making progress, is anything stuck, do I need to do anything? For one project or All projects. At 1440×900 the four numbers and the first owner action show without scrolling. Metric definitions are in BUILD_SPEC §5.24. Contents, top to bottom:
 
 1. **h1 "Overview"**, "N things to act on" when there are any, a **Daily brief** link (§6.1b; decision 48), and the **time window** (`24h | 7d | 30d`, a pressed-button group): 7d by default, remembered in this browser (`docket.overviewWindow`), and safe when storage is unavailable.

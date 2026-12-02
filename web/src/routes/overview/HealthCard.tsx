@@ -62,14 +62,16 @@ export function HealthCard({
   const atRisk = atRiskSummary(workspaces);
   const agentProblems = data.agent_problems ?? NO_PROBLEMS;
   const acknowledged = data.acknowledged ?? NO_PROBLEMS;
-  const mine = data.problems.filter((p) => needsYouProblemActor(p) === 'owner').length;
+  const mine = data.owner_actions
+    ? data.owner_actions.filter((a) => a.kind === 'triage' || a.kind === 'recovery').length
+    : data.problems.filter((p) => needsYouProblemActor(p) === 'owner').length;
   return (
     <Card data-card="health" className="ov-health">
       <CardHeader title="Health" />
       <ul className="ov-hlist">
         <Line tone={mine > 0 ? 'warn' : 'ok'}>
           {mine > 0 ? (
-            <Link to="#problems">
+            <Link to={data.owner_actions ? '#needs-you' : '#problems'}>
               {mine === 1 ? '1 problem needs you' : `${mine} problems need you`}
             </Link>
           ) : (
