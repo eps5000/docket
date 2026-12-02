@@ -42,7 +42,7 @@ async function fixture(page: Page) {
   });
 }
 
-test('quiet lead clock on Work, Map, and item in both themes', async ({ page, agent }) => {
+test('quiet lead clock on Work, Map, and item surfaces in both themes', async ({ page, agent }) => {
   await unlock(page.context());
   const claim = await agent.call('claim_lead', { id: 'RCP-17', agent_label: 'e2e-dkt179' });
   expect(claim.isError, claim.text).toBe(false);
@@ -76,10 +76,20 @@ test('quiet lead clock on Work, Map, and item in both themes', async ({ page, ag
     }
   }
 
+  await page.goto('/work?layout=list');
+  const listRow = page.locator('[data-layout="list"] tr.clickrow').filter({ hasText: 'RCP-17' });
+  await expect(listRow.locator('[data-quiet-lead]')).toHaveCount(1);
+  await expectAxeClean(page, 'quiet lead on Work List', { include: '[data-layout="list"]' });
+
   await page.goto('/items/RCP-1?tab=map');
   const map = page.locator('.pm-node[data-pid="RCP-17"]');
   await expect(map.locator('[data-quiet-lead]')).toHaveCount(1);
   await expectAxeClean(page, 'quiet lead on Map', { include: '[data-progress-map]' });
+
+  await page.goto('/items/RCP-1?tab=details');
+  const tickets = page.locator('[data-section="tickets"]');
+  await expect(tickets.locator('[data-ticket="RCP-17"] [data-quiet-lead]')).toHaveCount(1);
+  await expectAxeClean(page, 'quiet lead on epic Tickets', { include: '[data-section="tickets"]' });
 
   await page.goto('/items/RCP-17');
   const detail = page.locator('[data-quiet-lead]');
