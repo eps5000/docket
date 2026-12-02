@@ -1415,7 +1415,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
 
     const openQuestion = sql
       .prepare(
-        `SELECT id, run_id, asked_by, text, created_at, answer, answered_at, answer_choice FROM questions
+        `SELECT id, run_id, asked_by, asking_session_id, asking_client,
+                successor_session_id, successor_client, successor_reviewed_at,
+                text, created_at, answer, answered_at, answer_choice FROM questions
          WHERE item_id = ? AND withdrawn_at IS NULL AND (answered_at IS NULL OR read_by_agent_at IS NULL)
          ORDER BY created_at DESC LIMIT 1`,
       )
@@ -1424,6 +1426,11 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           id: string;
           run_id: string | null;
           asked_by: string;
+          asking_session_id: string | null;
+          asking_client: string | null;
+          successor_session_id: string | null;
+          successor_client: string | null;
+          successor_reviewed_at: string | null;
           text: string;
           created_at: string;
           answer: string | null;
@@ -1440,6 +1447,11 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           run_id: openQuestion.run_id,
           item_id: row.id,
           asked_by: openQuestion.asked_by,
+          asking_session_id: openQuestion.asking_session_id,
+          asking_client: openQuestion.asking_client,
+          successor_session_id: openQuestion.successor_session_id,
+          successor_client: openQuestion.successor_client,
+          successor_reviewed_at: openQuestion.successor_reviewed_at,
         },
         input.coordinator_dispatch_id,
       );

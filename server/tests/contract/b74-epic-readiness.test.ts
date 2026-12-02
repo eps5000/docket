@@ -216,8 +216,12 @@ describe('known gaps over MCP (decision 58)', () => {
     expect(item).toContain('known gaps (2 open · not approved)');
 
     const q = sql()
-      .prepare('SELECT id FROM questions WHERE item_id = ? AND answered_at IS NULL')
-      .get(id) as { id: string };
+      .prepare(
+        'SELECT id, run_id, asking_session_id FROM questions WHERE item_id = ? AND answered_at IS NULL',
+      )
+      .get(id) as { id: string; run_id: string | null; asking_session_id: string | null };
+    expect(q.run_id).toBeNull();
+    expect(q.asking_session_id).toBe(expectOk(await h.call('whoami')).structured.session_id);
     owner((w) =>
       h.server.runtime.services.messages.answer(w, {
         id,
@@ -229,6 +233,15 @@ describe('known gaps over MCP (decision 58)', () => {
       status: string;
     };
     expect(status.status).toBe('ready');
+
+    const otherRead = expectOk(await h.call('get_item', { id }, h.b)).structured.item as {
+      open_question: { answer: string | null };
+    };
+    expect(otherRead.open_question.answer).toBeNull();
+    const askerRead = expectOk(await h.call('get_item', { id })).structured.item as {
+      open_question: { answer: string | null };
+    };
+    expect(askerRead.open_question.answer).toContain('Approve with these gaps');
 
     expectOk(await h.call('claim_lead', { id, agent_label: 'worker' }));
     const context = textOf(await h.call('get_context', { id, budget: 'small' }));

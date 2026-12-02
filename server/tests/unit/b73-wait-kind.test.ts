@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BlockIndex } from '../../src/domain/model.js';
 import { WaitKinds } from '../../src/domain/wait-kind.js';
 import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
-import { askForm } from '../helpers.js';
 import {
   addProject,
   forceStatus,
@@ -177,9 +176,28 @@ describe('Blocked, and why', () => {
       on: blocker,
       text: `${blocker} needs an owner decision nobody has asked for`,
     });
-    d.write(planner, (w, s) =>
-      s.messages.askOwner(w, { id: blocker, ...askForm('Which synthetic scope ships?') }),
-    );
+    // Historical Planning questions can still clear this wait, though new ones
+    // require an authenticated asking run for answer delivery.
+    d.write(planner, (w) => {
+      w.insert('questions', {
+        id: 'q_legacy_scope',
+        item_id: blocker,
+        run_id: null,
+        text: 'Which synthetic scope ships?',
+        asked_by: 'planner',
+        answer: null,
+        answered_at: null,
+        read_by_agent_at: null,
+      });
+      w.event({
+        type: 'question.asked',
+        summary: 'Planner asks a historical Planning question',
+        item_id: blocker,
+        project_key: 'TST',
+        data: { question_id: 'q_legacy_scope', run_id: null },
+        objects: [{ kind: 'question', id: 'q_legacy_scope' }],
+      });
+    });
     expect(waitOf(waiter)?.kind).toBe('queued');
   });
 

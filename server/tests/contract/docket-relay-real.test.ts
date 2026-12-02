@@ -27,6 +27,7 @@ interface Sent {
   to: string;
   subject: string;
   body: string;
+  requestId?: string;
 }
 
 interface Relay {
@@ -505,6 +506,59 @@ describe('docket-relay on the real server', () => {
     );
     expect(read.text).toContain(SECRET);
     expect((await detail('RCP-17')).answer_unread).toBe(false);
+  });
+
+  it('wakes the recorded coordinator after the asking run ended, without reading the answer', async () => {
+    h = await startHarness();
+    const claimed = await claim();
+    const sent: Sent[] = [];
+    const relay = makeRelay(sent);
+    await relay.pollOnce(undefined, 0);
+    const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
+    h.server.runtime.db.sqlite
+      .prepare("UPDATE runs SET state = 'finished' WHERE id = ?")
+      .run(claimed.structured.run_id);
+    await api('POST', '/api/items/RCP-17/answer', {
+      question_id: asked.structured.question_id,
+      text: SECRET,
+    });
+    await step(relay);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.to).toBe('run:run_home1');
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
+    expect((await detail('RCP-17')).answer_unread).toBe(true);
+  });
+
+  it('keeps an ended-run answer separate from a replacement lead update', async () => {
+    h = await startHarness();
+    const first = await claim();
+    const sent: Sent[] = [];
+    const relay = makeRelay(sent);
+    await relay.pollOnce(undefined, 0);
+    const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
+    h.server.runtime.db.sqlite
+      .prepare("UPDATE runs SET state = 'finished' WHERE id = ?")
+      .run(first.structured.run_id);
+    await claim();
+    await api('POST', '/api/items/RCP-17/answer', {
+      question_id: asked.structured.question_id,
+      text: SECRET,
+    });
+    await api('POST', '/api/items/RCP-17/notes', { text: 'A second owner update.' });
+    await step(relay);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body).toContain(`Docket run ${first.structured.run_id}`);
+    expect(sent[0]!.body).toContain('(answer)');
+    expect(sent[0]!.body).not.toContain('(note)');
+    expect((await detail('RCP-17')).answer_unread).toBe(true);
+
+    h.server.clock.advance(60_000);
+    await relay.flushDue();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.body).toContain('(note)');
+    expect(sent[1]!.body).not.toContain('(answer)');
+    expect(sent[1]!.requestId).not.toBe(sent[0]!.requestId);
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
   });
 
   it('records a failed send attempt without claiming delivery or reading the answer', async () => {

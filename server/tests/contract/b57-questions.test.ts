@@ -77,6 +77,15 @@ const questionOf = (s: S) =>
   };
 
 describe('ask_owner (decision 47)', () => {
+  it('deduplicates an open no-claim question only for its asking session', async () => {
+    h = await startHarness();
+    const input = { id: 'RCP-17', ...askForm('Which unit should the recipe show?') };
+    const first = expectOk(await h.call('ask_owner', input, h.a));
+    const again = expectOk(await h.call('ask_owner', input, h.a));
+    expect(again.structured.question_id).toBe(first.structured.question_id);
+    expectValidation(await h.call('ask_owner', input, h.b));
+  });
+
   it('the old single-text call gets a validation error that teaches the new shape', async () => {
     h = await startHarness();
     const res = await h.call('ask_owner', { id: 'RCP-17', question: 'Per serving or per 100 g?' });
@@ -142,6 +151,87 @@ describe('ask_owner (decision 47)', () => {
 });
 
 describe('the answer (decision 47)', () => {
+  it('keeps a no-claim answer private to the exact MCP session and an owner-reviewed successor', async () => {
+    h = await startHarness();
+    const asked = expectOk(
+      await h.call('ask_owner', {
+        id: 'RCP-17',
+        ...askForm('Which nutrition basis should we use?'),
+      }),
+    );
+    const questionId = String(asked.structured.question_id);
+    const binding = h.server.runtime.db.sqlite
+      .prepare('SELECT run_id, asking_session_id, asking_client FROM questions WHERE id = ?')
+      .get(questionId) as {
+      run_id: string | null;
+      asking_session_id: string;
+      asking_client: string;
+    };
+    expect(binding).toMatchObject({ run_id: null, asking_client: 'claude' });
+    expect(binding.asking_session_id).toBe(
+      String(expectOk(await h.call('whoami', {}, h.a)).structured.session_id),
+    );
+
+    const owner = await ownerApi(h);
+    expect(
+      (
+        await owner('POST', '/api/items/RCP-17/answer', {
+          question_id: questionId,
+          text: 'Per serving.',
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      questionOf(expectOk(await h.call('get_item', { id: 'RCP-17' }, h.b)).structured).answer,
+    ).toBeNull();
+    const nextSession = String(expectOk(await h.call('whoami', {}, h.b)).structured.session_id);
+    expect(
+      (await owner('POST', `/api/questions/${questionId}/successor`, { session_id: nextSession }))
+        .status,
+    ).toBe(409);
+    expect(
+      (
+        await owner('POST', `/api/questions/${questionId}/successor`, {
+          session_id: 'unissued-session',
+        })
+      ).status,
+    ).toBe(400);
+    await h.a.close();
+    // End the server-side MCP session as well: the in-process fetch shim does
+    // not propagate the SDK client's GET stream cancellation synchronously.
+    await h.server.app.request(`${ORIGIN}/mcp`, {
+      method: 'DELETE',
+      headers: {
+        'mcp-session-id': binding.asking_session_id,
+        authorization: `Bearer ${h.server.runtime.secrets.agentToken()}`,
+      },
+    });
+    const reviewed = await owner('POST', `/api/questions/${questionId}/successor`, {
+      session_id: nextSession,
+    });
+    expect(reviewed.status, JSON.stringify(reviewed.body)).toBe(200);
+    expect(
+      questionOf(expectOk(await h.call('get_item', { id: 'RCP-17' }, h.b)).structured).answer,
+    ).toBe('Per serving.');
+    expect(
+      questionOf(expectOk(await h.call('get_item', { id: 'RCP-17' }, h.b)).structured),
+    ).toBeNull();
+  });
+
+  it('delivers a no-claim answer once to its original session without a successor', async () => {
+    h = await startHarness();
+    const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
+    const questionId = String(asked.structured.question_id);
+    const owner = await ownerApi(h);
+    await owner('POST', '/api/items/RCP-17/answer', { question_id: questionId, text: 'Grams.' });
+    expect(
+      questionOf(expectOk(await h.call('get_item', { id: 'RCP-17' }, h.a)).structured).answer,
+    ).toBe('Grams.');
+    expect(
+      questionOf(expectOk(await h.call('get_item', { id: 'RCP-17' }, h.a)).structured),
+    ).toBeNull();
+  });
+
   it('a structured client gets the choice and readable text, once', async () => {
     h = await startHarness();
     const { runId, questionId } = await ask(h);

@@ -1048,6 +1048,13 @@ export const questions = sqliteTable(
     id: id(),
     item_id: itemRef('item_id'),
     run_id: text('run_id').references(() => runs.id, { onDelete: 'set null' }),
+    /** No-claim questions bind to the server-issued MCP session that asked. */
+    asking_session_id: text('asking_session_id'),
+    asking_client: text('asking_client'),
+    /** A lost no-claim session may be replaced only by an explicit owner review. */
+    successor_session_id: text('successor_session_id'),
+    successor_client: text('successor_client'),
+    successor_reviewed_at: text('successor_reviewed_at'),
     text: text('text').notNull(),
     asked_by: text('asked_by').notNull(),
     answer: text('answer'),
@@ -2100,7 +2107,7 @@ export const owner_grant_uses = sqliteTable(
     ...timestamps,
   },
   (t) => [
-    uniqueIndex('owner_grant_uses_idempotency').on(t.grant_id, t.idempotency_key),
+    uniqueIndex('owner_grant_uses_run_idempotency').on(t.run_id, t.idempotency_key),
     index('owner_grant_uses_status').on(t.grant_id, t.status),
   ],
 );

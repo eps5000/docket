@@ -1096,6 +1096,16 @@ export interface ContextService {
 
 /** Questions and owner notes (§5.7). */
 export interface MessagesService {
+  /** Owner-reviewed replacement for a lost no-claim question's exact MCP session. */
+  reviewQuestionSuccessor(
+    w: WriteContext,
+    input: {
+      question_id: string;
+      session_id: string;
+      client: string;
+      isSessionActive: (id: string) => boolean;
+    },
+  ): { question_id: string; successor_client: string; reviewed_at: string };
   askOwner(w: WriteContext, input: In<'ask_owner'>): Out<'ask_owner'>;
   answer(w: WriteContext, input: { id: string } & RouteBody<'items.answer'>): Question;
   /** Decision 48: the asker or a coordinator retracts an unanswered question, with a reason. */
