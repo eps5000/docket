@@ -1,5 +1,6 @@
 /** DKT-138: source-backed, half-open UTC delivery measures. No logs or conversations. */
 import {
+  ACTIVITY_WAIT_PHASES,
   ToolError,
   type DeliveryResponse,
   type RouteQuery,
@@ -56,6 +57,7 @@ export function attemptsFromEvents(
 ) {
   const open = new Map<string, Attempt>();
   const completed: Attempt[] = [];
+  const canceled: DeliveryResponse['tickets']['canceled'] = [];
   let missing_start_count = 0;
   for (const e of events) {
     const next = status(e);
@@ -63,6 +65,7 @@ export function attemptsFromEvents(
     const at = clock(e.at);
     if (!Number.isFinite(at) || at >= end) continue;
     if (next === 'ready') {
+      if (open.has(e.item_id)) continue;
       open.set(e.item_id, {
         item_id: e.item_id,
         title: titles.get(e.item_id)!,
@@ -87,10 +90,23 @@ export function attemptsFromEvents(
           });
         open.delete(e.item_id);
       } else if (at >= start) missing_start_count++;
+    } else if (next === 'canceled') {
+      const prior = open.get(e.item_id);
+      if (prior && at >= start)
+        canceled.push({
+          item_id: e.item_id,
+          title: prior.title,
+          ready_at: prior.ready_at,
+          ready_seq: prior.ready_seq,
+          canceled_at: e.at,
+          canceled_seq: e.seq,
+        });
+      open.delete(e.item_id);
     }
   }
   return {
     completed,
+    canceled,
     open: [...open.values()].filter((a) => clock(a.ready_at) < end),
     missing_start_count,
   };
@@ -140,7 +156,10 @@ export function activityForAttempt(
     const runEnd = followingStop[n] ?? end;
     if (e.type === 'run.activity_declared') {
       const due = typeof d.due_at === 'string' ? clock(d.due_at) : NaN;
-      if (['ci', 'review', 'handoff'].includes(String(d.phase)) && Number.isFinite(due)) {
+      if (
+        (ACTIVITY_WAIT_PHASES as readonly string[]).includes(String(d.phase)) &&
+        Number.isFinite(due)
+      ) {
         const span = clip(at, Math.min(due, followingDeclaration[n] ?? end, runEnd), start, end);
         if (span) {
           waits.push(span);
@@ -229,12 +248,18 @@ function usageOf(
     .get() as { value: string | null } | undefined;
   const pass = seen?.value ? payload(seen.value) : {};
   const at = typeof pass.at === 'string' ? pass.at : null;
+  const coverageStart = typeof pass.coverage_start_at === 'string' ? pass.coverage_start_at : null;
+  const coverageFloor = Math.max(
+    coverageStart === null ? Infinity : clock(coverageStart),
+    clock(now) - 60 * 86_400_000,
+  );
   const global = db.sqlite.prepare('SELECT COUNT(*) AS n FROM usage_turns').get() as { n: number };
   const complete =
     enabled &&
     projectCovered &&
     pass.state === 'complete' &&
     at !== null &&
+    clock(start) >= coverageFloor &&
     clock(at) >= clock(end) &&
     clock(now) - clock(at) <= 20 * 60_000;
   const collector = !enabled
@@ -279,7 +304,9 @@ function usageOf(
             ? 'Collector has no stored turns'
             : collector === 'incomplete'
               ? projectCovered
-                ? 'Collector inventory incomplete or stale'
+                ? clock(start) < coverageFloor
+                  ? `Window starts before known collector coverage${coverageStart ? ` (${coverageStart})` : ''}`
+                  : 'Collector inventory incomplete or stale'
                 : 'No known workspaces for this project'
               : null,
     },
@@ -313,16 +340,20 @@ export function createDeliveryService(deps: ServiceDeps) {
     get(read: ReadContext, query: RouteQuery<'delivery.get'>): DeliveryResponse {
       const start = clock(query.start),
         end = clock(query.end);
+      const effectiveEnd = Math.min(end, clock(read.now));
       if (
         !Number.isFinite(start) ||
         !Number.isFinite(end) ||
         end <= start ||
-        end - start > 31 * 86_400_000
+        end - start > 31 * 86_400_000 ||
+        effectiveEnd <= start
       )
         throw new ToolError(
           'validation',
-          'Choose a UTC window longer than zero and at most 31 days.',
+          'Choose a UTC window before now, longer than zero and at most 31 days.',
         );
+      const startIso = iso(start),
+        endIso = iso(effectiveEnd);
       const project = read.db.sqlite
         .prepare('SELECT key FROM projects WHERE key = ? AND deleted_at IS NULL')
         .get(query.project);
@@ -337,17 +368,30 @@ export function createDeliveryService(deps: ServiceDeps) {
         .prepare(
           `SELECT e.seq,e.item_id,e.at,e.type,e.data FROM events e JOIN items i ON i.id=e.item_id WHERE i.project_key=? AND i.type != 'Epic' AND i.imported=0 AND e.at < ? AND e.type IN ('item.status_changed','run.activity_declared','run.check_in_overdue','run.status_updated','run.ended','run.parked') ORDER BY e.seq`,
         )
-        .all(query.project, query.end) as DeliveryEvent[];
-      const attempts = attemptsFromEvents(events, titles, start, end);
+        .all(query.project, endIso) as DeliveryEvent[];
+      const attempts = attemptsFromEvents(events, titles, start, effectiveEnd);
       const eventsByItem = new Map<string, DeliveryEvent[]>();
       for (const event of events) {
         const list = eventsByItem.get(event.item_id) ?? [];
         list.push(event);
         eventsByItem.set(event.item_id, list);
       }
-      const spans = [...attempts.completed, ...attempts.open].flatMap((a) => {
+      const activityAttempts = [
+        ...attempts.completed.map((a) => ({
+          item_id: a.item_id,
+          ready_at: a.ready_at,
+          end_at: a.done_at,
+        })),
+        ...attempts.open.map((a) => ({ item_id: a.item_id, ready_at: a.ready_at, end_at: null })),
+        ...attempts.canceled.map((a) => ({
+          item_id: a.item_id,
+          ready_at: a.ready_at,
+          end_at: a.canceled_at,
+        })),
+      ];
+      const spans = activityAttempts.flatMap((a) => {
         const from = Math.max(start, clock(a.ready_at)),
-          to = Math.min(end, a.done_at ? clock(a.done_at) : end);
+          to = Math.min(effectiveEnd, a.end_at ? clock(a.end_at) : effectiveEnd);
         return to > from
           ? [
               activityForAttempt(
@@ -369,19 +413,27 @@ export function createDeliveryService(deps: ServiceDeps) {
         );
       const ticketEvents = events.filter((e) => e.type === 'item.status_changed');
       const activityEvents = events.filter((e) => e.type !== 'item.status_changed');
+      const skewCount = attempts.completed.filter((a) => a.clock_skew).length;
       return {
         project: query.project,
         start: query.start,
         end: query.end,
+        effective_end: endIso,
         generated_at: read.now,
         tickets: {
           source: {
-            state: ticketEvents.length ? 'available' : 'unavailable',
+            state: !ticketEvents.length ? 'unavailable' : skewCount ? 'partial' : 'available',
             as_of: latest(ticketEvents),
-            reason: ticketEvents.length ? null : 'No ticket transition events',
+            reason: !ticketEvents.length
+              ? 'No ticket transition events'
+              : skewCount
+                ? `${skewCount} completed attempt durations have clock skew and were clamped to zero`
+                : null,
           },
           completed: percentiles(attempts.completed.map((a) => a.duration_ms!)),
           open_count: attempts.open.length,
+          canceled_count: attempts.canceled.length,
+          canceled: attempts.canceled,
           missing_start_count: attempts.missing_start_count,
           attempts: [...attempts.completed, ...attempts.open],
         },
@@ -390,7 +442,7 @@ export function createDeliveryService(deps: ServiceDeps) {
             state: spans.some((s) => s.evidence_seq.length) ? 'partial' : 'unavailable',
             as_of: latest(activityEvents),
             reason:
-              'Historical observation is limited to recorded activity and Orca presence events',
+              'Only declaration and Orca transition pulses are recorded; sustained presence and heartbeats remain unknown',
           },
           eligible_ms: spans.reduce((n, s) => n + clock(s.to) - clock(s.from), 0),
           observed_ms: sum('observed_ms'),
@@ -399,7 +451,7 @@ export function createDeliveryService(deps: ServiceDeps) {
           attempts_without_events: spans.filter((s) => !s.evidence_seq.length).length,
           intervals: spans,
         },
-        usage: usageOf(read.db, query.project, query.start, query.end, read.now),
+        usage: usageOf(read.db, query.project, startIso, endIso, read.now),
         pr: {
           source: { state: 'unavailable', as_of: null, reason: 'PR measures are pending DKT-168' },
         },

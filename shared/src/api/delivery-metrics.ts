@@ -28,10 +28,22 @@ export const deliveryResponse = jsonResponse({
   start: z.string(),
   end: z.string(),
   generated_at: z.string(),
+  effective_end: z.string(),
   tickets: z.object({
     source,
     completed: duration,
     open_count: nonnegative,
+    canceled_count: nonnegative,
+    canceled: z.array(
+      z.object({
+        item_id: z.string(),
+        title: z.string(),
+        ready_at: z.string(),
+        ready_seq: nonnegative,
+        canceled_at: z.string(),
+        canceled_seq: nonnegative,
+      }),
+    ),
     missing_start_count: nonnegative,
     attempts: z.array(
       z.object({

@@ -128,6 +128,11 @@ export function DeliveryReport() {
       )}
       {data && (
         <>
+          {data.effective_end !== data.end && (
+            <p className="src">
+              Future time is excluded; measured through {timestamp(data.effective_end)}.
+            </p>
+          )}
           <Card padded>
             <h2>Tickets · Ready to Done</h2>
             <Source source={data.tickets.source} />
@@ -149,10 +154,25 @@ export function DeliveryReport() {
                 <span>open, excluded from percentiles</span>
               </div>
               <div>
+                <strong>{data.tickets.canceled_count}</strong>
+                <span>canceled, excluded from percentiles</span>
+              </div>
+              <div>
                 <strong>{data.tickets.missing_start_count}</strong>
                 <span>Done without Ready event</span>
               </div>
             </div>
+            {data.tickets.canceled.length > 0 && (
+              <ul>
+                {data.tickets.canceled.map((a) => (
+                  <li key={`${a.item_id}-${a.ready_seq}`}>
+                    <Link to={paths.item(a.item_id, 'activity')}>{a.item_id}</Link> canceled: Ready
+                    #{a.ready_seq} at {timestamp(a.ready_at)}; canceled #{a.canceled_seq} at{' '}
+                    {timestamp(a.canceled_at)}.
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="tablewrap" tabIndex={0} role="region" aria-label="Ticket attempts">
               <table>
                 <caption>Ticket attempts and source events</caption>

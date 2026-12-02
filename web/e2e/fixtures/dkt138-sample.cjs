@@ -71,7 +71,12 @@ db.transaction(() => {
   );
   setting.run(
     'usage_helper_pass',
-    JSON.stringify({ at: now, state: 'complete', backlog_files: 0 }),
+    JSON.stringify({
+      at: now,
+      state: 'complete',
+      coverage_start_at: '2026-11-30T00:00:00.000Z',
+      backlog_files: 0,
+    }),
     now,
     now,
   );
