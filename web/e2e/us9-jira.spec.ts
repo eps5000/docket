@@ -342,6 +342,8 @@ test.describe('Import from Jira (UI_SPEC §9.2)', () => {
     const note = history
       .locator('.act')
       .filter({ hasText: 'Comments from Jira sub-tasks (1 of 2)' });
+    await expect(note.locator('details > summary')).toContainText('Show full note');
+    await note.locator('details > summary').click();
     // Each sub-task is a heading; each comment's author and date is a muted line.
     await expect(note.getByRole('heading', { level: 4 })).toHaveText([
       'TL-7 Add Luhn check',
@@ -350,15 +352,16 @@ test.describe('Import from Jira (UI_SPEC §9.2)', () => {
     const by = note.locator('.jn-by').first();
     await expect(by).toHaveText('Sam Placeholder · 2026-03-06');
     await expect(by).toHaveClass(/\bsrc\b/);
-    await expect(
-      history.locator('.act').filter({ hasText: 'Comments from Jira sub-tasks (2 of 2)' }),
-    ).toContainText('TL-8 Show inline errors (continued)');
-    await expect(
-      history
-        .locator('.act')
-        .filter({ hasText: 'Comments from Jira sub-tasks (2 of 2)' })
-        .getByRole('heading', { level: 4 }),
-    ).toHaveText(['TL-8 Show inline errors (continued)']);
+    await expect(note.locator('.jn-text').first()).toContainText('Done, see the unit test.');
+    const note2 = history
+      .locator('.act')
+      .filter({ hasText: 'Comments from Jira sub-tasks (2 of 2)' });
+    await expect(note2.locator('details > summary')).toContainText('Show full note');
+    await note2.locator('details > summary').click();
+    await expect(note2).toContainText('TL-8 Show inline errors (continued)');
+    await expect(note2.getByRole('heading', { level: 4 })).toHaveText([
+      'TL-8 Show inline errors (continued)',
+    ]);
     await expect(history.locator('[data-notes-unread]')).toHaveText('2 notes not read yet');
     await expectAxeClean(page, 'Imported parent · History', {
       include: '[data-section="history"]',
