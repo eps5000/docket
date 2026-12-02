@@ -112,7 +112,7 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
     log('source_failed', { source: source.name, error: code, failures: entry.failures });
     store.save();
     // Tell Settings why, unless the failure is that Docket can't be told.
-    if (DOCKET_CODES.has(code)) return;
+    if (DOCKET_CODES.has(code) || source.local === true) return;
     try {
       await docket.post(
         source.name,
@@ -131,7 +131,8 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
     if (!force && now() < entry.next_at) return 'skipped';
     let info;
     try {
-      info = await docket.readSource(source.name, { signal });
+      info =
+        source.local === true ? { settings: {} } : await docket.readSource(source.name, { signal });
     } catch (err) {
       if (signal?.aborted) return 'skipped';
       await fail(source, entry, err, signal);
@@ -176,7 +177,7 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
         ? result.records.map((record) => forServer(record, source.name, capabilities))
         : [];
       const size = batchOf(source);
-      const total = Math.max(1, Math.ceil(records.length / size));
+      const total = source.local === true ? 0 : Math.max(1, Math.ceil(records.length / size));
       for (let i = 0; i < total; i += 1) {
         const batch = records.slice(i * size, (i + 1) * size);
         await docket.post(

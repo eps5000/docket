@@ -137,12 +137,20 @@ const EXPECTED = [
   'GET /api/workspaces/cleanup',
   'POST /api/resources/:id/release',
   'GET /api/resource-register',
+  'GET /api/resource-register/host-list',
+  'GET /api/resource-register/coverage',
   'POST /api/resource-register/intents',
+  'POST /api/resource-register/host-intents',
+  'POST /api/resource-register/coverage/host-observation',
   'POST /api/resource-register/:id/receipt',
+  'POST /api/resource-register/:id/host-receipt',
   'POST /api/resource-register/:id/outcome',
+  'POST /api/resource-register/:id/host-outcome',
   'POST /api/resource-register/:id/renew',
+  'POST /api/resource-register/:id/host-renew',
   'POST /api/resource-register/:id/transfer',
   'POST /api/resource-register/:id/release',
+  'POST /api/resource-register/:id/host-release',
   'POST /api/runs/:runId/unpushed-handled',
   // Agent setup (decision 29; BUILD_SPEC §7; B21).
   'GET /api/agent-files',
@@ -234,7 +242,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(151);
+    expect(labels).toHaveLength(159);
   });
 
   it('puts each route in a known group, and every group has a route', () => {
@@ -272,7 +280,7 @@ describe('the route table', () => {
     if (r.response.kind === 'json') expect(keysOf(r.response.schema)).toContain('mutation_id');
   });
 
-  it('auth: unlock has none, /agent-upload the bearer token, /install/:token its token, everything else the session', () => {
+  it('auth: host register routes use the host capability; other routes retain their credentials', () => {
     for (const id of ROUTE_IDS) {
       const r = API_ROUTES[id];
       const expected =
@@ -282,7 +290,9 @@ describe('the route table', () => {
             ? 'bearer'
             : r.path === '/install/:token' || r.path.startsWith('/uninstall/')
               ? 'token'
-              : 'session';
+              : id.startsWith('resourceRegister.host')
+                ? 'host'
+                : 'session';
       expect(r.auth, id).toBe(expected);
       expect(needsCsrf(r), id).toBe(expected === 'session' && r.method !== 'GET');
     }

@@ -1,0 +1,355 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { afterEach, expect, it } from 'vitest';
+
+const source = await import(
+  /* @vite-ignore */ pathToFileURL(
+    join(process.cwd(), '..', 'tools', 'docket-sync', 'sources', 'resource-register.mjs'),
+  ).href
+);
+const folders: string[] = [];
+afterEach(() => {
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
+
+function fixture() {
+  const folder = mkdtempSync(join(tmpdir(), 'dkt175-'));
+  folders.push(folder);
+  const ledger = new source.RequestLedger(join(folder, 'ledger'));
+  const intent = {
+    request_key: 'request_host_12345678',
+    item_id: 'RCP-1',
+    run_id: 'run_12345678',
+    kind: 'process',
+    host_id: 'host_1',
+    lease_seconds: 3600,
+  };
+  const row = { id: 'rrg_1', ...intent, state: 'pending', custody: 'declared' };
+  const calls = { action: 0, receipt: 0, outcome: 0 };
+  let staged = false;
+  const docket = {
+    async intent() {
+      const created = !staged;
+      staged = true;
+      return { resource: row, created };
+    },
+    async hostReceipt(_id: string, body: unknown) {
+      calls.receipt++;
+      Object.assign(row, {
+        state: 'active',
+        custody: 'exact',
+        identity: (body as { identity: unknown }).identity,
+      });
+      return row;
+    },
+    async hostOutcome(_id: string, body: unknown) {
+      calls.outcome++;
+      Object.assign(row, { state: (body as { outcome: string }).outcome, custody: 'held' });
+      return row;
+    },
+  };
+  const host = { isAuthorized: () => true, protectedContainer: () => false };
+  const identity = {
+    kind: 'process',
+    host: 'host_1',
+    boot: 'boot_1',
+    pid: 123,
+    created_at: '2026-12-02T00:00:00.000Z',
+    parent: 'parent_1',
+  };
+  return { ledger, intent, row, calls, docket, host, identity };
+}
+
+it('stages one intent before the action, binds one verified receipt, and never repeats creation', async () => {
+  const f = fixture();
+  const run = () =>
+    source.captureManaged({
+      docket: f.docket,
+      ledger: f.ledger,
+      host: f.host,
+      intent: f.intent,
+      action: async () => {
+        f.calls.action++;
+        return { request_id: 'request_orca_1' };
+      },
+      inspect: async () => ({ ok: true }),
+      verify: async () => f.identity,
+    });
+  expect((await run()).custody).toBe('exact');
+  expect((await run()).custody).toBe('exact');
+  expect(f.calls).toEqual({ action: 1, receipt: 1, outcome: 0 });
+});
+
+it('holds an ambiguous lost receipt, then reads the same request without another action', async () => {
+  const f = fixture();
+  let found = false;
+  const run = () =>
+    source.captureManaged({
+      docket: f.docket,
+      ledger: f.ledger,
+      host: f.host,
+      intent: f.intent,
+      action: async () => {
+        f.calls.action++;
+        throw new Error('lost response');
+      },
+      inspect: async () => (found ? { ok: true } : null),
+      verify: async () => f.identity,
+    });
+  expect((await run()).state).toBe('unknown');
+  found = true;
+  expect((await run()).custody).toBe('exact');
+  expect(f.calls).toEqual({ action: 1, receipt: 1, outcome: 1 });
+});
+
+it('does not repeat a host action when its local ledger is lost', async () => {
+  const f = fixture();
+  const args = {
+    docket: f.docket,
+    ledger: f.ledger,
+    host: f.host,
+    intent: f.intent,
+    action: async () => {
+      f.calls.action++;
+    },
+    inspect: async () => null,
+    verify: async () => null,
+  };
+  expect((await source.captureManaged(args)).state).toBe('unknown');
+  rmSync(f.ledger.dir, { recursive: true });
+  expect((await source.captureManaged(args)).state).toBe('unknown');
+  expect(f.calls.action).toBe(1);
+});
+
+it('reads a lost Orca worker receipt by the same request before inspecting its dispatch', async () => {
+  const calls: string[] = [];
+  const host = source.createOrcaHost({
+    repoPath: 'C:/approved/repo',
+    orca: async (args: string[]) => {
+      calls.push(args[1] ?? '');
+      return args[1] === 'request-show'
+        ? { result: { state: 'completed', receipt: { dispatch: { id: 'ctx_12345678' } } } }
+        : { result: { dispatch: { id: 'ctx_12345678' } } };
+    },
+  });
+  expect(
+    (await host.inspectWorker('request_host_12345678', { request_id: 'req_12345678' })).result
+      .dispatch.id,
+  ).toBe('ctx_12345678');
+  expect(calls).toEqual(['request-show', 'worker-show']);
+});
+
+it('makes zero host mutations when authority or a protected identity is unknown', async () => {
+  const f = fixture();
+  let actions = 0;
+  const args = {
+    docket: f.docket,
+    ledger: f.ledger,
+    host: { ...f.host, isAuthorized: () => false },
+    intent: f.intent,
+    action: async () => {
+      actions++;
+    },
+    inspect: async () => null,
+    verify: async () => null,
+  };
+  await expect(source.captureManaged(args)).rejects.toMatchObject({ code: 'host_not_authorized' });
+  await expect(
+    source.captureManaged({
+      ...args,
+      host: { ...f.host, protectedContainer: () => true },
+      intent: { ...f.intent, kind: 'container' },
+    }),
+  ).rejects.toMatchObject({ code: 'protected_identity' });
+  expect(actions).toBe(0);
+});
+
+it('refuses to start an Orca worker without an exact worktree from the same run', async () => {
+  const f = fixture();
+  let started = 0;
+  const host = {
+    ...f.host,
+    repoId: 'repo_1',
+    startWorker: async () => {
+      started++;
+    },
+  };
+  const intent = { ...f.intent, kind: 'worker' };
+  await expect(
+    source.captureOrcaWorker({
+      docket: {
+        ...f.docket,
+        hostList: async () => ({
+          rows: [{ id: 'rrg_worktree', kind: 'worktree', custody: 'held' }],
+        }),
+      },
+      ledger: f.ledger,
+      host,
+      intent,
+      start: { worktree: 'wt2:host_1:instance_1' },
+      worktreeResourceId: 'rrg_worktree',
+    }),
+  ).rejects.toMatchObject({ code: 'worktree_custody_unknown' });
+  expect(started).toBe(0);
+});
+
+it('requires an Orca instance, repo identity, confined roots, and git membership', async () => {
+  const fs = { linkCheck: async () => 'ok', realpath: async (path: string) => path };
+  const host = {
+    root: 'C:/approved',
+    repoPath: 'C:/approved/task-lite/hydra',
+    rootAlias: 'approved',
+    repoId: 'repo_1',
+    requestName: () => 'managed-request',
+    gitWorktreeContains: async () => true,
+    fs,
+  };
+  const intent = { host_id: 'local', request_key: 'request_host_1' };
+  const tree = {
+    hostId: 'local',
+    repoId: 'repo_1',
+    displayName: 'managed-request',
+    identity: { instanceId: 'instance_1', executionHostId: 'local' },
+    path: 'C:/approved/task-lite/tree',
+    isMainWorktree: false,
+  };
+  expect((await source.verifyWorktree({ worktree: tree }, { intent, host })).instance).toBe(
+    'instance_1',
+  );
+  expect(
+    await source.verifyWorktree({ worktree: { ...tree, repoId: 'other' } }, { intent, host }),
+  ).toBeNull();
+  expect(
+    await source.verifyWorktree(
+      { worktree: { ...tree, path: 'C:/outside/tree' } },
+      { intent, host },
+    ),
+  ).toBeNull();
+  expect(
+    await source.verifyWorktree(
+      { worktree: tree },
+      {
+        intent,
+        host: {
+          ...host,
+          fs: {
+            ...fs,
+            linkCheck: async (path: string) => (path.endsWith('/tree') ? 'link' : 'ok'),
+          },
+        },
+      },
+    ),
+  ).toBeNull();
+});
+
+it('publishes bounded held coverage for every kind without a host action', async () => {
+  const sent: unknown[] = [];
+  const result = await source.collect(
+    {
+      docket: {
+        hostCoverage: async (row: unknown) => {
+          sent.push(row);
+        },
+      },
+      state: {},
+      signal: undefined,
+    },
+    {
+      inventory: async (kind: string) =>
+        kind === 'worktree' ? { complete: true, unmatched_count: 2 } : null,
+    },
+  );
+  expect(sent).toHaveLength(6);
+  expect(sent[0]).toMatchObject({
+    kind: 'worktree',
+    source: 'orca',
+    complete: true,
+    unmatched_count: 2,
+  });
+  expect(result.state.held).toBe(6);
+  expect(JSON.stringify(sent)).not.toMatch(/C:\\|command|title|prompt|environment/);
+});
+
+it('counts unmatched Orca incarnations without assigning them from workspace paths', async () => {
+  const root = 'C:/approved';
+  const docket = {
+    hostList: async () => ({
+      rows: [
+        {
+          id: 'rrg_1',
+          kind: 'worktree',
+          state: 'active',
+          custody: 'exact',
+          identity: { host: 'local', instance: 'instance_1', repo: { repo_id: 'repo_1' } },
+        },
+        {
+          id: 'rrg_2',
+          kind: 'worker',
+          state: 'active',
+          custody: 'exact',
+          identity: { dispatch: 'ctx_owned' },
+        },
+      ],
+      next_cursor: null,
+    }),
+  };
+  const common = { root, linkCheck: async () => 'ok', confined: async () => 'task-lite/tree' };
+  const trees = await source.inventoryWorktrees(
+    { docket },
+    {
+      ...common,
+      orcaList: async () => ({
+        ok: true,
+        result: {
+          worktrees: [
+            {
+              hostId: 'local',
+              repoId: 'repo_1',
+              path: 'C:/approved/task-lite/one',
+              identity: { instanceId: 'instance_1' },
+            },
+            {
+              hostId: 'local',
+              repoId: 'repo_1',
+              path: 'C:/approved/task-lite/two',
+              identity: { instanceId: 'instance_2' },
+            },
+          ],
+          truncated: false,
+          hostScope: { omittedHostIds: [] },
+        },
+      }),
+    },
+  );
+  expect(trees).toEqual({ complete: true, unmatched_count: 1 });
+  const workers = await source.inventoryWorkers(
+    { docket },
+    {
+      ...common,
+      orcaList: async (args: string[]) => ({
+        ok: true,
+        result: {
+          scope: { source: 'all' },
+          workers: args.includes('active')
+            ? [
+                {
+                  host: 'local',
+                  workspace: 'repo_1::C:/approved/task-lite/one',
+                  dispatchId: 'ctx_owned',
+                },
+                {
+                  host: 'local',
+                  workspace: 'repo_1::C:/approved/task-lite/two',
+                  dispatchId: 'ctx_unknown',
+                },
+              ]
+            : [],
+          nextCursor: null,
+        },
+      }),
+    },
+  );
+  expect(workers).toEqual({ complete: true, unmatched_count: 1 });
+});

@@ -237,7 +237,7 @@ export function defineRoute<K extends RouteId, E extends Env>(
       const actor =
         route.auth === 'bearer'
           ? uploadActor(deps, body)
-          : route.auth === 'token'
+          : route.auth === 'token' || route.auth === 'host'
             ? SYSTEM_ACTOR
             : via
               ? { ...OWNER_ACTOR, via }

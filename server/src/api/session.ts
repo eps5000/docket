@@ -258,6 +258,18 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 export interface TrustOptions {
   /** `DOCKET_PROTECTED_MODE=on`: the owner session is required (decision 32). */
   protectedMode: boolean;
+  hostReceiptKey?: string | null;
+}
+
+const HOST_ROUTE =
+  /^\/api\/resource-register\/(?:host-intents|host-list|[^/]+\/host-(?:receipt|outcome|renew|release)|coverage\/host-observation)$/;
+const HOST_HEADER = 'x-docket-host-capability';
+function hostRoute(c: Context): boolean {
+  return HOST_ROUTE.test(c.req.path);
+}
+function validHostCapability(c: Context, key: string | null | undefined): boolean {
+  const supplied = c.req.header(HOST_HEADER);
+  return !!key && key.length >= 32 && !!supplied && safeEqual(supplied, key);
 }
 
 /**
@@ -306,6 +318,14 @@ export function requireSession(
   trust: TrustOptions,
 ): MiddlewareHandler<ApiEnv> {
   return async (c, next) => {
+    if (hostRoute(c)) {
+      if (!validHostCapability(c, trust.hostReceiptKey))
+        return c.json(
+          errorBody('forbidden', 'Host receipt capability is unavailable or invalid.'),
+          403,
+        );
+      return next();
+    }
     c.header(CSRF_COOKIE_HINT_HEADER_NAME, sessions.cookieName(CSRF_COOKIE));
     const session = sessions.verify(sessionCookieValue(c, sessions));
     c.set('session', session);
@@ -363,6 +383,7 @@ export function requireCsrf(
   trust: TrustOptions,
 ): MiddlewareHandler<ApiEnv> {
   return async (c, next) => {
+    if (hostRoute(c)) return next();
     if (SAFE_METHODS.has(c.req.method) || c.req.path === UNLOCK_PATH) return next();
     if (!trust.protectedMode && !fromBrowser(c)) {
       c.set('via', {

@@ -192,6 +192,7 @@ describe('the real usage source under the runner', () => {
       'orca-audit',
       'orca-presence',
       'resource-cleanup',
+      'resource-register',
       'usage',
       'worktrees',
     ]);

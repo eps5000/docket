@@ -156,6 +156,7 @@ export function createApp(runtime: Runtime, { webRoot }: AppOptions): Hono {
       write: runtime.write,
       sessions: runtime.sessions,
       protectedMode: config.protectedMode,
+      hostReceiptKey: config.hostReceiptKey,
       services: runtime.services,
       bus: runtime.bus,
       streamKeepAliveMs: runtime.streamKeepAliveMs,
