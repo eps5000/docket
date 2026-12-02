@@ -23,11 +23,13 @@ export function heldResourceTriage(db: Db, now: string, scope = 'all'): HeldReso
       `
     SELECT rr.id, rr.item_id, rr.run_id, rr.kind, rr.hold_reason, rr.identity_key,
            i.epic_id, i.project_key,
-           COALESCE((SELECT MIN(e.at) FROM events e
+           COALESCE((SELECT MAX(e.at) FROM events e
              WHERE e.type = 'resource.register_changed'
                AND json_extract(e.data, '$.resource_id') = rr.id
                AND json_extract(e.data, '$.state') = 'unknown'
-               AND json_extract(e.data, '$.custody') = 'held'), rr.updated_at) AS hold_at
+               AND json_extract(e.data, '$.custody') = 'held'
+               AND json_extract(e.data, '$.action') IN ('identity_conflict', 'host_unknown', 'unknown')),
+             rr.updated_at) AS hold_at
     FROM resource_register rr
     JOIN items i ON i.id = rr.item_id JOIN runs r ON r.id = rr.run_id
     WHERE rr.state = 'unknown' AND rr.custody = 'held'

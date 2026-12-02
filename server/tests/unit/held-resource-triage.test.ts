@@ -54,7 +54,12 @@ function fixture() {
       item_id: 'RCP-17',
       project_key: 'RCP',
       summary: 'Resource rrg_held_owner: held',
-      data: { resource_id: 'rrg_held_owner', action: 'hold', state: 'unknown', custody: 'held' },
+      data: {
+        resource_id: 'rrg_held_owner',
+        action: 'host_unknown',
+        state: 'unknown',
+        custody: 'held',
+      },
     }),
   );
   d.sql.prepare('UPDATE events SET at = ? WHERE seq = ?').run(holdAt, holdSeq);
@@ -160,6 +165,39 @@ describe('DKT-203 held resource owner routing', () => {
       ).toBe(false);
       expect(f.route().owner_actions).toEqual([]);
       expect(f.route().handled_by_others).toEqual([]);
+    } finally {
+      await f.d.cleanup();
+    }
+  });
+
+  it('starts the 24-hour clock at the latest hold transition', async () => {
+    const f = fixture();
+    try {
+      f.d.write(SYSTEM_ACTOR, (w) =>
+        w.event({
+          type: 'resource.register_changed',
+          item_id: 'RCP-17',
+          project_key: 'RCP',
+          summary: 'Resource rrg_held_owner: host_unknown',
+          data: {
+            resource_id: 'rrg_held_owner',
+            action: 'host_unknown',
+            state: 'unknown',
+            custody: 'held',
+          },
+        }),
+      );
+      f.present();
+      f.note();
+      expect(f.route().owner_actions).toEqual([]);
+      expect(f.route().handled_by_others).toEqual([]);
+      const oldEnough = new Date(Date.parse(f.now) - 24 * 60 * 60_000 - 60_000).toISOString();
+      f.d.sql
+        .prepare(
+          "UPDATE events SET at = ? WHERE type = 'resource.register_changed' AND summary = ?",
+        )
+        .run(oldEnough, 'Resource rrg_held_owner: host_unknown');
+      expect(f.route().owner_actions).toHaveLength(1);
     } finally {
       await f.d.cleanup();
     }
