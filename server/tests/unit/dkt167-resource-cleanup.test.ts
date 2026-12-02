@@ -329,6 +329,29 @@ describe('DKT-177 register custody pruner', () => {
       expect(f.docket.hostRelease).not.toHaveBeenCalled();
     },
   );
+
+  it('reports a held worker even when its worktree is still active', async () => {
+    const f = registeredFixture();
+    f.registerWorker.custody = 'held';
+    const result = await collect(
+      {
+        settings: { register_targets: [f.registerWorker, f.registerTree] },
+        state: {},
+        signal: new AbortController().signal,
+        docket: f.docket,
+      },
+      { root: f.root, ports: f.ports },
+    );
+    expect(result.records).toContainEqual(
+      expect.objectContaining({
+        key: f.registerWorker.resource_id,
+        state: 'triage',
+        reason: 'register_custody_unproven',
+      }),
+    );
+    expect(f.ports.release).not.toHaveBeenCalled();
+    expect(f.ports.remove).not.toHaveBeenCalled();
+  });
 });
 
 function fixture() {

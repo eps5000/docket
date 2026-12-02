@@ -879,8 +879,16 @@ export async function collect({ settings, state, log, signal, docket }, options 
     if (isRegistered) {
       if (
         target.kind === 'worker' &&
+        target.custody === 'exact' &&
+        target.state === 'active' &&
+        !target.pending_transfer_key &&
         registered.some(
-          (r) => r.kind === 'worktree' && r.run_id === target.run_id && r.state === 'active',
+          (r) =>
+            r.kind === 'worktree' &&
+            r.run_id === target.run_id &&
+            r.state === 'active' &&
+            r.custody === 'exact' &&
+            !r.pending_transfer_key,
         )
       )
         continue;
