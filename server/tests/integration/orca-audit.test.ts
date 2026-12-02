@@ -621,6 +621,8 @@ describe('Docket dispatch resource reconciliation', () => {
       fileSha: (path) => sha256File(join(d.server.runtime.config.paths.docs, path)),
     });
     expect(result).toMatchObject({ deleted: 160, anchors: 160 });
+    expect(result.candidate_first_seq).toBeGreaterThan(readAuditMarker(d.sql)!.cutover_seq);
+    expect(result.candidate_last_seq).toBeGreaterThanOrEqual(result.candidate_first_seq!);
     const after = d.row<{ n: number; bytes: number }>(
       "SELECT count(*) AS n, coalesce(sum(length(summary)+length(data)),0) AS bytes FROM events WHERE type='run.status_updated' AND json_extract(data,'$.source')='orca-audit'",
     );
@@ -629,7 +631,7 @@ describe('Docket dispatch resource reconciliation', () => {
     ).bytes;
     expect(after.n).toBe(160);
     console.log(
-      `160-target >14-day replay: detail_before=${before.n}, anchors_after=${after.n}, deleted=${result.deleted}, payload_before_bytes=${before.bytes}, payload_after_bytes=${after.bytes}, dbstat_before_bytes=${beforeDbstat}, dbstat_after_bytes=${afterDbstat}, archive_bytes=${proof.archive_bytes}, strict_15_day_ceiling=${51 * 1_440 * 15}`,
+      `160-target >14-day replay: cutover=${readAuditMarker(d.sql)!.cutover_seq}, candidates=${result.candidate_first_seq}..${result.candidate_last_seq}, detail_before=${before.n}, anchors_after=${after.n}, deleted=${result.deleted}, payload_before_bytes=${before.bytes}, payload_after_bytes=${after.bytes}, dbstat_before_bytes=${beforeDbstat}, dbstat_after_bytes=${afterDbstat}, archive_bytes=${proof.archive_bytes}, strict_15_day_ceiling=${51 * 1_440 * 15}`,
     );
   });
 
@@ -725,7 +727,7 @@ describe('Docket dispatch resource reconciliation', () => {
       "SELECT coalesce(sum(length(summary)+length(data)),0) AS bytes FROM events WHERE json_extract(data, '$.source')='orca-audit'",
     );
     console.log(
-      `audit compaction: detail_before=3, anchors_after=1, deleted=${result.deleted}, payload_bytes_after=${size.bytes}, archive_bytes=${proof.archive_bytes}, archive_sha256=${proof.archive_sha256}`,
+      `audit compaction: cutover=${marker.cutover_seq}, candidates=${result.candidate_first_seq}..${result.candidate_last_seq}, detail_before=3, anchors_after=1, deleted=${result.deleted}, payload_bytes_after=${size.bytes}, archive_bytes=${proof.archive_bytes}, archive_sha256=${proof.archive_sha256}, items=${proof.checksums.items.count}/${proof.checksums.items.sha256}, events=${proof.checksums.events.count}/${proof.checksums.events.sha256}, documents=${proof.checksums.documents.count}/${proof.checksums.documents.sha256}`,
     );
     post([record({ terminal_state: 'active' })]);
     d.clock.advance(15 * 86_400_000);
