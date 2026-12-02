@@ -61,6 +61,8 @@ import { endedAt, parseJson } from './recovery-model.js';
 
 const SETTING_KEY = 'usage_source';
 const SEEN_KEY = 'usage_helper_seen_at';
+/** Latest pass state lets the report distinguish a partial scan from complete zero use. */
+const PASS_KEY = 'usage_helper_pass';
 /** Unlinked turns looked at again on each sync. */
 const RELINK_LIMIT = 5000;
 
@@ -613,6 +615,13 @@ export function createUsageService(deps: ServiceDeps): UsageService {
         JSON.stringify(next.coordinator_folders) !== JSON.stringify(was.coordinator_folders);
       if (next.enabled === was.enabled && !foldersChanged) return settingsView(w.db, w.now);
       writeSettingValue(w.db, SETTING_KEY, next, w.now);
+      // A disabled interval or a changed folder set breaks continuous coverage.
+      writeSettingValue(
+        w.db,
+        PASS_KEY,
+        { at: w.now, state: 'partial', backlog_files: null, coverage_start_at: null },
+        w.now,
+      );
       if (foldersChanged) {
         const paths = [
           ...was.coordinator_folders.map((f) => normalizeWorkspace(f.path)),
@@ -707,6 +716,31 @@ export function createUsageService(deps: ServiceDeps): UsageService {
           relink(db, attribution, "link = 'unlinked'");
           // "Last read" is the last pass that finished, so a failing helper can't look healthy.
           if (run.ok && !run.partial) writeSettingValue(db, SEEN_KEY, r.now, r.now);
+          const previousPass = readSettingValue(db, PASS_KEY) as {
+            coverage_start_at?: string | null;
+          } | null;
+          const complete = run.ok && !run.partial && run.coverage_complete === true;
+          writeSettingValue(
+            db,
+            PASS_KEY,
+            {
+              at: r.now,
+              backlog_files: run.backlog_files ?? null,
+              coverage_start_at: run.partial
+                ? (previousPass?.coverage_start_at ?? null)
+                : complete
+                  ? (previousPass?.coverage_start_at ?? r.now)
+                  : null,
+              state: run.partial
+                ? 'partial'
+                : !run.ok
+                  ? 'failed'
+                  : complete
+                    ? 'complete'
+                    : 'partial',
+            },
+            r.now,
+          );
         })
         .immediate();
       return out;

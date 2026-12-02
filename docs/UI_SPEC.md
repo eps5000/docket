@@ -2,7 +2,7 @@
 
 Status: ready to build, 2026-11-07. This is the screen-by-screen contract for the web UI. Read it together with [BUILD_SPEC.md](BUILD_SPEC.md), which covers data, rules and API.
 
-**Decision 67 update (2026-11-24):** Release replaces the earlier inferred or marked "finish line" everywhere. Every epic receives a Release when created; it is always shown as the final Map column. Older finish-line wording in this document is superseded by §5.47 of BUILD_SPEC and the decision 67 notes in §6.2.5 and §6.3.4.
+**Decision 67 update (2026-11-24):** Release replaces the earlier inferred or marked "finish line" everywhere. DKT-151 (BUILD_SPEC §5.47): an epic created from then on gets no Release ticket and releases on itself; an epic that still has a Release ticket shows it as the final Map column, and one without has no Release column. Older finish-line wording in this document is superseded by §5.47 of BUILD_SPEC and the decision 67 notes in §6.2.5 and §6.3.4.
 
 **References:**
 - **Visual reference:** [design/prototype.html](../design/prototype.html) (revision 22). Its CSS is the source for every token and measurement here. Copy its token block into `web/src/styles/tokens.css` unchanged.
@@ -242,6 +242,16 @@ The item page adds "Open blockers: RCP-12 (needs merge), RCP-14" in plain text, 
 - **agent:** `client · label`. Omitted where the agent has its own column (Agents) or its own line;
 - segments are omitted, never left empty, and a wrapped line never starts with "·".
 
+**Activity lines** (DKT-135; DKT-133 `status-cards.md` v2, variant A; BUILD_SPEC §5.51). A Work card, List row, map card and the agent bar show one server reading (`CardActivity`, built in `server/src/domain/work-card-activity.ts`) as at most two lines under the card's identity and status. The web formats ages and clocks and never re-classifies; workflow status stays on its own row.
+- **Line 1:** the action or wait in words: "Live · Implementing", "Waiting for PR CI · 12m", "Waiting on producer", "On hold · coordinator", "Queued · after GF-370", "Blocked · blocker loop", "Blocked · pickup missed", "Blocked · run failed", "Waiting on owner review", or "Current activity unknown". The primary line never says only "reported" (FR-003).
+- **Line 2:** the source and its age, then the next event or actor: "Orca 42s · next 14:40", "GitHub 45s · check-in 14:40", "Agent claim 8m · check-in late", "Docket 4m · producer next", "No fresh source · producer next". Sources: *Session* and *Orca* are observations; *Agent claim* and *Coordinator* are declarations; *Docket* is Docket's own record (a park, a dependency, this reading); *GitHub* is the newest exact workflow observation.
+- **Order:** a held project or decision and a Blocked dependency first; then the run's own problem: DKT-136's `missed_pickup` and `failed_run` Problems read Blocked with their triage owner ("Docket 6m · producer checking", "coordinator checking" or "owner next", from BUILD_SPEC §5.53's route), and an overdue check-in reads "check-in late"; a deliberate hold (parked or asking the owner); a Queued dependency; then the run's activity: live, a declared wait inside its check-in, or unknown.
+- **Live mark:** the green dot, pulsing except under reduced motion, only on *live*, which needs a fresh same-session signal or Orca presence. A declaration, a claim, a parked or ended run, a report from another session and a pending CI run never show it (FR-002).
+- **Details:** a labelled *Details* button beside the card's link or button, never inside it (accessible name "Details: evidence for GF-370"). Click, tap, Enter or Space toggles it (`aria-expanded`); Escape closes it and returns focus; a click outside closes it. Its region lists the status and classification, each observation and report with its source and exact time, the declaration and check-in, the dependency, any conflict (shown as a discrepancy, never blended), the producer action when a check-in is overdue, the next actor, the GitHub state ("CI details unavailable" when the source is out of date) and when Docket checked. On the map it opens over the map; on List rows and the agent bar it opens in place.
+- **Epics:** an epic's card and agent bar show its own reading only while it has a lead (its producer's run), with *Details* beside the card; without one there is no reading, and a live ticket shows under "Child progress".
+- **Fitting 200px:** line 1's phrase is at most 24 characters with its prefix ("On hold · your answer", "Blocked · ask the owner"); Blocked reasons use short card words, and Details keeps the full label. Each line is made of whole segments: the plain activity, or the source and age, first, then "· 12m" or "· check-in 14:40". On the map card each line is one row (11px), and a trailing segment that doesn't fit drops whole, never mid-word, and stays listed in Details. Board and List lines wrap instead.
+- **Map card:** with a reading, the lines replace the run-state label in the status row, and the *Details* button sits at the card's bottom right inside its measured height. Board and List cards keep the CI progress phrase below the lines when the agent isn't observed live, and the exact GitHub links beside the card. Label-page maps keep the run-state label (they carry no item waits).
+
 **Provenance:**
 
 | Badge | Style |
@@ -391,6 +401,10 @@ Definitions are in BUILD_SPEC §5.34. **With the source off none of this renders
 - Both actions toast with Undo. Focus moves to the action that replaced the button, or to the page when there's none.
 - Parked runs show the existing "Held by your decision" line. A pause adds nothing to the Needs you badge.
 
+### 6.1e Delivery report (`/reports/delivery`; DKT-138)
+
+Overview links to a separate report screen. Choose one project, a UTC **From** day and an exclusive **Before** day, then Show report. The URL carries the selection; a future Before shows the effective end at now. Sections are Tickets, Activity, Token use, Pull requests and CI runs; every section shows its source state and freshness or a named reason it is unavailable. PR and CI say that DKT-168 will add their measures. The ticket table links to each item's Activity and shows Ready/Done event sequence numbers, timestamps, duration, open censoring and clock skew. Canceled attempts are counted separately with their Ready and cancellation evidence. Activity shows a disjoint observed/wait/unknown sum, conflict evidence and the interval's source event numbers. Token use shows four kinds, linked/overhead/unlinked counts over collected turns, estimated collector backlog and a bounded source-record table. Off, zero-turn, unfinished or earlier-than-known collection says totals unavailable. Tables scroll on narrow screens, remain keyboard reachable, and use text rather than color alone in light and dark themes.
+
 ### 6.2 Work (`/work`)
 - **Header row:** h1 "Work", and on the right a segmented control: Board | List | Map | Timeline.
 - **Filter row** (Board, List and Map; Timeline uses the same epic and label scope, and none of the status filters). Owner feedback from the Gameflow pilot (B43): the old row of seven chips wasn't what the owner reached for, so three quick filters stay on the row and the rest moved into a menu:
@@ -435,7 +449,7 @@ A `ProgressMap` of the filtered set, titled "Outside this view". When no epic or
 
 #### 6.2.5 Pick next epic (decision 54; BUILD_SPEC §5.38)
 
-**Decision 67:** every epic has one Release ticket made during shaping. Its row names that ticket, how many other tickets it waits for and its open bugs. There is no finish-line selection or "No finish line" state. An unready Release keeps an epic in Not ready to start, as any unready child does.
+**Decision 67:** an epic with a legacy Release ticket names that ticket in its row, how many other tickets it waits for and its open bugs; an epic releasing on itself (DKT-151) has no Release ticket to name. There is no finish-line selection or "No finish line" state. An unready Release keeps an epic in Not ready to start, as any unready child does.
 
 - **Where:** a **Pick next epic** button in Work's header with one project chosen opens `/projects/:key/next-epic`. With All projects there's no button.
 - **The limit,** once, under the h1: "Based on dependencies recorded in Docket."
@@ -493,7 +507,8 @@ A `ProgressMap` of the filtered set, titled "Outside this view". When no epic or
 **Agent bar** (B20), directly under the header, on every tab, so the coordination state is never a tab away. A `section` labelled "Lead agent".
 - **With a lead:** one line: the lead's `RunLine` (`state · client · label`) · "last signal 40s ago" · "step 2/4" (the step it's on, its text in `title`) · the worktree's `WorkspaceStateChip`, then at the right *Release lead claim…* (stale or parked lead on a ticket; any active lead on an Epic, including Planning or Ready) and *Copy resume note* (stale or parked). The producer's lead is visible while the Epic stays Planning or Ready. A first non-Exploration ticket start also moves a Ready Epic to In progress only when the epic's full start gate passes; otherwise the ticket starts while the Epic remains unstarted, with the DKT-122 warning for an active child run. These are the Lead and runs actions (§6.3.2), the same code and dialog.
 - **Parked lead:** a second line, "Parked: waiting on the coordinator since 10:57" (or "waiting on RCP-12", "a person", "until …"; a day and time once it's over 24 h), with the park's own reason in `title`, plus a "Ready to resume" chip when it can.
-- **No lead:** nothing, except a quiet dashed "No agent on this" while the item is In progress (its run failed, or was released). Epics use the same bar so a producer can be handed to another provider mid-epic.
+- **Activity lines (DKT-135):** under the first line, the item's two activity lines (§5) with *Details* open in place, the same reading as its Work and map cards.
+- **No lead:** nothing, except a quiet dashed bar while the item is In progress (its run failed, or was released) or in Review: the activity lines ("Blocked · run failed", "Current activity unknown · No agent on this", "Waiting on owner review"), or "No agent on this" without them. A Ready item's Queued, Blocked or Held wait stays in its banners. Epics use the same bar so a producer can be handed to another provider mid-epic.
 - It updates in place from the live stream without moving focus. A polite live region announces only a change of run state ("claude · orca-w4 is stale on RCP-17."), never the ages ticking.
 - Activity → Lead and runs stays: it is the full run history.
 
@@ -621,7 +636,7 @@ Every dependency stays listed (decision 60). A link the epic's map hides as impl
 
 Each drawn blocking arrow exposes its link reason on hover; older links say "no reason given". Relates links remain in the ticket's Dependencies list, not the blocking map.
 
-**Decision 67:** an epic's Release sits alone in the last column, after the Bugs column, outside dependencies and waves. Its card says Release and the remaining ticket and bug counts; automatic dependencies create no arrows. Exploration, Design, Implementation, Bug and Release use distinct type icons; an intermediate Implementation rollout says Rollout in words. Work → Map and label maps keep their ordinary layouts.
+**Decision 67:** an epic's legacy Release ticket sits alone in the last column, after the Bugs column, outside dependencies and waves; an epic releasing on itself (DKT-151) has no Release column. Its card says Release and the remaining ticket and bug counts; automatic dependencies create no arrows. Exploration, Design, Implementation, Bug and Release use distinct type icons; an intermediate Implementation rollout says Rollout in words. Work → Map and label maps keep their ordinary layouts.
 Used on the epic Map tab, label pages and Work → Map.
 
 - **Header:**
@@ -1034,7 +1049,7 @@ On success, go to the page that was requested.
 
 ### 6.9 Dialogs
 - **Quick capture (+ New item):**
-  - fields: Title (required, focused), Type (Implementation default; Release is created with its epic and is not offered), Project (the current scope, else the first project), Epic (optional; prefilled and fixed when opened from *+ New item in this epic*), Notes;
+  - fields: Title (required, focused), Type (Implementation default; Release is not offered: an epic releases on itself, DKT-151), Project (the current scope, else the first project), Epic (optional; prefilled and fixed when opened from *+ New item in this epic*), Notes;
   - *Create* puts the item in Inbox and opens it. From an epic, you stay on the epic and get a toast "RCP-31 added to Pantry";
   - empty title: toast "Give it a title" and focus the title.
 - **Command palette:** an input "Search items, IDs, labels or views…", then grouped results. The "Go to" views are Needs you, Work, Timeline (Work), Agents, and Settings: projects and connections.

@@ -21,6 +21,7 @@ function withQuery(path: string, query: Record<string, string | number | undefin
 export const paths = {
   /** Overview (decision 43), which holds the Needs you section. */
   overview: () => '/',
+  deliveryReport: () => '/reports/delivery',
   needsYou: () => '/',
   /** The list behind an Overview number that no Work filter can show. */
   overviewList: (metric: OverviewMetric, window?: OverviewWindow) =>

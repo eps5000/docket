@@ -92,19 +92,11 @@ const ready = async (type: string, title: string, extra: Record<string, unknown>
 };
 const statusOf = async (id: string) =>
   ((await ok(producer, 'get_item', { id, view: 'summary' })).item as { status: string }).status;
-const readyRelease = async (epic: string) => {
-  const found = await ok(producer, 'search_items', { project: 'RCP', epic, type: ['Release'] });
-  const release = (found.items as { id: string }[])[0]!.id;
-  await ok(producer, 'set_status', { id: release, status: 'planning' });
-  await ok(producer, 'declare_shared_changes', { id: release, none: true });
-  await ownerReady(release);
-};
 
 test('a bug and a story added mid-flight are untriaged in the digest, marked everywhere, and hold the epic open', async ({
   ownerPage: page,
 }) => {
   const epic = await ready('Epic', 'Synthetic offline sync');
-  await readyRelease(epic);
   const first = await ready('Task', 'Synthetic sync queue', { epic });
   await ok(producer, 'claim_lead', { id: epic, agent_label: 'e2e-producer' });
   await ok(worker, 'claim_lead', { id: first, agent_label: 'e2e-worker' });

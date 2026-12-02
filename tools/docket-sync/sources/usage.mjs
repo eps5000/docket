@@ -334,7 +334,8 @@ async function findLogs(root, client, limits, out, io) {
     let entries;
     try {
       entries = await io.opendir(dir);
-    } catch {
+    } catch (error) {
+      if (error?.code !== 'ENOENT') complete = false;
       continue;
     }
     try {
@@ -460,12 +461,14 @@ export async function collect(ctx, options = {}) {
       else pending.delete(id);
     }
   };
+  let statComplete = true;
   const statBatch = async (batch) =>
     Promise.all(
       batch.map(async ({ file, id }) => {
         try {
           return { file, id, info: await io.stat(file.path) };
         } catch {
+          statComplete = false;
           return { file, id, info: null };
         }
       }),
@@ -537,6 +540,17 @@ export async function collect(ctx, options = {}) {
   });
   return {
     records: out,
+    backlog_files:
+      Math.max(0, regular.length - scanned) +
+      pending.size +
+      work.filter(({ id, size }) => (files[id]?.o ?? 0) < size).length,
+    coverage_complete:
+      listed &&
+      statComplete &&
+      !signal?.aborted &&
+      scanned >= regular.length &&
+      pending.size === 0 &&
+      work.every(({ id, size }) => files[id]?.o >= size),
     state: {
       v: 1,
       files,

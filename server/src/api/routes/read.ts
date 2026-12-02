@@ -26,6 +26,10 @@ export function readRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
     services.views.overviewItems(read, query),
   );
 
+  defineRoute(api, 'delivery.get', deps, ({ services, read, query }) =>
+    services.delivery.get(read, query),
+  );
+
   // Decision 48: one day's brief.
   defineRoute(api, 'brief.get', deps, ({ services, read, query }) =>
     services.views.brief(read, query),

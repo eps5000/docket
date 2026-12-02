@@ -1,0 +1,80 @@
+.tl .delivery-report {
+  display: grid;
+  gap: 16px;
+  max-width: 1150px;
+}
+.tl .delivery-report h1,
+.tl .delivery-report h2,
+.tl .delivery-report p {
+  margin: 0;
+}
+.tl .delivery-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+.tl .delivery-controls label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.tl .delivery-controls select,
+.tl .delivery-controls input {
+  min-height: 36px;
+  padding: 5px 8px;
+  color: inherit;
+  background: var(--surface, transparent);
+  border: 1px solid var(--line, currentColor);
+  border-radius: 6px;
+}
+.tl .delivery-controls button {
+  min-height: 36px;
+}
+.tl .delivery-report .card {
+  display: grid;
+  gap: 12px;
+}
+.tl .delivery-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.tl .delivery-stats > div {
+  display: grid;
+  min-width: 130px;
+  gap: 2px;
+}
+.tl .delivery-stats strong {
+  font-size: 22px;
+}
+.tl .delivery-stats span,
+.tl .delivery-report small {
+  font-size: 12px;
+  color: var(--muted, inherit);
+}
+.tl .delivery-report small {
+  display: block;
+  font-weight: 400;
+}
+.tl .delivery-report table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.tl .delivery-report th,
+.tl .delivery-report td {
+  text-align: left;
+  vertical-align: top;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line, #aaa);
+}
+.tl .delivery-report caption {
+  text-align: left;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.tl .delivery-report table a {
+  text-decoration: underline;
+}

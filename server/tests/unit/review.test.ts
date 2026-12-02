@@ -14,7 +14,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { In } from '../../src/domain/contracts.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
-import { startDomain, type Domain } from '../us1-helpers.js';
+import { emptyPostmortem, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 import {
   commit,
   decide,
@@ -640,9 +640,22 @@ describe('decision outcomes', () => {
 
   it("an epic-level packet doesn't close an epic with open children", () => {
     const epic = newTicket(d, { type: 'Epic', title: 'Planner v2' });
-    newTicket(d, { epic: epic.id, title: 'Child' });
+    // DKT-151: the epic releases on itself, so it reaches Review with its gates passing;
+    // a ticket added during the review then holds it.
+    forceStatus(d, epic.id, 'progress');
+    emptyPostmortem(d, epic.id);
     declare(d, epic, ['Walk through the whole feature.']);
     const p = submit(d, epic);
+    d.write(epic.agent, (w, s) =>
+      s.items.create(w, {
+        project: 'RCP',
+        type: 'Task',
+        title: 'Child',
+        status: 'planning',
+        priority: 2,
+        epic: epic.id,
+      } as In<'create_item'>),
+    );
     const hr = hrOf(d, epic.id);
     const out = decide(d, epic.id, p.round, [{ hr_item_id: hr[0]!.id, kind: 'approve' }]);
     expect(out.outcome).toBe('progress');

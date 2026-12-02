@@ -50,7 +50,7 @@ export const IN_FLIGHT_STATUSES = [
 
 /**
  * Ticket types by kind of work (owner decision 67; BUILD_SPEC §5.47). Epic holds
- * tickets; every epic has exactly one Release, its closing ticket.
+ * tickets; an epic releases on itself, or through its legacy Release ticket (DKT-151).
  */
 export const ITEM_TYPES = [
   'Epic',

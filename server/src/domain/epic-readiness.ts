@@ -550,17 +550,7 @@ export function assertEpicReady(db: Db, item: Pick<ItemRow, 'id' | 'type' | 'sta
   if (item.type !== 'Epic' || (item.status !== 'ready' && item.status !== 'planning')) return;
   const unshaped = unshapedByEpic(db, [item.id]).get(item.id);
   if (unshaped && unshaped.length > 0) throw epicNotReady(item, unshaped);
-  // Decision 67: an epic can't start without its Release.
-  const release = db.sqlite
-    .prepare("SELECT 1 FROM items WHERE epic_id = ? AND type = 'Release' AND archived_at IS NULL")
-    .get(item.id);
-  if (!release) {
-    throw new ToolError(
-      'epic_not_ready',
-      `Epic ${item.id} can't start: it has no Release, the ticket that closes it. Create one with create_item type Release and epic ${item.id}.`,
-      { details: { epic: item.id, unshaped: [], release: null } },
-    );
-  }
+  // DKT-151 FR-008: no Release ticket needed; an epic without one releases on itself.
 }
 
 /** The shared gate for explicit and opportunistic first-ticket epic starts. */

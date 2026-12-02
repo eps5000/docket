@@ -1,10 +1,11 @@
 /**
- * B84, every epic has one Release (owner decision 67), with synthetic text
- * only: created with the epic, kept while the epic is open, waiting for every
- * other ticket in the epic with no links (tickets added mid-epic included),
- * the gates before Review and Done, the epic closing with it, links refused,
- * the finish-wait wording, what the views and agents read, and the migration
- * of existing epics (converted, generated, ambiguous).
+ * B84, an epic's legacy Release ticket (owner decision 67), with synthetic text
+ * only. DKT-151 stopped creating them (dkt151-epic-release covers epics that
+ * release on themselves), so each epic here gets one inserted as Docket
+ * generated it: kept while the epic is open, waiting for every other ticket in
+ * the epic with no links (tickets added mid-epic included), the gates before
+ * Review and Done, the epic closing with it, links refused, the finish-wait
+ * wording, and what the views and agents read.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
@@ -12,7 +13,6 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { renderResult, type ItemType, type Status } from '@docket/shared';
-import { ensureReleases, DOCKET_ACTOR } from '../../src/domain/release-migration.js';
 import { releaseGates } from '../../src/domain/release.js';
 import { BlockIndex } from '../../src/domain/model.js';
 import type { Actor } from '../../src/domain/write.js';
@@ -24,6 +24,7 @@ import {
   startDomain,
   type Domain,
 } from '../us1-helpers.js';
+import { legacyRelease } from '../release-helpers.js';
 import { decide, hrOf, owner, packetArgs } from '../us3-helpers.js';
 
 const cleanupTool = await import(
@@ -62,6 +63,8 @@ const create = (
     }),
   );
   declareNone(d, id);
+  // DKT-151: an epic gets no Release now; these tests cover the legacy ones.
+  if (type === 'Epic') legacyRelease(d.server.runtime.write, id);
   if (opts.status && opts.status !== 'planning') forceStatus(d, id, opts.status);
   return id;
 };
@@ -111,55 +114,7 @@ function epicWithRelease() {
   return { epic, release, a, b };
 }
 
-describe('one Release per epic, created with it', () => {
-  it('creating an epic creates "Release <title>" in Inbox, generated, with the epic’s priority', () => {
-    const { id: epic } = d.write(planner, (w, s) =>
-      s.items.create(w, {
-        project: 'TST',
-        type: 'Epic',
-        title: 'Synthetic search',
-        priority: 1,
-        status: 'inbox',
-      }),
-    );
-    const release = d.row<{
-      id: string;
-      title: string;
-      status: string;
-      priority: number;
-      type_info: string;
-    }>(
-      "SELECT id, title, status, priority, type_info FROM items WHERE epic_id = ? AND type = 'Release'",
-      epic,
-    );
-    expect(release).toMatchObject({
-      title: 'Release Synthetic search',
-      status: 'inbox',
-      priority: 1,
-    });
-    expect(JSON.parse(release.type_info)).toEqual({ generated: true });
-    const event = d.row<{ summary: string }>(
-      "SELECT summary FROM events WHERE item_id = ? AND type = 'item.created'",
-      release.id,
-    );
-    expect(event.summary).toBe(
-      `Docket created ${release.id} Release Synthetic search, the Release of epic ${epic}`,
-    );
-  });
-
-  it("the owner's quick capture of an epic creates its Release too", () => {
-    const res = owner<{ id: string }>(d, (w, s) =>
-      s.items.create(w, {
-        project: 'TST',
-        type: 'Epic',
-        title: 'Synthetic owner epic',
-        priority: 2,
-        status: 'inbox',
-      }),
-    );
-    expect(releaseOf(res.id)).toBeDefined();
-  });
-
+describe('a legacy Release, kept with its epic', () => {
   it('can be renamed, but not canceled, archived, moved out or retyped while the epic is open', () => {
     const { epic, release } = epicWithRelease();
     d.write(planner, (w, s) =>
@@ -226,65 +181,6 @@ describe('one Release per epic, created with it', () => {
     const r2 = releaseOf(two)!;
     owner(d, (w, s) => s.archive.cancel(w, { id: two, expected_version: version(two) }));
     expect(status(r2)).toBe('canceled');
-  });
-
-  it('a second Release is refused, unless it replaces an untouched generated one', () => {
-    const epic = create('Epic', { status: 'ready' });
-    const generated = releaseOf(epic)!;
-    const mine = create('Release', { epic, title: 'Release the synthetic beta' });
-    expect(releaseOf(epic)).toBe(mine);
-    expect(
-      d.row(
-        'SELECT status, archived_at IS NOT NULL AS archived FROM items WHERE id = ?',
-        generated,
-      ),
-    ).toEqual({
-      status: 'canceled',
-      archived: 1,
-    });
-    const err = d.fails(
-      planner,
-      (w, s) =>
-        s.items.create(w, {
-          project: 'TST',
-          type: 'Release',
-          title: 'Another',
-          priority: 2,
-          status: 'inbox',
-          epic,
-        }),
-      'validation',
-    );
-    expect(err.message).toContain(`already has its Release, ${mine}`);
-  });
-
-  it('a Release needs an epic', () => {
-    const err = d.fails(
-      planner,
-      (w, s) =>
-        s.items.create(w, {
-          project: 'TST',
-          type: 'Release',
-          title: 'Loose',
-          priority: 2,
-          status: 'inbox',
-        }),
-      'validation',
-    );
-    expect(err.message).toContain('A Release closes an epic: pass epic.');
-  });
-
-  it("an epic can't start without a Release", () => {
-    const epic = create('Epic', { status: 'ready' });
-    d.sql
-      .prepare("UPDATE items SET archived_at = '2026-11-24T08:00:00.000Z' WHERE id = ?")
-      .run(releaseOf(epic));
-    const err = d.fails(
-      worker,
-      (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }),
-      'epic_not_ready',
-    );
-    expect(err.message).toContain('it has no Release');
   });
 });
 
@@ -861,132 +757,5 @@ describe('what the views and agents read', () => {
     expect(digest.blocked.rows.map((r) => r.id)).not.toContain(release);
     const text = renderResult('get_digest', digest, { now: d.clock.now() });
     expect(text).toContain(`- ${epic} Release ${release} waits on 1 bug: ${bug}`);
-  });
-});
-
-describe('giving existing epics their Release (the migration)', () => {
-  /** An epic from before decision 67: inserted directly, with no Release. */
-  const oldEpic = (title: string, statusValue: Status = 'progress') => {
-    const id = `TST-${d.row<{ n: number }>("SELECT next_seq AS n FROM projects WHERE key = 'TST'").n}`;
-    d.sql.prepare("UPDATE projects SET next_seq = next_seq + 1 WHERE key = 'TST'").run();
-    const t = d.clock.now().toISOString();
-    d.sql
-      .prepare(
-        `INSERT INTO items (id, project_key, type, title, status, priority, version, created_at, updated_at)
-         VALUES (?, 'TST', 'Epic', ?, ?, 2, 1, ?, ?)`,
-      )
-      .run(id, title, statusValue, t, t);
-    return id;
-  };
-  const link = (from: string, to: string) =>
-    d.write(planner, (w, s) => s.links.link(w, { from, to, type: 'blocks' }));
-  const migrate = () =>
-    d.server.runtime.write.run(
-      { actor: DOCKET_ACTOR, operation: 'test.release_migration', args: {} },
-      (w) => ensureReleases(w),
-    ).result;
-
-  it('converts the ticket marked as the finish line, drops its links in the epic and clears the mark', () => {
-    const epic = oldEpic('Synthetic import');
-    const a = create('Story', { epic, status: 'done' });
-    const r = create('Task', { epic, status: 'ready', title: 'Ship the synthetic import' });
-    link(a, r);
-    d.sql.prepare('UPDATE items SET finish_line = ? WHERE id = ?').run(r, epic);
-    expect(migrate()).toEqual({ converted: [epic], generated: [], ambiguous: [] });
-    expect(d.row('SELECT type, type_info FROM items WHERE id = ?', r)).toEqual({
-      type: 'Release',
-      type_info: '{"original":"Implementation"}',
-    });
-    expect(d.rows('SELECT id FROM links WHERE to_id = ?', r)).toEqual([]);
-    expect(
-      d.row<{ finish_line: string | null }>('SELECT finish_line FROM items WHERE id = ?', epic)
-        .finish_line,
-    ).toBeNull();
-    expect(
-      d.row<{ summary: string }>(
-        "SELECT summary FROM events WHERE item_id = ? AND type = 'item.updated' ORDER BY seq DESC LIMIT 1",
-        r,
-      ).summary,
-    ).toBe(`Docket made ${r} the Release of epic ${epic}: it was marked as the finish line`);
-  });
-
-  it('converts the one open ticket titled "Release …"', () => {
-    const epic = oldEpic('Synthetic billing');
-    create('Implementation', { epic, status: 'ready' });
-    const r = create('Implementation', {
-      epic,
-      status: 'inbox',
-      title: 'Release: synthetic billing v1',
-    });
-    expect(migrate().converted).toEqual([epic]);
-    expect(releaseOf(epic)).toBe(r);
-  });
-
-  it('generates one for an epic with no candidate', () => {
-    const epic = oldEpic('Synthetic settings');
-    create('Implementation', { epic, status: 'ready' });
-    expect(migrate().generated).toEqual([epic]);
-    expect(
-      d.row<{ title: string }>('SELECT title FROM items WHERE id = ?', releaseOf(epic)).title,
-    ).toBe('Release Synthetic settings');
-  });
-
-  it('several "Release" titles or only a guessed finish line: generated, Needs shaping for the producer', () => {
-    const several = oldEpic('Synthetic onboarding');
-    const r1 = create('Implementation', { epic: several, status: 'ready', title: 'Release beta' });
-    const r2 = create('Implementation', { epic: several, status: 'ready', title: 'Release GA' });
-    const guessed = oldEpic('Synthetic reports');
-    const a = create('Implementation', { epic: guessed, status: 'ready' });
-    const g = create('Implementation', {
-      epic: guessed,
-      status: 'ready',
-      title: 'Wire the synthetic export',
-    });
-    link(a, g);
-    expect(migrate()).toEqual({ converted: [], generated: [], ambiguous: [several, guessed] });
-    const rel = releaseOf(several)!;
-    const shaping = d.services.views.itemDetail(d.read(), { id: rel }).item.needs_shaping;
-    expect(shaping).toMatchObject({ asked_by: 'agent', by: 'Docket' });
-    expect(shaping?.note).toContain(`several tickets are titled as a release (${r1}, ${r2})`);
-    expect(shaping?.note).toContain('make one of them the Release with update_item type Release');
-    // The producer chooses r1: it replaces the generated Release.
-    d.write(planner, (w, s) =>
-      s.items.update(w, { id: r1, expected_version: version(r1), type: 'Release' }),
-    );
-    expect(releaseOf(several)).toBe(r1);
-    expect(status(rel)).toBe('canceled');
-    const note = d.services.views.itemDetail(d.read(), { id: releaseOf(guessed)! }).item
-      .needs_shaping?.note;
-    expect(note).toContain(`isn’t titled as a release (${g})`);
-  });
-
-  it('leaves closed epics alone, never converts bugs or Done tickets, and runs once', () => {
-    const done = oldEpic('Synthetic done epic', 'done');
-    const epic = oldEpic('Synthetic mixed');
-    create('Bug', { epic, status: 'ready', title: 'Release crashes on start' });
-    create('Implementation', { epic, status: 'done', title: 'Release notes draft' });
-    expect(migrate()).toEqual({ converted: [], generated: [epic], ambiguous: [] });
-    expect(releaseOf(done)).toBeUndefined();
-    expect(migrate()).toEqual({ converted: [], generated: [], ambiguous: [] });
-  });
-
-  it('a synthetic project: counts by outcome', () => {
-    const marked = oldEpic('Synthetic marked');
-    const m = create('Task', { epic: marked, status: 'ready' });
-    d.sql.prepare('UPDATE items SET finish_line = ? WHERE id = ?').run(m, marked);
-    const titled = oldEpic('Synthetic titled');
-    create('Story', { epic: titled, status: 'ready', title: 'Release the synthetic app' });
-    const empty = oldEpic('Synthetic empty');
-    const plain = oldEpic('Synthetic plain');
-    create('Story', { epic: plain, status: 'ready' });
-    const unsure = oldEpic('Synthetic unsure');
-    create('Story', { epic: unsure, status: 'ready', title: 'Release A' });
-    create('Story', { epic: unsure, status: 'ready', title: 'Release B' });
-    const out = migrate();
-    expect(out).toEqual({
-      converted: [marked, titled],
-      generated: [empty, plain],
-      ambiguous: [unsure],
-    });
   });
 });

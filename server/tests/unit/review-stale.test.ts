@@ -13,7 +13,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { In } from '../../src/domain/contracts.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
-import { declareNone, ownerReady, startDomain, type Domain } from '../us1-helpers.js';
+import {
+  declareNone,
+  emptyPostmortem,
+  forceStatus,
+  ownerReady,
+  startDomain,
+  type Domain,
+} from '../us1-helpers.js';
 import {
   commit,
   decide,
@@ -102,6 +109,9 @@ describe('stale packets: epic level', () => {
   it('a commit on any child of the epic makes the epic-level packet out of date', () => {
     const epic = newTicket(d, { type: 'Epic', title: 'Docs v2' });
     const child = newTicket(d, { epic: epic.id, client: 'claude', title: 'Child' });
+    // DKT-151: the epic releases on itself, so it reaches Review with its gates passing.
+    forceStatus(d, child.id, 'done');
+    emptyPostmortem(d, epic.id);
     declare(d, epic, ['Read the whole API reference as a new developer would.']);
     const p = submit(d, epic);
     d.clock.advance(60_000);

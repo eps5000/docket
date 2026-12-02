@@ -33,7 +33,7 @@ import { onboardingSessionSchema } from './onboarding.js';
 import { WORK_CHECKS, WORK_QUICK, WORK_SHOWS, WORK_TYPES } from '../work-filter.js';
 import { itemWaitSchema } from '../wait-kind.js';
 import { epicReadinessSchema } from '../epic-readiness.js';
-import { releaseDetailSchema, releaseHoldSchema } from '../release.js';
+import { epicReleaseStateSchema, releaseDetailSchema, releaseHoldSchema } from '../release.js';
 import { epicMidflightSchema } from '../midflight.js';
 import { epicPostmortemSchema } from '../postmortem.js';
 import { epicPlanningSchema } from '../epic-planning.js';
@@ -48,6 +48,7 @@ import {
 import { json, route } from './route.js';
 import {
   activityRowSchema,
+  cardActivitySchema,
   epicCardSchema,
   epicWaitSchema,
   forecastSchema,
@@ -497,6 +498,8 @@ export type RunInstructions = z.infer<typeof runInstructionsSchema>;
 
 export const itemDetailResponse = jsonResponse({
   item: itemSchema,
+  /** DKT-135: the item's activity lines and evidence, the same reading Work and Map show. */
+  card_activity: cardActivitySchema.nullable().optional(),
   /** For an epic: its children, each with whether it's for you ("n for you", UI_SPEC §6.3). Empty otherwise. */
   children: z.array(
     itemSummarySchema.extend({
@@ -505,6 +508,8 @@ export const itemDetailResponse = jsonResponse({
       lead_parked: leadParkedSchema.nullable().optional(),
       /** Decision 57: Queued, Blocked or Held, when it has an open blocker. */
       wait: itemWaitSchema.optional(),
+      /** DKT-135: its activity lines on the epic map, the same reading as Work. */
+      activity: cardActivitySchema.nullable().optional(),
     }),
   ),
   /** Active and inactive records in scope, owner first (UI_SPEC §6.3.5). */
@@ -550,7 +555,9 @@ export const itemDetailResponse = jsonResponse({
   label_briefs: z.array(z.object({ name: z.string(), brief_md: z.string() })),
   links: z.array(linkEdgeSchema),
   /** Items linked to this item (or, for an epic, its children) that aren't among them: 1-hop and "Outside this epic" cards. */
-  outside: z.array(itemSummarySchema),
+  outside: z.array(
+    itemSummarySchema.extend({ activity: cardActivitySchema.nullable().optional() }),
+  ),
   /**
    * "Instructions: docket-worker · Recipe App's copy v2" on each run that
    * reported them on claim_lead (decision 30; UI_SPEC §6.7b-1; optional; B26).
@@ -588,6 +595,11 @@ export const itemDetailResponse = jsonResponse({
   epic_planning: epicPlanningSchema.optional(),
   /** Decision 67 (on an epic): its Release, and the open tickets and bugs that hold it. */
   release: releaseDetailSchema.optional(),
+  /**
+   * DKT-151 FR-011 (on an open epic): the Release tab, with whether it releases on
+   * itself or through its legacy Release ticket, and each gate's state.
+   */
+  epic_release: epicReleaseStateSchema.optional(),
   /** Decision 67 (on a Release): the other open tickets and bugs in its epic that hold it. */
   release_hold: releaseHoldSchema.optional(),
 });

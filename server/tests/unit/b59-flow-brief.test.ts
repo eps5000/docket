@@ -11,6 +11,7 @@ import { undoMutation } from '../../src/domain/undo.js';
 import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
 import {
   addProject,
+  emptyPostmortem,
   forceStatus,
   minutes,
   startDomain,
@@ -119,7 +120,10 @@ describe('flow trends', () => {
     finished('One');
     d.clock.advance(DAY);
     finished('Two');
-    finished('An epic', { type: 'Epic' });
+    // DKT-151: the epic releases on itself; with nothing to report, it closes.
+    const epic = ticket('An epic', 'progress', { type: 'Epic' });
+    emptyPostmortem(d, epic);
+    close(epic);
     const o = d.services.views.overview(d.read(), { scope: 'OV', window: '7d' });
     expect(o.flow.finished).toBe(o.completed.count);
     expect(o.flow.buckets.map((b) => b.finished)).toEqual(o.completed.buckets.map((b) => b.count));
