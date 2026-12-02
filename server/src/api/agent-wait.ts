@@ -57,10 +57,26 @@ export async function changesWait(runtime: Runtime, c: Context): Promise<Respons
     return c.json(errorBody('validation', `${field}: ${first?.message ?? 'invalid'}`), 400);
   }
   const { cursor, project, item_id, types, timeout_s, limit, format } = parsed.data;
+  const fail = (err: ToolError) => {
+    if (format === 'text' && err.details?.kind === 'cursor_gap') {
+      return c.text(
+        `validation kind=cursor_gap cursor=${err.details.cursor} pruned_through_seq=${err.details.pruned_through_seq} cutover_seq=${err.details.cutover_seq} latest_cursor=${err.details.latest_cursor}\n`,
+        400,
+      );
+    }
+    return c.json(errorBody(err.code, err.message, err.details), 400);
+  };
   const read = () => readContext(runtime.db, SYSTEM, runtime.clock());
   const filter = { project, item_id, types };
   // Without a cursor, wait for what happens from now on.
-  const from = cursor ?? runtime.services.search.getChanges(read(), { limit: 1 }).next_cursor!;
+  let from: string;
+  try {
+    const page = runtime.services.search.getChanges(read(), { ...filter, cursor, limit: 1 });
+    from = cursor ?? page.next_cursor!;
+  } catch (err) {
+    if (err instanceof ToolError) return fail(err);
+    throw err;
+  }
 
   const waited = await runtime.changes.wait({
     ...filter,
@@ -68,6 +84,13 @@ export async function changesWait(runtime: Runtime, c: Context): Promise<Respons
     timeoutMs: timeout_s * 1000,
     signal: c.req.raw.signal,
   });
+  // A retention pass can prune while the request is waiting, including on timeout.
+  try {
+    runtime.services.search.getChanges(read(), { ...filter, cursor: from, limit: 1 });
+  } catch (err) {
+    if (err instanceof ToolError) return fail(err);
+    throw err;
+  }
   if (waited.status === 'closed') {
     c.header('Retry-After', '1');
     return c.json(errorBody('unavailable', 'Docket is restarting. Try again.'), 503);
@@ -86,7 +109,7 @@ export async function changesWait(runtime: Runtime, c: Context): Promise<Respons
       events = page.events;
       next = page.next_cursor ?? next;
     } catch (err) {
-      if (err instanceof ToolError) return c.json(errorBody(err.code, err.message), 400);
+      if (err instanceof ToolError) return fail(err);
       throw err;
     }
   }

@@ -13,6 +13,7 @@
 import {
   LIMITS,
   OPEN_STATUSES,
+  QUIET_EVENT_TYPES,
   ToolError,
   resolveType,
   WHOAMI_LIMITS,
@@ -20,6 +21,7 @@ import {
   type ItemSummaryView,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import { assertAuditCursor } from './audit-evidence-lifecycle.js';
 import { APP_VERSION } from '../version.js';
 import { type In, type SearchService, type ServiceDeps } from './contracts.js';
 import { waitingOnDesign } from './design-review.js';
@@ -329,6 +331,10 @@ export function createSearchService(deps: ServiceDeps): SearchService {
         );
       }
       const from = Number(input.cursor);
+      if (!Number.isSafeInteger(from)) {
+        throw new ToolError('validation', 'That change cursor is outside the supported range.');
+      }
+      assertAuditCursor(sql, from, latest);
       const limit = Math.min(input.limit ?? LIMITS.changes_default, LIMITS.changes_max);
       const where = ['e.seq > ?', 'e.seq <= ?'];
       const params: unknown[] = [from, latest];
@@ -343,6 +349,9 @@ export function createSearchService(deps: ServiceDeps): SearchService {
       if (input.types) {
         where.push(`e.type IN (${input.types.map(() => '?').join(', ')})`);
         params.push(...input.types);
+      } else {
+        where.push(`e.type NOT IN (${QUIET_EVENT_TYPES.map(() => '?').join(', ')})`);
+        params.push(...QUIET_EVENT_TYPES);
       }
       const rows = sql
         .prepare(

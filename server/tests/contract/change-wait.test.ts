@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events';
 import { LIMITS } from '@docket/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChangeWaiters } from '../../src/domain/change-wait.js';
+import { AUDIT_LIFECYCLE_KEY } from '../../src/domain/audit-evidence-lifecycle.js';
 import { ORIGIN, PROTECTED_MODE, createTestServer } from '../integration/harness.js';
 import { expectOk, expectValidation, startHarness, type ContractHarness } from './harness.js';
 
@@ -28,7 +29,144 @@ const waiting = async (x: ContractHarness, n = 1) => {
 
 const note = (x: ContractHarness, id: string) => x.call('add_note', { id, text: 'A short note.' });
 
+const markPruned = (x: ContractHarness, watermark: number) => {
+  const now = new Date().toISOString();
+  const sql = x.server.runtime.db.sqlite;
+  const row = sql.prepare('SELECT value FROM settings WHERE key = ?').get(AUDIT_LIFECYCLE_KEY) as {
+    value: string;
+  };
+  const marker = JSON.parse(row.value) as Record<string, unknown>;
+  sql
+    .prepare('UPDATE settings SET value = ?, updated_at = ? WHERE key = ?')
+    .run(
+      JSON.stringify({ ...marker, pruned_through_seq: watermark, last_compacted_at: now }),
+      now,
+      AUDIT_LIFECYCLE_KEY,
+    );
+};
+
+const cutover = (x: ContractHarness) => {
+  const now = new Date().toISOString();
+  const sql = x.server.runtime.db.sqlite;
+  const event = sql
+    .prepare(
+      "INSERT INTO events (at, actor_kind, type, summary, data, mutation_id) VALUES (?, 'system', 'sync.ingested', 'cutover', ?, ?) RETURNING seq",
+    )
+    .get(now, JSON.stringify({ source: 'orca-audit', action: 'cutover' }), 'test-cutover') as {
+    seq: number;
+  };
+  sql.prepare('INSERT INTO settings (key, value, created_at, updated_at) VALUES (?, ?, ?, ?)').run(
+    AUDIT_LIFECYCLE_KEY,
+    JSON.stringify({
+      cutover_seq: event.seq,
+      cutover_at: now,
+      pruned_through_seq: 0,
+      last_compacted_at: null,
+    }),
+    now,
+    now,
+  );
+};
+
+const compacted = (x: ContractHarness, prunedThroughSeq: number) => {
+  const sql = x.server.runtime.db.sqlite;
+  const at = new Date().toISOString();
+  sql
+    .prepare(
+      "INSERT INTO events (at, actor_kind, type, summary, data, mutation_id) VALUES (?, 'system', 'sync.ingested', 'compacted', ?, ?)",
+    )
+    .run(
+      at,
+      JSON.stringify({
+        source: 'orca-audit',
+        action: 'compacted',
+        pruned_through_seq: prunedThroughSeq,
+      }),
+      `test-compacted-${prunedThroughSeq}`,
+    );
+};
+
 describe('GET /agent/changes/wait', () => {
+  it.each(['missing', 'corrupt'] as const)(
+    'keeps the unaffected feed readable and returns a gap with a %s marker',
+    async (fault) => {
+      h = await startHarness();
+      cutover(h);
+      expectOk(await note(h, 'RCP-14'));
+      const pruned = latest(h);
+      markPruned(h, pruned);
+      compacted(h, pruned);
+      const safeCursor = latest(h);
+      expectOk(await note(h, 'RCP-14'));
+      const sql = h.server.runtime.db.sqlite;
+      if (fault === 'missing')
+        sql.prepare('DELETE FROM settings WHERE key = ?').run(AUDIT_LIFECYCLE_KEY);
+      else
+        sql.prepare('UPDATE settings SET value = ? WHERE key = ?').run('{bad', AUDIT_LIFECYCLE_KEY);
+
+      const oldHttp = await h.server.request(`/agent/changes/wait?cursor=${pruned}&timeout_s=0`);
+      expect(oldHttp.status).toBe(400);
+      expect(await oldHttp.json()).toMatchObject({
+        error: {
+          code: 'validation',
+          details: { kind: 'cursor_gap', pruned_through_seq: String(pruned) },
+        },
+      });
+      const oldMcp = await h.call('get_changes', { cursor: String(pruned) });
+      expectValidation(oldMcp);
+      expect(oldMcp.structuredContent).toMatchObject({
+        details: { kind: 'cursor_gap', pruned_through_seq: String(pruned) },
+      });
+
+      const safeHttp = await h.server.request(
+        `/agent/changes/wait?cursor=${safeCursor}&timeout_s=0`,
+      );
+      expect(safeHttp.status).toBe(200);
+      expect(await safeHttp.json()).toMatchObject({
+        status: 'changed',
+        events: [{ item_id: 'RCP-14' }],
+      });
+      const { structured } = expectOk(await h.call('get_changes', { cursor: String(safeCursor) }));
+      expect(structured.events).toHaveLength(1);
+    },
+  );
+
+  it('returns a structured gap for an old cursor in JSON and text', async () => {
+    h = await startHarness();
+    cutover(h);
+    expectOk(await note(h, 'RCP-14'));
+    const cursor = latest(h);
+    markPruned(h, cursor);
+    const json = await h.server.request(`/agent/changes/wait?cursor=${cursor}&timeout_s=0`);
+    expect(json.status).toBe(400);
+    expect(await json.json()).toMatchObject({
+      error: {
+        code: 'validation',
+        details: { kind: 'cursor_gap', cursor: String(cursor), pruned_through_seq: String(cursor) },
+      },
+    });
+    const plain = await h.server.request(
+      `/agent/changes/wait?cursor=${cursor}&timeout_s=0&format=text`,
+    );
+    expect(plain.status).toBe(400);
+    expect(await plain.text()).toContain(`validation kind=cursor_gap cursor=${cursor}`);
+  });
+
+  it('rechecks the original cursor after pruning during a wait', async () => {
+    h = await startHarness();
+    cutover(h);
+    expectOk(await note(h, 'RCP-14'));
+    const cursor = latest(h);
+    const pending = h.server.request(`/agent/changes/wait?cursor=${cursor}&timeout_s=20`);
+    await waiting(h);
+    markPruned(h, cursor);
+    expectOk(await note(h, 'RCP-14'));
+    const response = await pending;
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { details: { kind: 'cursor_gap', cursor: String(cursor) } },
+    });
+  });
   it('wakes on the commit, with the new cursor and one line per event', async () => {
     h = await startHarness();
     const cursor = latest(h);
@@ -211,6 +349,22 @@ describe('the wait route follows the trust mode and the network guards', () => {
 });
 
 describe('get_changes { wait_s }', () => {
+  it('reports a gap before and after a wait when the original cursor is pruned', async () => {
+    h = await startHarness();
+    cutover(h);
+    expectOk(await note(h, 'RCP-14'));
+    const cursor = latest(h);
+    const pending = h.call('get_changes', { cursor: String(cursor), wait_s: 20 });
+    await waiting(h);
+    markPruned(h, cursor);
+    expectOk(await note(h, 'RCP-14'));
+    const after = await pending;
+    expectValidation(after);
+    expect(after.structuredContent).toMatchObject({
+      details: { kind: 'cursor_gap', cursor: String(cursor) },
+    });
+    expectValidation(await h.call('get_changes', { cursor: String(cursor) }));
+  });
   it('holds until a matching event, then returns it', async () => {
     h = await startHarness();
     const cursor = String(latest(h));
