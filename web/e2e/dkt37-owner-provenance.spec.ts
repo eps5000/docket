@@ -54,7 +54,32 @@ test('owner reviews a source-pinned grant and sees delivery pending without clai
   await expect(page.getByRole('group', { name: 'Grant history' })).toContainText(
     'version 1 · active',
   );
+  await expectAxeClean(page, 'active typed grant', { include: '[aria-label="Typed grants"]' });
   await expectAxeClean(page, 'grant history', { include: '[aria-label="Grant history"]' });
+  const grantId = await page.locator('[data-grant]').getAttribute('data-grant');
+  expect(grantId).toBeTruthy();
+  await page.route('**/api/items/RCP-12', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { activity: unknown[] };
+    body.activity.unshift({
+      cursor: 'synthetic-grant-choice',
+      at: '2026-12-02T10:00:00.000Z',
+      actor: 'claude',
+      actor_kind: 'agent',
+      item_id: 'RCP-12',
+      project: 'RCP',
+      type: 'grant.choice_recorded',
+      summary: 'claude recorded a routine choice',
+      grant_choice: { grant_id: grantId, grant_version: 1, reason_code: 'reversibility' },
+    });
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await page.getByRole('tab', { name: /^Activity/ }).click();
+  await expect(page.locator('[data-grant-choice]')).toContainText(
+    `Routine choice under grant ${grantId} v1 · Reason: reversibility`,
+  );
+  await expectAxeClean(page, 'delegated choice activity', { include: '[data-grant-choice]' });
 
   const agent = await connectAgent('codex');
   try {

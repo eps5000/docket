@@ -45,7 +45,7 @@ const question = (provider: string): ForYouRow => ({
   },
 });
 
-it('replays one question on refresh and updates a changed provider boundary from typed data', () => {
+it('renders one typed question when the same row appears twice during refresh', () => {
   const client = createAppQueryClient();
   const view = (rows: ForYouRow[]) => (
     <QueryClientProvider client={client}>

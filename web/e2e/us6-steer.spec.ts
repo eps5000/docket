@@ -94,7 +94,9 @@ test.describe('questions', () => {
     await row.getByRole('button', { name: 'Answer codex · e2e-w1 on RCP-17' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('radio', { name: /In the URL/ })).toBeFocused();
-    await expect(dialog).toContainText('codex · e2e-w1 reads it on its next query.');
+    await expect(dialog).toContainText(
+      'After sending, check this item for delivery. The coordinator handles the relay.',
+    );
     await expectAxeClean(page, 'answer dialog', { include: '.dlg' });
 
     // Cancel closes it and puts focus back on Answer; Ctrl+Enter sends from the note.
@@ -104,15 +106,20 @@ test.describe('questions', () => {
     const note = dialog.getByLabel('Add a note (optional)');
     await note.fill('So a reload keeps it.');
     await note.press('Control+Enter');
-    await expect(
-      toast(page, 'Answer posted to RCP-17. codex · e2e-w1 reads it on its next query.'),
-    ).toBeVisible();
+    await expect(toast(page, 'Answer posted to RCP-17. Delivery is pending.')).toBeVisible();
     await expect(row).toHaveCount(0);
 
     // The ticket says it's waiting for the agent to read it.
     await page.goto('/items/RCP-17');
-    await expect(page.locator('.callout.answered')).toHaveText(
+    const answered = page.locator('.callout.answered');
+    await expect(answered).toContainText(
       'You answered: “Chose: In the URL (the recommended option). Note: So a reload keeps it.”. Answer not yet delivered.',
+    );
+    await expect(answered.getByRole('group', { name: 'Answer delivery status' })).toContainText(
+      'No coordinator relay recorded.',
+    );
+    await expect(answered).toContainText(
+      'If a successor is offered below, choose one; otherwise no action is needed while the answer awaits delivery.',
     );
 
     // The agent's next get_item delivers it, once; its run goes back to open.
@@ -151,8 +158,14 @@ test.describe('questions', () => {
     await expectAxeClean(page, 'question banner', { include: '[data-banner="question"]' });
     await banner.getByRole('button', { name: 'Send answer' }).click();
     const answered = page.locator('.callout.answered');
-    await expect(answered).toHaveText(
+    await expect(answered).toContainText(
       'You answered: “Per serving; put 100 g in a footnote.”. Answer not yet delivered.',
+    );
+    await expect(answered.getByRole('group', { name: 'Answer delivery status' })).toContainText(
+      'No coordinator relay recorded.',
+    );
+    await expect(answered).toContainText(
+      'If a successor is offered below, choose one; otherwise no action is needed while the answer awaits delivery.',
     );
     await shoot(page, 'question-answered', answered);
     await expectAxeClean(page, 'answered callout', { include: '.callout.answered' });

@@ -199,6 +199,44 @@ const grant = (over: Partial<OwnerGrant> = {}): OwnerGrant => ({
 describe('source-pinned typed grants', () => {
   const place = { kind: 'ticket' as const, project: 'RCP', id: 'RCP-12', epic: null };
 
+  it('a new agent provider keeps its decision agent-owned and leaves the owner grant unchanged', async () => {
+    grantRecords = [grant()];
+    const agentDecision = (author: string) =>
+      rec('dec_provider', {
+        scope: { kind: 'item', id: 'RCP-12' },
+        authority: 'agent',
+        author,
+        title: 'Routine provider choice',
+      });
+    const client = createAppQueryClient();
+    const view = (author: string) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <DecisionsPanel place={place} records={[ownerSource, agentDecision(author)]} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view('codex'));
+    await waitFor(() => expect(document.querySelector('[data-grant="grt_1"]')).toBeTruthy());
+    const owner = document.querySelector('[data-decision="dec_owner"]') as HTMLElement;
+    const agent = document.querySelector('[data-decision="dec_provider"]') as HTMLElement;
+    expect(within(owner).getByText('Owner')).toBeTruthy();
+    expect(within(owner).getByRole('button', { name: 'Prepare grant' })).toBeTruthy();
+    expect(within(agent).getByText('Agent · codex')).toBeTruthy();
+    rerender(view('claude'));
+    expect(within(agent).getByText('Agent · claude')).toBeTruthy();
+    expect(within(agent).queryByText('Owner')).toBeNull();
+    expect(within(agent).queryByRole('button', { name: 'Prepare grant' })).toBeNull();
+    expect(within(owner).getByText('Owner')).toBeTruthy();
+    expect(within(owner).getByRole('button', { name: 'Prepare grant' })).toBeTruthy();
+    expect(document.querySelector('[data-grant="grt_1"]')?.textContent).toContain(
+      'Active · grt_1 v1',
+    );
+    expect(document.querySelector('[data-grant="grt_1"]')?.textContent).toContain(
+      'Source: decision dec_owner',
+    );
+  });
+
   it('keeps empty grant panels quiet and explains missing form fields on submit', async () => {
     const user = userEvent.setup();
     wrap(<DecisionsPanel place={place} records={[ownerSource]} />);

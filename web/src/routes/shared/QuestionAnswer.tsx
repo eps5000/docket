@@ -140,7 +140,7 @@ function QuestionDialog({
     setBusy(true);
     const res = await steer(
       () => apiClient['items.answer']({ params: { id: itemId }, body }),
-      `Answer saved on ${itemId}. Delivery is pending.`,
+      `Answer posted to ${itemId}. Delivery is pending.`,
     );
     setBusy(false);
     if (res) onClose();
