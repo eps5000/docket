@@ -517,7 +517,7 @@ function fixture() {
     allAgents: vi.fn(async () => ({
       truncated: false,
       hostScope: { hostIds: ['local'], omittedHostIds: [] },
-      agents: [] as { worktreeId: string }[],
+      agents: [] as { worktreeId: string; state: string }[],
     })),
     tree: vi.fn(async () => (removed ? { registered: false } : tree)),
     processes: vi.fn(
@@ -787,7 +787,7 @@ describe('finished resource cleanup', () => {
     f.ports.allAgents.mockResolvedValue({
       truncated: false,
       hostScope: { hostIds: ['local'], omittedHostIds: [] },
-      agents: [{ worktreeId: `repo::${f.target.path}` }],
+      agents: [{ worktreeId: `repo::${f.target.path}`, state: 'blocked' }],
     });
     const result = await collect(
       {
