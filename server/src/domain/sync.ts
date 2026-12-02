@@ -83,6 +83,21 @@ type CiSnapshot = {
   jobs_observed_at?: Partial<Record<GithubWorkflowRun['phase'], string>>;
 };
 
+type SourceDeliveryCiAttempt = NonNullable<GithubPrRecord['delivery_ci']>['attempts'][number];
+type DeliveryCiAttempt =
+  | SourceDeliveryCiAttempt
+  | (Omit<SourceDeliveryCiAttempt, 'outcome'> & {
+      outcome: 'superseded';
+      superseded_at: string;
+    });
+type DeliveryCiSnapshot = {
+  head_sha: string | null;
+  merged_sha: string | null;
+  attempts: DeliveryCiAttempt[];
+  missing: 'none' | 'missing' | 'ambiguous' | 'truncated';
+  observed_at: string;
+};
+
 function githubRepoStale(db: Db, repo: string, now: string): boolean {
   const source = sourceRow(db, 'github');
   const detail = parseDetail(source).repos as
@@ -677,10 +692,69 @@ const githubHandler: SyncHandler<GithubRecord> = {
     const snapshots = {
       ...((previous.ci_by_pr ?? {}) as Record<string, CiSnapshot>),
     };
+    const deliverySnapshots = {
+      ...((previous.delivery_ci_by_pr ?? {}) as Record<string, DeliveryCiSnapshot>),
+    };
     for (const record of records) {
       if (record.kind !== 'pr') continue;
       const id = `${record.repo}#${record.number}`.toLowerCase();
       const prior = snapshots[id];
+      const priorDelivery = deliverySnapshots[id];
+      const sameIdentity = priorDelivery?.head_sha === record.head_sha;
+      if (record.delivery_ci) {
+        const byAttempt = new Map<string, DeliveryCiAttempt>();
+        if (sameIdentity)
+          for (const attempt of priorDelivery.attempts.filter(
+            (entry) => entry.phase === 'pr_head' || entry.head_sha === (record.merged_sha ?? null),
+          ))
+            byAttempt.set(`${attempt.phase}/${attempt.run_id}/${attempt.attempt}`, attempt);
+        for (const attempt of record.delivery_ci.attempts) {
+          // GitHub lists only the latest run attempt. Seeing a higher attempt
+          // proves an earlier pending observation is no longer pending, but
+          // it does not reveal that attempt's terminal outcome or duration.
+          for (const [priorKey, priorAttempt] of byAttempt) {
+            if (
+              priorAttempt.phase === attempt.phase &&
+              priorAttempt.run_id === attempt.run_id &&
+              priorAttempt.attempt < attempt.attempt &&
+              priorAttempt.outcome === 'pending'
+            )
+              byAttempt.set(priorKey, {
+                ...priorAttempt,
+                outcome: 'superseded',
+                superseded_at: attempt.observed_at,
+                jobs_complete: false,
+              });
+          }
+          const key = `${attempt.phase}/${attempt.run_id}/${attempt.attempt}`;
+          const old = byAttempt.get(key);
+          // A complete terminal job page is immutable evidence for this exact
+          // attempt. A later pass without a job read must not erase it.
+          byAttempt.set(
+            key,
+            old?.outcome === 'superseded' && attempt.outcome === 'pending'
+              ? old
+              : old?.jobs_complete && !attempt.jobs_complete && old.outcome === attempt.outcome
+                ? {
+                    ...old,
+                    observed_at: attempt.observed_at,
+                    terminal_at: attempt.terminal_at ?? old.terminal_at,
+                  }
+                : attempt,
+          );
+        }
+        deliverySnapshots[id] = {
+          head_sha: record.head_sha,
+          merged_sha: record.merged_sha ?? null,
+          attempts: [...byAttempt.values()]
+            .sort((a, b) => b.observed_at.localeCompare(a.observed_at))
+            .slice(0, 12),
+          missing: record.delivery_ci.missing ?? 'missing',
+          observed_at: now,
+        };
+      } else if (priorDelivery && !sameIdentity) {
+        delete deliverySnapshots[id];
+      }
       if (record.workflow_runs !== undefined) {
         const phases = new Map(record.workflow_runs.map((run) => [run.phase, run] as const));
         const jobsObservedAt: CiSnapshot['jobs_observed_at'] = {};
@@ -734,7 +808,13 @@ const githubHandler: SyncHandler<GithubRecord> = {
         .sort((a, b) => b[1].observed_at.localeCompare(a[1].observed_at))
         .slice(0, MAX_CI_SNAPSHOTS),
     );
-    return { ...previous, repos: kept, ci_by_pr: bounded };
+    const boundedDelivery = Object.fromEntries(
+      Object.entries(deliverySnapshots)
+        .filter(([id]) => [...connected].some((repo) => id.startsWith(`${repo}#`)))
+        .sort((a, b) => b[1].observed_at.localeCompare(a[1].observed_at))
+        .slice(0, MAX_CI_SNAPSHOTS),
+    );
+    return { ...previous, repos: kept, ci_by_pr: bounded, delivery_ci_by_pr: boundedDelivery };
   },
 };
 

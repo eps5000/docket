@@ -31,16 +31,32 @@ test('selected UTC report exposes source coverage and links in light and dark', 
   await expect(page.getByRole('heading', { name: 'Token use' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Pull requests' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'CI runs' })).toBeVisible();
+  const prs = page.getByRole('region', { name: 'Linked pull requests' });
+  await expect(prs.getByRole('link', { name: 'acme/gameflow #1' })).toHaveAttribute(
+    'href',
+    'https://github.com/acme/gameflow/pull/1',
+  );
+  await expect(prs.getByText('19 min')).toBeVisible();
+  await expect(prs.getByText('Open / censored')).toHaveCount(2);
+  await expect(prs.getByText('Closed unmerged')).toBeVisible();
+  const ci = page.getByRole('region', { name: 'Exact CI attempts' });
+  await expect(ci.getByRole('link', { name: 'acme/gameflow run 101 / 2' })).toHaveAttribute(
+    'href',
+    'https://github.com/acme/gameflow/actions/runs/101/attempts/2',
+  );
+  await expect(page.getByText('1/2', { exact: true })).toBeVisible();
+  await expect(ci.getByText('pending · Not finished')).toBeVisible();
+  await expect(page.getByText('Ambiguous exact workflow association')).toBeVisible();
   await expect(page.getByRole('link', { name: 'GF-1' }).first()).toBeVisible();
   await expect(page.getByText('20 min', { exact: true }).first()).toBeVisible();
-  await expect(page.locator('[data-source-state="unavailable"]').first()).toBeVisible();
+  await expect(page.locator('[data-source-state="partial"]').first()).toBeVisible();
   await expectAxeClean(page, 'delivery report');
   const folder = process.env.DOCKET_E2E_SCREENSHOTS;
   if (folder) {
     mkdirSync(folder, { recursive: true });
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
-      await page.screenshot({ path: join(folder, `dkt138-delivery-${theme}.png`), fullPage: true });
+      await page.screenshot({ path: join(folder, `dkt168-delivery-${theme}.png`), fullPage: true });
     }
   }
 });

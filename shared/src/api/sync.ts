@@ -118,6 +118,30 @@ export const githubPrRecord = z.strictObject({
   related_keys: z.array(z.string().max(30)).max(40),
   /** Optional until a collector verifies the exact workflow and PR association. */
   workflow_runs: z.array(githubWorkflowRunSchema).max(3).optional(),
+  /** Optional DKT-168 report facts. Older servers and helpers may omit this whole block. */
+  delivery_ci: z
+    .strictObject({
+      missing: z.enum(['none', 'missing', 'ambiguous', 'truncated']).optional(),
+      attempts: z
+        .array(
+          z.strictObject({
+            phase: z.enum(['pr_head', 'main']),
+            run_id: z.number().int().positive(),
+            attempt: z.number().int().positive(),
+            head_sha: z.string().regex(/^[0-9a-f]{40}$/i),
+            outcome: z.enum(['pending', 'passed', 'failed', 'skipped', 'canceled']),
+            observed_at: isoTime,
+            created_at: isoTime.optional(),
+            terminal_at: isoTime.optional(),
+            jobs_observed_at: isoTime.optional(),
+            jobs_complete: z.boolean(),
+            first_job_started_at: isoTime.optional(),
+            last_job_completed_at: isoTime.optional(),
+          }),
+        )
+        .max(12),
+    })
+    .optional(),
   merged_sha: z
     .string()
     .regex(/^[0-9a-f]{40}$/i)

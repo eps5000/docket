@@ -19,7 +19,11 @@ const timestamp = (s: string | null) =>
   s
     ? new Date(s).toLocaleString(undefined, { timeZone: 'UTC', timeZoneName: 'short' })
     : 'No observation';
-function Source({ source }: { source: DeliveryResponse['tickets']['source'] }) {
+function Source({ source, now }: { source: DeliveryResponse['tickets']['source']; now?: string }) {
+  const age =
+    source.as_of && now
+      ? Math.max(0, Math.floor((Date.parse(now) - Date.parse(source.as_of)) / 60_000))
+      : null;
   return (
     <p className="src" data-source-state={source.state}>
       {source.state === 'available'
@@ -28,6 +32,7 @@ function Source({ source }: { source: DeliveryResponse['tickets']['source'] }) {
           ? 'Partial source'
           : 'Source unavailable'}{' '}
       · {source.as_of ? `last evidence ${timestamp(source.as_of)}` : 'no source time'}
+      {age !== null ? ` · ${age} min old` : ''}
       {source.reason ? ` · ${source.reason}` : ''}
     </p>
   );
@@ -331,11 +336,220 @@ export function DeliveryReport() {
           </Card>
           <Card padded>
             <h2>Pull requests</h2>
-            <Source source={data.pr.source} />
+            <Source source={data.pr.source} now={data.generated_at} />
+            <p className="src">
+              Merged in the window form the duration cohort. PRs still open at the window end are
+              right censored; closed unmerged PRs last updated in the window are separate. A PR
+              linked to several tickets counts once.
+            </p>
+            <div className="delivery-stats">
+              <div>
+                <strong>{data.pr.merged.count}</strong>
+                <span>merged PR duration sample</span>
+              </div>
+              <div>
+                <strong>{duration(data.pr.merged.p50_ms)}</strong>
+                <span>p50 · {data.pr.merged.count} merged PRs</span>
+              </div>
+              <div>
+                <strong>{duration(data.pr.merged.p90_ms)}</strong>
+                <span>p90 · {data.pr.merged.count} merged PRs</span>
+              </div>
+              <div>
+                <strong>{data.pr.open_count}</strong>
+                <span>open / censored</span>
+              </div>
+              <div>
+                <strong>{data.pr.closed_unmerged_count}</strong>
+                <span>closed unmerged</span>
+              </div>
+              <div>
+                <strong>{data.pr.missing_head_count}</strong>
+                <span>missing exact head SHA</span>
+              </div>
+            </div>
+            <div className="tablewrap" tabIndex={0} role="region" aria-label="Linked pull requests">
+              <table>
+                <caption>
+                  Linked PRs and exact source identities
+                  {data.pr.records_truncated ? ` · first 100 of ${data.pr.record_count}` : ''}
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">PR / head</th>
+                    <th scope="col">Tickets</th>
+                    <th scope="col">Opened</th>
+                    <th scope="col">Merged / state</th>
+                    <th scope="col">Duration</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.pr.records.map((r) => (
+                    <tr key={`${r.repo}#${r.number}`}>
+                      <th scope="row">
+                        <a href={`https://github.com/${r.repo}/pull/${r.number}`}>
+                          {r.repo} #{r.number}
+                        </a>
+                        <small>
+                          {r.head_sha ? (
+                            <a href={`https://github.com/${r.repo}/tree/${r.head_sha}`}>
+                              head {r.head_sha.slice(0, 12)}
+                            </a>
+                          ) : (
+                            'Head unknown'
+                          )}
+                        </small>
+                      </th>
+                      <td>
+                        {r.ticket_ids.map((id, i) => (
+                          <span key={id}>
+                            {i ? ', ' : ''}
+                            <Link to={paths.item(id, 'activity')}>{id}</Link>
+                          </span>
+                        ))}
+                      </td>
+                      <td>{timestamp(r.opened_at)}</td>
+                      <td>
+                        {r.censored
+                          ? r.state === 'merged'
+                            ? `Merged later ${timestamp(r.merged_at)} / censored`
+                            : 'Open / censored'
+                          : r.merged_at
+                            ? timestamp(r.merged_at)
+                            : 'Closed unmerged'}
+                      </td>
+                      <td>
+                        {duration(r.duration_ms)}
+                        {r.clock_skew ? ' · clock skew' : ''}
+                        {r.missing ? ` · ${r.missing}` : ''}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </Card>
           <Card padded>
             <h2>CI runs</h2>
-            <Source source={data.ci.source} />
+            <Source source={data.ci.source} now={data.generated_at} />
+            <p className="src">
+              Exact workflow run and attempt only. Terminal attempts ending in the window enter each
+              available duration cohort; pending attempts are censored. Queue is creation to first
+              non-skipped job start, execution is first start to last completed job end, and wall is
+              creation to last end.
+            </p>
+            <div className="delivery-stats">
+              {(['queue', 'execution', 'wall'] as const).map((metric) => (
+                <div key={metric}>
+                  <strong>{duration(data.ci[metric].p50_ms)}</strong>
+                  <span>
+                    {metric} p50 · {data.ci[metric].count} attempts
+                  </span>
+                  <small>
+                    p90 {duration(data.ci[metric].p90_ms)} · N={data.ci[metric].count}
+                  </small>
+                </div>
+              ))}
+              <div>
+                <strong>
+                  {data.ci.failures.failed}/{data.ci.failures.total}
+                </strong>
+                <span>failed / terminal success-or-failure attempts</span>
+              </div>
+              <div>
+                <strong>
+                  {data.ci.retry_count}/{data.ci.total_attempts}
+                </strong>
+                <span>retry attempts / all exact attempts</span>
+              </div>
+            </div>
+            <p>
+              {data.ci.total_attempts} exact attempts; {data.ci.pending_count} pending / censored;{' '}
+              {data.ci.superseded_count} prior outcomes unknown after retry;{' '}
+              {data.ci.incomplete_job_count} incomplete terminal job sets;{' '}
+              {data.ci.skipped_canceled_count} skipped or canceled; {data.ci.missing_source_count}{' '}
+              missing, stale or ambiguous CI source gaps; {data.ci.clock_skew_count} with clock
+              skew.
+            </p>
+            {data.ci.missing_sources.length > 0 && (
+              <ul>
+                {data.ci.missing_sources.map((r, index) => (
+                  <li key={`${r.repo}#${r.number}:${index}`}>
+                    <a href={`https://github.com/${r.repo}/pull/${r.number}`}>
+                      {r.repo} #{r.number}
+                    </a>
+                    : {r.reason} · {r.ticket_ids.join(', ')}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="tablewrap" tabIndex={0} role="region" aria-label="Exact CI attempts">
+              <table>
+                <caption>
+                  Exact CI attempts and source timing
+                  {data.ci.records_truncated ? ` · first 100 of ${data.ci.record_count}` : ''}
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Run / attempt</th>
+                    <th scope="col">Tickets</th>
+                    <th scope="col">Observation</th>
+                    <th scope="col">Outcome / end</th>
+                    <th scope="col">Queue</th>
+                    <th scope="col">Execution</th>
+                    <th scope="col">Wall</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.ci.records.map((r) => (
+                    <tr key={`${r.repo}/${r.run_id}/${r.attempt}/${r.phase}`}>
+                      <th scope="row">
+                        <a
+                          href={`https://github.com/${r.repo}/actions/runs/${r.run_id}/attempts/${r.attempt}`}
+                        >
+                          {r.repo} run {r.run_id} / {r.attempt}
+                        </a>
+                        <small>
+                          {r.phase} ·{' '}
+                          <a href={`https://github.com/${r.repo}/tree/${r.head_sha}`}>
+                            head {r.head_sha.slice(0, 12)}
+                          </a>{' '}
+                          ·{' '}
+                          <a href={`https://github.com/${r.repo}/pull/${r.number}`}>
+                            PR #{r.number}
+                          </a>
+                        </small>
+                      </th>
+                      <td>
+                        {r.ticket_ids.map((id, i) => (
+                          <span key={id}>
+                            {i ? ', ' : ''}
+                            <Link to={paths.item(id, 'activity')}>{id}</Link>
+                          </span>
+                        ))}
+                      </td>
+                      <td>
+                        Run {timestamp(r.observed_at)}
+                        <small>Jobs {timestamp(r.jobs_observed_at)}</small>
+                      </td>
+                      <td>
+                        {r.outcome} ·{' '}
+                        {r.outcome === 'pending'
+                          ? 'Not finished'
+                          : r.outcome === 'superseded'
+                            ? `Prior outcome unknown after retry ${timestamp(r.superseded_at)}`
+                            : timestamp(r.terminal_at)}
+                        {r.missing ? <small>{r.missing}</small> : null}
+                        {r.clock_skew ? <small>Clock skew</small> : null}
+                      </td>
+                      <td>{duration(r.queue_ms)}</td>
+                      <td>{duration(r.execution_ms)}</td>
+                      <td>{duration(r.wall_ms)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </Card>
         </>
       )}

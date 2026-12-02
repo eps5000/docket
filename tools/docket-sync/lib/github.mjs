@@ -99,11 +99,13 @@ const runStatus = (run) => {
   if (run.status !== 'completed') return null;
   if (run.conclusion === 'success') return 'passed';
   if (['failure', 'timed_out', 'action_required'].includes(run.conclusion)) return 'failed';
+  if (run.conclusion === 'skipped') return 'skipped';
+  if (run.conclusion === 'cancelled') return 'canceled';
   return null;
 };
 
 /** A CI workflow run bound to an exact PR head or resulting-main commit. */
-export function exactRun(pr, run, phase, at, commitLinked = false) {
+export function exactRun(pr, run, phase, at, commitLinked = false, forDelivery = false) {
   const id = run?.id;
   const attempt = run?.run_attempt;
   const sha = run?.head_sha;
@@ -122,7 +124,7 @@ export function exactRun(pr, run, phase, at, commitLinked = false) {
   )
     return null;
   const status = runStatus(run);
-  if (!status) return null;
+  if (!status || (!forDelivery && ['skipped', 'canceled'].includes(status))) return null;
   if (phase === 'pr_head') {
     if (run.event !== 'pull_request' || run.head_branch !== pr.head_branch || sha !== pr.head_sha)
       return null;
@@ -187,11 +189,13 @@ export function jobSummary(page, exact) {
       return null;
     if (job.status === 'completed') completed += 1;
     if (
+      job.conclusion !== 'skipped' &&
       Number.isFinite(Date.parse(job.started_at ?? '')) &&
       (!firstStart || job.started_at < firstStart)
     )
       firstStart = job.started_at;
     if (
+      job.conclusion !== 'skipped' &&
       Number.isFinite(Date.parse(job.completed_at ?? '')) &&
       (!lastEnd || job.completed_at > lastEnd)
     )
@@ -222,6 +226,40 @@ const oneExactRun = (pr, runs, phase, at, commitLinked = false) => {
   const matches = runs.map((run) => exactRun(pr, run, phase, at, commitLinked)).filter(Boolean);
   return matches.length === 1 ? matches[0] : null;
 };
+
+/** Report-only optional block: exact attempt facts, safe to omit for an older server. */
+const deliveryMatches = (pr, runs, phase, at, commitLinked = false) =>
+  runs
+    .map((run) => {
+      const exact = exactRun(pr, run, phase, at, commitLinked, true);
+      if (!exact) return null;
+      return {
+        ...exact,
+        ...(exact.attempt === 1 && Number.isFinite(Date.parse(run.created_at ?? ''))
+          ? { created_at: run.created_at }
+          : {}),
+        ...(exact.status !== 'pending' && Number.isFinite(Date.parse(run.updated_at ?? ''))
+          ? { terminal_at: run.updated_at }
+          : {}),
+      };
+    })
+    .filter(Boolean);
+
+const deliveryFact = (run) => ({
+  phase: run.phase,
+  run_id: run.run_id,
+  attempt: run.attempt,
+  head_sha: run.head_sha,
+  outcome: run.status,
+  observed_at: run.observed_at,
+  ...(run.created_at ? { created_at: run.created_at } : {}),
+  ...(run.terminal_at ? { terminal_at: run.terminal_at } : {}),
+  ...(run.jobs?.observed_at ? { jobs_observed_at: run.jobs.observed_at } : {}),
+  jobs_complete:
+    !!run.jobs && !run.jobs.partial && run.jobs.total > 0 && run.jobs.completed === run.jobs.total,
+  ...(run.jobs?.started_at ? { first_job_started_at: run.jobs.started_at } : {}),
+  ...(run.jobs?.completed_at ? { last_job_completed_at: run.jobs.completed_at } : {}),
+});
 
 function checkPage(response) {
   const errors = response?.errors ?? [];
@@ -360,7 +398,10 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
     // A closed PR no longer has a CI phase to show. Clear any older snapshot
     // without spending Actions requests on it.
     for (const record of candidates) {
-      if (record.state === 'closed') record.workflow_runs = [];
+      if (record.state === 'closed') {
+        record.workflow_runs = [];
+        record.delivery_ci = { missing: 'missing', attempts: [] };
+      }
     }
     const open = candidates.filter((record) => record.state === 'open');
     const merged = candidates.filter((record) => record.state === 'merged');
@@ -391,6 +432,24 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
       if (pr.state === 'open') openExamined += 1;
       else mergedExamined += 1;
       const observed = [];
+      const delivery = [];
+      let deliveryMissing = 'missing';
+      const includeDelivery = (matches) => {
+        for (const match of matches) {
+          // Distinct exact runs on one head are separate attempts, not an
+          // ambiguous PR association. A repeated identity is unsafe to count.
+          if (
+            delivery.some(
+              (entry) =>
+                entry.phase === match.phase &&
+                entry.run_id === match.run_id &&
+                entry.attempt === match.attempt,
+            )
+          )
+            deliveryMissing = 'ambiguous';
+          else delivery.push(match);
+        }
+      };
       const rest = async (filter) => {
         used += 1;
         const result = await gh.workflowRuns(pr.repo, filter, signal);
@@ -402,6 +461,7 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
       ) {
         const runs = await rest({ event: 'pull_request', branch: pr.head_branch });
         let exact = oneExactRun(pr, runs, 'pr_head', at);
+        let matches = deliveryMatches(pr, runs, 'pr_head', at);
         if (
           !exact &&
           pr.state === 'merged' &&
@@ -435,15 +495,22 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
                 )
               : [];
           const linked = matching.length === 1 && matching[0].number === pr.number;
-          if (linked) exact = oneExactRun(pr, runs, 'pr_head', at, true);
+          if (linked) {
+            exact = oneExactRun(pr, runs, 'pr_head', at, true);
+            matches = deliveryMatches(pr, runs, 'pr_head', at, true);
+          }
         }
+        includeDelivery(matches);
         if (exact) observed.push(exact);
       }
       if (pr.state === 'merged' && pr.merged_sha && !spent()) {
         const runs = await rest({ event: 'push', head_sha: pr.merged_sha });
         const exact = oneExactRun(pr, runs, 'main', at);
+        const matches = deliveryMatches(pr, runs, 'main', at);
+        includeDelivery(matches);
         if (exact) observed.push(exact);
       }
+      pr.delivery_ci = { missing: deliveryMissing, attempts: delivery };
       for (const exact of observed) jobCandidates.push({ pr, exact });
       pr.workflow_runs = observed;
     }
@@ -476,6 +543,26 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
       } catch (error) {
         if (error?.code !== 'gh_error') throw error;
         log('ci_jobs_unavailable', { repo: pr.repo });
+      }
+    }
+    // DKT-168 optional report block. DKT-178 can drop only delivery_ci for an older server.
+    for (const pr of ordered) {
+      if (!pr.delivery_ci) continue;
+      pr.delivery_ci.attempts = pr.delivery_ci.attempts.map((run) => {
+        const jobs = pr.workflow_runs?.find(
+          (entry) =>
+            entry.phase === run.phase &&
+            entry.run_id === run.run_id &&
+            entry.attempt === run.attempt,
+        )?.jobs;
+        return deliveryFact(jobs ? { ...run, jobs } : run);
+      });
+      if (pr.delivery_ci.missing !== 'ambiguous') {
+        pr.delivery_ci.missing = pr.delivery_ci.attempts.length ? 'none' : 'missing';
+      }
+      if (pr.delivery_ci.attempts.length > 12) {
+        pr.delivery_ci.attempts = pr.delivery_ci.attempts.slice(0, 12);
+        if (pr.delivery_ci.missing !== 'ambiguous') pr.delivery_ci.missing = 'truncated';
       }
     }
     const advance = (examined, length, readPrs) =>
