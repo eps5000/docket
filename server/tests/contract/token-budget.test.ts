@@ -72,7 +72,7 @@ export const BEFORE_TEXT = 12_990;
  * The structured cap rose by exactly that, 16,747 → 16,757 (producer decision
  * on DKT-153); the text-only cap stays 12,523.
  *
- * DKT-155 (DKT-151 T3; BUILD_SPEC §14 T39, producer decision
+ * DKT-155 (DKT-151 T3; BUILD_SPEC §14 T40, producer decision
  * dec_01M8R8Z2VEPC9K1JY5RZQTQY15 G4): set_checks gains optional
  * after_review and its concise description names the flag. Measured against
  * main 3afafa4 (after DKT-154): text-only 12,505 → 12,514 (+9), structured

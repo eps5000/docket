@@ -401,6 +401,10 @@ Definitions are in BUILD_SPEC §5.34. **With the source off none of this renders
 - Both actions toast with Undo. Focus moves to the action that replaced the button, or to the page when there's none.
 - Parked runs show the existing "Held by your decision" line. A pause adds nothing to the Needs you badge.
 
+### 6.1e Delivery report (`/reports/delivery`; DKT-138)
+
+Overview links to a separate report screen. Choose one project, a UTC **From** day and an exclusive **Before** day, then Show report. The URL carries the selection; a future Before shows the effective end at now. Sections are Tickets, Activity, Token use, Pull requests and CI runs; every section shows its source state and freshness or a named reason it is unavailable. PR and CI say that DKT-168 will add their measures. The ticket table links to each item's Activity and shows Ready/Done event sequence numbers, timestamps, duration, open censoring and clock skew. Canceled attempts are counted separately with their Ready and cancellation evidence. Activity shows a disjoint observed/wait/unknown sum, conflict evidence and the interval's source event numbers. Token use shows four kinds, linked/overhead/unlinked counts over collected turns, estimated collector backlog and a bounded source-record table. Off, zero-turn, unfinished or earlier-than-known collection says totals unavailable. Tables scroll on narrow screens, remain keyboard reachable, and use text rather than color alone in light and dark themes.
+
 ### 6.2 Work (`/work`)
 - **Header row:** h1 "Work", and on the right a segmented control: Board | List | Map | Timeline.
 - **Filter row** (Board, List and Map; Timeline uses the same epic and label scope, and none of the status filters). Owner feedback from the Gameflow pilot (B43): the old row of seven chips wasn't what the owner reached for, so three quick filters stay on the row and the rest moved into a menu:

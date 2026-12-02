@@ -117,6 +117,7 @@ export function Overview() {
           <Link to={paths.brief()} data-brief-link>
             Daily brief
           </Link>
+          <Link to={paths.deliveryReport()}>Delivery report</Link>
           <div className="seg" role="group" aria-label="Time window" data-overview-window={window}>
             {OVERVIEW_WINDOWS.map((w) => (
               <button

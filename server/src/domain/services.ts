@@ -36,6 +36,7 @@ import { createSyncService } from './sync.js';
 import { createUpdaterService } from './updater.js';
 import { createEpicPlanningService } from './epic-planning.js';
 import { createUsageService } from './usage.js';
+import { createDeliveryService } from './delivery-metrics.js';
 import { createUndoService } from './undo.js';
 import { createViewsService } from './views.js';
 import { pendingReviewMoves } from './human-review.js';
@@ -129,6 +130,7 @@ export function createServices(
     updater: createUpdaterService(full),
     epicPlanning: createEpicPlanningService(full),
     usage: createUsageService(full),
+    delivery: createDeliveryService(full),
     undo: createUndoService(full),
   };
   for (const [name, methods] of Object.entries(overrides)) {
