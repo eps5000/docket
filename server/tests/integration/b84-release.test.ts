@@ -186,9 +186,74 @@ function epicOwnedRelease() {
 }
 
 describe('historical run absence at both release gates', () => {
+  it('rejects a capability-less forged absence over the sync route', async () => {
+    await d.cleanup();
+    const key = 'host_test_capability_1234567890123456';
+    d = startDomain({
+      seed: false,
+      now: new Date('2026-11-24T08:00:00.000Z'),
+      env: { DOCKET_HOST_RECEIPT_KEY: key },
+    });
+    addProject(d, 'TST');
+    planner = d.agent('claude', { label: 'planner' });
+    worker = d.agent('codex', { label: 'worker' });
+    const previousKey = process.env.DOCKET_HOST_RECEIPT_KEY;
+    process.env.DOCKET_HOST_RECEIPT_KEY = key;
+    try {
+      const { epic, release, a } = epicWithRelease();
+      forceStatus(d, a, 'ready');
+      const run = claim(a).run_id!;
+      forceStatus(d, a, 'done');
+      const path = 'C:/synthetic/absent';
+      d.sql
+        .prepare(
+          "UPDATE runs SET state = 'finished', workspace = ?, orchestrator = NULL WHERE id = ?",
+        )
+        .run(JSON.stringify({ path }), run);
+      const record = {
+        key: run,
+        item_id: a,
+        dispatch_id: null,
+        resolution: 'none',
+        observed_at: d.clock.now().toISOString(),
+        state: 'clean',
+        actions: ['worktree_absent', 'folder_absent'],
+        resources: ['worker', 'process', 'worktree', 'folder'].map((kind) => ({
+          kind,
+          name: kind === 'worker' ? '(unknown dispatch)' : path,
+          state: 'absent',
+        })),
+      };
+      const post = (capability?: string) =>
+        d.server.request('/api/sync/resource-cleanup', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(capability !== undefined ? { 'x-docket-host-capability': capability } : {}),
+          },
+          body: JSON.stringify({ records: [record], run: { ok: true, interval_ms: 180_000 } }),
+        });
+      const gate = () =>
+        releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }).some(
+          (g) => g.gate === 'resources_remaining',
+        );
+      expect(((await (await post()).json()) as { accepted: number }).accepted).toBe(0);
+      expect(gate()).toBe(true);
+      expect((await post('wrong_capability_12345678901234567890')).status).toBe(403);
+      expect(gate()).toBe(true);
+      expect(((await (await post(key)).json()) as { accepted: number }).accepted).toBe(1);
+      expect(gate()).toBe(false);
+    } finally {
+      if (previousKey === undefined) delete process.env.DOCKET_HOST_RECEIPT_KEY;
+      else process.env.DOCKET_HOST_RECEIPT_KEY = previousKey;
+    }
+  });
+
   for (const legacy of [true, false]) {
     for (const presence of ['absent', 'present', 'unknown'] as const) {
       it(`${legacy ? 'legacy Release' : 'epic'} keeps ${presence} history deterministic`, async () => {
+        const previousKey = process.env.DOCKET_HOST_RECEIPT_KEY;
+        process.env.DOCKET_HOST_RECEIPT_KEY = 'host_test_capability_1234567890123456';
         const root = mkdtempSync(join(tmpdir(), 'dkt177-history-'));
         try {
           const path = join(root, 'tree');
@@ -225,7 +290,12 @@ describe('historical run absence at both release gates', () => {
             folder: () => (presence === 'present' ? 'nonempty' : 'absent'),
           };
           const result = await cleanupTool.collect(
-            { settings: { targets: [target] }, state: {}, signal: new AbortController().signal },
+            {
+              settings: { targets: [target] },
+              state: {},
+              signal: new AbortController().signal,
+              docket: { hostList: async () => ({ rows: [] }) },
+            },
             { root, ports, observedAt: () => d.clock.now().toISOString() },
           );
           expect(result.records).toHaveLength(1);
@@ -238,17 +308,36 @@ describe('historical run absence at both release gates', () => {
                     presence === 'present' ? 'legacy_folder_not_absent' : 'legacy_process_unproven',
                 }),
           });
-          expect(
-            d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
-              records: result.records,
-              run: { ok: true, interval_ms: 180_000 },
-            }).accepted,
-          ).toBe(1);
-          const gate = releaseGates(d.server.runtime.db, {
+          const gateItem = {
             id: legacy ? release : epic,
             epic_id: legacy ? epic : null,
-            type: legacy ? 'Release' : 'Epic',
-          }).find((g) => g.gate === 'resources_remaining');
+            type: legacy ? ('Release' as const) : ('Epic' as const),
+          };
+          const payload = {
+            records: result.records,
+            run: { ok: true, interval_ms: 180_000 },
+          };
+          if (presence === 'absent') {
+            expect(
+              d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', payload).accepted,
+            ).toBe(0);
+            expect(
+              releaseGates(d.server.runtime.db, gateItem).some(
+                (g) => g.gate === 'resources_remaining',
+              ),
+            ).toBe(true);
+          }
+          expect(
+            d.services.sync.ingest(
+              d.server.runtime.write,
+              'resource-cleanup',
+              payload,
+              presence === 'absent',
+            ).accepted,
+          ).toBe(1);
+          const gate = releaseGates(d.server.runtime.db, gateItem).find(
+            (g) => g.gate === 'resources_remaining',
+          );
           if (presence === 'absent') expect(gate).toBeUndefined();
           else {
             expect(gate?.items.length).toBeGreaterThan(0);
@@ -256,6 +345,8 @@ describe('historical run absence at both release gates', () => {
           }
         } finally {
           rmSync(root, { recursive: true, force: true });
+          if (previousKey === undefined) delete process.env.DOCKET_HOST_RECEIPT_KEY;
+          else process.env.DOCKET_HOST_RECEIPT_KEY = previousKey;
         }
       });
     }
@@ -746,12 +837,12 @@ describe('the gates before Review and Done', () => {
           targets: { run_id: string }[];
         }
       ).targets.some((t) => t.run_id === run),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }).some(
         (g) => g.gate === 'resources_remaining',
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('routes an unbound workspace run to producer triage with named candidates', () => {

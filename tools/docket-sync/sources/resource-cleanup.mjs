@@ -684,7 +684,7 @@ export async function observeLegacyAbsent(target, ports, root) {
     const matching = workers.filter(
       (worker) =>
         normalizedPath(worker.workspace?.split('::').slice(1).join('::')) ===
-          normalizedPath(target.path),
+        normalizedPath(target.path),
     );
     if (
       matching.some(
@@ -1023,10 +1023,18 @@ export async function collect({ settings, state, log, signal, docket }, options 
               ? originalPorts.current(target)
               : target,
       };
-      const { result, seen } = await observeLegacyAbsent(target, ports, root).catch(() => ({
+      let { result, seen } = await observeLegacyAbsent(target, ports, root).catch(() => ({
         result: hold('legacy_host_read_unknown'),
         seen: {},
       }));
+      if (result.state === 'clean') {
+        const proof = await (
+          docket?.hostList
+            ? docket.hostList(new URLSearchParams({ limit: '1' }), { signal: targetSignal })
+            : Promise.resolve(null)
+        ).catch(() => null);
+        if (!Array.isArray(proof?.rows)) result = hold('host_capability_unavailable');
+      }
       records.push({
         key: target.run_id,
         dispatch_id: target.dispatch_id,

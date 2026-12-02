@@ -544,7 +544,12 @@ describe('finished resource cleanup', () => {
     f.worker.terminalResource.releaseState = 'released';
     f.ports.folder.mockReturnValue('absent');
     const result = await collect(
-      { settings: { targets: [f.target] }, state: {}, signal: new AbortController().signal },
+      {
+        settings: { targets: [f.target] },
+        state: {},
+        signal: new AbortController().signal,
+        docket: { hostList: async () => ({ rows: [] }) },
+      },
       { ports: f.ports, root: f.root },
     );
     expect(result.records[0]).toMatchObject({
@@ -666,7 +671,14 @@ describe('finished resource cleanup', () => {
       reason: 'legacy_worker_unsettled',
     });
     f.ports.workers.mockResolvedValueOnce([]);
-    expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
+    expect(
+      (
+        await collect(
+          { ...input, docket: { hostList: async () => ({ rows: [] }) } },
+          { ports: f.ports, root: f.root },
+        )
+      ).records[0],
+    ).toMatchObject({
       resolution: 'none',
       state: 'clean',
       actions: ['worktree_absent', 'folder_absent'],

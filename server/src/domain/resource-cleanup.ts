@@ -122,7 +122,7 @@ type Candidate = {
 export function cleanupTargets(
   db: Db,
   config: Config,
-  _pendingOnly = false,
+  pendingOnly = false,
 ): { targets: CleanupTarget[]; more: boolean } {
   const rows = db.sqlite
     .prepare(
@@ -144,8 +144,11 @@ export function cleanupTargets(
     ORDER BY r.id LIMIT 5001`,
     )
     .all() as Candidate[];
+  const prior =
+    pendingOnly && (config.hostReceiptKey?.length ?? 0) < 32 ? cleanupDetail(db).rows : {};
   const targets: CleanupTarget[] = [];
   for (const row of rows) {
+    if (prior[row.run_id]?.state === 'clean') continue;
     // Historical path and dispatch observations remain held, even if an older
     // path-based pass once reported clean or an absent folder.
     const dispatch_id = dispatchOf(row.orchestrator);
@@ -168,7 +171,10 @@ export function cleanupTargets(
 }
 
 export interface CleanupDetail {
-  rows: Record<string, ResourceCleanupRecord & { resources: CleanupResource[] }>;
+  rows: Record<
+    string,
+    ResourceCleanupRecord & { resources: CleanupResource[]; host_verified_absence?: boolean }
+  >;
   register_rows: Record<string, RegisterCleanupRecord>;
 }
 
@@ -203,6 +209,7 @@ export function legacyAbsentReceipt(record: ResourceCleanupRecord | undefined): 
 
 /** A Release reads the host's last exact observations, not a guessed process or worker state. */
 export function remainingTicketResources(db: Db, epic: string): RemainingTicketResource[] {
+  const hostCapabilityConfigured = (process.env.DOCKET_HOST_RECEIPT_KEY?.length ?? 0) >= 32;
   const registered = db.sqlite
     .prepare(
       `SELECT rr.id, rr.item_id, rr.run_id, rr.kind, rr.state, rr.custody,
@@ -280,7 +287,13 @@ export function remainingTicketResources(db: Db, epic: string): RemainingTicketR
     // and path-based cleanup receipts must not override a released register.
     if (managedRuns.has(run.run_id)) continue;
     const record = records[run.run_id];
-    if (record?.item_id === run.item_id && legacyAbsentReceipt(record)) continue;
+    if (
+      record?.item_id === run.item_id &&
+      (hostCapabilityConfigured
+        ? record.host_verified_absence === true && legacyAbsentReceipt(record)
+        : record.state === 'clean')
+    )
+      continue;
     // An ended run with no recorded resource identity has nothing for the host to inspect.
     if (
       !record &&
