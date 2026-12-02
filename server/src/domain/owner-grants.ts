@@ -1,5 +1,5 @@
 /** Typed owner authority. Decision prose and agent notes never become grants. */
-import { ToolError, type OwnerGrant } from '@docket/shared';
+import { ToolError, type GrantHistoryRow, type OwnerGrant } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import type { ReadContext } from './contracts.js';
 import { newId } from './ids.js';
@@ -224,23 +224,6 @@ export function applicableGrants(r: ReadContext, itemId: string): OwnerGrant[] {
 }
 
 /** Owner-only history projection. It intentionally excludes target, outcome, choices and receipts. */
-export interface GrantHistoryRow {
-  id: string;
-  version: number;
-  status: 'active' | 'superseded' | 'withdrawn' | 'expired' | 'invalid_source';
-  reason: 'current' | 'superseded' | 'withdrawn' | 'expired' | 'source_changed';
-  scope: { kind: ScopeKind; id: string | null };
-  source_kind: SourceKind;
-  source_ref: string;
-  source_event_seq: number;
-  source_version: number;
-  max_uses: number;
-  uses_taken: number;
-  expires_at: string;
-  confirmed_at: string;
-  supersedes_id: string | null;
-}
-
 export function grantHistory(
   r: ReadContext,
   itemId: string,

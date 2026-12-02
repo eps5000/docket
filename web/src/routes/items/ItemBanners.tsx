@@ -55,6 +55,7 @@ export function QuestionBanner({
   question,
   agent,
   unread,
+  status,
   form = null,
   links,
 }: {
@@ -64,6 +65,7 @@ export function QuestionBanner({
   agent: string;
   /** The answer hasn't been delivered yet (BUILD_SPEC §5.7). */
   unread: boolean;
+  status?: ItemDetailResponse['latest_question_status'];
   /** Decision 47: the answer dialog's content; null on an older question. */
   form?: QuestionForm | null;
   links: ItemDetailResponse['item']['links'];
@@ -72,6 +74,27 @@ export function QuestionBanner({
     return (
       <Callout tone="ok" className="mb answered">
         You answered: “{question.answer}”.{unread ? ' Answer not yet delivered.' : ''}
+        {status?.question_id === question.id && (
+          <div className="src" aria-label="Answer delivery status">
+            {status.coordinator
+              ? `Coordinator: ${status.coordinator}. `
+              : 'Coordinator not recorded. '}
+            {status.relay_state === 'pending' && 'Coordinator relay pending. '}
+            {status.relay_state === 'attempted' &&
+              `Coordinator relay attempted ${status.relay_attempt_count} time${status.relay_attempt_count === 1 ? '' : 's'}; no acknowledgement recorded. `}
+            {status.relay_state === 'acknowledged' && 'Coordinator relay acknowledged. '}
+            {status.relay_state === 'withdrawn' && 'Coordinator relay withdrawn. '}
+            {status.relay_state === 'none' && 'No coordinator relay recorded. '}
+            {status.delivered_at ? (
+              <>
+                Answer delivered to the asking agent at{' '}
+                <time dateTime={status.delivered_at}>{formatClock(status.delivered_at)}</time>.
+              </>
+            ) : (
+              'Answer delivery to the asking agent has not been recorded.'
+            )}
+          </div>
+        )}
         {unread && <QuestionSuccessor itemId={itemId} questionId={question.id} />}
       </Callout>
     );
@@ -179,6 +202,7 @@ export function ItemBanners({ data }: { data: ItemDetailResponse }) {
           question={item.open_question}
           agent={askerOf(data)}
           unread={data.answer_unread}
+          status={data.latest_question_status}
           form={data.question_form ?? null}
           links={item.links}
         />

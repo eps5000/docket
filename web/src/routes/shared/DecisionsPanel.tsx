@@ -1,10 +1,11 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
   LIMITS,
   type DecisionRecord,
   type DecisionScopeKind,
+  type GrantHistoryRow,
   type OwnerGrant,
 } from '@docket/shared';
 import { Button, Callout, DecisionRow, EmptyState, Section } from '../../components/kit';
@@ -118,6 +119,15 @@ export function DecisionsPanel({
     queryFn: () => apiClient['grants.list']({ query: { item_id: itemId! } }),
     enabled: itemId !== null,
   });
+  const history = useInfiniteQuery({
+    queryKey: [...queryKeys.all, 'grantHistory', itemId],
+    queryFn: ({ pageParam }) =>
+      apiClient['grants.history']({ query: { item_id: itemId!, cursor: pageParam } }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+    enabled: itemId !== null,
+  });
+  const historyRows = history.data?.pages.flatMap((page) => page.grants) ?? [];
   const recordButtonId = useId();
   const focusRecordButton = () => document.getElementById(recordButtonId)?.focus();
   /** Close the form and put focus back on *+ Record a decision* (the form held it). */
@@ -140,7 +150,9 @@ export function DecisionsPanel({
     !form &&
     !grantSource &&
     !grants.data?.grants.length &&
-    !grants.isError
+    !grants.isError &&
+    !historyRows.length &&
+    !history.isError
   )
     return null;
   const byAgents = active.filter((d) => d.authority === 'agent').length;
@@ -287,6 +299,40 @@ export function DecisionsPanel({
           ))}
         </div>
       )}
+      {itemId && history.isPending && <p className="src">Loading grant history…</p>}
+      {itemId && history.isError && (
+        <Callout tone="warn">Grant history unavailable. Refresh to try again.</Callout>
+      )}
+      {itemId && history.isSuccess && (
+        <div className="stack1" aria-label="Grant history">
+          <h3>Grant history</h3>
+          {historyRows.length === 0 ? (
+            <p className="src">No confirmed grants recorded for this item.</p>
+          ) : (
+            <>
+              <p className="src">
+                Confirmed grants and their current state. A proposed grant is not saved until you
+                confirm it.
+              </p>
+              <ul className="stack1">
+                {historyRows.map((row) => (
+                  <GrantHistoryView key={row.id} row={row} />
+                ))}
+              </ul>
+            </>
+          )}
+          {history.hasNextPage && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={history.isFetchingNextPage}
+              onClick={() => void history.fetchNextPage()}
+            >
+              {history.isFetchingNextPage ? 'Loading older grants…' : 'Load older grants'}
+            </Button>
+          )}
+        </div>
+      )}
       {active.length === 0 && !form
         ? alsoApply === 0 && <EmptyState text={emptyText} />
         : rows(active)}
@@ -315,6 +361,33 @@ export function DecisionsPanel({
       )}
       {showInactive && rows(inactive)}
     </Section>
+  );
+}
+
+function GrantHistoryView({ row }: { row: GrantHistoryRow }) {
+  const reason = {
+    current: 'Current',
+    superseded: 'Superseded',
+    withdrawn: 'Withdrawn',
+    expired: 'Expired',
+    source_changed: 'Source changed; grant no longer applies',
+  }[row.reason];
+  return (
+    <li className="decrow" data-grant-history={row.id}>
+      <b>
+        {row.id} · version {row.version} · {row.status.replace('_', ' ')}
+      </b>
+      <p className="src">
+        Reason: {reason} · {row.uses_taken} of {row.max_uses} uses · expires{' '}
+        <time dateTime={row.expires_at}>{new Date(row.expires_at).toLocaleString()}</time>
+      </p>
+      <p className="src">
+        Scope: {row.scope.kind}
+        {row.scope.id ? ` ${row.scope.id}` : ''} · Source: {row.source_kind} {row.source_ref}, event{' '}
+        {row.source_event_seq}, version {row.source_version}
+      </p>
+      {row.supersedes_id && <p className="src">Supersedes {row.supersedes_id}</p>}
+    </li>
   );
 }
 

@@ -189,6 +189,17 @@ function QuestionDialog({
         )}
         <h3 className="q-head">Why this matters</h3>
         <p className="q-text">{form.why_it_matters}</p>
+        {form.gap?.kind === 'action' && (
+          <p className="q-text" data-question-boundary="action">
+            Uncovered field: {form.gap.uncovered_field}. Boundary: {form.gap.operation} on{' '}
+            {form.gap.target} in {form.gap.environment} as {form.gap.role}.
+          </p>
+        )}
+        {form.gap?.kind === 'non_action' && (
+          <p className="q-text" data-question-boundary="non-action">
+            Uncovered choice: {form.gap.choice}. Boundary: {form.gap.boundary}.
+          </p>
+        )}
 
         <fieldset className="q-options">
           <legend className="q-head">Your choice</legend>

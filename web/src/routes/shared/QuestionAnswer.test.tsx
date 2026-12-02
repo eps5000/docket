@@ -85,6 +85,24 @@ const open = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('the answer dialog', () => {
+  it('shows the typed uncovered boundary before the owner sends an answer', async () => {
+    const user = setup({
+      ...form,
+      gap: {
+        kind: 'non_action',
+        category: 'product_behavior',
+        choice: 'release timing',
+        boundary: 'The recorded plan does not set a date.',
+      },
+    });
+    const dialog = within(await open(user));
+    expect(dialog.getByText(/Uncovered choice: release timing/).textContent).toContain(
+      'The recorded plan does not set a date.',
+    );
+    expect(
+      dialog.getByText(/Easy to compare, but people must work out their portion/),
+    ).toBeTruthy();
+  });
   it('shows the background, why it matters, each option and what happens', async () => {
     const user = setup();
     const dialog = within(await open(user));
