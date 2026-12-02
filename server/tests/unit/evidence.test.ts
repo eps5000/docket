@@ -73,6 +73,37 @@ describe('DKT-192 receipt notes', () => {
     ).toHaveLength(4);
   });
 
+  it('points at existing structured check and artifact evidence without copying their payloads', () => {
+    d = startDomain();
+    const check = d.row<{ id: string; version: number }>(
+      "SELECT id, version FROM agent_checks WHERE item_id = 'RCP-14' LIMIT 1",
+    );
+    const checkEvent = note(`Receipt: check ${check.id}@v${check.version} — Check evidence`);
+    d.write(d.agent('codex'), (w, s) =>
+      s.evidence.linkArtifact(w, {
+        id: 'RCP-14',
+        kind: 'test',
+        label: 'Full test report',
+        url: 'https://example.com/report',
+      }),
+    );
+    const artifactEvent = note('Receipt: artifact test:https://example.com/report — Test report');
+    const rows = d.rows<{ seq: number; summary: string; data: string }>(
+      'SELECT seq, summary, data FROM events WHERE seq IN (?, ?) ORDER BY seq',
+      Number(checkEvent.cursor),
+      Number(artifactEvent.cursor),
+    );
+    expect(JSON.parse(rows[0]!.data).receipt).toMatchObject({
+      resolved: true,
+      target: '/items/RCP-14?tab=checklist',
+    });
+    expect(JSON.parse(rows[1]!.data).receipt).toMatchObject({
+      resolved: true,
+      target: 'https://example.com/report',
+    });
+    expect(rows.map((r) => r.summary).join(' ')).not.toContain('Full test report');
+  });
+
   it('keeps malformed or explanatory receipt-looking text as full narrative', () => {
     d = startDomain();
     const texts = [
