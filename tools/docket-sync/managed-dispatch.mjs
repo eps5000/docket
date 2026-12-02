@@ -7,6 +7,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { createDocket, hostKeyPath } from './lib/docket.mjs';
+import { orcaExecutable } from './sources/orca-presence.mjs';
 import { linkCheck } from './sources/worktrees.mjs';
 import {
   RequestLedger,
@@ -29,7 +30,12 @@ export function parseArgs(args) {
   const values = {};
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i];
-    if (!flag?.startsWith('--') || !args[i + 1] || values[flag] !== undefined)
+    if (
+      !flag?.startsWith('--') ||
+      !args[i + 1] ||
+      args[i + 1].startsWith('-') ||
+      values[flag] !== undefined
+    )
       throw hold('invalid_arguments');
     values[flag] = args[i + 1];
   }
@@ -92,9 +98,13 @@ export async function managedDispatch(input, { docket, ledger, host, readSpec = 
   if (typeof spec !== 'string' || !spec.trim()) throw hold('spec_unreadable');
   const fingerprint = digest(JSON.stringify({ ...input, specSha256: digest(spec) }));
   const manifestKey = derivedKey('manifest', input.requestKey);
+  const workerKey = derivedKey('worker', input.requestKey);
   const prior = await ledger.read(manifestKey);
   if (prior && prior.fingerprint !== fingerprint) throw hold('request_conflict');
   if (!prior) {
+    // A lost manifest cannot relax the payload binding of an existing host action.
+    if ((await ledger.read(input.requestKey)) || (await ledger.read(workerKey)))
+      throw hold('ledger_incomplete');
     await ledger.begin(manifestKey, { fingerprint });
     const current = await ledger.read(manifestKey);
     if (!current) throw hold('ledger_incomplete');
@@ -110,7 +120,6 @@ export async function managedDispatch(input, { docket, ledger, host, readSpec = 
     throw hold('host_identity_mismatch');
   const worktreeKey = input.requestKey;
   if (prior && !(await ledger.read(worktreeKey))) throw hold('ledger_incomplete');
-  const workerKey = derivedKey('worker', input.requestKey);
   const common = {
     item_id: input.itemId,
     run_id: input.runId,
@@ -263,7 +272,11 @@ export async function main(args = process.argv.slice(2)) {
     process.env.DOCKET_SYNC_HOME ??
     (process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'docket-sync') : null);
   if (!home) {
-    console.error('coverage_hold: dispatch_ledger_unavailable');
+    console.log(JSON.stringify(capabilityFallback(input, 'orca_dispatch_ledger_home_unavailable')));
+    return 3;
+  }
+  if (!orcaExecutable()) {
+    console.log(JSON.stringify(capabilityFallback(input, 'orca_dispatch_orca_unavailable')));
     return 3;
   }
   const docket = createDocket({
