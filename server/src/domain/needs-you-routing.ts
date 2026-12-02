@@ -2,9 +2,14 @@ import type { NeedsYouResponse, Problem } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { currentTarget, sha256 } from './agent-files.js';
 import { targetName } from './agent-proposals.js';
+import { cleanupDetail } from './resource-cleanup.js';
 
 type OwnerAction = NonNullable<NeedsYouResponse['owner_actions']>[number];
 type HandledRow = NonNullable<NeedsYouResponse['handled_by_others']>[number];
+const problemRowsFor = (view: NeedsYouResponse) => [
+  ...view.problems,
+  ...(view.agent_problems ?? []),
+];
 
 /** A problem is a signal, not an owner request. The resolver is independent of
  * the old explanation.who visibility rule. A problem may become an owner action
@@ -140,6 +145,53 @@ function exactDiff(before: string, after: string): string {
   return `at character ${start}, replace ${JSON.stringify(before.slice(start, oldEnd))} with ${JSON.stringify(after.slice(start, newEnd))}`;
 }
 
+type DecisionEvidence =
+  | {
+      kind: 'resource_triage';
+      run_id: string;
+      problem_id: string;
+      observed_at: string;
+      triage_note_seq: number;
+    }
+  | {
+      kind: 'backup_recovery';
+      problem_id: string;
+      diagnosis_seq: number;
+      last_good: string | null;
+      failed_action: string;
+    };
+
+function decisionEvidence(raw: string | null | undefined): DecisionEvidence | null {
+  try {
+    const value = JSON.parse(raw ?? '') as Record<string, unknown>;
+    if (
+      value.kind === 'resource_triage' &&
+      typeof value.run_id === 'string' &&
+      typeof value.problem_id === 'string' &&
+      typeof value.observed_at === 'string' &&
+      Number.isInteger(value.triage_note_seq)
+    )
+      return value as DecisionEvidence;
+    if (
+      value.kind === 'backup_recovery' &&
+      typeof value.problem_id === 'string' &&
+      Number.isInteger(value.diagnosis_seq) &&
+      (typeof value.last_good === 'string' || value.last_good === null) &&
+      typeof value.failed_action === 'string'
+    )
+      return value as DecisionEvidence;
+  } catch {
+    /* Older plain-language details are ordinary questions. */
+  }
+  return null;
+}
+
+function governanceChoice(value: string): { change: string; effect: string } | null {
+  const change = value.match(/^Rule change:\s*(.+)$/im)?.[1]?.trim();
+  const effect = value.match(/^Effect:\s*(.+)$/im)?.[1]?.trim();
+  return change && effect ? { change, effect } : null;
+}
+
 /** Stable entity keys keep several cards about one ticket, resource or install
  * from asking the owner twice. Owner entries win over handled entries. */
 export function routeNeedsYou(
@@ -147,6 +199,7 @@ export function routeNeedsYou(
   db: Db,
   scope: string,
   now: string,
+  backup?: { last_success_at: string | null; error: string | null } | null,
 ): Pick<NeedsYouResponse, 'owner_actions' | 'handled_by_others'> {
   const owner = new Map<string, OwnerAction>();
   const handled = new Map<string, HandledRow>();
@@ -201,14 +254,131 @@ export function routeNeedsYou(
       }
     } else if (row.run_id && row.form && row.form.options.length > 0 && !row.settled_by) {
       const options = row.form.options.map((x) => x.label).join(' or ');
+      const evidence = decisionEvidence(row.form.details);
+      const resourceEvidence = evidence?.kind === 'resource_triage' ? evidence : null;
+      const backupEvidence = evidence?.kind === 'backup_recovery' ? evidence : null;
+      const triageProblem = resourceEvidence
+        ? problemRowsFor(view).find(
+            (p) =>
+              p.id === resourceEvidence.problem_id &&
+              p.run_id === resourceEvidence.run_id &&
+              p.item_id &&
+              ['orphaned_resources', 'dispatch_resources', 'unpushed_work', 'stale_run'].includes(
+                p.kind,
+              ),
+          )
+        : undefined;
+      const triage =
+        resourceEvidence && triageProblem
+          ? cleanupDetail(db).rows[resourceEvidence.run_id]
+          : undefined;
+      const exactRun = triage?.dispatch_id
+        ? (db.sqlite
+            .prepare(
+              'SELECT r.item_id, r.orchestrator, i.project_key FROM runs r JOIN items i ON i.id = r.item_id WHERE r.id = ?',
+            )
+            .get(resourceEvidence!.run_id) as
+            { item_id: string; orchestrator: string | null; project_key: string } | undefined)
+        : undefined;
+      let dispatchMatches = false;
+      try {
+        dispatchMatches =
+          JSON.parse(exactRun?.orchestrator ?? 'null')?.dispatch_id === triage?.dispatch_id;
+      } catch {
+        /* Unknown custody stays with the coordinator. */
+      }
+      const disposition = row.form.options.find(
+        (o) => o.label.toLowerCase() === 'authorize',
+      )?.description;
+      const triageReport =
+        triage && resourceEvidence && triageProblem
+          ? (db.sqlite
+              .prepare(
+                "SELECT e.seq, e.summary, e.at FROM events e WHERE e.seq = ? AND e.type = 'producer_note.added' AND e.run_id = ? AND e.item_id = ? AND e.at >= ? AND e.at <= ?",
+              )
+              .get(
+                resourceEvidence.triage_note_seq,
+                row.run_id,
+                triageProblem.item_id,
+                triage.observed_at,
+                row.asked_at,
+              ) as { seq: number; summary: string; at: string } | undefined)
+          : undefined;
+      const triageReady =
+        triage?.state === 'triage' &&
+        triage.observed_at === resourceEvidence?.observed_at &&
+        overdue(triage.observed_at, now, 0) &&
+        !overdue(triage.observed_at, now, 5 * 60_000) &&
+        exactRun?.item_id === triageProblem?.item_id &&
+        exactRun?.project_key === row.project &&
+        dispatchMatches &&
+        !!triageReport?.summary.startsWith('Triage complete:') &&
+        triageReport.summary.includes(triage.reason ?? '\u0000') &&
+        triageReport.summary.includes('parentage') &&
+        /\b(clean|dirty)\b/.test(triageReport.summary) &&
+        !!disposition &&
+        row.form.options.some((o) => o.label.toLowerCase() === 'keep') &&
+        row.form.options.some((o) => o.label.toLowerCase() === 'investigate');
+      const recovery =
+        backupEvidence &&
+        backup?.error &&
+        backup.last_success_at === backupEvidence.last_good &&
+        problemRowsFor(view).some(
+          (p) => p.id === backupEvidence.problem_id && p.kind === 'backup_missed',
+        )
+          ? (db.sqlite
+              .prepare(
+                "SELECT e.seq, e.summary FROM events e WHERE e.seq = ? AND e.type = 'producer_note.added' AND e.run_id = ? AND e.at <= ?",
+              )
+              .get(backupEvidence.diagnosis_seq, row.run_id, row.asked_at) as
+              { seq: number; summary: string } | undefined)
+          : undefined;
+      const recoveryReady = !!(
+        recovery?.summary.startsWith('Recovery diagnosis:') &&
+        recovery.summary.includes(backupEvidence?.failed_action ?? '\u0000') &&
+        recovery.summary.includes('protection unavailable')
+      );
+      if (evidence && !triageReady && !recoveryReady) {
+        addHandled(
+          {
+            id: resourceEvidence ? `resource:${resourceEvidence.run_id}` : 'backup:volume',
+            kind: resourceEvidence ? 'resource_triage' : 'backup_recovery',
+            reason: 'The recorded triage or diagnosis no longer proves this owner choice.',
+            resolver: 'coordinator',
+            next_step:
+              'Refresh the exact evidence and question, or resolve the risk within coordinator authority.',
+            target: target(row.item_id),
+            item_id: row.item_id,
+            escalated: false,
+          },
+          row.asked_at,
+        );
+        continue;
+      }
       addOwner({
-        id,
-        kind: 'question',
+        id: triageReady
+          ? `resource:${resourceEvidence!.run_id}`
+          : recoveryReady
+            ? 'backup:volume'
+            : id,
+        kind: triageReady
+          ? 'triage'
+          : recoveryReady
+            ? 'recovery'
+            : row.form.ready_with_gaps && row.item_type === 'Epic'
+              ? 'governance'
+              : 'question',
         reason: `Unanswered material question ${row.question_id}`,
-        action_text: `Decide ${row.item_id}: ${row.text} Choose ${options} so ${row.form.why_it_matters} can continue.`,
+        action_text: triageReady
+          ? `Decide ${triageProblem!.item_id}/${triage!.dispatch_id}: triage found ${triage!.resources.map((r) => `${r.kind} ${r.state}`).join(', ')}; risk ${triage!.reason ?? 'unresolved custody'}. Keep it, authorize ${disposition}, or return it for further investigation.`
+          : recoveryReady
+            ? `Decide recovery for volume backup: last good ${backup!.last_success_at ?? 'none'}; failed action ${backupEvidence!.failed_action}. Choose ${options}, or request further triage.`
+            : row.form.ready_with_gaps && row.item_type === 'Epic'
+              ? `Approve ${row.item_id} Epic Ready with gaps ${row.form.ready_with_gaps.gaps.join('; ')}, or send it back.`
+              : `Decide ${row.item_id}: ${row.text} Choose ${options} so ${row.form.why_it_matters} can continue.`,
         sources: [row.question_id],
         target: target(row.item_id),
-        item_id: row.item_id,
+        item_id: triageReady ? triageProblem!.item_id : recoveryReady ? null : row.item_id,
       });
     } else {
       addHandled(
@@ -231,7 +401,7 @@ export function routeNeedsYou(
     }
   }
 
-  const problemRows = [...view.problems, ...(view.agent_problems ?? [])];
+  const problemRows = problemRowsFor(view);
   for (const p of problemRows) {
     const [resolver, next_step] = PROBLEM_RESOLVERS[p.kind];
     const id = `problem:${p.id ?? `${p.kind}:${p.item_id ?? p.run_id ?? p.resource_ids[0] ?? 'service'}`}`;
@@ -354,6 +524,25 @@ export function routeNeedsYou(
     );
   }
   for (const row of view.project_decisions ?? []) {
+    const rule =
+      row.scope.kind === 'project' &&
+      row.authority === 'agent' &&
+      row.provenance !== 'relayed' &&
+      !row.confirmed_at
+        ? governanceChoice(row.decision_md)
+        : null;
+    if (rule) {
+      addOwner({
+        id: `rule:${row.project}:${row.id}`,
+        kind: 'governance',
+        reason: `Unconfirmed project-wide rule ${row.id}`,
+        action_text: `Approve ${row.project} rule ${rule.change} (effect: ${rule.effect}), or send it back.`,
+        sources: [row.id],
+        target: `/projects/${encodeURIComponent(row.project)}/decisions`,
+        item_id: null,
+      });
+      continue;
+    }
     addHandled(
       {
         id: `decision:${row.id}`,
@@ -452,26 +641,15 @@ export function routeNeedsYou(
         },
         row.created_at,
       );
-    } else if (row.file_key === 'workflow') {
-      addHandled(
-        {
-          id,
-          kind: 'workflow',
-          reason: `Workflow proposal ${row.id} changes current instructions.`,
-          resolver: 'producer',
-          next_step: 'Document the rule change and effect for owner governance review.',
-          target: href,
-          item_id: null,
-          escalated: false,
-        },
-        row.created_at,
-      );
     } else {
       addOwner({
         id,
-        kind: 'agent_file',
+        kind: row.file_key === 'workflow' ? 'governance' : 'agent_file',
         reason: `Pending managed-instruction proposal ${row.id}; current ${current?.sha256 ?? 'none'}, proposed ${sha256(row.content)}.`,
-        action_text: `Review ${project} agent-file change: ${name} (${exactDiff(current?.content ?? '', row.content)}). Adopt Docket copy, restore it, or keep local.`,
+        action_text:
+          row.file_key === 'workflow'
+            ? `Approve ${project} rule ${name}: ${exactDiff(current?.content ?? '', row.content)}; effect: ${row.reason}, or send it back.`
+            : `Review ${project} agent-file change: ${name} (${exactDiff(current?.content ?? '', row.content)}). Adopt Docket copy, restore it, or keep local.`,
         sources: [row.id],
         target: href,
         item_id: null,
