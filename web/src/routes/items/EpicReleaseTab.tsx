@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import {
+  ITEM_ID_RE,
   midflightReasonWords,
   type ItemDetailResponse,
   type ReleaseGateState,
@@ -13,10 +14,28 @@ import { DocumentList } from './details/DocumentsSection';
 import { EpicPostmortem } from './EpicPostmortem';
 
 type Item = ItemDetailResponse['item'];
+const CHECK_STATE_LABELS = {
+  todo: 'Not run',
+  pass: 'Passed',
+  fail: 'Failed',
+  skipped: 'Skipped',
+} satisfies Record<Item['checklist']['checks'][number]['state'], string>;
+const WORK_STATE_LABELS = {
+  todo: 'To do',
+  current: 'Current',
+  done: 'Done',
+  blocked: 'Blocked',
+  skipped: 'Skipped',
+} satisfies Record<Item['checklist']['work'][number]['state'], string>;
 
 /** The epic owns release work unless it still has a legacy Release ticket. */
 export function EpicReleaseTab({ data }: { data: ItemDetailResponse }) {
-  const legacyId = data.epic_release?.on === 'ticket' ? data.epic_release.release : null;
+  const legacyId =
+    data.epic_release?.on === 'ticket'
+      ? data.epic_release.release
+      : data.epic_release
+        ? null
+        : (data.release?.id ?? null);
   const legacy = useQuery({
     queryKey: queryKeys.item(legacyId ?? ''),
     queryFn: () => apiClient['items.get']({ params: { id: legacyId! } }),
@@ -83,7 +102,7 @@ function GateRow({ gate }: { gate: ReleaseGateState }) {
         <ul>
           {gate.items.map((item, index) => (
             <li key={`${item}-${index}`}>
-              {/^[A-Z]{2,5}-\d+$/.test(item) ? <Link to={paths.item(item)}>{item}</Link> : item}
+              {ITEM_ID_RE.test(item) ? <Link to={paths.item(item)}>{item}</Link> : item}
             </li>
           ))}
         </ul>
@@ -100,7 +119,7 @@ function CheckRow({ row }: { row: Item['checklist']['checks'][number] }) {
         {row.after_review && <span className="src"> · after your review</span>}
       </span>
       <span>
-        {row.state === 'todo' ? 'Not run' : row.state}
+        {CHECK_STATE_LABELS[row.state]}
         {row.evidence && ` · ${row.evidence}`}
       </span>
     </div>
@@ -134,7 +153,7 @@ function ReleaseChecks({ item, sourceId }: { item: Item; sourceId: string }) {
       ))}
       {journeySteps.map((s) => (
         <div className="lrow" key={s.id}>
-          {s.text} · {s.state}
+          {s.text} · {WORK_STATE_LABELS[s.state]}
         </div>
       ))}
       {journeys.length === 0 && journeySteps.length === 0 && (

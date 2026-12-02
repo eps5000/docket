@@ -71,7 +71,7 @@ export function EpicMapTab({ data }: { data: ItemDetailResponse }) {
       )}
       <Card padded>
         {data.children.length === 0 ? (
-          <EmptyState text="No items yet. Planning adds explorations, designs, implementation and bugs here." />
+          <EmptyState text="No items yet." />
         ) : (
           <GoalMap
             items={children}

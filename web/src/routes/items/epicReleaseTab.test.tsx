@@ -20,12 +20,6 @@ vi.mock('../../app/ShellState', async (original) => ({
   ...(await original<typeof ShellStateModule>()),
   useShell: () => ({ tabs: { tabs: [] }, updateTab: vi.fn() }),
 }));
-vi.mock('../shared/GoalMap', () => ({
-  GoalMap: ({ release }: { release: unknown }) => (
-    <div data-testid="goal-map" data-release={JSON.stringify(release)} />
-  ),
-}));
-
 afterEach(() => {
   cleanup();
   getItem.mockReset();
@@ -40,6 +34,32 @@ const check = (id: string, text: string, state = 'todo', afterReview = false) =>
   provenance: 'ci',
   added_by: 'agent',
 });
+
+const mapChild = (id: string, type: 'Implementation' | 'Release' = 'Implementation') =>
+  ({
+    id,
+    project: 'TST',
+    type,
+    title: `Synthetic ${type}`,
+    status: 'progress',
+    priority: 2,
+    epic: 'TST-1',
+    epic_title: 'Synthetic epic',
+    labels: [],
+    blocked: false,
+    blocked_by: [],
+    unblocks: 0,
+    lead: null,
+    human_review: { declared: 0, ready: 0, approved: 0, deferred: 0 },
+    planned_start: null,
+    planned_end: null,
+    effort: null,
+    archived: false,
+    jira_key: null,
+    version: 1,
+    updated_at: '2026-12-01T00:00:00Z',
+    for_you: false,
+  }) as ItemDetailResponse['children'][number];
 
 const epic = (over: Record<string, unknown> = {}, itemOver: Record<string, unknown> = {}) =>
   ({
@@ -74,7 +94,7 @@ const epic = (over: Record<string, unknown> = {}, itemOver: Record<string, unkno
       runs: [],
       ...itemOver,
     },
-    children: [{ id: 'TST-2', title: 'Open ticket', status: 'progress', type: 'Implementation' }],
+    children: [mapChild('TST-2')],
     outside: [],
     links: [],
     epic_release: {
@@ -88,12 +108,20 @@ const epic = (over: Record<string, unknown> = {}, itemOver: Record<string, unkno
           items: ['TST-2'],
         },
         { gate: 'open_bugs', label: 'No open bugs', passed: true, items: [] },
+        { gate: 'unsettled', label: 'No unsettled gaps or partial exits', passed: true, items: [] },
         {
           gate: 'checklist',
           label: 'Its own checklist done',
           passed: false,
           items: ['check: Integrated journey check'],
         },
+        {
+          gate: 'midflight_unclassified',
+          label: 'Mid-flight tickets have reasons',
+          passed: true,
+          items: [],
+        },
+        { gate: 'postmortem_incomplete', label: 'Postmortem complete', passed: true, items: [] },
       ],
     },
     epic_midflight: {
@@ -139,11 +167,25 @@ describe('epic Release tab', () => {
     const gate = document.querySelector('[data-release-gate="open_tickets"]') as HTMLElement;
     expect(gate.textContent).toContain('Holding');
     expect(within(gate).getByRole('link', { name: 'TST-2' })).toBeTruthy();
-    expect(document.querySelector('[data-release-gate="open_bugs"]')!.textContent).toContain(
+    for (const name of [
+      'open_bugs',
+      'unsettled',
+      'midflight_unclassified',
+      'postmortem_incomplete',
+    ]) {
+      expect(document.querySelector(`[data-release-gate="${name}"]`)!.textContent).toContain(
+        'Passed',
+      );
+    }
+    const checklistGate = document.querySelector('[data-release-gate="checklist"]') as HTMLElement;
+    expect(checklistGate.textContent).toContain('Holding');
+    expect(checklistGate.textContent).toContain('check: Integrated journey check');
+    expect(screen.getByText(/Coverage check/)).toBeTruthy();
+    expect(document.querySelector('[data-release-check="coverage"]')!.textContent).toContain(
       'Passed',
     );
-    expect(screen.getByText(/Coverage check/)).toBeTruthy();
     expect(screen.getAllByText(/Integrated journey check/).length).toBeGreaterThan(0);
+    expect(screen.getByText('Integrated journey · Done')).toBeTruthy();
     expect(screen.getByText(/after your review/)).toBeTruthy();
     expect(screen.getByText(/planning miss · Missed in the plan/)).toBeTruthy();
     expect(screen.getByText('Verify target: docket-dev at abc123')).toBeTruthy();
@@ -184,6 +226,27 @@ describe('epic Release tab', () => {
     );
   });
 
+  it('renders failed checks and current journey steps as words', () => {
+    show(
+      <EpicReleaseTab
+        data={epic(
+          {},
+          {
+            checklist: {
+              work: [{ id: 'step-1', text: 'Integrated journey', state: 'current' }],
+              checks: [check('coverage', 'Coverage check', 'fail')],
+              human_review: [],
+            },
+          },
+        )}
+      />,
+    );
+    expect(document.querySelector('[data-release-check="coverage"]')!.textContent).toContain(
+      'Failed',
+    );
+    expect(screen.getByText('Integrated journey · Current')).toBeTruthy();
+  });
+
   it('keeps a closed epic postmortem on Release and shows no gate inference', () => {
     show(
       <EpicReleaseTab
@@ -212,6 +275,25 @@ describe('epic Release tab', () => {
     expect(screen.getByText('Release closed · Done')).toBeTruthy();
   });
 
+  it('names a legacy Release ticket on a closed epic without epic_release', async () => {
+    getItem.mockResolvedValue(epic({}, { id: 'TST-30', type: 'Release', status: 'done' }));
+    show(
+      <EpicReleaseTab
+        data={epic(
+          {
+            epic_release: undefined,
+            release: { id: 'TST-30', title: 'Ship', status: 'done', left: [], open_bugs: [] },
+          },
+          { status: 'done' },
+        )}
+      />,
+    );
+    expect(screen.getByText('Release ticket')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'TST-30' }).getAttribute('href')).toBe('/items/TST-30');
+    expect(await screen.findByText('Verify target: docket-dev at abc123')).toBeTruthy();
+    expect(screen.getByText('Release closed · Done')).toBeTruthy();
+  });
+
   it('has an epic-only tab and no Release column without a legacy ticket', () => {
     expect(itemTabs('epic', epic()).some((tab) => tab.key === 'release')).toBe(true);
     expect(itemTabs('ticket').some((tab) => tab.key === 'release')).toBe(false);
@@ -223,11 +305,14 @@ describe('epic Release tab', () => {
         })}
       />,
     );
-    expect(screen.getByTestId('goal-map').getAttribute('data-release')).toContain('"id":null');
+    expect(document.querySelector('[data-progress-map]')).toBeTruthy();
+    expect(document.querySelector('[data-col="release"]')).toBeNull();
+    expect(document.querySelector('[data-col="wave-1"]')).toBeTruthy();
     first.unmount();
     show(
       <EpicMapTab
         data={epic({
+          children: [mapChild('TST-2'), mapChild('TST-30', 'Release')],
           release: {
             id: 'TST-30',
             title: 'Release',
@@ -238,7 +323,8 @@ describe('epic Release tab', () => {
         })}
       />,
     );
-    expect(screen.getByTestId('goal-map').getAttribute('data-release')).toContain('TST-30');
+    expect(document.querySelector('[data-col="release"]')).toBeTruthy();
+    expect(document.querySelector('[data-pid="TST-30"]')).toBeTruthy();
   });
 
   it('labels after-review checks in the Checklist too', () => {

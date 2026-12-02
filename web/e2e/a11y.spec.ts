@@ -61,6 +61,11 @@ const ROUTES: { name: string; path: string; ready: (p: Page) => Locator }[] = [
     ready: (p) => p.getByRole('tabpanel'),
   },
   { name: 'Epic: Details', path: '/items/RCP-1', ready: (p) => p.getByRole('tabpanel') },
+  {
+    name: 'Epic: Release',
+    path: '/items/RCP-1?tab=release',
+    ready: (p) => p.locator('[data-section="release-tab"]'),
+  },
   { name: 'Epic: Map', path: '/items/RCP-1?tab=deps', ready: (p) => p.locator('.pm-node').first() },
   {
     name: 'Packet',
