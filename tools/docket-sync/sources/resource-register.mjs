@@ -135,9 +135,13 @@ export async function captureManaged({ docket, ledger, host, intent, action, ins
     !/^[A-Z]{2,5}-\d+$/.test(intent.item_id)
   )
     throw problem('invalid_intent');
+  if (intent.kind === 'container') {
+    if (typeof host.protectedContainer !== 'function' || host.protectedContainer(intent) !== false)
+      throw problem('protected_identity');
+    throw problem('capture_held_dkt_194');
+  }
+  if (['process', 'port', 'temp_dir'].includes(intent.kind)) throw problem('capture_held_dkt_196');
   if ((await host.isAuthorized?.(intent)) !== true) throw problem('host_not_authorized');
-  if (intent.kind === 'container' && host.protectedContainer?.(intent))
-    throw problem('protected_identity');
   const request = { ...intent, receipt_boundary: boundary(intent.kind) };
   const existing = await ledger.read(intent.request_key);
   if (
@@ -539,7 +543,10 @@ export async function captureOrcaWorker({
     inspect: (key, record) => host.inspectWorker(key, record),
     verify: async (observation, context) => {
       const identity = await verifyWorker(observation, context);
-      return identity?.orca_task === start.task ? identity : null;
+      return identity?.orca_task === start.task &&
+        identity.workspace_instance === worktreeResource.identity.instance
+        ? identity
+        : null;
     },
   });
 }
@@ -613,8 +620,11 @@ export async function inventoryWorktrees({ docket, signal }, options = {}) {
   let unmatched = 0;
   let complete = true;
   for (const tree of list.worktrees) {
-    if (tree.isMainWorktree || tree.hostId !== 'local' || !tree.path || !underRoot(root, tree.path))
+    if (tree.isMainWorktree || tree.hostId !== 'local') continue;
+    if (!tree.path || !underRoot(root, tree.path)) {
+      complete = false;
       continue;
+    }
     const relativePath = await (options.confined ?? confined)(root, tree.path);
     if (!relativePath) {
       complete = false;
@@ -635,6 +645,7 @@ export async function inventoryWorkers({ docket, signal }, options = {}) {
   if (!exact) return null;
   const owned = new Set(exact.filter((r) => r.kind === 'worker').map((r) => r.identity?.dispatch));
   let unmatched = 0;
+  let complete = true;
   for (const state of ['active', 'retained', 'reclaimable', 'release_pending', 'release_unknown']) {
     let cursor = null;
     for (let page = 0; page < 5; page++) {
@@ -660,9 +671,16 @@ export async function inventoryWorkers({ docket, signal }, options = {}) {
       )
         return null;
       for (const worker of reply.result.workers) {
-        if (worker.host !== 'local' || typeof worker.workspace !== 'string') continue;
+        if (worker.host !== 'local') continue;
+        if (typeof worker.workspace !== 'string') {
+          complete = false;
+          continue;
+        }
         const path = worker.workspace.split('::')[1];
-        if (!path || !underRoot(root, path)) continue;
+        if (!path || !underRoot(root, path)) {
+          complete = false;
+          continue;
+        }
         if (!(await (options.confined ?? confined)(root, path)) || !owned.has(worker.dispatchId))
           unmatched++;
       }
@@ -671,7 +689,7 @@ export async function inventoryWorkers({ docket, signal }, options = {}) {
       if (page === 4) return { complete: false, unmatched_count: unmatched };
     }
   }
-  return { complete: true, unmatched_count: unmatched };
+  return { complete, unmatched_count: unmatched };
 }
 
 /** The periodic source never creates a resource. Missing coverage remains held. */

@@ -149,6 +149,20 @@ it('refuses exact host writes when the capability is not configured', async () =
   expect(await result.text()).not.toContain('host_test_capability_1234567890123456');
 });
 
+it.each([
+  ['host_test_capability_1234567890123456', 'wrong_capability_12345678901234567890'],
+  ['short_host_key', 'short_host_key'],
+])('refuses an invalid host capability (%s)', async (configured, supplied) => {
+  server = createTestServer({ env: { DOCKET_HOST_RECEIPT_KEY: configured } });
+  const result = await server.request('/api/resource-register/coverage/host-observation', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-docket-host-capability': supplied },
+    body: '{}',
+  });
+  expect(result.status).toBe(403);
+  expect(await result.text()).not.toContain(configured);
+});
+
 it('shows unmatched coverage without inventing a ticket or resource identity', async () => {
   server = createTestServer({
     env: { DOCKET_HOST_RECEIPT_KEY: 'host_test_capability_1234567890123456' },
@@ -189,4 +203,35 @@ it('shows unmatched coverage without inventing a ticket or resource identity', a
     complete: false,
   });
   expect(JSON.stringify(rows)).not.toMatch(/item_id|run_id|C:\\|command|title/);
+});
+
+it('holds a complete coverage observation after ten minutes', async () => {
+  server = createTestServer({
+    env: { DOCKET_HOST_RECEIPT_KEY: 'host_test_capability_1234567890123456' },
+  });
+  const response = await server.request('/api/resource-register/coverage/host-observation', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-docket-host-capability': 'host_test_capability_1234567890123456',
+    },
+    body: JSON.stringify({
+      kind: 'worktree',
+      source: 'orca',
+      observed_at: server.clock.now().toISOString(),
+      complete: true,
+      unmatched_count: 0,
+      next_actor: 'producer',
+    }),
+  });
+  expect(response.status).toBe(200);
+  const row = async () =>
+    (
+      (await (await server.request('/api/resource-register/coverage')).json()) as {
+        rows: Array<{ kind: string; held: boolean }>;
+      }
+    ).rows.find((entry) => entry.kind === 'worktree');
+  expect((await row())?.held).toBe(false);
+  server.clock.advance(11 * 60_000);
+  expect((await row())?.held).toBe(true);
 });

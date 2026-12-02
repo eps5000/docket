@@ -22,7 +22,7 @@ function fixture() {
     request_key: 'request_host_12345678',
     item_id: 'RCP-1',
     run_id: 'run_12345678',
-    kind: 'process',
+    kind: 'worktree',
     host_id: 'host_1',
     lease_seconds: 3600,
   };
@@ -52,12 +52,11 @@ function fixture() {
   };
   const host = { isAuthorized: () => true, protectedContainer: () => false };
   const identity = {
-    kind: 'process',
+    kind: 'worktree',
     host: 'host_1',
-    boot: 'boot_1',
-    pid: 123,
-    created_at: '2026-12-02T00:00:00.000Z',
-    parent: 'parent_1',
+    instance: 'instance_1',
+    repo: { repo_id: 'repo_1', root: 'approved', relative_path: 'repo' },
+    worktree: { root: 'approved', relative_path: 'tree' },
   };
   return { ledger, intent, row, calls, docket, host, identity };
 }
@@ -166,6 +165,50 @@ it('makes zero host mutations when authority or a protected identity is unknown'
   expect(actions).toBe(0);
 });
 
+it.each(['process', 'port', 'temp_dir'])(
+  'holds %s capture for DKT-196 before any host action',
+  async (kind) => {
+    const f = fixture();
+    let actions = 0;
+    await expect(
+      source.captureManaged({
+        docket: f.docket,
+        ledger: f.ledger,
+        host: f.host,
+        intent: { ...f.intent, kind },
+        action: async () => {
+          actions++;
+        },
+        inspect: async () => null,
+        verify: async () => null,
+      }),
+    ).rejects.toMatchObject({ code: 'capture_held_dkt_196' });
+    expect(actions).toBe(0);
+  },
+);
+
+it('holds container capture for DKT-194 and fails closed without a protected-identity check', async () => {
+  const f = fixture();
+  let actions = 0;
+  const args = {
+    docket: f.docket,
+    ledger: f.ledger,
+    intent: { ...f.intent, kind: 'container' },
+    action: async () => {
+      actions++;
+    },
+    inspect: async () => null,
+    verify: async () => null,
+  };
+  await expect(
+    source.captureManaged({ ...args, host: { isAuthorized: () => true } }),
+  ).rejects.toMatchObject({ code: 'protected_identity' });
+  await expect(source.captureManaged({ ...args, host: f.host })).rejects.toMatchObject({
+    code: 'capture_held_dkt_194',
+  });
+  expect(actions).toBe(0);
+});
+
 it('refuses to start an Orca worker without an exact worktree from the same run', async () => {
   const f = fixture();
   let started = 0;
@@ -193,6 +236,77 @@ it('refuses to start an Orca worker without an exact worktree from the same run'
     }),
   ).rejects.toMatchObject({ code: 'worktree_custody_unknown' });
   expect(started).toBe(0);
+});
+
+it('holds a worker read-back from a different worktree instance', async () => {
+  const f = fixture();
+  let started = 0;
+  const workspace = 'repo_1::C:/approved/tree';
+  const dispatch = { id: 'ctx_12345678', runId: 'orca_run_1', taskId: 'task_12345678' };
+  const host = {
+    ...f.host,
+    root: 'C:/approved',
+    repoPath: 'C:/approved/repo',
+    rootAlias: 'approved',
+    repoId: 'repo_1',
+    fs: { linkCheck: async () => 'ok', realpath: async (path: string) => path },
+    gitWorktreeContains: async () => true,
+    showWorktree: async () => ({
+      hostId: 'host_1',
+      repoId: 'repo_1',
+      identity: { instanceId: 'instance_2', executionHostId: 'host_1' },
+    }),
+    startWorker: async () => {
+      started++;
+      return { dispatch_id: dispatch.id };
+    },
+    inspectWorker: async () => ({
+      dispatch,
+      projection: {
+        id: dispatch.id,
+        dispatchId: dispatch.id,
+        runId: dispatch.runId,
+        taskId: dispatch.taskId,
+        workspace: { id: workspace },
+        host: { id: 'host_1' },
+      },
+      worker: { dispatchId: dispatch.id, worktreeId: workspace },
+    }),
+  };
+  const intent = { ...f.intent, kind: 'worker' };
+  const docket = {
+    ...f.docket,
+    intent: async () => ({ resource: { ...f.row, kind: 'worker' }, created: true }),
+    hostList: async () => ({
+      rows: [
+        {
+          id: 'rrg_worktree',
+          kind: 'worktree',
+          state: 'active',
+          custody: 'exact',
+          item_id: intent.item_id,
+          run_id: intent.run_id,
+          identity: {
+            host: 'host_1',
+            instance: 'instance_1',
+            repo: { repo_id: 'repo_1', root: 'approved' },
+            worktree: { root: 'approved' },
+          },
+        },
+      ],
+    }),
+  };
+  const result = await source.captureOrcaWorker({
+    docket,
+    ledger: f.ledger,
+    host,
+    intent,
+    start: { worktree: 'wt2:host_1:instance_1', task: dispatch.taskId },
+    worktreeResourceId: 'rrg_worktree',
+  });
+  expect(result.state).toBe('unknown');
+  expect(started).toBe(1);
+  expect(f.calls.receipt).toBe(0);
 });
 
 it('requires an Orca instance, repo identity, confined roots, and git membership', async () => {
@@ -367,6 +481,28 @@ it('counts unmatched Orca incarnations without assigning them from workspace pat
     },
   );
   expect(trees).toEqual({ complete: true, unmatched_count: 1 });
+  const outside = await source.inventoryWorktrees(
+    { docket },
+    {
+      ...common,
+      orcaList: async () => ({
+        ok: true,
+        result: {
+          worktrees: [
+            {
+              hostId: 'local',
+              repoId: 'repo_1',
+              path: 'C:/other/tree',
+              identity: { instanceId: 'instance_3' },
+            },
+          ],
+          truncated: false,
+          hostScope: { omittedHostIds: [] },
+        },
+      }),
+    },
+  );
+  expect(outside).toEqual({ complete: false, unmatched_count: 0 });
   const workers = await source.inventoryWorkers(
     { docket },
     {
@@ -395,4 +531,19 @@ it('counts unmatched Orca incarnations without assigning them from workspace pat
     },
   );
   expect(workers).toEqual({ complete: true, unmatched_count: 1 });
+  const outsideWorker = await source.inventoryWorkers(
+    { docket },
+    {
+      ...common,
+      orcaList: async () => ({
+        ok: true,
+        result: {
+          scope: { source: 'all' },
+          workers: [{ host: 'local', workspace: 'repo_1::C:/other/tree', dispatchId: 'ctx_other' }],
+          nextCursor: null,
+        },
+      }),
+    },
+  );
+  expect(outsideWorker).toEqual({ complete: false, unmatched_count: 0 });
 });
