@@ -191,6 +191,7 @@ export const checkSchema = z.object({
   state: checkStateSchema,
   evidence: z.string().nullable(),
   provenance: provenanceSchema,
+  after_review: z.boolean(),
   added_by: addedBySchema,
 });
 export type Check = z.infer<typeof checkSchema>;

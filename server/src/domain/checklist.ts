@@ -115,6 +115,15 @@ function ownerOnly(kind: string, id: string, what = 'text'): ToolError {
   );
 }
 
+function requireAfterReviewSkipReason(evidence: string | undefined): void {
+  if (evidence?.trim()) return;
+  throw new ToolError(
+    'validation',
+    'Skipping an after-review check needs a reason in evidence in the same write.',
+    { details: { fields: { evidence: 'give a reason for skipping the after-review check' } } },
+  );
+}
+
 /**
  * A step the Jira import wrote (decision 34; MCP_SPEC §5.5): an owner step
  * with a `source`, on an item the import created. Owner-typed steps never
@@ -645,6 +654,13 @@ export function createChecklistService(_deps: ServiceDeps): ChecklistService {
 
       const applyExisting = (c: CheckRow, check: (typeof inputs)[number]) => {
         const set: Record<string, unknown> = {};
+        if (
+          (check.after_review ?? Boolean(c.after_review)) &&
+          (check.state ?? c.state) === 'skipped' &&
+          (c.state !== 'skipped' || !c.after_review)
+        ) {
+          requireAfterReviewSkipReason(check.evidence);
+        }
         if (check.text !== undefined && check.text !== c.text) {
           if (isOwner(c.added_by)) throw ownerOnly('check', c.id);
           set.text = check.text;
@@ -652,6 +668,10 @@ export function createChecklistService(_deps: ServiceDeps): ChecklistService {
         if (check.state !== undefined && check.state !== c.state) set.state = check.state;
         if (check.evidence !== undefined && check.evidence !== c.evidence)
           set.evidence = check.evidence;
+        if (check.after_review !== undefined && Number(check.after_review) !== c.after_review) {
+          if (isOwner(c.added_by)) throw ownerOnly('check', c.id);
+          set.after_review = Number(check.after_review);
+        }
         // Restating state or evidence is a new assertion, with this call's provenance.
         if (
           (check.state !== undefined || check.evidence !== undefined) &&
@@ -671,12 +691,16 @@ export function createChecklistService(_deps: ServiceDeps): ChecklistService {
             },
           );
         }
+        if (check.after_review && check.state === 'skipped') {
+          requireAfterReviewSkipReason(check.evidence);
+        }
         const id = newId('chk', ms(w.now));
         created.set(id, {
           text: check.text,
           state: check.state ?? 'todo',
           evidence: check.evidence ?? null,
           provenance: check.provenance,
+          after_review: Number(check.after_review ?? false),
           added_by: who,
         });
         return id;
@@ -751,6 +775,9 @@ export function createChecklistService(_deps: ServiceDeps): ChecklistService {
           'not_found',
           `No check ${input.check_id} on ${item.id}. Use a check id from get_item.`,
         );
+      }
+      if (c.after_review && c.state !== 'skipped' && input.state === 'skipped') {
+        requireAfterReviewSkipReason(input.evidence);
       }
       const set: Record<string, unknown> = { state: input.state };
       if (input.evidence !== undefined) set.evidence = input.evidence;

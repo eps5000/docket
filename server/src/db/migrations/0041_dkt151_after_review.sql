@@ -1,0 +1,1 @@
+ALTER TABLE `agent_checks` ADD `after_review` integer DEFAULT false NOT NULL;
