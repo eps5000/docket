@@ -141,6 +141,96 @@ describe('DKT-188 fixed epic planning', () => {
     ).toBe('ready');
   });
 
+  it.each(['answered', 'withdrawn'] as const)(
+    'an ordinary owner question %s after verification still requires a fresh pass',
+    async (resolution) => {
+      const epic = await create('Epic');
+      const lead = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
+        .structured.run_id as string;
+      for (const name of ['spec.md', 'plan.md']) {
+        expectOk(
+          await h.call('put_document', {
+            item_id: epic,
+            name,
+            kind: 'planning',
+            content_text: `# ${name}`,
+            run_id: lead,
+          }),
+        );
+      }
+      const ticket = await create('Implementation', { epic });
+      owner(ticket, 'ready');
+      expectOk(await h.call('declare_shared_changes', { id: epic, none: true, run_id: lead }));
+      const check = expectOk(
+        await h.call('start_run', { id: epic, parent_run_id: lead, agent_label: 'verifier' }, h.b),
+      ).structured.run_id as string;
+      expectOk(
+        await h.call(
+          'add_note',
+          {
+            id: epic,
+            run_id: check,
+            text: 'Current planning checked.',
+            readiness: 'pass',
+            tickets: [ticket],
+          },
+          h.b,
+        ),
+      );
+      expect(planning(epic).steps[3]!.state).toBe('done');
+
+      const question = expectOk(
+        await h.call('ask_owner', {
+          id: epic,
+          run_id: lead,
+          question: 'Which export format should this epic use?',
+          context: 'The format is a planning choice.',
+          why_it_matters: 'It affects the implementation and verification.',
+          options: [
+            {
+              label: 'CSV',
+              description: 'Use CSV.',
+              consequences: 'Tabular export.',
+              recommended: true,
+            },
+            { label: 'JSON', description: 'Use JSON.', consequences: 'Structured export.' },
+          ],
+          recommendation_reason: 'Current consumers use CSV.',
+          gap: {
+            kind: 'non_action',
+            category: 'product_behavior',
+            choice: 'Format',
+            boundary: 'Export',
+          },
+        }),
+      ).structured.question_id as string;
+      expect(planning(epic).steps[0]!.state).toBe('blocked');
+      if (resolution === 'answered') {
+        h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
+          h.server.runtime.services.messages.answer(w, {
+            id: epic,
+            question_id: question,
+            option: 'CSV',
+          }),
+        );
+      } else {
+        expectOk(
+          await h.call('withdraw_decision', {
+            question_id: question,
+            reason: 'The choice is no longer needed.',
+            run_id: lead,
+          }),
+        );
+      }
+      expect(planning(epic).steps[0]!.state).toBe('done');
+      expect(planning(epic).steps[3]!.state).toBe('blocked');
+      expect(() => owner(epic, 'ready')).toThrow(/Verification is incomplete/);
+      expect(
+        (sql().prepare('SELECT status FROM items WHERE id = ?').get(epic) as ItemRow).status,
+      ).toBe('planning');
+    },
+  );
+
   it('does not let a known-gaps answer move an incomplete epic to Ready', async () => {
     const epic = await create('Epic');
     sql()
