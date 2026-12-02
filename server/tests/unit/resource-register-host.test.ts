@@ -166,11 +166,34 @@ it('makes zero host mutations when authority or a protected identity is unknown'
 });
 
 it.each(['process', 'port', 'temp_dir'])(
-  'holds %s capture for DKT-196 before any host action',
+  'captures one host-verified %s receipt and rechecks the incarnation on replay',
   async (kind) => {
     const f = fixture();
+    f.row.kind = kind;
     let actions = 0;
-    await expect(
+    const identity =
+      kind === 'process'
+        ? {
+            kind,
+            host: 'host_1',
+            boot: 'boot_1',
+            pid: 123,
+            created_at: new Date(0).toISOString(),
+            parent: 'parent_1',
+          }
+        : kind === 'port'
+          ? {
+              kind,
+              host: 'host_1',
+              boot: 'boot_1',
+              protocol: 'tcp',
+              address: '127.0.0.1',
+              port: 5179,
+              process: 'process_1',
+            }
+          : { kind, host: 'host_1', root: 'e2e_git', nonce: 'fixture_1', file_id: 'file_1' };
+    let observed: unknown = identity;
+    const run = () =>
       source.captureManaged({
         docket: f.docket,
         ledger: f.ledger,
@@ -178,12 +201,18 @@ it.each(['process', 'port', 'temp_dir'])(
         intent: { ...f.intent, kind },
         action: async () => {
           actions++;
+          return { request_id: 'host_action_1' };
         },
-        inspect: async () => null,
-        verify: async () => null,
-      }),
-    ).rejects.toMatchObject({ code: 'capture_held_dkt_196' });
-    expect(actions).toBe(0);
+        inspect: async () => observed,
+        verify: async (value: unknown) => value,
+      });
+    expect((await run()).custody).toBe('exact');
+    expect((await run()).custody).toBe('exact');
+    expect(actions).toBe(1);
+    expect(f.calls.receipt).toBe(1);
+    observed = { ...identity, host: 'other_host' };
+    expect((await run()).state).toBe('unknown');
+    expect(f.calls.outcome).toBe(1);
   },
 );
 

@@ -23,7 +23,7 @@ import { hostFolder, hostGit, hostGitPass } from './fixtures/host-git';
 useSeededContainer();
 test.describe.configure({ mode: 'serial' });
 
-const host = hostFolder('docket-e2e-b76-');
+const host = await hostFolder('docket-e2e-b76-');
 const REPO = `${host.dir}/helper-app`;
 
 function makeRepo() {
@@ -36,10 +36,9 @@ function makeRepo() {
 }
 
 async function owner(page: Page, method: 'GET' | 'POST' | 'PUT', path: string, data?: unknown) {
-  if (!(await page.context().cookies()).some((c) => c.name === 'docket_csrf')) {
-    await page.request.get('/api/bootstrap');
-  }
-  const csrf = (await page.context().cookies()).find((c) => c.name === 'docket_csrf')?.value ?? '';
+  const boot = await page.request.get('/api/bootstrap');
+  const cookieName = boot.headers()['x-docket-csrf-cookie'] ?? 'docket_csrf';
+  const csrf = (await page.context().cookies()).find((c) => c.name === cookieName)?.value ?? '';
   const r = await page.request.fetch(path, {
     method,
     data,
@@ -54,7 +53,7 @@ test.beforeAll(() => makeRepo());
 test.afterAll(async () => {
   test.setTimeout(120_000);
   try {
-    host.remove();
+    await host.remove();
   } finally {
     await resetSeededContainer();
   }

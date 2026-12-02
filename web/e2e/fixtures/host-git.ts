@@ -6,9 +6,6 @@
  * helper would. Every repository and branch here is made up.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { APIRequestContext } from '@playwright/test';
 import { expect } from '@playwright/test';
@@ -39,9 +36,12 @@ function gitEnv(home: string): Record<string, string> {
 }
 
 /** A folder on this machine for fixture repositories; `remove` deletes it. */
-export function hostFolder(prefix: string): { dir: string; remove(): void } {
-  const dir = mkdtempSync(join(tmpdir(), prefix)).replace(/\\/g, '/');
-  return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) };
+export async function hostFolder(
+  prefix: string,
+): Promise<{ dir: string; remove(): Promise<void> }> {
+  const path = fileURLToPath(new URL('../managed-resources.mjs', import.meta.url));
+  const managed = await import(/* @vite-ignore */ pathToFileURL(path).href);
+  return managed.hostFolder(prefix);
 }
 
 /** Run git on this machine with a neutral identity. */

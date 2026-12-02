@@ -33,7 +33,7 @@ useSeededContainer();
 test.describe.configure({ mode: 'serial' });
 
 // B76: the repository is on this machine, read by the real helper's git source.
-const host = hostFolder('docket-e2e-b46-');
+const host = await hostFolder('docket-e2e-b46-');
 const REPO = `${host.dir}/overlap-radar`;
 
 /** Two branches that each only add a line, at the same place: a real text conflict. */
@@ -55,10 +55,9 @@ function makeSameLineRepo() {
 }
 
 async function owner(page: Page, method: 'GET' | 'POST' | 'PUT', path: string, data?: unknown) {
-  if (!(await page.context().cookies()).some((c) => c.name === 'docket_csrf')) {
-    await page.request.get('/api/bootstrap');
-  }
-  const csrf = (await page.context().cookies()).find((c) => c.name === 'docket_csrf')?.value ?? '';
+  const boot = await page.request.get('/api/bootstrap');
+  const cookieName = boot.headers()['x-docket-csrf-cookie'] ?? 'docket_csrf';
+  const csrf = (await page.context().cookies()).find((c) => c.name === cookieName)?.value ?? '';
   const r = await page.request.fetch(path, {
     method,
     data,
@@ -121,7 +120,7 @@ test.afterAll(async () => {
   await first?.close();
   await second?.close();
   try {
-    host.remove();
+    await host.remove();
   } finally {
     await resetSeededContainer();
   }
