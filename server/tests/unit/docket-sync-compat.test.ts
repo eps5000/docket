@@ -5,6 +5,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { githubPrRecord } from '@docket/shared';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const tool = (file: string) =>
@@ -76,8 +77,26 @@ const pr = () => ({
       jobs: { total: 1, completed: 0, running: 1, partial: false, names: ['CI'] },
     },
   ],
-  // DKT-168's optional grouped field is also newer than 19403f9.
-  delivery_ci: { status: 'pending' },
+  // DKT-168's grouped attempt facts are newer than 19403f9.
+  delivery_ci: {
+    missing: 'none',
+    attempts: [
+      {
+        phase: 'pr_head',
+        run_id: 90,
+        attempt: 1,
+        head_sha: 'a'.repeat(40),
+        outcome: 'passed',
+        observed_at: at,
+        created_at: at,
+        terminal_at: at,
+        jobs_observed_at: at,
+        jobs_complete: true,
+        first_job_started_at: at,
+        last_job_completed_at: at,
+      },
+    ],
+  },
 });
 
 let dir: string;
@@ -131,6 +150,7 @@ describe('docket-sync against the 19403f9 contract', () => {
     expect(accepted).toEqual([1]);
     expect(oldPr.safeParse(posted[0]).success).toBe(true);
     expect(posted[0]).not.toHaveProperty('delivery_ci');
+    expect(githubPrRecord.safeParse(posted[0]).success).toBe(true);
     expect(store.source('github').state).toEqual({ n: 1 });
 
     version = '0.3.1-dev.98+g7ab3f85';
@@ -143,12 +163,15 @@ describe('docket-sync against the 19403f9 contract', () => {
     expect(accepted).toEqual([1, 1]);
     expect(posted[1]).not.toHaveProperty('delivery_ci');
     expect(posted[1]).toHaveProperty('workflow_runs.0.jobs');
+    expect(githubPrRecord.safeParse(posted[1]).success).toBe(true);
     expect(store.source('github').state).toEqual({ n: 2 });
 
     advertised.github_delivery_ci = true;
     expect(await runner.once()).toEqual({ github: 'ran' });
-    expect(posted[2]).toHaveProperty('delivery_ci');
+    expect(posted[2]).toHaveProperty('delivery_ci', pr().delivery_ci);
     expect(posted[2]).toHaveProperty('workflow_runs.0.jobs');
+    expect(githubPrRecord.safeParse(posted[2]).success).toBe(true);
+    expect(oldPr.safeParse(posted[2]).success).toBe(false);
     expect(store.source('github').state).toEqual({ n: 3 });
   });
 
