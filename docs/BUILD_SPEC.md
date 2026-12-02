@@ -1412,6 +1412,12 @@ Artifact proof recursively rejects `.git`, entries newer than the run's last sig
 
 The Release close gate that consumes these receipts is DKT-169. This source adds no migration or MCP tool; tool-list tokens change by zero.
 
+### 5.56 Quiet lead and owner-action routing (DKT-179)
+
+The amber clock and `stale_run` use one deterministic read-time liveness rule (`domain/quiet-lead.ts`). An open lead is quiet after `DOCKET_STALE_AFTER` only when all three sources are old: its own run-bound Docket write events (including notes, steps, checks, artifacts, status and child-run actions), the matched Orca working-presence observation, and open runs on tickets in its epic. A recent child run of that lead also counts for a standalone ticket. An MCP read or heartbeat alone does not count as work. The clock carries the last observed work time, lease expiry and holder; the browser formats the durations. It is an indicator, not an owner action.
+
+`stale_run` remains suppressed by a declared wait or check-in problem (§5.53). Otherwise a quiet lead's problem routes to the present epic producer, then its coordinator, then the owner when neither can act. Agent-routed rows stay in *Agents are handling* and out of Needs you and Overview's owner count even after the producer grace; a timer alone creates no owner action. A separate `takeover_risky` after expiry may reach the owner through its own recovery gate. This rule is derived from run, lease, event and heartbeat data, with no migration, MCP field or tool-list growth. The existing Orca presence source observes a working chat but does not report per-session last output: a hung chat can count as active until its presence observation ages out. Per-session output detection belongs with the resource-register work (DKT-170 / DKT-175).
+
 ## 6. MCP tool contract
 
 **Overview only.** [MCP_SPEC.md](MCP_SPEC.md) is authoritative for the server instructions, every tool's description text, input and output schemas, error messages and worked flows. It defines 51 tools (`get_digest` from decision 40 and `propose_resolution` from decision 37 bring it from 48; 38, plus `get_step` from decision 33, plus `get_agent_files` and `propose_agent_file_change` from decision 30, `onboard_project` and `finish_onboarding` from decision 31, `apply_batch` from decision 34, and `declare_shared_changes`, `list_shared_parts`, `take_lease` and `release_lease` from decision 36), and one prompt (`onboard`), including `unlink_items`, `update_check` and `update_human_review`, which are paired with their siblings below.

@@ -9,6 +9,7 @@ import {
   SharedFlags,
   RolloutMark,
   StatusChip,
+  QuietLeadClock,
   TypeBadge,
   leadName,
   leadReason,
@@ -80,6 +81,7 @@ export function ListLayout({ items }: { items: readonly WorkItem[] }) {
                 <td>
                   <div className="row wrap">
                     <StatusChip status={i.status} />
+                    <QuietLeadClock quiet={i.activity?.quiet_lead} />
                     {i.wait ? <WaitChip wait={i.wait} /> : <BlockedChip blockers={i.blocked_by} />}
                     <SharedFlags flags={i.shared_flags} />
                   </div>

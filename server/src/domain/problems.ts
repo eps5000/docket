@@ -157,6 +157,7 @@ export const explain = {
     restarted?: boolean;
     /** Decision 44: the coordinator whose time-limited park just ran out. */
     parkEndedBy?: string | undefined;
+    route?: { who: 'agent' | 'owner'; who_text: string };
   }): ProblemExplanation {
     if (f.parkEndedBy) {
       return {
@@ -176,8 +177,11 @@ export const explain = {
     }
     return {
       what: `${f.item}'s lead agent has been silent for ${f.silent} and ${f.lease}. Docket treats the run as unknown, not finished.`,
-      fix: `Check whether the agent is still running. If it stopped, release its claim (Activity → Lead and runs) so another agent can pick ${f.item} up.`,
-      ...RECOVERY,
+      fix:
+        f.route?.who === 'agent'
+          ? `Check the lead's custody and arrange a safe pickup of ${f.item}.`
+          : `Check whether the agent is still running. If it stopped, release its claim (Activity → Lead and runs) so another agent can pick ${f.item} up.`,
+      ...(f.route ? { who: f.route.who, who_text: f.route.who_text } : RECOVERY),
     };
   },
 

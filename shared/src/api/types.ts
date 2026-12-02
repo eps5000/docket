@@ -134,8 +134,17 @@ export const cardActivitySchema = z.object({
       }),
     )
     .max(12),
+  /** DKT-179: derived quiet-lead evidence for the amber clock, never an owner action. */
+  quiet_lead: z
+    .object({
+      silent_since: z.string(),
+      lease_expires_at: z.string().nullable(),
+      holder: z.string(),
+    })
+    .optional(),
 });
 export type CardActivity = z.infer<typeof cardActivitySchema>;
+export type QuietLead = NonNullable<CardActivity['quiet_lead']>;
 
 /** A workflow run whose identity and source SHA were observed, never inferred from PR checks. */
 export const githubWorkflowRunSchema = z.strictObject({
