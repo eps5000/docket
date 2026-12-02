@@ -48,6 +48,7 @@ Every model call resends your whole context, so the cheapest turn is the one you
 For Orca-managed work, use the digest's `admission:` line as the only limit; it names its source. Parked workers do not consume an active slot, but keep their Docket claim; completed workers may still own Orca resources. Use the digest inventory and a fresh Orca worker census before every start. Orca remains the only dispatch executor.
 
 1. **Create the worktree:** a new branch from an up-to-date base. Record the path, branch, base ref and base SHA.
+   For managed Orca dispatch, use `tools/docket-sync/managed-dispatch.mjs` as documented in `tools/docket-sync/MANAGED-DISPATCH.md`.
 2. **Write the brief.** It's stored unchanged and re-sent after a crash, so make it self-contained about the _environment_, and leave the _item content_ to Docket:
    ```text
    Work Docket item RCP-17 using the docket-worker skill.
