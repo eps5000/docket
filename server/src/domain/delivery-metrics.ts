@@ -580,7 +580,9 @@ function githubMeasures(db: Db, project: string, start: number, end: number, now
         missing: !complete
           ? fact.outcome === 'pending'
             ? 'Pending / censored'
-            : 'Incomplete job set'
+            : fact.outcome === 'skipped' || fact.outcome === 'canceled'
+              ? 'Skipped / canceled, excluded from duration cohort'
+              : 'Incomplete job set'
           : !created
             ? 'Attempt creation time unavailable'
             : null,
