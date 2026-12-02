@@ -71,7 +71,7 @@ export function QuestionBanner({
   if (question.answer) {
     return (
       <Callout tone="ok" className="mb answered">
-        You answered: “{question.answer}”.{unread ? ' Answer not yet delivered.' : ''}{' '}
+        You answered: “{question.answer}”.{unread ? ' Answer not yet delivered.' : ''}
         {unread && <QuestionSuccessor itemId={itemId} questionId={question.id} />}
       </Callout>
     );

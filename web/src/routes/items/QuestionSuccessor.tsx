@@ -21,7 +21,7 @@ export function QuestionSuccessor({ itemId, questionId }: { itemId: string; ques
   const query = useQuery({
     queryKey: queryKeys.questionSuccessors(itemId, questionId),
     queryFn: () => apiClient['questionSuccessors.list']({ params: { id: questionId } }),
-    refetchInterval: 10_000,
+    refetchInterval: (query) => (query.state.data?.status === 'not_session_bound' ? false : 10_000),
     retry: false,
   });
   const view = query.data;
@@ -55,6 +55,7 @@ export function QuestionSuccessor({ itemId, questionId }: { itemId: string; ques
   return (
     <>
       <span className="src">
+        {' '}
         Asking session lost: {view.question.client} · {view.question.label}, asked since{' '}
         <time title={isoTitle(view.question.since)}>{formatClock(view.question.since)}</time>.
       </span>{' '}

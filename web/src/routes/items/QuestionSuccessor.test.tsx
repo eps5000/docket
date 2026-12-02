@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QuestionSuccessor } from './QuestionSuccessor';
@@ -43,6 +43,7 @@ const response = {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
 
 function setup() {
@@ -58,9 +59,17 @@ function setup() {
 
 describe('owner successor picker', () => {
   it('stays quiet for a run-bound answer with no successor recovery', async () => {
+    vi.useFakeTimers();
     mocks.list.mockResolvedValue({ ...response, status: 'not_session_bound', candidates: [] });
     setup();
-    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(mocks.list).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: 'Choose successor' })).toBeNull();
     expect(screen.queryByText(/Asking session lost/)).toBeNull();
   });
