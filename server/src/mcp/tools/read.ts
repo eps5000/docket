@@ -7,7 +7,75 @@
  * `unavailable` ("Not implemented yet: <tool>"). The slice that owns a tool
  * implements the service; registration, schemas and copy stay as they are.
  */
-import type { ToolHandlers } from '../register.js';
+import { closeSync, openSync, readSync } from 'node:fs';
+import { ToolError } from '@docket/shared';
+import type { ToolContext, ToolHandlers } from '../register.js';
+
+const DOCUMENT_CHUNK_BYTES = 8192;
+
+/** Read a UTF-8 chunk without splitting a character at the byte boundary. */
+function planningDocumentText(ctx: ToolContext, itemId: string, name: string, offset: number) {
+  const row = ctx.read.db.sqlite
+    .prepare(
+      `SELECT d.kind, v.id, v.version_no FROM documents d
+       JOIN document_versions v ON v.document_id = d.id
+       WHERE d.item_id = ? AND d.name = ?
+         AND v.version_no = (SELECT max(version_no) FROM document_versions WHERE document_id = d.id)`,
+    )
+    .get(itemId, name) as { kind: string; id: string; version_no: number } | undefined;
+  if (!row)
+    throw new ToolError('not_found', `No document ${name} on ${itemId}. Check get_item documents.`);
+  if (row.kind !== 'planning') {
+    throw new ToolError(
+      'validation',
+      `${name} is not a planning document. Choose a planning document.`,
+    );
+  }
+  const stored = ctx.services.documents.content(ctx.read, { version_id: row.id });
+  if (!/^(text\/|application\/(json|yaml))/.test(stored.mime)) {
+    throw new ToolError('validation', `${name} is not text. Choose a textual planning document.`);
+  }
+  if (offset > stored.size) {
+    throw new ToolError(
+      'validation',
+      `document_offset exceeds ${name}'s size. Use 0 or the last next_offset.`,
+    );
+  }
+  const buffer = Buffer.alloc(Math.min(DOCUMENT_CHUNK_BYTES, stored.size - offset));
+  const fd = openSync(stored.path, 'r');
+  let bytes: number;
+  try {
+    bytes = readSync(fd, buffer, 0, buffer.length, offset);
+  } finally {
+    closeSync(fd);
+  }
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let content: string | undefined;
+  for (let trim = 0; trim <= Math.min(3, bytes); trim++) {
+    try {
+      content = decoder.decode(buffer.subarray(0, bytes - trim));
+      bytes -= trim;
+      break;
+    } catch {
+      // A UTF-8 character can cross the chunk boundary by at most three bytes.
+    }
+  }
+  if (content === undefined) {
+    throw new ToolError(
+      'validation',
+      'document_offset splits a UTF-8 character. Use the last next_offset.',
+    );
+  }
+  const end = offset + bytes;
+  return {
+    name,
+    document_version_id: row.id,
+    version_no: row.version_no,
+    offset,
+    content,
+    next_offset: end < stored.size ? end : null,
+  };
+}
 
 export const readHandlers: Pick<
   ToolHandlers,
@@ -30,9 +98,12 @@ export const readHandlers: Pick<
   search_items: (args, ctx) => ctx.services.search.searchItems(ctx.read, args),
   get_item: (args, ctx) => {
     const { item, delivery } = ctx.services.items.get(ctx.read, args);
+    const document_text = args.document_name
+      ? planningDocumentText(ctx, item.id, args.document_name, args.document_offset ?? 0)
+      : undefined;
     // Owner notes and an answer are returned once, then marked read (BUILD_SPEC §5.7).
     if (delivery) ctx.services.messages.markDelivered(ctx.read, delivery);
-    return { item };
+    return { item, ...(document_text ? { document_text } : {}) };
   },
   get_context: (args, ctx) => ({ context: ctx.services.context.getContext(ctx.read, args) }),
   dependency_subgraph: (args, ctx) => ctx.services.subgraph.dependencySubgraph(ctx.read, args),

@@ -675,6 +675,7 @@ export function radarProblems(
           resource_ids: [],
           explanation: explain.radar(f, leading),
           reached_you: reached,
+          observed_at: created.get(f.id) ?? f.seen_at,
           branches,
         },
         { branches: [f.branch_a, f.branch_b].sort(), facts: [...f.files].sort() },

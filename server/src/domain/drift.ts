@@ -590,6 +590,7 @@ export function driftProblems(
       run_id: report?.run_id ?? null,
       resource_ids: [],
       drift_id: row.id,
+      observed_at: row.detected_at,
       // Decision 37 (B42): an ID for acknowledging it, and what to do.
       id: `agent_files_drift:${row.id}`,
       explanation: explain.agent_files_drift({ change, project, where }),

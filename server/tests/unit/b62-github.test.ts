@@ -687,6 +687,20 @@ describe('the naming rule never blocks', () => {
     expect(panel(id).naming).toMatchObject({ unnamed: ['dev/some-branch'] });
   });
 
+  it('does not warn or suggest a ticket branch for an epic producer', () => {
+    start(false);
+    const id = d.write(OWNER_ACTOR, (w, svc) =>
+      svc.items.create(w, {
+        project: 'GF',
+        type: 'Epic',
+        title: 'Plan the project',
+        status: 'planning',
+      }),
+    ).id;
+    expect(claim(id, 'eps5000/dev-producer').warnings).toEqual([]);
+    expect(panel(id).naming).toBeNull();
+  });
+
   it('says nothing for a correct or exempt branch', () => {
     start(false);
     const good = ready();

@@ -1149,7 +1149,9 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
             .map((l) => `${I1}    ${l}`),
         );
       if (d.truncated)
-        lines.push(`${I1}    …truncated; read ${d.name} v${d.version_no} with get_item`);
+        lines.push(
+          `${I1}    …truncated; read ${d.name} v${d.version_no} with get_item document_name`,
+        );
     }
   }
   if (ctx.last_review) {
@@ -1492,11 +1494,23 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
       s('search_items', { count: r.items.length, more: more(r.next_cursor) }),
       ...r.items.map((i) => renderItemRow(i, { now })),
     ].join('\n'),
-  get_item: (r, a, now) =>
-    renderItem(r.item, {
+  get_item: (r, a, now) => {
+    const item = renderItem(r.item, {
       now,
       view: a.view === 'summary' || a.view === 'full' ? a.view : 'standard',
-    }),
+    });
+    const d = r.document_text;
+    return d
+      ? [
+          item,
+          `document ${d.name} v${d.version_no} · offset ${d.offset}`,
+          d.content,
+          ...(d.next_offset === null
+            ? []
+            : [`…more; get_item document_name: ${d.name}, document_offset: ${d.next_offset}`]),
+        ].join('\n')
+      : item;
+  },
   get_context: (r, _a, now) => renderContext(r.context, { now }),
   dependency_subgraph: (r, a) => {
     const lines = [

@@ -40,11 +40,13 @@ export function projectGit(db: Db, key: string): ProjectGit {
 interface NamedItem {
   id: string;
   project_key: string;
+  type?: string;
   jira_key?: string | null;
 }
 
 /** Whether this branch breaks the project's naming rule for this ticket. */
 export function branchLacksKey(git: ProjectGit, item: NamedItem, branch: string): boolean {
+  if (item.type === 'Epic') return false;
   if (git.branch_rule !== 'warn' || isExemptBranch(branch, git.branch_exempt)) return false;
   return !branchNamesKey(branch, [item.id, item.jira_key ?? null]);
 }
@@ -62,6 +64,7 @@ export function claimBranchHint(
   item: NamedItem & { title: string },
   branch: string | null | undefined,
 ): string | undefined {
+  if (item.type === 'Epic') return undefined;
   if (branch?.trim()) return undefined;
   if (projectGit(db, item.project_key).branch_rule !== 'warn') return undefined;
   return suggestedBranch(item.id, item.title);
