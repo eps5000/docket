@@ -25,6 +25,7 @@ import {
   orcaPresenceRecord,
   orcaAuditRecord,
   resourceCleanupRecord,
+  registerCleanupRecord,
   type GithubPrRecord,
   type GithubRecord,
   type GithubRepoRecord,
@@ -37,6 +38,7 @@ import {
   type OrcaPresenceRecord,
   type OrcaAuditRecord,
   type ResourceCleanupRecord,
+  type RegisterCleanupRecord,
   type ItemGithubResponse,
   type ItemPr,
   type PutGithubProjectBody,
@@ -60,6 +62,9 @@ import {
   cleanupResources,
   cleanupTargets,
   currentCleanupRecord,
+  currentRegisterCleanupRecord,
+  legacyAbsentReceipt,
+  registerCleanupTargets,
   type CleanupDetail,
 } from './resource-cleanup.js';
 import { SYSTEM_ACTOR, type WriteContext, type WritePath } from './write.js';
@@ -246,7 +251,12 @@ export function cardGithubOf(
 
 export interface SyncService {
   source(r: ReadContext, name: string): SyncSourceResponse;
-  ingest(write: WritePath, name: string, body: SyncIngestBody): SyncIngestResponse;
+  ingest(
+    write: WritePath,
+    name: string,
+    body: SyncIngestBody,
+    hostVerified?: boolean,
+  ): SyncIngestResponse;
   github(r: ReadContext): GithubSettingsResponse;
   setGithub(w: WriteContext, input: { enabled: boolean }): GithubSettingsResponse;
   setGithubProject(
@@ -269,7 +279,12 @@ interface SyncHandler<R> {
   settings(db: Db, config: Config, now: string): Record<string, unknown>;
   /** The valid records, with secret-looking text withheld. Invalid ones are counted as ignored. */
   clean(records: readonly unknown[], known: readonly string[]): { records: R[]; dropped: number };
-  ingest(w: WriteContext, records: readonly R[], config: Config): IngestCounts;
+  ingest(
+    w: WriteContext,
+    records: readonly R[],
+    config: Config,
+    hostVerified?: boolean,
+  ): IngestCounts;
   /** Facts to keep beside the status, merged over what's there. */
   detail?(
     db: Db,
@@ -277,6 +292,7 @@ interface SyncHandler<R> {
     previous: Record<string, unknown>,
     now: string,
     config: Config,
+    hostVerified?: boolean,
   ): Record<string, unknown>;
 }
 
@@ -1300,27 +1316,76 @@ const sameCleanupIdentityAndResources = (
   });
 
 /** The host reports exact outcomes; changing triage reasons reach the producer once. */
-const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
+const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord | RegisterCleanupRecord> = {
   settings(db, config) {
     const inventory = cleanupTargets(db, config, true);
-    return { enabled: inventory.targets.length > 0 || inventory.more, ...inventory };
+    const registered = registerCleanupTargets(db);
+    return {
+      enabled:
+        inventory.targets.length > 0 ||
+        inventory.more ||
+        registered.targets.length > 0 ||
+        registered.more,
+      ...inventory,
+      register_targets: registered.targets,
+      register_more: registered.more,
+    };
   },
   clean(raw) {
-    const records: ResourceCleanupRecord[] = [];
+    const records: (ResourceCleanupRecord | RegisterCleanupRecord)[] = [];
     let dropped = 0;
     for (const value of raw) {
-      const parsed = resourceCleanupRecord.safeParse(value);
+      const parsed = (
+        value && typeof value === 'object' && 'kind' in value
+          ? registerCleanupRecord
+          : resourceCleanupRecord
+      ).safeParse(value);
       if (parsed.success) records.push(parsed.data);
       else dropped += 1;
     }
     return { records, dropped };
   },
-  ingest(w, records, config) {
+  ingest(w, records, config, hostVerified = false) {
     const targets = new Map(cleanupTargets(w.db, config).targets.map((t) => [t.run_id, t]));
     const previous = parseDetail(sourceRow(w.db, 'resource-cleanup')) as unknown as CleanupDetail;
     let accepted = 0;
     let changed = 0;
     for (const record of records) {
+      if (!('kind' in record) && legacyAbsentReceipt(record) && !hostVerified) continue;
+      if ('kind' in record) {
+        if (!currentRegisterCleanupRecord(w.db, record, w.now)) continue;
+        accepted += 1;
+        const old = previous.register_rows?.[record.key];
+        if (old && Date.parse(old.observed_at) >= Date.parse(record.observed_at)) continue;
+        if (
+          old?.state === record.state &&
+          old.reason === record.reason &&
+          old.action === record.action
+        )
+          continue;
+        changed += 1;
+        const message =
+          record.state === 'clean'
+            ? `${record.item_id} ${record.kind} ${record.key}: host release verified`
+            : `${record.item_id} ${record.kind} ${record.key}: ${record.reason}; producer triage exact custody and host state`;
+        w.event({
+          type: record.state === 'clean' ? 'note.added' : 'producer_note.added',
+          item_id: record.item_id,
+          project_key: record.item_id.split('-')[0],
+          summary: message,
+          data: {
+            source: 'resource-cleanup',
+            resource_id: record.key,
+            run_id: record.run_id,
+            reason: record.reason,
+            action: record.action,
+            text: message,
+            ...(record.state === 'triage' ? { to: 'producer', next: 'triage' } : {}),
+          },
+          objects: [{ kind: 'run', id: record.run_id }],
+        });
+        continue;
+      }
       if (!currentCleanupRecord(record, targets, w.now)) continue;
       accepted += 1;
       const old = previous.rows?.[record.key];
@@ -1346,11 +1411,7 @@ const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
         });
       }
       if (record.state === 'triage') {
-        if (
-          old?.reason !== record.reason ||
-          old?.state !== 'triage' ||
-          !sameCleanupIdentityAndResources(old, record)
-        ) {
+        if (old?.state !== 'triage') {
           const resources = cleanupResources(targets.get(record.key)!, record);
           const message = `${record.item_id} run ${record.key} cleanup needs triage: ${record.reason}. ${resources.map((r) => `${r.kind} ${r.name}: ${r.next}`).join('; ')}.`;
           w.event({
@@ -1387,11 +1448,22 @@ const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
     }
     return { accepted, changed, ignored: records.length - accepted };
   },
-  detail(db, records, previous, now, config) {
+  detail(db, records, previous, now, config, hostVerified = false) {
     const rows = { ...((previous as unknown as CleanupDetail).rows ?? {}) };
+    const register_rows = { ...((previous as unknown as CleanupDetail).register_rows ?? {}) };
     const targets = new Map(cleanupTargets(db, config).targets.map((t) => [t.run_id, t]));
     for (const record of records) {
+      if ('kind' in record) {
+        if (
+          currentRegisterCleanupRecord(db, record, now) &&
+          (!register_rows[record.key] ||
+            Date.parse(register_rows[record.key]!.observed_at) < Date.parse(record.observed_at))
+        )
+          register_rows[record.key] = record;
+        continue;
+      }
       if (!currentCleanupRecord(record, targets, now)) continue;
+      if (legacyAbsentReceipt(record) && !hostVerified) continue;
       if (
         (!rows[record.key] ||
           Date.parse(rows[record.key]!.observed_at) < Date.parse(record.observed_at)) &&
@@ -1404,9 +1476,10 @@ const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
         rows[record.key] = {
           ...record,
           resources: cleanupResources(targets.get(record.key)!, record),
+          host_verified_absence: hostVerified && legacyAbsentReceipt(record),
         };
     }
-    return { rows };
+    return { rows, register_rows };
   },
 };
 
@@ -1503,7 +1576,7 @@ export function createSyncService(deps: ServiceDeps): SyncService {
       };
     },
 
-    ingest(write, name, body) {
+    ingest(write, name, body, hostVerified = false) {
       const handler = handlerOf(name);
       const { records, dropped } = handler.clean(body.records, deps.secrets.known());
       const { result } = write.run(
@@ -1512,13 +1585,13 @@ export function createSyncService(deps: ServiceDeps): SyncService {
           operation: 'sync.ingest',
           args: { source: name, records },
         },
-        (w) => handler.ingest(w, records, deps.config),
+        (w) => handler.ingest(w, records, deps.config, hostVerified),
       );
       const { refreshRunIds, ...counts } = result;
       const before = parseDetail(sourceRow(write.db, name));
       const now = write.now().toISOString();
       const detail = handler.detail
-        ? handler.detail(write.db, records, before, now, deps.config)
+        ? handler.detail(write.db, records, before, now, deps.config, hostVerified)
         : null;
       // Like run signals and source status, repeat presence is freshness
       // bookkeeping. It must not manufacture an event merely to renew a clock.

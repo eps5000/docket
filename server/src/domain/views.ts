@@ -2439,7 +2439,7 @@ export function createViewsService(
       // Decision 67: an epic's Release and what holds it, or what holds a Release.
       const release = row.type === 'Epic' ? releaseDetails(r.db, [row.id]).get(row.id) : undefined;
       // DKT-151 FR-011: the Release tab, on an open epic.
-      const epicRelease = epicReleaseState(r.db, row);
+      const epicRelease = epicReleaseState(r.db, deps.config, row);
       const releaseHold = releaseHoldOf(r.db, row);
       // DKT-153: the epic's Planning section.
       const planning = epicPlanningOf(r.db, row);

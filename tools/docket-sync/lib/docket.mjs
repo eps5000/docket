@@ -141,11 +141,22 @@ export function createDocket({ baseUrl, fetchImpl = fetch, hostKeyFile = hostKey
     },
 
     async post(name, body, { signal } = {}) {
+      const headers = { accept: 'application/json', 'content-type': 'application/json' };
+      if (
+        name === 'resource-cleanup' &&
+        body?.records?.some(
+          (record) =>
+            record?.state === 'clean' &&
+            record?.actions?.includes('worktree_absent') &&
+            record?.actions?.includes('folder_absent'),
+        )
+      )
+        Object.assign(headers, await hostHeaders());
       const response = await call(`/api/sync/${encodeURIComponent(name)}`, {
         signal,
         timeoutMs: POST_TIMEOUT_MS,
         method: 'POST',
-        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        headers,
         body: JSON.stringify(body),
       });
       if (!response.ok) throw failure(response);

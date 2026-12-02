@@ -69,6 +69,7 @@ describe('DKT-155 after-review release gates', () => {
       expect(
         releaseGates(
           d.server.runtime.db,
+          d.server.runtime.config,
           { id, epic_id: legacy ? epic : null, type: legacy ? 'Release' : 'Epic' },
           undefined,
           'review',

@@ -168,6 +168,197 @@ function epicWithRelease() {
   return { epic, release, a, b };
 }
 
+function epicOwnedRelease() {
+  const { id: epic } = d.write(planner, (w, s) =>
+    s.items.create(w, {
+      project: 'TST',
+      type: 'Epic',
+      title: 'Synthetic epic release',
+      priority: 2,
+      status: 'planning',
+    }),
+  );
+  declareNone(d, epic);
+  forceStatus(d, epic, 'progress');
+  const a = create('Implementation', { epic, status: 'done' });
+  emptyPostmortem(d, epic);
+  return { epic, release: epic, a };
+}
+
+describe('historical run absence at both release gates', () => {
+  const hostKey = 'host_test_capability_1234567890123456';
+  beforeEach(async () => {
+    await d.cleanup();
+    d = startDomain({
+      seed: false,
+      now: new Date('2026-11-24T08:00:00.000Z'),
+      env: { ['TASK' + 'LITE_HOST_RECEIPT_KEY']: `  ${hostKey}  ` },
+    });
+    addProject(d, 'TST');
+    planner = d.agent('claude', { label: 'planner' });
+    worker = d.agent('codex', { label: 'worker' });
+    expect(d.server.runtime.config.hostReceiptKey).toBe(hostKey);
+  });
+
+  for (const legacy of [true, false]) {
+    it(`${legacy ? 'legacy Release' : 'epic'} rejects forged and unmarked clean receipts`, async () => {
+      const { epic, release, a } = legacy ? epicWithRelease() : epicOwnedRelease();
+      forceStatus(d, a, 'ready');
+      const run = claim(a).run_id!;
+      forceStatus(d, a, 'done');
+      const path = 'C:/synthetic/absent';
+      d.sql
+        .prepare(
+          "UPDATE runs SET state = 'finished', workspace = ?, orchestrator = NULL WHERE id = ?",
+        )
+        .run(JSON.stringify({ path }), run);
+      const record = {
+        key: run,
+        item_id: a,
+        dispatch_id: null,
+        resolution: 'none',
+        observed_at: d.clock.now().toISOString(),
+        state: 'clean',
+        actions: ['worktree_absent', 'folder_absent'],
+        resources: ['worker', 'process', 'worktree', 'folder'].map((kind) => ({
+          kind,
+          name: kind === 'worker' ? '(unknown dispatch)' : path,
+          state: 'absent',
+        })),
+      };
+      const post = (capability?: string, actions = record.actions) =>
+        d.server.request('/api/sync/resource-cleanup', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(capability !== undefined ? { 'x-docket-host-capability': capability } : {}),
+          },
+          body: JSON.stringify({
+            records: [{ ...record, actions, observed_at: d.clock.now().toISOString() }],
+            run: { ok: true, interval_ms: 180_000 },
+          }),
+        });
+      const gate = () =>
+        releaseGates(d.server.runtime.db, d.server.runtime.config, {
+          id: legacy ? release : epic,
+          epic_id: legacy ? epic : null,
+          type: legacy ? 'Release' : 'Epic',
+        }).some((g) => g.gate === 'resources_remaining');
+      expect(((await (await post()).json()) as { accepted: number }).accepted).toBe(0);
+      expect(gate()).toBe(true);
+      expect(
+        ((await (await post(undefined, ['worktree_removed'])).json()) as { accepted: number })
+          .accepted,
+      ).toBe(1);
+      expect(gate()).toBe(true);
+      expect((await post('wrong_capability_12345678901234567890')).status).toBe(403);
+      expect(gate()).toBe(true);
+      d.clock.advance(1000);
+      expect(((await (await post(hostKey)).json()) as { accepted: number }).accepted).toBe(1);
+      expect(gate()).toBe(false);
+    });
+  }
+
+  for (const legacy of [true, false]) {
+    for (const presence of ['absent', 'present', 'unknown'] as const) {
+      it(`${legacy ? 'legacy Release' : 'epic'} keeps ${presence} history deterministic`, async () => {
+        const root = mkdtempSync(join(tmpdir(), 'dkt177-history-'));
+        try {
+          const path = join(root, 'tree');
+          if (presence === 'present') mkdirSync(path);
+          const { epic, release, a } = legacy ? epicWithRelease() : epicOwnedRelease();
+          forceStatus(d, a, 'ready');
+          const run = claim(a).run_id!;
+          forceStatus(d, a, 'done');
+          d.sql
+            .prepare(
+              "UPDATE runs SET state = 'finished', workspace = ?, orchestrator = NULL WHERE id = ?",
+            )
+            .run(JSON.stringify({ path }), run);
+          const target = (
+            d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+              targets: { run_id: string }[];
+            }
+          ).targets.find((row) => row.run_id === run)!;
+          const ports = {
+            current: async () => target,
+            workers: async () => [],
+            processes: async () => ({ read: presence !== 'unknown', count: 0, items: [] }),
+            terminals: async () => ({
+              truncated: false,
+              hostScope: { omittedHostIds: [] },
+              totalCount: 0,
+              terminals: [],
+            }),
+            agents: async () => ({
+              truncated: false,
+              hostScope: { omittedHostIds: [] },
+              agents: [],
+            }),
+            folder: () => (presence === 'present' ? 'nonempty' : 'absent'),
+          };
+          const result = await cleanupTool.collect(
+            {
+              settings: { targets: [target] },
+              state: {},
+              signal: new AbortController().signal,
+              docket: { hostList: async () => ({ rows: [] }) },
+            },
+            { root, ports, observedAt: () => d.clock.now().toISOString() },
+          );
+          expect(result.records).toHaveLength(1);
+          expect(result.records[0]).toMatchObject({
+            state: presence === 'absent' ? 'clean' : 'triage',
+            ...(presence === 'absent'
+              ? { actions: ['worktree_absent', 'folder_absent'] }
+              : {
+                  reason:
+                    presence === 'present' ? 'legacy_folder_not_absent' : 'legacy_process_unproven',
+                }),
+          });
+          const gateItem = {
+            id: legacy ? release : epic,
+            epic_id: legacy ? epic : null,
+            type: legacy ? ('Release' as const) : ('Epic' as const),
+          };
+          const payload = {
+            records: result.records,
+            run: { ok: true, interval_ms: 180_000 },
+          };
+          if (presence === 'absent') {
+            expect(
+              d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', payload).accepted,
+            ).toBe(0);
+            expect(
+              releaseGates(d.server.runtime.db, d.server.runtime.config, gateItem).some(
+                (g) => g.gate === 'resources_remaining',
+              ),
+            ).toBe(true);
+          }
+          expect(
+            d.services.sync.ingest(
+              d.server.runtime.write,
+              'resource-cleanup',
+              payload,
+              presence === 'absent',
+            ).accepted,
+          ).toBe(1);
+          const gate = releaseGates(d.server.runtime.db, d.server.runtime.config, gateItem).find(
+            (g) => g.gate === 'resources_remaining',
+          );
+          if (presence === 'absent') expect(gate).toBeUndefined();
+          else {
+            expect(gate?.items.length).toBeGreaterThan(0);
+            expect(gate?.items.join(' ')).toContain(run);
+          }
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      });
+    }
+  }
+});
+
 describe('a legacy Release, kept with its epic', () => {
   it('can be renamed, but not canceled, archived, moved out or retyped while the epic is open', () => {
     const { epic, release } = epicWithRelease();
@@ -304,6 +495,76 @@ describe('it depends on everything else in the epic, automatically', () => {
 });
 
 describe('the gates before Review and Done', () => {
+  it('accepts only register-bound cleanup receipts and a durable host release', () => {
+    const { a, epic, release } = epicWithRelease();
+    forceStatus(d, a, 'ready');
+    const run = claim(a).run_id!;
+    forceStatus(d, a, 'done');
+    d.sql.prepare("UPDATE runs SET state = 'finished' WHERE id = ?").run(run);
+    d.sql
+      .prepare(
+        `INSERT INTO resource_register
+      (id, request_key, request_hash, kind, state, custody, item_id, run_id, host_id,
+       identity, receipt_boundary, lease_holder, lease_expires_at, created_at, updated_at)
+      VALUES ('rrg_synthetic', 'request_synthetic', '', 'process', 'active', 'exact', ?, ?,
+        'local', ?, 'after_start', ?, ?, ?, ?)`,
+      )
+      .run(
+        a,
+        run,
+        JSON.stringify({
+          kind: 'process',
+          host: 'local',
+          boot: 'boot_1',
+          pid: 100,
+          created_at: '2026-11-24T07:00:00.000Z',
+          parent: 'parent_1',
+        }),
+        run,
+        '2026-11-25T08:00:00.000Z',
+        '2026-11-24T07:00:00.000Z',
+        '2026-11-24T07:00:00.000Z',
+      );
+    const settings = d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+      register_targets: { resource_id: string }[];
+    };
+    expect(settings.register_targets.map((r) => r.resource_id)).toContain('rrg_synthetic');
+    const receipt = {
+      key: 'rrg_synthetic',
+      item_id: a,
+      run_id: run,
+      kind: 'process',
+      observed_at: '2026-11-24T08:00:00.000Z',
+    };
+    const post = (record: object) =>
+      d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
+        records: [{ ...receipt, ...record }],
+        run: { ok: true, interval_ms: 180_000 },
+      });
+    expect(post({ state: 'clean', action: 'host_released' }).accepted).toBe(0);
+    expect(post({ state: 'triage', reason: 'kind_host_pruner_unavailable' }).accepted).toBe(1);
+    expect(
+      releaseGates(d.server.runtime.db, d.server.runtime.config, {
+        id: release,
+        epic_id: epic,
+        type: 'Release',
+      })
+        .find((g) => g.gate === 'resources_remaining')
+        ?.items.join(' '),
+    ).toContain('rrg_synthetic');
+    d.sql
+      .prepare("UPDATE resource_register SET state = 'released', released_at = ? WHERE id = ?")
+      .run('2026-11-24T08:00:00.000Z', 'rrg_synthetic');
+    expect(post({ state: 'clean', action: 'host_released' }).accepted).toBe(1);
+    expect(
+      releaseGates(d.server.runtime.db, d.server.runtime.config, {
+        id: release,
+        epic_id: epic,
+        type: 'Release',
+      }).some((g) => g.gate === 'resources_remaining'),
+    ).toBe(false);
+  });
+
   it('retires an absent legacy cleanup target without clearing its retained worker', () => {
     const { a, epic } = epicWithRelease();
     forceStatus(d, a, 'ready');
@@ -393,8 +654,8 @@ describe('the gates before Review and Done', () => {
     const after = d.services.sync.source(d.read(), 'resource-cleanup').settings as {
       targets: { run_id: string }[];
     };
-    expect(after.targets.some((t) => t.run_id === run)).toBe(false);
-    expect(remainingTicketResources(d.server.runtime.db, epic)).toEqual(
+    expect(after.targets.some((t) => t.run_id === run)).toBe(true);
+    expect(remainingTicketResources(d.server.runtime.db, d.server.runtime.config, epic)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ run_id: run, kind: 'worker', state: 'present' }),
         expect.objectContaining({ run_id: run, kind: 'process', state: 'unknown' }),
@@ -405,7 +666,11 @@ describe('the gates before Review and Done', () => {
     const { epic, release, a } = epicWithRelease();
     const { run } = heldTicketResources(a);
     const lead = claim(release);
-    const gate = releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' });
+    const gate = releaseGates(d.server.runtime.db, d.server.runtime.config, {
+      id: release,
+      epic_id: epic,
+      type: 'Release',
+    });
     const resources = gate.find((g) => g.gate === 'resources_remaining');
     expect(resources?.items).toHaveLength(4);
     const agent = d.fails(
@@ -523,11 +788,17 @@ describe('the gates before Review and Done', () => {
       });
     post({ observed_at: '2026-11-24T08:00:00.000Z', state: 'triage', reason: 'dirty_worktree' });
     expect(
-      releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }).find(
-        (g) => g.gate === 'resources_remaining',
-      )?.items,
+      releaseGates(d.server.runtime.db, d.server.runtime.config, {
+        id: release,
+        epic_id: epic,
+        type: 'Release',
+      }).find((g) => g.gate === 'resources_remaining')?.items,
     ).toHaveLength(4);
-    post({ observed_at: '2026-11-24T08:00:01.000Z', state: 'triage', reason: 'dirty_worktree' });
+    post({
+      observed_at: '2026-11-24T08:00:01.000Z',
+      state: 'triage',
+      reason: 'legacy_worker_unsettled',
+    });
     expect(
       d.row<{ n: number }>(
         "SELECT count(*) AS n FROM events WHERE item_id = ? AND type = 'producer_note.added'",
@@ -548,7 +819,7 @@ describe('the gates before Review and Done', () => {
     const detail = d.row<{ detail: string }>(
       "SELECT detail FROM sync_sources WHERE name = 'resource-cleanup'",
     );
-    expect(JSON.parse(detail.detail).rows[run].observed_at).toBe('2026-11-24T08:00:00.000Z');
+    expect(JSON.parse(detail.detail).rows[run].observed_at).toBe('2026-11-24T08:00:01.000Z');
     post({
       observed_at: '2026-11-24T08:00:02.000Z',
       state: 'triage',
@@ -578,13 +849,19 @@ describe('the gates before Review and Done', () => {
         a,
       ).n,
     ).toBe(2);
-    expect(d.services.sync.source(d.read(), 'resource-cleanup').settings).toMatchObject({
-      targets: [],
-    });
     expect(
-      releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }).some(
-        (g) => g.gate === 'resources_remaining',
-      ),
+      (
+        d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+          targets: { run_id: string }[];
+        }
+      ).targets.some((t) => t.run_id === run),
+    ).toBe(false);
+    expect(
+      releaseGates(d.server.runtime.db, d.server.runtime.config, {
+        id: release,
+        epic_id: epic,
+        type: 'Release',
+      }).some((g) => g.gate === 'resources_remaining'),
     ).toBe(false);
   });
 
@@ -727,7 +1004,7 @@ describe('the gates before Review and Done', () => {
       );
       expect(collected.records[0]).toMatchObject({
         state: 'triage',
-        reason: 'nonempty_held',
+        reason: 'legacy_folder_not_absent',
       });
       expect(existsSync(report)).toBe(true);
       expect(
@@ -752,7 +1029,7 @@ describe('the gates before Review and Done', () => {
     ['done', 'Design'],
     ['canceled', 'Bug'],
   ] as const)(
-    '%s %s without a PR reaches a clean receipt and clears the Release gate',
+    '%s %s without a PR stays held until register custody is established',
     async (state, type) => {
       const root = mkdtempSync(join(tmpdir(), 'dkt169-no-pr-'));
       const inside = relative(tmpdir(), root);
@@ -782,9 +1059,11 @@ describe('the gates before Review and Done', () => {
         const target = settings.targets.find((t) => t.run_id === run)!;
         expect(target).toMatchObject({ state, merged: false });
         expect(
-          releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }).find(
-            (g) => g.gate === 'resources_remaining',
-          )?.items,
+          releaseGates(d.server.runtime.db, d.server.runtime.config, {
+            id: release,
+            epic_id: epic,
+            type: 'Release',
+          }).find((g) => g.gate === 'resources_remaining')?.items,
         ).toHaveLength(4);
         const workerId = `repo::${tree}`;
         const worker = {
@@ -829,7 +1108,10 @@ describe('the gates before Review and Done', () => {
           { settings: { targets: [target] } },
           { root, ports, observedAt: () => '2026-11-24T08:00:00.000Z' },
         );
-        expect(collected.records[0]).toMatchObject({ state: 'clean', actions: [] });
+        expect(collected.records[0]).toMatchObject({
+          state: 'triage',
+          reason: 'legacy_host_read_unknown',
+        });
         expect(
           d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
             records: collected.records,
@@ -837,10 +1119,12 @@ describe('the gates before Review and Done', () => {
           }).accepted,
         ).toBe(1);
         expect(
-          releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }).some(
-            (g) => g.gate === 'resources_remaining',
-          ),
-        ).toBe(false);
+          releaseGates(d.server.runtime.db, d.server.runtime.config, {
+            id: release,
+            epic_id: epic,
+            type: 'Release',
+          }).some((g) => g.gate === 'resources_remaining'),
+        ).toBe(true);
         expect(
           cleanupTool.decide(target, worker, {
             registered: true,
@@ -913,7 +1197,11 @@ describe('the gates before Review and Done', () => {
         a,
       );
     expect(
-      releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }),
+      releaseGates(d.server.runtime.db, d.server.runtime.config, {
+        id: release,
+        epic_id: epic,
+        type: 'Release',
+      }),
     ).toEqual([{ gate: 'unsettled', items: [a] }]);
     d.sql.prepare('UPDATE items SET known_gaps = ? WHERE id = ?').run(
       JSON.stringify({
@@ -923,7 +1211,11 @@ describe('the gates before Review and Done', () => {
       a,
     );
     expect(
-      releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }),
+      releaseGates(d.server.runtime.db, d.server.runtime.config, {
+        id: release,
+        epic_id: epic,
+        type: 'Release',
+      }),
     ).toEqual([]);
   });
 
@@ -1042,7 +1334,11 @@ describe('the epic closes when its Release is done', () => {
       }),
     );
     expect(
-      releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }),
+      releaseGates(d.server.runtime.db, d.server.runtime.config, {
+        id: release,
+        epic_id: epic,
+        type: 'Release',
+      }),
     ).toEqual([{ gate: 'unsettled', items: [release] }]);
 
     decide(d, release, 1, approveAll(release));

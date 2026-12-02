@@ -425,7 +425,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           : undefined;
       // Decision 67: a Release, or an epic releasing on itself (DKT-151), isn't closed while one
       // of its gates fails (64's open bugs among them).
-      const gates = releaseGates(w.db, item, settlingPartialRunId);
+      const gates = releaseGates(w.db, deps.config, item, settlingPartialRunId);
       const releaseHold = gates.length > 0 ? gates : null;
       // A code packet with a linked PR stays open until the same merged-PR evidence
       // used by dependency links is recorded. Document-only packets keep their path.
