@@ -606,6 +606,18 @@ export async function cleanup(target, ports, root) {
   return { state: 'clean', actions };
 }
 
+/** Retire only the missing folder of a legacy target, preserving other holds. */
+export async function retireLegacyAbsent(target, ports, root) {
+  if (target.repo_path || !ownedPath(root, target.path)) return hold('resource_identity_unknown');
+  if (ports.folder(target.path) !== 'absent') return hold('resource_identity_unknown');
+  if (target.dispatch_id) await ports.worker(target.dispatch_id).catch(() => null);
+  await ports.processes(target.path, true).catch(() => ({ read: false }));
+  const current = ports.current ? await ports.current(target).catch(() => null) : target;
+  if (!sameTarget(target, current) || ports.folder(target.path) !== 'absent')
+    return hold('custody_changed');
+  return hold('legacy_absent_retired', ['folder_absent']);
+}
+
 export async function collect({ settings, state, log, signal, docket }, options = {}) {
   const root = options.root ?? process.env.DOCKET_SYNC_WORKTREE_ROOT;
   const targets = Array.isArray(settings.targets) ? settings.targets : [];
@@ -669,13 +681,15 @@ export async function collect({ settings, state, log, signal, docket }, options 
         return sameTarget(original, row) ? { ...row, dispatch_id: target.dispatch_id } : null;
       };
     const result =
-      !original.path || !original.repo_path || !original.closed_at
+      !original.path || !original.closed_at
         ? hold('resource_identity_unknown')
-        : !original.dispatch_id && !workers
-          ? hold('worker_inventory_unknown')
-          : !original.dispatch_id && matches.length !== 1
-            ? hold(matches.length ? 'dispatch_ambiguous' : 'dispatch_no_match')
-            : await cleanup(target, ports, root).catch(() => hold('unknown_host_state'));
+        : !original.repo_path
+          ? await retireLegacyAbsent(original, ports, root)
+          : !original.dispatch_id && !workers
+            ? hold('worker_inventory_unknown')
+            : !original.dispatch_id && matches.length !== 1
+              ? hold(matches.length ? 'dispatch_ambiguous' : 'dispatch_no_match')
+              : await cleanup(target, ports, root).catch(() => hold('unknown_host_state'));
     if (result.reason === 'retention_pending') continue;
     records.push({
       key: original.run_id,

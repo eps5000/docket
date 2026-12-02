@@ -132,6 +132,55 @@ function fixture() {
 }
 
 describe('finished resource cleanup', () => {
+  it('retires only an absent legacy folder and preserves a retained worker hold', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.worker.terminalResource.releaseState = 'retained';
+    f.worker.terminalResource.retainedReason = 'user_requested';
+    f.ports.folder.mockReturnValue('absent');
+    const result = await collect(
+      { settings: { targets: [f.target] }, state: {}, signal: new AbortController().signal },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records).toEqual([
+      expect.objectContaining({
+        state: 'triage',
+        reason: 'legacy_absent_retired',
+        resources: expect.arrayContaining([
+          expect.objectContaining({ kind: 'worker', state: 'present' }),
+          expect.objectContaining({ kind: 'folder', state: 'absent' }),
+        ]),
+      }),
+    ]);
+    expect(f.ports.release).not.toHaveBeenCalled();
+    expect(f.ports.remove).not.toHaveBeenCalled();
+    expect(f.ports.rmdir).not.toHaveBeenCalled();
+  });
+
+  it('holds a present legacy folder and a changed target without touching either', async () => {
+    const f = fixture();
+    f.target.repo_path = '';
+    const input = {
+      settings: { targets: [f.target] },
+      state: {},
+      signal: new AbortController().signal,
+    };
+    expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
+      state: 'triage',
+      reason: 'resource_identity_unknown',
+    });
+    f.ports.folder.mockReturnValue('absent');
+    f.ports.current.mockResolvedValue({ ...f.target, closed_at: new Date().toISOString() });
+    expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
+      state: 'triage',
+      reason: 'custody_changed',
+    });
+    expect(f.ports.release).not.toHaveBeenCalled();
+    expect(f.ports.remove).not.toHaveBeenCalled();
+    expect(f.ports.rmdir).not.toHaveBeenCalled();
+  });
+
   it('matches absolute Windows and POSIX custody paths by their own syntax', () => {
     const f = fixture();
     for (const [targetPath, workspacePath] of [
