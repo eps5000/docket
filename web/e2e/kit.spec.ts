@@ -10,7 +10,11 @@ import { bootstrap, emptyNeedsYou, mockGet } from './fixtures/api-mocks';
 import type { NeedsYouResponse, OverviewResponse } from '@docket/shared';
 
 test('DKT-181 routed Needs you is axe-clean in both themes on the current UI', async ({ page }) => {
-  await page.route('**/api/**', (route) => route.fulfill({ status: 404 }));
+  await page.route('**/api/**', (route) =>
+    new URL(route.request().url()).pathname.startsWith('/api/')
+      ? route.fulfill({ status: 404 })
+      : route.fallback(),
+  );
   await mockGet(page, '/api/bootstrap', bootstrap);
   const needs: NeedsYouResponse = {
     ...emptyNeedsYou,
