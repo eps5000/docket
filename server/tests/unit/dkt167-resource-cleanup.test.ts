@@ -1,5 +1,14 @@
 /** Host cleanup with synthetic Orca, git and process inventories. */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,7 +18,7 @@ const tool = join(
   fileURLToPath(new URL('../../../tools/docket-sync/sources', import.meta.url)),
   'resource-cleanup.mjs',
 );
-const { cleanup, collect, decide, hostPorts } = await import(
+const { cleanup, collect, decide, hostPorts, removeTreeNoFollow } = await import(
   /* @vite-ignore */ pathToFileURL(tool).href
 );
 const { verifiedCustody } = await import(
@@ -132,6 +141,244 @@ function fixture() {
 }
 
 describe('finished resource cleanup', () => {
+  it('retires only an absent legacy folder and preserves a retained worker hold', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.worker.terminalResource.releaseState = 'retained';
+    f.worker.terminalResource.retainedReason = 'user_requested';
+    f.ports.folder.mockReturnValue('absent');
+    const result = await collect(
+      { settings: { targets: [f.target] }, state: {}, signal: new AbortController().signal },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records).toEqual([
+      expect.objectContaining({
+        state: 'triage',
+        reason: 'legacy_absent_retired',
+        resources: expect.arrayContaining([
+          expect.objectContaining({ kind: 'worker', state: 'present' }),
+          expect.objectContaining({ kind: 'folder', state: 'absent' }),
+        ]),
+      }),
+    ]);
+    expect(f.ports.release).not.toHaveBeenCalled();
+    expect(f.ports.remove).not.toHaveBeenCalled();
+    expect(f.ports.rmdir).not.toHaveBeenCalled();
+  });
+
+  it('holds a present legacy folder and a changed target without touching either', async () => {
+    const f = fixture();
+    f.target.repo_path = '';
+    const input = {
+      settings: { targets: [f.target] },
+      state: {},
+      signal: new AbortController().signal,
+    };
+    expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
+      state: 'triage',
+      reason: 'resource_identity_unknown',
+    });
+    f.ports.folder.mockReturnValue('absent');
+    f.ports.current.mockResolvedValue({ ...f.target, closed_at: new Date().toISOString() });
+    expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
+      state: 'triage',
+      reason: 'custody_changed',
+    });
+    expect(f.ports.release).not.toHaveBeenCalled();
+    expect(f.ports.remove).not.toHaveBeenCalled();
+    expect(f.ports.rmdir).not.toHaveBeenCalled();
+  });
+
+  it('does not mistake a dangling junction for an absent legacy folder', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    symlinkSync(join(f.root, 'missing'), f.target.path, 'junction');
+    f.target.repo_path = '';
+    f.ports.folder.mockImplementation(hostPorts('orca').folder);
+    const result = await collect(
+      { settings: { targets: [f.target] }, state: {}, signal: new AbortController().signal },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records[0]).toMatchObject({
+      state: 'triage',
+      reason: 'resource_identity_unknown',
+    });
+    expect(f.ports.release).not.toHaveBeenCalled();
+    expect(f.ports.rmdir).not.toHaveBeenCalled();
+  });
+
+  it('keeps a legacy target visible when worker inventory is unavailable or ambiguous', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.target.dispatch_id = null as unknown as string;
+    f.ports.folder.mockReturnValue('absent');
+    f.ports.workers.mockRejectedValueOnce(new Error('unavailable'));
+    const input = {
+      settings: { targets: [f.target] },
+      state: {},
+      signal: new AbortController().signal,
+    };
+    expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
+      state: 'triage',
+      reason: 'worker_inventory_unknown',
+    });
+    f.ports.workers.mockResolvedValueOnce([
+      { dispatchId: 'ctx_one', host: 'local', workspace: `repo::${f.target.path}` },
+      { dispatchId: 'ctx_two', host: 'local', workspace: `repo::${f.target.path}` },
+    ]);
+    expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
+      state: 'triage',
+      reason: 'dispatch_ambiguous',
+    });
+    f.ports.workers.mockResolvedValueOnce([
+      { dispatchId: 'ctx_unique', host: 'local', workspace: `repo::${f.target.path}` },
+    ]);
+    f.worker.dispatch.id = 'ctx_unique';
+    f.worker.terminalResource.ownerDispatchId = 'ctx_unique';
+    expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
+      dispatch_id: 'ctx_unique',
+      resolution: 'workspace_unique',
+      state: 'triage',
+      reason: 'legacy_absent_retired',
+    });
+    f.ports.workers.mockResolvedValueOnce([]);
+    expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
+      resolution: 'none',
+      state: 'triage',
+      reason: 'legacy_absent_retired',
+    });
+  });
+
+  it('does not retire an absent legacy folder when its recorded worker cannot be read', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.ports.folder.mockReturnValue('absent');
+    f.ports.worker.mockRejectedValue(new Error('unavailable'));
+    const result = await collect(
+      { settings: { targets: [f.target] }, state: {}, signal: new AbortController().signal },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records[0]).toMatchObject({ state: 'triage', reason: 'unknown_host_state' });
+  });
+
+  it('holds a link-bearing artifact tree without deleting the link or outside target', () => {
+    const f = fixture();
+    const outside = join(f.root, 'outside');
+    const artifact = join(f.target.path, 'node_modules');
+    mkdirSync(outside);
+    mkdirSync(artifact);
+    writeFileSync(join(outside, 'sentinel'), 'intact');
+    writeFileSync(join(artifact, 'package.json'), '{}');
+    symlinkSync(outside, join(artifact, 'linked'), 'junction');
+    expect(() => removeTreeNoFollow(artifact, f.root)).toThrow('link_bearing_held');
+    expect(existsSync(artifact)).toBe(true);
+    expect(existsSync(join(artifact, 'linked'))).toBe(true);
+    expect(readFileSync(join(outside, 'sentinel'), 'utf8')).toBe('intact');
+  });
+
+  it('holds a link-free non-empty folder without deleting any entry', () => {
+    const f = fixture();
+    const artifact = join(f.target.path, 'coverage');
+    mkdirSync(artifact);
+    writeFileSync(join(artifact, 'bundle.js'), 'kept');
+    expect(() => removeTreeNoFollow(artifact, f.root)).toThrow('nonempty_held');
+    expect(readFileSync(join(artifact, 'bundle.js'), 'utf8')).toBe('kept');
+  });
+
+  it('removes an empty, link-free folder without recursion', () => {
+    const f = fixture();
+    const artifact = join(f.target.path, 'coverage');
+    mkdirSync(artifact);
+    removeTreeNoFollow(artifact, f.root);
+    expect(existsSync(artifact)).toBe(false);
+  });
+
+  it('removes a clean merged registered worktree with files through git worktree remove', async () => {
+    const f = fixture();
+    writeFileSync(join(f.target.path, 'source.ts'), 'kept');
+    const calls: string[][] = [];
+    const execute = vi.fn(async (_exe: string, args: string[]) => {
+      calls.push(args);
+      return '';
+    });
+    const host = hostPorts('orca', undefined, execute, 'git');
+    f.ports.remove.mockImplementation(async () => {
+      await host.remove(f.target);
+      f.setRemoved();
+    });
+    expect(await cleanup(f.target, f.ports, f.root)).toMatchObject({
+      state: 'clean',
+      actions: ['worker_released', 'worktree_removed'],
+    });
+    expect(f.ports.release).toHaveBeenCalledOnce();
+    expect(calls).toContainEqual([
+      '-c',
+      'core.fsmonitor=false',
+      '-c',
+      'gc.auto=0',
+      '-C',
+      f.target.repo_path,
+      'worktree',
+      'remove',
+      f.target.path,
+    ]);
+    expect(calls.some((args) => args.includes('--force'))).toBe(false);
+  });
+
+  it('lets a clean registered worktree with pnpm junctions reach git worktree remove', async () => {
+    const f = fixture();
+    const artifact = join(f.target.path, 'node_modules');
+    const packageDir = join(artifact, 'pkg');
+    mkdirSync(packageDir, { recursive: true });
+    symlinkSync(packageDir, join(artifact, 'linked'), 'junction');
+    f.tree.artifactDirs = ['node_modules'];
+    f.ports.removeArtifacts.mockImplementation(async () => {
+      f.tree.artifactDirs = [];
+    });
+    const calls: string[][] = [];
+    const host = hostPorts(
+      'orca',
+      undefined,
+      vi.fn(async (_exe: string, args: string[]) => {
+        calls.push(args);
+        return '';
+      }),
+      'git',
+    );
+    f.ports.remove.mockImplementation(async () => {
+      await host.remove(f.target);
+      f.setRemoved();
+    });
+    expect(await cleanup(f.target, f.ports, f.root)).toMatchObject({
+      state: 'clean',
+      actions: ['worker_released', 'artifacts_removed', 'worktree_removed'],
+    });
+    expect(f.ports.removeArtifacts).toHaveBeenCalledOnce();
+    expect(calls.some((args) => args.includes('worktree') && args.includes('remove'))).toBe(true);
+  });
+
+  it('holds an unregistered leftover with a nested junction and preserves its target', async () => {
+    const f = fixture();
+    f.worker.terminalResource.releaseState = 'released';
+    f.setRemoved();
+    const outside = join(f.root, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'sentinel'), 'intact');
+    symlinkSync(outside, join(f.target.path, 'linked'), 'junction');
+    f.ports.folder.mockImplementation(hostPorts(null).folder);
+    expect(await cleanup(f.target, f.ports, f.root)).toEqual({
+      state: 'triage',
+      reason: 'link_bearing_held',
+    });
+    expect(f.ports.release).not.toHaveBeenCalled();
+    expect(f.ports.remove).not.toHaveBeenCalled();
+    expect(existsSync(join(f.target.path, 'linked'))).toBe(true);
+    expect(readFileSync(join(outside, 'sentinel'), 'utf8')).toBe('intact');
+  });
+
   it('matches absolute Windows and POSIX custody paths by their own syntax', () => {
     const f = fixture();
     for (const [targetPath, workspacePath] of [
@@ -199,7 +446,7 @@ describe('finished resource cleanup', () => {
     ]);
   });
 
-  it('classifies and rechecks only ignored artifact directories before deletion', async () => {
+  it('classifies and rechecks ignored artifact directories for registered worktrees', async () => {
     const f = fixture();
     const dir = join(f.target.path, 'node_modules');
     const pkg = join(dir, 'pkg');
@@ -373,7 +620,7 @@ describe('finished resource cleanup', () => {
     f.ports.folder.mockImplementation(hostPorts(null).folder);
     expect(await cleanup(f.target, f.ports, f.root)).toEqual({
       state: 'triage',
-      reason: 'leftover_folder_has_files',
+      reason: 'nonempty_held',
     });
     expect(f.ports.rmdir).not.toHaveBeenCalled();
   });
@@ -390,7 +637,7 @@ describe('finished resource cleanup', () => {
     expect(f.ports.rmdir).toHaveBeenCalledOnce();
   });
 
-  it('removes an artifact-only leftover folder after checking its contents', async () => {
+  it('holds an artifact-only leftover folder without deleting its contents', async () => {
     const f = fixture();
     f.worker.terminalResource.releaseState = 'released';
     f.setRemoved();
@@ -406,9 +653,11 @@ describe('finished resource cleanup', () => {
     f.ports.removeArtifacts.mockImplementation(host.removeArtifacts);
     f.ports.rmdir.mockImplementation(host.rmdir);
     expect(await cleanup(f.target, f.ports, f.root)).toMatchObject({
-      state: 'clean',
-      actions: ['artifacts_removed', 'folder_removed'],
+      state: 'triage',
+      reason: 'nonempty_held',
     });
+    expect(f.ports.removeArtifacts).not.toHaveBeenCalled();
+    expect(readFileSync(file, 'utf8')).toBe('compiled');
   });
 
   it.each(['.git', 'source.ts', 'late.js'])(
@@ -449,7 +698,7 @@ describe('finished resource cleanup', () => {
     f.ports.artifactDirs.mockImplementation(host.artifactDirs);
     expect(await cleanup(f.target, f.ports, f.root)).toMatchObject({
       state: 'triage',
-      reason: 'leftover_folder_has_files',
+      reason: 'nonempty_held',
     });
     expect(existsSync(privateFile)).toBe(true);
   });

@@ -8,12 +8,13 @@
  * wording, and what the views and agents read.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { renderResult, type ItemType, type Status } from '@docket/shared';
 import { releaseGates } from '../../src/domain/release.js';
+import { remainingTicketResources } from '../../src/domain/resource-cleanup.js';
 import { BlockIndex } from '../../src/domain/model.js';
 import type { Actor } from '../../src/domain/write.js';
 import {
@@ -303,6 +304,103 @@ describe('it depends on everything else in the epic, automatically', () => {
 });
 
 describe('the gates before Review and Done', () => {
+  it('retires an absent legacy cleanup target without clearing its retained worker', () => {
+    const { a, epic } = epicWithRelease();
+    forceStatus(d, a, 'ready');
+    const run = claim(a).run_id!;
+    forceStatus(d, a, 'done');
+    d.sql
+      .prepare("UPDATE runs SET state = 'finished', workspace = ?, orchestrator = ? WHERE id = ?")
+      .run(
+        JSON.stringify({ path: 'C:/synthetic/absent' }),
+        JSON.stringify({ dispatch_id: 'ctx_retained' }),
+        run,
+      );
+    const before = d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+      targets: { run_id: string }[];
+    };
+    expect(before.targets.some((t) => t.run_id === run)).toBe(true);
+    d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
+      records: [
+        {
+          key: run,
+          item_id: a,
+          dispatch_id: 'ctx_retained',
+          observed_at: '2026-11-24T07:59:58.000Z',
+          state: 'triage',
+          reason: 'legacy_absent_retired',
+          resources: [
+            { kind: 'worker', name: 'ctx_retained', state: 'present' },
+            { kind: 'process', name: 'C:/synthetic/absent', state: 'unknown' },
+            { kind: 'worktree', name: 'C:/synthetic/absent', state: 'unknown' },
+            { kind: 'folder', name: 'C:/synthetic/absent', state: 'unknown' },
+          ],
+        },
+      ],
+      run: { ok: true, interval_ms: 180_000 },
+    });
+    const unproved = d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+      targets: { run_id: string }[];
+    };
+    expect(unproved.targets.some((t) => t.run_id === run)).toBe(true);
+    d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
+      records: [
+        {
+          key: run,
+          item_id: a,
+          dispatch_id: 'ctx_retained',
+          resolution: 'ambiguous',
+          candidate_count: 2,
+          observed_at: '2026-11-24T07:59:59.000Z',
+          state: 'triage',
+          reason: 'legacy_absent_retired',
+          actions: ['folder_absent'],
+          resources: [
+            { kind: 'worker', name: 'ctx_retained', state: 'present' },
+            { kind: 'process', name: 'C:/synthetic/absent', state: 'unknown' },
+            { kind: 'worktree', name: 'C:/synthetic/absent', state: 'unknown' },
+            { kind: 'folder', name: 'C:/synthetic/absent', state: 'absent' },
+          ],
+        },
+      ],
+      run: { ok: true, interval_ms: 180_000 },
+    });
+    const ambiguous = d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+      targets: { run_id: string }[];
+    };
+    expect(ambiguous.targets.some((t) => t.run_id === run)).toBe(true);
+    d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
+      records: [
+        {
+          key: run,
+          item_id: a,
+          dispatch_id: 'ctx_retained',
+          resolution: 'recorded',
+          observed_at: '2026-11-24T08:00:00.000Z',
+          state: 'triage',
+          reason: 'legacy_absent_retired',
+          actions: ['folder_absent'],
+          resources: [
+            { kind: 'worker', name: 'ctx_retained', state: 'present' },
+            { kind: 'process', name: 'C:/synthetic/absent', state: 'unknown' },
+            { kind: 'worktree', name: 'C:/synthetic/absent', state: 'unknown' },
+            { kind: 'folder', name: 'C:/synthetic/absent', state: 'absent' },
+          ],
+        },
+      ],
+      run: { ok: true, interval_ms: 180_000 },
+    });
+    const after = d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+      targets: { run_id: string }[];
+    };
+    expect(after.targets.some((t) => t.run_id === run)).toBe(false);
+    expect(remainingTicketResources(d.server.runtime.db, epic)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ run_id: run, kind: 'worker', state: 'present' }),
+        expect.objectContaining({ run_id: run, kind: 'process', state: 'unknown' }),
+      ]),
+    );
+  });
   it('refuses agent and owner close and packet submission with every held resource and next action', () => {
     const { epic, release, a } = epicWithRelease();
     const { run } = heldTicketResources(a);
@@ -546,7 +644,7 @@ describe('the gates before Review and Done', () => {
     );
   });
 
-  it('ingests a clean receipt after collecting an artifact-only leftover', async () => {
+  it('ingests a held receipt and keeps an artifact-only leftover visible', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dkt167-receipt-'));
     const inside = relative(tmpdir(), root);
     if (!inside || inside.startsWith('..') || isAbsolute(inside))
@@ -628,18 +726,23 @@ describe('the gates before Review and Done', () => {
         { root, ports, observedAt: () => '2026-11-24T08:00:00.000Z' },
       );
       expect(collected.records[0]).toMatchObject({
-        state: 'clean',
-        actions: ['artifacts_removed', 'folder_removed'],
+        state: 'triage',
+        reason: 'nonempty_held',
       });
-      expect(collected.records[0].resources).toContainEqual(
-        expect.objectContaining({ kind: 'folder', state: 'absent', name: join(tree, 'coverage') }),
-      );
+      expect(existsSync(report)).toBe(true);
       expect(
         d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
           records: collected.records,
           run: { ok: true, interval_ms: 180_000 },
         }).accepted,
       ).toBe(1);
+      expect(
+        (
+          d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+            targets: { run_id: string }[];
+          }
+        ).targets.some((row) => row.run_id === run),
+      ).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

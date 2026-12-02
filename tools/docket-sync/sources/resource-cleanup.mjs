@@ -1,6 +1,6 @@
 /** Deterministic cleanup of settled Docket work. Host actions stay here. */
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, realpathSync, rmdirSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, rmdirSync } from 'node:fs';
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
 import { verifiedCustody, suspectProcesses } from './orca-audit.mjs';
@@ -44,6 +44,14 @@ const sameTarget = (a, b) =>
 const normalizedPath = (path) => {
   const value = path?.replaceAll('\\', '/').replace(/\/+$/, '');
   return process.platform === 'win32' ? value?.toLowerCase() : value;
+};
+const pathEntry = (path) => {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
 };
 const extraResources = (target, worker) =>
   (worker?.worker?.residualResources ?? []).filter(
@@ -95,7 +103,12 @@ function observedResources(target, seen, result) {
     {
       kind: 'folder',
       name: path,
-      state: seen.folder === 'absent' ? 'absent' : seen.folder ? 'present' : 'unknown',
+      state:
+        seen.folder === 'absent'
+          ? 'absent'
+          : seen.folder || ['link_bearing_held', 'nonempty_held'].includes(result.reason)
+            ? 'present'
+            : 'unknown',
     },
     ...(seen.artifactDirs ?? []).slice(0, 6).map((name) => ({
       kind: 'folder',
@@ -117,9 +130,37 @@ export function ownedPath(root, path) {
   const inside = relative(base, target);
   if (!inside || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside))
     return false;
-  if (!plainPath(base) || !plainPath(existsSync(target) ? target : dirname(target))) return false;
+  const entry = pathEntry(target);
+  if (entry?.isSymbolicLink()) return false;
+  if (!plainPath(base) || !plainPath(entry ? target : dirname(target))) return false;
   return true;
 }
+
+/** Only an empty, link-free folder may be removed, with non-recursive rmdir. */
+export function removeTreeNoFollow(base, root) {
+  if (pathEntry(base)?.isSymbolicLink()) throw new Error('link_bearing_held');
+  if (!ownedPath(root, base)) throw new Error('artifact_path');
+  const entry = pathEntry(base);
+  if (!entry?.isDirectory()) throw new Error('artifact_path');
+  if (containsLink(base)) throw new Error('link_bearing_held');
+  if (readdirSync(base).length) throw new Error('nonempty_held');
+  rmdirSync(base);
+  if (pathEntry(base)) throw new Error('artifact_removal_unverified');
+}
+
+function containsLink(path) {
+  const stat = lstatSync(path);
+  if (stat.isSymbolicLink()) return true;
+  return stat.isDirectory() && readdirSync(path).some((name) => containsLink(join(path, name)));
+}
+
+const artifactHold = (error, actions = []) =>
+  hold(
+    ['link_bearing_held', 'nonempty_held'].includes(error?.message)
+      ? error.message
+      : 'artifact_removal_failed',
+    actions,
+  );
 
 function plainPath(path) {
   if (path.length > 1024 || /[\x00-\x1f\x7f]/.test(path)) return false;
@@ -386,8 +427,8 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
     },
     remove: (target) => git(target.repo_path, ['worktree', 'remove', target.path]),
     folder: (path) => {
-      if (!existsSync(path)) return 'absent';
-      const stat = lstatSync(path);
+      const stat = pathEntry(path);
+      if (!stat) return 'absent';
       if (!stat.isDirectory() || stat.isSymbolicLink()) return 'unsafe';
       return readdirSync(path).length === 0 ? 'empty' : 'nonempty';
     },
@@ -430,12 +471,18 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
         const candidate = join(path, name);
         const stat = lstatSync(candidate);
         if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('artifact_link');
+        if (!registered) {
+          if (containsLink(candidate)) throw new Error('link_bearing_held');
+          if (readdirSync(candidate).length) throw new Error('nonempty_held');
+        }
         if (!artifactProof(candidate, name, endedAt, root))
           throw new Error('artifact_unknown_content');
         if (registered && (await git(path, ['ls-files', '--cached', '--', name])).length)
           throw new Error('tracked_artifact');
-        rmSync(candidate, { recursive: true, force: false });
-        if (existsSync(candidate)) throw new Error('artifact_removal_unverified');
+        if (registered) {
+          rmSync(candidate, { recursive: true, force: false });
+          if (existsSync(candidate)) throw new Error('artifact_removal_unverified');
+        } else removeTreeNoFollow(candidate, root);
       }
     },
     rmdir: (path) => rmdirSync(path),
@@ -478,15 +525,8 @@ export async function cleanup(target, ports, root) {
     let folder = ports.folder(target.path);
     const actions = [];
     if (folder === 'nonempty') {
-      const names = ports.artifactDirs?.(target.path);
-      if (!names?.length) return hold('leftover_folder_has_files');
-      try {
-        await ports.removeArtifacts(target.path, names, root, false, target.run_ended_at);
-        actions.push('artifacts_removed');
-      } catch {
-        return hold('artifact_removal_failed');
-      }
-      folder = ports.folder(target.path);
+      if (containsLink(target.path)) return hold('link_bearing_held');
+      return hold('nonempty_held');
     }
     if (folder === 'empty') {
       try {
@@ -570,8 +610,8 @@ export async function cleanup(target, ports, root) {
       tree = await ports.tree(target);
       if (decide(target, worker, tree).state !== 'ready' || tree.artifactDirs?.length)
         return hold('artifact_removal_unverified', actions);
-    } catch {
-      return hold('artifact_removal_failed', actions);
+    } catch (error) {
+      return artifactHold(error, actions);
     }
   }
   try {
@@ -584,15 +624,7 @@ export async function cleanup(target, ports, root) {
   if (after?.registered !== false) return hold('worktree_remove_unverified', actions);
   let folder = ports.folder(target.path);
   if (folder === 'nonempty') {
-    const names = ports.artifactDirs?.(target.path);
-    if (!names?.length) return hold('leftover_folder_has_files', actions);
-    try {
-      await ports.removeArtifacts(target.path, names, root, false, target.run_ended_at);
-      actions.push('artifacts_removed');
-    } catch {
-      return hold('artifact_removal_failed', actions);
-    }
-    folder = ports.folder(target.path);
+    return hold('nonempty_held', actions);
   }
   if (folder === 'empty') {
     try {
@@ -604,6 +636,25 @@ export async function cleanup(target, ports, root) {
   } else if (folder !== 'absent') return hold('leftover_folder_has_files', actions);
   if (ports.folder(target.path) !== 'absent') return hold('leftover_removal_unverified', actions);
   return { state: 'clean', actions };
+}
+
+/** Retire only the missing folder of a legacy target, preserving other holds. */
+export async function retireLegacyAbsent(target, ports, root) {
+  if (target.repo_path || !ownedPath(root, target.path)) return hold('resource_identity_unknown');
+  if (ports.folder(target.path) !== 'absent') return hold('resource_identity_unknown');
+  if (target.dispatch_id) {
+    const worker = await ports.worker(target.dispatch_id).catch(() => null);
+    if (
+      worker?.dispatch?.id !== target.dispatch_id ||
+      worker?.terminalResource?.ownerDispatchId !== target.dispatch_id
+    )
+      return hold('unknown_host_state');
+  }
+  await ports.processes(target.path, true).catch(() => ({ read: false }));
+  const current = ports.current ? await ports.current(target).catch(() => null) : target;
+  if (!sameTarget(target, current) || ports.folder(target.path) !== 'absent')
+    return hold('custody_changed');
+  return hold('legacy_absent_retired', ['folder_absent']);
 }
 
 export async function collect({ settings, state, log, signal, docket }, options = {}) {
@@ -669,13 +720,19 @@ export async function collect({ settings, state, log, signal, docket }, options 
         return sameTarget(original, row) ? { ...row, dispatch_id: target.dispatch_id } : null;
       };
     const result =
-      !original.path || !original.repo_path || !original.closed_at
+      !original.path || !original.closed_at
         ? hold('resource_identity_unknown')
-        : !original.dispatch_id && !workers
-          ? hold('worker_inventory_unknown')
-          : !original.dispatch_id && matches.length !== 1
-            ? hold(matches.length ? 'dispatch_ambiguous' : 'dispatch_no_match')
-            : await cleanup(target, ports, root).catch(() => hold('unknown_host_state'));
+        : !original.repo_path
+          ? !original.dispatch_id && !workers
+            ? hold('worker_inventory_unknown')
+            : !original.dispatch_id && matches.length > 1
+              ? hold('dispatch_ambiguous')
+              : await retireLegacyAbsent(target, ports, root)
+          : !original.dispatch_id && !workers
+            ? hold('worker_inventory_unknown')
+            : !original.dispatch_id && matches.length !== 1
+              ? hold(matches.length ? 'dispatch_ambiguous' : 'dispatch_no_match')
+              : await cleanup(target, ports, root).catch(() => hold('unknown_host_state'));
     if (result.reason === 'retention_pending') continue;
     records.push({
       key: original.run_id,
