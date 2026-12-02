@@ -33,12 +33,22 @@ export const test = base.extend<Fixtures>({
   page: async ({ page }, use, testInfo) => {
     if (testInfo.project.name === 'chromium') {
       await page.route('**/api/needs-you**', async (route) => {
-        const response = await route.fetch();
-        if (!response.ok()) return route.fulfill({ response });
-        const body = await response.json();
-        delete body.owner_actions;
-        delete body.handled_by_others;
-        await route.fulfill({ response, json: body });
+        try {
+          const response = await route.fetch();
+          if (!response.ok()) return route.fulfill({ response });
+          const body = await response.json();
+          delete body.owner_actions;
+          delete body.handled_by_others;
+          await route.fulfill({ response, json: body });
+        } catch (error) {
+          // Navigation or teardown may dispose a background refresh mid-fetch.
+          if (
+            !/Response has been disposed|Target page, context or browser has been closed|Test ended/.test(
+              String(error),
+            )
+          )
+            throw error;
+        }
       });
     }
     await use(page);

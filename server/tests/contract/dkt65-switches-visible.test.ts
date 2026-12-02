@@ -172,18 +172,14 @@ describe('workflow_switch_unreadable (FR-101)', () => {
 });
 
 describe('the digest (FR-105)', () => {
-  it('gives agents a problems row and the owner a row naming the project', async () => {
+  it('gives agents a Workflow problem without inventing owner duty', async () => {
     h = await startHarness();
     const { structured, text } = expectOk(await h.call('get_digest', { project: 'RCP' }));
     const d = structured as {
       owner: { rows: { kind: string; item_id: string | null; text: string }[] };
       problems: { rows: { id: string; kind: string; item_id: string | null; fix: string }[] };
     };
-    expect(d.owner.rows).toContainEqual({
-      kind: 'workflow_missing',
-      item_id: null,
-      text: 'RCP has no Workflow notes',
-    });
+    expect(d.owner.rows.some((r) => r.kind === 'workflow_missing')).toBe(false);
     expect(d.problems.rows).toContainEqual(
       expect.objectContaining({ id: 'workflow_missing:RCP:v0', kind: 'workflow_missing' }),
     );

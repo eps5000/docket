@@ -201,15 +201,22 @@ function producerSessionRows(r: ReadContext, project: string): Digest['owner']['
 
 /** Problems an agent can act on: the agents' own, and any whose fix isn't the owner's. */
 export function problemRows(view: NeedsYouResponse): Digest['problems']['rows'] {
-  if (view.handled_by_others)
+  if (view.handled_by_others) {
+    const agentIds = new Set((view.agent_problems ?? []).map((p) => `problem:${p.id}`));
     return view.handled_by_others
       .filter((x) => x.id.startsWith('problem:') && x.resolver !== 'docket')
+      .sort(
+        (a, b) =>
+          Number(b.escalated) - Number(a.escalated) ||
+          Number(agentIds.has(b.id)) - Number(agentIds.has(a.id)),
+      )
       .map((x) => ({
         id: x.id.slice('problem:'.length),
         kind: x.kind,
         item_id: x.item_id,
         fix: x.next_step,
       }));
+  }
   const open = [...(view.agent_problems ?? []), ...view.problems];
   const seen = new Set<string>();
   const out: Digest['problems']['rows'] = [];
