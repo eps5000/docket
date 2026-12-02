@@ -8,8 +8,9 @@ export interface CleanupTarget {
   run_id: string;
   item_id: string;
   dispatch_id: string | null;
-  state: 'done';
-  merged: true;
+  state: 'done' | 'canceled';
+  /** Whether a merged PR is linked; host safety is decided by the exact git tree. */
+  merged: boolean;
   path: string;
   repo_path: string;
   main_branch: string;
@@ -45,11 +46,13 @@ type Candidate = {
   workspace: string | null;
   repo_path: string | null;
   main_branch: string;
+  state: 'done' | 'canceled';
+  merged: number;
   closed_at: string | null;
   run_ended_at: string;
 };
 
-/** Docket chooses only Done tickets with a merged PR; the host rechecks every action. */
+/** All settled ticket runs need observation, including canceled and document-only work. */
 export function cleanupTargets(
   db: Db,
   config: Config,
@@ -59,16 +62,18 @@ export function cleanupTargets(
     .prepare(
       `
     SELECT r.id AS run_id, r.item_id, r.orchestrator, r.workspace,
-           r.last_signal_at AS run_ended_at, i.closed_at, p.repo_path, p.main_branch
+           r.last_signal_at AS run_ended_at, i.status AS state,
+           COALESCE(i.closed_at, i.updated_at) AS closed_at,
+           p.repo_path, p.main_branch,
+           (EXISTS (SELECT 1 FROM artifacts a WHERE a.item_id = i.id
+                    AND a.kind = 'pr' AND lower(a.state) = 'merged')
+            OR EXISTS (SELECT 1 FROM github_pr_links l JOIN github_prs pr ON pr.id = l.pr_id
+                       WHERE l.item_id = i.id AND l.kind = 'primary' AND pr.state = 'merged')) AS merged
     FROM runs r JOIN items i ON i.id = r.item_id
     JOIN projects p ON p.key = i.project_key
-    WHERE i.status = 'done' AND i.archived_at IS NULL
+    WHERE i.status IN ('done', 'canceled')
       AND r.state IN ('finished', 'failed', 'interrupted')
       AND (r.orchestrator IS NOT NULL OR r.workspace IS NOT NULL)
-      AND (EXISTS (SELECT 1 FROM artifacts a WHERE a.item_id = i.id
-                   AND a.kind = 'pr' AND lower(a.state) = 'merged')
-           OR EXISTS (SELECT 1 FROM github_pr_links l JOIN github_prs pr ON pr.id = l.pr_id
-                      WHERE l.item_id = i.id AND l.kind = 'primary' AND pr.state = 'merged'))
     ORDER BY r.id LIMIT 5001`,
     )
     .all() as Candidate[];
@@ -83,8 +88,8 @@ export function cleanupTargets(
       run_id: row.run_id,
       item_id: row.item_id,
       dispatch_id,
-      state: 'done',
-      merged: true,
+      state: row.state,
+      merged: !!row.merged,
       path: path ?? '',
       repo_path: repo_path ?? '',
       main_branch: row.main_branch,
@@ -106,6 +111,78 @@ export interface CleanupResource {
   pid?: number;
   started_at?: string;
   next: string;
+}
+
+export interface RemainingTicketResource extends CleanupResource {
+  item_id: string;
+  run_id: string;
+}
+
+/** A Release reads the host's last exact observations, not a guessed process or worker state. */
+export function remainingTicketResources(db: Db, epic: string): RemainingTicketResource[] {
+  const records = cleanupDetail(db).rows;
+  const runs = db.sqlite
+    .prepare(
+      `SELECT r.id AS run_id, r.item_id, r.state, r.workspace, r.orchestrator
+       FROM runs r JOIN items i ON i.id = r.item_id
+       WHERE i.epic_id = ? AND i.type NOT IN ('Epic', 'Release')
+       ORDER BY i.id, r.id`,
+    )
+    .all(epic) as {
+    run_id: string;
+    item_id: string;
+    state: string;
+    workspace: string | null;
+    orchestrator: string | null;
+  }[];
+  const remaining: RemainingTicketResource[] = [];
+  for (const run of runs) {
+    const record = records[run.run_id];
+    // An ended run with no recorded resource identity has nothing for the host to inspect.
+    if (
+      !record &&
+      !run.workspace &&
+      !run.orchestrator &&
+      ['finished', 'failed', 'interrupted'].includes(run.state)
+    )
+      continue;
+    const path = pathOf(run.workspace) ?? `(unknown worktree for ${run.run_id})`;
+    const dispatch = dispatchOf(run.orchestrator) ?? `(unknown dispatch for ${run.run_id})`;
+    const resources: CleanupResource[] =
+      record?.item_id === run.item_id
+        ? record.resources
+        : [
+            {
+              kind: 'worker',
+              name: dispatch,
+              state: 'unknown',
+              next: 'run resource-cleanup host sync; verify exact custody and release or triage',
+            },
+            {
+              kind: 'process',
+              name: path,
+              state: 'unknown',
+              next: 'run resource-cleanup host sync; prove parentage through DKT-175 and triage unknown candidates without stopping them',
+            },
+            {
+              kind: 'worktree',
+              name: path,
+              state: 'unknown',
+              next: 'run resource-cleanup host sync; verify clean pushed merged state, then remove without force',
+            },
+            {
+              kind: 'folder',
+              name: path,
+              state: 'unknown',
+              next: 'run resource-cleanup host sync; classify contents and remove inside the configured root',
+            },
+          ];
+    for (const resource of resources) {
+      if (resource.state === 'released' || resource.state === 'absent') continue;
+      remaining.push({ item_id: run.item_id, run_id: run.run_id, ...resource });
+    }
+  }
+  return remaining;
 }
 
 /** Store explicit resource names and next actions for producer triage and DKT-169. */

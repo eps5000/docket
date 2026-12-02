@@ -76,6 +76,48 @@ const approveAll = (epic: string) =>
     }[]
   ).map((h) => ({ hr_item_id: h.id, kind: 'approve' as const }));
 
+function heldResource(ticket: string) {
+  forceStatus(d, ticket, 'ready');
+  const run = d.write(planner, (w, s) =>
+    s.runs.claim(w, { id: ticket, agent_label: 'worker' }),
+  ).run_id;
+  forceStatus(d, ticket, 'done');
+  d.sql
+    .prepare("UPDATE runs SET state = 'finished', workspace = ?, orchestrator = ? WHERE id = ?")
+    .run(
+      JSON.stringify({ path: 'C:/synthetic/tree' }),
+      JSON.stringify({ dispatch_id: 'ctx_epic' }),
+      run,
+    );
+  d.sql
+    .prepare(
+      `INSERT INTO sync_sources (name, detail, created_at, updated_at)
+     VALUES ('resource-cleanup', ?, ?, ?)
+     ON CONFLICT(name) DO UPDATE SET detail = excluded.detail`,
+    )
+    .run(
+      JSON.stringify({
+        rows: {
+          [run]: {
+            item_id: ticket,
+            resources: [
+              {
+                kind: 'process',
+                name: 'C:/synthetic/tree',
+                state: 'unknown',
+                pid: 314,
+                next: 'prove parentage through DKT-175; triage unknown candidates without stopping them',
+              },
+            ],
+          },
+        },
+      }),
+      d.clock.now().toISOString(),
+      d.clock.now().toISOString(),
+    );
+  return run;
+}
+
 describe('an epic without a Release ticket releases on itself (FR-008, R5)', () => {
   it('creating an epic creates no Release, for an agent and for the owner', () => {
     const epic = create('Epic');
@@ -132,6 +174,23 @@ describe('an epic without a Release ticket releases on itself (FR-008, R5)', () 
 });
 
 describe('the gates before Review and Done, on the epic (FR-010, b84 replay)', () => {
+  it('holds an epic close on an unknown ticket process candidate', () => {
+    const { epic, a, producer } = startedEpic();
+    emptyPostmortem(d, epic);
+    heldResource(a);
+    const err = d.fails(
+      producer,
+      (w, s) => s.items.setStatus(w, { id: epic, status: 'done' }),
+      'release_gates',
+    );
+    expect(err.message).toContain(
+      'process PID 314 at C:/synthetic/tree (unknown): prove parentage through DKT-175',
+    );
+    expect(gates(epic)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ gate: 'resources_remaining' })]),
+    );
+    expect(status(epic)).toBe('progress');
+  });
   it('open tickets and open bugs are refused with release_gates, listing each', () => {
     const { epic, producer } = startedEpic();
     emptyPostmortem(d, epic);
