@@ -26,6 +26,7 @@ import { planningRoutes } from './planning.js';
 import { problemRoutes } from './problems.js';
 import { readRoutes } from './read.js';
 import { recoveryRoutes } from './recovery.js';
+import { resourceRegisterRoutes } from './resource-register.js';
 import { reviewRoutes } from './review.js';
 import type { ApiGroup, ApiRouteDef } from './route.js';
 import { sessionRoutes } from './session.js';
@@ -57,6 +58,7 @@ export const API_ROUTES = {
   ...syncRoutes,
   ...diagnosticsRoutes,
   ...recoveryRoutes,
+  ...resourceRegisterRoutes,
   ...agentSetupRoutes,
   ...agentProposalsRoutes,
   ...onboardingRoutes,
