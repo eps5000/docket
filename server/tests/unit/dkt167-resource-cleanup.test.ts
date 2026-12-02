@@ -136,13 +136,24 @@ describe('finished resource cleanup', () => {
     const f = fixture();
     for (const [targetPath, workspacePath] of [
       ['/tmp/dkt167/tree', '/tmp/dkt167/tree'],
-      ['C:\\dkt167\\tree', 'c:/DKT167/tree'],
+      [String.raw`C:\dkt167\tree`, 'c:/DKT167/tree'],
     ] as const) {
       f.target.path = targetPath;
       f.worker.projection.workspace.id = `repo::${workspacePath}`;
       f.worker.terminalResource.worktreeId = `repo::${workspacePath}`;
       expect(verifiedCustody(f.target, f.worker)).toBe(workspacePath);
     }
+  });
+  it('rejects a matching path bound to a different repository workspace', async () => {
+    const f = fixture();
+    f.worker.terminalResource.worktreeId = `other-repo::${f.target.path}`;
+    expect(verifiedCustody(f.target, f.worker)).toBeNull();
+    expect(await cleanup(f.target, f.ports, f.root)).toEqual({
+      state: 'triage',
+      reason: 'unknown_custody',
+    });
+    expect(f.ports.release).not.toHaveBeenCalled();
+    expect(f.ports.remove).not.toHaveBeenCalled();
   });
   it('uses git worktree remove without force after exact clean reads', async () => {
     const f = fixture();

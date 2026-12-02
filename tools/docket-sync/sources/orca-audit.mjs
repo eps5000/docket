@@ -29,6 +29,12 @@ const pathKey = (path) => {
   if (/^\/(?!\/)/.test(path)) return path.replace(/\/+$/, '');
   return null;
 };
+const workspaceIdKey = (id) => {
+  if (typeof id !== 'string') return null;
+  const separator = id.indexOf('::');
+  const path = separator > 0 ? pathKey(id.slice(separator + 2)) : null;
+  return path ? `${id.slice(0, separator)}::${path}` : null;
+};
 
 const promptCustody = (target) => ['open', 'parked', 'needs_input'].includes(target.state);
 const RUN_STATES = new Set(['open', 'parked', 'needs_input', 'finished', 'failed', 'interrupted']);
@@ -90,18 +96,20 @@ export function verifiedCustody(target, worker) {
   const dispatch = worker?.dispatch;
   const path = workspacePath(projection?.workspace?.id);
   const expected = pathKey(target?.path);
+  const workspace = workspaceIdKey(projection?.workspace?.id);
   if (
     !expected ||
     pathKey(path) !== expected ||
+    !workspace ||
     dispatch?.id !== target.dispatch_id ||
     projection?.id !== target.dispatch_id ||
     projection?.dispatchId !== target.dispatch_id ||
     worker?.worker?.dispatchId !== target.dispatch_id ||
     !dispatch.runId ||
     projection.runId !== dispatch.runId ||
-    (worker.worker.worktreeId && pathKey(workspacePath(worker.worker.worktreeId)) !== expected) ||
+    (worker.worker.worktreeId && workspaceIdKey(worker.worker.worktreeId) !== workspace) ||
     (worker.terminalResource?.worktreeId &&
-      pathKey(workspacePath(worker.terminalResource.worktreeId)) !== expected)
+      workspaceIdKey(worker.terminalResource.worktreeId) !== workspace)
   )
     return null;
   return path;
