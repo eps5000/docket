@@ -303,7 +303,8 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
   const orca = async (args) => {
     if (!exe) throw new Error('orca_unavailable');
     const result = JSON.parse(await execute(exe, [...args, '--json'], { env: orcaEnv(), signal }));
-    if (result?.ok !== true) throw new Error('orca_unavailable');
+    if (result?.ok !== true)
+      throw Object.assign(new Error('orca_unavailable'), { code: result?.error?.code });
     return result.result;
   };
   const git = (repo, args) => {
@@ -366,7 +367,33 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
         `identity:wt2:local:${instance}`,
       ]),
     release: (id) => orca(['orchestration', 'worker-release', '--dispatch', id, '--full']),
-    terminals: (path) => orca(['terminal', 'list', '--worktree', `path:${path}`, '--limit', '50']),
+    async terminals(path) {
+      try {
+        return await orca(['terminal', 'list', '--worktree', `path:${path}`, '--limit', '50']);
+      } catch (error) {
+        if (error?.code !== 'selector_not_found') throw error;
+      }
+      // Orca cannot select a removed worktree. A complete host-wide inventory
+      // can still prove that no terminal retains its exact path.
+      const all = await orca(['terminal', 'list', '--limit', '1000']);
+      if (
+        all?.truncated !== false ||
+        !Array.isArray(all?.terminals) ||
+        all.totalCount !== all.terminals.length ||
+        !all?.hostScope?.hostIds?.includes('local') ||
+        !Array.isArray(all?.hostScope?.omittedHostIds) ||
+        all.hostScope.omittedHostIds.length ||
+        all.terminals.some((terminal) => !terminal?.worktreeId?.includes('::'))
+      )
+        throw new Error('terminal_inventory_unknown');
+      const matching = all.terminals.filter(
+        (terminal) =>
+          normalizedPath(terminal.worktreePath) === normalizedPath(path) ||
+          normalizedPath(terminal.worktreeId.split('::').slice(1).join('::')) ===
+            normalizedPath(path),
+      );
+      return { ...all, terminals: matching, totalCount: matching.length };
+    },
     agents: () => orca(['agent', 'list', '--state', 'working']),
     processes: (path, allowMissing = false) => suspectProcesses(path, signal, { allowMissing }),
     async tree(target) {

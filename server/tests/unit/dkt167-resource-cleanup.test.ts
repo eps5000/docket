@@ -856,6 +856,48 @@ describe('finished resource cleanup', () => {
     });
   });
 
+  it('uses a complete global terminal inventory when a removed worktree selector is gone', async () => {
+    const f = fixture();
+    const execute = vi.fn(async (_exe: string, args: string[]) =>
+      args.includes('--worktree')
+        ? JSON.stringify({ ok: false, error: { code: 'selector_not_found' } })
+        : JSON.stringify({
+            ok: true,
+            result: {
+              terminals: [
+                { worktreeId: 'repo::/another/worktree', worktreePath: '/another/worktree' },
+              ],
+              totalCount: 1,
+              truncated: false,
+              hostScope: { hostIds: ['local'], omittedHostIds: [] },
+            },
+          }),
+    );
+    const result = await hostPorts('orca', undefined, execute, 'git').terminals(f.target.path);
+    expect(result).toMatchObject({ terminals: [], totalCount: 0, truncated: false });
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds when the global terminal inventory is incomplete', async () => {
+    const f = fixture();
+    const execute = vi.fn(async (_exe: string, args: string[]) =>
+      args.includes('--worktree')
+        ? JSON.stringify({ ok: false, error: { code: 'selector_not_found' } })
+        : JSON.stringify({
+            ok: true,
+            result: {
+              terminals: [],
+              totalCount: 1,
+              truncated: true,
+              hostScope: { hostIds: ['local'], omittedHostIds: [] },
+            },
+          }),
+    );
+    await expect(
+      hostPorts('orca', undefined, execute, 'git').terminals(f.target.path),
+    ).rejects.toThrow('terminal_inventory_unknown');
+  });
+
   it('does not retire an absent legacy folder when its recorded worker cannot be read', async () => {
     const f = fixture();
     rmSync(f.target.path, { recursive: true });
