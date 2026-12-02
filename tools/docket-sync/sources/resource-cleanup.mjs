@@ -397,6 +397,7 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
       return { ...all, terminals: matching, totalCount: matching.length };
     },
     agents: () => orca(['agent', 'list', '--state', 'working']),
+    allAgents: () => orca(['agent', 'list']),
     processes: (path, allowMissing = false) => suspectProcesses(path, signal, { allowMissing }),
     async tree(target) {
       const rows = (await git(target.repo_path, ['worktree', 'list', '--porcelain'])).split(
@@ -775,11 +776,14 @@ export async function observeLegacyAbsent(target, ports, root) {
     terminals?.terminals?.length !== 0
   )
     return report(hold('legacy_terminal_unproven'));
-  const agents = await ports.agents().catch(() => null);
+  const agents = await ports.allAgents().catch(() => null);
   if (
     agents?.truncated !== false ||
-    agents?.hostScope?.omittedHostIds?.length ||
+    !agents?.hostScope?.hostIds?.includes('local') ||
+    !Array.isArray(agents?.hostScope?.omittedHostIds) ||
+    agents.hostScope.omittedHostIds.length ||
     !Array.isArray(agents?.agents) ||
+    agents.agents.some((agent) => !agent?.worktreeId?.includes('::')) ||
     agents.agents.some(
       (agent) =>
         normalizedPath(agent.worktreeId?.split('::').slice(1).join('::')) ===

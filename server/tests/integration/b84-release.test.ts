@@ -295,6 +295,11 @@ describe('historical run absence at both release gates', () => {
               hostScope: { omittedHostIds: [] },
               agents: [],
             }),
+            allAgents: async () => ({
+              truncated: false,
+              hostScope: { hostIds: ['local'], omittedHostIds: [] },
+              agents: [],
+            }),
             folder: () => (presence === 'present' ? 'nonempty' : 'absent'),
           };
           const result = await cleanupTool.collect(

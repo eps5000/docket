@@ -514,6 +514,11 @@ function fixture() {
       hostScope: { omittedHostIds: [] },
       agents: [],
     })),
+    allAgents: vi.fn(async () => ({
+      truncated: false,
+      hostScope: { hostIds: ['local'], omittedHostIds: [] },
+      agents: [] as { worktreeId: string }[],
+    })),
     tree: vi.fn(async () => (removed ? { registered: false } : tree)),
     processes: vi.fn(
       async (): Promise<{
@@ -741,7 +746,59 @@ describe('finished resource cleanup', () => {
       actions: ['worktree_absent', 'folder_absent'],
     });
     expect(f.ports.worker).toHaveBeenCalledWith('ctx_old');
+    expect(f.ports.allAgents).toHaveBeenCalledOnce();
     expect(f.ports.release).not.toHaveBeenCalled();
+    f.ports.allAgents.mockRejectedValueOnce(new Error('unavailable'));
+    const held = await collect(
+      {
+        settings: { targets: [f.target] },
+        state: {},
+        signal: new AbortController().signal,
+        docket: { hostList: async () => ({ rows: [] }) },
+      },
+      { ports: f.ports, root: f.root },
+    );
+    expect(held.records[0]).toMatchObject({ state: 'triage', reason: 'legacy_agent_unproven' });
+  });
+
+  it('holds a pre-tracking worker when an Orca agent row still names its path', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.target.dispatch_id = null as unknown as string;
+    f.ports.folder.mockReturnValue('absent');
+    f.ports.workers.mockResolvedValue([
+      {
+        dispatchId: 'ctx_old',
+        host: 'local',
+        workspace: `repo::${f.target.path}`,
+        state: 'succeeded',
+        terminalState: null,
+      },
+    ]);
+    f.ports.worker.mockResolvedValue({
+      ...f.worker,
+      dispatch: { ...f.worker.dispatch, id: 'ctx_old' },
+      projection: { ...f.worker.projection, id: 'ctx_old', dispatchId: 'ctx_old' },
+      worker: { ...f.worker.worker, dispatchId: 'ctx_old', worktreeId: `repo::${f.target.path}` },
+      terminal: null,
+      terminalResource: null,
+    } as unknown as typeof f.worker);
+    f.ports.allAgents.mockResolvedValue({
+      truncated: false,
+      hostScope: { hostIds: ['local'], omittedHostIds: [] },
+      agents: [{ worktreeId: `repo::${f.target.path}` }],
+    });
+    const result = await collect(
+      {
+        settings: { targets: [f.target] },
+        state: {},
+        signal: new AbortController().signal,
+        docket: { hostList: async () => ({ rows: [] }) },
+      },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records[0]).toMatchObject({ state: 'triage', reason: 'legacy_agent_unproven' });
   });
 
   it('accepts a stopped historical worker only after its recorded terminal is released', async () => {
