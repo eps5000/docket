@@ -85,12 +85,20 @@ const B2_ROUTES: readonly RouteId[] = [
   'workspaces.cleanup',
   'resources.release',
   'resourceRegister.list',
+  'resourceRegister.hostList',
+  'resourceRegister.coverage',
+  'resourceRegister.hostCoverage',
   'resourceRegister.intent',
+  'resourceRegister.hostIntent',
   'resourceRegister.receipt',
   'resourceRegister.outcome',
   'resourceRegister.renew',
   'resourceRegister.transfer',
   'resourceRegister.release',
+  'resourceRegister.hostReceipt',
+  'resourceRegister.hostOutcome',
+  'resourceRegister.hostRenew',
+  'resourceRegister.hostRelease',
   'runs.unpushedHandled',
   // US4 (B11, T107): removing a link, the project's blocker rule, and Settings (its project rows).
   'links.delete',
@@ -409,7 +417,30 @@ const VALID: Record<RouteId, Req> = {
   'workspaces.cleanup': { query: { project: 'RCP' } },
   'resources.release': { params: { id: 'rsc_1' }, body: { note: 'Stopped the dev server.' } },
   'resourceRegister.list': {},
+  'resourceRegister.hostList': {},
+  'resourceRegister.coverage': {},
+  'resourceRegister.hostCoverage': {
+    body: {
+      kind: 'worktree',
+      source: 'orca',
+      observed_at: '2026-12-02T00:00:00.000Z',
+      complete: false,
+      unmatched_count: 1,
+      next_actor: 'producer',
+    },
+  },
   'resourceRegister.intent': {
+    body: {
+      request_key: 'request_1',
+      item_id: 'RCP-1',
+      run_id: 'run_1',
+      kind: 'worktree',
+      host_id: 'host_1',
+      receipt_boundary: 'before_use',
+      lease_seconds: 3600,
+    },
+  },
+  'resourceRegister.hostIntent': {
     body: {
       request_key: 'request_1',
       item_id: 'RCP-1',
@@ -447,6 +478,33 @@ const VALID: Record<RouteId, Req> = {
     body: { request_key: 'request_1', target_run_id: 'run_2', lease_seconds: 3600 },
   },
   'resourceRegister.release': { params: { id: 'rrg_1' }, body: { request_key: 'request_1' } },
+  'resourceRegister.hostReceipt': {
+    params: { id: 'rrg_1' },
+    body: {
+      request_key: 'request_1',
+      identity: {
+        kind: 'worktree',
+        host: 'host_1',
+        instance: 'instance_1',
+        repo: { repo_id: 'repo_1', root: 'workspaces', relative_path: 'task-lite/hydra' },
+        worktree: { root: 'workspaces', relative_path: 'task-lite/tree' },
+      },
+      observed_at: '2026-12-02T00:00:00.000Z',
+    },
+  },
+  'resourceRegister.hostOutcome': {
+    params: { id: 'rrg_1' },
+    body: { request_key: 'request_1', outcome: 'failed' },
+  },
+  'resourceRegister.hostRenew': {
+    params: { id: 'rrg_1' },
+    body: {
+      request_key: 'request_2',
+      lease_seconds: 3600,
+      observed_at: '2026-12-02T00:00:00.000Z',
+    },
+  },
+  'resourceRegister.hostRelease': { params: { id: 'rrg_1' }, body: { request_key: 'request_1' } },
   'runs.unpushedHandled': { params: { runId: 'run_21' }, body: {} },
   'agentUpload.post': { body: { item_id: 'RCP-2', kind: 'planning' } },
   // Agent setup (decision 29): agent files and Workflow notes (B23), installs (B24).
@@ -575,7 +633,9 @@ beforeEach(() => {
   vi.stubGlobal('fetch', () => Promise.reject(new TypeError('fetch failed: no network in tests')));
   // The route matrix checks the session and CSRF guards: protected mode (decision 32).
   // Local trust has its own matrix in trust-mode.test.ts.
-  s = createTestServer({ env: PROTECTED_MODE });
+  s = createTestServer({
+    env: { ...PROTECTED_MODE, DOCKET_HOST_RECEIPT_KEY: 'host_test_capability_1234567890123456' },
+  });
 });
 afterEach(async () => {
   vi.unstubAllGlobals();
@@ -618,7 +678,7 @@ function urlFor(route: ApiRouteDef, req: Req): string {
 async function send(
   id: RouteId,
   req: Req,
-  auth: { session?: Session; csrf?: boolean; bearer?: boolean } = {},
+  auth: { session?: Session; csrf?: boolean; bearer?: boolean; host?: boolean } = {},
 ): Promise<Response> {
   const route = API_ROUTES[id];
   const headers: Record<string, string> = {};
@@ -627,6 +687,7 @@ async function send(
     if (auth.csrf !== false) headers['x-docket-csrf'] = auth.session.csrf;
   }
   if (auth.bearer) headers.authorization = `Bearer ${s.runtime.secrets.agentToken()}`;
+  if (auth.host) headers['x-docket-host-capability'] = 'host_test_capability_1234567890123456';
   let body: FormData | string | undefined;
   if (route.method !== 'GET') {
     const fields =
@@ -657,6 +718,7 @@ async function errorOf(res: Response) {
 async function authFor(id: RouteId) {
   const route = API_ROUTES[id];
   if (route.auth === 'bearer') return { bearer: true };
+  if (route.auth === 'host') return { host: true };
   if (route.auth === 'none' || route.auth === 'token') return {};
   return { session: await unlock() };
 }
@@ -695,6 +757,13 @@ describe.each(ROUTE_IDS)('%s', (id) => {
       const session = await unlock();
       expect((await send(id, VALID[id], { session })).status, label).toBe(404);
       record(id, '401', 'n/a (token route: no session; 404 for an unknown token)');
+      return;
+    }
+    if (route.auth === 'host') {
+      const res = await send(id, VALID[id]);
+      expect(res.status, label).toBe(403);
+      expect((await errorOf(res)).code).toBe('forbidden');
+      record(id, '401', '403 (no host capability)');
       return;
     }
     const res = await send(id, VALID[id]);
@@ -805,7 +874,9 @@ describe.each(ROUTE_IDS)('%s', (id) => {
         id.startsWith('grants.') ||
           id.startsWith('updater.') ||
           id === 'items.acknowledgeSelfReady' ||
-          id === 'resourceRegister.intent'
+          id === 'resourceRegister.intent' ||
+          id.startsWith('resourceRegister.host') ||
+          id === 'resourceRegister.coverage'
           ? [200, 404, 409]
           : [200, 404],
       ).toContain(res.status);

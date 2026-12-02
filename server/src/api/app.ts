@@ -59,6 +59,7 @@ export interface ApiDeps {
   sessions: OwnerSessions;
   /** `DOCKET_PROTECTED_MODE` (decision 32): require the owner session. */
   protectedMode: boolean;
+  hostReceiptKey?: string | null;
   services: Services;
   agentSession?: (id: string) => { client: string; stream_open: boolean } | undefined;
   bus: EventEmitter;
@@ -94,7 +95,7 @@ export function createApiApp(deps: ApiDeps): Hono<ApiEnv> {
   );
 
   // Guards first: the owner session (protected mode; except unlock), then CSRF on browser mutations.
-  const trust = { protectedMode: deps.protectedMode };
+  const trust = { protectedMode: deps.protectedMode, hostReceiptKey: deps.hostReceiptKey };
   api.use('*', requireSession(deps.sessions, trust));
   api.use('*', requireCsrf(deps.sessions, trust));
 
