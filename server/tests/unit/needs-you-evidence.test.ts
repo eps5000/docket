@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { ForYouRow, NeedsYouResponse, Problem } from '@docket/shared';
 import type { Db } from '../../src/db/client.js';
 import { routeNeedsYou } from '../../src/domain/needs-you-routing.js';
+import { sessionFingerprint } from '../../src/domain/epic-producer.js';
+import { startDomain } from '../us1-helpers.js';
 
 const NOW = '2026-12-02T00:00:00Z';
 
@@ -52,6 +54,30 @@ const question = (item_id = 'DKT-2'): Extract<ForYouRow, { kind: 'question' }> =
 });
 
 describe('DKT-181 evidence-gated owner actions', () => {
+  it('records the server session fingerprint with a diagnosis note', () => {
+    const d = startDomain();
+    try {
+      const coordinator = d.agent('orca', { label: 'coordinator' });
+      const run = d.write(coordinator, (w, s) =>
+        s.runs.claim(w, { id: 'RCP-17', agent_label: 'coordinator' }),
+      ).run_id;
+      d.write({ ...coordinator, run_id: run }, (w, s) =>
+        s.evidence.addNote(w, {
+          id: 'RCP-17',
+          text: 'Recovery diagnosis: protection unavailable.',
+          to: 'producer',
+        }),
+      );
+      const event = d.row<{ data: string }>(
+        "SELECT data FROM events WHERE item_id = 'RCP-17' AND type = 'producer_note.added' ORDER BY seq DESC LIMIT 1",
+      );
+      expect(JSON.parse(event.data).author_session).toBe(
+        sessionFingerprint(coordinator.session_id!),
+      );
+    } finally {
+      d.cleanup();
+    }
+  });
   it('requires fresh matching resource triage before the owner sees a triage action', () => {
     const observed_at = '2026-12-01T23:58:00Z';
     let completedReport = true;
@@ -162,13 +188,20 @@ describe('DKT-181 evidence-gated owner actions', () => {
   it('requires a recorded diagnosis and current failed backup before a recovery choice', () => {
     let diagnosed = true;
     let coordinatorDiagnosis = true;
+    let coordinatorSession = true;
     const recoveryDb = {
       sqlite: {
         prepare: (sql: string) => ({
           all: () => [],
           get: () =>
             sql.includes('SELECT orchestrator FROM runs')
-              ? { orchestrator: JSON.stringify({ name: 'coordinator', session_client: 'orca' }) }
+              ? {
+                  orchestrator: JSON.stringify({
+                    name: 'coordinator',
+                    session_client: 'orca',
+                    session_id: 'sess_co',
+                  }),
+                }
               : sql.includes('FROM events e')
                 ? diagnosed
                   ? {
@@ -178,6 +211,9 @@ describe('DKT-181 evidence-gated owner actions', () => {
                       client: 'orca',
                       label: coordinatorDiagnosis ? 'coordinator' : 'asking-worker',
                       actor_kind: 'agent',
+                      author_session: sessionFingerprint(
+                        coordinatorSession ? 'sess_co' : 'sess_worker',
+                      ),
                     }
                   : undefined
                 : undefined,
@@ -213,6 +249,9 @@ describe('DKT-181 evidence-gated owner actions', () => {
     coordinatorDiagnosis = false;
     expect(routeNeedsYou(view, recoveryDb, 'all', NOW, backup).owner_actions).toEqual([]);
     coordinatorDiagnosis = true;
+    coordinatorSession = false;
+    expect(routeNeedsYou(view, recoveryDb, 'all', NOW, backup).owner_actions).toEqual([]);
+    coordinatorSession = true;
     q.form!.details = '{"kind":"backup_recovery","diagnosis_seq":';
     const malformed = routeNeedsYou(view, recoveryDb, 'all', NOW, backup);
     expect(malformed.owner_actions).toEqual([]);

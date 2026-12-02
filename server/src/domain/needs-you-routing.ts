@@ -3,6 +3,7 @@ import type { Db } from '../db/client.js';
 import { currentTarget, sha256 } from './agent-files.js';
 import { targetName } from './agent-proposals.js';
 import { cleanupDetail, currentCleanupRecord } from './resource-cleanup.js';
+import { sessionFingerprint } from './epic-producer.js';
 
 type OwnerAction = NonNullable<NeedsYouResponse['owner_actions']>[number];
 type HandledRow = NonNullable<NeedsYouResponse['handled_by_others']>[number];
@@ -358,11 +359,13 @@ export function routeNeedsYou(
         ? (db.sqlite.prepare('SELECT orchestrator FROM runs WHERE id = ?').get(row.run_id) as
             { orchestrator: string | null } | undefined)
         : undefined;
-      let coordinator: { name?: string; session_client?: string } | null = null;
+      let coordinator: { name?: string; session_client?: string; session_id?: string } | null =
+        null;
       try {
         coordinator = JSON.parse(askingRun?.orchestrator ?? 'null') as {
           name?: string;
           session_client?: string;
+          session_id?: string;
         } | null;
       } catch {
         /* Unrecorded authority stays with the coordinator. */
@@ -374,7 +377,7 @@ export function routeNeedsYou(
         backupProblem
           ? (db.sqlite
               .prepare(
-                "SELECT e.seq, e.summary, e.client, e.label, e.actor_kind FROM events e WHERE e.seq = ? AND e.type = 'producer_note.added' AND e.item_id = ? AND e.at >= ? AND e.at <= ?",
+                "SELECT e.seq, e.summary, e.client, e.label, e.actor_kind, json_extract(e.data, '$.author_session') AS author_session FROM events e WHERE e.seq = ? AND e.type = 'producer_note.added' AND e.item_id = ? AND e.at >= ? AND e.at <= ?",
               )
               .get(
                 backupEvidence.diagnosis_seq,
@@ -388,15 +391,18 @@ export function routeNeedsYou(
                   client: string | null;
                   label: string | null;
                   actor_kind: string;
+                  author_session: string | null;
                 }
               | undefined)
           : undefined;
       const recoveryReady = !!(
         coordinator?.name &&
         coordinator.session_client &&
+        coordinator.session_id &&
         recovery?.actor_kind === 'agent' &&
         recovery.client === coordinator.session_client &&
         recovery.label === coordinator.name &&
+        recovery.author_session === sessionFingerprint(coordinator.session_id) &&
         recovery?.summary.startsWith('Recovery diagnosis:') &&
         recovery.summary.includes(backupEvidence?.failed_action ?? '\u0000') &&
         recovery.summary.includes('protection unavailable')
