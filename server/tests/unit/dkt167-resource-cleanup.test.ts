@@ -264,7 +264,7 @@ describe('finished resource cleanup', () => {
     expect(result.records[0]).toMatchObject({ state: 'triage', reason: 'unknown_host_state' });
   });
 
-  it('removes junctions as links before deleting an artifact tree', () => {
+  it('holds a link-bearing artifact tree without deleting the link or outside target', () => {
     const f = fixture();
     const outside = join(f.root, 'outside');
     const artifact = join(f.target.path, 'node_modules');
@@ -273,8 +273,25 @@ describe('finished resource cleanup', () => {
     writeFileSync(join(outside, 'sentinel'), 'intact');
     writeFileSync(join(artifact, 'package.json'), '{}');
     symlinkSync(outside, join(artifact, 'linked'), 'junction');
-    removeTreeNoFollow(artifact, f.root);
-    expect(existsSync(artifact)).toBe(false);
+    expect(() => removeTreeNoFollow(artifact, f.root)).toThrow('link_bearing_held');
+    expect(existsSync(artifact)).toBe(true);
+    expect(existsSync(join(artifact, 'linked'))).toBe(true);
+    expect(readFileSync(join(outside, 'sentinel'), 'utf8')).toBe('intact');
+  });
+
+  it('holds a worktree with a nested junction before releasing its worker', async () => {
+    const f = fixture();
+    const outside = join(f.root, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'sentinel'), 'intact');
+    symlinkSync(outside, join(f.target.path, 'linked'), 'junction');
+    expect(await cleanup(f.target, f.ports, f.root)).toEqual({
+      state: 'triage',
+      reason: 'link_bearing_held',
+    });
+    expect(f.ports.release).not.toHaveBeenCalled();
+    expect(f.ports.remove).not.toHaveBeenCalled();
+    expect(existsSync(join(f.target.path, 'linked'))).toBe(true);
     expect(readFileSync(join(outside, 'sentinel'), 'utf8')).toBe('intact');
   });
 

@@ -131,39 +131,27 @@ export function ownedPath(root, path) {
   return true;
 }
 
-/** Remove reparse points as links before recursive removal can see them. */
+/** A link-bearing tree is held; no deletion pass may remove even the link. */
 export function removeTreeNoFollow(base, root) {
   if (!ownedPath(root, base)) throw new Error('artifact_path');
   const entry = pathEntry(base);
   if (!entry?.isDirectory() || entry.isSymbolicLink()) throw new Error('artifact_link');
-  const scan = (current, removeLinks) => {
+  const scan = (current) => {
     const stat = lstatSync(current);
-    if (stat.isSymbolicLink()) {
-      if (!removeLinks) throw new Error('artifact_link');
-      // rmdir removes a Windows directory junction itself; unlink handles a
-      // file link or a platform where rmdir does not accept directory links.
-      try {
-        rmdirSync(current);
-      } catch (error) {
-        if (!['ENOTDIR', 'EINVAL', 'EPERM'].includes(error?.code)) throw error;
-        unlinkSync(current);
-      }
-      return;
-    }
+    if (stat.isSymbolicLink()) throw new Error('link_bearing_held');
     if (!stat.isDirectory()) {
       if (!stat.isFile()) throw new Error('artifact_special_file');
       return;
     }
     for (const name of readdirSync(current)) {
       if (name === '.git') throw new Error('artifact_git');
-      scan(join(current, name), removeLinks);
+      scan(join(current, name));
     }
   };
-  scan(base, true);
-  scan(base, false);
+  scan(base);
   const removePlain = (current) => {
     const stat = lstatSync(current);
-    if (stat.isSymbolicLink()) throw new Error('artifact_link');
+    if (stat.isSymbolicLink()) throw new Error('link_bearing_held');
     if (stat.isDirectory()) {
       for (const name of readdirSync(current)) removePlain(join(current, name));
       rmdirSync(current);
@@ -173,6 +161,18 @@ export function removeTreeNoFollow(base, root) {
   removePlain(base);
   if (pathEntry(base)) throw new Error('artifact_removal_unverified');
 }
+
+function containsLink(path) {
+  const stat = lstatSync(path);
+  if (stat.isSymbolicLink()) return true;
+  return stat.isDirectory() && readdirSync(path).some((name) => containsLink(join(path, name)));
+}
+
+const artifactHold = (error, actions = []) =>
+  hold(
+    error?.message === 'link_bearing_held' ? 'link_bearing_held' : 'artifact_removal_failed',
+    actions,
+  );
 
 function plainPath(path) {
   if (path.length > 1024 || /[\x00-\x1f\x7f]/.test(path)) return false;
@@ -482,7 +482,8 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
         }
         const candidate = join(path, name);
         const stat = lstatSync(candidate);
-        if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('artifact_link');
+        if (stat.isSymbolicLink() || containsLink(candidate)) throw new Error('link_bearing_held');
+        if (!stat.isDirectory()) throw new Error('artifact_link');
         if (!artifactProof(candidate, name, endedAt, root))
           throw new Error('artifact_unknown_content');
         if (registered && (await git(path, ['ls-files', '--cached', '--', name])).length)
@@ -496,6 +497,7 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
 
 /** Every action is preceded and followed by exact identity reads. Fail closed. */
 export async function cleanup(target, ports, root) {
+  if (target?.path && pathEntry(target.path)?.isSymbolicLink()) return hold('link_bearing_held');
   if (
     !ownedPath(root, target?.path) ||
     !ownedPath(root, target?.repo_path) ||
@@ -503,6 +505,8 @@ export async function cleanup(target, ports, root) {
       resolve(target.repo_path).replaceAll('\\', '/').toLowerCase()
   )
     return hold('outside_worktree_root');
+  if (pathEntry(target.path)?.isDirectory() && containsLink(target.path))
+    return hold('link_bearing_held');
   let worker, tree;
   try {
     worker = await ports.worker(target.dispatch_id);
@@ -530,13 +534,14 @@ export async function cleanup(target, ports, root) {
     let folder = ports.folder(target.path);
     const actions = [];
     if (folder === 'nonempty') {
+      if (containsLink(target.path)) return hold('link_bearing_held');
       const names = ports.artifactDirs?.(target.path);
       if (!names?.length) return hold('leftover_folder_has_files');
       try {
         await ports.removeArtifacts(target.path, names, root, false, target.run_ended_at);
         actions.push('artifacts_removed');
-      } catch {
-        return hold('artifact_removal_failed');
+      } catch (error) {
+        return artifactHold(error);
       }
       folder = ports.folder(target.path);
     }
@@ -622,8 +627,8 @@ export async function cleanup(target, ports, root) {
       tree = await ports.tree(target);
       if (decide(target, worker, tree).state !== 'ready' || tree.artifactDirs?.length)
         return hold('artifact_removal_unverified', actions);
-    } catch {
-      return hold('artifact_removal_failed', actions);
+    } catch (error) {
+      return artifactHold(error, actions);
     }
   }
   try {
@@ -636,13 +641,14 @@ export async function cleanup(target, ports, root) {
   if (after?.registered !== false) return hold('worktree_remove_unverified', actions);
   let folder = ports.folder(target.path);
   if (folder === 'nonempty') {
+    if (containsLink(target.path)) return hold('link_bearing_held', actions);
     const names = ports.artifactDirs?.(target.path);
     if (!names?.length) return hold('leftover_folder_has_files', actions);
     try {
       await ports.removeArtifacts(target.path, names, root, false, target.run_ended_at);
       actions.push('artifacts_removed');
-    } catch {
-      return hold('artifact_removal_failed', actions);
+    } catch (error) {
+      return artifactHold(error, actions);
     }
     folder = ports.folder(target.path);
   }
