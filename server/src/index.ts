@@ -7,6 +7,7 @@ import { describeSeed, isDatabaseEmpty, loadSampleSeed } from './db/seed/loader.
 import { readContext } from './domain/contracts.js';
 import {
   compactAuditDetail,
+  isAuditCutoverBlocked,
   readAuditMarker,
   setAuditCutoverBlocked,
 } from './domain/audit-evidence-lifecycle.js';
@@ -136,7 +137,16 @@ const backups = startBackupJob({
     );
     try {
       const marker = readAuditMarker(runtime.db.sqlite);
-      if (!marker) return saved;
+      if (!marker) {
+        if (isAuditCutoverBlocked(runtime.db.sqlite)) {
+          const proof = await verifyIsolatedRestore(config, saved.archive_path);
+          setAuditCutoverBlocked(runtime.db.sqlite, false);
+          runtime.log(
+            `Orca audit cutover released after nightly backup and isolated restore: archive sha256 ${proof.archive_sha256}.`,
+          );
+        }
+        return saved;
+      }
       const proof = await verifyIsolatedRestore(config, saved.archive_path);
       const result = compactAuditDetail(runtime.db.sqlite, runtime.clock(), {
         archiveChecksums: proof.checksums,

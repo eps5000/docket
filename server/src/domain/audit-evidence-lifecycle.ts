@@ -8,11 +8,22 @@ import type { WriteContext } from './write.js';
 export const AUDIT_LIFECYCLE_KEY = 'orca_audit_lifecycle_v1';
 export const AUDIT_DETAIL_DAYS = 14;
 const cutoverBlocked = new WeakSet<Database.Database>();
+const cutoverSeen = new WeakMap<Database.Database, 'none' | 'possible' | 'orphan'>();
+const recoveredBounds = new WeakMap<
+  Database.Database,
+  { cutoverSeq: number; prunedThroughSeq: number }
+>();
+
+class AuditMarkerError extends Error {}
 
 /** A failed startup proof leaves subsequent observations in the preserved pre-cutover era. */
 export function setAuditCutoverBlocked(sqlite: Database.Database, blocked: boolean): void {
   if (blocked) cutoverBlocked.add(sqlite);
   else cutoverBlocked.delete(sqlite);
+}
+
+export function isAuditCutoverBlocked(sqlite: Database.Database): boolean {
+  return cutoverBlocked.has(sqlite);
 }
 
 export interface AuditMarker {
@@ -41,25 +52,35 @@ export function readAuditMarker(sqlite: Database.Database): AuditMarker | null {
     .prepare('SELECT value FROM settings WHERE key = ?')
     .get(AUDIT_LIFECYCLE_KEY) as { value: string } | undefined;
   if (!row) {
-    const orphan = sqlite
-      .prepare(
-        `SELECT 1 FROM events WHERE type = 'sync.ingested'
-         AND json_valid(data) AND json_extract(data, '$.source') = 'orca-audit'
-         AND json_extract(data, '$.action') = 'cutover' LIMIT 1`,
-      )
-      .get();
-    if (orphan)
-      throw new Error('Orca audit cutover event has no lifecycle marker; compaction is disabled.');
+    let state = cutoverSeen.get(sqlite);
+    if (!state || state === 'possible') {
+      state =
+        sqlite
+          .prepare(
+            `SELECT 1 FROM events WHERE type = 'sync.ingested'
+             AND json_valid(data) AND json_extract(data, '$.source') = 'orca-audit'
+             AND json_extract(data, '$.action') = 'cutover' LIMIT 1`,
+          )
+          .get() !== undefined
+          ? 'orphan'
+          : 'none';
+      cutoverSeen.set(sqlite, state);
+    }
+    if (state === 'orphan')
+      throw new AuditMarkerError(
+        'Orca audit cutover event has no lifecycle marker; compaction is disabled.',
+      );
     return null;
   }
+  cutoverSeen.set(sqlite, 'possible');
   let value: unknown;
   try {
     value = JSON.parse(row.value);
   } catch {
-    throw new Error('Orca audit lifecycle marker is invalid; compaction is disabled.');
+    throw new AuditMarkerError('Orca audit lifecycle marker is invalid; compaction is disabled.');
   }
   if (!validMarker(value))
-    throw new Error('Orca audit lifecycle marker is invalid; compaction is disabled.');
+    throw new AuditMarkerError('Orca audit lifecycle marker is invalid; compaction is disabled.');
   const marker = value as AuditMarker;
   const anchor = sqlite
     .prepare(
@@ -72,7 +93,7 @@ export function readAuditMarker(sqlite: Database.Database): AuditMarker | null {
     !anchor ||
     (marker.pruned_through_seq !== 0 && marker.pruned_through_seq <= marker.cutover_seq)
   )
-    throw new Error(
+    throw new AuditMarkerError(
       'Orca audit lifecycle marker has no valid cutover event; compaction is disabled.',
     );
   return marker;
@@ -101,6 +122,7 @@ export function ensureAuditMarker(w: WriteContext): AuditMarker | null {
     last_compacted_at: null,
   };
   w.insert('settings', { key: AUDIT_LIFECYCLE_KEY, value: marker });
+  cutoverSeen.set(w.db.sqlite, 'possible');
   return marker;
 }
 
@@ -134,9 +156,52 @@ function observationHash(sqlite: Database.Database): string {
   return hash.digest('hex');
 }
 
+function recoveredAuditBounds(sqlite: Database.Database): {
+  cutoverSeq: number;
+  prunedThroughSeq: number;
+} {
+  const cached = recoveredBounds.get(sqlite);
+  if (cached) return cached;
+  const bounds = { cutoverSeq: 0, prunedThroughSeq: 0 };
+  for (const row of sqlite
+    .prepare("SELECT seq, data FROM events WHERE type = 'sync.ingested' ORDER BY seq")
+    .iterate() as Iterable<{ seq: number; data: string | null }>) {
+    if (!row.data) continue;
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(row.data) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (!data || typeof data !== 'object') continue;
+    if (data.source !== 'orca-audit') continue;
+    if (data.action === 'cutover') bounds.cutoverSeq = row.seq;
+    if (
+      data.action === 'compacted' &&
+      Number.isSafeInteger(data.pruned_through_seq) &&
+      (data.pruned_through_seq as number) > bounds.prunedThroughSeq
+    )
+      bounds.prunedThroughSeq = data.pruned_through_seq as number;
+  }
+  recoveredBounds.set(sqlite, bounds);
+  return bounds;
+}
+
 export function assertAuditCursor(sqlite: Database.Database, cursor: number, latest: number): void {
-  const marker = readAuditMarker(sqlite);
-  if (marker && cursor <= marker.pruned_through_seq) {
+  let cutoverSeq: number;
+  let prunedThroughSeq: number;
+  try {
+    const marker = readAuditMarker(sqlite);
+    if (!marker) return;
+    cutoverSeq = marker.cutover_seq;
+    prunedThroughSeq = marker.pruned_through_seq;
+  } catch (error) {
+    if (!(error instanceof AuditMarkerError)) throw error;
+    const recovered = recoveredAuditBounds(sqlite);
+    cutoverSeq = recovered.cutoverSeq;
+    prunedThroughSeq = recovered.prunedThroughSeq;
+  }
+  if (prunedThroughSeq > 0 && cursor <= prunedThroughSeq) {
     throw new ToolError(
       'validation',
       'Orca audit detail after this cursor was compacted; a complete replay is impossible. Reread current item and run state, then begin again without a cursor.',
@@ -144,8 +209,8 @@ export function assertAuditCursor(sqlite: Database.Database, cursor: number, lat
         details: {
           kind: 'cursor_gap',
           cursor: String(cursor),
-          pruned_through_seq: String(marker.pruned_through_seq),
-          cutover_seq: String(marker.cutover_seq),
+          pruned_through_seq: String(prunedThroughSeq),
+          cutover_seq: String(cutoverSeq),
           latest_cursor: String(latest),
         },
       },
@@ -353,6 +418,7 @@ export function compactAuditDetail(
               action: 'compacted',
               deleted,
               anchors,
+              cutover_seq: marker.cutover_seq,
               pruned_through_seq: watermark,
             }),
             randomUUID(),
@@ -372,6 +438,7 @@ export function compactAuditDetail(
         )
           throw new Error('Audit compaction post-pass proof failed; transaction rolled back.');
       }
+      recoveredBounds.delete(sqlite);
       return {
         deleted,
         anchors,

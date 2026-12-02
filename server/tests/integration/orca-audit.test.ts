@@ -778,13 +778,16 @@ describe('Docket dispatch resource reconciliation', () => {
     expect(readAuditMarker(d.sql)?.pruned_through_seq).toBe(0);
   });
 
-  it('holds cutover after failed startup proof while keeping observations, then cuts over', () => {
+  it('holds cutover after failed startup proof until a later backup restores cleanly', async () => {
     setAuditCutoverBlocked(d.sql, true);
     post([record()]);
     expect(readAuditMarker(d.sql)).toBeNull();
     const historical = d.row<{ seq: number; data: string }>(
       "SELECT seq, data FROM events WHERE type='run.status_updated' AND json_extract(data,'$.source')='orca-audit'",
     );
+    const backup = await d.services.backup.runNow(d.read());
+    const proof = await verifyIsolatedRestore(d.server.runtime.config, backup.archive_path);
+    expect(proof.archive_sha256).toMatch(/^[a-f0-9]{64}$/);
     setAuditCutoverBlocked(d.sql, false);
     d.clock.advance(60_000);
     post([record({ terminal_state: 'released' })]);
@@ -807,9 +810,13 @@ describe('Docket dispatch resource reconciliation', () => {
         "SELECT count(*) AS n FROM events WHERE type='sync.ingested' AND json_extract(data,'$.action')='cutover'",
       ).n,
     ).toBe(1);
-    expect(() =>
-      d.services.search.getChanges(d.read(), { cursor: String(marker.cutover_seq), limit: 100 }),
-    ).toThrow('cutover event has no lifecycle marker');
+    expect(
+      d.services.search.getChanges(d.read(), { cursor: String(marker.cutover_seq), limit: 100 })
+        .events.length,
+    ).toBeGreaterThan(0);
+    expect(
+      d.services.search.getChanges(d.read(), { cursor: '0', limit: 100 }).events.length,
+    ).toBeGreaterThan(0);
   });
 
   it('keeps first and last category sequence bounds when clock skew changes fold order', async () => {
