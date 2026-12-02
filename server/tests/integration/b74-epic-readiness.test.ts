@@ -421,6 +421,50 @@ describe('the epic start check', () => {
 });
 
 describe('visible before choosing', () => {
+  it('Startable, agent search and next work omit tickets under unready epics', () => {
+    const inbox = create('Epic', { status: 'inbox' });
+    const planning = create('Epic', { status: 'planning' });
+    const ready = create('Epic', { status: 'ready' });
+    const heldDesign = create('Design', { epic: inbox, status: 'ready' });
+    const heldExploration = create('Exploration', { epic: planning, status: 'ready' });
+    const startable = create('Task', { epic: ready, status: 'ready' });
+    const lone = create('Bug', { status: 'ready' });
+
+    const work = d.services.views.work(d.read(), { scope: 'TST', layout: 'board' });
+    expect(work.items.find((i) => i.id === heldDesign)?.ready_state).toEqual({
+      startable: false,
+      waiting_on: `epic ${inbox} to reach Ready`,
+    });
+    expect(work.items.find((i) => i.id === heldExploration)?.ready_state).toEqual({
+      startable: false,
+      waiting_on: `epic ${planning} to reach Ready`,
+    });
+
+    const search = d.services.search.searchItems(d.read(worker), {
+      project: 'TST',
+      filter: 'ready_to_start',
+      include_archived: true,
+      limit: 50,
+    });
+    const found = search.items.map((i) => i.id);
+    expect(found).not.toContain(heldDesign);
+    expect(found).not.toContain(heldExploration);
+    expect(found).toContain(startable);
+    expect(found).toContain(lone);
+    expect(
+      d.services.search.listProjects(d.read()).projects.find((p) => p.key === 'TST')?.counts
+        .ready_to_start,
+    ).toBe(found.length);
+
+    const next = d.services.digest
+      .get(d.read(worker), { project: 'TST' })
+      .next_work.rows.map((i) => i.id);
+    expect(next).not.toContain(heldDesign);
+    expect(next).not.toContain(heldExploration);
+    expect(next).toContain(startable);
+    expect(next).toContain(lone);
+  });
+
   it('epic cards and the epic page say Not ready to start, with the tickets', () => {
     const { epic, tickets } = epicWith('ready', 'ready', 'planning');
     const card = d.services.views

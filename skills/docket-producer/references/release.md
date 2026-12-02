@@ -19,6 +19,6 @@ Human review is for a judgment the owner must make personally. Apply these reaso
 | 2     | Relatively complex feature      | The owner must judge combined behavior with several moving parts as a whole.          | Work is straightforward, even across many tickets; count alone is no reason. |
 | 3     | Personal risk judgment          | A consequence, tradeoff or exposure needs the owner's acceptance.                     | Tests, CI, a verifier or a documented decision can settle it.                |
 
-Once declared, preserve the review item under the normal protection. Agents cannot remove or reword an item set at Ready or added by the owner; propose a move to an agent check for the owner to decide. Stage a reviewed release with `docket-deploy stage --sha <commit>`. Its packet first step names `docket-dev`, its URL and the candidate version. Staging and agent checks do not imply acceptance.
+Once declared, preserve the review item under the normal protection, including `release_accept` on legacy Release tickets. Agents cannot remove or reword an item set at Ready or added by the owner; propose a move to an agent check for the owner to decide. Stage a reviewed release with `docket-deploy stage --sha <commit>`. Its packet first step names `docket-dev`, its URL and the candidate version. Staging and agent checks do not imply acceptance.
 
 An active legacy Release ticket remains the close path. An untouched generated placeholder may be retired by startup; inspect the epic's release path before recording evidence.

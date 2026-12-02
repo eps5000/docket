@@ -1270,7 +1270,7 @@ Abbreviated calls: arguments shown as JSON, results trimmed with `…`.
 ```
 whoami → { client: "claude", … }
 search_items { project: "RCP", filter: "resumable" }            → []        (nothing sent back to resume)
-search_items { project: "RCP", filter: "ready_to_start", limit: 5 } → [RCP-17, RCP-25, …]
+search_items { project: "RCP", filter: "ready_to_start", limit: 5 } → [RCP-17, …]
 claim_lead { id: "RCP-17", agent_label: "orca-w3" }              → { run_id: "run_01JA…", lease_expires_at: … }
 get_context { id: "RCP-17" }                                     → outcome, 1 owner decision on the epic, epic brief, no blockers, no docs
 ```

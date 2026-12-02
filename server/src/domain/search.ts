@@ -23,7 +23,7 @@ import type { Db } from '../db/client.js';
 import { APP_VERSION } from '../version.js';
 import { type In, type SearchService, type ServiceDeps } from './contracts.js';
 import { waitingOnDesign } from './design-review.js';
-import { waitingOnOverlap } from './shared-changes.js';
+import { readyStates } from './next-work.js';
 import {
   BlockIndex,
   EVENT_COLUMNS,
@@ -165,6 +165,11 @@ export function createSearchService(deps: ServiceDeps): SearchService {
         )
         .all() as ItemRow[];
       const summaries = summarize({ db: r.db, windows: windows(), now: r.now }, rows);
+      const ready = readyStates(
+        r.db,
+        new BlockIndex(r.db),
+        summaries.filter((s) => s.status === 'ready').map((s) => s.id),
+      );
       return {
         projects: projects.map((p) => {
           const mine = summaries.filter((s) => s.project === p.key);
@@ -173,8 +178,7 @@ export function createSearchService(deps: ServiceDeps): SearchService {
             name: p.name,
             counts: {
               open: mine.filter((s) => isOpen(s.status)).length,
-              ready_to_start: mine.filter((s) => s.status === 'ready' && !s.blocked && !s.lead)
-                .length,
+              ready_to_start: mine.filter((s) => ready.get(s.id)?.startable === true).length,
               in_progress: mine.filter((s) => s.status === 'progress').length,
               review: mine.filter((s) => s.status === 'review').length,
               blocked: mine.filter((s) => s.blocked).length,
@@ -249,20 +253,13 @@ export function createSearchService(deps: ServiceDeps): SearchService {
 
       switch (input.filter) {
         case 'ready_to_start': {
-          // Decision 36 (SC-023): an item waiting on the owner's overlap decision isn't
-          // startable; an unattended agent moves on to other work.
-          const waiting = waitingOnOverlap(
+          // Use Work's Startable rule, including the epic gate (decision 67).
+          const states = readyStates(
             r.db,
+            index,
             items.map((s) => s.id),
           );
-          // Decision 39: nor is one paused for the owner's design review.
-          const design = waitingOnDesign(
-            r.db,
-            items.map((s) => s.id),
-          );
-          items = items.filter(
-            (s) => !s.blocked && !s.lead && !waiting.has(s.id) && !design.has(s.id),
-          );
+          items = items.filter((s) => states.get(s.id)?.startable === true);
           break;
         }
         case 'resumable': {

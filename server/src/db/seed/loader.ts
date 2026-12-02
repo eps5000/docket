@@ -33,7 +33,7 @@ interface SampleHr {
 }
 interface SampleItem {
   id: string;
-  type: 'Epic' | 'Story' | 'Task' | 'Bug';
+  type: 'Epic' | 'Story' | 'Task' | 'Bug' | 'Design';
   title: string;
   status: string;
   prio: 1 | 2 | 3;

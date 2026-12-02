@@ -15,9 +15,8 @@
  * **The epic start check.** A producer can claim a Planning or Ready epic
  * without starting it. Moving it to In progress is refused with
  * `epic_not_ready` while any non-archived ticket is in Inbox or Planning.
- * Design and Exploration ticket starts remain allowed while the epic is
- * unready; other ticket types wait for the owner to ready it. When the epic's full start gate
- * passes, the first ticket also starts the epic in that same write. An epic
+ * Every ticket type waits for the owner to ready the epic. When the epic's full
+ * start gate passes, the first ticket also starts the epic in that same write. An epic
  * already In progress is never blocked: resuming its claim works, and it
  * shows "Started with N unshaped tickets" instead.
  */
