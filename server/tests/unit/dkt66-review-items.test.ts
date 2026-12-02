@@ -171,6 +171,7 @@ describe('move_to_check and the owner’s card (guardrails.md G2a, test 4)', () 
   it('files a pending move that Needs you lists; Approve removes the item and adds the check in one undoable write', () => {
     const { id, hr } = shaped();
     ready(id);
+    const beforeCount = d.services.views.bootstrap(d.read(OWNER_ACTOR)).counts.for_you;
     const anon = d.agent('codex');
     const list = d.write(anon, move(id, hr[0]!));
     expect(list).toHaveLength(2); // nothing removed yet
@@ -196,6 +197,16 @@ describe('move_to_check and the owner’s card (guardrails.md G2a, test 4)', () 
         requested_by: 'codex',
       }),
     ]);
+    const routed = d.services.views.needsYou(d.read(OWNER_ACTOR), { scope: 'RCP' });
+    expect(routed.owner_actions).toContainEqual(
+      expect.objectContaining({
+        id: `ticket:${id}`,
+        kind: 'review',
+        sources: [m!.id],
+        action_text: `Review ${id}: move “${ITEMS[0]}” to agent check “Week view e2e at 390px”. Approve, request changes, or defer.`,
+      }),
+    );
+    expect(d.services.views.bootstrap(d.read(OWNER_ACTOR)).counts.for_you).toBe(beforeCount + 1);
     // A second proposal for the same item waits for the first.
     d.fails(anon, move(id, hr[0]!, 'Another check'), 'conflict');
 
@@ -211,6 +222,11 @@ describe('move_to_check and the owner’s card (guardrails.md G2a, test 4)', () 
     ]);
     expect(moves(id)[0]).toMatchObject({ state: 'approved', check_id: approved.check_id });
     expect(needsYouMoves()).toEqual([]);
+    expect(
+      d.services.views
+        .needsYou(d.read(OWNER_ACTOR), { scope: 'RCP' })
+        .owner_actions?.some((action) => action.sources.includes(m!.id)),
+    ).toBe(false);
     const events = d.rows<{ type: string; actor_kind: string }>(
       'SELECT type, actor_kind FROM events WHERE mutation_id = ? ORDER BY seq',
       approved.mutation_id,
@@ -227,6 +243,11 @@ describe('move_to_check and the owner’s card (guardrails.md G2a, test 4)', () 
     expect(checks(id)).toEqual([]);
     expect(moves(id)[0]).toMatchObject({ state: 'pending', hr_item_id: hr[0]!.id, check_id: null });
     expect(needsYouMoves().map((x) => x.id)).toEqual([m!.id]);
+    expect(
+      d.services.views
+        .needsYou(d.read(OWNER_ACTOR), { scope: 'RCP' })
+        .owner_actions?.some((action) => action.sources.includes(m!.id)),
+    ).toBe(true);
   });
 
   it('Keep as review changes nothing but the card', () => {

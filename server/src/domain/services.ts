@@ -40,7 +40,6 @@ import { createUsageService } from './usage.js';
 import { createDeliveryService } from './delivery-metrics.js';
 import { createUndoService } from './undo.js';
 import { createViewsService } from './views.js';
-import { pendingReviewMoves } from './human-review.js';
 import { cardGithubOf } from './sync.js';
 import {
   activityFactsOf,
@@ -109,19 +108,6 @@ export function createServices(
           subjects.filter((item) => item.type === 'Epic').map((item) => item.id),
         );
         return withLabelActivity(page, facts, github, read.now);
-      },
-      // DKT-60 FR-107: agents' pending review moves are cards on Needs you, counted as for you.
-      needsYou: (read, query) => {
-        const view = baseViews.needsYou(read, query);
-        const moves = pendingReviewMoves(read.db, query.scope);
-        return moves.length > 0 ? { ...view, review_moves: moves } : view;
-      },
-      bootstrap: (read) => {
-        const boot = baseViews.bootstrap(read);
-        const moves = pendingReviewMoves(read.db, 'all').length;
-        return moves > 0
-          ? { ...boot, counts: { ...boot.counts, for_you: boot.counts.for_you + moves } }
-          : boot;
       },
     },
     links: createLinksService(full),

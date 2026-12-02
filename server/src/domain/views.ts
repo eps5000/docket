@@ -82,6 +82,7 @@ import {
 } from './contracts.js';
 import { compareIds, cycleText, cyclesOf } from './links.js';
 import { pendingProposalCount } from './agent-proposals.js';
+import { pendingReviewMoves } from './human-review.js';
 import { CREATED_BY_SQL, onboardingItemIds, readySessions } from './onboarding.js';
 import { driftProblems, runInstructions } from './drift.js';
 import { readyStates } from './next-work.js';
@@ -1677,6 +1678,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
           item_id: q.item_id,
           title: s.items.get(q.item_id)!.title,
           project: s.items.get(q.item_id)!.project_key,
+          item_type: item.type,
           question_id: q.id,
           run_id: q.run_id,
           asked_by: q.asked_by,
@@ -1825,6 +1827,8 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
     const reviews = projectReviews(r.db, scope);
     // DKT-60 FR-306: tickets added mid-flight and readied by their creator, until acknowledged.
     const selfReadied = selfReadiedRows(r.db, scope);
+    // Pending review moves must be present before computed owner routing runs.
+    const reviewMoves = pendingReviewMoves(r.db, scope);
     const view: NeedsYouResponse = {
       for_you_now: forYouRows(r, s, att),
       problems,
@@ -1848,9 +1852,20 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
       radar_findings: shared.radar_findings,
       project_decisions: reviews.cards,
       project_decision_groups: reviews.groups,
+      ...(reviewMoves.length > 0 ? { review_moves: reviewMoves } : {}),
       ...(selfReadied.length > 0 ? { self_readied: selfReadied } : {}),
     };
-    return { ...view, ...routeNeedsYou(view, r.db, scope, r.now) };
+    const backup = backupTroubleOf(r);
+    return {
+      ...view,
+      ...routeNeedsYou(
+        view,
+        r.db,
+        scope,
+        r.now,
+        backup ? { last_success_at: backup.last_success_at, error: backup.error } : null,
+      ),
+    };
   }
 
   return {

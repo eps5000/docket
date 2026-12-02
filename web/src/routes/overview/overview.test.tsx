@@ -1234,6 +1234,44 @@ describe('text equivalents', () => {
 });
 
 describe('computed owner actions', () => {
+  it('shows the pending review move card from its routed owner action', async () => {
+    needs = quiet({
+      review_moves: [
+        {
+          id: 'rvm_1',
+          project: 'RCP',
+          item_id: 'RCP-1',
+          item_title: 'Review the work',
+          hr_item_id: 'hri_1',
+          step: 'Check the layout',
+          check: 'Run the layout test',
+          reason: 'An agent can run it',
+          state: 'pending',
+          requested_by: 'codex',
+          requested_at: AT,
+          version: 1,
+        },
+      ],
+      owner_actions: [
+        {
+          id: 'ticket:RCP-1',
+          kind: 'review',
+          reason: 'Personal review step move requires approval.',
+          action_text:
+            'Review RCP-1: move “Check the layout” to agent check “Run the layout test”. Approve, request changes, or defer.',
+          sources: ['rvm_1'],
+          target: '/items/RCP-1',
+          item_id: 'RCP-1',
+        },
+      ],
+    });
+    renderAt();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Needs you · 1' })).toBeTruthy();
+    expect(document.querySelector('[data-nav="overview"] .badge')?.textContent).toContain('1');
+    expect(document.querySelector('[data-review-move-card="rvm_1"]')).toBeTruthy();
+    expect(screen.queryByText('Nothing needs you')).toBeNull();
+  });
+
   it('uses the one routed count and keeps non-owner findings visible without raising the badge', async () => {
     needs = {
       ...busy(),
