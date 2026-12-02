@@ -296,16 +296,51 @@ describe('finished resource cleanup', () => {
     expect(existsSync(artifact)).toBe(false);
   });
 
-  it('holds a non-empty worktree before releasing its worker', async () => {
+  it('removes a clean merged registered worktree with files through git worktree remove', async () => {
     const f = fixture();
     writeFileSync(join(f.target.path, 'source.ts'), 'kept');
+    const calls: string[][] = [];
+    const execute = vi.fn(async (_exe: string, args: string[]) => {
+      calls.push(args);
+      return '';
+    });
+    const host = hostPorts('orca', undefined, execute, 'git');
+    f.ports.remove.mockImplementation(async () => {
+      await host.remove(f.target);
+      f.setRemoved();
+    });
+    expect(await cleanup(f.target, f.ports, f.root)).toMatchObject({
+      state: 'clean',
+      actions: ['worker_released', 'worktree_removed'],
+    });
+    expect(f.ports.release).toHaveBeenCalledOnce();
+    expect(calls).toContainEqual([
+      '-c',
+      'core.fsmonitor=false',
+      '-c',
+      'gc.auto=0',
+      '-C',
+      f.target.repo_path,
+      'worktree',
+      'remove',
+      f.target.path,
+    ]);
+    expect(calls.some((args) => args.includes('--force'))).toBe(false);
+  });
+
+  it('holds a registered worktree with a non-empty artifact directory before worker release', async () => {
+    const f = fixture();
+    const artifact = join(f.target.path, 'node_modules');
+    mkdirSync(artifact);
+    writeFileSync(join(artifact, 'index.js'), 'kept');
+    f.tree.artifactDirs = ['node_modules'];
     expect(await cleanup(f.target, f.ports, f.root)).toEqual({
       state: 'triage',
       reason: 'nonempty_held',
     });
     expect(f.ports.release).not.toHaveBeenCalled();
     expect(f.ports.remove).not.toHaveBeenCalled();
-    expect(readFileSync(join(f.target.path, 'source.ts'), 'utf8')).toBe('kept');
+    expect(readFileSync(join(artifact, 'index.js'), 'utf8')).toBe('kept');
   });
 
   it('holds a worktree with a nested junction before releasing its worker', async () => {

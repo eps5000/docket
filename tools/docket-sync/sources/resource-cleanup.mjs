@@ -495,7 +495,6 @@ export async function cleanup(target, ports, root) {
     return hold('outside_worktree_root');
   if (pathEntry(target.path)?.isDirectory()) {
     if (containsLink(target.path)) return hold('link_bearing_held');
-    if (readdirSync(target.path).length) return hold('nonempty_held');
   }
   let worker, tree;
   try {
@@ -504,6 +503,13 @@ export async function cleanup(target, ports, root) {
   } catch {
     return hold('unknown_host_state');
   }
+  if (
+    tree?.registered === true &&
+    tree.artifactDirs?.length &&
+    pathEntry(target.path)?.isDirectory() &&
+    readdirSync(target.path).length
+  )
+    return hold('nonempty_held');
   if (tree?.registered === false) {
     if (
       worker?.terminalResource?.releaseState !== 'released' ||
@@ -524,16 +530,7 @@ export async function cleanup(target, ports, root) {
     let folder = ports.folder(target.path);
     const actions = [];
     if (folder === 'nonempty') {
-      if (containsLink(target.path)) return hold('link_bearing_held');
-      const names = ports.artifactDirs?.(target.path);
-      if (!names?.length) return hold('leftover_folder_has_files');
-      try {
-        await ports.removeArtifacts(target.path, names, root, false, target.run_ended_at);
-        actions.push('artifacts_removed');
-      } catch (error) {
-        return artifactHold(error);
-      }
-      folder = ports.folder(target.path);
+      return hold('nonempty_held');
     }
     if (folder === 'empty') {
       try {
@@ -631,16 +628,7 @@ export async function cleanup(target, ports, root) {
   if (after?.registered !== false) return hold('worktree_remove_unverified', actions);
   let folder = ports.folder(target.path);
   if (folder === 'nonempty') {
-    if (containsLink(target.path)) return hold('link_bearing_held', actions);
-    const names = ports.artifactDirs?.(target.path);
-    if (!names?.length) return hold('leftover_folder_has_files', actions);
-    try {
-      await ports.removeArtifacts(target.path, names, root, false, target.run_ended_at);
-      actions.push('artifacts_removed');
-    } catch (error) {
-      return artifactHold(error, actions);
-    }
-    folder = ports.folder(target.path);
+    return hold('nonempty_held', actions);
   }
   if (folder === 'empty') {
     try {
