@@ -23,6 +23,8 @@ import { EpicReleaseNote } from './EpicRelease';
 import { FinishedPartlyNote } from './FinishedPartly';
 import { EpicMidflightNote } from './EpicMidflight';
 import { ActivityDetails, GithubCiLinks, WorkActivity } from './WorkActivity';
+import { QuietLeadClock } from './QuietLead';
+import { StatusChip } from './Chip';
 
 /** `codex · orca-w1`. */
 export function leadName(lead: { client: string; label: string | null }): string {
@@ -123,6 +125,12 @@ export function TicketCard({
         <Priority p={item.priority} />
       </div>
       <div className="t">{item.title}</div>
+      {item.activity?.quiet_lead && (
+        <div className="meta">
+          <StatusChip status={item.status} />
+          <QuietLeadClock quiet={item.activity.quiet_lead} withinControl />
+        </div>
+      )}
       {(item.epic || item.labels.length > 0) && (
         <div className="meta">
           {item.epic && item.epic_title && (

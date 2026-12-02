@@ -8,6 +8,8 @@ import {
   EmptyState,
   ForYouChip,
   RunLine,
+  QuietLeadClock,
+  StatusChip,
   Section,
   TypeIcon,
   WaitChip,
@@ -65,6 +67,8 @@ export function EpicTicketsSection({ data }: { data: ItemDetailResponse }) {
                   <span className="grow one" title={k.title}>
                     {k.title}
                   </span>
+                  {k.activity?.quiet_lead && <StatusChip status={k.status} />}
+                  <QuietLeadClock quiet={k.activity?.quiet_lead} />
                   {k.wait ? (
                     <WaitChip wait={k.wait} />
                   ) : (

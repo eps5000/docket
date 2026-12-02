@@ -23,6 +23,7 @@ import {
   Provenance,
   Skeleton,
   StatusChip,
+  QuietLeadClock,
 } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { ApiError, queryKeys } from '../../lib/api';
@@ -185,6 +186,7 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
         </div>
         <div className="row wrap" style={{ marginTop: 6 }}>
           <StatusChip status={item.status} />
+          <QuietLeadClock quiet={data?.card_activity?.quiet_lead} />
           {item.needs_shaping && (
             <Chip kind="info" className="shapechip">
               {needsShapingText(item.needs_shaping)}
