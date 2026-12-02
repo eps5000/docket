@@ -249,7 +249,8 @@ test('Something else: needs text, then goes as a free-text answer', async ({ own
   await expect(page.locator('.callout.answered')).toContainText('Show both amounts side by side.');
   const delivered = await codex.call('get_item', { id: 'RCP-16' });
   expect(
-    (delivered.structured.item as { open_question: { answer: string | null } }).open_question.answer,
+    (delivered.structured.item as { open_question: { answer: string | null } }).open_question
+      .answer,
   ).toBe('Show both amounts side by side.');
   const afterRead = await codex.call('get_item', { id: 'RCP-16' });
   expect((afterRead.structured.item as { open_question: unknown }).open_question).toBeNull();
