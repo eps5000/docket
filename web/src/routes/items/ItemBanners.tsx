@@ -11,6 +11,7 @@ import { HelpLink } from '../../help/HelpLink';
 import { PausedBanner } from '../shared/ProjectPause';
 import { ProblemBanners } from './ProblemBanners';
 import { blockerClaim } from './blockerClaim';
+import { QuestionSuccessor } from './QuestionSuccessor';
 
 /** Packet ready: amber banner with *Open packet* (UI_SPEC §6.3), and "out of date" when a newer commit came in. */
 export function PacketBanner({
@@ -70,7 +71,8 @@ export function QuestionBanner({
   if (question.answer) {
     return (
       <Callout tone="ok" className="mb answered">
-        You answered: “{question.answer}”.{unread ? ` Waiting for ${agent} to read it.` : ''}
+        You answered: “{question.answer}”.{unread ? ' Answer not yet delivered.' : ''}{' '}
+        {unread && <QuestionSuccessor itemId={itemId} questionId={question.id} />}
       </Callout>
     );
   }

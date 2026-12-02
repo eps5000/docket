@@ -6,6 +6,8 @@ import { planningStepsOf } from './epic-planning.js';
 import { cleanupDetail, currentCleanupRecord } from './resource-cleanup.js';
 import { sessionFingerprint } from './epic-producer.js';
 import { projectCoordinators } from './model.js';
+import { questionSuccessorCandidates } from './messages.js';
+import type { LiveQuestionSession } from './contracts.js';
 
 type OwnerAction = NonNullable<NeedsYouResponse['owner_actions']>[number];
 type HandledRow = NonNullable<NeedsYouResponse['handled_by_others']>[number];
@@ -262,6 +264,7 @@ export function routeNeedsYou(
   scope: string,
   now: string,
   backup?: { last_success_at: string | null; error: string | null } | null,
+  liveSessions: readonly LiveQuestionSession[] = [],
 ): Pick<NeedsYouResponse, 'owner_actions' | 'handled_by_others'> {
   const owner = new Map<string, OwnerAction>();
   const handled = new Map<string, HandledRow>();
@@ -534,6 +537,49 @@ export function routeNeedsYou(
           escalated: false,
         },
         row.asked_at,
+      );
+    }
+  }
+
+  // An answered runless question needs an owner choice only when there is a
+  // live destination. With no destination, recovery belongs to the coordinator.
+  const lostQuestions = db.sqlite
+    .prepare(
+      `SELECT q.id, q.item_id, q.created_at, i.project_key
+     FROM questions q JOIN items i ON i.id = q.item_id
+     WHERE q.run_id IS NULL AND q.asking_session_id IS NOT NULL
+       AND q.answered_at IS NOT NULL AND q.read_by_agent_at IS NULL
+       AND q.withdrawn_at IS NULL AND i.archived_at IS NULL`,
+    )
+    .all() as { id: string; item_id: string; created_at: string; project_key: string }[];
+  for (const q of lostQuestions) {
+    if (scope !== 'all' && q.project_key !== scope) continue;
+    const view = questionSuccessorCandidates(db, q.id, liveSessions);
+    if (view.status !== 'lost') continue;
+    const id = `ticket:${q.item_id}`;
+    if (view.candidates.length) {
+      addOwner({
+        id,
+        kind: 'question',
+        reason: 'Answered question needs a successor for its lost asking session.',
+        action_text: `Choose and confirm a live successor on ${q.item_id} to receive the answer.`,
+        sources: [q.id],
+        target: target(q.item_id),
+        item_id: q.item_id,
+      });
+    } else {
+      addHandled(
+        {
+          id,
+          kind: 'question',
+          reason: 'The asking session is gone and no live successor is available.',
+          resolver: 'coordinator',
+          next_step: 'Arrange a live successor session, then return this choice to the owner.',
+          target: target(q.item_id),
+          item_id: q.item_id,
+          escalated: false,
+        },
+        q.created_at,
       );
     }
   }

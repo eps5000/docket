@@ -187,13 +187,13 @@ describe('the answer (decision 47)', () => {
     ).toBeNull();
     const nextSession = String(expectOk(await h.call('whoami', {}, h.b)).structured.session_id);
     expect(
-      (await owner('POST', `/api/questions/${questionId}/successor`, { session_id: nextSession }))
+      (await owner('POST', `/api/questions/${questionId}/successor`, { handle: 'A'.repeat(43) }))
         .status,
     ).toBe(409);
     expect(
       (
         await owner('POST', `/api/questions/${questionId}/successor`, {
-          session_id: 'unissued-session',
+          handle: 'not-a-handle',
         })
       ).status,
     ).toBe(400);
@@ -207,8 +207,28 @@ describe('the answer (decision 47)', () => {
         authorization: `Bearer ${h.server.runtime.secrets.agentToken()}`,
       },
     });
+    const candidates = (await owner('GET', `/api/questions/${questionId}/successor`)).body as {
+      candidates: { handle: string }[];
+    };
+    expect(JSON.stringify(candidates)).not.toContain(nextSession);
+    expect(JSON.stringify(candidates)).not.toContain(binding.asking_session_id);
+    for (const path of [
+      '/api/items/RCP-17',
+      '/api/items/RCP-17/activity',
+      '/api/needs-you?scope=RCP',
+    ]) {
+      const read = await owner('GET', path);
+      expect(read.status, path).toBe(200);
+      expect(JSON.stringify(read.body), path).not.toContain(nextSession);
+      expect(JSON.stringify(read.body), path).not.toContain(binding.asking_session_id);
+    }
+    for (const tool of ['get_item', 'get_context', 'get_changes']) {
+      const read = await h.call(tool, tool === 'get_changes' ? {} : { id: 'RCP-17' }, h.b);
+      expect(JSON.stringify(read), tool).not.toContain(nextSession);
+      expect(JSON.stringify(read), tool).not.toContain(binding.asking_session_id);
+    }
     const reviewed = await owner('POST', `/api/questions/${questionId}/successor`, {
-      session_id: nextSession,
+      handle: candidates.candidates[0]!.handle,
     });
     expect(reviewed.status, JSON.stringify(reviewed.body)).toBe(200);
     expect(
@@ -233,6 +253,9 @@ describe('the answer (decision 47)', () => {
     expect(
       questionOf(expectOk(await h.call('get_item', { id: 'RCP-17' }, h.b)).structured),
     ).toBeNull();
+    const undo = await owner('POST', `/api/mutations/${reviewed.body.mutation_id}/undo`, {});
+    expect(undo.status).toBe(409);
+    expect(JSON.stringify(undo.body)).toContain('already read');
   });
 
   it('delivers a no-claim answer once to its original session without a successor', async () => {
