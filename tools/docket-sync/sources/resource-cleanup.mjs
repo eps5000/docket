@@ -277,7 +277,7 @@ export function decide(target, worker, tree) {
   return { state: 'ready' };
 }
 
-function run(exe, args, { cwd, env, signal } = {}) {
+function run(exe, args, { cwd, env, signal, allowFailure = false } = {}) {
   return new Promise((resolve, reject) =>
     execFile(
       exe,
@@ -291,7 +291,7 @@ function run(exe, args, { cwd, env, signal } = {}) {
         timeout: 15_000,
         maxBuffer: 1024 * 1024,
       },
-      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+      (error, stdout) => (error && !allowFailure ? reject(error) : resolve(stdout)),
     ),
   );
 }
@@ -302,7 +302,9 @@ const orcaEnv = () =>
 export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe = findGit()) {
   const orca = async (args) => {
     if (!exe) throw new Error('orca_unavailable');
-    const result = JSON.parse(await execute(exe, [...args, '--json'], { env: orcaEnv(), signal }));
+    const result = JSON.parse(
+      await execute(exe, [...args, '--json'], { env: orcaEnv(), signal, allowFailure: true }),
+    );
     if (result?.ok !== true)
       throw Object.assign(new Error('orca_unavailable'), { code: result?.error?.code });
     return result.result;
