@@ -16,6 +16,7 @@ import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { confirmGrant } from '../../src/domain/owner-grants.js';
 import { askForm } from '../helpers.js';
 import { startDomain } from '../us1-helpers.js';
+import { problemRows } from '../../src/domain/digest.js';
 
 const NOW = '2026-12-02T00:00:00Z';
 
@@ -136,6 +137,26 @@ describe('DKT-181 computed owner routing', () => {
     },
   );
 
+  it('keeps an overdue owner-labelled finding in the coordinator digest', () => {
+    const p = {
+      ...problem('dispatch_resources'),
+      observed_at: new Date(
+        Date.parse(NOW) - HANDLING_LIMIT_MS.dispatch_resources - 1,
+      ).toISOString(),
+    };
+    const view = { ...empty(), problems: [p] };
+    const routed = routeNeedsYou(view, db, 'all', NOW);
+    expect(routed.handled_by_others).toMatchObject([{ resolver: 'coordinator', escalated: true }]);
+    expect(problemRows({ ...view, ...routed })).toEqual([
+      {
+        id: p.id,
+        kind: p.kind,
+        item_id: p.item_id,
+        fix: PROBLEM_RESOLVERS.dispatch_resources[1],
+      },
+    ]);
+  });
+
   it('keeps distinct findings on one ticket visible and deduplicates one owner action for it', () => {
     const view = empty();
     view.for_you_now = [packet(), question('DKT-1')];
@@ -248,6 +269,13 @@ describe('DKT-181 computed owner routing', () => {
         settled_by: 'decision',
       });
       expect(settled().owner_actions?.some((a) => a.id === 'ticket:RCP-17')).toBe(false);
+      d.sql
+        .prepare('UPDATE decision_records SET decision_md = ? WHERE id = ?')
+        .run('Which scope? Choose Per serving is still open.', decision.id);
+      expect(settled().for_you_now.find((r) => r.item_id === 'RCP-17')).not.toHaveProperty(
+        'settled_by',
+      );
+      expect(settled().owner_actions?.some((a) => a.id === 'ticket:RCP-17')).toBe(true);
       d.sql
         .prepare("UPDATE decision_records SET status = 'withdrawn' WHERE id = ?")
         .run(decision.id);

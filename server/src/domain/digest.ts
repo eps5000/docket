@@ -106,6 +106,12 @@ function waitingText(on: WaitingOn): string | null {
 
 /** What waits on the owner, as one list: packets and questions first. */
 function ownerRows(view: NeedsYouResponse, now: string): Digest['owner']['rows'] {
+  if (view.owner_actions)
+    return view.owner_actions.map((x) => ({
+      kind: x.kind,
+      item_id: x.item_id,
+      text: x.action_text,
+    }));
   const rows: Digest['owner']['rows'] = view.for_you_now.map((x) =>
     x.kind === 'packet'
       ? { kind: 'packet', item_id: x.item_id, text: x.stale ? `stale · ${x.title}` : x.title }
@@ -194,7 +200,16 @@ function producerSessionRows(r: ReadContext, project: string): Digest['owner']['
 }
 
 /** Problems an agent can act on: the agents' own, and any whose fix isn't the owner's. */
-function problemRows(view: NeedsYouResponse): Digest['problems']['rows'] {
+export function problemRows(view: NeedsYouResponse): Digest['problems']['rows'] {
+  if (view.handled_by_others)
+    return view.handled_by_others
+      .filter((x) => x.id.startsWith('problem:') && x.resolver !== 'docket')
+      .map((x) => ({
+        id: x.id.slice('problem:'.length),
+        kind: x.kind,
+        item_id: x.item_id,
+        fix: x.next_step,
+      }));
   const open = [...(view.agent_problems ?? []), ...view.problems];
   const seen = new Set<string>();
   const out: Digest['problems']['rows'] = [];

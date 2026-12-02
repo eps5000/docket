@@ -1654,13 +1654,11 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
         // covering every proposed choice suppresses an owner question.
         const decisions = inScopeOf(r.db, { ...item, labels: labelsOf(r.db, item.id) });
         const question = q.text.trim().toLowerCase();
-        const byDecision = decisions.some(
-          (d) =>
-            d.authority === 'owner' &&
-            (d.title.trim().toLowerCase() === question ||
-              d.decision_md.toLowerCase().includes(question)) &&
-            choices.some((choice) => d.decision_md.toLowerCase().includes(choice.toLowerCase())),
-        );
+        const byDecision = decisions.some((d) => {
+          if (d.authority !== 'owner' || d.title.trim().toLowerCase() !== question) return false;
+          const answer = d.decision_md.trim().replace(/\s+/g, ' ').toLowerCase();
+          return choices.some((choice) => answer === `${question} choose ${choice.toLowerCase()}.`);
+        });
         const byGrant =
           gap !== null &&
           choices.length > 0 &&
