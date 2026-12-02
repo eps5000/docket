@@ -411,7 +411,9 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
           const idPath = inventoryPath(terminal?.worktreeId);
           return (
             !idPath ||
-            (terminal.worktreePath != null && canonicalPath(terminal.worktreePath) !== idPath)
+            (terminal.worktreePath != null &&
+              terminal.worktreePath !== '' &&
+              canonicalPath(terminal.worktreePath) !== idPath)
           );
         })
       )
