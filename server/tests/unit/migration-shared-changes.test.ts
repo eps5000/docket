@@ -350,7 +350,7 @@ describe('0010_shared_changes', () => {
 
       // Migrating again is a no-op.
       migrateDb(migrated);
-    expect(migrationStatus(migrated).applied).toBe(44);
+      expect(migrationStatus(migrated).applied).toBe(44);
     } finally {
       migrated.sqlite.close();
     }

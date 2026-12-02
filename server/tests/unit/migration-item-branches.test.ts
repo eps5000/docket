@@ -187,7 +187,7 @@ describe('0012_item_branches', () => {
       expect(migrated.sqlite.pragma('foreign_key_check')).toEqual([]);
       // Migrating again is a no-op.
       migrateDb(migrated);
-    expect(migrationStatus(migrated).applied).toBe(44);
+      expect(migrationStatus(migrated).applied).toBe(44);
     } finally {
       migrated.sqlite.close();
     }

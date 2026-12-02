@@ -138,7 +138,7 @@ describe('0014_project_decision_review', () => {
 
       // Migrating again is a no-op.
       migrateDb(migrated);
-    expect(migrationStatus(migrated).applied).toBe(44);
+      expect(migrationStatus(migrated).applied).toBe(44);
     } finally {
       migrated.sqlite.close();
     }

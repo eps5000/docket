@@ -230,7 +230,7 @@ describe('0009_step_details', () => {
 
       // Migrating again is a no-op.
       migrateDb(migrated);
-    expect(migrationStatus(migrated).applied).toBe(44);
+      expect(migrationStatus(migrated).applied).toBe(44);
     } finally {
       migrated.sqlite.close();
     }
