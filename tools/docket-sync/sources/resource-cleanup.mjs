@@ -651,6 +651,47 @@ export async function cleanup(target, ports, root) {
 
 /** Historical claims never authorize a stop. A complete read-only absence proof
  * may clear their close gate without assigning ownership to a path match. */
+async function settledLegacyWorker(summary, path, ports) {
+  if (summary.host !== 'local') return false;
+  if (['succeeded', 'failed'].includes(summary.state) && summary.terminalState === 'released')
+    return true;
+  if (!DISPATCH.test(summary.dispatchId ?? '') || !ports.worker) return false;
+  const exact = await ports.worker(summary.dispatchId).catch(() => null);
+  if (
+    exact?.dispatch?.id !== summary.dispatchId ||
+    exact?.worker?.dispatchId !== summary.dispatchId ||
+    exact?.projection?.dispatchId !== summary.dispatchId ||
+    exact?.dispatch?.hostScope?.kind !== 'local' ||
+    exact?.projection?.host?.kind !== 'local' ||
+    normalizedPath(exact?.worker?.worktreeId?.split('::').slice(1).join('::')) !==
+      normalizedPath(path) ||
+    normalizedPath(exact?.projection?.workspace?.id?.split('::').slice(1).join('::')) !==
+      normalizedPath(path) ||
+    !Array.isArray(exact?.worker?.residualResources)
+  )
+    return false;
+  if (summary.state === 'stopped' && summary.terminalState === 'released')
+    return (
+      exact.dispatch.status === 'failed' &&
+      exact.worker.state === 'stopped' &&
+      exact.projection.outcome === 'failed' &&
+      exact.terminalResource?.releaseState === 'released' &&
+      exact.worker.residualResources.length === 0
+    );
+  return (
+    ['succeeded', 'failed'].includes(summary.state) &&
+    summary.terminalState == null &&
+    exact.worker.state === summary.state &&
+    ['completed', 'failed'].includes(exact.dispatch.status) &&
+    ['succeeded', 'failed'].includes(exact.projection.outcome) &&
+    exact.terminal === null &&
+    exact.terminalResource === null &&
+    exact.worker.residualResources.every(
+      (resource) => resource.kind === 'terminal' && resource.role === 'agent',
+    )
+  );
+}
+
 export async function observeLegacyAbsent(target, ports, root) {
   const seen = {};
   const report = (result) => ({ result, seen });
@@ -687,12 +728,9 @@ export async function observeLegacyAbsent(target, ports, root) {
         normalizedPath(target.path),
     );
     if (
-      matching.some(
-        (worker) =>
-          worker.host !== 'local' ||
-          !['succeeded', 'failed'].includes(worker.state) ||
-          worker.terminalState !== 'released',
-      )
+      !(
+        await Promise.all(matching.map((worker) => settledLegacyWorker(worker, target.path, ports)))
+      ).every(Boolean)
     )
       return report(hold('legacy_worker_unsettled'));
     seen.workerAbsent = true;

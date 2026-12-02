@@ -483,7 +483,16 @@ function fixture() {
   };
   let removed = false;
   const ports = {
-    workers: vi.fn(async () => [] as { dispatchId: string; workspace: string; host: string }[]),
+    workers: vi.fn(
+      async () =>
+        [] as {
+          dispatchId: string;
+          workspace: string;
+          host: string;
+          state?: string;
+          terminalState?: string | null;
+        }[],
+    ),
     current: vi.fn(async () => target),
     worker: vi.fn(async () => worker),
     worktreeIdentity: vi.fn(async () => ({
@@ -684,6 +693,167 @@ describe('finished resource cleanup', () => {
       actions: ['worktree_absent', 'folder_absent'],
     });
     expect(f.ports.workers).toHaveBeenCalledTimes(4);
+  });
+
+  it('retires a pre-tracking worker with no current terminal or agent at the absent path', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.target.dispatch_id = null as unknown as string;
+    f.ports.folder.mockReturnValue('absent');
+    f.ports.workers.mockResolvedValue([
+      {
+        dispatchId: 'ctx_old',
+        host: 'local',
+        workspace: `repo::${f.target.path}`,
+        state: 'succeeded',
+        terminalState: null,
+      },
+    ]);
+    f.ports.worker.mockResolvedValue({
+      ...f.worker,
+      dispatch: { ...f.worker.dispatch, id: 'ctx_old' },
+      projection: {
+        ...f.worker.projection,
+        id: 'ctx_old',
+        dispatchId: 'ctx_old',
+      },
+      worker: {
+        ...f.worker.worker,
+        dispatchId: 'ctx_old',
+        worktreeId: `repo::${f.target.path}`,
+        residualResources: [{ kind: 'terminal', role: 'agent' }],
+      },
+      terminal: null,
+      terminalResource: null,
+    } as unknown as typeof f.worker);
+    const result = await collect(
+      {
+        settings: { targets: [f.target] },
+        state: {},
+        signal: new AbortController().signal,
+        docket: { hostList: async () => ({ rows: [] }) },
+      },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records[0]).toMatchObject({
+      state: 'clean',
+      actions: ['worktree_absent', 'folder_absent'],
+    });
+    expect(f.ports.worker).toHaveBeenCalledWith('ctx_old');
+    expect(f.ports.release).not.toHaveBeenCalled();
+  });
+
+  it('accepts a stopped historical worker only after its recorded terminal is released', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.target.dispatch_id = null as unknown as string;
+    f.ports.folder.mockReturnValue('absent');
+    f.ports.workers.mockResolvedValue([
+      {
+        dispatchId: 'ctx_old',
+        host: 'local',
+        workspace: `repo::${f.target.path}`,
+        state: 'stopped',
+        terminalState: 'released',
+      },
+    ]);
+    f.ports.worker.mockResolvedValue({
+      ...f.worker,
+      dispatch: { ...f.worker.dispatch, id: 'ctx_old', status: 'failed' },
+      projection: {
+        ...f.worker.projection,
+        id: 'ctx_old',
+        dispatchId: 'ctx_old',
+        outcome: 'failed',
+      },
+      worker: {
+        ...f.worker.worker,
+        dispatchId: 'ctx_old',
+        state: 'stopped',
+        worktreeId: `repo::${f.target.path}`,
+      },
+      terminalResource: { ...f.worker.terminalResource, releaseState: 'released' },
+    } as unknown as typeof f.worker);
+    const result = await collect(
+      {
+        settings: { targets: [f.target] },
+        state: {},
+        signal: new AbortController().signal,
+        docket: { hostList: async () => ({ rows: [] }) },
+      },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records[0]).toMatchObject({ state: 'clean' });
+  });
+
+  it('holds a recorded terminal that has not been released', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.target.dispatch_id = null as unknown as string;
+    f.ports.folder.mockReturnValue('absent');
+    f.ports.workers.mockResolvedValue([
+      {
+        dispatchId: 'ctx_old',
+        host: 'local',
+        workspace: `repo::${f.target.path}`,
+        state: 'succeeded',
+        terminalState: 'retained',
+      },
+    ]);
+    f.ports.worker.mockResolvedValue({
+      ...f.worker,
+      dispatch: { ...f.worker.dispatch, id: 'ctx_old' },
+      projection: { ...f.worker.projection, id: 'ctx_old', dispatchId: 'ctx_old' },
+      worker: { ...f.worker.worker, dispatchId: 'ctx_old' },
+      terminalResource: { ...f.worker.terminalResource, releaseState: 'retained' },
+    });
+    const result = await collect(
+      { settings: { targets: [f.target] }, state: {}, signal: new AbortController().signal },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records[0]).toMatchObject({ state: 'triage', reason: 'legacy_worker_unsettled' });
+  });
+
+  it('holds a pre-tracking worker when current terminal inventory is unavailable', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.target.dispatch_id = null as unknown as string;
+    f.ports.folder.mockReturnValue('absent');
+    f.ports.workers.mockResolvedValue([
+      {
+        dispatchId: 'ctx_old',
+        host: 'local',
+        workspace: `repo::${f.target.path}`,
+        state: 'succeeded',
+        terminalState: null,
+      },
+    ]);
+    f.ports.worker.mockResolvedValue({
+      ...f.worker,
+      dispatch: { ...f.worker.dispatch, id: 'ctx_old' },
+      projection: { ...f.worker.projection, id: 'ctx_old', dispatchId: 'ctx_old' },
+      worker: { ...f.worker.worker, dispatchId: 'ctx_old', worktreeId: `repo::${f.target.path}` },
+      terminal: null,
+      terminalResource: null,
+    } as unknown as typeof f.worker);
+    f.ports.terminals.mockRejectedValueOnce(new Error('unavailable'));
+    const result = await collect(
+      {
+        settings: { targets: [f.target] },
+        state: {},
+        signal: new AbortController().signal,
+        docket: { hostList: async () => ({ rows: [] }) },
+      },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records[0]).toMatchObject({
+      state: 'triage',
+      reason: 'legacy_terminal_unproven',
+    });
   });
 
   it('does not retire an absent legacy folder when its recorded worker cannot be read', async () => {
