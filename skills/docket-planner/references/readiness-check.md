@@ -22,7 +22,7 @@ You are read-only. Change no ticket, document, check, link or status. Report to 
 - No open owner question.
 - Known gaps listed.
 
-An Exploration needs only its question, time box and the decision it feeds. A Release needs journeys, deploy and smoke checks. Apply the producer's fixed review reasons: if one fits, require a declared owner item and a final checklist step to stage docket-dev and submit the packet; if none fits, require no owner item. The owner's decision is never a checklist step. Confirm the epic has a separately claimed planning ticket whose checklist records the pipeline before implementation tickets.
+An Exploration needs only its question, time box and the decision it feeds. The epic release needs journeys, deploy and smoke checks on the epic or active legacy Release ticket. Apply the producer's fixed review reasons: if one fits, require a declared owner item and docket-dev staging before Review; checks that follow review are marked `after_review` and settle before Done. If none fits, require no owner item. Confirm the epic run and checklist record planning before implementation tickets; no ticket starts before the owner's epic Ready.
 
 **The epic,** in up to 20 findings, then an overflow count:
 
@@ -36,7 +36,7 @@ An Exploration needs only its question, time box and the decision it feeds. A Re
 - H. **Slicing:** no slice cut by layer, no gate hidden in a checklist, no approve-the-plan or polish ticket.
 - I. **Graph:** no needless link, no long chain that a seam would break.
 - J. **Scope:** every ticket is inside the owner's boundary.
-- K. **Release:** it covers the integrated journeys.
+- K. **Epic release:** it covers the integrated journeys, on the epic or active legacy Release ticket.
 
 **Severity and ownership.** The verifier reports; the planner who shaped the epic fixes planning gaps (missing evidence, ownership collision, coverage or unclear wording) using existing records. The producer takes unresolved decisions, contradictions between owner decisions and out-of-boundary scope to the owner; affected tickets stay in Planning while other work continues.
 
@@ -46,4 +46,4 @@ An Exploration needs only its question, time box and the decision it feeds. A Re
 
 **Report:** one `add_note { id: <epic>, readiness: "pass" | "gaps", tickets: [...] }` covering the ticket versions checked. First line: `Readiness check: pass` or `Readiness check: N blocking`, with the spec, plan and ticket versions you read. Then one line per finding: ID, severity, ticket, problem, suggested fix. No files, no repeated receipts. After fixes, re-check only what changed. If the same finding fails a second re-check, the producer escalates the verifier's finding and planner's view to the owner instead of looping again. The producer readies only tickets with a pass on their current version, according to the Workflow notes' Ready authority switch.
 
-**Coverage check before the Release** (all other tickets Done). For each requirement, story scenario and plan seam, check merged code and Done tickets' evidence. A claim is not evidence. Bound yourself to the files the plan names. File each unintended gap as a Bug in the epic labelled `coverage-gap`, naming the missed requirement, the ticket that should have covered it and why the readiness check missed it if that's clear (its mid-flight reason defaults to `planning_miss`). List deliberately deferred requirements as deferred, citing the owner-approved record. Note on the epic: `Coverage check: pass` or `Coverage check: N gaps (<IDs>)`. The producer triages them.
+**Coverage check before epic release** (all other tickets Done). For each requirement, story scenario and plan seam, check merged code and Done tickets' evidence. A claim is not evidence. Bound yourself to the files the plan names. File each unintended gap as a Bug in the epic labelled `coverage-gap`, naming the missed requirement, the ticket that should have covered it and why the readiness check missed it if that's clear (its mid-flight reason defaults to `planning_miss`). List deliberately deferred requirements as deferred, citing the owner-approved record. Note on the epic: `Coverage check: pass` or `Coverage check: N gaps (<IDs>)`. The producer triages them.

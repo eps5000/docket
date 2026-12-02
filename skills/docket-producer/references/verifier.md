@@ -9,13 +9,13 @@ Start a separate verifier who did not write the ticket or plan the epic. Give it
 
 Before each ticket reaches Ready, have the verifier check the current outcome, finishable acceptance, closing evidence, agent checks, owner-only human review, known gaps, shared changes, real links, planning outputs, size and open questions. For an Exploration, check its question, time box and decision fed. The verifier records one `add_note { readiness: "pass" | "gaps" }` on the ticket, naming gaps briefly. The creator never supplies its own pass. The Workflow notes' Ready authority switch determines who may move it after a fresh pass.
 
-Before the Release, run a separate read-only coverage and integrated-readiness check against the current epic and Release. Report gaps to the producer, who triages them; this check does not perform the owner's accept-or-defer decision.
+Before epic release, run a separate read-only coverage and integrated-readiness check against the current epic and its release path. Report gaps to the producer; this check does not perform owner review.
 
 ## Epic start and soft dependencies
 
-Only the owner moves an Epic to Ready, regardless of the Workflow Ready switch; producer authority applies to checked tickets. For now, only Design and Exploration tickets may start while their epic is neither Ready nor In progress. Implementation, Bug and Release tickets wait.
+Only the owner moves an Epic to Ready, regardless of the Workflow Ready switch; producer authority applies to checked tickets. No ticket of any type starts while its epic is Inbox or Planning. The owner selects Start planning; a producer claims the epic and hosts planner and verifier child runs there.
 
-The epic has one Release, shaped during planning. Before claiming the epic, `search_items { project, epic }`: every ticket, Release included, must be at least Ready; canceled tickets do not count. A failed claim lists `epic_not_ready` items. An Exploration may run while shaping and needs no shared-change declaration. Resolve an Inbox or Planning ticket as follows:
+Before the first ticket starts, `search_items { project, epic }`: every ticket must be at least Ready; canceled tickets do not count. The producer may claim a Planning epic to plan it. An explicit epic start with unshaped tickets lists `epic_not_ready` items; a ticket claim under a Planning epic gets the same code. Research before Ready uses an epic child run. Resolve an Inbox or Planning ticket as follows:
 
 | Choice                | Use when                                                                                                                      | Don't use when                                               |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
@@ -24,7 +24,7 @@ The epic has one Release, shaped during planning. Before claiming the epic, `sea
 | Move to another epic  | Its outcome belongs to a named other epic; use `update_item { epic }`.                                                        | This epic's acceptance needs it.                             |
 | Remove from this epic | It is outside this epic's outcome; use `update_item { epic: null }` with a reason.                                            | It is unfinished work the Release needs.                     |
 
-A running epic shown as `started unshaped` still needs its tickets resolved. Every open bug holds the Release. With a real bug in this epic, shape and Ready it; don't use that route for inconclusive evidence or a bug owned elsewhere. Move it to a named follow-up epic when current acceptance can still pass; don't move a Release blocker out just to close. Cancel only when evidence and authority support it, never because reproduction is unfinished. The Release's `release_gates` names any remaining hold.
+A running epic shown as `started unshaped` still needs its tickets resolved. Every open bug holds epic release. With a real bug in this epic, shape and Ready it; don't use that route for inconclusive evidence or a bug owned elsewhere. Move it to a named follow-up epic when current acceptance can still pass; don't move a release blocker out just to close. Cancel only when evidence and authority support it, never because reproduction is unfinished. `release_gates` names any remaining hold.
 
 For a soft dependency, read the related item's current state and record one outcome in an `add_note`:
 
