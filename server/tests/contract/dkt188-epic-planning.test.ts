@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { approveGaps } from '../../src/domain/epic-readiness.js';
 import { epicPlanningOf } from '../../src/domain/epic-planning.js';
 import type { ItemRow } from '../../src/domain/model.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
@@ -37,6 +38,38 @@ const create = async (type: string, extra: Record<string, unknown> = {}) =>
   ).id;
 
 describe('DKT-188 fixed epic planning', () => {
+  it('does not let a known-gaps answer move an incomplete epic to Ready', async () => {
+    const epic = await create('Epic');
+    sql()
+      .prepare('UPDATE items SET known_gaps = ? WHERE id = ?')
+      .run(
+        JSON.stringify({ gaps: [{ gap: 'Check capacity', settled: null }], approved: null }),
+        epic,
+      );
+    const row = sql().prepare('SELECT * FROM items WHERE id = ?').get(epic) as ItemRow;
+    const runtime = h.server.runtime;
+    expect(() =>
+      runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
+        approveGaps(
+          w,
+          {
+            config: runtime.config,
+            secrets: runtime.secrets,
+            callLog: runtime.callLog,
+            clock: runtime.clock,
+            log: runtime.log,
+            services: () => runtime.services,
+          },
+          row,
+          { via: 'question', move: true },
+        ),
+      ),
+    ).toThrow(/cannot move to Ready: Clarified spec is incomplete/);
+    expect(
+      (sql().prepare('SELECT status FROM items WHERE id = ?').get(epic) as ItemRow).status,
+    ).toBe('planning');
+  });
+
   it('keeps clarification blocked while an owner question is open', async () => {
     const epic = await create('Epic');
     const lead = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))

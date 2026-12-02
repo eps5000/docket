@@ -563,6 +563,31 @@ describe('labels', () => {
     expect(item('RCP-27').status).toBe('planning');
   });
 
+  it('Move N to Ready refuses an unplanned epic and leaves the whole label in Planning', () => {
+    forceStatus(d, 'RCP-1', 'planning');
+    declareNone(d, 'RCP-1', 'RCP-23', 'RCP-27');
+    const label = d.row<{ id: string }>(
+      "SELECT id FROM labels WHERE project_key = 'RCP' AND name = 'ui-refresh'",
+    );
+    d.sql
+      .prepare(
+        `INSERT INTO item_labels (id, item_id, label_id, created_at, updated_at)
+         VALUES ('il_dkt188', 'RCP-1', ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+      )
+      .run(label.id);
+
+    const err = ownerFails(
+      (w, s) => s.items.moveLabelToReady(w, { project: 'RCP', name: 'ui-refresh' }),
+      'validation',
+    );
+    expect(err.message).toContain('RCP-1 cannot move to Ready: Clarified spec is incomplete');
+    expect(err.message).toContain('Tickets still in Inbox or Planning:');
+    expect(err.message).toContain('RCP-23 (planning)');
+    expect(item('RCP-1').status).toBe('planning');
+    expect(item('RCP-23').status).toBe('planning');
+    expect(item('RCP-27').status).toBe('planning');
+  });
+
   it('Move N to Ready with nothing in Planning is refused', () => {
     const err = ownerFails(
       (w, s) => s.items.moveLabelToReady(w, { project: 'RCP', name: 'regression' }),
