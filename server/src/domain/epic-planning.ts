@@ -215,13 +215,10 @@ export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanning
         .prepare(`SELECT max(note_event_seq) AS seq FROM readiness_results WHERE note_item_id = ?`)
         .get(epic.id) as { seq: number | null }
     ).seq ?? 0;
-  const planningChange =
+  const documentChange =
     (
       db.sqlite
-        .prepare(
-          `SELECT max(seq) AS seq FROM events WHERE item_id = ? AND
-         (type = 'document.added' OR type IN ('question.asked', 'question.answered', 'question.withdrawn'))`,
-        )
+        .prepare(`SELECT max(seq) AS seq FROM events WHERE item_id = ? AND type = 'document.added'`)
         .get(epic.id) as { seq: number | null }
     ).seq ?? 0;
   const checker = db.sqlite
@@ -259,7 +256,7 @@ export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanning
     !!readiness &&
     coversAll &&
     independent &&
-    noteSeq > planningChange &&
+    noteSeq > documentChange &&
     notReady.length === 0;
   const facts = [
     {
