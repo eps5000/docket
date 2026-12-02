@@ -485,6 +485,7 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'run.unpushed_handled': ['item', 'needsYou', 'bootstrap', 'workspaces'],
   'resource.declared': ['item', 'agents', 'workspaces'],
   'resource.released': ['item', 'agents', 'needsYou', 'bootstrap', 'workspaces'],
+  'resource.register_changed': ['item', 'agents', 'workspaces'],
   'packet.submitted': ['item', 'review', 'work', 'needsYou', 'bootstrap', 'itemShared'],
   'packet.stale': ['item', 'review', 'needsYou'],
   'packet.withdrawn': ['item', 'review', 'work', 'needsYou', 'bootstrap'],

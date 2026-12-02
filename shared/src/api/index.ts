@@ -18,6 +18,7 @@ export * from './diagnostics.js';
 export * from './critical-path.js';
 export * from './pick-epic.js';
 export * from './recovery.js';
+export * from './resource-register.js';
 export * from './agent-setup.js';
 export * from './agent-proposals.js';
 export * from './onboarding.js';

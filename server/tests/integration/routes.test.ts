@@ -84,6 +84,13 @@ const B2_ROUTES: readonly RouteId[] = [
   'workspaces.list',
   'workspaces.cleanup',
   'resources.release',
+  'resourceRegister.list',
+  'resourceRegister.intent',
+  'resourceRegister.receipt',
+  'resourceRegister.outcome',
+  'resourceRegister.renew',
+  'resourceRegister.transfer',
+  'resourceRegister.release',
   'runs.unpushedHandled',
   // US4 (B11, T107): removing a link, the project's blocker rule, and Settings (its project rows).
   'links.delete',
@@ -396,6 +403,45 @@ const VALID: Record<RouteId, Req> = {
   'workspaces.list': { query: { scope: 'RCP', state: 'at_risk' } },
   'workspaces.cleanup': { query: { project: 'RCP' } },
   'resources.release': { params: { id: 'rsc_1' }, body: { note: 'Stopped the dev server.' } },
+  'resourceRegister.list': {},
+  'resourceRegister.intent': {
+    body: {
+      request_key: 'request_1',
+      item_id: 'RCP-1',
+      run_id: 'run_1',
+      kind: 'worktree',
+      host_id: 'host_1',
+      receipt_boundary: 'before_use',
+      lease_seconds: 3600,
+    },
+  },
+  'resourceRegister.receipt': {
+    params: { id: 'rrg_1' },
+    body: {
+      request_key: 'request_1',
+      identity: {
+        kind: 'worktree',
+        host: 'host_1',
+        instance: 'instance_1',
+        repo: { repo_id: 'repo_1', root: 'workspaces', relative_path: 'task-lite/hydra' },
+        worktree: { root: 'workspaces', relative_path: 'task-lite/tree' },
+      },
+      observed_at: '2026-12-02T00:00:00.000Z',
+    },
+  },
+  'resourceRegister.outcome': {
+    params: { id: 'rrg_1' },
+    body: { request_key: 'request_1', outcome: 'unknown' },
+  },
+  'resourceRegister.renew': {
+    params: { id: 'rrg_1' },
+    body: { request_key: 'request_1', lease_seconds: 3600 },
+  },
+  'resourceRegister.transfer': {
+    params: { id: 'rrg_1' },
+    body: { request_key: 'request_1', target_run_id: 'run_2', lease_seconds: 3600 },
+  },
+  'resourceRegister.release': { params: { id: 'rrg_1' }, body: { request_key: 'request_1' } },
   'runs.unpushedHandled': { params: { runId: 'run_21' }, body: {} },
   'agentUpload.post': { body: { item_id: 'RCP-2', kind: 'planning' } },
   // Agent setup (decision 29): agent files and Workflow notes (B23), installs (B24).
@@ -744,7 +790,10 @@ describe.each(ROUTE_IDS)('%s', (id) => {
       // a valid conflict after authentication and body validation.
       // So is a self-ready acknowledgement: the seed has no self-readied ticket (409).
       expect(
-        id.startsWith('grants.') || id.startsWith('updater.') || id === 'items.acknowledgeSelfReady'
+        id.startsWith('grants.') ||
+          id.startsWith('updater.') ||
+          id === 'items.acknowledgeSelfReady' ||
+          id === 'resourceRegister.intent'
           ? [200, 404, 409]
           : [200, 404],
       ).toContain(res.status);

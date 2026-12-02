@@ -37,6 +37,7 @@ const WORK_EVENT: Record<EventType, boolean> = {
   'run.unpushed_handled': true,
   'resource.declared': true,
   'resource.released': true,
+  'resource.register_changed': true,
   'packet.submitted': true,
   'packet.stale': false,
   'packet.withdrawn': true,
