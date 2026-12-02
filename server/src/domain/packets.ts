@@ -355,7 +355,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
 
   function assertVerifyTarget(db: Db, item: ItemRow, first: string | undefined): void {
     const target = first?.match(/^(?:1\.\s*)?Verify target:\s*(.+)$/i)?.[1]?.trim();
-    const release = gatedEpicOf(db, item) !== null;
+    const release = item.type === 'Release' || gatedEpicOf(db, item) !== null;
     const urlText = target?.match(/https?:\/\/[^\s)]+/i)?.[0]?.replace(/[.,;]+$/, '');
     let url: URL | null = null;
     try {
