@@ -225,7 +225,7 @@ describe('DKT-181 evidence-gated owner actions', () => {
       },
       {
         kind: 'backup_recovery',
-        details: '{"kind":"backup_recover","problem_id":',
+        details: '{"problem_id":"backup_missed:slot","kind":',
         active: { ...problem('backup_missed', 'DKT-2'), id: 'backup_missed:slot', item_id: null },
         backup: { last_success_at: null, error: 'copy failed' },
       },
@@ -244,6 +244,30 @@ describe('DKT-181 evidence-gated owner actions', () => {
         expect.objectContaining({ kind: entry.kind, resolver: 'coordinator' }),
       );
     }
+  });
+
+  it('keeps an unrelated owner question visible during a global backup failure', () => {
+    const q = question('DKT-9');
+    q.form!.details = JSON.stringify({ note: 'Choose the user-facing scope for DKT-9.' });
+    const backupProblem = {
+      ...problem('backup_missed', 'DKT-2'),
+      id: 'backup_missed:slot',
+      item_id: null,
+    };
+    const routed = routeNeedsYou(
+      { ...empty(), for_you_now: [q], problems: [backupProblem] },
+      db,
+      'all',
+      NOW,
+      { last_success_at: null, error: 'copy failed' },
+    );
+    expect(routed.owner_actions).toContainEqual(
+      expect.objectContaining({ id: 'ticket:DKT-9', kind: 'question', item_id: 'DKT-9' }),
+    );
+    expect(routed.handled_by_others).toContainEqual(
+      expect.objectContaining({ id: 'problem:backup_missed:slot', resolver: 'coordinator' }),
+    );
+    expect(routed.handled_by_others?.some((row) => row.kind === 'backup_recovery')).toBe(false);
   });
 
   it('requires an independent registered coordinator diagnosis and current failed backup', () => {
@@ -333,7 +357,7 @@ describe('DKT-181 evidence-gated owner actions', () => {
     registeredCoordinator = false;
     expect(routeNeedsYou(view, recoveryDb, 'all', NOW, backup).owner_actions).toEqual([]);
     registeredCoordinator = true;
-    q.form!.details = '{"kind":"backup_recovery","diagnosis_seq":';
+    q.form!.details = '{"problem_id":"backup_missed:slot","diagnosis_seq":';
     const malformed = routeNeedsYou(view, recoveryDb, 'all', NOW, backup);
     expect(malformed.owner_actions).toEqual([]);
     expect(malformed.handled_by_others).toContainEqual(

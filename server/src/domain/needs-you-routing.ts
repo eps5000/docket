@@ -190,7 +190,7 @@ function decisionEvidence(raw: string | null | undefined): DecisionEvidence | nu
 
 /** A malformed evidence hint cannot downgrade an active resource or backup
  * problem to an ordinary owner question. The risk comes from problem records,
- * with the hint used only to associate the question to the affected resource. */
+ * with the hint used only to associate the question to the affected problem. */
 function highRiskKind(
   row: Extract<NeedsYouResponse['for_you_now'][number], { kind: 'question' }>,
   view: NeedsYouResponse,
@@ -200,12 +200,29 @@ function highRiskKind(
   if (evidence) return evidence.kind;
   if (row.form?.details == null) return null;
   let hint: Record<string, unknown> | null = null;
+  let malformed = false;
   try {
     const parsed = JSON.parse(row.form.details) as unknown;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
       hint = parsed as Record<string, unknown>;
   } catch {
-    /* The active problem, not untrusted detail text, determines the risk. */
+    malformed = true;
+  }
+  let problemId = typeof hint?.problem_id === 'string' ? hint.problem_id : null;
+  if (malformed) {
+    // A truncated JSON envelope may still contain a complete problem_id member.
+    // Match that exact reference; never infer backup authority from its kind text.
+    const member = row.form.details.match(
+      /(?:^|[,{])\s*"problem_id"\s*:\s*("(?:\\.|[^"\\])*")/,
+    )?.[1];
+    if (member) {
+      try {
+        const parsed = JSON.parse(member) as unknown;
+        if (typeof parsed === 'string') problemId = parsed;
+      } catch {
+        /* No usable reference. */
+      }
+    }
   }
   const problems = problemRowsFor(view);
   if (
@@ -214,11 +231,19 @@ function highRiskKind(
         ['orphaned_resources', 'dispatch_resources', 'unpushed_work', 'stale_run'].includes(
           p.kind,
         ) &&
-        (p.item_id === row.item_id || p.id === hint?.problem_id || p.run_id === hint?.run_id),
+        (p.item_id === row.item_id || p.id === problemId || p.run_id === hint?.run_id),
     )
   )
     return 'resource_triage';
-  if (backup?.error && problems.some((p) => p.kind === 'backup_missed')) return 'backup_recovery';
+  if (
+    backup?.error &&
+    problems.some(
+      (p) =>
+        p.kind === 'backup_missed' &&
+        ((p.item_id !== null && p.item_id === row.item_id) || p.id === problemId),
+    )
+  )
+    return 'backup_recovery';
   return null;
 }
 
