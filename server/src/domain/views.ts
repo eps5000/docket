@@ -103,7 +103,8 @@ import {
 } from './problems.js';
 import { agingFrom, decisionHold, heldByOwner } from './decision-hold.js';
 import { projectPauses } from './project-pause.js';
-import { inScopeOf, ofScope, projectReviews } from './decisions.js';
+import { inScopeOf, labelsOf, ofScope, projectReviews } from './decisions.js';
+import { applicableGrants } from './owner-grants.js';
 import { agentsNow, overviewItemsOf, overviewOf } from './overview.js';
 import { briefOf } from './brief.js';
 import {
@@ -157,6 +158,7 @@ import {
 import { hostGitFactsFor, hostGitState } from './host-git.js';
 import { checkInRoute, checkInScan, checkInText, type OverdueCheckIn } from './check-ins.js';
 import { quietLeadsOf } from './quiet-lead.js';
+import { routeNeedsYou } from './needs-you-routing.js';
 
 const checkInsOf = (scan: ReturnType<typeof checkInScan>) => ({
   checkIns: scan.overdue,
@@ -288,6 +290,8 @@ export interface OpenPacket {
   /** Decision 48: a split moved acceptance criteria after it was built. */
   criteria_changed: boolean;
   to_verify: number;
+  judgments: string[];
+  packet_version: number;
 }
 
 const sameSha = (a: string, b: string) => a.startsWith(b) || b.startsWith(a);
@@ -303,7 +307,7 @@ export function openPackets(db: Db, itemIds: string[]): Map<string, OpenPacket> 
   const sql = db.sqlite;
   const rows = sql
     .prepare(
-      `SELECT id, item_id, round, estimate, built_from_commit, created_at, criteria_changed_at FROM packets
+      `SELECT id, item_id, round, version AS packet_version, estimate, built_from_commit, created_at, criteria_changed_at FROM packets
        WHERE state = 'open' AND item_id IN ${placeholders(itemIds.length)}`,
     )
     .all(...itemIds) as (Omit<OpenPacket, 'stale' | 'criteria_changed' | 'to_verify'> & {
@@ -332,6 +336,16 @@ export function openPackets(db: Db, itemIds: string[]): Map<string, OpenPacket> 
         .all(...packetItems) as { item_id: string; n: number }[]
     ).map((x) => [x.item_id, x.n]),
   );
+  const judgments = new Map<string, string[]>();
+  for (const h of sql
+    .prepare(
+      `SELECT item_id, text FROM hr_items WHERE state = 'ready' AND item_id IN ${list} ORDER BY position, id`,
+    )
+    .all(...packetItems) as { item_id: string; text: string }[]) {
+    const steps = judgments.get(h.item_id) ?? [];
+    steps.push(h.text);
+    judgments.set(h.item_id, steps);
+  }
   for (const { criteria_changed_at, ...p } of rows) {
     const built = (p.built_from_commit ?? '').toLowerCase();
     const criteria_changed = criteria_changed_at !== null;
@@ -343,7 +357,13 @@ export function openPackets(db: Db, itemIds: string[]): Map<string, OpenPacket> 
           ms(c.reported_at) > ms(p.created_at) &&
           !sameSha(c.sha.toLowerCase(), built),
       );
-    out.set(p.item_id, { ...p, stale, criteria_changed, to_verify: ready.get(p.item_id) ?? 0 });
+    out.set(p.item_id, {
+      ...p,
+      stale,
+      criteria_changed,
+      to_verify: ready.get(p.item_id) ?? 0,
+      judgments: judgments.get(p.item_id) ?? [],
+    });
   }
   return out;
 }
@@ -351,6 +371,7 @@ export function openPackets(db: Db, itemIds: string[]): Map<string, OpenPacket> 
 interface OpenQuestion {
   id: string;
   item_id: string;
+  run_id: string | null;
   text: string;
   asked_by: string;
   form: string | null;
@@ -363,8 +384,10 @@ function openQuestions(db: Db, itemIds: string[]): Map<string, OpenQuestion> {
   if (itemIds.length === 0) return out;
   for (const q of db.sqlite
     .prepare(
-      `SELECT id, item_id, text, asked_by, form, created_at FROM questions
-       WHERE answered_at IS NULL AND withdrawn_at IS NULL AND item_id IN ${placeholders(itemIds.length)}`,
+      `SELECT q.id, q.item_id, CASE WHEN r.state IN ('open', 'needs_input', 'parked') THEN q.run_id ELSE NULL END AS run_id,
+              q.text, q.asked_by, q.form, q.created_at FROM questions q
+       LEFT JOIN runs r ON r.id = q.run_id
+       WHERE q.answered_at IS NULL AND q.withdrawn_at IS NULL AND q.item_id IN ${placeholders(itemIds.length)}`,
     )
     .all(...itemIds) as OpenQuestion[]) {
     out.set(q.item_id, q);
@@ -1584,7 +1607,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
     return { packets: openPackets(s.db, ids), questions: openQuestions(s.db, ids) };
   }
 
-  function forYouRows(s: Scoped, att: ReturnType<typeof attention>): ForYouRow[] {
+  function forYouRows(r: ReadContext, s: Scoped, att: ReturnType<typeof attention>): ForYouRow[] {
     const packets: ForYouRow[] = [...att.packets.values()]
       .sort((a, b) => a.created_at.localeCompare(b.created_at))
       .map((p) => ({
@@ -1599,20 +1622,74 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
         stale: p.stale,
         built_from_commit: p.built_from_commit ?? '',
         submitted_at: p.created_at,
+        judgments: p.judgments,
+        packet_version: p.packet_version,
       }));
     const questions: ForYouRow[] = [...att.questions.values()]
       .sort((a, b) => a.created_at.localeCompare(b.created_at))
-      .map((q) => ({
-        kind: 'question',
-        item_id: q.item_id,
-        title: s.items.get(q.item_id)!.title,
-        project: s.items.get(q.item_id)!.project_key,
-        question_id: q.id,
-        asked_by: q.asked_by,
-        text: q.text,
-        asked_at: q.created_at,
-        form: parseQuestionForm(q.form),
-      }));
+      .map((q) => {
+        const item = s.items.get(q.item_id)!;
+        const form = parseQuestionForm(q.form);
+        const choices = form?.options.map((o) => o.label) ?? [];
+        let gap: { operation: string; target: string; environment: string; role: string } | null =
+          null;
+        try {
+          const candidate = (JSON.parse(q.form ?? '{}') as { gap?: Record<string, unknown> }).gap;
+          if (
+            candidate?.kind === 'action' &&
+            ['operation', 'target', 'environment', 'role'].every(
+              (key) => typeof candidate[key] === 'string',
+            )
+          )
+            gap = {
+              operation: candidate.operation as string,
+              target: candidate.target as string,
+              environment: candidate.environment as string,
+              role: candidate.role as string,
+            };
+        } catch {
+          /* A legacy form cannot assert delegated authority. */
+        }
+        // Only an exact active authority or a still-valid, unexhausted grant
+        // covering every proposed choice suppresses an owner question.
+        const decisions = inScopeOf(r.db, { ...item, labels: labelsOf(r.db, item.id) });
+        const question = q.text.trim().toLowerCase();
+        const byDecision = decisions.some((d) => {
+          if (d.authority !== 'owner' || d.title.trim().toLowerCase() !== question) return false;
+          const answer = d.decision_md.trim().replace(/\s+/g, ' ').toLowerCase();
+          return choices.some((choice) => answer === `${question} choose ${choice.toLowerCase()}.`);
+        });
+        const byGrant =
+          gap !== null &&
+          choices.length > 0 &&
+          applicableGrants(r, item.id).some(
+            (g) =>
+              g.operation === gap!.operation &&
+              g.target === gap!.target &&
+              g.environment === gap!.environment &&
+              g.role === gap!.role &&
+              g.uses_taken < g.max_uses &&
+              choices.every((choice) => g.delegated_choices.includes(choice)) &&
+              choices.every((choice) => !g.owner_only_choices.includes(choice)),
+          );
+        return {
+          kind: 'question',
+          item_id: q.item_id,
+          title: s.items.get(q.item_id)!.title,
+          project: s.items.get(q.item_id)!.project_key,
+          question_id: q.id,
+          run_id: q.run_id,
+          asked_by: q.asked_by,
+          text: q.text,
+          asked_at: q.created_at,
+          form,
+          ...(byDecision
+            ? { settled_by: 'decision' as const }
+            : byGrant
+              ? { settled_by: 'delegation' as const }
+              : {}),
+        };
+      });
     return [...packets, ...questions];
   }
 
@@ -1646,13 +1723,85 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
     );
     // DKT-60 FR-101, FR-105: projects without Workflow notes, and switches Docket can't read.
     const all = [...radar, ...own, ...workflowProblems(r.db, s.inScope)];
+    const runIds = [...new Set(all.map((p) => p.run_id).filter((id): id is string => !!id))];
+    const timedRuns = new Map(
+      runIds.length
+        ? (
+            r.db.sqlite
+              .prepare(
+                `SELECT id, created_at, updated_at, last_signal_at, parked_at FROM runs WHERE id IN ${placeholders(runIds.length)}`,
+              )
+              .all(...runIds) as {
+              id: string;
+              created_at: string;
+              updated_at: string;
+              last_signal_at: string;
+              parked_at: string | null;
+            }[]
+          ).map((x) => [x.id, x])
+        : [],
+    );
     const acks = loadAcks(r.db);
     const latest = latestResolutions(r.db);
+    const workflowTimes = new Map(
+      (
+        r.db.sqlite
+          .prepare(
+            `SELECT p.key, p.created_at,
+      (SELECT max(w.created_at) FROM project_workflows w WHERE w.project_key = p.key) AS notes_at,
+      (SELECT min(i.updated_at) FROM items i WHERE i.project_key = p.key AND i.status IN ('ready', 'progress') AND i.type <> 'Epic') AS work_at
+      FROM projects p WHERE p.deleted_at IS NULL`,
+          )
+          .all() as {
+          key: string;
+          created_at: string;
+          notes_at: string | null;
+          work_at: string | null;
+        }[]
+      ).map((x) => [x.key, x]),
+    );
+    let extraBackupObservedAt: string | undefined;
+    try {
+      extraBackupObservedAt = statSync(
+        join(deps.config.paths.backups, 'status.json'),
+      ).mtime.toISOString();
+    } catch {
+      /* No recorded file time. */
+    }
     for (const p of all) {
       const resolution = p.id ? (latest.get(p.id) ?? null) : null;
       p.resolution = resolution;
       p.acknowledged = p.id ? ackCovers(acks.get(p.id), p, resolution) : null;
       p.reached_you ??= null;
+      const run = p.run_id ? timedRuns.get(p.run_id) : undefined;
+      const workflowKey = workflowProblemProject(p.id);
+      const workflow = workflowKey ? workflowTimes.get(workflowKey) : undefined;
+      p.observed_at ??=
+        p.kind === 'extra_backup_failed'
+          ? extraBackupObservedAt
+          : p.kind === 'workflow_missing'
+            ? (workflow?.work_at ?? workflow?.created_at)
+            : p.kind === 'workflow_switch_unreadable'
+              ? (workflow?.notes_at ?? workflow?.created_at)
+              : p.kind === 'workflow_transition_stale'
+                ? [workflow?.notes_at, p.related[0] ? s.items.get(p.related[0])?.closed_at : null]
+                    .filter((at): at is string => !!at)
+                    .sort()
+                    .at(-1)
+                : p.kind === 'backup_missed'
+                  ? p.id?.slice('backup_missed:'.length)
+                  : p.kind === 'check_in_overdue' || p.kind === 'missed_pickup'
+                    ? p.id?.split(':').at(-1)
+                    : p.kind === 'stale_run'
+                      ? run?.last_signal_at
+                      : p.kind === 'parked_too_long' ||
+                          p.kind === 'wait_missing_wake' ||
+                          p.kind === 'wait_no_next_step' ||
+                          p.kind === 'wait_owner_unasked' ||
+                          p.kind === 'dispatch_custody'
+                        ? (run?.parked_at ?? run?.updated_at)
+                        : (run?.updated_at ??
+                          (p.item_id ? s.items.get(p.item_id)?.updated_at : undefined));
     }
     return { s, runs, deferred, shared, all };
   }
@@ -1676,8 +1825,8 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
     const reviews = projectReviews(r.db, scope);
     // DKT-60 FR-306: tickets added mid-flight and readied by their creator, until acknowledged.
     const selfReadied = selfReadiedRows(r.db, scope);
-    return {
-      for_you_now: forYouRows(s, att),
+    const view: NeedsYouResponse = {
+      for_you_now: forYouRows(r, s, att),
       problems,
       agent_problems: all.filter((p) => !p.acknowledged && handledByAgents(p)),
       acknowledged: all.filter((p) => p.acknowledged),
@@ -1701,6 +1850,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
       project_decision_groups: reviews.groups,
       ...(selfReadied.length > 0 ? { self_readied: selfReadied } : {}),
     };
+    return { ...view, ...routeNeedsYou(view, r.db, scope, r.now) };
   }
 
   return {

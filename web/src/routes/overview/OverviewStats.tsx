@@ -69,8 +69,8 @@ export function OverviewStats({
   const parts = needs ? ownerActionParts(needs) : null;
   const count = needs ? ownerNeedsYouCount(needs) : 0;
   const groups = needs ? needsYouProblemGroups(needs) : null;
-  const coordinatorCount = groups?.heldCount ?? 0;
-  const reachedCount = groups?.reached.length ?? 0;
+  const coordinatorCount = needs?.handled_by_others?.length ?? groups?.heldCount ?? 0;
+  const reachedCount = needs?.owner_actions ? 0 : (groups?.reached.length ?? 0);
   // The sidebar's Agents badge is `working`, from this same response (decision 43).
   const agents = needs?.agents_now ?? { working: 0, waiting: 0 };
   const actionLines = parts
@@ -174,7 +174,9 @@ export function OverviewStats({
           )}
           {needs && coordinatorCount > 0 && (
             <span className="ov-sub">
-              {plural(coordinatorCount, 'coordinator hold')} tracked below
+              {needs?.owner_actions
+                ? plural(coordinatorCount, 'item') + ' handled by others below'
+                : plural(coordinatorCount, 'coordinator hold') + ' tracked below'}
             </span>
           )}
         </Stat>

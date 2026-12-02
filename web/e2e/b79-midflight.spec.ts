@@ -193,6 +193,10 @@ async function withIdle(page: Page, id: string, title: string) {
     if (route.request().method() !== 'GET') return route.fallback();
     const res = await route.fetch();
     const body = (await res.json()) as NeedsYouResponse;
+    // This journey exercises the older server response whose problem ledger
+    // supplies the owner card, so keep its synthetic row in that same shape.
+    delete body.owner_actions;
+    delete body.handled_by_others;
     const has = body.problems.some((p) => p.id === idle.id);
     const alive = (await statusOf(id)) === 'progress';
     await route.fulfill({

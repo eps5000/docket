@@ -110,6 +110,9 @@ export const forYouRowSchema = z.discriminatedUnion('kind', [
     /** The commit it was built from, when stale ("code changed after it was written"). */
     built_from_commit: z.string(),
     submitted_at: z.string(),
+    /** The ready human checks and exact packet version the owner is reviewing. */
+    judgments: z.array(z.string()).optional(),
+    packet_version: z.number().int().optional(),
   }),
   z.object({
     kind: z.literal('question'),
@@ -117,12 +120,16 @@ export const forYouRowSchema = z.discriminatedUnion('kind', [
     title: z.string(),
     project: z.string(),
     question_id: z.string(),
+    /** The live asking run; older questions may have no recoverable recipient. */
+    run_id: z.string().nullable().optional(),
     /** `codex · orca-w3`. */
     asked_by: z.string(),
     text: z.string(),
     asked_at: z.string(),
     /** Decision 47: the answer dialog's content. Null on a question asked before it. */
     form: questionFormSchema.nullable().optional(),
+    /** A current owner decision or valid standing delegation already covers it. */
+    settled_by: z.enum(['decision', 'delegation']).optional(),
   }),
 ]);
 export type ForYouRow = z.infer<typeof forYouRowSchema>;
@@ -212,6 +219,8 @@ export const problemSchema = z.object({
    * while agents are handling it, and for the owner's own problems.
    */
   reached_you: z.string().nullable().optional(),
+  /** Recorded onset for non-owner escalation; never an owner-action trigger. */
+  observed_at: z.string().optional(),
   /**
    * Decision 37 (B42; optional): a radar finding's reported branches, which
    * *Not an active branch* can remove from their item. A branch the radar
@@ -243,7 +252,32 @@ export const projectDecisionGroupSchema = z.object({
 export type ProjectDecisionGroup = z.infer<typeof projectDecisionGroupSchema>;
 
 export const needsYouQuery = input({ scope: scopeSchema });
+export const ownerActionSchema = z.object({
+  /** Stable underlying ticket, resource, install or onboarding identity. */
+  id: z.string(),
+  kind: z.enum(['review', 'question', 'agent_file', 'scope', 'triage', 'recovery', 'governance']),
+  reason: z.string(),
+  action_text: z.string(),
+  sources: z.array(z.string()),
+  target: z.string(),
+  item_id: z.string().nullable(),
+});
+export type OwnerAction = z.infer<typeof ownerActionSchema>;
+export const handledByOthersSchema = z.object({
+  id: z.string(),
+  kind: z.string(),
+  reason: z.string(),
+  resolver: z.enum(['docket', 'producer', 'coordinator']),
+  next_step: z.string(),
+  target: z.string(),
+  item_id: z.string().nullable(),
+  escalated: z.boolean(),
+});
+export type HandledByOthers = z.infer<typeof handledByOthersSchema>;
 export const needsYouResponse = jsonResponse({
+  /** Computed once by the server. Optional so older deployed servers still parse. */
+  owner_actions: z.array(ownerActionSchema).optional(),
+  handled_by_others: z.array(handledByOthersSchema).optional(),
   for_you_now: z.array(forYouRowSchema),
   problems: z.array(problemSchema),
   deferred: z.array(deferredRowSchema),
@@ -343,6 +377,7 @@ export function needsYouProblemActor(problem: Problem): 'owner' | 'agent' {
 
 /** The sidebar, tab title and owner metric count only decisions the owner owes. */
 export function ownerNeedsYouCount(view: NeedsYouResponse): number {
+  if (view.owner_actions) return view.owner_actions.length;
   return (
     needsYouCount(view) - view.problems.filter((p) => needsYouProblemActor(p) === 'agent').length
   );

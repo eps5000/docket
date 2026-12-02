@@ -110,16 +110,12 @@ describe('relayed owner instructions', () => {
     );
   });
 
-  it('adds a digest reminder after 24 hours and clears it on confirm', () => {
+  it('keeps a relayed decision out of owner duty even after 24 hours', () => {
     const rec = publish({ kind: 'project' });
     const digest = () => d.services.digest.get(d.read(agent), { project: 'TST' });
     expect(digest().owner.rows.some((x) => x.kind === 'relayed_decision')).toBe(false);
     d.clock.advance(24 * 60 * 60 * 1000 + 1);
-    expect(digest().owner.rows).toContainEqual({
-      kind: 'relayed_decision',
-      item_id: null,
-      text: 'Relayed instruction waiting for your confirmation: Keep the owner review',
-    });
+    expect(digest().owner.rows.some((x) => x.kind === 'relayed_decision')).toBe(false);
     d.write(OWNER_ACTOR, (w, s) => s.decisions.confirm(w, { decision_id: rec.id }));
     expect(digest().owner.rows.some((x) => x.kind === 'relayed_decision')).toBe(false);
   });

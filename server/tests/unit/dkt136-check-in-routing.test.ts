@@ -123,7 +123,7 @@ describe('a missed check-in reaches the producer within two minutes', () => {
     expect(digestProblems()).toEqual([
       expect.objectContaining({
         kind: 'check_in_overdue',
-        fix: expect.stringContaining('Check on the agent'),
+        fix: expect.stringContaining('Investigate the exact overdue check-in'),
       }),
     ]);
 
