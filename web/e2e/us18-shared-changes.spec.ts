@@ -38,8 +38,8 @@ import type { McpAgent } from './fixtures/mcp';
 useSeededContainer();
 test.describe.configure({ mode: 'serial' });
 
-const host = await hostFolder('docket-e2e-radar-');
-const REPO = `${host.dir}/recipe-radar`;
+let host: Awaited<ReturnType<typeof hostFolder>>;
+let REPO: string;
 const out = process.env.DOCKET_E2E_SCREENSHOTS;
 
 async function shoot(page: Page, name: string, target?: Locator) {
@@ -107,6 +107,8 @@ async function settle(page: Page) {
 let codex: McpAgent;
 
 test.beforeAll(async () => {
+  host = await hostFolder('docket-e2e-radar-');
+  REPO = `${host.dir}/recipe-radar`;
   codex = await connectAgent('codex');
   makeFixtureRepo();
 });
@@ -115,7 +117,7 @@ test.afterAll(async () => {
   test.setTimeout(120_000);
   await codex?.close();
   try {
-    await host.remove();
+    await host?.remove();
   } finally {
     await resetSeededContainer();
   }

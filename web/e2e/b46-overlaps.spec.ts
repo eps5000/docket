@@ -33,8 +33,8 @@ useSeededContainer();
 test.describe.configure({ mode: 'serial' });
 
 // B76: the repository is on this machine, read by the real helper's git source.
-const host = await hostFolder('docket-e2e-b46-');
-const REPO = `${host.dir}/overlap-radar`;
+let host: Awaited<ReturnType<typeof hostFolder>>;
+let REPO: string;
 
 /** Two branches that each only add a line, at the same place: a real text conflict. */
 function makeSameLineRepo() {
@@ -110,6 +110,8 @@ let first: McpAgent;
 let second: McpAgent;
 
 test.beforeAll(async () => {
+  host = await hostFolder('docket-e2e-b46-');
+  REPO = `${host.dir}/overlap-radar`;
   first = await connectAgent('codex');
   second = await connectAgent('claude-agent-sdk');
   makeSameLineRepo();
@@ -120,7 +122,7 @@ test.afterAll(async () => {
   await first?.close();
   await second?.close();
   try {
-    await host.remove();
+    await host?.remove();
   } finally {
     await resetSeededContainer();
   }

@@ -37,8 +37,8 @@ import type { McpAgent } from './fixtures/mcp';
 useSeededContainer();
 test.describe.configure({ mode: 'serial' });
 
-const host = await hostFolder('docket-e2e-b42-');
-const REPO = `${host.dir}/b42-radar`;
+let host: Awaited<ReturnType<typeof hostFolder>>;
+let REPO: string;
 
 /** Two branches that each change a line main changed since: both out of date with main. */
 function makeFixtureRepo() {
@@ -93,6 +93,8 @@ let codex: McpAgent;
 let problemId = '';
 
 test.beforeAll(async () => {
+  host = await hostFolder('docket-e2e-b42-');
+  REPO = `${host.dir}/b42-radar`;
   codex = await connectAgent('codex');
   makeFixtureRepo();
 });
@@ -101,7 +103,7 @@ test.afterAll(async () => {
   test.setTimeout(120_000);
   await codex?.close();
   try {
-    await host.remove();
+    await host?.remove();
   } finally {
     await resetSeededContainer();
   }

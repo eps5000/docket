@@ -435,7 +435,14 @@ async function windowsListener(port) {
     },
   );
   const rows = JSON.parse(stdout);
-  return rows.length === 1 ? rows[0] : null;
+  return classifyListeners(rows);
+}
+
+/** An ambiguous read can never prove that a recorded listener is absent. */
+export function classifyListeners(rows) {
+  if (rows.length === 0) return { state: 'gone' };
+  if (rows.length !== 1) return { state: 'unknown' };
+  return { state: 'live', value: rows[0] };
 }
 
 async function linuxListener(port, pid) {
@@ -445,24 +452,24 @@ async function linuxListener(port, pid) {
     .map((line) => line.trim().split(/\s+/))
     .filter((cols) => cols[1] === `0100007F:${wanted}` && cols[3] === '0A')
     .map((cols) => cols[9]);
-  if (inodes.length !== 1) return null;
+  if (inodes.length !== 1) return classifyListeners(inodes);
   const fds = await readdir(`/proc/${pid}/fd`);
   for (const fd of fds) {
     try {
       if ((await readlink(`/proc/${pid}/fd/${fd}`)) === `socket:[${inodes[0]}]`)
-        return { pid, port, address: '127.0.0.1' };
+        return { state: 'live', value: { pid, port, address: '127.0.0.1' } };
     } catch {
       /* An fd may close during the scan. */
     }
   }
-  return null;
+  return { state: 'unknown' };
 }
 
 export async function probeListener(port, pid) {
   try {
-    const value =
-      process.platform === 'win32' ? await windowsListener(port) : await linuxListener(port, pid);
-    return { state: value ? 'live' : 'gone', value };
+    return process.platform === 'win32'
+      ? await windowsListener(port)
+      : await linuxListener(port, pid);
   } catch {
     return { state: 'unknown' };
   }

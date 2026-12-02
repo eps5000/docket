@@ -1,7 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { afterEach, expect, it } from 'vitest';
 
 const managed = await import(
@@ -13,6 +16,7 @@ const source = await import(
     join(process.cwd(), '..', 'tools', 'docket-sync', 'sources', 'resource-register.mjs'),
   ).href
 );
+const execFileAsync = promisify(execFile);
 const cleanup: string[] = [];
 const originalHome = process.env.DOCKET_E2E_REGISTER_HOME;
 const originalItem = process.env.DOCKET_E2E_ITEM_ID;
@@ -225,6 +229,58 @@ it('keeps a Git fixture usable when the register is unreachable and publishes a 
   await fixture.remove();
 });
 
+it('collecting Git fixture specs outside a Playwright worker creates and registers nothing', async () => {
+  const web = join(process.cwd(), '..', 'web');
+  const root = join(tmpdir(), 'docket-e2e-host-git');
+  const before = existsSync(root) ? readdirSync(root).sort() : [];
+  const registerHome = mkdtempSync(join(tmpdir(), 'dkt196-collection-'));
+  cleanup.push(registerHome);
+  let requests = 0;
+  const server = createServer((_request, response) => {
+    requests += 1;
+    response.writeHead(500).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('fake host listener missing');
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [
+        join(web, 'node_modules', '@playwright', 'test', 'cli.js'),
+        'test',
+        '--list',
+        '--project=chromium',
+        'b42-problems.spec.ts',
+        'b46-overlaps.spec.ts',
+        'b76-host-git.spec.ts',
+        'us18-shared-changes.spec.ts',
+      ],
+      {
+        cwd: web,
+        timeout: 60_000,
+        env: {
+          ...process.env,
+          DOCKET_E2E_ITEM_ID: 'DKT-196',
+          DOCKET_E2E_RUN_ID: 'run_12345678',
+          DOCKET_E2E_KIT: '0',
+          DOCKET_E2E_REGISTER_HOME: registerHome,
+          DOCKET_REGISTER_URL: `http://127.0.0.1:${address.port}`,
+          TEST_WORKER_INDEX: '',
+        },
+      },
+    );
+    expect(stdout).toContain('b76-host-git.spec.ts');
+    expect(existsSync(root) ? readdirSync(root).sort() : []).toEqual(before);
+    expect(readdirSync(registerHome)).toEqual([]);
+    expect(requests).toBe(0);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+});
+
 it('proves listener ownership, stops only the recorded process, then releases port before process', async () => {
   const f = await fixture();
   let stopped = false;
@@ -287,6 +343,36 @@ it('holds a listener that remains after stopping the verified process', async ()
             ? { state: 'gone' }
             : { state: 'live', value: child },
       inspectListener: async () => ({ state: 'live', value: listener }),
+      census: async () => [child],
+      stop: async (row: { pid: number }) => {
+        f.calls.stop.push(row.pid);
+        stopped = true;
+      },
+      wait: async () => true,
+    }),
+  ).toBe('held');
+  expect(f.calls.stop).toEqual([child.pid]);
+  expect(f.calls.release).toEqual([]);
+  expect(f.calls.coverage).toEqual(['process', 'port']);
+});
+
+it('treats multiple listener rows as unknown and never releases either receipt', async () => {
+  expect(managed.classifyListeners([])).toEqual({ state: 'gone' });
+  expect(managed.classifyListeners([listener])).toEqual({ state: 'live', value: listener });
+  const ambiguous = managed.classifyListeners([listener, { ...listener, pid: 99 }]);
+  expect(ambiguous).toEqual({ state: 'unknown' });
+  const f = await fixture();
+  let stopped = false;
+  expect(
+    await managed.settleKitServer(f.state, {
+      docket: f.docket,
+      inspectProcess: async (pid: number) =>
+        pid === parent.pid
+          ? { state: 'live', value: parent }
+          : stopped
+            ? { state: 'gone' }
+            : { state: 'live', value: child },
+      inspectListener: async () => (stopped ? ambiguous : { state: 'live', value: listener }),
       census: async () => [child],
       stop: async (row: { pid: number }) => {
         f.calls.stop.push(row.pid);

@@ -23,8 +23,8 @@ import { hostFolder, hostGit, hostGitPass } from './fixtures/host-git';
 useSeededContainer();
 test.describe.configure({ mode: 'serial' });
 
-const host = await hostFolder('docket-e2e-b76-');
-const REPO = `${host.dir}/helper-app`;
+let host: Awaited<ReturnType<typeof hostFolder>>;
+let REPO: string;
 
 function makeRepo() {
   const g = (...args: string[]) => hostGit(REPO, host.dir, ...args);
@@ -48,12 +48,16 @@ async function owner(page: Page, method: 'GET' | 'POST' | 'PUT', path: string, d
   return (await r.json()) as Record<string, unknown>;
 }
 
-test.beforeAll(() => makeRepo());
+test.beforeAll(async () => {
+  host = await hostFolder('docket-e2e-b76-');
+  REPO = `${host.dir}/helper-app`;
+  makeRepo();
+});
 
 test.afterAll(async () => {
   test.setTimeout(120_000);
   try {
-    await host.remove();
+    await host?.remove();
   } finally {
     await resetSeededContainer();
   }
