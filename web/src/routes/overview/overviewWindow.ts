@@ -44,6 +44,15 @@ export function useOverviewWindow(): [OverviewWindow, (w: OverviewWindow) => voi
  * to `ownerNeedsYouCount`, the badge's number (`overview.test.tsx` holds them to it).
  */
 export function ownerActionParts(v: NeedsYouResponse) {
+  if (v.owner_actions)
+    return {
+      reviews: v.owner_actions.filter((a) => a.kind === 'review').length,
+      questions: v.owner_actions.filter((a) => a.kind === 'question').length,
+      decisions: v.owner_actions.filter((a) =>
+        ['scope', 'governance', 'agent_file', 'triage', 'recovery'].includes(a.kind),
+      ).length,
+      problems: 0,
+    };
   const packets = v.for_you_now.filter((r) => r.kind === 'packet').length;
   return {
     reviews: packets + (v.onboarding_reviews?.length ?? 0),

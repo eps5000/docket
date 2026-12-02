@@ -12,6 +12,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   needsYouCount,
+  ownerNeedsYouCount,
   type BriefResponse,
   type NeedsYouResponse,
   type UsageSummaryResponse,
@@ -144,6 +145,37 @@ const asking: NeedsYouResponse = {
     },
   ] as NeedsYouResponse['for_you_now'],
 };
+
+it('Daily brief lines match the computed owner actions exactly', () => {
+  const routed: NeedsYouResponse = {
+    ...asking,
+    owner_actions: [
+      {
+        id: 'ticket:RCP-8',
+        kind: 'question',
+        reason: 'Unanswered material question',
+        action_text: 'Decide RCP-8: Which way? Choose A or B so work can continue.',
+        sources: ['qst_1'],
+        target: '/items/RCP-8',
+        item_id: 'RCP-8',
+      },
+    ],
+    handled_by_others: [
+      {
+        id: 'problem:wait',
+        kind: 'wait_missing_wake',
+        reason: 'Missing wake',
+        resolver: 'coordinator',
+        next_step: 'Repair the wake.',
+        target: '/items/RCP-8',
+        item_id: 'RCP-8',
+        escalated: false,
+      },
+    ],
+  };
+  expect(needsYouLines(routed)).toHaveLength(ownerNeedsYouCount(routed));
+  expect(needsYouLines(routed)[0]?.title).toBe(routed.owner_actions?.[0]?.action_text);
+});
 
 const agentProblem = (
   id: string,

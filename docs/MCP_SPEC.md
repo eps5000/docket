@@ -247,7 +247,7 @@ RCP-14 Generate shopping list from week plan
   - `standard` (the default): everything an agent needs to work: the 5 latest events, the 3 latest commits, documents by name and version;
   - `full`: everything, including 20 events, all commits and every field.
   - Only `standard` and `full` deliver (and mark read) owner notes and answers.
-- `get_item` and `search_items` take `fields: string[]`, which limits the output to those top-level fields. `id` and `version` are always included.
+- `get_item` and `search_items` take `fields: string[]`, which limits the output to those top-level fields. `id` and `version` are always included. For a planning document, `get_item { id, view: 'summary', document_name, document_offset? }` reads up to 8,192 UTF-8 bytes from its latest version; `document_text.next_offset` continues it. The summary view leaves owner notes and answers unread.
 - **Output shapes** (B3 resolution 3): in `get_item`, `item` has every `Item` field optional except `id` and `version`. The summary view adds `counts: { work_done, work_total, checks_pass, checks_total }`, `has_open_question` and `unread_owner_notes_count`. `search_items` rows are `ItemSummary` with `id` and `version` required.
 
 **Token budgets** are measured on the text block, as characters ÷ 4, against the seed data. Contract tests fail at more than 120% of these:
@@ -556,11 +556,11 @@ The format for each tool below:
 - **Note on `mine`:** items where an open lead run belongs to the caller's client and `agent_label`. Pass `agent_label` to narrow it; otherwise every run from the client matches.
 
 #### `get_item`
-**Description:** "Get one item: description, acceptance, blockers, checklist, runs, question and answer, owner notes, documents, packets, activity. Notes and answers arrive once: read them now. view 'summary' for status only."
-- **Input:** `id`, `view?: 'summary'|'standard'|'full' = 'standard'`, `fields?: string[]`, `agent_label?` (used to attribute delivery), `coordinator_dispatch_id?` (required with the original `run_id` and matching `agent_label` when a coordinator reads another run's answer).
-- **Output:** `{ item: Item }`.
+**Description:** "Get an item; deliver notes and answers once. Read planning text with document_name and document_offset; view 'summary' for status only."
+- **Input:** `id`, `view?: 'summary'|'standard'|'full' = 'standard'`, `fields?: string[]`, `document_name?` (textual planning document on this item), `document_offset?` (byte offset, default 0), `agent_label?` (used to attribute delivery), `coordinator_dispatch_id?` (required with the original `run_id` and matching `agent_label` when a coordinator reads another run's answer).
+- **Output:** `{ item: Item, document_text?: { name, document_version_id, version_no, offset, content, next_offset } }`. The optional content is bounded to 8,192 UTF-8 bytes; `next_offset: null` ends the document.
 - **Step details** (decision 33; §5.12): `standard` shows each step's `source` and `has_details`, rendered as `· details`, and never the details text, so its budget (§3.2) is unchanged; `full` adds `details_md` and `details_version` to every step and prints the details under it.
-- **Errors:** `not_found`.
+- **Errors:** `not_found` (item or named document), `validation` (non-text planning document or invalid offset).
 
 #### `get_context`
 **Description:** "Everything needed to work on an item: outcome, acceptance, decisions to follow, briefs, blockers, workflow notes, planning documents, the last review's notes. Sized to a budget. Read-only."
@@ -723,6 +723,7 @@ The format for each tool below:
 #### `start_run`
 **Description:** "Start a child run under your lead run for a subagent with its own Docket connection; it passes the child run_id. Without a connection, use log_subagent."
 - **Input:** `id`, `parent_run_id`, `agent_label?`, `workspace?`, `orchestrator?`, `brief?` or `brief_document_version_id?`, `external?` (shapes and live coordinator session rule as for `claim_lead`).
+- A child verifier omits `orchestrator`; `parent_run_id` is sufficient. Only a coordinator attaches its own live `whoami` session. The refusal states both paths.
 - **Output:** `{ run_id }`.
 - **Errors:** `validation` (the parent isn't an open lead run on this item).
 
@@ -828,6 +829,7 @@ For `set_checks` and `update_check`, skipping an `after_review` check requires a
 - **Input:** `id`, `text` (≤ 4,000), `to?: 'producer'` (DKT-114 FR-004), `readiness?: 'pass'|'gaps'` and `tickets?: string[]` (≤ 100; DKT-60 FR-305, §5.18).
 - **Output:** `{ event: EventRow }`.
 - **A readiness result** (DKT-60 FR-305; §5.18): `readiness` records this note as a readiness check, `pass` or `gaps` with the findings in `text`. It needs a label (your run's, or `agent_label` in your session), or it is `validation`. A named run must belong to the calling MCP session; a verifier child run on an epic must use a session distinct from its producer lead. On an epic, `tickets` names the tickets the check covered; Docket stores one result per ticket at its current version, and the note stays the readable summary.
+- An ordinary planner handoff note omits `tickets`; only the read-only readiness verifier sends `tickets` with `readiness: pass` or `gaps`. A refusal tells the planner to omit it.
 
 #### `put_document`
 **Description:** "Store a document on an item or project; the same name makes a new version. content_text, or content_base64 up to 25 MB (larger: POST to /agent-upload, then pass document_version_id)."

@@ -15,6 +15,14 @@ export interface BriefLine {
  * One line per owner action, from the response the badge reads.
  */
 export function needsYouLines(v: NeedsYouResponse): BriefLine[] {
+  if (v.owner_actions)
+    return v.owner_actions.map((a) => ({
+      key: a.id,
+      to: a.target,
+      id: a.item_id,
+      title: a.action_text,
+      meta: a.reason,
+    }));
   const lines: BriefLine[] = [];
   for (const r of v.for_you_now) {
     lines.push({

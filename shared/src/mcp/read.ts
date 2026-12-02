@@ -135,6 +135,9 @@ export const getItemInput = readInput({
   id: itemId,
   view: itemViewNameSchema.default('standard'),
   fields: z.array(z.enum(ITEM_FIELDS)).min(1).optional(),
+  /** Read one textual planning document in bounded byte chunks. */
+  document_name: z.string().min(1).max(LIMITS.document_name).optional(),
+  document_offset: z.number().int().min(0).optional(),
   /** Used to attribute delivery. */
   agent_label: z.string().trim().min(1).max(100).optional(),
   /** Exact recorded dispatch when a named coordinator reads another run's answer. */
@@ -143,7 +146,19 @@ export const getItemInput = readInput({
     .regex(/^ctx_[A-Za-z0-9_-]{1,96}$/)
     .optional(),
 });
-export const getItemOutput = readOutput({ item: itemViewSchema });
+export const getItemOutput = readOutput({
+  item: itemViewSchema,
+  document_text: z
+    .object({
+      name: z.string(),
+      document_version_id: z.string(),
+      version_no: z.number().int(),
+      offset: z.number().int(),
+      content: z.string(),
+      next_offset: z.number().int().nullable(),
+    })
+    .optional(),
+});
 
 // ---- get_context ----
 
