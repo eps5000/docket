@@ -68,6 +68,28 @@ export function createDocket({ baseUrl, fetchImpl = fetch }) {
   };
 
   return {
+    /** A positive signal is required for newer fields; old servers omit it. */
+    async syncCapabilities({ signal } = {}) {
+      try {
+        const boot = await get('/api/bootstrap', { signal });
+        const advertised = boot?.sync_capabilities;
+        return {
+          githubCiFields: advertised?.github_workflow_details === true,
+          githubDeliveryCi: advertised?.github_delivery_ci === true,
+          usageRunMetadata: advertised?.usage_run_metadata === true,
+          ...(!advertised ? { reason: 'server_capability_absent' } : {}),
+        };
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        return {
+          githubCiFields: false,
+          githubDeliveryCi: false,
+          usageRunMetadata: false,
+          reason: 'capability_read_failed',
+        };
+      }
+    },
+
     /** The source's `{ settings, status }`, or null when this Docket doesn't know it. */
     async readSource(name, { signal } = {}) {
       const response = await call(`/api/sync/${encodeURIComponent(name)}`, {
