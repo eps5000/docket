@@ -825,10 +825,12 @@ export async function inspectHeldAbsence(target, rows, ports, root, options = {}
   if (target.kind === 'temp_dir') {
     if (
       identity.root !== 'e2e_host_git' ||
+      !identity.root_id ||
       !identity.nonce.startsWith(`fixture_${target.request_key}_`)
     )
       return 'unknown';
     const seen = await (options.probeFolder ?? probeFolder)(target.request_key);
+    if (seen.root_id !== identity.root_id) return 'unknown';
     if (seen.state === 'gone') return 'absent';
     return seen.state === 'live' &&
       seen.value.nonce === identity.nonce &&

@@ -19,6 +19,11 @@ const fileId = (stat) =>
     ? hash(String(stat.dev), String(stat.ino), String(stat.birthtimeNs))
     : null;
 
+async function rootIdentity(root) {
+  const id = fileId(await lstat(root, { bigint: true }));
+  return id ? hash(root, id) : null;
+}
+
 export async function approvedRoot(create = true) {
   if (create) await mkdir(FOLDER_ROOT, { recursive: true, mode: 0o700 });
   const root = await lstat(FOLDER_ROOT);
@@ -32,6 +37,8 @@ export async function approvedRoot(create = true) {
 /** Read only the keyed leaf inside one approved, non-link root. */
 export async function inspectFolder(key, createRoot = true) {
   const root = await approvedRoot(createRoot);
+  const root_id = await rootIdentity(root);
+  if (!root_id) return null;
   const prefix = `fixture_${key}_`;
   const names = (await readdir(root)).filter((name) => name.startsWith(prefix));
   if (names.length !== 1 || !/^[A-Za-z0-9_-]+$/.test(names[0])) return null;
@@ -41,18 +48,22 @@ export async function inspectFolder(key, createRoot = true) {
   const resolved = await realpath(path);
   if (resolved !== path) return null;
   const id = fileId(stat);
-  return id ? { path, nonce: names[0], file_id: id } : null;
+  return id ? { path, nonce: names[0], file_id: id, root_id } : null;
 }
 
 /** A missing leaf is distinct from an ambiguous or changed keyed folder. */
 export async function probeFolder(key) {
   try {
     const root = await approvedRoot(false);
+    const root_id = await rootIdentity(root);
+    if (!root_id) return { state: 'unknown' };
     const names = (await readdir(root)).filter((name) => name.startsWith(`fixture_${key}_`));
-    if (names.length === 0) return { state: 'gone' };
+    if (names.length === 0) return { state: 'gone', root_id };
     if (names.length !== 1) return { state: 'unknown' };
     const value = await inspectFolder(key, false);
-    return value ? { state: 'live', value } : { state: 'unknown' };
+    return value && value.root_id === root_id
+      ? { state: 'live', value, root_id }
+      : { state: 'unknown' };
   } catch {
     return { state: 'unknown' };
   }
@@ -63,11 +74,17 @@ export async function verifyFolder(observation, { intent, host }) {
     !observation ||
     host.hostId !== intent.host_id ||
     !observation.nonce?.startsWith(`fixture_${intent.request_key}_`) ||
-    !TOKEN.test(observation.file_id)
+    !TOKEN.test(observation.file_id) ||
+    !TOKEN.test(observation.root_id)
   )
     return null;
   const current = await host.inspectFolder(intent.request_key);
-  if (!current || current.path !== observation.path || current.file_id !== observation.file_id)
+  if (
+    !current ||
+    current.path !== observation.path ||
+    current.file_id !== observation.file_id ||
+    current.root_id !== observation.root_id
+  )
     return null;
   return {
     kind: 'temp_dir',
@@ -75,6 +92,7 @@ export async function verifyFolder(observation, { intent, host }) {
     root: ROOT_ALIAS,
     nonce: observation.nonce,
     file_id: observation.file_id,
+    root_id: observation.root_id,
   };
 }
 
@@ -94,12 +112,18 @@ async function windowsProcess(pid) {
   return JSON.parse(stdout);
 }
 
-async function linuxProcess(pid) {
-  const [statText, bootId, osStat, hzOutput] = await Promise.all([
-    readFile(`/proc/${pid}/stat`, 'utf8'),
-    readFile('/proc/sys/kernel/random/boot_id', 'utf8'),
-    readFile('/proc/stat', 'utf8'),
-    exec('getconf', ['CLK_TCK'], { timeout: 10_000, maxBuffer: 100 }).then((x) => x.stdout),
+export async function linuxProcess(pid, io = { readFile, exec }) {
+  let statText;
+  try {
+    statText = await io.readFile(`/proc/${pid}/stat`, 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+  const [bootId, osStat, hzOutput] = await Promise.all([
+    io.readFile('/proc/sys/kernel/random/boot_id', 'utf8'),
+    io.readFile('/proc/stat', 'utf8'),
+    io.exec('getconf', ['CLK_TCK'], { timeout: 10_000, maxBuffer: 100 }).then((x) => x.stdout),
   ]);
   const fields = statText
     .slice(statText.lastIndexOf(')') + 2)
@@ -109,7 +133,12 @@ async function linuxProcess(pid) {
   const startTicks = Number(fields[19]);
   const hz = Number(hzOutput.trim());
   const bootSeconds = Number(osStat.match(/^btime (\d+)$/m)?.[1]);
-  if (![parentPid, startTicks, hz, bootSeconds].every(Number.isFinite) || hz <= 0) return null;
+  if (
+    ![parentPid, startTicks, hz, bootSeconds].every(Number.isFinite) ||
+    hz <= 0 ||
+    !bootId.trim()
+  )
+    throw issue('process_probe_unknown');
   let parentCreated = null;
   try {
     const parentStat = await readFile(`/proc/${parentPid}/stat`, 'utf8');
@@ -242,14 +271,15 @@ export async function waitGone(record) {
   return false;
 }
 
-export async function probeProcess(pid) {
+export async function probeProcess(
+  pid,
+  inspect = (id) => (process.platform === 'win32' ? windowsProcess(id) : linuxProcess(id)),
+) {
   if (!Number.isInteger(pid) || pid <= 0) return { state: 'unknown' };
   try {
-    const value =
-      process.platform === 'win32' ? await windowsProcess(pid) : await linuxProcess(pid);
+    const value = await inspect(pid);
     return value ? { state: 'live', value } : { state: 'gone' };
-  } catch (error) {
-    if (error?.code === 'ENOENT' || error?.code === 'ESRCH') return { state: 'gone' };
+  } catch {
     return { state: 'unknown' };
   }
 }

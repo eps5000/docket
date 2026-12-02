@@ -73,6 +73,8 @@ export const registerIdentity = z.discriminatedUnion('kind', [
     root: token,
     nonce: token,
     file_id: token,
+    /** Older receipts remain readable but cannot prove absence without their creator root. */
+    root_id: token.optional(),
     repo: repoLocation.optional(),
   }),
 ]);

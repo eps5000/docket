@@ -204,6 +204,9 @@ describe('managed register', () => {
     expect(() => settle(new Date(clock.current.getTime() - 6 * 60_000).toISOString())).toThrow(
       /stale/,
     );
+    expect(() => settle(new Date(clock.current.getTime() - 1_000).toISOString())).toThrow(
+      /predates this hold/,
+    );
     clock.advance(1000);
     expect(() => settle(clock.current.toISOString(), { ...identity, instance: 'changed' })).toThrow(
       /recorded incarnation/,

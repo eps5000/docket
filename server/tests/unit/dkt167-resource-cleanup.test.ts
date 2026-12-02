@@ -18,8 +18,16 @@ const tool = join(
   fileURLToPath(new URL('../../../tools/docket-sync/sources', import.meta.url)),
   'resource-cleanup.mjs',
 );
-const { cleanup, collect, decide, hostPorts, pruneRegistered, settleHeld, removeTreeNoFollow } =
-  await import(/* @vite-ignore */ pathToFileURL(tool).href);
+const {
+  cleanup,
+  collect,
+  decide,
+  hostPorts,
+  inspectHeldAbsence,
+  pruneRegistered,
+  settleHeld,
+  removeTreeNoFollow,
+} = await import(/* @vite-ignore */ pathToFileURL(tool).href);
 const { processBootToken, processIncarnationToken } = await import(
   /* @vite-ignore */ pathToFileURL(
     join(
@@ -565,6 +573,35 @@ describe('DKT-203 held settlement', () => {
       }),
       expect.anything(),
     );
+  });
+
+  it('holds a missing temp folder when its approved root is a different incarnation', async () => {
+    const [target] = fixtureRows();
+    target!.kind = 'temp_dir';
+    target!.identity = {
+      kind: 'temp_dir',
+      host: 'local',
+      root: 'e2e_host_git',
+      nonce: `fixture_${target!.request_key}_abc`,
+      file_id: 'id_folder',
+      root_id: 'id_creator_root',
+    };
+    expect(
+      await inspectHeldAbsence(target, [target], {}, '', {
+        probeFolder: async () => ({ state: 'gone', root_id: 'id_other_root' }),
+      }),
+    ).toBe('unknown');
+    expect(
+      await inspectHeldAbsence(target, [target], {}, '', {
+        probeFolder: async () => ({ state: 'gone', root_id: 'id_creator_root' }),
+      }),
+    ).toBe('absent');
+    const docket = fixtureDocket([target!]);
+    const result = await settleHeld(target, {}, '', docket, new AbortController().signal, {
+      probeFolder: async () => ({ state: 'gone', root_id: 'id_other_root' }),
+    });
+    expect(result.state).toBe('triage');
+    expect(docket.hostSettle).not.toHaveBeenCalled();
   });
 });
 
