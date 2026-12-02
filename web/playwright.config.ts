@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { randomBytes } from 'node:crypto';
 
 const baseURL = process.env.DOCKET_BASE_URL ?? 'http://127.0.0.1:7420';
 /** The kit gallery is dev and test builds only, so its spec runs against a Vite dev server. */
@@ -12,6 +13,9 @@ const ci = !!process.env.CI;
 const protectedRun = process.env.DOCKET_E2E_PROTECTED === '1';
 /** CI's shards without kit.spec.ts set this to 0, so they don't start the Vite server. */
 const kitServer = process.env.DOCKET_E2E_KIT !== '0';
+if (kitServer) {
+  process.env.DOCKET_E2E_KIT_REQUEST_KEY ??= `req_${randomBytes(24).toString('base64url')}`;
+}
 
 /**
  * End-to-end tests run against the container, never a dev server (the
@@ -60,8 +64,9 @@ export default defineConfig({
   ...(kitServer
     ? {
         webServer: {
-          command: `pnpm exec vite --port ${kitPort} --strictPort --host 127.0.0.1`,
+          command: 'node ./e2e/kit-server.mjs',
           url: `${kitURL}/dev/kit`,
+          env: { DOCKET_KIT_PORT: String(kitPort) },
           reuseExistingServer: !ci,
           timeout: 120_000,
           stdout: 'ignore' as const,

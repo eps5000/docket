@@ -38,8 +38,8 @@ import type { McpAgent } from './fixtures/mcp';
 useSeededContainer();
 test.describe.configure({ mode: 'serial' });
 
-const host = hostFolder('docket-e2e-radar-');
-const REPO = `${host.dir}/recipe-radar`;
+let host: Awaited<ReturnType<typeof hostFolder>>;
+let REPO: string;
 const out = process.env.DOCKET_E2E_SCREENSHOTS;
 
 async function shoot(page: Page, name: string, target?: Locator) {
@@ -76,10 +76,9 @@ const helperPass = (page: Page) => hostGitPass(page.request, host.dir);
 
 /** The owner's API from the unlocked page's context (cookies and the CSRF header). */
 async function owner(page: Page, method: 'GET' | 'POST' | 'PUT', path: string, data?: unknown) {
-  if (!(await page.context().cookies()).some((c) => c.name === 'docket_csrf')) {
-    await page.request.get('/api/bootstrap');
-  }
-  const csrf = (await page.context().cookies()).find((c) => c.name === 'docket_csrf')?.value ?? '';
+  const boot = await page.request.get('/api/bootstrap');
+  const cookieName = boot.headers()['x-docket-csrf-cookie'] ?? 'docket_csrf';
+  const csrf = (await page.context().cookies()).find((c) => c.name === cookieName)?.value ?? '';
   const r = await page.request.fetch(path, {
     method,
     data,
@@ -108,6 +107,8 @@ async function settle(page: Page) {
 let codex: McpAgent;
 
 test.beforeAll(async () => {
+  host = await hostFolder('docket-e2e-radar-');
+  REPO = `${host.dir}/recipe-radar`;
   codex = await connectAgent('codex');
   makeFixtureRepo();
 });
@@ -116,7 +117,7 @@ test.afterAll(async () => {
   test.setTimeout(120_000);
   await codex?.close();
   try {
-    host.remove();
+    await host?.remove();
   } finally {
     await resetSeededContainer();
   }
