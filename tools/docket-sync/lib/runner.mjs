@@ -71,7 +71,28 @@ const DOCKET_CODES = new Set([
   'rejected',
 ]);
 
+/** Keep the 19403f9 PR shape; its strict nested parser otherwise drops the whole PR. */
+export function forServer(record, source, capabilities) {
+  if (source !== 'github' || record?.kind !== 'pr') return record;
+  if (capabilities.githubCiFields && capabilities.githubDeliveryCi) return record;
+  const { delivery_ci, workflow_runs, ...pr } = record;
+  return {
+    ...pr,
+    ...(capabilities.githubDeliveryCi && delivery_ci !== undefined ? { delivery_ci } : {}),
+    ...(workflow_runs === undefined
+      ? {}
+      : {
+          workflow_runs: capabilities.githubCiFields
+            ? workflow_runs
+            : workflow_runs.map(
+                ({ started_at: _started, completed_at: _completed, jobs: _jobs, ...run }) => run,
+              ),
+        }),
+  };
+}
+
 export function createRunner({ docket, sources, store, log, now = Date.now }) {
+  const compatReasons = new Map();
   const wait = (ms, signal) =>
     new Promise((resolve) => {
       if (signal.aborted) return resolve();
@@ -104,7 +125,7 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
     }
   };
 
-  /** One source, once. Returns `ran`, `skipped`, `disabled`, `unknown` or `failed`. */
+  /** One source, once. Returns `ran`, `skipped`, `disabled`, `unavailable` or `failed`. */
   const runSource = async (source, { signal, force = false } = {}) => {
     const entry = store.source(source.name);
     if (!force && now() < entry.next_at) return 'skipped';
@@ -117,10 +138,12 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
       return 'failed';
     }
     if (info === null) {
-      log('source_unknown', { source: source.name });
+      if (entry.last_error !== 'source_unavailable')
+        log('source_unavailable', { source: source.name, reason: 'server_source_absent' });
+      entry.last_error = 'source_unavailable';
       entry.next_at = now() + source.intervalMs;
       store.save();
-      return 'unknown';
+      return 'unavailable';
     }
     const settings = info.settings ?? {};
     if (!source.enabled(settings)) {
@@ -133,6 +156,15 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
     }
     entry.last_attempt_at = new Date(now()).toISOString();
     try {
+      const capabilities =
+        source.name === 'github' || source.name === 'usage'
+          ? await docket.syncCapabilities({ signal })
+          : null;
+      if (capabilities?.reason && compatReasons.get(source.name) !== capabilities.reason) {
+        log('sync_compat', { source: source.name, reason: capabilities.reason });
+        compatReasons.set(source.name, capabilities.reason);
+      }
+      if (!capabilities?.reason) compatReasons.delete(source.name);
       const result = await source.collect({
         state: structuredClone(entry.state),
         log,
@@ -140,7 +172,9 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
         settings,
         docket: docket.reader(),
       });
-      const records = Array.isArray(result?.records) ? result.records : [];
+      const records = Array.isArray(result?.records)
+        ? result.records.map((record) => forServer(record, source.name, capabilities))
+        : [];
       const size = batchOf(source);
       const total = Math.max(1, Math.ceil(records.length / size));
       for (let i = 0; i < total; i += 1) {
@@ -154,7 +188,7 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
               ok: i === total - 1,
               partial: i < total - 1,
               interval_ms: source.intervalMs,
-              ...(source.name === 'usage' && i === total - 1
+              ...(source.name === 'usage' && capabilities.usageRunMetadata && i === total - 1
                 ? {
                     coverage_complete: result.coverage_complete === true,
                     backlog_files: result.backlog_files ?? 0,

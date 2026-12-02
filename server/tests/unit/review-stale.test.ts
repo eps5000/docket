@@ -115,7 +115,9 @@ describe('stale packets: epic level', () => {
     d.sql.prepare("UPDATE runs SET state = 'finished' WHERE item_id = ?").run(child.id);
     emptyPostmortem(d, epic.id);
     declare(d, epic, ['Read the whole API reference as a new developer would.']);
-    const p = submit(d, epic);
+    const p = submit(d, epic, {
+      how: ['Verify target: docket-dev at http://127.0.0.1:7421, version 7d21aa3.'],
+    });
     d.clock.advance(60_000);
     // A late owner-side report can still stale the packet after the child's run ended.
     const out = commit(d, { id: child.id, agent: OWNER_ACTOR }, 'beef123');

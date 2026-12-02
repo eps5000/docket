@@ -19,7 +19,8 @@
  * **Gates before Review or Done** (`release_gates`), on the Release ticket or
  * the epic: every other ticket Done, canceled or moved out; no open bugs; no
  * unsettled known gaps or partial exits in the epic; its own checklist (work
- * steps and agent checks) done; every ticket added mid-flight has a reason
+ * steps and agent checks) done at Done; Review allows open steps and checks
+ * marked after_review; every ticket added mid-flight has a reason
  * (DKT-60 FR-402); the epic's postmortem is set and answers every planning
  * miss (FR-404).
  *
@@ -221,6 +222,7 @@ export function releaseGates(
   db: Db,
   item: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
   settlingPartialRunId?: string,
+  to: 'review' | 'done' = 'done',
 ): FailedGate[] {
   const epic = gatedEpicOf(db, item);
   if (!epic) return [];
@@ -266,10 +268,15 @@ export function releaseGates(
     });
   }
 
-  const steps = currentSteps(db, item.id).filter(
-    (s) => s.state !== 'done' && s.state !== 'skipped',
+  const steps =
+    to === 'review'
+      ? []
+      : currentSteps(db, item.id).filter((s) => s.state !== 'done' && s.state !== 'skipped');
+  const checks = checkRows(db, item.id).filter(
+    (c) =>
+      (c.state !== 'pass' && c.state !== 'skipped' && (to === 'done' || !c.after_review)) ||
+      (to === 'done' && c.after_review === 1 && c.state === 'skipped' && !c.evidence?.trim()),
   );
-  const checks = checkRows(db, item.id).filter((c) => c.state !== 'pass' && c.state !== 'skipped');
   if (steps.length + checks.length > 0) {
     failed.push({
       gate: 'checklist',
@@ -357,7 +364,7 @@ export function assertReleaseClear(
   item: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
   to: 'review' | 'done',
 ): void {
-  const failed = releaseGates(db, item);
+  const failed = releaseGates(db, item, undefined, to);
   if (failed.length > 0) throw releaseGatesError(item, failed, to);
 }
 
