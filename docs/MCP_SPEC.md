@@ -461,7 +461,7 @@ type Resource = { id: string; kind: 'process'|'dev_server'|'session'|'container'
 // POST /api/resource-register/:id/receipt: same request_key, typed identity,
 //   optional dispatch_id, observed_at and measure_bytes. This local-trust
 //   client route records declared custody only. Exact requires a separately
-//   authenticated host helper path (DKT-175); a client field cannot assert it.
+//   authenticated host helper path; a client field cannot assert it.
 // POST /api/resource-register/:id/outcome: unknown; failed requires the
 //   authenticated host capability, not a local-trust client assertion.
 // POST /api/resource-register/:id/renew: new request_key, lease_seconds,
@@ -471,6 +471,25 @@ type Resource = { id: string; kind: 'process'|'dev_server'|'session'|'container'
 //   old holder's release and the same incarnation is required to finish it.
 // POST /api/resource-register/:id/release: request_key. Exact release requires
 //   a verified host receipt. Expiry only requests fresh recheck, never cleanup.
+// DKT-175 host capability routes (never MCP):
+// GET /api/resource-register/host-list: the paged register read under the
+//   host capability, including in protected mode, for exact reconciliation.
+// POST /api/resource-register/host-intents: the same intent body, bound to a live run;
+//   created=true only on the first durable request, so a lost local ledger cannot relaunch it.
+// POST /api/resource-register/:id/host-receipt: request_key, typed identity,
+//   dispatch_id?, observed_at, measure_bytes?, old_holder_released? for transfers.
+// POST /api/resource-register/:id/host-outcome: request_key, failed|unknown;
+//   failed can settle a stale pending transfer without changing exact ownership.
+// POST /api/resource-register/:id/host-renew: request_key, lease_seconds, observed_at.
+// POST /api/resource-register/:id/host-release: request_key.
+// All host mutations require X-Docket-Host-Capability matching the configured
+// DOCKET_HOST_RECEIPT_KEY (at least 32 characters); absent or invalid fails 403.
+// The key is never a body, event, response or MCP field.
+// GET /api/resource-register/coverage returns rows of {kind,source,observed_at|null,
+//   complete,unmatched_count,next_actor,held}. Missing, incomplete, stale or
+//   unmatched observations stay held and have no invented ticket/run identity.
+// POST /api/resource-register/coverage/host-observation takes the same fields
+//   without held; it requires the host capability and an observation within 5m.
 type Question = { id: string; text: string; asked_at: string; answer: string|null; answered_at: string|null };
 type DocKind = 'planning'|'packet_attachment'|'import_report'|'brief'|'other';   // 'brief' is written only by claim_lead/start_run; put_document accepts planning|packet_attachment|other
 type DocVersionRef = { document_version_id: string; version_no: number; mime: string; size: number; sha256: string; created_at: string; created_by: string };

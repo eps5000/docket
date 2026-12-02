@@ -7,6 +7,7 @@ import {
   registerHostReceiptBody,
   type RegisterIdentity,
   type RegisterHostReceipt,
+  type RegisterCoverage,
   type RegisterRow,
   type RouteBody,
   type RouteQuery,
@@ -156,11 +157,17 @@ function rawIdentity(r: Raw): RegisterIdentity | null {
 }
 
 export interface ResourceRegisterService {
+  coverageList(read: ReadContext): { rows: RegisterCoverage[] };
+  hostCoverage(
+    w: WriteContext,
+    input: RouteBody<'resourceRegister.hostCoverage'>,
+  ): { rows: RegisterCoverage[] };
   list(
     read: ReadContext,
     query: RouteQuery<'resourceRegister.list'>,
   ): { rows: RegisterRow[]; next_cursor: string | null };
   intent(w: WriteContext, input: Intent): RegisterRow;
+  hostIntent(w: WriteContext, input: Intent): { resource: RegisterRow; created: boolean };
   clientReceipt(w: WriteContext, id: string, input: Receipt): RegisterRow;
   /** Future DKT-175 authenticated host capability only. Never bind this to an ordinary API/MCP field. */
   hostReceipt(w: WriteContext, id: string, input: HostReceipt): RegisterRow;
@@ -330,6 +337,81 @@ export function createResourceRegisterService(): ResourceRegisterService {
     return view(current, w.now);
   };
   return {
+    coverageList(read) {
+      const rows = read.db.sqlite
+        .prepare(
+          "SELECT value FROM settings WHERE key LIKE 'resource_register_coverage:%' ORDER BY key LIMIT 36",
+        )
+        .all() as { value: string }[];
+      const seen = rows.map(({ value }) => {
+        const record = JSON.parse(value) as Omit<RegisterCoverage, 'held'>;
+        return {
+          ...record,
+          held:
+            !record.complete ||
+            record.unmatched_count > 0 ||
+            !record.observed_at ||
+            Date.parse(read.now) - Date.parse(record.observed_at) > 10 * 60_000,
+        };
+      });
+      const kinds = ['worktree', 'worker', 'process', 'port', 'container', 'temp_dir'] as const;
+      const sources = ['orca', 'orca', 'process', 'port', 'docker', 'filesystem'] as const;
+      return {
+        rows: [
+          ...seen,
+          ...kinds.flatMap((kind, i) =>
+            seen.some((r) => r.kind === kind)
+              ? []
+              : [
+                  {
+                    kind,
+                    source: sources[i]!,
+                    observed_at: null,
+                    complete: false,
+                    unmatched_count: 0,
+                    next_actor:
+                      kind === 'worker' ? ('coordinator' as const) : ('producer' as const),
+                    held: true,
+                  },
+                ],
+          ),
+        ],
+      };
+    },
+    hostCoverage(w, input) {
+      const key = `resource_register_coverage:${input.kind}:${input.source}`;
+      const existing = w.db.sqlite.prepare('SELECT value FROM settings WHERE key = ?').get(key) as
+        { value: string } | undefined;
+      if (Math.abs(Date.parse(w.now) - Date.parse(input.observed_at)) > 5 * 60_000)
+        throw new ToolError(
+          'conflict',
+          'Coverage observation is stale or future-dated. Read the host again.',
+        );
+      if (
+        existing &&
+        (JSON.parse(existing.value) as { observed_at: string }).observed_at > input.observed_at
+      )
+        throw new ToolError(
+          'conflict',
+          'A newer coverage observation already exists. Read the host again.',
+        );
+      if (existing && existing.value === JSON.stringify(input))
+        return this.coverageList({ ...w, actor: w.actor } as ReadContext);
+      if (existing) w.update('settings', key, { value: input });
+      else w.insert('settings', { key, value: input });
+      w.event({
+        type: 'resource.register_changed',
+        summary: `Resource coverage ${input.kind}: ${input.complete && input.unmatched_count === 0 ? 'observed' : 'held'}`,
+        data: {
+          action: 'coverage',
+          kind: input.kind,
+          source: input.source,
+          unmatched_count: input.unmatched_count,
+          complete: input.complete,
+        },
+      });
+      return this.coverageList({ ...w, actor: w.actor } as ReadContext);
+    },
     list(read, query) {
       const limit = query.limit;
       // Legacy rows are a read projection. Their client-supplied locator/workspace JSON never
@@ -449,6 +531,12 @@ export function createResourceRegisterService(): ResourceRegisterService {
       const current = row(w.db, id);
       event(w, current, 'intent');
       return view(current, w.now);
+    },
+    hostIntent(w, input) {
+      const existing = w.db.sqlite
+        .prepare('SELECT 1 FROM resource_register WHERE request_key = ?')
+        .get(input.request_key);
+      return { resource: this.intent(w, input), created: !existing };
     },
     clientReceipt: (w, id, input) => receipt(w, id, input, false),
     hostReceipt: (w, id, input) => receipt(w, id, input, true),

@@ -51,8 +51,10 @@ export type ApiGroup = (typeof API_GROUPS)[number];
  * - `token`: `GET /install/:token` only: no session, CSRF or bearer; the
  *   single-use token in the path is the credential (checked by the handler),
  *   behind the app's Host and Origin guards (loopback only; decision 29).
+ * - `host`: DKT-175 resource register host routes, guarded by a separate
+ *   capability header before parsing or mutation, with no owner session.
  */
-export type ApiAuth = 'session' | 'none' | 'bearer' | 'token';
+export type ApiAuth = 'session' | 'none' | 'bearer' | 'token' | 'host';
 
 /**
  * - `json`: a JSON body checked against `schema`;

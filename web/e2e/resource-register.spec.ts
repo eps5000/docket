@@ -85,7 +85,8 @@ test('resource register: navigation, coverage, keyboard, themes and narrow layou
   await page.getByRole('link', { name: 'Resource register' }).click();
   await expect(page).toHaveURL(/\/resources$/);
   await expect(page.locator('[data-resource-row]')).toHaveCount(4);
-  await expect(page.getByText('Unmanaged creation coverage: not reported yet')).toBeVisible();
+  await expect(page.locator('[data-coverage-row]')).toHaveCount(6);
+  await expect(page.locator('[data-coverage-row="worktree-orca"]')).toContainText('Held');
   await expect(page.locator('[data-resource-row="held"]')).toContainText('Held');
   await expect(page.locator('[data-resource-row="stale"]')).toContainText('Stale');
   await expect(page.locator('[data-resource-register]')).not.toContainText('C:\\private\\token');

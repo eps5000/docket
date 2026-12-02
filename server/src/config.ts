@@ -18,6 +18,8 @@ export interface Config {
   dataDir: string;
   /** DOCKET_TOKEN, when set. Otherwise the token lives in `paths.agentToken`. */
   tokenFromEnv: string | null;
+  /** Optional host helper capability. Without it exact HTTP receipts are refused. */
+  hostReceiptKey: string | null;
   port: number;
   allowedHosts: string[];
   liveWindowMs: number;
@@ -163,6 +165,7 @@ export const DEFAULTS = {
 export const SETTING_NAMES = [
   ...(Object.keys(DEFAULTS) as (keyof typeof DEFAULTS)[]),
   'DOCKET_TOKEN',
+  'DOCKET_HOST_RECEIPT_KEY',
   'DOCKET_SEED',
   'DOCKET_SEED_STRESS',
   'DOCKET_PUSH_ROOT',
@@ -347,6 +350,7 @@ export function loadConfig(
   return {
     dataDir,
     tokenFromEnv: env(source, 'DOCKET_TOKEN') ?? null,
+    hostReceiptKey: env(source, 'DOCKET_HOST_RECEIPT_KEY') ?? null,
     port,
     allowedHosts,
     liveWindowMs: parseDuration(get('DOCKET_LIVE_WINDOW'), 'DOCKET_LIVE_WINDOW'),
@@ -479,6 +483,6 @@ export class SecretStore {
 
   /** Values the write path rejects if they appear in any text. */
   known(): string[] {
-    return [this.token, this.key];
+    return [this.token, this.key, this.config.hostReceiptKey].filter((key): key is string => !!key);
   }
 }

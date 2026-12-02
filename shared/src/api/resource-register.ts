@@ -145,6 +145,21 @@ const registerRow = z.object({
 export type RegisterRow = z.infer<typeof registerRow>;
 const rowResponse = z.object({ mutation_id: z.string(), resource: registerRow });
 const listResponse = z.object({ rows: z.array(registerRow), next_cursor: z.string().nullable() });
+export const registerCoverageBody = input({
+  kind: z.enum(MANAGED_REGISTER_KINDS),
+  source: z.enum(['orca', 'git', 'process', 'port', 'docker', 'filesystem']),
+  observed_at: iso,
+  complete: z.boolean(),
+  unmatched_count: z.number().int().min(0).max(10000),
+  next_actor: z.enum(['coordinator', 'producer']),
+});
+export type RegisterCoverage = Omit<z.infer<typeof registerCoverageBody>, 'observed_at'> & {
+  observed_at: string | null;
+  held: boolean;
+};
+const coverageResponse = z.object({
+  rows: z.array(registerCoverageBody.extend({ observed_at: iso.nullable(), held: z.boolean() })),
+});
 export const resourceRegisterRoutes = {
   'resourceRegister.list': route({
     method: 'GET',
@@ -162,6 +177,42 @@ export const resourceRegisterRoutes = {
     body: null,
     response: json(listResponse),
   }),
+  'resourceRegister.hostList': route({
+    method: 'GET',
+    path: '/api/resource-register/host-list',
+    group: 'recovery',
+    auth: 'host',
+    params: noInput,
+    query: input({
+      item_id: z.string().optional(),
+      run_id: z.string().optional(),
+      kind: z.enum(REGISTER_KINDS).optional(),
+      state: z.enum(REGISTER_STATES).optional(),
+      limit: queryInt(1, 100).default(50),
+      cursor: z.string().optional(),
+    }),
+    body: null,
+    response: json(listResponse),
+  }),
+  'resourceRegister.coverage': route({
+    method: 'GET',
+    path: '/api/resource-register/coverage',
+    group: 'recovery',
+    params: noInput,
+    query: noInput,
+    body: null,
+    response: json(coverageResponse),
+  }),
+  'resourceRegister.hostCoverage': route({
+    method: 'POST',
+    path: '/api/resource-register/coverage/host-observation',
+    group: 'recovery',
+    auth: 'host',
+    params: noInput,
+    query: noInput,
+    body: registerCoverageBody,
+    response: json(coverageResponse),
+  }),
   'resourceRegister.intent': route({
     method: 'POST',
     path: '/api/resource-register/intents',
@@ -170,6 +221,16 @@ export const resourceRegisterRoutes = {
     query: noInput,
     body: registerIntentBody,
     response: json(rowResponse),
+  }),
+  'resourceRegister.hostIntent': route({
+    method: 'POST',
+    path: '/api/resource-register/host-intents',
+    group: 'recovery',
+    auth: 'host',
+    params: noInput,
+    query: noInput,
+    body: registerIntentBody,
+    response: json(rowResponse.extend({ created: z.boolean() })),
   }),
   'resourceRegister.receipt': route({
     method: 'POST',
@@ -211,6 +272,46 @@ export const resourceRegisterRoutes = {
     method: 'POST',
     path: '/api/resource-register/:id/release',
     group: 'recovery',
+    params: idParams,
+    query: noInput,
+    body: registerReleaseBody,
+    response: json(rowResponse),
+  }),
+  'resourceRegister.hostReceipt': route({
+    method: 'POST',
+    path: '/api/resource-register/:id/host-receipt',
+    group: 'recovery',
+    auth: 'host',
+    params: idParams,
+    query: noInput,
+    body: registerHostReceiptBody,
+    response: json(rowResponse),
+  }),
+  'resourceRegister.hostOutcome': route({
+    method: 'POST',
+    path: '/api/resource-register/:id/host-outcome',
+    group: 'recovery',
+    auth: 'host',
+    params: idParams,
+    query: noInput,
+    body: registerOutcomeBody,
+    response: json(rowResponse),
+  }),
+  'resourceRegister.hostRenew': route({
+    method: 'POST',
+    path: '/api/resource-register/:id/host-renew',
+    group: 'recovery',
+    auth: 'host',
+    params: idParams,
+    query: noInput,
+    body: registerRenewBody,
+    response: json(rowResponse),
+  }),
+  'resourceRegister.hostRelease': route({
+    method: 'POST',
+    path: '/api/resource-register/:id/host-release',
+    group: 'recovery',
+    auth: 'host',
     params: idParams,
     query: noInput,
     body: registerReleaseBody,

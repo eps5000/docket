@@ -9,6 +9,8 @@
  */
 const READ_TIMEOUT_MS = 15_000;
 const POST_TIMEOUT_MS = 30_000;
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 export class DocketError extends Error {
   constructor(code, status = null, retryAfterMs = null) {
@@ -34,7 +36,15 @@ const failure = (response) => {
   return new DocketError(code, response.status, retryAfter(response));
 };
 
-export function createDocket({ baseUrl, fetchImpl = fetch }) {
+export const hostKeyPath = () =>
+  process.env.DOCKET_SYNC_HOST_KEY_FILE ??
+  (process.env.DOCKET_SYNC_HOME
+    ? join(process.env.DOCKET_SYNC_HOME, 'host-capability')
+    : process.env.LOCALAPPDATA
+      ? join(process.env.LOCALAPPDATA, 'docket-sync', 'host-capability')
+      : null);
+
+export function createDocket({ baseUrl, fetchImpl = fetch, hostKeyFile = hostKeyPath() }) {
   const root = baseUrl.replace(/\/+$/, '');
 
   const call = async (path, { signal, timeoutMs, ...init }) => {
@@ -56,12 +66,40 @@ export function createDocket({ baseUrl, fetchImpl = fetch }) {
     }
   };
 
-  const get = async (path, { signal } = {}) => {
+  const hostHeaders = async () => {
+    if (!hostKeyFile) throw new DocketError('host_capability_absent');
+    let key;
+    try {
+      key = (await readFile(hostKeyFile, 'utf8')).trim();
+    } catch {
+      throw new DocketError('host_capability_unreadable');
+    }
+    if (key.length < 32) throw new DocketError('host_capability_invalid');
+    return { 'x-docket-host-capability': key };
+  };
+  const get = async (path, { signal, host = false } = {}) => {
     if (!path.startsWith('/api/')) throw new DocketError('bad_path');
     const response = await call(path, {
       signal,
       timeoutMs: READ_TIMEOUT_MS,
-      headers: { accept: 'application/json' },
+      headers: { accept: 'application/json', ...(host ? await hostHeaders() : {}) },
+    });
+    if (!response.ok) throw failure(response);
+    return readJson(response);
+  };
+
+  const writeJson = async (path, body, { signal, host = false } = {}) => {
+    if (!path.startsWith('/api/resource-register/')) throw new DocketError('bad_path');
+    const headers = { accept: 'application/json', 'content-type': 'application/json' };
+    if (host) {
+      Object.assign(headers, await hostHeaders());
+    }
+    const response = await call(path, {
+      signal,
+      timeoutMs: POST_TIMEOUT_MS,
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
     });
     if (!response.ok) throw failure(response);
     return readJson(response);
@@ -114,6 +152,31 @@ export function createDocket({ baseUrl, fetchImpl = fetch }) {
       return readJson(response);
     },
 
-    reader: () => ({ get }),
+    reader: () => ({
+      get,
+      hostList: (query, opts) =>
+        get(`/api/resource-register/host-list?${query}`, { ...opts, host: true }),
+      intent: async (body, opts) =>
+        await writeJson('/api/resource-register/host-intents', body, { ...opts, host: true }),
+      hostReceipt: async (id, body, opts) =>
+        (
+          await writeJson(`/api/resource-register/${encodeURIComponent(id)}/host-receipt`, body, {
+            ...opts,
+            host: true,
+          })
+        ).resource,
+      hostOutcome: async (id, body, opts) =>
+        (
+          await writeJson(`/api/resource-register/${encodeURIComponent(id)}/host-outcome`, body, {
+            ...opts,
+            host: true,
+          })
+        ).resource,
+      hostCoverage: async (body, opts) =>
+        writeJson('/api/resource-register/coverage/host-observation', body, {
+          ...opts,
+          host: true,
+        }),
+    }),
   };
 }
