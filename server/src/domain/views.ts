@@ -2508,9 +2508,13 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
           )
           .all(label.id) as ItemRow[]
       ).sort((a, b) => compareIds(a.id, b.id));
-      const summaries = summarize(
-        { db: r.db, windows: windows(), now: r.now, index: new BlockIndex(r.db) },
-        rows,
+      const index = new BlockIndex(r.db);
+      const kinds = waitKindsOf(r.db, r.now, index, deps.config);
+      const summaries = summarize({ db: r.db, windows: windows(), now: r.now, index }, rows).map(
+        (item) => {
+          const wait = kinds.of(item.id);
+          return wait ? { ...item, wait } : item;
+        },
       );
       const epicIds = [...new Set(rows.map((i) => i.epic_id ?? (i.type === 'Epic' ? i.id : null)))];
       const epicTitles = new Map(
