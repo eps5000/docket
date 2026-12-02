@@ -209,6 +209,32 @@ export const RESOURCE_KINDS = [
 ] as const;
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
 
+/** DKT-174: managed host resources and conservative legacy projections. */
+export const REGISTER_KINDS = [
+  'worktree',
+  'worker',
+  'process',
+  'port',
+  'container',
+  'temp_dir',
+  'dev_server',
+  'session',
+  'other',
+] as const;
+export const MANAGED_REGISTER_KINDS = [
+  'worktree',
+  'worker',
+  'process',
+  'port',
+  'container',
+  'temp_dir',
+] as const;
+export type RegisterKind = (typeof REGISTER_KINDS)[number];
+export const REGISTER_STATES = ['pending', 'active', 'unknown', 'failed', 'released'] as const;
+export type RegisterState = (typeof REGISTER_STATES)[number];
+export const REGISTER_CUSTODY = ['exact', 'declared', 'held'] as const;
+export type RegisterCustody = (typeof REGISTER_CUSTODY)[number];
+
 export const RESOURCE_KIND_LABELS: Record<ResourceKind, string> = {
   process: 'process',
   dev_server: 'dev server',
@@ -697,6 +723,7 @@ export const EVENT_TYPES = [
   'run.unpushed_handled',
   'resource.declared',
   'resource.released',
+  'resource.register_changed',
   // Review
   'packet.submitted',
   'packet.stale',

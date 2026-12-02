@@ -144,6 +144,7 @@ import type { SplitInput } from './split.js';
 import type { DigestService } from './digest.js';
 import type { FoundProblem, ProblemsService } from './problems.js';
 import type { SyncService } from './sync.js';
+import type { ResourceRegisterService } from './resource-register.js';
 import type {
   ConfirmGrantInput,
   reserveGrant,
@@ -1301,6 +1302,8 @@ export interface Services {
   problems: ProblemsService;
   /** Decision 49: the host collector's ingest and the GitHub connection (sync.ts). */
   sync: SyncService;
+  /** DKT-174: durable intent, receipt and lease record. */
+  resourceRegister: ResourceRegisterService;
   /** DKT-100: the owner's update request and the host updater's reports (updater.ts). */
   updater: UpdaterService;
   /** DKT-153: the owner's planning request on an epic (epic-planning.ts). */

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c40b23ed-13fe-4a09-acac-d585b620289e",
+  "id": "f2770d4c-fdcd-4250-aeda-01a016498cee",
   "prevId": "29400165-fed9-4f32-a64c-290e22d7cc74",
   "tables": {
     "acceptance_criteria": {
@@ -3809,9 +3809,9 @@
         }
       },
       "indexes": {
-        "owner_grant_uses_run_idempotency": {
-          "name": "owner_grant_uses_run_idempotency",
-          "columns": ["run_id", "idempotency_key"],
+        "owner_grant_uses_idempotency": {
+          "name": "owner_grant_uses_idempotency",
+          "columns": ["grant_id", "idempotency_key"],
           "isUnique": true
         },
         "owner_grant_uses_status": {
@@ -5530,41 +5530,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "asking_session_id": {
-          "name": "asking_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "asking_client": {
-          "name": "asking_client",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "successor_session_id": {
-          "name": "successor_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "successor_client": {
-          "name": "successor_client",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "successor_reviewed_at": {
-          "name": "successor_reviewed_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "text": {
           "name": "text",
           "type": "text",
@@ -6173,6 +6138,465 @@
         "resolutions_decided": {
           "name": "resolutions_decided",
           "value": "(\"state\" IN ('open', 'superseded')) = (\"decided_at\" IS NULL)"
+        }
+      }
+    },
+    "resource_register": {
+      "name": "resource_register",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "request_key": {
+          "name": "request_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "request_hash": {
+          "name": "request_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "custody": {
+          "name": "custody",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "item_id": {
+          "name": "item_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "pending_transfer_key": {
+          "name": "pending_transfer_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "dispatch_id": {
+          "name": "dispatch_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "host_id": {
+          "name": "host_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "identity_key": {
+          "name": "identity_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "identity": {
+          "name": "identity",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "receipt_boundary": {
+          "name": "receipt_boundary",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "lease_holder": {
+          "name": "lease_holder",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "lease_expires_at": {
+          "name": "lease_expires_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "observed_at": {
+          "name": "observed_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "observation_source": {
+          "name": "observation_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "measure_bytes": {
+          "name": "measure_bytes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "measure_at": {
+          "name": "measure_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "hold_reason": {
+          "name": "hold_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "released_at": {
+          "name": "released_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "resource_register_request": {
+          "name": "resource_register_request",
+          "columns": ["request_key"],
+          "isUnique": true
+        },
+        "resource_register_identity": {
+          "name": "resource_register_identity",
+          "columns": ["identity_key"],
+          "isUnique": true
+        },
+        "resource_register_item": {
+          "name": "resource_register_item",
+          "columns": ["item_id"],
+          "isUnique": false
+        },
+        "resource_register_run": {
+          "name": "resource_register_run",
+          "columns": ["run_id"],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "resource_register_item_id_items_id_fk": {
+          "name": "resource_register_item_id_items_id_fk",
+          "tableFrom": "resource_register",
+          "tableTo": "items",
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "resource_register_run_id_runs_id_fk": {
+          "name": "resource_register_run_id_runs_id_fk",
+          "tableFrom": "resource_register",
+          "tableTo": "runs",
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "resource_register_kind": {
+          "name": "resource_register_kind",
+          "value": "\"kind\" IN ('worktree', 'worker', 'process', 'port', 'container', 'temp_dir', 'dev_server', 'session', 'other')"
+        },
+        "resource_register_state": {
+          "name": "resource_register_state",
+          "value": "\"state\" IN ('pending', 'active', 'unknown', 'failed', 'released')"
+        },
+        "resource_register_custody": {
+          "name": "resource_register_custody",
+          "value": "\"custody\" IN ('exact', 'declared', 'held')"
+        },
+        "resource_register_request_len": {
+          "name": "resource_register_request_len",
+          "value": "length(\"request_key\") BETWEEN 8 AND 100"
+        },
+        "resource_register_host_len": {
+          "name": "resource_register_host_len",
+          "value": "length(\"host_id\") BETWEEN 1 AND 80"
+        }
+      }
+    },
+    "resource_renewal_requests": {
+      "name": "resource_renewal_requests",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "resource_id": {
+          "name": "resource_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "request_key": {
+          "name": "request_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "request_hash": {
+          "name": "request_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "lease_expires_at": {
+          "name": "lease_expires_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "resource_renewal_request_key": {
+          "name": "resource_renewal_request_key",
+          "columns": ["request_key"],
+          "isUnique": true
+        },
+        "resource_renewal_resource": {
+          "name": "resource_renewal_resource",
+          "columns": ["resource_id"],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "resource_renewal_requests_resource_id_resource_register_id_fk": {
+          "name": "resource_renewal_requests_resource_id_resource_register_id_fk",
+          "tableFrom": "resource_renewal_requests",
+          "tableTo": "resource_register",
+          "columnsFrom": ["resource_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "resource_transfer_requests": {
+      "name": "resource_transfer_requests",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "resource_id": {
+          "name": "resource_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "request_key": {
+          "name": "request_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "request_hash": {
+          "name": "request_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "from_run_id": {
+          "name": "from_run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "target_run_id": {
+          "name": "target_run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "lease_seconds": {
+          "name": "lease_seconds",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "resource_transfer_request_key": {
+          "name": "resource_transfer_request_key",
+          "columns": ["request_key"],
+          "isUnique": true
+        },
+        "resource_transfer_resource": {
+          "name": "resource_transfer_resource",
+          "columns": ["resource_id"],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "resource_transfer_requests_resource_id_resource_register_id_fk": {
+          "name": "resource_transfer_requests_resource_id_resource_register_id_fk",
+          "tableFrom": "resource_transfer_requests",
+          "tableTo": "resource_register",
+          "columnsFrom": ["resource_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "resource_transfer_requests_from_run_id_runs_id_fk": {
+          "name": "resource_transfer_requests_from_run_id_runs_id_fk",
+          "tableFrom": "resource_transfer_requests",
+          "tableTo": "runs",
+          "columnsFrom": ["from_run_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "resource_transfer_requests_target_run_id_runs_id_fk": {
+          "name": "resource_transfer_requests_target_run_id_runs_id_fk",
+          "tableFrom": "resource_transfer_requests",
+          "tableTo": "runs",
+          "columnsFrom": ["target_run_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "resource_transfer_state": {
+          "name": "resource_transfer_state",
+          "value": "\"state\" IN ('pending', 'unknown', 'failed', 'completed')"
         }
       }
     },
