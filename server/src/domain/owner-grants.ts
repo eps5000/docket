@@ -1,5 +1,5 @@
 /** Typed owner authority. Decision prose and agent notes never become grants. */
-import { ToolError, type OwnerGrant } from '@docket/shared';
+import { ToolError, type GrantHistoryRow, type OwnerGrant } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import type { ReadContext } from './contracts.js';
 import { newId } from './ids.js';
@@ -221,6 +221,94 @@ export function applicableGrants(r: ReadContext, itemId: string): OwnerGrant[] {
   return rows
     .filter((row) => row.expires_at > r.now && sourceValid(r.db, row))
     .map((row) => view(r.db, row));
+}
+
+/** Owner-only history projection. It intentionally excludes target, outcome, choices and receipts. */
+export function grantHistory(
+  r: ReadContext,
+  itemId: string,
+  cursor?: string,
+): { grants: GrantHistoryRow[]; next_cursor: string | null } {
+  if (r.actor.kind !== 'owner')
+    throw new ToolError('forbidden', 'Only the owner can inspect grant history.');
+  const item = requireItem(r.db, itemId);
+  let before: { at: string; id: string } | null = null;
+  if (cursor) {
+    try {
+      const parsed: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        typeof (parsed as { at?: unknown }).at !== 'string' ||
+        typeof (parsed as { id?: unknown }).id !== 'string'
+      )
+        throw new Error('cursor');
+      before = parsed as { at: string; id: string };
+    } catch {
+      throw new ToolError('validation', 'Invalid grant history cursor. Reload the first page.');
+    }
+  }
+  const matched = r.db.sqlite
+    .prepare(
+      `
+    SELECT g.* FROM owner_grants g
+    WHERE g.project_key = ?
+      AND (g.scope_kind = 'project' OR g.scope_id = ? OR
+        (g.scope_kind = 'epic' AND g.scope_id = ? AND
+          EXISTS (SELECT 1 FROM json_each(g.descendants) WHERE value = ?)))
+      AND (? IS NULL OR g.confirmed_at < ? OR (g.confirmed_at = ? AND g.id < ?))
+    ORDER BY g.confirmed_at DESC, g.id DESC LIMIT 101
+  `,
+    )
+    .all(
+      item.project_key,
+      item.id,
+      item.epic_id,
+      item.id,
+      before?.at ?? null,
+      before?.at ?? '',
+      before?.at ?? '',
+      before?.id ?? '',
+    ) as GrantRow[];
+  const page = matched.slice(0, 100);
+  return {
+    grants: page.map((row) => {
+      const status =
+        row.status !== 'active'
+          ? row.status
+          : !sourceValid(r.db, row)
+            ? 'invalid_source'
+            : row.expires_at <= r.now
+              ? 'expired'
+              : 'active';
+      return {
+        id: row.id,
+        version: row.version,
+        status,
+        reason:
+          status === 'invalid_source' ? 'source_changed' : status === 'active' ? 'current' : status,
+        scope: { kind: row.scope_kind, id: row.scope_id },
+        source_kind: row.source_kind,
+        source_ref: row.source_ref,
+        source_event_seq: row.source_event_seq,
+        source_version: row.source_version,
+        max_uses: row.max_uses,
+        uses_taken: usedCount(r.db, row.id),
+        expires_at: row.expires_at,
+        confirmed_at: row.confirmed_at,
+        supersedes_id: row.supersedes_id,
+      };
+    }),
+    next_cursor:
+      matched.length > 100 && page.length
+        ? Buffer.from(
+            JSON.stringify({
+              at: page[page.length - 1]!.confirmed_at,
+              id: page[page.length - 1]!.id,
+            }),
+          ).toString('base64url')
+        : null,
+  };
 }
 
 export function rejectedGrants(

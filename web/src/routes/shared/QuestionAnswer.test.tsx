@@ -85,6 +85,24 @@ const open = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('the answer dialog', () => {
+  it('shows the typed uncovered boundary before the owner sends an answer', async () => {
+    const user = setup({
+      ...form,
+      gap: {
+        kind: 'non_action',
+        category: 'product_behavior',
+        choice: 'release timing',
+        boundary: 'The recorded plan does not set a date.',
+      },
+    });
+    const dialog = within(await open(user));
+    expect(dialog.getByText(/Uncovered choice: release timing/).textContent).toContain(
+      'The recorded plan does not set a date.',
+    );
+    expect(
+      dialog.getByText(/Easy to compare, but people must work out their portion/),
+    ).toBeTruthy();
+  });
   it('shows the background, why it matters, each option and what happens', async () => {
     const user = setup();
     const dialog = within(await open(user));
@@ -178,5 +196,27 @@ describe('RecommendedLine', () => {
     render(<RecommendedLine form={form} />);
     expect(screen.getByText('Recommended')).toBeTruthy();
     expect(screen.getByText(/Per serving/)).toBeTruthy();
+  });
+
+  it('shows only a validated typed uncovered boundary and every option consequence', () => {
+    const typed: QuestionForm = {
+      ...form,
+      gap: {
+        kind: 'action',
+        operation: 'deploy',
+        target: 'service',
+        environment: 'dev',
+        role: 'implementer',
+        uncovered_field: 'use limit',
+      },
+    };
+    render(<RecommendedLine form={typed} />);
+    expect(screen.getByText(/Uncovered field: use limit/).textContent).toContain(
+      'deploy on service in dev as implementer',
+    );
+    const options = screen.getByRole('list', { name: 'Option effects and downsides' });
+    expect(options.querySelectorAll('li')).toHaveLength(2);
+    expect(options.textContent).toContain('people must work out their portion');
+    expect(options.textContent).toContain('portions differ between recipes');
   });
 });

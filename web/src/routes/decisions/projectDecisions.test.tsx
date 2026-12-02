@@ -13,7 +13,7 @@ import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DecisionRecord } from '@docket/shared';
+import type { DecisionRecord, GrantHistoryRow, OwnerGrant } from '@docket/shared';
 import { createAppQueryClient } from '../../app/queryClient';
 import { appRoutes } from '../../app/router';
 import { ShellStateProvider } from '../../app/ShellState';
@@ -21,6 +21,7 @@ import { STORAGE_KEYS } from '../../lib/persistence';
 import { toasts } from '../../lib/undo';
 import { DecisionsPanel } from '../shared/DecisionsPanel';
 import { ProjectDecisionCards } from '../needs-you/ProjectDecisionCards';
+import { QuestionBanner } from '../items/ItemBanners';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -44,9 +45,15 @@ const rec = (id: string, over: Partial<DecisionRecord> = {}): DecisionRecord => 
 });
 
 let pageRecords: DecisionRecord[] = [];
+let grantRecords: OwnerGrant[] = [];
+let grantHistoryRows: GrantHistoryRow[] = [];
+let staleGrantSource = false;
 const calls: { method: string; path: string; body: unknown }[] = [];
 
 beforeEach(() => {
+  grantRecords = [];
+  grantHistoryRows = [];
+  staleGrantSource = false;
   toasts.reset();
   calls.length = 0;
   sessionStorage.clear();
@@ -84,6 +91,19 @@ beforeEach(() => {
       }
       if (route === '/api/decisions' && method === 'GET') {
         return json(200, { items: pageRecords, next_cursor: null });
+      }
+      if (route === '/api/grants' && method === 'GET') {
+        return json(200, { grants: grantRecords });
+      }
+      if (route === '/api/grants/history' && method === 'GET') {
+        return json(200, { grants: grantHistoryRows, next_cursor: null });
+      }
+      if (route === '/api/grants' && method === 'POST') {
+        if (staleGrantSource)
+          return json(409, {
+            error: { code: 'conflict', message: 'Source changed. Read it again.' },
+          });
+        return json(200, { mutation_id: 'mut_grant', grant: grantRecords[0] });
       }
       if (route === '/api/decisions' && method === 'POST') {
         return json(200, {
@@ -141,6 +161,263 @@ function renderAt(path: string) {
 
 const rowTitles = (root: HTMLElement) =>
   Array.from(root.querySelectorAll('.decrow .dt')).map((e) => e.textContent);
+
+const ownerSource = rec('dec_owner', {
+  authority: 'owner',
+  author: 'owner',
+  source_event_seq: 412,
+  scope: { kind: 'item', id: 'RCP-12' },
+  version: 3,
+});
+const grant = (over: Partial<OwnerGrant> = {}): OwnerGrant => ({
+  id: 'grt_1',
+  project: 'RCP',
+  scope: { kind: 'item', id: 'RCP-12' },
+  descendants: [],
+  source_event_seq: 412,
+  source_version: 3,
+  source_ref: 'dec_owner',
+  source_kind: 'decision',
+  operation: 'deploy',
+  target: 'service',
+  environment: 'dev',
+  role: 'implementer',
+  required_outcome: 'Healthy service',
+  red_lines: [{ operation: 'delete' }],
+  delegated_choices: ['rerun a local check'],
+  owner_only_choices: ['change host'],
+  max_uses: 2,
+  uses_taken: 1,
+  expires_at: '2099-01-01T00:00:00.000Z',
+  status: 'active',
+  supersedes_id: null,
+  confirmed_at: '2026-12-01T00:00:00.000Z',
+  version: 1,
+  ...over,
+});
+
+describe('source-pinned typed grants', () => {
+  const place = { kind: 'ticket' as const, project: 'RCP', id: 'RCP-12', epic: null };
+
+  it('a new agent provider keeps its decision agent-owned and leaves the owner grant unchanged', async () => {
+    grantRecords = [grant()];
+    const agentDecision = (author: string) =>
+      rec('dec_provider', {
+        scope: { kind: 'item', id: 'RCP-12' },
+        authority: 'agent',
+        author,
+        title: 'Routine provider choice',
+      });
+    const client = createAppQueryClient();
+    const view = (author: string) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <DecisionsPanel place={place} records={[ownerSource, agentDecision(author)]} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view('codex'));
+    await waitFor(() => expect(document.querySelector('[data-grant="grt_1"]')).toBeTruthy());
+    const owner = document.querySelector('[data-decision="dec_owner"]') as HTMLElement;
+    const agent = document.querySelector('[data-decision="dec_provider"]') as HTMLElement;
+    expect(within(owner).getByText('Owner')).toBeTruthy();
+    expect(within(owner).getByRole('button', { name: 'Prepare grant' })).toBeTruthy();
+    expect(within(agent).getByText('Agent · codex')).toBeTruthy();
+    rerender(view('claude'));
+    expect(within(agent).getByText('Agent · claude')).toBeTruthy();
+    expect(within(agent).queryByText('Owner')).toBeNull();
+    expect(within(agent).queryByRole('button', { name: 'Prepare grant' })).toBeNull();
+    expect(within(owner).getByText('Owner')).toBeTruthy();
+    expect(within(owner).getByRole('button', { name: 'Prepare grant' })).toBeTruthy();
+    expect(document.querySelector('[data-grant="grt_1"]')?.textContent).toContain(
+      'Active · grt_1 v1',
+    );
+    expect(document.querySelector('[data-grant="grt_1"]')?.textContent).toContain(
+      'Source: decision dec_owner',
+    );
+  });
+
+  it('keeps empty grant panels quiet and explains missing form fields on submit', async () => {
+    const user = userEvent.setup();
+    wrap(<DecisionsPanel place={place} records={[ownerSource]} />);
+    await waitFor(() => expect(screen.queryByText('Loading grant history…')).toBeNull());
+    expect(screen.queryByText('No active typed grants for this item.')).toBeNull();
+    expect(screen.queryByText('No confirmed grants recorded for this item.')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Prepare grant' }));
+    const review = screen.getByRole('button', { name: 'Review typed grant' });
+    expect(review).toHaveProperty('disabled', false);
+    await user.click(review);
+    expect(screen.getByRole('alert').textContent).toContain(
+      'Complete every exact field and choose a valid expiry.',
+    );
+  });
+
+  it('shows redacted owner history with status, reason, source and version', async () => {
+    grantHistoryRows = [
+      {
+        id: 'grt_older',
+        version: 2,
+        status: 'invalid_source',
+        reason: 'source_changed',
+        scope: { kind: 'item', id: 'RCP-12' },
+        source_kind: 'decision',
+        source_ref: 'dec_owner',
+        source_event_seq: 412,
+        source_version: 3,
+        max_uses: 2,
+        uses_taken: 1,
+        expires_at: '2099-01-01T00:00:00.000Z',
+        confirmed_at: '2026-12-01T00:00:00.000Z',
+        supersedes_id: null,
+      },
+    ];
+    wrap(<DecisionsPanel place={place} records={[]} />);
+    const history = await screen.findByLabelText('Grant history');
+    expect(history.textContent).toContain('grt_older · version 2 · invalid source');
+    expect(history.textContent).toContain('Source changed; grant no longer applies');
+    expect(history.textContent).toContain('event 412, version 3');
+    expect(history.textContent).not.toContain('private/path');
+  });
+
+  it('shows a proposed grant and sends the reviewed source/version and exact bounds', async () => {
+    const user = userEvent.setup();
+    grantRecords = [grant()];
+    wrap(<DecisionsPanel place={place} records={[ownerSource]} />);
+    expect(screen.getByText('Source event 412 · v3')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Prepare grant' }));
+    expect(screen.getByText('Proposed grant · no authority until you confirm it.')).toBeTruthy();
+    await user.type(screen.getByLabelText('Exact operation'), 'deploy');
+    await user.type(screen.getByLabelText('Exact target'), 'service');
+    await user.type(screen.getByLabelText('Environment'), 'dev');
+    await user.type(screen.getByLabelText('Role'), 'implementer');
+    await user.type(screen.getByLabelText('Required outcome'), 'Healthy service');
+    await user.type(
+      screen.getByLabelText('Red lines (one per line: operation | target | environment)'),
+      'delete',
+    );
+    await user.type(
+      screen.getByLabelText('Delegated routine choices (one per line)'),
+      'rerun a local check',
+    );
+    await user.type(screen.getByLabelText('Owner-only choices (one per line)'), 'change host');
+    await user.type(screen.getByLabelText('Expiry'), '2099-01-01T00:00');
+    await user.click(screen.getByRole('button', { name: 'Review typed grant' }));
+    expect(
+      screen.getByText(/Source event 412 · source version 3 · decision dec_owner/),
+    ).toBeTruthy();
+    expect(screen.getByText(/Use limit: 1 · Expires:/)).toBeTruthy();
+    expect(calls.filter((x) => x.method === 'POST' && x.path === '/api/grants')).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Confirm typed grant' }));
+    await waitFor(() =>
+      expect(
+        calls.find((x) => x.method === 'POST' && x.path === '/api/grants')?.body,
+      ).toMatchObject({
+        source_event_seq: 412,
+        source_version: 3,
+        source_ref: 'dec_owner',
+        operation: 'deploy',
+        target: 'service',
+        environment: 'dev',
+        role: 'implementer',
+        red_lines: [{ operation: 'delete' }],
+        delegated_choices: ['rerun a local check'],
+        owner_only_choices: ['change host'],
+        max_uses: 1,
+      }),
+    );
+  });
+
+  it('refuses a stale source without showing a confirmed result', async () => {
+    const user = userEvent.setup();
+    staleGrantSource = true;
+    wrap(<DecisionsPanel place={place} records={[ownerSource]} />);
+    await user.click(screen.getByRole('button', { name: 'Prepare grant' }));
+    await user.type(screen.getByLabelText('Exact operation'), 'deploy');
+    await user.type(screen.getByLabelText('Exact target'), 'service');
+    await user.type(screen.getByLabelText('Environment'), 'dev');
+    await user.type(screen.getByLabelText('Role'), 'implementer');
+    await user.type(screen.getByLabelText('Required outcome'), 'Healthy service');
+    await user.type(screen.getByLabelText('Expiry'), '2099-01-01T00:00');
+    await user.click(screen.getByRole('button', { name: 'Review typed grant' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm typed grant' }));
+    expect(await screen.findByText('Source changed. Read it again.')).toBeTruthy();
+    expect(screen.queryByText('Confirmed typed grant. Action-time checks still apply.')).toBeNull();
+  });
+
+  it('keeps unvalidated owner source unavailable and labels active grant limits', async () => {
+    grantRecords = [grant()];
+    wrap(
+      <DecisionsPanel
+        place={place}
+        records={[
+          rec('old', {
+            authority: 'owner',
+            author: 'owner',
+            source_event_seq: null,
+            scope: { kind: 'item', id: 'RCP-12' },
+          }),
+        ]}
+      />,
+    );
+    expect(screen.getByText('Source unavailable')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Prepare grant' })).toBeNull();
+    await waitFor(() => expect(document.querySelectorAll('[data-grant]')).toHaveLength(1));
+    expect(document.querySelector('[data-grant="grt_1"]')?.textContent).toContain('Active');
+    expect(document.querySelector('[data-grant="grt_1"]')?.textContent).toContain('Uses: 1 of 2');
+  });
+});
+
+it('keeps coordinator relay distinct from answer delivery', () => {
+  const question = {
+    id: 'q_1',
+    text: 'Choose the path?',
+    asked_at: '2026-12-01T00:00:00.000Z',
+    answer: 'Chose: wait',
+    answered_at: '2026-12-01T01:00:00.000Z',
+  };
+  const { rerender } = render(
+    <QuestionBanner
+      itemId="RCP-12"
+      question={question}
+      agent="codex"
+      unread={false}
+      links={{ blocks: [], blocked_by: [], relates: [] }}
+      status={{
+        question_id: 'q_1',
+        answered_at: question.answered_at,
+        coordinator: 'claude · coordinator',
+        relay_state: 'acknowledged',
+        relay_attempt_count: 1,
+        relay_acknowledged_at: '2026-12-01T01:01:00.000Z',
+        delivered_at: null,
+        read_by_agent_at: null,
+      }}
+    />,
+  );
+  expect(screen.getByText(/Coordinator: claude · coordinator/)).toBeTruthy();
+  expect(screen.getByText(/Coordinator relay acknowledged/)).toBeTruthy();
+  expect(screen.queryByText(/Answer delivered to the asking agent at/)).toBeNull();
+  rerender(
+    <QuestionBanner
+      itemId="RCP-12"
+      question={question}
+      agent="codex"
+      unread={false}
+      links={{ blocks: [], blocked_by: [], relates: [] }}
+      status={{
+        question_id: 'q_1',
+        answered_at: question.answered_at,
+        coordinator: 'claude · coordinator',
+        relay_state: 'acknowledged',
+        relay_attempt_count: 1,
+        relay_acknowledged_at: '2026-12-01T01:01:00.000Z',
+        delivered_at: '2026-12-01T01:02:00.000Z',
+        read_by_agent_at: '2026-12-01T01:02:00.000Z',
+      }}
+    />,
+  );
+  expect(screen.getByText(/Answer delivered to the asking agent at/)).toBeTruthy();
+});
 
 describe('ticket and epic Decisions: own scopes, project ones as one line', () => {
   const ticket = {

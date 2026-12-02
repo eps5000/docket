@@ -255,6 +255,7 @@ describe('the service stubs', () => {
       'confirm',
       'acknowledge',
       'listGrants',
+      'grantHistory',
       'confirmGrant',
       'withdrawGrant',
       'reserveGrant',

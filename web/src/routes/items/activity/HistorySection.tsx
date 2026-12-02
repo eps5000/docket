@@ -175,6 +175,12 @@ export function HistorySection({ kind, data }: { kind: ItemKind; data: ItemDetai
                 const note = parseImportedNote(a.summary);
                 return note ? <ImportedNoteView note={note} /> : a.summary;
               })()}
+              {a.grant_choice && (
+                <div className="src" data-grant-choice="">
+                  Routine choice under grant {a.grant_choice.grant_id} v
+                  {a.grant_choice.grant_version} · Reason: {a.grant_choice.reason_code}
+                </div>
+              )}
               {['question.asked', 'note.added', 'producer_note.added', 'owner_note.added'].includes(
                 a.type,
               ) &&

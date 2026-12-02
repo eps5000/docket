@@ -225,7 +225,7 @@ test('an epic with unshaped tickets is Not ready to start everywhere, while its 
   await expect(dialog.locator('[data-q-gaps]')).toContainText(GAPS[0]!);
   await page.keyboard.press('Enter');
   await expect(
-    page.locator('.toast').filter({ hasText: `Answer posted to ${shaped}` }),
+    page.locator('.toast').filter({ hasText: `Answer posted to ${shaped}. Delivery is pending.` }),
   ).toBeVisible();
   await expect
     .poll(async () => (await agent.call('get_item', { id: shaped, view: 'summary' })).text)
