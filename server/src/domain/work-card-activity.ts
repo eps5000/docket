@@ -288,7 +288,43 @@ function githubDetails(github: CardGithub | null | undefined): Detail[] {
   const seen = githubSeen(github);
   const state =
     github.state === 'open' ? `PR checks ${github.checks_status}` : `PR ${github.state}`;
-  return [{ label: 'GitHub', text: state, ...(seen ? { at: seen } : {}) }];
+  const details: Detail[] = [{ label: 'GitHub', text: state, ...(seen ? { at: seen } : {}) }];
+  const run = github.workflow_runs.find(
+    (r) => r.phase === (github.state === 'merged' ? 'main' : 'pr_head'),
+  );
+  if (run) {
+    details.push({
+      label: 'Exact CI',
+      text: `${github.repo} PR #${github.number}, run ${run.run_id}, attempt ${run.attempt}, ${run.status}`,
+      at: run.observed_at,
+      url: `https://github.com/${github.repo}/actions/runs/${run.run_id}/attempts/${run.attempt}`,
+    });
+    details.push({
+      label: 'CI jobs',
+      text: run.jobs
+        ? `${run.jobs.completed}/${run.jobs.total} completed, ${run.jobs.running} running${run.jobs.partial ? '; partial page' : ''}${run.jobs.names.length ? `; running: ${run.jobs.names.join(', ')}` : ''}`
+        : 'Job details unavailable',
+      at: run.jobs?.observed_at ?? run.observed_at,
+    });
+  }
+  return details;
+}
+
+function ciLine(github: CardGithub | null | undefined): CardActivityPart | null {
+  if (!github) return null;
+  if (github.stale) return { text: 'CI out of date' };
+  const phase = github.state === 'merged' ? 'main' : 'pr_head';
+  const run = github.workflow_runs.find((entry) => entry.phase === phase);
+  if (!run) return { text: 'Exact CI run unknown' };
+  const prefix = `${phase === 'main' ? 'Main' : 'PR'} CI ${run.status}`;
+  const count = run.jobs
+    ? `${run.jobs.completed}/${run.jobs.total} jobs${run.jobs.partial ? ' (partial)' : ''}`
+    : 'jobs unavailable';
+  return {
+    text: `${prefix} · ${count}`,
+    segments: [prefix, count],
+    ...(run.status === 'pending' && run.started_at ? { age: run.started_at } : {}),
+  };
 }
 
 const OBSERVED_WORDS = (o: ActivityObservation): string =>
@@ -343,6 +379,9 @@ function detailsOf(
         text: 'Orca says the agent stopped while other evidence says it is active; neither is assumed',
       });
   }
+  // Exact CI details stay ahead of optional context when the disclosure is
+  // long enough to hit the bounded row limit.
+  out.push(...githubDetails(github));
   out.push(...extra);
   if (next)
     out.push({
@@ -350,9 +389,8 @@ function detailsOf(
       text: next.clock ? `${next.text} by` : next.text,
       ...(next.clock ? { at: next.clock } : {}),
     });
-  out.push(...githubDetails(github));
-  out.push({ label: 'Docket checked', text: 'This reading', at: now });
-  return out.slice(0, 12);
+  const checked = { label: 'Docket checked', text: 'This reading', at: now };
+  return out.length < 12 ? [...out, checked] : [...out.slice(0, 11), checked];
 }
 
 /** Line 1 text for a Held, Blocked or Queued dependency wait (§5.40). */
@@ -611,6 +649,13 @@ export function cardActivityOf(
   // 6. A declared wait inside its check-in: named, sourced, no live mark.
   if (current.state === 'expected_wait' && current.phase) {
     const handoff = current.phase === 'handoff';
+    const exactCi = current.phase === 'ci' ? ciLine(github) : null;
+    const ciRun =
+      current.phase === 'ci' && !github?.stale
+        ? github?.workflow_runs.find(
+            (run) => run.phase === (github.state === 'merged' ? 'main' : 'pr_head'),
+          )
+        : undefined;
     const source =
       current.phase === 'ci' && gh
         ? { text: 'GitHub', age: gh }
@@ -620,9 +665,15 @@ export function cardActivityOf(
           };
     return make(
       'waiting',
-      { text: WAIT_WORDS[current.phase] ?? 'Waiting', ...(current.at ? { age: current.at } : {}) },
+      exactCi ?? {
+        text: WAIT_WORDS[current.phase] ?? 'Waiting',
+        ...(current.at ? { age: current.at } : {}),
+      },
       [
         source,
+        ciRun?.jobs
+          ? { text: 'jobs checked', age: ciRun.jobs.observed_at ?? ciRun.observed_at }
+          : null,
         current.due_at
           ? { text: handoff ? 'pickup' : 'check-in', clock: current.due_at }
           : current.next_actor
