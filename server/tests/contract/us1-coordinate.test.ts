@@ -54,13 +54,13 @@ describe('§7.1 start a session and pick up work', () => {
       'RCP-18',
     ]);
 
-    // Ready to start: Ready, unblocked, unclaimed; priority first.
+    // Ready to start: Ready, unblocked, unclaimed, and under a Ready epic; priority first.
     const ready = await h.call('search_items', {
       project: 'RCP',
       filter: 'ready_to_start',
       limit: 5,
     });
-    expect(ids(ready)).toEqual(['RCP-17', 'RCP-25']);
+    expect(ids(ready)).toEqual(['RCP-17']);
     expect(expectOk(ready).text.split('\n')[1]).toMatch(/^RCP-17 .* · bug · P1 · ready · v\d+$/);
 
     const claim = ok(await h.call('claim_lead', { id: 'RCP-17', agent_label: 'orca-w3' }));
@@ -69,7 +69,7 @@ describe('§7.1 start a session and pick up work', () => {
     expect(claim.lease_expires_at).toBe('2026-11-06T12:00:00.000Z');
     // It's no longer ready to start, and it is now "mine".
     expect(ids(await h.call('search_items', { project: 'RCP', filter: 'ready_to_start' }))).toEqual(
-      ['RCP-25'],
+      [],
     );
     expect(ids(await h.call('search_items', { filter: 'mine' }))).toContain('RCP-17');
     expect(

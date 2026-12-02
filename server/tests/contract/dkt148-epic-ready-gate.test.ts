@@ -59,7 +59,7 @@ describe('DKT-148 epic Ready and start gates over MCP', () => {
     ['planning', 'set_status'],
     ['inbox', 'claim_lead'],
     ['inbox', 'set_status'],
-  ] as const)('%s epic %s limits starts by ticket type', async (epicStatus, route) => {
+  ] as const)('%s epic %s refuses every ticket type', async (epicStatus, route) => {
     for (const type of ['Implementation', 'Bug', 'Release', 'Design', 'Exploration']) {
       const epic = await create('Epic');
       sql().prepare('UPDATE items SET status = ? WHERE id = ?').run(epicStatus, epic);
@@ -74,18 +74,15 @@ describe('DKT-148 epic Ready and start gates over MCP', () => {
           ? { id: ticket, agent_label: `dkt148-${type.toLowerCase()}` }
           : { id: ticket, status: 'progress' },
       );
-      if (type === 'Design' || type === 'Exploration') {
-        expectOk(result);
-        expect(status(ticket)).toBe('progress');
-      } else {
-        const refused = expectToolError(result, 'epic_not_ready');
-        expect(refused.details).toMatchObject({
-          epic,
-          epic_status: epicStatus,
-          ticket_type: type,
-        });
-        expect(status(ticket)).toBe('ready');
-      }
+      const refused = expectToolError(result, 'epic_not_ready');
+      expect(refused.message).toContain('Start planning');
+      expect(refused.message).toContain('epic run');
+      expect(refused.details).toMatchObject({
+        epic,
+        epic_status: epicStatus,
+        ticket_type: type,
+      });
+      expect(status(ticket)).toBe('ready');
       expect(status(epic)).toBe(epicStatus);
     }
   });
@@ -95,6 +92,8 @@ describe('DKT-148 epic Ready and start gates over MCP', () => {
     ['ready', 'set_status'],
     ['progress', 'claim_lead'],
     ['progress', 'set_status'],
+    ['review', 'claim_lead'],
+    ['review', 'set_status'],
   ] as const)(
     'keeps %s epic %s starts available for all ticket types',
     async (epicStatus, route) => {
@@ -115,7 +114,18 @@ describe('DKT-148 epic Ready and start gates over MCP', () => {
           ),
         );
         expect(status(ticket)).toBe('progress');
+        if (epicStatus === 'ready') expect(status(epic)).toBe('progress');
       }
+    },
+  );
+
+  it.each(['Design', 'Exploration', 'Implementation', 'Bug'] as const)(
+    'keeps a lone %s ticket startable',
+    async (type) => {
+      const ticket = await create(type);
+      sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(ticket);
+      expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'lone-worker' }));
+      expect(status(ticket)).toBe('progress');
     },
   );
 
@@ -135,7 +145,7 @@ describe('DKT-148 epic Ready and start gates over MCP', () => {
     expect(status(ticket)).toBe('progress');
   });
 
-  it.each(['Implementation', 'Bug', 'Release'] as const)(
+  it.each(['Implementation', 'Bug', 'Release', 'Design', 'Exploration'] as const)(
     'refuses a parked %s run resumed by its own MCP signal under a Planning epic',
     async (type) => {
       const { epic, ticket, runId } = await parkedTicket(type);
@@ -151,7 +161,7 @@ describe('DKT-148 epic Ready and start gates over MCP', () => {
     },
   );
 
-  it.each(['Implementation', 'Bug', 'Release'] as const)(
+  it.each(['Implementation', 'Bug', 'Release', 'Design', 'Exploration'] as const)(
     'refuses a coordinator resume of a parked %s run under a Planning epic',
     async (type) => {
       const { epic, ticket, runId } = await parkedTicket(type);
@@ -173,7 +183,7 @@ const runState = (runId: string) =>
     .prepare('SELECT state, lease_expires_at, parked_at, version FROM runs WHERE id = ?')
     .get(runId);
 
-async function parkedTicket(type: 'Implementation' | 'Bug' | 'Release') {
+async function parkedTicket(type: 'Implementation' | 'Bug' | 'Release' | 'Design' | 'Exploration') {
   const epic = await create('Epic');
   sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);
   const ticket =

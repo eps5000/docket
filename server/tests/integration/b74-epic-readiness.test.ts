@@ -45,7 +45,7 @@ beforeEach(() => {
 afterEach(() => d.cleanup());
 
 const create = (
-  type: 'Epic' | 'Task' | 'Exploration',
+  type: 'Epic' | 'Task' | 'Exploration' | 'Design' | 'Implementation' | 'Bug',
   opts: { epic?: string; status?: Status } = {},
 ) => {
   const { id } = d.write(planner, (w, s) =>
@@ -119,6 +119,29 @@ const decisionsOn = (id: string) =>
   );
 
 describe('the epic start check', () => {
+  it.each(['Design', 'Exploration', 'Implementation', 'Bug', 'Task'] as const)(
+    '%s waits for the owner to ready its epic, then starts that epic',
+    (type) => {
+      for (const epicStatus of ['inbox', 'planning'] as const) {
+        const epic = create('Epic', { status: epicStatus });
+        const ticket = create(type, { epic, status: 'ready' });
+        const error = d.fails(
+          worker,
+          (w, s) => s.runs.claim(w, { id: ticket, agent_label: 'worker' }),
+          'epic_not_ready',
+        );
+        expect(error.message).toContain('Start planning');
+        expect(error.message).toContain('epic run');
+        expect(status(ticket)).toBe('ready');
+      }
+      const epic = create('Epic', { status: 'ready' });
+      const ticket = create(type, { epic, status: 'ready' });
+      claim(ticket);
+      expect(status(ticket)).toBe('progress');
+      expect(status(epic)).toBe('progress');
+    },
+  );
+
   it.each<[Status, boolean]>([
     ['inbox', false],
     ['planning', false],
@@ -369,15 +392,18 @@ describe('the epic start check', () => {
     },
   );
 
-  it('an Exploration can run while its epic is being planned', () => {
+  it('an Exploration ticket waits while its epic is being planned', () => {
     const { epic } = epicWith('planning', 'inbox');
     claim(epic);
     const exploration = create('Exploration', { epic, status: 'ready' });
     const investigator = d.agent('codex', { label: 'investigator' });
-    d.write(investigator, (w, s) =>
-      s.runs.claim(w, { id: exploration, agent_label: 'investigator' }),
+    const error = d.fails(
+      investigator,
+      (w, s) => s.runs.claim(w, { id: exploration, agent_label: 'investigator' }),
+      'epic_not_ready',
     );
-    expect(status(exploration)).toBe('progress');
+    expect(error.message).toContain('Start planning');
+    expect(status(exploration)).toBe('ready');
     expect(status(epic)).toBe('planning');
   });
 
@@ -395,6 +421,50 @@ describe('the epic start check', () => {
 });
 
 describe('visible before choosing', () => {
+  it('Startable, agent search and next work omit tickets under unready epics', () => {
+    const inbox = create('Epic', { status: 'inbox' });
+    const planning = create('Epic', { status: 'planning' });
+    const ready = create('Epic', { status: 'ready' });
+    const heldDesign = create('Design', { epic: inbox, status: 'ready' });
+    const heldExploration = create('Exploration', { epic: planning, status: 'ready' });
+    const startable = create('Task', { epic: ready, status: 'ready' });
+    const lone = create('Bug', { status: 'ready' });
+
+    const work = d.services.views.work(d.read(), { scope: 'TST', layout: 'board' });
+    expect(work.items.find((i) => i.id === heldDesign)?.ready_state).toEqual({
+      startable: false,
+      waiting_on: `epic ${inbox} to reach Ready`,
+    });
+    expect(work.items.find((i) => i.id === heldExploration)?.ready_state).toEqual({
+      startable: false,
+      waiting_on: `epic ${planning} to reach Ready`,
+    });
+
+    const search = d.services.search.searchItems(d.read(worker), {
+      project: 'TST',
+      filter: 'ready_to_start',
+      include_archived: true,
+      limit: 50,
+    });
+    const found = search.items.map((i) => i.id);
+    expect(found).not.toContain(heldDesign);
+    expect(found).not.toContain(heldExploration);
+    expect(found).toContain(startable);
+    expect(found).toContain(lone);
+    expect(
+      d.services.search.listProjects(d.read()).projects.find((p) => p.key === 'TST')?.counts
+        .ready_to_start,
+    ).toBe(found.length);
+
+    const next = d.services.digest
+      .get(d.read(worker), { project: 'TST' })
+      .next_work.rows.map((i) => i.id);
+    expect(next).not.toContain(heldDesign);
+    expect(next).not.toContain(heldExploration);
+    expect(next).toContain(startable);
+    expect(next).toContain(lone);
+  });
+
   it('epic cards and the epic page say Not ready to start, with the tickets', () => {
     const { epic, tickets } = epicWith('ready', 'ready', 'planning');
     const card = d.services.views

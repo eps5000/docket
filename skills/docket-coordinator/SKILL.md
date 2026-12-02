@@ -31,7 +31,7 @@ Every model call resends your whole context, so the cheapest turn is the one you
 
 1. Call `whoami`, then `list_projects` if you don't know the project key.
 2. Call `recovery_report`. It's read-only and cheap. If anything is interrupted, stale, parked and ready to resume, or orphaned, handle it first (§6).
-3. Call `get_digest { project }`: what to start next, bottlenecks, ready work, runs, blockers, what waits on the owner, problems, leases and conflicts in one short read. Save its `cursor`: that's your watch position (§4).
+3. Call `get_digest { project }`: Start planning requests (`planning_requested`), next work, bottlenecks, runs, blockers, owner waits, problems and conflicts in one short read. Dispatch a producer to claim each requested epic; planning and research run as children of its epic run. Save the `cursor`: that's your watch position (§4).
    Read the digest's `admission:` line: its source and limit are authoritative. An unknown or stale Orca audit is a reason to inspect Orca before starting another worker.
 4. **Take a Docket update before dispatching,** so new worktrees get current skills. The digest or a worker's claim has an `update:` line? Read the agent-files reference.
 

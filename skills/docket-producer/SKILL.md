@@ -32,7 +32,7 @@ Rare paths live in reference files: read one only when the table at the end says
 
 - **One epic, one version.** Finish it; never start another. New goals or versions need new epics.
 - **Check nobody else is producing it.** Read the epic and digest for a recorded producer and live runs. If another producer is active, don't co-produce.
-- **Say it's yours at first dispatch:** `update_item { id: <epic>, producer: <your label> }`, plus one `add_note` naming you as producer. Docket refuses a second producer with `conflict`; call it again with the same name after a restart. Implementers claim with their own label, without a `producer` field; a named producer needs an open MCP stream.
+- **Pick up Start planning:** when the owner requests it, claim the epic and record your label with `update_item { id: <epic>, producer: <your label> }`. Plan and verify through child runs of that epic run. Docket refuses a second producer with `conflict`; implementers claim without a `producer` field.
 - **Keep its record current:** outcome, acceptance and narrowly scoped decisions reach workers through `get_context`.
 - **Taking over?** Read the takeover reference first; old handoffs are never approval.
 
@@ -46,7 +46,7 @@ Order work by the graph, not by ticket number or what looks interesting.
 - **What's stuck upstream:** `bottlenecks` names unowned Inbox or Planning tickets holding up real work. Shape or assign those first.
 - **The longest chain:** `dependency_subgraph { id, depth: 3 }` on the epic. Move its first ticket.
 
-**Only the owner moves an epic to Ready.** The Ready switch controls ticket Ready. For now, only Design and Exploration tickets start before their epic is Ready or In progress. An epic starts only when every ticket, including its Release, is at least Ready and the owner has made the epic Ready; the verifier reference covers other gates.
+**Only the owner moves an epic to Ready.** The Ready switch controls ticket Ready. No ticket type, including Design and Exploration, starts while its epic is Inbox or Planning. The producer plans on the epic run; the first ticket starts a Ready epic when its full start gate passes. The verifier reference covers the other gates.
 
 Before Ready and again before the Release, start a read-only verifier who did not plan the epic. Read the verifier reference for its boundaries and report path.
 
@@ -133,16 +133,16 @@ When `get_digest` shows `paused`, or a claim returns `project_paused`:
 
 1. **Account for every ticket and bug.** With `search_items { project, epic }`, confirm each is Done or deliberately moved out or canceled with a reason. Resolve known gaps, partial exits and classify every mid-flight ticket.
 2. **Write the epic postmortem before Release Review or Done.** Read earlier postmortems, answer each planning miss and record up to five lessons. Read the lessons reference for choices and proposals.
-3. **Run the Release ticket.** It owns journeys, deploy and smoke evidence. Read the release reference for review and gates. Check cleanup receipts: `docket-sync` cleans safe resources; route holds to triage.
-4. **Record deferrals** in one final `add_note`. When the Release is Done, Docket closes the epic automatically.
+3. **Run the epic release.** Use the epic itself unless it has an active legacy Release ticket. Record journeys, deploy and smoke evidence on that path; read the release reference for review, after-review checks and gates. Check cleanup receipts: `docket-sync` cleans safe resources; route holds to triage.
+4. **Record deferrals** in one final `add_note`. Close the epic through its release path after all gates and checks settle.
 
 ## References
 
-| File                                                                       | Read when                                                                                                                           | Don't read when                                                                         |
-| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| [`references/partial-exits.md`](references/partial-exits.md)               | The digest shows `finished partly`, or an implementer reports a partial exit.                                                       | No partial exit is waiting.                                                             |
-| [`references/takeover.md`](references/takeover.md)                         | You take over an epic from another session, or find a ticket held under another `producer` name.                                    | You started producing this epic yourself in this session.                               |
-| [`references/release.md`](references/release.md)                           | You shape any ticket's human review, prepare a review packet, or shape, dispatch or close an epic's Release or its `release_gates`. | No human review or Release decision is in scope.                                        |
-| [`references/verifier.md`](references/verifier.md)                         | You prepare Ready, claim an epic, decide a soft dependency, check high-risk code, or prepare the Release.                           | No readiness, epic-start, soft-dependency, high-risk or integrated verification is due. |
-| [`references/lessons.md`](references/lessons.md)                           | A QA handoff, mid-flight ticket or epic close needs triage or postmortem.                                                           | No new work joined and the epic is not closing.                                         |
-| [`references/blocker-verification.md`](references/blocker-verification.md) | You suspect another ticket blocks work, find a ticket held by a claim, or plan to escalate either.                                  | No blocker or held ticket is in question.                                               |
+| File                                                                       | Read when                                                                                                 | Don't read when                                                                         |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| [`references/partial-exits.md`](references/partial-exits.md)               | The digest shows `finished partly`, or an implementer reports a partial exit.                             | No partial exit is waiting.                                                             |
+| [`references/takeover.md`](references/takeover.md)                         | You take over an epic from another session, or find a ticket held under another `producer` name.          | You started producing this epic yourself in this session.                               |
+| [`references/release.md`](references/release.md)                           | You shape human review, prepare a packet, or prepare or close the epic release and its gates.             | No human review or release decision is in scope.                                        |
+| [`references/verifier.md`](references/verifier.md)                         | You prepare Ready, claim an epic, decide a soft dependency, check high-risk code, or prepare the Release. | No readiness, epic-start, soft-dependency, high-risk or integrated verification is due. |
+| [`references/lessons.md`](references/lessons.md)                           | A QA handoff, mid-flight ticket or epic close needs triage or postmortem.                                 | No new work joined and the epic is not closing.                                         |
+| [`references/blocker-verification.md`](references/blocker-verification.md) | You suspect another ticket blocks work, find a ticket held by a claim, or plan to escalate either.        | No blocker or held ticket is in question.                                               |

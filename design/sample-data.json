@@ -389,7 +389,7 @@
   },
   {
    "id": "RCP-25",
-   "type": "Task",
+   "type": "Design",
    "title": "Pantry screens and empty states",
    "status": "ready",
    "prio": 2,
@@ -1368,5 +1368,5 @@
    "Handoff packet ready: data model spec v2"
   ]
  ],
- "_note": "Sample data exported from design/prototype.html. Disposable sample work (O09); the prototype clock is 2026-11-06T11:00 local. Field meanings are documented in docs/BUILD_SPEC.md, \"Seed data\"."
+ "_note": "Sample data based on design/prototype.html; RCP-25 is Design to show the DKT-156 start gate. Disposable sample work (O09); the prototype clock is 2026-11-06T11:00 local. Field meanings are documented in docs/BUILD_SPEC.md, \"Seed data\"."
 }
