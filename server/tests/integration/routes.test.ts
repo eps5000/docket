@@ -104,6 +104,7 @@ const B2_ROUTES: readonly RouteId[] = [
   'grants.list',
   'grants.confirm',
   'grants.withdraw',
+  'questionSuccessors.review',
   // US8 (B16, T136): the burn-down card (content in tests/unit/forecast.test.ts and us2-api.test.ts).
   'burndown.get',
   // US6 (B13, T120): steering a ticket (content in the US6 tests).
@@ -250,6 +251,10 @@ const TOKEN = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0-_x';
 
 /** A valid request for every route. */
 const VALID: Record<RouteId, Req> = {
+  'questionSuccessors.review': {
+    params: { id: 'q_01M8TTEY8C6X4M6FRC6PC5XC27' },
+    body: { session_id: 'test-session' },
+  },
   'session.unlock': { body: { key: '(owner key)' } },
   'session.lock': {},
   'session.rotateKey': {},
@@ -775,6 +780,13 @@ describe.each(ROUTE_IDS)('%s', (id) => {
     const auth = await authFor(id);
     const res = await send(id, VALID[id], auth);
     if (B2_ROUTES.includes(id)) {
+      if (id === 'questionSuccessors.review') {
+        expect(res.status, label).toBe(400);
+        expect((await errorOf(res)).message).toContain('server-issued MCP session');
+        record(id, 'exists', 'yes');
+        record(id, 'valid', '400 (implemented: no successor session)');
+        return;
+      }
       // DKT-100: with no release reported, a well-formed update request is refused by the
       // service (validation, not the schema), and cancel or acknowledge have nothing to act on.
       if (id === 'updater.request') {

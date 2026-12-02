@@ -210,6 +210,7 @@ describe('the service stubs', () => {
     messages: [
       'markDelivered',
       'askOwner',
+      'reviewQuestionSuccessor',
       'answer',
       'addOwnerNote',
       'withdraw',

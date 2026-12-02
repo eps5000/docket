@@ -327,9 +327,23 @@ export function createRelay({
     }
     const relayEvent = relayEvents[0] ?? null;
 
-    // Decision 61: a partial exit goes to the producer of the run that left it, live or ended.
+    // A relay belongs to the asking run, even when that run has since ended or
+    // another lead has taken the ticket. Never redirect its private answer.
     const partial = genuine.some((event) => event.kinds.includes('partial'));
-    const lead = (partial ? partialLead(detail.runs) : null) ?? liveLead(detail.runs);
+    const currentLead = liveLead(detail.runs);
+    const relayRun = relayEvent?.run_id
+      ? detail.runs.find((run) => run.run_id === relayEvent.run_id)
+      : null;
+    if (relayEvent?.run_id && !relayRun) {
+      // The item read caps ended runs. Never guess the recipient from a later
+      // lead, and do not stop unrelated batches when this run is out of view.
+      undeliver(batch, [relayEvent], 'answer_relay_run_missing');
+      return null;
+    }
+    // Decision 61: a partial exit goes to the producer of the run that left it, live or ended.
+    const lead = relayEvent
+      ? (relayRun ?? currentLead)
+      : ((partial ? partialLead(detail.runs) : null) ?? currentLead);
     if (!lead) {
       s.counters.no_live_lead += 1;
       log('no_live_lead', { item, kinds: kindsOf(genuine) });
@@ -346,6 +360,10 @@ export function createRelay({
     }
     if (blocked()) return null;
     if (!target.coordinator) {
+      if (relayEvent?.run_id) {
+        enterHold('answer_relay_no_target');
+        return null;
+      }
       undeliver(batch, events, 'no_target');
       return null;
     }
@@ -354,16 +372,28 @@ export function createRelay({
       return null;
     }
 
-    const kinds = kindsOf(genuine);
+    // Coalesce owner changes when they belong to the same lead. When a new lead
+    // took over, send the old answer to its own coordinator first, then handle
+    // the other changes against the new lead on the next pass.
+    const splitRelay = !!relayRun && !!currentLead && relayRun.run_id !== currentLead.run_id;
+    const handled = splitRelay ? [relayEvent] : events;
+    const messageEvents = splitRelay ? [relayEvent] : genuine;
+    const kinds = kindsOf(messageEvents);
     const message = buildMessage({ item, kinds, implementer: target.implementer });
     return {
       to: target.coordinator,
       ...message,
       kinds,
-      handled: events,
-      keys: events.map((event) => event.key),
-      newest_ms: Math.max(...genuine.map((event) => event.event_ms)),
-      request_id: requestIdFor(batch.id, target.coordinator),
+      handled,
+      keys: handled.map((event) => event.key),
+      newest_ms: Math.max(...messageEvents.map((event) => event.event_ms)),
+      // A split batch can send twice to the same Orca run with different
+      // messages. Keep each idempotency key stable for its own event set.
+      request_id: requestIdFor(
+        batch.id,
+        target.coordinator,
+        ...(splitRelay ? [relayEvent.relay_id] : []),
+      ),
       ...(relayEvent
         ? {
             relay_id: relayEvent.relay_id,
