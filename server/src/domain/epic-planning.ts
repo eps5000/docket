@@ -215,12 +215,22 @@ export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanning
         .prepare(`SELECT max(note_event_seq) AS seq FROM readiness_results WHERE note_item_id = ?`)
         .get(epic.id) as { seq: number | null }
     ).seq ?? 0;
+  // The Ready-with-gaps question is how the owner approves an already verified
+  // epic. Its ask and answer do not change what the verifier checked. Ordinary
+  // questions and every withdrawal still require a fresh pass.
   const planningChange =
     (
       db.sqlite
         .prepare(
-          `SELECT max(seq) AS seq FROM events WHERE item_id = ? AND
-         (type = 'document.added' OR type IN ('question.asked', 'question.answered', 'question.withdrawn'))`,
+          `SELECT max(e.seq) AS seq FROM events e WHERE e.item_id = ? AND (
+             e.type IN ('document.added', 'question.withdrawn')
+             OR (e.type IN ('question.asked', 'question.answered') AND NOT EXISTS (
+               SELECT 1 FROM questions q
+               WHERE q.id = json_extract(e.data, '$.question_id')
+                 AND CASE WHEN json_valid(q.form)
+                   THEN json_type(q.form, '$.ready_with_gaps') ELSE NULL END = 'object'
+             ))
+           )`,
         )
         .get(epic.id) as { seq: number | null }
     ).seq ?? 0;

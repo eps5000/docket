@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { approveGaps } from '../../src/domain/epic-readiness.js';
+import { GAP_APPROVE_OPTION } from '@docket/shared';
+import { approveGaps, gapsQuestion } from '../../src/domain/epic-readiness.js';
 import { epicPlanningOf } from '../../src/domain/epic-planning.js';
 import { readContext } from '../../src/domain/contracts.js';
 import type { ItemRow } from '../../src/domain/model.js';
@@ -45,6 +46,191 @@ const create = async (type: string, extra: Record<string, unknown> = {}) =>
   ).id;
 
 describe('DKT-188 fixed epic planning', () => {
+  it('owner approval of a Ready-with-gaps question keeps completed verification current', async () => {
+    const epic = await create('Epic');
+    const lead = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
+      .structured.run_id as string;
+    for (const name of ['spec.md', 'plan.md']) {
+      expectOk(
+        await h.call('put_document', {
+          item_id: epic,
+          name,
+          kind: 'planning',
+          content_text: `# ${name}`,
+          run_id: lead,
+        }),
+      );
+    }
+    const ticket = await create('Implementation', { epic });
+    owner(ticket, 'ready');
+    expectOk(await h.call('declare_shared_changes', { id: epic, none: true, run_id: lead }));
+    expectOk(
+      await h.call('update_item', {
+        id: epic,
+        expected_version: (
+          sql().prepare('SELECT version FROM items WHERE id = ?').get(epic) as { version: number }
+        ).version,
+        known_gaps: [{ gap: 'Check capacity' }],
+        run_id: lead,
+      }),
+    );
+    const check = expectOk(
+      await h.call('start_run', { id: epic, parent_run_id: lead, agent_label: 'verifier' }, h.b),
+    ).structured.run_id as string;
+    expectOk(
+      await h.call(
+        'add_note',
+        {
+          id: epic,
+          run_id: check,
+          text: 'Spec, plan, ticket and gap checked.',
+          readiness: 'pass',
+          tickets: [ticket],
+        },
+        h.b,
+      ),
+    );
+    expect(planning(epic).steps[3]!.state).toBe('done');
+
+    // The question uses the same form as Docket's Ready-with-gaps refusal.
+    // ask_owner records the real question.asked event; the owner answer below
+    // runs through messages.answer, including onGapsAnswer and the Ready gate.
+    const asked = expectOk(
+      await h.call('ask_owner', {
+        id: epic,
+        run_id: lead,
+        question: `Approve moving ${epic} to Ready with these gaps?`,
+        context: 'One gap remains to settle during implementation.',
+        why_it_matters: 'The epic can start after approval.',
+        options: [
+          {
+            label: GAP_APPROVE_OPTION,
+            description: 'Approve the gap.',
+            consequences: 'Move to Ready.',
+            recommended: true,
+          },
+          { label: 'Keep it in Planning', description: 'Keep planning.', consequences: 'Wait.' },
+        ],
+        recommendation_reason: 'The gap is bounded.',
+        gap: {
+          kind: 'non_action',
+          category: 'product_behavior',
+          choice: 'Approve the gap',
+          boundary: 'Epic Ready',
+        },
+      }),
+    ).structured.question_id as string;
+    const row = sql().prepare('SELECT * FROM items WHERE id = ?').get(epic) as ItemRow;
+    sql()
+      .prepare('UPDATE questions SET form = ? WHERE id = ?')
+      .run(JSON.stringify(gapsQuestion(row, ['Check capacity'], 'producer').form), asked);
+    expect(planning(epic).steps[0]!.state).toBe('blocked');
+
+    expect(() =>
+      h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
+        h.server.runtime.services.messages.answer(w, {
+          id: epic,
+          question_id: asked,
+          option: GAP_APPROVE_OPTION,
+        }),
+      ),
+    ).not.toThrow();
+    expect(planning(epic).steps[3]!.state).toBe('done');
+    expect(
+      (sql().prepare('SELECT status FROM items WHERE id = ?').get(epic) as ItemRow).status,
+    ).toBe('ready');
+  });
+
+  it.each(['answered', 'withdrawn'] as const)(
+    'an ordinary owner question %s after verification still requires a fresh pass',
+    async (resolution) => {
+      const epic = await create('Epic');
+      const lead = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
+        .structured.run_id as string;
+      for (const name of ['spec.md', 'plan.md']) {
+        expectOk(
+          await h.call('put_document', {
+            item_id: epic,
+            name,
+            kind: 'planning',
+            content_text: `# ${name}`,
+            run_id: lead,
+          }),
+        );
+      }
+      const ticket = await create('Implementation', { epic });
+      owner(ticket, 'ready');
+      expectOk(await h.call('declare_shared_changes', { id: epic, none: true, run_id: lead }));
+      const check = expectOk(
+        await h.call('start_run', { id: epic, parent_run_id: lead, agent_label: 'verifier' }, h.b),
+      ).structured.run_id as string;
+      expectOk(
+        await h.call(
+          'add_note',
+          {
+            id: epic,
+            run_id: check,
+            text: 'Current planning checked.',
+            readiness: 'pass',
+            tickets: [ticket],
+          },
+          h.b,
+        ),
+      );
+      expect(planning(epic).steps[3]!.state).toBe('done');
+
+      const question = expectOk(
+        await h.call('ask_owner', {
+          id: epic,
+          run_id: lead,
+          question: 'Which export format should this epic use?',
+          context: 'The format is a planning choice.',
+          why_it_matters: 'It affects the implementation and verification.',
+          options: [
+            {
+              label: 'CSV',
+              description: 'Use CSV.',
+              consequences: 'Tabular export.',
+              recommended: true,
+            },
+            { label: 'JSON', description: 'Use JSON.', consequences: 'Structured export.' },
+          ],
+          recommendation_reason: 'Current consumers use CSV.',
+          gap: {
+            kind: 'non_action',
+            category: 'product_behavior',
+            choice: 'Format',
+            boundary: 'Export',
+          },
+        }),
+      ).structured.question_id as string;
+      expect(planning(epic).steps[0]!.state).toBe('blocked');
+      if (resolution === 'answered') {
+        h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
+          h.server.runtime.services.messages.answer(w, {
+            id: epic,
+            question_id: question,
+            option: 'CSV',
+          }),
+        );
+      } else {
+        expectOk(
+          await h.call('withdraw_decision', {
+            question_id: question,
+            reason: 'The choice is no longer needed.',
+            run_id: lead,
+          }),
+        );
+      }
+      expect(planning(epic).steps[0]!.state).toBe('done');
+      expect(planning(epic).steps[3]!.state).toBe('blocked');
+      expect(() => owner(epic, 'ready')).toThrow(/Verification is incomplete/);
+      expect(
+        (sql().prepare('SELECT status FROM items WHERE id = ?').get(epic) as ItemRow).status,
+      ).toBe('planning');
+    },
+  );
+
   it('does not let a known-gaps answer move an incomplete epic to Ready', async () => {
     const epic = await create('Epic');
     sql()
