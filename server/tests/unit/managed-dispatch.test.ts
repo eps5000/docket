@@ -15,6 +15,17 @@ afterEach(() => {
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
 
+function expectValidWorkerStart(args: string[]) {
+  const selectors = ['--task', '--spec', '--spec-file'].filter((flag) => args.includes(flag));
+  expect(selectors).toHaveLength(1);
+  for (const flag of ['--environment', '--from', '--worktree', '--agent', selectors[0]!]) {
+    const index = args.indexOf(flag);
+    expect(index).toBeGreaterThan(-1);
+    expect(args[index + 1]).toBeTruthy();
+    expect(args[index + 1]).not.toMatch(/^--/);
+  }
+}
+
 function fixture() {
   const folder = mkdtempSync(join(tmpdir(), 'dkt204-'));
   folders.push(folder);
@@ -31,7 +42,7 @@ function fixture() {
     from: 'orca_session_id:coordinator',
     task: 'task_12345678',
     agent: 'codex',
-    specFile: `${approvedRoot}/brief.md`,
+    briefFile: `${approvedRoot}/brief.md`,
     leaseSeconds: 3600,
   };
   const calls: string[] = [];
@@ -63,6 +74,7 @@ function fixture() {
       return { result: { worktree: tree } };
     }
     if (args[0] === 'orchestration' && args[1] === 'worker-start') {
+      expectValidWorkerStart(args);
       expect(created).toBe(true);
       expect(rows.get(input.requestKey)).toMatchObject({ state: 'active', custody: 'exact' });
       expect(args).toContain(`identity:wt2:local:${tree.identity.instanceId}`);
@@ -292,10 +304,11 @@ it('parses the documented host CLI arguments', () => {
     f.input.task,
     '--agent',
     f.input.agent,
-    '--spec-file',
-    f.input.specFile,
+    '--brief-file',
+    f.input.briefFile,
   ];
   expect(cli.parseArgs(args)).toEqual(f.input);
+  expect(() => cli.parseArgs([...args, '--spec-file', f.input.briefFile])).toThrow();
   const bad = [...args];
   bad[bad.indexOf('--from') + 1] = '-other-flag';
   expect(() => cli.parseArgs(bad)).toThrow();
@@ -308,6 +321,7 @@ it('reports an explicit coverage hold and plain Orca fallback without claiming c
     custody: 'held',
   });
   expect(cli.capabilityFallback(f.input).fallback).toContain('new-top-level');
+  expectValidWorkerStart(cli.capabilityFallback(f.input).fallback.slice(1));
   expect(f.calls).toEqual([]);
   const args = [
     join(root, 'managed-dispatch.mjs'),
@@ -331,9 +345,15 @@ it('reports an explicit coverage hold and plain Orca fallback without claiming c
     f.input.task,
     '--agent',
     f.input.agent,
-    '--spec-file',
-    f.input.specFile,
+    '--brief-file',
+    f.input.briefFile,
   ];
+  const invalid = spawnSync(process.execPath, [...args, '--spec-file', f.input.briefFile], {
+    encoding: 'utf8',
+    env: { ...process.env, DOCKET_SYNC_HOST_KEY_FILE: join(f.ledger.dir, 'missing-key') },
+  });
+  expect(invalid.status).toBe(2);
+  expect(f.calls).toEqual([]);
   const command = spawnSync(process.execPath, args, {
     encoding: 'utf8',
     env: { ...process.env, DOCKET_SYNC_HOST_KEY_FILE: join(f.ledger.dir, 'missing-key') },
