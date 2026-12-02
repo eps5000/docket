@@ -85,8 +85,8 @@ async function seedEpic() {
   return { epic, later, shaped, idea };
 }
 
-test('the sample refuses implementation work under its Planning pantry epic', async () => {
-  // RCP-25 is Ready and unblocked in the shipped sample; its parent RCP-2 is Planning.
+test('the sample refuses Design work under its Planning pantry epic', async () => {
+  // RCP-25 is a Ready Design ticket in the shipped sample; its parent RCP-2 is Planning.
   for (const [tool, args] of [
     ['claim_lead', { id: 'RCP-25', agent_label: 'e2e-worker' }],
     ['set_status', { id: 'RCP-25', status: 'progress' }],
@@ -95,8 +95,10 @@ test('the sample refuses implementation work under its Planning pantry epic', as
     expect(refused.isError).toBe(true);
     expect(refused.structured).toMatchObject({
       code: 'epic_not_ready',
-      details: { epic: 'RCP-2', epic_status: 'planning', ticket_type: 'Implementation' },
+      details: { epic: 'RCP-2', epic_status: 'planning', ticket_type: 'Design' },
     });
+    expect(refused.text).toContain('Start planning');
+    expect(refused.text).toContain('epic run');
   }
 });
 

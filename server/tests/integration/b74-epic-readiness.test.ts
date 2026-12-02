@@ -45,7 +45,7 @@ beforeEach(() => {
 afterEach(() => d.cleanup());
 
 const create = (
-  type: 'Epic' | 'Task' | 'Exploration',
+  type: 'Epic' | 'Task' | 'Exploration' | 'Design' | 'Implementation' | 'Bug',
   opts: { epic?: string; status?: Status } = {},
 ) => {
   const { id } = d.write(planner, (w, s) =>
@@ -119,6 +119,29 @@ const decisionsOn = (id: string) =>
   );
 
 describe('the epic start check', () => {
+  it.each(['Design', 'Exploration', 'Implementation', 'Bug', 'Task'] as const)(
+    '%s waits for the owner to ready its epic, then starts that epic',
+    (type) => {
+      for (const epicStatus of ['inbox', 'planning'] as const) {
+        const epic = create('Epic', { status: epicStatus });
+        const ticket = create(type, { epic, status: 'ready' });
+        const error = d.fails(
+          worker,
+          (w, s) => s.runs.claim(w, { id: ticket, agent_label: 'worker' }),
+          'epic_not_ready',
+        );
+        expect(error.message).toContain('Start planning');
+        expect(error.message).toContain('epic run');
+        expect(status(ticket)).toBe('ready');
+      }
+      const epic = create('Epic', { status: 'ready' });
+      const ticket = create(type, { epic, status: 'ready' });
+      claim(ticket);
+      expect(status(ticket)).toBe('progress');
+      expect(status(epic)).toBe('progress');
+    },
+  );
+
   it.each<[Status, boolean]>([
     ['inbox', false],
     ['planning', false],
@@ -369,15 +392,18 @@ describe('the epic start check', () => {
     },
   );
 
-  it('an Exploration can run while its epic is being planned', () => {
+  it('an Exploration ticket waits while its epic is being planned', () => {
     const { epic } = epicWith('planning', 'inbox');
     claim(epic);
     const exploration = create('Exploration', { epic, status: 'ready' });
     const investigator = d.agent('codex', { label: 'investigator' });
-    d.write(investigator, (w, s) =>
-      s.runs.claim(w, { id: exploration, agent_label: 'investigator' }),
+    const error = d.fails(
+      investigator,
+      (w, s) => s.runs.claim(w, { id: exploration, agent_label: 'investigator' }),
+      'epic_not_ready',
     );
-    expect(status(exploration)).toBe('progress');
+    expect(error.message).toContain('Start planning');
+    expect(status(exploration)).toBe('ready');
     expect(status(epic)).toBe('planning');
   });
 

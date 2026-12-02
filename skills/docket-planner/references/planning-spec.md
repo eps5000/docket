@@ -7,7 +7,7 @@ _Adapted from GitHub Spec Kit 1.4.1.dev0 (`templates/spec-template.md`, `templat
 
 The outcome and boundary are the owner's: read them from the epic. If either is missing, your first clarify question asks for it. Don't invent one.
 
-Every epic starts with its own Design planning ticket inside the epic. The producer creates it before implementation tickets, claims the epic at first dispatch so mid-flight rules apply, and dispatches the planning ticket visibly. Its `set_plan` checklist holds spec, clarify, plan, breakdown and readiness hand-off. The planner claims that ticket; the planning documents live on the epic.
+After the owner's Start planning request, the producer claims the epic and starts a planner child run. The epic's `set_plan` checklist holds spec, clarify, plan, breakdown and readiness hand-off; its planning documents live on the epic. No ticket starts before the owner makes the epic Ready.
 
 Write `put_document { item_id: <epic>, kind: "planning", name: "spec.md" }` with these sections, in order:
 

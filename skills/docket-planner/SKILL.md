@@ -5,9 +5,9 @@ description: Turn a goal into well-shaped Docket work. Covers epics and items wi
 
 # Planning work in Docket
 
-Good planning is what makes `ready_to_start` trustworthy. Workers then pick up items that are unblocked, clear and checkable, with no guessing.
+Planning makes `ready_to_start` trustworthy: workers pick up clear, checkable work.
 
-**Planning belongs to the owner.** You draft; the Workflow notes' Ready authority switch says who may move items to Ready. If it is absent, the owner readies. Never ready tickets you planned without an independent readiness pass on their current versions.
+**Planning belongs to the owner.** You draft; the Workflow Ready switch says who may ready items. Never ready your tickets without an independent pass on their current versions.
 
 Rare paths live in reference files: read one only when the table at the end says so.
 
@@ -18,16 +18,16 @@ Rare paths live in reference files: read one only when the table at the end says
 
 ## 2. Shape
 
-| Use                                             | For                                                                         | Not for                                                      |
-| ----------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| **Epic**                                        | A deliverable the owner would recognise ("Pantry")                          | A theme that spans several deliverables                      |
-| **Exploration / Design / Implementation / Bug** | One outcome that needs its own blocker, owner or review                     | A step inside someone's work: use `set_plan`                 |
-| **Release**                                     | The one closing ticket Docket creates with every epic                       | An intermediate rollout to Dev or another shared environment |
-| **Label**, with a `brief_md`                    | An initiative across epics, with shared rules in its brief (`upsert_label`) | Status or priority                                           |
+| Use                                             | For                                                                                | Not for                                                      |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| **Epic**                                        | A deliverable the owner would recognise ("Pantry")                                 | A theme that spans several deliverables                      |
+| **Exploration / Design / Implementation / Bug** | One outcome that needs its own blocker, owner or review                            | A step inside someone's work: use `set_plan`                 |
+| **Epic release**                                | Integrated journeys and deploy on the epic; legacy epics may have a Release ticket | An intermediate rollout to Dev or another shared environment |
+| **Label**, with a `brief_md`                    | An initiative across epics, with shared rules in its brief (`upsert_label`)        | Status or priority                                           |
 
 **Split a piece into its own item only when it needs its own blocker, owner or review.**
 
-Every epic has one Release ticket. A deploy, cutover or flag change in a shared environment that other tickets wait for is its own **Implementation** ticket marked `rollout: true`, with links from its dependents. Read the ticket-types reference when choosing types or shaping an epic's Release.
+New epics release on themselves; existing epics with an active Release ticket use it. A deploy, cutover or flag change in a shared environment that other tickets wait for is its own **Implementation** ticket marked `rollout: true`, with links from its dependents. Read the ticket-types reference when choosing types or shaping release checks.
 
 **For every item:**
 
@@ -75,7 +75,7 @@ Use `../docket-producer/references/release.md` for every ticket, including a Rel
 
 ## 5. Planning documents and decisions
 
-- **Planning an epic:** use its separately claimed planning ticket; its checklist holds spec, clarify, plan, breakdown and readiness hand-off. Read those four gated references in order, then hand the readiness check to a verifier who did not plan it. A single added ticket needs the breakdown reference. Planning docs use `put_document { item_id, kind: "planning" }` (`spec.md`, `plan.md`); uploading again makes a new version.
+- **Planning an epic:** after the owner's Start planning request, the producer claims the epic and starts a planner child run there. Put the spec, clarify, plan, breakdown and readiness hand-off in the epic's checklist; read those four gated references in order, then hand the readiness check to a verifier who did not plan it. A single added ticket needs the breakdown reference. Planning docs use `put_document { item_id: <epic>, kind: "planning" }` (`spec.md`, `plan.md`); uploading again makes a new version.
 - **Conventions:** record conventions that the epic's workers must share (units, API shapes, naming) with `publish_decision`, scoped to the epic or label. That way every worker gets them through `get_context`.
 
 **Forecast decisions while shaping.** In the planning document, separate the owner's expected outcomes, constraints and review points from choices the agents may make to reach them. Read the owner-expectations reference when shaping a new goal or when the approved boundary is unclear. Ask about genuine gaps and record the answer; don't turn every predicted choice into a question.
@@ -88,7 +88,7 @@ Parallel items collide when they change the same table, model, endpoint or share
 
 **Work that joins a running epic lands in Inbox** and is marked added mid-flight. Its producer delegates bug investigation to a QA agent, then triages the evidence and recommendation into this epic or the epic it belongs in; a story goes to the owner (add, defer or drop). The epic can't close while one is untriaged. Don't create mid-flight tickets as Ready.
 
-**An epic can't start while any of its tickets is in Inbox or Planning** (`epic_not_ready`). Inbox is an idea nobody is ready to plan; Planning still has gaps. Before an epic starts, make every ticket at least Ready: shape it, name its known gaps, move it to the epic it belongs in (`update_item { epic }`), or take it out (`update_item { epic: null }`).
+**No ticket starts while its epic is Inbox or Planning** (`epic_not_ready`), including Design and Exploration. Plan and run research under the producer's epic run. Before tickets start, the owner makes the epic Ready; shape its tickets, name known gaps, move them to the epic they belong in (`update_item { epic }`), or take them out (`update_item { epic: null }`).
 
 **Known gaps** are the few things that are better settled during implementation, such as an exact limit or the wording of a message. A ticket can name up to 6:
 
@@ -129,7 +129,7 @@ When a breakdown or an onboarding runs to dozens of items, documents or links, s
 | [`references/shared-changes.md`](references/shared-changes.md)           | You declare an item's shared changes, register a part, set design impact, or a problem needs a new plan.         | The item is declared and nothing about its parts has changed.                                    |
 | [`references/needs-shaping.md`](references/needs-shaping.md)             | A producer sends you a ticket that needs shaping.                                                                | You're creating tickets yourself with an outcome, acceptance and `shared`.                       |
 | [`references/batch-writes.md`](references/batch-writes.md)               | You send more than a handful of writes in one go with `apply_batch`, or add details to steps imported from Jira. | You make a few single calls.                                                                     |
-| [`references/ticket-types.md`](references/ticket-types.md)               | You choose a ticket type, shape an epic's Release, or find a shared-environment rollout in acceptance.           | You only edit the checklist of an already typed ticket.                                          |
+| [`references/ticket-types.md`](references/ticket-types.md)               | You choose a ticket type, shape epic release checks, or find a shared-environment rollout in acceptance.         | You only edit the checklist of an already typed ticket.                                          |
 | [`references/owner-expectations.md`](references/owner-expectations.md)   | You shape a new goal or cannot tell which choices the owner delegated.                                           | The approved design already states the outcome, constraints, review points and delegated bounds. |
 | [`references/reconciliation.md`](references/reconciliation.md)           | You hold a reconciliation ticket ("Reconcile <Project>'s existing workflow with Docket's default").              | You're shaping or planning any other ticket.                                                     |
 | [`references/planning-spec.md`](references/planning-spec.md)             | You start an epic or required ticket spec, or the owner changes its outcome.                                     | You only add, split or reshape tickets in an epic with a spec.                                   |

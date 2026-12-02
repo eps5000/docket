@@ -121,7 +121,7 @@ Don't edit installed files (this skill, its references, the Docket section of `A
 ## Don't
 
 - Work on an item you haven't claimed, or one someone else holds.
-- Start another ticket or epic after yours; stay inside the assigned item. Only Design and Exploration tickets start before their epic is Ready or In progress.
+- Start another ticket or epic after yours; stay inside the assigned item. No ticket of any type starts before its epic is Ready; the owner uses Start planning and the producer plans on the epic run.
 - Present relayed owner words as verified; record the relay and wait for owner confirmation.
 - Create tickets for checklist steps.
 - Move items to Ready unless the project rules allow it.

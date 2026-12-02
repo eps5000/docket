@@ -530,7 +530,7 @@ export function epicNotReady(epic: Pick<ItemRow, 'id'>, unshaped: readonly Unsha
   const more = n > 5 ? ` and ${n - 5} more` : '';
   return new ToolError(
     'epic_not_ready',
-    `Epic ${epic.id} can't start: ${n} of its tickets ${n === 1 ? "isn't" : "aren't"} Ready yet: ${shown}${more}. Every ticket must be at least Ready before an epic starts; Exploration tickets may run now to settle them. For each one: ${EPIC_WAYS_FORWARD.join('; or ')}.`,
+    `Epic ${epic.id} can't start: ${n} of its tickets ${n === 1 ? "isn't" : "aren't"} Ready yet: ${shown}${more}. Every ticket must be at least Ready before an epic starts. Plan on the epic with its producer run after the owner selects Start planning. For each one: ${EPIC_WAYS_FORWARD.join('; or ')}.`,
     {
       details: {
         epic: epic.id,
@@ -594,17 +594,17 @@ export function assertEpicStartAllowed(
   if (refusal) throw refusal;
 }
 
-/** Interim DKT-148 gate, until planning and release live on epics (DKT-118). */
+/** No ticket starts or resumes while its epic is Inbox or Planning. */
 export function assertTicketStartAllowed(
   db: Db,
   ticket: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
 ): void {
-  if (!ticket.epic_id || ticket.type === 'Design' || ticket.type === 'Exploration') return;
+  if (!ticket.epic_id) return;
   const epic = requireItem(db, ticket.epic_id);
-  if (epic.status === 'ready' || epic.status === 'progress') return;
+  if (epic.status !== 'inbox' && epic.status !== 'planning') return;
   throw new ToolError(
     'epic_not_ready',
-    `${ticket.id} can't start: epic ${epic.id} is ${epic.status}. Only Design and Exploration tickets may start before the owner moves the epic to Ready.`,
+    `${ticket.id} can't start: epic ${epic.id} is ${epic.status}. Ask the owner to select Start planning on the epic; the producer plans there with an epic run. Tickets may start after the owner moves the epic to Ready.`,
     { details: { epic: epic.id, epic_status: epic.status, ticket_type: ticket.type } },
   );
 }
@@ -615,7 +615,7 @@ export function startEpicForTicket(
   ticket: Pick<ItemRow, 'epic_id' | 'type'>,
   windows: RunWindows,
 ): void {
-  if (!ticket.epic_id || ticket.type === 'Exploration') return;
+  if (!ticket.epic_id) return;
   const epic = requireItem(w.db, ticket.epic_id);
   if (epic.status !== 'ready') return;
   if (epicStartRefusal(w, epic, windows, w.actor.kind === 'owner')) return;

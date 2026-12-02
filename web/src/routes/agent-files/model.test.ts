@@ -232,7 +232,7 @@ describe('the Workflow notes starter (DKT-53 default notes 1.0; DKT-60 FR-101, F
     );
     expect(WORKFLOW_STARTER).toContain('only the owner moves an Epic to Ready');
     expect(WORKFLOW_STARTER).toContain(
-      'only Design and Exploration tickets start before their epic is Ready or In progress',
+      'no child ticket starts until the owner makes the epic Ready',
     );
     expect(WORKFLOW_STARTER).not.toContain('edit this line');
     expect(WORKFLOW_STARTER).not.toContain('Edit the cap here');
