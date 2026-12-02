@@ -40,6 +40,8 @@ let on: boolean;
 let failPosts: boolean;
 let posts: Posted[];
 let reads: string[];
+let serverVersion: string;
+let rejectedPosts: number;
 
 const logLine = (id: string, output: number) =>
   JSON.stringify({
@@ -75,10 +77,16 @@ beforeEach(async () => {
   failPosts = false;
   posts = [];
   reads = [];
+  serverVersion = '0.3.1-dev.98+g7ab3f85';
+  rejectedPosts = 0;
   writeLog(logLine('msg_fixture_1', 7), logLine('msg_fixture_2', 9));
   server = createServer((req, res) => {
     reads.push(`${req.method} ${req.url}`);
     res.setHeader('content-type', 'application/json');
+    if (req.url === '/api/bootstrap') {
+      res.end(JSON.stringify({ server_version: serverVersion }));
+      return;
+    }
     if (req.url !== '/api/sync/usage') {
       // The GitHub source is left out: this Docket doesn't know it.
       res.statusCode = 404;
@@ -104,6 +112,17 @@ beforeEach(async () => {
         return;
       }
       const body = JSON.parse(text) as Posted;
+      if (
+        serverVersion === '0.3.0' &&
+        Object.keys(body.run).some(
+          (key) => !['ok', 'partial', 'error', 'interval_ms'].includes(key),
+        )
+      ) {
+        rejectedPosts += 1;
+        res.statusCode = 400;
+        res.end('{}');
+        return;
+      }
       posts.push(body);
       res.end(JSON.stringify({ accepted: body.records.length, changed: 0, ignored: 0 }));
     });
@@ -242,6 +261,23 @@ describe('the real usage source under the runner', () => {
     expect(posts[0]!.records.map((r) => r.output).sort()).toEqual([7, 9]);
     expect(posts[0]!.run).toMatchObject({ ok: true, partial: false, interval_ms: 300_000 });
     expect(filesTracked()).toBe(1);
+  });
+
+  it('uses the running server version for old and current usage run metadata without losing offsets', async () => {
+    serverVersion = '0.3.0'; // 19403f9 release.json; its usage run is strict.
+    expect((await cli('once')).code).toBe(0);
+    expect(posts[0]!.run).not.toHaveProperty('coverage_complete');
+    expect(posts[0]!.run).not.toHaveProperty('backlog_files');
+    expect(filesTracked()).toBe(1);
+    expect(savedState().sources.usage!.last_error).toBeNull();
+    expect(rejectedPosts).toBe(0);
+
+    serverVersion = '0.3.1-dev.98+g7ab3f85';
+    expect((await cli('once')).code).toBe(0);
+    expect(posts[1]!.run).toHaveProperty('coverage_complete');
+    expect(posts[1]!.run).toHaveProperty('backlog_files');
+    expect(posts[1]!.records).toEqual([]);
+    expect(savedState().sources.usage!.state.next).toBe('recent');
   });
 
   it('saves its state only after a successful post, then does not resend', async () => {

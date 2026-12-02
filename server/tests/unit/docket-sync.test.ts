@@ -1202,7 +1202,7 @@ describe('the runner', () => {
     expect(collected).toBe(0);
   });
 
-  it('skips a source this Docket does not know', async () => {
+  it('marks a source this Docket does not know unavailable', async () => {
     const s = makeSource(() => ({ records: [], state: {} }));
     const runner = createRunner({
       docket: makeDocket({ readSource: async () => null }),
@@ -1210,7 +1210,7 @@ describe('the runner', () => {
       store: openStore(home),
       log: logs().log,
     });
-    expect(await runner.runSource(s, { force: true })).toBe('unknown');
+    expect(await runner.runSource(s, { force: true })).toBe('unavailable');
   });
 
   it('gives a source exactly the contract’s context', async () => {
@@ -1369,6 +1369,10 @@ describe.skipIf(process.platform === 'win32')('end to end, with a fake gh on PAT
       }
       res.setHeader('content-type', 'application/json');
       if (req.method === 'GET') {
+        if (req.url === '/api/bootstrap') {
+          res.end(JSON.stringify({ server_version: '0.3.1-dev.98+g7ab3f85' }));
+          return;
+        }
         // This fixture exercises GitHub only; the installed Orca source has no CLI on CI runners.
         const isGithub = req.url === '/api/sync/github';
         res.end(

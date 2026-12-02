@@ -68,6 +68,13 @@ export function createDocket({ baseUrl, fetchImpl = fetch }) {
   };
 
   return {
+    /** Read the running server's version for every CI/usage pass, including after replacement. */
+    async syncCapabilities({ signal } = {}) {
+      const boot = await get('/api/bootstrap', { signal });
+      if (typeof boot?.server_version !== 'string') throw new DocketError('bad_response');
+      return capabilitiesForVersion(boot.server_version);
+    },
+
     /** The source's `{ settings, status }`, or null when this Docket doesn't know it. */
     async readSource(name, { signal } = {}) {
       const response = await call(`/api/sync/${encodeURIComponent(name)}`, {
@@ -93,5 +100,23 @@ export function createDocket({ baseUrl, fetchImpl = fetch }) {
     },
 
     reader: () => ({ get }),
+  };
+}
+
+/** Main builds before these revisions lacked the strict sync fields. Unknown versions fail closed. */
+export function capabilitiesForVersion(version) {
+  const match = /^([0-9]+)\.([0-9]+)\.([0-9]+)(?:-dev\.([0-9]+)(?:\+g[0-9a-f]+)?)?$/.exec(version);
+  if (!match) throw new DocketError('unsupported_version');
+  const [, majorText, minorText, patchText, devText] = match;
+  const [major, minor, patch] = [majorText, minorText, patchText].map(Number);
+  const stable = devText === undefined;
+  const dev = stable ? 0 : Number(devText);
+  if (major === 0 && (minor < 3 || (minor === 3 && patch === 0 && !stable)))
+    throw new DocketError('unsupported_version');
+  const nextRelease = major > 0 || minor > 3 || (minor === 3 && patch > 1);
+  const currentRelease = major === 0 && minor === 3 && patch === 1;
+  return {
+    usageRunMetadata: nextRelease || (currentRelease && (stable || dev >= 79)),
+    githubCiFields: nextRelease || (currentRelease && (stable || dev >= 86)),
   };
 }
