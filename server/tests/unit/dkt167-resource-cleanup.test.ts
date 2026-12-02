@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -668,7 +668,16 @@ function fixture() {
   };
   let removed = false;
   const ports = {
-    workers: vi.fn(async () => [] as { dispatchId: string; workspace: string; host: string }[]),
+    workers: vi.fn(
+      async () =>
+        [] as {
+          dispatchId: string;
+          workspace: string;
+          host: string;
+          state?: string;
+          terminalState?: string | null;
+        }[],
+    ),
     current: vi.fn(async () => target),
     worker: vi.fn(async () => worker),
     worktreeIdentity: vi.fn(async () => ({
@@ -689,6 +698,11 @@ function fixture() {
       truncated: false,
       hostScope: { omittedHostIds: [] },
       agents: [],
+    })),
+    allAgents: vi.fn(async () => ({
+      truncated: false,
+      hostScope: { hostIds: ['local'], omittedHostIds: [] },
+      agents: [] as { worktreeId: string; state: string }[],
     })),
     tree: vi.fn(async () => (removed ? { registered: false } : tree)),
     processes: vi.fn(
@@ -869,6 +883,361 @@ describe('finished resource cleanup', () => {
       actions: ['worktree_absent', 'folder_absent'],
     });
     expect(f.ports.workers).toHaveBeenCalledTimes(4);
+  });
+
+  it('retires a pre-tracking worker with no current terminal or agent at the absent path', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.target.dispatch_id = null as unknown as string;
+    f.ports.folder.mockReturnValue('absent');
+    f.ports.workers.mockResolvedValue([
+      {
+        dispatchId: 'ctx_old',
+        host: 'local',
+        workspace: `repo::${f.target.path}`,
+        state: 'succeeded',
+        terminalState: null,
+      },
+    ]);
+    f.ports.worker.mockResolvedValue({
+      ...f.worker,
+      dispatch: { ...f.worker.dispatch, id: 'ctx_old' },
+      projection: {
+        ...f.worker.projection,
+        id: 'ctx_old',
+        dispatchId: 'ctx_old',
+      },
+      worker: {
+        ...f.worker.worker,
+        dispatchId: 'ctx_old',
+        worktreeId: `repo::${f.target.path}`,
+        residualResources: [{ kind: 'terminal', role: 'agent' }],
+      },
+      terminal: null,
+      terminalResource: null,
+    } as unknown as typeof f.worker);
+    const result = await collect(
+      {
+        settings: { targets: [f.target] },
+        state: {},
+        signal: new AbortController().signal,
+        docket: { hostList: async () => ({ rows: [] }) },
+      },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records[0]).toMatchObject({
+      state: 'clean',
+      actions: ['worktree_absent', 'folder_absent'],
+    });
+    expect(f.ports.worker).toHaveBeenCalledWith('ctx_old');
+    expect(f.ports.allAgents).toHaveBeenCalledOnce();
+    expect(f.ports.release).not.toHaveBeenCalled();
+    f.ports.allAgents.mockRejectedValueOnce(new Error('unavailable'));
+    const held = await collect(
+      {
+        settings: { targets: [f.target] },
+        state: {},
+        signal: new AbortController().signal,
+        docket: { hostList: async () => ({ rows: [] }) },
+      },
+      { ports: f.ports, root: f.root },
+    );
+    expect(held.records[0]).toMatchObject({ state: 'triage', reason: 'legacy_agent_unproven' });
+  });
+
+  it('holds a pre-tracking worker when an Orca agent row still names its path', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.target.dispatch_id = null as unknown as string;
+    f.ports.folder.mockReturnValue('absent');
+    f.ports.workers.mockResolvedValue([
+      {
+        dispatchId: 'ctx_old',
+        host: 'local',
+        workspace: `repo::${f.target.path}`,
+        state: 'succeeded',
+        terminalState: null,
+      },
+    ]);
+    f.ports.worker.mockResolvedValue({
+      ...f.worker,
+      dispatch: { ...f.worker.dispatch, id: 'ctx_old' },
+      projection: { ...f.worker.projection, id: 'ctx_old', dispatchId: 'ctx_old' },
+      worker: { ...f.worker.worker, dispatchId: 'ctx_old', worktreeId: `repo::${f.target.path}` },
+      terminal: null,
+      terminalResource: null,
+    } as unknown as typeof f.worker);
+    f.ports.allAgents.mockResolvedValue({
+      truncated: false,
+      hostScope: { hostIds: ['local'], omittedHostIds: [] },
+      agents: [{ worktreeId: `repo::${f.target.path}`, state: 'blocked' }],
+    });
+    const result = await collect(
+      {
+        settings: { targets: [f.target] },
+        state: {},
+        signal: new AbortController().signal,
+        docket: { hostList: async () => ({ rows: [] }) },
+      },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records[0]).toMatchObject({ state: 'triage', reason: 'legacy_agent_unproven' });
+    const otherSlash = sep === '\\' ? '/' : '\\';
+    const equivalentPaths = [
+      `${f.target.path}${sep}..${sep}${basename(f.target.path)}`,
+      f.target.path.replace(sep, otherSlash),
+      `${f.target.path}${sep}`,
+      ...(process.platform === 'win32' ? [f.target.path.toUpperCase()] : []),
+    ];
+    for (const equivalent of equivalentPaths) {
+      f.ports.allAgents.mockResolvedValueOnce({
+        truncated: false,
+        hostScope: { hostIds: ['local'], omittedHostIds: [] },
+        agents: [{ worktreeId: `repo::${equivalent}`, state: 'blocked' }],
+      });
+      const matched = await collect(
+        {
+          settings: { targets: [f.target] },
+          state: {},
+          signal: new AbortController().signal,
+          docket: { hostList: async () => ({ rows: [] }) },
+        },
+        { ports: f.ports, root: f.root },
+      );
+      expect(matched.records[0]).toMatchObject({
+        state: 'triage',
+        reason: 'legacy_agent_unproven',
+      });
+    }
+    for (const malformedId of ['repo::', 'repo::relative']) {
+      f.ports.allAgents.mockResolvedValueOnce({
+        truncated: false,
+        hostScope: { hostIds: ['local'], omittedHostIds: [] },
+        agents: [{ worktreeId: malformedId, state: 'blocked' }],
+      });
+      const malformed = await collect(
+        {
+          settings: { targets: [f.target] },
+          state: {},
+          signal: new AbortController().signal,
+          docket: { hostList: async () => ({ rows: [] }) },
+        },
+        { ports: f.ports, root: f.root },
+      );
+      expect(malformed.records[0]).toMatchObject({
+        state: 'triage',
+        reason: 'legacy_agent_unproven',
+      });
+    }
+  });
+
+  it('accepts a stopped historical worker only after its recorded terminal is released', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.target.dispatch_id = null as unknown as string;
+    f.ports.folder.mockReturnValue('absent');
+    f.ports.workers.mockResolvedValue([
+      {
+        dispatchId: 'ctx_old',
+        host: 'local',
+        workspace: `repo::${f.target.path}`,
+        state: 'stopped',
+        terminalState: 'released',
+      },
+    ]);
+    f.ports.worker.mockResolvedValue({
+      ...f.worker,
+      dispatch: { ...f.worker.dispatch, id: 'ctx_old', status: 'failed' },
+      projection: {
+        ...f.worker.projection,
+        id: 'ctx_old',
+        dispatchId: 'ctx_old',
+        outcome: 'failed',
+      },
+      worker: {
+        ...f.worker.worker,
+        dispatchId: 'ctx_old',
+        state: 'stopped',
+        worktreeId: `repo::${f.target.path}`,
+      },
+      terminalResource: { ...f.worker.terminalResource, releaseState: 'released' },
+    } as unknown as typeof f.worker);
+    const result = await collect(
+      {
+        settings: { targets: [f.target] },
+        state: {},
+        signal: new AbortController().signal,
+        docket: { hostList: async () => ({ rows: [] }) },
+      },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records[0]).toMatchObject({ state: 'clean' });
+  });
+
+  it('holds a recorded terminal that has not been released', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.target.dispatch_id = null as unknown as string;
+    f.ports.folder.mockReturnValue('absent');
+    f.ports.workers.mockResolvedValue([
+      {
+        dispatchId: 'ctx_old',
+        host: 'local',
+        workspace: `repo::${f.target.path}`,
+        state: 'succeeded',
+        terminalState: 'retained',
+      },
+    ]);
+    f.ports.worker.mockResolvedValue({
+      ...f.worker,
+      dispatch: { ...f.worker.dispatch, id: 'ctx_old' },
+      projection: { ...f.worker.projection, id: 'ctx_old', dispatchId: 'ctx_old' },
+      worker: { ...f.worker.worker, dispatchId: 'ctx_old' },
+      terminalResource: { ...f.worker.terminalResource, releaseState: 'retained' },
+    });
+    const result = await collect(
+      { settings: { targets: [f.target] }, state: {}, signal: new AbortController().signal },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records[0]).toMatchObject({ state: 'triage', reason: 'legacy_worker_unsettled' });
+  });
+
+  it('holds a pre-tracking worker when current terminal inventory is unavailable', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.target.dispatch_id = null as unknown as string;
+    f.ports.folder.mockReturnValue('absent');
+    f.ports.workers.mockResolvedValue([
+      {
+        dispatchId: 'ctx_old',
+        host: 'local',
+        workspace: `repo::${f.target.path}`,
+        state: 'succeeded',
+        terminalState: null,
+      },
+    ]);
+    f.ports.worker.mockResolvedValue({
+      ...f.worker,
+      dispatch: { ...f.worker.dispatch, id: 'ctx_old' },
+      projection: { ...f.worker.projection, id: 'ctx_old', dispatchId: 'ctx_old' },
+      worker: { ...f.worker.worker, dispatchId: 'ctx_old', worktreeId: `repo::${f.target.path}` },
+      terminal: null,
+      terminalResource: null,
+    } as unknown as typeof f.worker);
+    f.ports.terminals.mockRejectedValueOnce(new Error('unavailable'));
+    const result = await collect(
+      {
+        settings: { targets: [f.target] },
+        state: {},
+        signal: new AbortController().signal,
+        docket: { hostList: async () => ({ rows: [] }) },
+      },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records[0]).toMatchObject({
+      state: 'triage',
+      reason: 'legacy_terminal_unproven',
+    });
+  });
+
+  it('uses a complete global terminal inventory when a removed worktree selector is gone', async () => {
+    const f = fixture();
+    const execute = vi.fn(async (_exe: string, args: string[]) =>
+      args.includes('--worktree')
+        ? JSON.stringify({ ok: false, error: { code: 'selector_not_found' } })
+        : JSON.stringify({
+            ok: true,
+            result: {
+              terminals: [
+                {
+                  worktreeId: `repo::${join(f.root, 'another')}`,
+                  worktreePath: join(f.root, 'another'),
+                },
+                { worktreeId: `repo::${join(f.root, 'sleeping')}`, worktreePath: '' },
+              ],
+              totalCount: 2,
+              truncated: false,
+              hostScope: { hostIds: ['local'], omittedHostIds: [] },
+            },
+          }),
+    );
+    const result = await hostPorts('orca', undefined, execute, 'git').terminals(f.target.path);
+    expect(result).toMatchObject({ terminals: [], totalCount: 0, truncated: false });
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
+  it('matches an equivalent terminal path after resolving separators and dot segments', async () => {
+    const f = fixture();
+    const otherSlash = sep === '\\' ? '/' : '\\';
+    const variant = `${f.target.path.replace(sep, otherSlash)}${sep}..${sep}${basename(f.target.path)}${sep}`;
+    const execute = vi.fn(async (_exe: string, args: string[]) =>
+      args.includes('--worktree')
+        ? JSON.stringify({ ok: false, error: { code: 'selector_not_found' } })
+        : JSON.stringify({
+            ok: true,
+            result: {
+              terminals: [{ worktreeId: `repo::${variant}`, worktreePath: variant }],
+              totalCount: 1,
+              truncated: false,
+              hostScope: { hostIds: ['local'], omittedHostIds: [] },
+            },
+          }),
+    );
+    const result = await hostPorts('orca', undefined, execute, 'git').terminals(f.target.path);
+    expect(result).toMatchObject({
+      totalCount: 1,
+      terminals: [{ worktreeId: `repo::${variant}` }],
+    });
+  });
+
+  it('holds when the global terminal inventory is incomplete', async () => {
+    const f = fixture();
+    const execute = vi.fn(async (_exe: string, args: string[]) =>
+      args.includes('--worktree')
+        ? JSON.stringify({ ok: false, error: { code: 'selector_not_found' } })
+        : JSON.stringify({
+            ok: true,
+            result: {
+              terminals: [],
+              totalCount: 1,
+              truncated: true,
+              hostScope: { hostIds: ['local'], omittedHostIds: [] },
+            },
+          }),
+    );
+    await expect(
+      hostPorts('orca', undefined, execute, 'git').terminals(f.target.path),
+    ).rejects.toThrow('terminal_inventory_unknown');
+  });
+
+  it('holds when a global terminal has no absolute or consistent worktree path', async () => {
+    const f = fixture();
+    for (const terminal of [
+      { worktreeId: 'repo::' },
+      { worktreeId: `repo::${join(f.root, 'other')}`, worktreePath: f.target.path },
+    ]) {
+      const execute = vi.fn(async (_exe: string, args: string[]) =>
+        args.includes('--worktree')
+          ? JSON.stringify({ ok: false, error: { code: 'selector_not_found' } })
+          : JSON.stringify({
+              ok: true,
+              result: {
+                terminals: [terminal],
+                totalCount: 1,
+                truncated: false,
+                hostScope: { hostIds: ['local'], omittedHostIds: [] },
+              },
+            }),
+      );
+      await expect(
+        hostPorts('orca', undefined, execute, 'git').terminals(f.target.path),
+      ).rejects.toThrow('terminal_inventory_unknown');
+    }
   });
 
   it('does not retire an absent legacy folder when its recorded worker cannot be read', async () => {
