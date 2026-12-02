@@ -82,11 +82,21 @@ export function cleanupTargets(
   for (const row of rows) {
     const prior = completed[row.run_id];
     if (prior?.state === 'clean') continue;
+    const dispatch = dispatchOf(row.orchestrator);
+    const identityResolved = dispatch
+      ? prior?.resolution === 'recorded' && prior.dispatch_id === dispatch
+      : (prior?.resolution === 'none' &&
+          prior.dispatch_id === null &&
+          prior.candidate_count === 0) ||
+        (prior?.resolution === 'workspace_unique' &&
+          !!prior.dispatch_id &&
+          prior.candidate_count === 1);
     // A host-verified absent legacy folder no longer needs a cleanup pass.
     // Keep its resource receipt: retained workers and unknown processes must
     // still hold the Release resource gate, never be presented as released.
     if (
       !row.repo_path &&
+      identityResolved &&
       prior?.state === 'triage' &&
       prior.reason === 'legacy_absent_retired' &&
       prior.resources?.some(

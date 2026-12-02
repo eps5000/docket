@@ -1,6 +1,6 @@
 /** Deterministic cleanup of settled Docket work. Host actions stay here. */
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, realpathSync, rmdirSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs';
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
 import { verifiedCustody, suspectProcesses } from './orca-audit.mjs';
@@ -44,6 +44,14 @@ const sameTarget = (a, b) =>
 const normalizedPath = (path) => {
   const value = path?.replaceAll('\\', '/').replace(/\/+$/, '');
   return process.platform === 'win32' ? value?.toLowerCase() : value;
+};
+const pathEntry = (path) => {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
 };
 const extraResources = (target, worker) =>
   (worker?.worker?.residualResources ?? []).filter(
@@ -117,8 +125,53 @@ export function ownedPath(root, path) {
   const inside = relative(base, target);
   if (!inside || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside))
     return false;
-  if (!plainPath(base) || !plainPath(existsSync(target) ? target : dirname(target))) return false;
+  const entry = pathEntry(target);
+  if (entry?.isSymbolicLink()) return false;
+  if (!plainPath(base) || !plainPath(entry ? target : dirname(target))) return false;
   return true;
+}
+
+/** Remove reparse points as links before recursive removal can see them. */
+export function removeTreeNoFollow(base, root) {
+  if (!ownedPath(root, base)) throw new Error('artifact_path');
+  const entry = pathEntry(base);
+  if (!entry?.isDirectory() || entry.isSymbolicLink()) throw new Error('artifact_link');
+  const scan = (current, removeLinks) => {
+    const stat = lstatSync(current);
+    if (stat.isSymbolicLink()) {
+      if (!removeLinks) throw new Error('artifact_link');
+      // rmdir removes a Windows directory junction itself; unlink handles a
+      // file link or a platform where rmdir does not accept directory links.
+      try {
+        rmdirSync(current);
+      } catch (error) {
+        if (!['ENOTDIR', 'EINVAL', 'EPERM'].includes(error?.code)) throw error;
+        unlinkSync(current);
+      }
+      return;
+    }
+    if (!stat.isDirectory()) {
+      if (!stat.isFile()) throw new Error('artifact_special_file');
+      return;
+    }
+    for (const name of readdirSync(current)) {
+      if (name === '.git') throw new Error('artifact_git');
+      scan(join(current, name), removeLinks);
+    }
+  };
+  scan(base, true);
+  scan(base, false);
+  const removePlain = (current) => {
+    const stat = lstatSync(current);
+    if (stat.isSymbolicLink()) throw new Error('artifact_link');
+    if (stat.isDirectory()) {
+      for (const name of readdirSync(current)) removePlain(join(current, name));
+      rmdirSync(current);
+    } else if (stat.isFile()) unlinkSync(current);
+    else throw new Error('artifact_special_file');
+  };
+  removePlain(base);
+  if (pathEntry(base)) throw new Error('artifact_removal_unverified');
 }
 
 function plainPath(path) {
@@ -386,8 +439,8 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
     },
     remove: (target) => git(target.repo_path, ['worktree', 'remove', target.path]),
     folder: (path) => {
-      if (!existsSync(path)) return 'absent';
-      const stat = lstatSync(path);
+      const stat = pathEntry(path);
+      if (!stat) return 'absent';
       if (!stat.isDirectory() || stat.isSymbolicLink()) return 'unsafe';
       return readdirSync(path).length === 0 ? 'empty' : 'nonempty';
     },
@@ -434,8 +487,7 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
           throw new Error('artifact_unknown_content');
         if (registered && (await git(path, ['ls-files', '--cached', '--', name])).length)
           throw new Error('tracked_artifact');
-        rmSync(candidate, { recursive: true, force: false });
-        if (existsSync(candidate)) throw new Error('artifact_removal_unverified');
+        removeTreeNoFollow(candidate, root);
       }
     },
     rmdir: (path) => rmdirSync(path),
@@ -610,7 +662,14 @@ export async function cleanup(target, ports, root) {
 export async function retireLegacyAbsent(target, ports, root) {
   if (target.repo_path || !ownedPath(root, target.path)) return hold('resource_identity_unknown');
   if (ports.folder(target.path) !== 'absent') return hold('resource_identity_unknown');
-  if (target.dispatch_id) await ports.worker(target.dispatch_id).catch(() => null);
+  if (target.dispatch_id) {
+    const worker = await ports.worker(target.dispatch_id).catch(() => null);
+    if (
+      worker?.dispatch?.id !== target.dispatch_id ||
+      worker?.terminalResource?.ownerDispatchId !== target.dispatch_id
+    )
+      return hold('unknown_host_state');
+  }
   await ports.processes(target.path, true).catch(() => ({ read: false }));
   const current = ports.current ? await ports.current(target).catch(() => null) : target;
   if (!sameTarget(target, current) || ports.folder(target.path) !== 'absent')
@@ -684,7 +743,11 @@ export async function collect({ settings, state, log, signal, docket }, options 
       !original.path || !original.closed_at
         ? hold('resource_identity_unknown')
         : !original.repo_path
-          ? await retireLegacyAbsent(original, ports, root)
+          ? !original.dispatch_id && !workers
+            ? hold('worker_inventory_unknown')
+            : !original.dispatch_id && matches.length > 1
+              ? hold('dispatch_ambiguous')
+              : await retireLegacyAbsent(target, ports, root)
           : !original.dispatch_id && !workers
             ? hold('worker_inventory_unknown')
             : !original.dispatch_id && matches.length !== 1

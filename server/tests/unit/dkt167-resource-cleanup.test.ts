@@ -1,5 +1,14 @@
 /** Host cleanup with synthetic Orca, git and process inventories. */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,7 +18,7 @@ const tool = join(
   fileURLToPath(new URL('../../../tools/docket-sync/sources', import.meta.url)),
   'resource-cleanup.mjs',
 );
-const { cleanup, collect, decide, hostPorts } = await import(
+const { cleanup, collect, decide, hostPorts, removeTreeNoFollow } = await import(
   /* @vite-ignore */ pathToFileURL(tool).href
 );
 const { verifiedCustody } = await import(
@@ -179,6 +188,94 @@ describe('finished resource cleanup', () => {
     expect(f.ports.release).not.toHaveBeenCalled();
     expect(f.ports.remove).not.toHaveBeenCalled();
     expect(f.ports.rmdir).not.toHaveBeenCalled();
+  });
+
+  it('does not mistake a dangling junction for an absent legacy folder', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    symlinkSync(join(f.root, 'missing'), f.target.path, 'junction');
+    f.target.repo_path = '';
+    f.ports.folder.mockImplementation(hostPorts('orca').folder);
+    const result = await collect(
+      { settings: { targets: [f.target] }, state: {}, signal: new AbortController().signal },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records[0]).toMatchObject({
+      state: 'triage',
+      reason: 'resource_identity_unknown',
+    });
+    expect(f.ports.release).not.toHaveBeenCalled();
+    expect(f.ports.rmdir).not.toHaveBeenCalled();
+  });
+
+  it('keeps a legacy target visible when worker inventory is unavailable or ambiguous', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.target.dispatch_id = null as unknown as string;
+    f.ports.folder.mockReturnValue('absent');
+    f.ports.workers.mockRejectedValueOnce(new Error('unavailable'));
+    const input = {
+      settings: { targets: [f.target] },
+      state: {},
+      signal: new AbortController().signal,
+    };
+    expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
+      state: 'triage',
+      reason: 'worker_inventory_unknown',
+    });
+    f.ports.workers.mockResolvedValueOnce([
+      { dispatchId: 'ctx_one', host: 'local', workspace: `repo::${f.target.path}` },
+      { dispatchId: 'ctx_two', host: 'local', workspace: `repo::${f.target.path}` },
+    ]);
+    expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
+      state: 'triage',
+      reason: 'dispatch_ambiguous',
+    });
+    f.ports.workers.mockResolvedValueOnce([
+      { dispatchId: 'ctx_unique', host: 'local', workspace: `repo::${f.target.path}` },
+    ]);
+    f.worker.dispatch.id = 'ctx_unique';
+    f.worker.terminalResource.ownerDispatchId = 'ctx_unique';
+    expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
+      dispatch_id: 'ctx_unique',
+      resolution: 'workspace_unique',
+      state: 'triage',
+      reason: 'legacy_absent_retired',
+    });
+    f.ports.workers.mockResolvedValueOnce([]);
+    expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
+      resolution: 'none',
+      state: 'triage',
+      reason: 'legacy_absent_retired',
+    });
+  });
+
+  it('does not retire an absent legacy folder when its recorded worker cannot be read', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.ports.folder.mockReturnValue('absent');
+    f.ports.worker.mockRejectedValue(new Error('unavailable'));
+    const result = await collect(
+      { settings: { targets: [f.target] }, state: {}, signal: new AbortController().signal },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records[0]).toMatchObject({ state: 'triage', reason: 'unknown_host_state' });
+  });
+
+  it('removes junctions as links before deleting an artifact tree', () => {
+    const f = fixture();
+    const outside = join(f.root, 'outside');
+    const artifact = join(f.target.path, 'node_modules');
+    mkdirSync(outside);
+    mkdirSync(artifact);
+    writeFileSync(join(outside, 'sentinel'), 'intact');
+    writeFileSync(join(artifact, 'package.json'), '{}');
+    symlinkSync(outside, join(artifact, 'linked'), 'junction');
+    removeTreeNoFollow(artifact, f.root);
+    expect(existsSync(artifact)).toBe(false);
+    expect(readFileSync(join(outside, 'sentinel'), 'utf8')).toBe('intact');
   });
 
   it('matches absolute Windows and POSIX custody paths by their own syntax', () => {

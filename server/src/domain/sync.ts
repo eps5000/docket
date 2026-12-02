@@ -1277,12 +1277,16 @@ const orcaAuditHandler: SyncHandler<OrcaAuditRecord> = {
   },
 };
 
-const sameObservedResources = (
+const sameCleanupIdentityAndResources = (
   old:
     | (ResourceCleanupRecord & { resources?: CleanupDetail['rows'][string]['resources'] })
     | undefined,
   current: ResourceCleanupRecord,
 ) =>
+  old?.dispatch_id === current.dispatch_id &&
+  old?.resolution === current.resolution &&
+  old?.candidate_count === current.candidate_count &&
+  JSON.stringify(old?.candidates ?? []) === JSON.stringify(current.candidates ?? []) &&
   old?.resources?.length === current.resources.length &&
   current.resources.every((r, i) => {
     const p = old.resources![i]!;
@@ -1326,7 +1330,7 @@ const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
         old?.state === record.state &&
         old?.reason === record.reason &&
         JSON.stringify(old?.actions ?? []) === JSON.stringify(record.actions ?? []) &&
-        sameObservedResources(old, record)
+        sameCleanupIdentityAndResources(old, record)
       )
         continue;
       changed += 1;
@@ -1345,7 +1349,7 @@ const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
         if (
           old?.reason !== record.reason ||
           old?.state !== 'triage' ||
-          !sameObservedResources(old, record)
+          !sameCleanupIdentityAndResources(old, record)
         ) {
           const resources = cleanupResources(targets.get(record.key)!, record);
           const message = `${record.item_id} run ${record.key} cleanup needs triage: ${record.reason}. ${resources.map((r) => `${r.kind} ${r.name}: ${r.next}`).join('; ')}.`;
@@ -1395,7 +1399,7 @@ const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
           rows[record.key]?.reason !== record.reason ||
           JSON.stringify(rows[record.key]?.actions ?? []) !==
             JSON.stringify(record.actions ?? []) ||
-          !sameObservedResources(rows[record.key], record))
+          !sameCleanupIdentityAndResources(rows[record.key], record))
       )
         rows[record.key] = {
           ...record,

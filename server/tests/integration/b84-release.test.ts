@@ -326,7 +326,7 @@ describe('the gates before Review and Done', () => {
           key: run,
           item_id: a,
           dispatch_id: 'ctx_retained',
-          observed_at: '2026-11-24T07:59:59.000Z',
+          observed_at: '2026-11-24T07:59:58.000Z',
           state: 'triage',
           reason: 'legacy_absent_retired',
           resources: [
@@ -349,6 +349,33 @@ describe('the gates before Review and Done', () => {
           key: run,
           item_id: a,
           dispatch_id: 'ctx_retained',
+          resolution: 'ambiguous',
+          candidate_count: 2,
+          observed_at: '2026-11-24T07:59:59.000Z',
+          state: 'triage',
+          reason: 'legacy_absent_retired',
+          actions: ['folder_absent'],
+          resources: [
+            { kind: 'worker', name: 'ctx_retained', state: 'present' },
+            { kind: 'process', name: 'C:/synthetic/absent', state: 'unknown' },
+            { kind: 'worktree', name: 'C:/synthetic/absent', state: 'unknown' },
+            { kind: 'folder', name: 'C:/synthetic/absent', state: 'absent' },
+          ],
+        },
+      ],
+      run: { ok: true, interval_ms: 180_000 },
+    });
+    const ambiguous = d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+      targets: { run_id: string }[];
+    };
+    expect(ambiguous.targets.some((t) => t.run_id === run)).toBe(true);
+    d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
+      records: [
+        {
+          key: run,
+          item_id: a,
+          dispatch_id: 'ctx_retained',
+          resolution: 'recorded',
           observed_at: '2026-11-24T08:00:00.000Z',
           state: 'triage',
           reason: 'legacy_absent_retired',
