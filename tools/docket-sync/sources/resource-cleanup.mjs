@@ -51,9 +51,31 @@ const sameTarget = (a, b) =>
     'closed_at',
     'run_ended_at',
   ].every((key) => a[key] === b[key]);
+const canonicalPath = (path) => {
+  if (typeof path !== 'string' || !path) return null;
+  const slashed = path.replaceAll('\\', '/');
+  const unc = /^\/\/([^/]+)\/([^/]+)(?:\/|$)/.exec(slashed);
+  if (
+    !isAbsolute(slashed) ||
+    (slashed.startsWith('//') &&
+      (!unc || [unc[1], unc[2]].some((part) => ['.', '..'].includes(part)))) ||
+    (process.platform === 'win32' && !/^[A-Za-z]:\//.test(slashed) && !unc)
+  )
+    return null;
+  const absolute = resolve(slashed);
+  if (!isAbsolute(absolute)) return null;
+  const trimmed = absolute.replaceAll('\\', '/').replace(/\/+$/, '');
+  const value = !trimmed ? '/' : /^[A-Za-z]:$/.test(trimmed) ? `${trimmed}/` : trimmed;
+  return process.platform === 'win32' ? value.toLowerCase() : value;
+};
 const normalizedPath = (path) => {
   const value = path?.replaceAll('\\', '/').replace(/\/+$/, '');
   return process.platform === 'win32' ? value?.toLowerCase() : value;
+};
+const inventoryPath = (id) => {
+  const separator = typeof id === 'string' ? id.indexOf('::') : -1;
+  if (separator <= 0) return null;
+  return canonicalPath(id.slice(separator + 2));
 };
 const pathEntry = (path) => {
   try {
@@ -287,7 +309,7 @@ export function decide(target, worker, tree) {
   return { state: 'ready' };
 }
 
-function run(exe, args, { cwd, env, signal } = {}) {
+function run(exe, args, { cwd, env, signal, allowFailure = false } = {}) {
   return new Promise((resolve, reject) =>
     execFile(
       exe,
@@ -301,7 +323,7 @@ function run(exe, args, { cwd, env, signal } = {}) {
         timeout: 15_000,
         maxBuffer: 1024 * 1024,
       },
-      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+      (error, stdout) => (error && !allowFailure ? reject(error) : resolve(stdout)),
     ),
   );
 }
@@ -312,8 +334,11 @@ const orcaEnv = () =>
 export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe = findGit()) {
   const orca = async (args) => {
     if (!exe) throw new Error('orca_unavailable');
-    const result = JSON.parse(await execute(exe, [...args, '--json'], { env: orcaEnv(), signal }));
-    if (result?.ok !== true) throw new Error('orca_unavailable');
+    const result = JSON.parse(
+      await execute(exe, [...args, '--json'], { env: orcaEnv(), signal, allowFailure: true }),
+    );
+    if (result?.ok !== true)
+      throw Object.assign(new Error('orca_unavailable'), { code: result?.error?.code });
     return result.result;
   };
   const git = (repo, args) => {
@@ -376,8 +401,42 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
         `identity:wt2:local:${instance}`,
       ]),
     release: (id) => orca(['orchestration', 'worker-release', '--dispatch', id, '--full']),
-    terminals: (path) => orca(['terminal', 'list', '--worktree', `path:${path}`, '--limit', '50']),
+    async terminals(path) {
+      try {
+        return await orca(['terminal', 'list', '--worktree', `path:${path}`, '--limit', '50']);
+      } catch (error) {
+        if (error?.code !== 'selector_not_found') throw error;
+      }
+      // Orca cannot select a removed worktree. A complete host-wide inventory
+      // can still prove that no terminal retains its exact path.
+      const all = await orca(['terminal', 'list', '--limit', '1000']);
+      if (
+        all?.truncated !== false ||
+        !Array.isArray(all?.terminals) ||
+        all.totalCount !== all.terminals.length ||
+        !all?.hostScope?.hostIds?.includes('local') ||
+        !Array.isArray(all?.hostScope?.omittedHostIds) ||
+        all.hostScope.omittedHostIds.length ||
+        all.terminals.some((terminal) => {
+          const idPath = inventoryPath(terminal?.worktreeId);
+          return (
+            !idPath ||
+            (terminal.worktreePath != null &&
+              terminal.worktreePath !== '' &&
+              canonicalPath(terminal.worktreePath) !== idPath)
+          );
+        })
+      )
+        throw new Error('terminal_inventory_unknown');
+      const matching = all.terminals.filter(
+        (terminal) =>
+          canonicalPath(terminal.worktreePath) === canonicalPath(path) ||
+          inventoryPath(terminal.worktreeId) === canonicalPath(path),
+      );
+      return { ...all, terminals: matching, totalCount: matching.length };
+    },
     agents: () => orca(['agent', 'list', '--state', 'working']),
+    allAgents: () => orca(['agent', 'list']),
     processes: (path, allowMissing = false) => suspectProcesses(path, signal, { allowMissing }),
     async tree(target) {
       const rows = (await git(target.repo_path, ['worktree', 'list', '--porcelain'])).split(
@@ -661,6 +720,45 @@ export async function cleanup(target, ports, root) {
 
 /** Historical claims never authorize a stop. A complete read-only absence proof
  * may clear their close gate without assigning ownership to a path match. */
+async function settledLegacyWorker(summary, path, ports) {
+  if (summary.host !== 'local') return false;
+  if (['succeeded', 'failed'].includes(summary.state) && summary.terminalState === 'released')
+    return true;
+  if (!DISPATCH.test(summary.dispatchId ?? '') || !ports.worker) return false;
+  const exact = await ports.worker(summary.dispatchId).catch(() => null);
+  if (
+    exact?.dispatch?.id !== summary.dispatchId ||
+    exact?.worker?.dispatchId !== summary.dispatchId ||
+    exact?.projection?.dispatchId !== summary.dispatchId ||
+    exact?.dispatch?.hostScope?.kind !== 'local' ||
+    exact?.projection?.host?.kind !== 'local' ||
+    inventoryPath(exact?.worker?.worktreeId) !== canonicalPath(path) ||
+    inventoryPath(exact?.projection?.workspace?.id) !== canonicalPath(path) ||
+    !Array.isArray(exact?.worker?.residualResources)
+  )
+    return false;
+  if (summary.state === 'stopped' && summary.terminalState === 'released')
+    return (
+      exact.dispatch.status === 'failed' &&
+      exact.worker.state === 'stopped' &&
+      exact.projection.outcome === 'failed' &&
+      exact.terminalResource?.releaseState === 'released' &&
+      exact.worker.residualResources.length === 0
+    );
+  return (
+    ['succeeded', 'failed'].includes(summary.state) &&
+    summary.terminalState == null &&
+    exact.worker.state === summary.state &&
+    ['completed', 'failed'].includes(exact.dispatch.status) &&
+    ['succeeded', 'failed'].includes(exact.projection.outcome) &&
+    exact.terminal === null &&
+    exact.terminalResource === null &&
+    exact.worker.residualResources.every(
+      (resource) => resource.kind === 'terminal' && resource.role === 'agent',
+    )
+  );
+}
+
 export async function observeLegacyAbsent(target, ports, root) {
   const seen = {};
   const report = (result) => ({ result, seen });
@@ -692,17 +790,12 @@ export async function observeLegacyAbsent(target, ports, root) {
     const workers = await ports.workers().catch(() => null);
     if (!workers) return report(hold('legacy_worker_inventory_unknown'));
     const matching = workers.filter(
-      (worker) =>
-        normalizedPath(worker.workspace?.split('::').slice(1).join('::')) ===
-        normalizedPath(target.path),
+      (worker) => inventoryPath(worker.workspace) === canonicalPath(target.path),
     );
     if (
-      matching.some(
-        (worker) =>
-          worker.host !== 'local' ||
-          !['succeeded', 'failed'].includes(worker.state) ||
-          worker.terminalState !== 'released',
-      )
+      !(
+        await Promise.all(matching.map((worker) => settledLegacyWorker(worker, target.path, ports)))
+      ).every(Boolean)
     )
       return report(hold('legacy_worker_unsettled'));
     seen.workerAbsent = true;
@@ -718,16 +811,15 @@ export async function observeLegacyAbsent(target, ports, root) {
     terminals?.terminals?.length !== 0
   )
     return report(hold('legacy_terminal_unproven'));
-  const agents = await ports.agents().catch(() => null);
+  const agents = await ports.allAgents().catch(() => null);
   if (
     agents?.truncated !== false ||
-    agents?.hostScope?.omittedHostIds?.length ||
+    !agents?.hostScope?.hostIds?.includes('local') ||
+    !Array.isArray(agents?.hostScope?.omittedHostIds) ||
+    agents.hostScope.omittedHostIds.length ||
     !Array.isArray(agents?.agents) ||
-    agents.agents.some(
-      (agent) =>
-        normalizedPath(agent.worktreeId?.split('::').slice(1).join('::')) ===
-        normalizedPath(target.path),
-    )
+    agents.agents.some((agent) => !inventoryPath(agent?.worktreeId)) ||
+    agents.agents.some((agent) => inventoryPath(agent.worktreeId) === canonicalPath(target.path))
   )
     return report(hold('legacy_agent_unproven'));
   const after = ports.current ? await ports.current(target).catch(() => null) : target;
