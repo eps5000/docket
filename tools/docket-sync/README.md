@@ -65,7 +65,7 @@ GitHub's 5,000 points per hour are shared with your other tools, so it:
 - backs off from 1 minute up to 30 on failure, and at least 15 minutes on a rate limit;
 - makes no GitHub request while Docket is down, or while the connection is off.
 
-For exact CI, the helper matches the configured repo, PR, current head SHA, CI workflow and run attempt. It reads at most two exact attempt job pages per pass, each capped at 100 jobs; a larger set is labelled partial. Only bounded run/job names, counts, status and times reach Docket. Logs, steps and test output do not. An ambiguous run, changed head, stale source or unavailable job page stays unknown or explicitly unavailable on the card.
+For exact CI, the helper matches the configured repo, PR, current head SHA, CI workflow and run attempt. It reads at most two exact attempt job pages per pass, each capped at 100 jobs, prioritizing pending open PRs; a larger set is labelled partial. Only bounded run/job names, counts, status and times reach Docket. Logs, steps and test output do not. An ambiguous run, changed head, stale source or unavailable job page stays unknown or explicitly unavailable on the card. Deploy the DKT-137 server before installing this helper version: older servers reject the new strict run fields. DKT-144 owns that host update.
 
 ## The worktrees source
 

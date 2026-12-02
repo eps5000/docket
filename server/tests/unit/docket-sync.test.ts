@@ -249,6 +249,19 @@ describe('reading GitHub', () => {
     expect(records.find((r: { key: string }) => r.key === 'acme/web#7').workflow_runs).toEqual([]);
   });
 
+  it('clears a closed PR run without an Actions request', async () => {
+    const gh = {
+      ...fakeGh((query) =>
+        page(query.includes('states:OPEN') ? [] : [prNode(7, { state: 'CLOSED' })]),
+      ),
+      workflowRuns: async () => {
+        throw new Error('closed PR must not read Actions');
+      },
+    };
+    const { records } = await collect(gh);
+    expect(records.find((r: { key: string }) => r.key === 'acme/web#7').workflow_runs).toEqual([]);
+  });
+
   it('keeps only bounded exact-attempt job metadata and labels a partial page', () => {
     const exact = { run_id: 90, attempt: 2, head_sha: 'a'.repeat(40) };
     const job = (id: number, status: string, name: string) => ({
@@ -286,6 +299,13 @@ describe('reading GitHub', () => {
       ),
     ).toBeNull();
     expect(jobSummary({ total_count: 0, jobs: [job(1, 'completed', 'build')] }, exact)).toBeNull();
+    expect(
+      jobSummary({ total_count: 1, jobs: [job(1, 'requested', 'queued')] }, exact),
+    ).toMatchObject({
+      total: 1,
+      completed: 0,
+      running: 0,
+    });
   });
 
   it('reads at most two exact job pages within the existing pass budget', async () => {
@@ -342,6 +362,132 @@ describe('reading GitHub', () => {
     expect(gh.calls.length + reads.length + 3).toBeLessThanOrEqual(MAX_REQUESTS);
     await collect(gh, result.state);
     expect(reads.slice(2)).toEqual(['3/2', '1/2']);
+  });
+
+  it('spends job reads on pending open PRs ahead of 19 recent merged PRs', async () => {
+    const mergeSha = (number: number) => number.toString(16).padStart(40, 'b');
+    const merged = Array.from({ length: 19 }, (_, i) =>
+      prNode(i + 1, {
+        state: 'MERGED',
+        mergedAt: '2026-11-23T11:00:00Z',
+        mergeCommit: { oid: mergeSha(i + 1) },
+      }),
+    );
+    const open = [20, 21, 22].map((number) => prNode(number));
+    const all = [...merged, ...open];
+    let workflowCalls = 0;
+    let pass = 0;
+    const reads: { pass: number; number: number }[] = [];
+    const gh = {
+      ...fakeGh((query) => page(query.includes('states:OPEN') ? open : merged)),
+      workflowRuns: async (
+        _repo: string,
+        filter: { event: string; branch?: string; head_sha?: string },
+      ) => {
+        workflowCalls += 1;
+        const node =
+          filter.event === 'push'
+            ? merged.find((entry) => mergeSha(entry.number) === filter.head_sha)
+            : all.find((entry) => entry.headRefName === filter.branch);
+        if (!node) return { workflow_runs: [] };
+        const number = node.number;
+        const push = filter.event === 'push';
+        const id = number * 10 + (push ? 1 : 0);
+        return {
+          workflow_runs: [
+            {
+              id,
+              run_attempt: 2,
+              head_sha: push ? mergeSha(number) : node.headRefOid,
+              head_branch: push ? 'main' : node.headRefName,
+              name: 'ci',
+              path: '.github/workflows/ci.yml',
+              repository: { full_name: 'acme/web' },
+              html_url: `https://github.com/acme/web/actions/runs/${id}`,
+              event: filter.event,
+              status: number >= 20 ? 'in_progress' : 'completed',
+              conclusion: number >= 20 ? null : 'success',
+              pull_requests: [{ number, head: { sha: node.headRefOid } }],
+            },
+          ],
+        };
+      },
+      workflowJobs: async (_repo: string, runId: number) => {
+        reads.push({ pass, number: Math.floor(runId / 10) });
+        return {
+          total_count: 2,
+          jobs: [
+            {
+              id: runId + 1000,
+              run_id: runId,
+              head_sha: 'a'.repeat(40),
+              status: 'in_progress',
+              name: 'build',
+            },
+          ],
+        };
+      },
+    };
+    let state: unknown = {};
+    const seen = new Set<number>();
+    for (pass = 0; pass < 12; pass += 1) {
+      const before = gh.calls.length + workflowCalls + reads.length;
+      const result = await collect(gh, state);
+      state = result.state;
+      const thisPass = reads.filter((entry) => entry.pass === pass);
+      expect(thisPass).toHaveLength(2);
+      expect(thisPass.every((entry) => entry.number >= 20)).toBe(true);
+      thisPass.forEach((entry) => seen.add(entry.number));
+      expect(gh.calls.length + workflowCalls + reads.length - before).toBeLessThanOrEqual(
+        MAX_REQUESTS,
+      );
+      for (const entry of thisPass) {
+        const record = result.records.find(
+          (r: { key: string }) => r.key === `acme/web#${entry.number}`,
+        );
+        expect(record.workflow_runs[0].jobs).toMatchObject({
+          total: 2,
+          running: 1,
+          names: ['build'],
+        });
+      }
+    }
+    expect([...seen].sort()).toEqual([20, 21, 22]);
+  });
+
+  it('leaves jobs unavailable on a malformed read and backs off on rate or network failure', async () => {
+    let failure = 'gh_error';
+    const gh = {
+      ...fakeGh(() => page([prNode(7)])),
+      workflowRuns: async () => ({
+        workflow_runs: [
+          {
+            id: 70,
+            run_attempt: 1,
+            head_sha: 'a'.repeat(40),
+            head_branch: 'dev/GF-7-x',
+            name: 'ci',
+            path: '.github/workflows/ci.yml',
+            repository: { full_name: 'acme/web' },
+            html_url: 'https://github.com/acme/web/actions/runs/70',
+            event: 'pull_request',
+            status: 'in_progress',
+            pull_requests: [{ number: 7, head: { sha: 'a'.repeat(40) } }],
+          },
+        ],
+      }),
+      workflowJobs: async () => {
+        throw new GhError(failure);
+      },
+    };
+    const unavailable = await collect(gh);
+    expect(
+      unavailable.records.find((r: { key: string }) => r.key === 'acme/web#7').workflow_runs[0]
+        .jobs,
+    ).toBeUndefined();
+    for (failure of ['rate_limited', 'network']) {
+      await expect(collect(gh)).rejects.toMatchObject({ code: failure });
+    }
   });
 
   it('uses exact REST run identity and a unique commit-to-PR link for a merged PR behind the watermark', async () => {

@@ -72,6 +72,7 @@ type CiSnapshot = {
   merged_sha: string | null;
   workflow_runs: GithubWorkflowRun[];
   observed_at: string;
+  jobs_observed_at?: Partial<Record<GithubWorkflowRun['phase'], string>>;
 };
 
 function githubRepoStale(db: Db, repo: string, now: string): boolean {
@@ -673,11 +674,40 @@ const githubHandler: SyncHandler<GithubRecord> = {
       const prior = snapshots[id];
       if (record.workflow_runs !== undefined) {
         const phases = new Map(record.workflow_runs.map((run) => [run.phase, run] as const));
+        const jobsObservedAt: CiSnapshot['jobs_observed_at'] = {};
+        const workflowRuns = [...phases.values()].map((run) => {
+          if (run.jobs) {
+            jobsObservedAt[run.phase] = now;
+            return run;
+          }
+          const old =
+            prior?.head_sha === record.head_sha && prior.merged_sha === (record.merged_sha ?? null)
+              ? prior.workflow_runs.find(
+                  (entry) =>
+                    entry.phase === run.phase &&
+                    entry.run_id === run.run_id &&
+                    entry.attempt === run.attempt &&
+                    entry.head_sha === run.head_sha &&
+                    entry.status === run.status,
+                )
+              : undefined;
+          const observed = prior?.jobs_observed_at?.[run.phase];
+          const age = Date.parse(now) - Date.parse(observed ?? '');
+          if (!old?.jobs || !observed || !Number.isFinite(age) || age < 0 || age > STALE_MIN_MS)
+            return run;
+          jobsObservedAt[run.phase] = observed;
+          return {
+            ...run,
+            jobs: old.jobs,
+            ...(old.completed_at ? { completed_at: old.completed_at } : {}),
+          };
+        });
         snapshots[id] = {
           head_sha: record.head_sha,
           merged_sha: record.merged_sha ?? null,
-          workflow_runs: [...phases.values()],
+          workflow_runs: workflowRuns,
           observed_at: now,
+          jobs_observed_at: jobsObservedAt,
         };
       } else if (
         prior &&

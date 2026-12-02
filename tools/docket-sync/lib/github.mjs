@@ -178,7 +178,9 @@ export function jobSummary(page, exact) {
       job.head_sha?.toLowerCase() !== exact.head_sha.toLowerCase() ||
       !Number.isSafeInteger(job.id) ||
       job.id < 1 ||
-      !['queued', 'in_progress', 'completed', 'waiting', 'pending'].includes(job.status) ||
+      !['queued', 'in_progress', 'completed', 'waiting', 'pending', 'requested'].includes(
+        job.status,
+      ) ||
       typeof job.name !== 'string' ||
       !job.name.trim()
     )
@@ -355,17 +357,39 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
     const candidates = [...records.values()]
       .filter((record) => record.kind === 'pr')
       .sort((a, b) => b.remote_updated_at.localeCompare(a.remote_updated_at));
-    const offset = candidates.length ? (state?.next_ci_offset ?? 0) % candidates.length : 0;
-    const ordered = [...candidates.slice(offset), ...candidates.slice(0, offset)];
-    let examined = 0;
-    let jobReads = 0;
-    let lastJobCandidate = 0;
-    for (const [index, pr] of ordered.entries()) {
+    // A closed PR no longer has a CI phase to show. Clear any older snapshot
+    // without spending Actions requests on it.
+    for (const record of candidates) {
+      if (record.state === 'closed') record.workflow_runs = [];
+    }
+    const open = candidates.filter((record) => record.state === 'open');
+    const merged = candidates.filter((record) => record.state === 'merged');
+    const openOffset = open.length ? (state?.next_ci_offset ?? 0) % open.length : 0;
+    const mergedOffset = merged.length
+      ? (state?.next_merged_ci_offset ?? (open.length ? 0 : state?.next_ci_offset) ?? 0) %
+        merged.length
+      : 0;
+    const rotate = (items, offset) => [...items.slice(offset), ...items.slice(0, offset)];
+    // Keep room for the two job reads after identity collection. Open PRs get
+    // the first identity calls, but leave half the available calls for merged
+    // PRs so neither class can starve the other on a busy repository.
+    const reserveJobs = gh.workflowJobs ? MAX_JOB_READS : 0;
+    const identityCalls = Math.max(0, MAX_REQUESTS - used - reserveJobs);
+    const openQuota = merged.length ? Math.max(1, Math.floor(identityCalls / 2)) : open.length;
+    const ordered = [
+      ...rotate(open, openOffset).slice(0, openQuota),
+      ...rotate(merged, mergedOffset),
+    ];
+    let openExamined = 0;
+    let mergedExamined = 0;
+    const jobCandidates = [];
+    for (const pr of ordered) {
       if (spent()) break;
       // Never publish one phase of a merged PR because its other phase ran
-      // out of this cycle's budget. The offset retries it on a later cycle.
-      if (MAX_REQUESTS - used < (pr.state === 'merged' ? 3 : 1)) break;
-      examined += 1;
+      // out of this cycle's budget. Offsets retry it on a later cycle.
+      if (MAX_REQUESTS - used - reserveJobs < (pr.state === 'merged' ? 3 : 1)) break;
+      if (pr.state === 'open') openExamined += 1;
+      else mergedExamined += 1;
       const observed = [];
       const rest = async (filter) => {
         used += 1;
@@ -420,34 +444,49 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
         const exact = oneExactRun(pr, runs, 'main', at);
         if (exact) observed.push(exact);
       }
-      for (const exact of observed) {
-        if (jobReads >= MAX_JOB_READS || spent() || !gh.workflowJobs) break;
-        used += 1;
-        jobReads += 1;
-        lastJobCandidate = index + 1;
-        try {
-          const page = await gh.workflowJobs(pr.repo, exact.run_id, exact.attempt, signal);
-          const jobs = jobSummary(page, exact);
-          if (jobs) {
-            exact.jobs = jobs;
-            if (
-              exact.status !== 'pending' &&
-              !jobs.partial &&
-              jobs.completed === jobs.total &&
-              jobs.completed_at
-            )
-              exact.completed_at = jobs.completed_at;
-          }
-        } catch (error) {
-          if (error?.code !== 'gh_error') throw error;
-          log('ci_jobs_unavailable', { repo: pr.repo });
-        }
-      }
+      for (const exact of observed) jobCandidates.push({ pr, exact });
       pr.workflow_runs = observed;
     }
-    next.next_ci_offset = candidates.length
-      ? (offset + (examined < candidates.length ? examined : lastJobCandidate || examined)) %
-        candidates.length
+    const selected = jobCandidates.sort((a, b) => {
+      const priority = ({ pr, exact }) =>
+        (exact.status === 'pending' ? 0 : 2) + (pr.state === 'open' ? 0 : 1);
+      return priority(a) - priority(b);
+    });
+    const openJobPrs = new Set();
+    const mergedJobPrs = new Set();
+    let jobReads = 0;
+    for (const { pr, exact } of selected) {
+      if (jobReads >= MAX_JOB_READS || spent() || !gh.workflowJobs) break;
+      used += 1;
+      jobReads += 1;
+      (pr.state === 'open' ? openJobPrs : mergedJobPrs).add(pr.key);
+      try {
+        const page = await gh.workflowJobs(pr.repo, exact.run_id, exact.attempt, signal);
+        const jobs = jobSummary(page, exact);
+        if (jobs) {
+          exact.jobs = jobs;
+          if (
+            exact.status !== 'pending' &&
+            !jobs.partial &&
+            jobs.completed === jobs.total &&
+            jobs.completed_at
+          )
+            exact.completed_at = jobs.completed_at;
+        }
+      } catch (error) {
+        if (error?.code !== 'gh_error') throw error;
+        log('ci_jobs_unavailable', { repo: pr.repo });
+      }
+    }
+    const advance = (examined, length, readPrs) =>
+      examined < length ? examined : Math.max(1, readPrs.size);
+    next.next_ci_offset = open.length
+      ? (openOffset + advance(openExamined, open.length, openJobPrs)) % open.length
+      : merged.length
+        ? (mergedOffset + advance(mergedExamined, merged.length, mergedJobPrs)) % merged.length
+        : 0;
+    next.next_merged_ci_offset = merged.length
+      ? (mergedOffset + advance(mergedExamined, merged.length, mergedJobPrs)) % merged.length
       : 0;
   }
   if (paused) {

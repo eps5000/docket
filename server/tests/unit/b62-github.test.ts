@@ -320,6 +320,51 @@ describe('ingest', () => {
     },
   );
 
+  it('retains same-attempt jobs for a bounded time, but never across a retry or changed head', () => {
+    start();
+    const id = ticket('Rotating jobs');
+    const head = 'a'.repeat(40);
+    const first = pr(84, {
+      head_branch: `dev/${id}-x`,
+      head_sha: head,
+      workflow_runs: [
+        {
+          phase: 'pr_head',
+          run_id: 444,
+          attempt: 1,
+          head_sha: head,
+          status: 'pending',
+          observed_at: d.clock.now().toISOString(),
+          jobs: { total: 4, completed: 1, running: 2, partial: false, names: ['build'] },
+        },
+      ],
+    });
+    const refresh = (record: typeof first) => {
+      const at = d.clock.now().toISOString();
+      ingest([
+        record,
+        { key: `repo:${REPO}`, kind: 'repo', repo: REPO, ok: true, error: null, at },
+      ]);
+    };
+    refresh(first);
+    const exact = first.workflow_runs![0]!;
+    const withoutJobs = {
+      ...first,
+      workflow_runs: [{ ...exact, jobs: undefined }],
+    };
+    d.clock.advance(minutes(5));
+    refresh(withoutJobs);
+    expect(panel(id).primary[0]?.workflow_runs?.[0]?.jobs).toEqual(exact.jobs);
+    d.clock.advance(minutes(11));
+    refresh(withoutJobs);
+    expect(panel(id).primary[0]?.workflow_runs?.[0]?.jobs).toBeUndefined();
+    refresh(first);
+    refresh({ ...withoutJobs, workflow_runs: [{ ...exact, jobs: undefined, attempt: 2 }] });
+    expect(panel(id).primary[0]?.workflow_runs?.[0]?.jobs).toBeUndefined();
+    refresh({ ...first, head_sha: 'b'.repeat(40), workflow_runs: [] });
+    expect(panel(id).primary[0]?.workflow_runs).toEqual([]);
+  });
+
   it('fails closed on stale GitHub observations', () => {
     start();
     const id = ticket('Old CI');

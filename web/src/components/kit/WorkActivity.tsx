@@ -20,14 +20,10 @@ function partText(part: CardActivityPart, now: Date): string {
  * segment that doesn't fit drops whole, and Details still lists it.
  */
 function Lines({ activity, now }: { activity: CardActivity; now: Date }) {
-  // CI counts and elapsed time are trailing layout segments. A narrow map can
-  // hide either whole segment while its evidence disclosure retains both.
-  const ciLine =
-    activity.line1.text.startsWith('PR CI ') || activity.line1.text.startsWith('Main CI ');
+  // The server's middle dots delimit whole layout segments on every reading.
+  // A narrow map hides whole segments while Details retains the full text.
   const line1 = [
-    ...(ciLine
-      ? activity.line1.text.split(' · ').map((part, i) => `${i ? '· ' : ''}${part}`)
-      : [activity.line1.text]),
+    ...activity.line1.text.split(' · ').map((part, i) => `${i ? '· ' : ''}${part}`),
     activity.line1.age ? `· ${formatAge(activity.line1.age, now)}` : null,
   ].filter((t): t is string => t !== null);
   const line2 = activity.line2.map((part, i) => `${i > 0 ? '· ' : ''}${partText(part, now)}`);

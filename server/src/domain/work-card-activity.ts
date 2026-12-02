@@ -377,6 +377,9 @@ function detailsOf(
         text: 'Orca says the agent stopped while other evidence says it is active; neither is assumed',
       });
   }
+  // Exact CI details stay ahead of optional context when the disclosure is
+  // long enough to hit the bounded row limit.
+  out.push(...githubDetails(github));
   out.push(...extra);
   if (next)
     out.push({
@@ -384,9 +387,8 @@ function detailsOf(
       text: next.clock ? `${next.text} by` : next.text,
       ...(next.clock ? { at: next.clock } : {}),
     });
-  out.push(...githubDetails(github));
-  out.push({ label: 'Docket checked', text: 'This reading', at: now });
-  return out.slice(0, 12);
+  const checked = { label: 'Docket checked', text: 'This reading', at: now };
+  return out.length < 12 ? [...out, checked] : [...out.slice(0, 11), checked];
 }
 
 /** Line 1 text for a Held, Blocked or Queued dependency wait (§5.40). */
