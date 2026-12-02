@@ -74,12 +74,15 @@ describe('DKT-181 computed owner routing', () => {
       expect(PROBLEM_RESOLVERS[kind][0]).toMatch(/producer|coordinator|docket/);
       expect(routed.owner_actions).toEqual([]);
       expect(routed.handled_by_others).toMatchObject([
-        {
-          kind,
-          resolver: PROBLEM_RESOLVERS[kind][0],
-          next_step: PROBLEM_RESOLVERS[kind][1],
-          escalated: true,
-        },
+        { kind, resolver: 'coordinator', next_step: PROBLEM_RESOLVERS[kind][1], escalated: true },
+      ]);
+      const beforeGrace = routeNeedsYou(
+        { ...empty(), problems: [{ ...problem(kind), reached_you: null }] },
+        db,
+        'all',
+      );
+      expect(beforeGrace.handled_by_others).toMatchObject([
+        { kind, resolver: PROBLEM_RESOLVERS[kind][0], escalated: false },
       ]);
     },
   );

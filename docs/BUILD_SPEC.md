@@ -1429,6 +1429,8 @@ The amber clock and `stale_run` use one deterministic read-time liveness rule (`
 
 `handled_by_others` keeps each open non-owner finding visible, with a deterministic resolver (`docket`, `producer` or `coordinator`), next step and target. All 25 problem kinds have an explicit resolver in `domain/needs-you-routing.ts`; old visibility labels cannot raise the owner badge. `escalated` marks a coordinator follow-up after the existing problem grace signal, and no resource action follows from it. Planning and older decisions remain separate Work/Decisions records as well. The sidebar, tab title, Overview owner metric and Daily brief count exactly `owner_actions.length` from the same response; the old response fields remain for older clients during rollout. No MCP tool or tool-list text changes.
 
+After the existing grace signal, the computed resolver becomes `coordinator` and `escalated` records that follow-up.
+
 ## 6. MCP tool contract
 
 **Overview only.** [MCP_SPEC.md](MCP_SPEC.md) is authoritative for the server instructions, every tool's description text, input and output schemas, error messages and worked flows. It defines 51 tools (`get_digest` from decision 40 and `propose_resolution` from decision 37 bring it from 48; 38, plus `get_step` from decision 33, plus `get_agent_files` and `propose_agent_file_change` from decision 30, `onboard_project` and `finish_onboarding` from decision 31, `apply_batch` from decision 34, and `declare_shared_changes`, `list_shared_parts`, `take_lease` and `release_lease` from decision 36), and one prompt (`onboard`), including `unlink_items`, `update_check` and `update_human_review`, which are paired with their siblings below.

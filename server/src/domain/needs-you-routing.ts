@@ -157,15 +157,16 @@ export function routeNeedsYou(
   for (const p of problemRows) {
     const [resolver, next_step] = PROBLEM_RESOLVERS[p.kind];
     const id = `problem:${p.id ?? `${p.kind}:${p.item_id ?? p.run_id ?? p.resource_ids[0] ?? 'service'}`}`;
+    const escalated = Boolean(p.reached_you);
     addHandled({
       id,
       kind: p.kind,
       reason: p.reason,
-      resolver,
+      resolver: escalated ? 'coordinator' : resolver,
       next_step,
       target: target(p.item_id, p.id),
       item_id: p.item_id,
-      escalated: Boolean(p.reached_you),
+      escalated,
     });
   }
   for (const p of view.acknowledged ?? []) {
