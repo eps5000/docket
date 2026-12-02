@@ -1,6 +1,7 @@
 /** Read-only, bounded Orca dispatch and worktree audit. No command output leaves the host. */
 import { execFile } from 'node:child_process';
-import { lstatSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
 import { createGit } from '../lib/git.mjs';
 
@@ -21,11 +22,19 @@ const RUN = /^run_[A-Za-z0-9_-]{1,96}$/;
 const LOCAL_PATH = /^[A-Za-z]:[\\/](?![\\/])/;
 const workspacePath = (id) =>
   typeof id === 'string' && id.includes('::') ? id.slice(id.indexOf('::') + 2) : null;
-const pathKey = (path) =>
+const pathKey = (path) => {
   // eslint-disable-next-line no-control-regex -- Reject control characters in host paths.
-  typeof path === 'string' && LOCAL_PATH.test(path) && !/[\x00-\x1f\x7f]/.test(path)
-    ? path.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase()
-    : null;
+  if (typeof path !== 'string' || /[\x00-\x1f\x7f]/.test(path)) return null;
+  if (LOCAL_PATH.test(path)) return path.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase();
+  if (/^\/(?!\/)/.test(path)) return path.replace(/\/+$/, '');
+  return null;
+};
+const workspaceIdKey = (id) => {
+  if (typeof id !== 'string') return null;
+  const separator = id.indexOf('::');
+  const path = separator > 0 ? pathKey(id.slice(separator + 2)) : null;
+  return path ? `${id.slice(0, separator)}::${path}` : null;
+};
 
 const promptCustody = (target) => ['open', 'parked', 'needs_input'].includes(target.state);
 const RUN_STATES = new Set(['open', 'parked', 'needs_input', 'finished', 'failed', 'interrupted']);
@@ -87,18 +96,20 @@ export function verifiedCustody(target, worker) {
   const dispatch = worker?.dispatch;
   const path = workspacePath(projection?.workspace?.id);
   const expected = pathKey(target?.path);
+  const workspace = workspaceIdKey(projection?.workspace?.id);
   if (
     !expected ||
     pathKey(path) !== expected ||
+    !workspace ||
     dispatch?.id !== target.dispatch_id ||
     projection?.id !== target.dispatch_id ||
     projection?.dispatchId !== target.dispatch_id ||
     worker?.worker?.dispatchId !== target.dispatch_id ||
     !dispatch.runId ||
     projection.runId !== dispatch.runId ||
-    (worker.worker.worktreeId && pathKey(workspacePath(worker.worker.worktreeId)) !== expected) ||
+    (worker.worker.worktreeId && workspaceIdKey(worker.worker.worktreeId) !== workspace) ||
     (worker.terminalResource?.worktreeId &&
-      pathKey(workspacePath(worker.terminalResource.worktreeId)) !== expected)
+      workspaceIdKey(worker.terminalResource.worktreeId) !== workspace)
   )
     return null;
   return path;
@@ -222,10 +233,12 @@ export async function artifacts(path, mainBranch, signal) {
 }
 
 /** Matching a command line is suspicion only; this never proves parentage or stops a process. */
-export async function suspectProcesses(path, signal) {
-  if (!safeLocalPath(path) || process.platform !== 'win32') return { count: 0, read: false };
+export async function suspectProcesses(path, signal, { allowMissing = false } = {}) {
+  const safe =
+    safeLocalPath(path) || (allowMissing && !existsSync(path) && safeLocalPath(dirname(path)));
+  if (!safe || process.platform !== 'win32') return { count: 0, read: false };
   const script =
-    '$a=$env:DOCKET_AUDIT_PATH.Replace("/", "\\"); $b=$a.Replace("\\", "/"); $n=@(Get-CimInstance Win32_Process | Where-Object { $c=$_.CommandLine; $c -and $_.ProcessId -ne $PID -and ($c.IndexOf($a, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $c.IndexOf($b, [StringComparison]::OrdinalIgnoreCase) -ge 0) }).Count; [Console]::Write($n)';
+    '$a=$env:DOCKET_AUDIT_PATH.Replace("/", "\\"); $b=$a.Replace("\\", "/"); $rows=@(Get-CimInstance Win32_Process | Where-Object { $c=$_.CommandLine; $c -and $_.ProcessId -ne $PID -and ($c.IndexOf($a, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $c.IndexOf($b, [StringComparison]::OrdinalIgnoreCase) -ge 0) } | ForEach-Object { @{ pid=[int]$_.ProcessId; started_at=$_.CreationDate.ToUniversalTime().ToString("o") } }); if($rows.Count -gt 50){throw "overflow"}; [Console]::Write((ConvertTo-Json -InputObject @{items=$rows} -Compress -Depth 3))';
   try {
     const output = await call(
       'powershell.exe',
@@ -234,12 +247,16 @@ export async function suspectProcesses(path, signal) {
       15_000,
       { DOCKET_AUDIT_PATH: path },
     );
-    const count = Number(output);
-    return Number.isInteger(count) && count >= 0 && count <= 50
-      ? { count, read: true }
-      : { count: 0, read: false };
+    const items = JSON.parse(output)?.items;
+    return Array.isArray(items) &&
+      items.length <= 50 &&
+      items.every(
+        (p) => Number.isInteger(p.pid) && p.pid > 0 && Number.isFinite(Date.parse(p.started_at)),
+      )
+      ? { count: items.length, read: true, items }
+      : { count: 0, read: false, items: [] };
   } catch {
-    return { count: 0, read: false };
+    return { count: 0, read: false, items: [] };
   }
 }
 

@@ -156,6 +156,7 @@ describe('the real usage source under the runner', () => {
       'github',
       'orca-audit',
       'orca-presence',
+      'resource-cleanup',
       'usage',
       'worktrees',
     ]);
