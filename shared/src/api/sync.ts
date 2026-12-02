@@ -240,7 +240,16 @@ export type OrcaAuditRecord = z.infer<typeof orcaAuditRecord>;
 export const resourceCleanupRecord = z.strictObject({
   key: z.string().regex(/^run_[A-Za-z0-9_-]{1,96}$/),
   item_id: z.string().regex(/^[A-Z][A-Z0-9]*-[0-9]+$/),
-  dispatch_id: z.string().regex(/^ctx_[A-Za-z0-9_-]{1,96}$/),
+  dispatch_id: z
+    .string()
+    .regex(/^ctx_[A-Za-z0-9_-]{1,96}$/)
+    .nullable(),
+  resolution: z.enum(['recorded', 'workspace_unique', 'none', 'ambiguous']).optional(),
+  candidates: z
+    .array(z.string().regex(/^ctx_[A-Za-z0-9_-]{1,96}$/))
+    .max(5)
+    .optional(),
+  candidate_count: z.number().int().min(0).optional(),
   observed_at: isoTime,
   state: z.enum(['clean', 'triage']),
   reason: z
@@ -254,6 +263,7 @@ export const resourceCleanupRecord = z.strictObject({
         'worker_released',
         'worktree_removed',
         'folder_removed',
+        'artifacts_removed',
         'worktree_absent',
         'folder_absent',
       ]),

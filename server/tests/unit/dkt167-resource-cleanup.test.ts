@@ -1,5 +1,5 @@
 /** Host cleanup with synthetic Orca, git and process inventories. */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,7 +9,9 @@ const tool = join(
   fileURLToPath(new URL('../../../tools/docket-sync/sources', import.meta.url)),
   'resource-cleanup.mjs',
 );
-const { cleanup, decide, hostPorts } = await import(/* @vite-ignore */ pathToFileURL(tool).href);
+const { cleanup, collect, decide, hostPorts } = await import(
+  /* @vite-ignore */ pathToFileURL(tool).href
+);
 const folders: string[] = [];
 afterEach(() => {
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
@@ -71,9 +73,11 @@ function fixture() {
     dirty: 0,
     unpushed: 0,
     merged: true,
+    artifactDirs: [] as string[],
   };
   let removed = false;
   const ports = {
+    workers: vi.fn(async () => [] as { dispatchId: string; workspace: string; host: string }[]),
     current: vi.fn(async () => target),
     worker: vi.fn(async () => worker),
     terminals: vi.fn(async () => ({
@@ -97,6 +101,8 @@ function fixture() {
     }),
     folder: vi.fn((): 'absent' | 'nonempty' | 'empty' => (removed ? 'absent' : 'nonempty')),
     rmdir: vi.fn(async () => {}),
+    artifactDirs: vi.fn(() => null as string[] | null),
+    removeArtifacts: vi.fn(async () => {}),
   };
   return {
     root,
@@ -153,6 +159,40 @@ describe('finished resource cleanup', () => {
       '--full',
       '--json',
     ]);
+  });
+
+  it('classifies and rechecks only ignored artifact directories before deletion', async () => {
+    const f = fixture();
+    const dir = join(f.target.path, 'node_modules');
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'cache.js'), 'cache');
+    const fake = vi.fn(async (_exe: string, args: string[]) => {
+      if (args.includes('list'))
+        return `worktree ${f.target.path}\nHEAD ${'a'.repeat(40)}\nbranch refs/heads/test\n\n`;
+      if (args.includes('--ignored')) return 'node_modules/cache.js\0';
+      if (args.includes('rev-list')) return '0\n';
+      return '';
+    });
+    const host = hostPorts('orca', undefined, fake, 'git');
+    expect(await host.tree(f.target)).toMatchObject({ dirty: 0, artifactDirs: ['node_modules'] });
+    await host.removeArtifacts(f.target.path, ['node_modules'], f.root, true);
+    expect(existsSync(dir)).toBe(false);
+    expect(fake.mock.calls.some(([, args]) => args.includes('--cached'))).toBe(true);
+  });
+
+  it('rejects an incomplete worker-list cursor instead of inferring no match', async () => {
+    const fake = vi.fn(async () =>
+      JSON.stringify({
+        ok: true,
+        result: {
+          workers: [],
+          scope: { source: 'all' },
+          warnings: [],
+          nextCursor: 'repeat',
+        },
+      }),
+    );
+    await expect(hostPorts('orca', undefined, fake, 'git').workers()).rejects.toThrow('cursor');
   });
 
   it('releases the exact settled worker and removes a clean merged worktree', async () => {
@@ -253,6 +293,35 @@ describe('finished resource cleanup', () => {
     expect(f.ports.rmdir).toHaveBeenCalledOnce();
   });
 
+  it('removes an artifact-only leftover folder after checking its contents', async () => {
+    const f = fixture();
+    f.worker.terminalResource.releaseState = 'released';
+    f.setRemoved();
+    mkdirSync(join(f.target.path, 'node_modules'));
+    writeFileSync(join(f.target.path, 'node_modules', 'cache.js'), 'cache');
+    const host = hostPorts(null);
+    f.ports.folder.mockImplementation(host.folder);
+    f.ports.artifactDirs.mockImplementation(host.artifactDirs);
+    f.ports.removeArtifacts.mockImplementation(host.removeArtifacts);
+    f.ports.rmdir.mockImplementation(host.rmdir);
+    expect(await cleanup(f.target, f.ports, f.root)).toMatchObject({
+      state: 'clean',
+      actions: ['artifacts_removed', 'folder_removed'],
+    });
+  });
+
+  it('holds a partial artifact deletion before removing a registered worktree', async () => {
+    const f = fixture();
+    f.tree.artifactDirs = ['node_modules'];
+    f.ports.removeArtifacts.mockRejectedValue(new Error('locked'));
+    expect(await cleanup(f.target, f.ports, f.root)).toMatchObject({
+      state: 'triage',
+      reason: 'artifact_removal_failed',
+      actions: ['worker_released'],
+    });
+    expect(f.ports.remove).not.toHaveBeenCalled();
+  });
+
   it('refuses paths outside the configured root', async () => {
     const f = fixture();
     expect(await cleanup({ ...f.target, path: join(tmpdir(), 'other') }, f.ports, f.root)).toEqual({
@@ -260,5 +329,50 @@ describe('finished resource cleanup', () => {
       reason: 'outside_worktree_root',
     });
     expect(f.ports.worker).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [[], 'dispatch_no_match', 0],
+    [['ctx_other', 'ctx_synthetic'], 'dispatch_ambiguous', 2],
+  ])('triages an unbound run with %j matching dispatches', async (ids, reason, count) => {
+    const f = fixture();
+    const target = { ...f.target, dispatch_id: null };
+    f.ports.workers.mockResolvedValue(
+      ids.map((dispatchId) => ({
+        dispatchId,
+        workspace: `repo::${f.target.path}`,
+        host: 'local',
+      })),
+    );
+    const result = await collect(
+      { settings: { targets: [target] } },
+      { root: f.root, ports: f.ports },
+    );
+    expect(result.records[0]).toMatchObject({ state: 'triage', reason, candidate_count: count });
+    expect(f.ports.worker).not.toHaveBeenCalled();
+  });
+
+  it('cleans an unbound run only after exactly one workspace match', async () => {
+    const f = fixture();
+    const target = { ...f.target, dispatch_id: null };
+    f.ports.current.mockResolvedValue(target as unknown as typeof f.target);
+    f.ports.workers.mockResolvedValue([
+      {
+        dispatchId: f.target.dispatch_id,
+        workspace: `repo::${f.target.path}`,
+        host: 'local',
+      },
+    ]);
+    const result = await collect(
+      { settings: { targets: [target] } },
+      { root: f.root, ports: f.ports },
+    );
+    expect(result.records[0]).toMatchObject({
+      state: 'clean',
+      resolution: 'workspace_unique',
+      dispatch_id: f.target.dispatch_id,
+      candidate_count: 1,
+    });
+    expect(f.ports.release).toHaveBeenCalledOnce();
   });
 });

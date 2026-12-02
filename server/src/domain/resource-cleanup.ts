@@ -7,7 +7,7 @@ import { hostRepoPath } from './host-worktrees.js';
 export interface CleanupTarget {
   run_id: string;
   item_id: string;
-  dispatch_id: string;
+  dispatch_id: string | null;
   state: 'done';
   merged: true;
   path: string;
@@ -79,17 +79,16 @@ export function cleanupTargets(
     const dispatch_id = dispatchOf(row.orchestrator);
     const path = pathOf(row.workspace);
     const repo_path = row.repo_path ? hostRepoPath(config, row.repo_path) : null;
-    if (!dispatch_id || !path || !repo_path || !row.closed_at) continue;
     targets.push({
       run_id: row.run_id,
       item_id: row.item_id,
       dispatch_id,
       state: 'done',
       merged: true,
-      path,
-      repo_path,
+      path: path ?? '',
+      repo_path: repo_path ?? '',
       main_branch: row.main_branch,
-      closed_at: row.closed_at,
+      closed_at: row.closed_at ?? '',
       run_ended_at: row.run_ended_at,
     });
   }
@@ -97,7 +96,62 @@ export function cleanupTargets(
 }
 
 export interface CleanupDetail {
-  rows: Record<string, ResourceCleanupRecord>;
+  rows: Record<string, ResourceCleanupRecord & { resources?: CleanupResource[] }>;
+}
+
+export interface CleanupResource {
+  kind: 'worker' | 'process' | 'worktree' | 'folder';
+  name: string;
+  next: string;
+}
+
+/** Store explicit resource names and next actions for producer triage and DKT-169. */
+export function cleanupResources(
+  target: CleanupTarget,
+  record: ResourceCleanupRecord,
+): CleanupResource[] {
+  const path = target.path || '(missing worktree path)';
+  const dispatch = record.dispatch_id ?? '(unknown dispatch)';
+  const candidates = record.candidates?.length
+    ? `; candidates ${record.candidates.join(', ')}${(record.candidate_count ?? 0) > record.candidates.length ? ` +${record.candidate_count! - record.candidates.length} more` : ''}`
+    : '';
+  const done = new Set(record.actions ?? []);
+  const clean = record.state === 'clean';
+  return [
+    {
+      kind: 'worker',
+      name: `${dispatch}${candidates}`,
+      next:
+        clean || done.has('worker_released')
+          ? 'released'
+          : 'verify exact custody and release, or triage ambiguous dispatches',
+    },
+    {
+      kind: 'process',
+      name: path,
+      next: clean
+        ? 'verified absent'
+        : record.reason === 'descendant_stop_needs_custody'
+          ? 'establish a no-send window before stopping proven descendants'
+          : 'verify parentage and triage any remaining process',
+    },
+    {
+      kind: 'worktree',
+      name: path,
+      next:
+        clean || done.has('worktree_removed')
+          ? 'removed'
+          : 'verify clean pushed merged state, then remove without force',
+    },
+    {
+      kind: 'folder',
+      name: path,
+      next:
+        clean || done.has('folder_removed')
+          ? 'removed'
+          : 'classify artifact-only contents and remove inside the root',
+    },
+  ];
 }
 
 export function cleanupDetail(db: Db): CleanupDetail {
@@ -122,78 +176,14 @@ export function currentCleanupRecord(
   return (
     !!target &&
     target.item_id === record.item_id &&
-    target.dispatch_id === record.dispatch_id &&
+    (target.dispatch_id === record.dispatch_id ||
+      (target.dispatch_id === null &&
+        record.resolution === 'workspace_unique' &&
+        /^ctx_[A-Za-z0-9_-]{1,96}$/.test(record.dispatch_id ?? '')) ||
+      (target.dispatch_id === null && record.state === 'triage' && record.dispatch_id === null)) &&
     age >= -5_000 &&
     age <= 5 * 60_000 &&
     (record.state !== 'clean' || (record.actions !== undefined && !record.reason)) &&
     (record.state !== 'triage' || !!record.reason)
   );
-}
-
-/** Each surviving resource gets an action for the producer in the gate refusal. */
-export function remainingResources(db: Db, epic: string): string[] {
-  const detail = cleanupDetail(db).rows;
-  const rows = db.sqlite
-    .prepare(
-      `
-    SELECT r.id AS run_id, r.item_id, r.orchestrator, r.workspace,
-      r.resource_observation, i.status,
-      (SELECT count(*) FROM run_resources rr WHERE rr.run_id = r.id AND rr.released_at IS NULL) AS unreleased,
-      (EXISTS (SELECT 1 FROM artifacts a WHERE a.item_id = i.id AND a.kind = 'pr' AND lower(a.state) = 'merged')
-       OR EXISTS (SELECT 1 FROM github_pr_links l JOIN github_prs pr ON pr.id = l.pr_id
-                  WHERE l.item_id = i.id AND l.kind = 'primary' AND pr.state = 'merged')) AS merged
-    FROM runs r JOIN items i ON i.id = r.item_id
-    WHERE i.epic_id = ? AND i.type NOT IN ('Epic', 'Release')
-    ORDER BY i.id, r.id`,
-    )
-    .all(epic) as (Candidate & {
-    status: string;
-    unreleased: number;
-    merged: number;
-    resource_observation: string | null;
-  })[];
-  const left: string[] = [];
-  for (const row of rows) {
-    if (row.unreleased > 0)
-      left.push(
-        `${row.item_id}: ${row.unreleased} declared resource(s) still held; verify and release them`,
-      );
-    if (!['done', 'canceled'].includes(row.status)) continue;
-    if (!row.workspace && !row.orchestrator) continue;
-    const receipt = detail[row.run_id];
-    if (row.status !== 'done' || !row.merged) {
-      left.push(
-        `${row.item_id}: worker or worktree still recorded; finish the ticket and merge its PR, or triage`,
-      );
-    } else if (!dispatchOf(row.orchestrator) || !pathOf(row.workspace)) {
-      left.push(`${row.item_id}: resource identity unknown; send a triage agent`);
-    } else if (!receipt || receipt.state !== 'clean') {
-      left.push(
-        `${row.item_id}: ${receipt?.reason ?? 'cleanup pending'}; run resource cleanup or send a triage agent`,
-      );
-    } else if (row.resource_observation) {
-      try {
-        const audit = JSON.parse(row.resource_observation) as {
-          observed_at?: string;
-          terminal_state?: string;
-          live_terminals?: number;
-          suspected_processes?: number;
-          worktree_status?: string;
-        };
-        if (
-          Date.parse(audit.observed_at ?? '') > Date.parse(receipt.observed_at) &&
-          (audit.terminal_state !== 'released' ||
-            audit.live_terminals !== 0 ||
-            audit.suspected_processes !== 0 ||
-            audit.worktree_status !== 'missing')
-        )
-          left.push(
-            `${row.item_id}: a newer host audit still sees resources; run cleanup or triage`,
-          );
-      } catch {
-        left.push(`${row.item_id}: newer resource audit unreadable; send a triage agent`);
-      }
-    }
-  }
-  return left;
 }

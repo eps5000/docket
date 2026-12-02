@@ -56,7 +56,12 @@ import { headRequest } from './worktree-check.js';
 import { requireItem } from './model.js';
 import { branchLacksKey, projectGit } from './project-git.js';
 import { radarRequest, reportedBranches } from './radar.js';
-import { cleanupTargets, currentCleanupRecord, type CleanupDetail } from './resource-cleanup.js';
+import {
+  cleanupResources,
+  cleanupTargets,
+  currentCleanupRecord,
+  type CleanupDetail,
+} from './resource-cleanup.js';
 import { SYSTEM_ACTOR, type WriteContext, type WritePath } from './write.js';
 
 const GITHUB_SETTING = 'github_connection';
@@ -1168,11 +1173,11 @@ const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
       if (
         old?.state === record.state &&
         old?.reason === record.reason &&
-        (record.actions?.length ?? 0) === 0
+        JSON.stringify(old?.actions ?? []) === JSON.stringify(record.actions ?? [])
       )
         continue;
       changed += 1;
-      for (const action of record.actions ?? []) {
+      for (const action of (record.actions ?? []).filter((a) => !old?.actions?.includes(a))) {
         const message = `${record.item_id} resource cleanup: ${action.replaceAll('_', ' ')}`;
         w.event({
           type: 'note.added',
@@ -1185,7 +1190,8 @@ const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
       }
       if (record.state === 'triage') {
         if (old?.reason !== record.reason || old?.state !== 'triage') {
-          const message = `${record.item_id} resource cleanup needs triage: ${record.reason}. Send a triage agent for this run; escalate only if it cannot resolve the hold.`;
+          const resources = cleanupResources(targets.get(record.key)!, record);
+          const message = `${record.item_id} run ${record.key} cleanup needs triage: ${record.reason}. ${resources.map((r) => `${r.kind} ${r.name}: ${r.next}`).join('; ')}.`;
           w.event({
             type: 'producer_note.added',
             item_id: record.item_id,
@@ -1195,6 +1201,7 @@ const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
               source: 'resource-cleanup',
               run_id: record.key,
               reason: record.reason,
+              resources,
               next: 'triage',
               to: 'producer',
               text: message,
@@ -1217,12 +1224,6 @@ const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
         });
       }
     }
-    if (accepted > 0 && changed === 0)
-      w.event({
-        type: 'sync.ingested',
-        summary: 'Resource cleanup receipt refreshed',
-        data: { source: 'resource-cleanup' },
-      });
     return { accepted, changed, ignored: records.length - accepted };
   },
   detail(db, records, previous, now, config) {
@@ -1231,10 +1232,16 @@ const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
     for (const record of records) {
       if (!currentCleanupRecord(record, targets, now)) continue;
       if (
-        !rows[record.key] ||
-        Date.parse(rows[record.key]!.observed_at) < Date.parse(record.observed_at)
+        (!rows[record.key] ||
+          Date.parse(rows[record.key]!.observed_at) < Date.parse(record.observed_at)) &&
+        (rows[record.key]?.state !== record.state ||
+          rows[record.key]?.reason !== record.reason ||
+          JSON.stringify(rows[record.key]?.actions ?? []) !== JSON.stringify(record.actions ?? []))
       )
-        rows[record.key] = record;
+        rows[record.key] = {
+          ...record,
+          resources: cleanupResources(targets.get(record.key)!, record),
+        };
     }
     return { rows };
   },

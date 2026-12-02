@@ -1,9 +1,9 @@
 /** Deterministic cleanup of settled, merged Docket work. Host actions stay here. */
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, rmdirSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { existsSync, lstatSync, readdirSync, rmdirSync, rmSync } from 'node:fs';
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
-import { safeLocalPath, verifiedCustody, suspectProcesses } from './orca-audit.mjs';
+import { verifiedCustody, suspectProcesses } from './orca-audit.mjs';
 import { findGit, gitEnv } from '../lib/git.mjs';
 
 export const name = 'resource-cleanup';
@@ -14,6 +14,7 @@ export const enabled = (settings) => settings?.enabled === true;
 const RUN = /^run_[A-Za-z0-9_-]{1,96}$/;
 const DISPATCH = /^ctx_[A-Za-z0-9_-]{1,96}$/;
 const SHA = /^[0-9a-f]{40}$/i;
+const ARTIFACTS = new Set(['node_modules', 'dist', 'build', '.turbo', 'coverage', '.cache']);
 const hold = (reason, actions = []) =>
   actions.length ? { state: 'triage', reason, actions } : { state: 'triage', reason };
 const sameTarget = (a, b) =>
@@ -31,6 +32,10 @@ const sameTarget = (a, b) =>
     'closed_at',
     'run_ended_at',
   ].every((key) => a[key] === b[key]);
+const normalizedPath = (path) => {
+  const value = path?.replaceAll('\\', '/').replace(/\/+$/, '');
+  return process.platform === 'win32' ? value?.toLowerCase() : value;
+};
 
 /** No relative path, link, root itself, or escape may be removed. */
 export function ownedPath(root, path) {
@@ -40,9 +45,23 @@ export function ownedPath(root, path) {
   const inside = relative(base, target);
   if (!inside || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside))
     return false;
-  if (!safeLocalPath(base) || !safeLocalPath(existsSync(target) ? target : dirname(target)))
-    return false;
+  if (!plainPath(base) || !plainPath(existsSync(target) ? target : dirname(target))) return false;
   return true;
+}
+
+function plainPath(path) {
+  if (path.length > 1024 || /[\x00-\x1f\x7f]/.test(path)) return false;
+  const absolute = resolve(path);
+  let current = parse(absolute).root;
+  try {
+    for (const part of absolute.slice(current.length).split(sep).filter(Boolean)) {
+      current = resolve(current, part);
+      if (lstatSync(current).isSymbolicLink()) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** A registered, clean and entirely merged checkout is the only removal candidate. */
@@ -124,6 +143,35 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
     });
   };
   return {
+    async workers() {
+      const rows = [];
+      const cursors = new Set();
+      let cursor;
+      for (let page = 0; page < 50; page += 1) {
+        const result = await orca([
+          'orchestration',
+          'worker-list',
+          '--limit',
+          '100',
+          ...(cursor ? ['--cursor', cursor] : []),
+        ]);
+        if (
+          result?.scope?.source !== 'all' ||
+          !Array.isArray(result.workers) ||
+          result.workers.length > 100 ||
+          result.warnings?.length
+        )
+          throw new Error('worker_inventory_unknown');
+        if (result.workers.some((w) => !w || !DISPATCH.test(w.dispatchId ?? '')))
+          throw new Error('worker_inventory_malformed');
+        rows.push(...result.workers);
+        if (!result.nextCursor) return rows;
+        if (cursors.has(result.nextCursor)) throw new Error('worker_inventory_cursor');
+        cursors.add(result.nextCursor);
+        cursor = result.nextCursor;
+      }
+      throw new Error('worker_inventory_overflow');
+    },
     worker: (id) => orca(['orchestration', 'worker-show', '--dispatch', id, '--full']),
     release: (id) => orca(['orchestration', 'worker-release', '--dispatch', id, '--full']),
     terminals: (path) => orca(['terminal', 'list', '--worktree', `path:${path}`, '--limit', '50']),
@@ -151,6 +199,15 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
         '--exclude-standard',
         '-z',
       ]);
+      const ignoredFiles = ignored.split('\0').filter(Boolean);
+      const artifactDirs = [...new Set(ignoredFiles.map((p) => p.split(/[\\/]/)[0]))];
+      const artifactOnly =
+        artifactDirs.every((dir) => ARTIFACTS.has(dir)) &&
+        (
+          await Promise.all(
+            artifactDirs.map((dir) => git(target.path, ['ls-files', '--cached', '--', dir])),
+          )
+        ).every((tracked) => tracked.length === 0);
       let unpushed = null;
       try {
         unpushed = Number(
@@ -181,7 +238,8 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
         head,
         dirty:
           (status ? status.trimEnd().split(/\r?\n/).length : 0) +
-          (ignored ? ignored.split('\0').filter(Boolean).length : 0),
+          (artifactOnly ? 0 : ignoredFiles.length),
+        artifactDirs: artifactOnly ? artifactDirs : [],
         unpushed: Number.isInteger(unpushed) && unpushed >= 0 ? unpushed : null,
         merged,
       };
@@ -192,6 +250,51 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
       const stat = lstatSync(path);
       if (!stat.isDirectory() || stat.isSymbolicLink()) return 'unsafe';
       return readdirSync(path).length === 0 ? 'empty' : 'nonempty';
+    },
+    artifactDirs: (path) => {
+      if (!existsSync(path) || !lstatSync(path).isDirectory()) return null;
+      const names = readdirSync(path);
+      return names.every(
+        (name) =>
+          ARTIFACTS.has(name) &&
+          lstatSync(join(path, name)).isDirectory() &&
+          !lstatSync(join(path, name)).isSymbolicLink(),
+      )
+        ? names
+        : null;
+    },
+    async removeArtifacts(path, names, root, registered) {
+      for (const name of names) {
+        if (!ARTIFACTS.has(name) || !ownedPath(root, join(path, name)))
+          throw new Error('artifact_path');
+        if (registered) {
+          if ((await git(path, ['status', '--porcelain=v1', '--untracked-files=all'])).length)
+            throw new Error('artifact_dirty');
+          const ignored = await git(path, [
+            'ls-files',
+            '--others',
+            '--ignored',
+            '--exclude-standard',
+            '-z',
+          ]);
+          if (
+            ignored
+              .split('\0')
+              .filter(Boolean)
+              .some((p) => !names.includes(p.split(/[\\/]/)[0]))
+          )
+            throw new Error('artifact_unknown');
+        } else if (readdirSync(path).some((entry) => !names.includes(entry))) {
+          throw new Error('artifact_unknown');
+        }
+        const candidate = join(path, name);
+        const stat = lstatSync(candidate);
+        if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('artifact_link');
+        if (registered && (await git(path, ['ls-files', '--cached', '--', name])).length)
+          throw new Error('tracked_artifact');
+        rmSync(candidate, { recursive: true, force: false });
+        if (existsSync(candidate)) throw new Error('artifact_removal_unverified');
+      }
     },
     rmdir: (path) => rmdirSync(path),
   };
@@ -230,17 +333,29 @@ export async function cleanup(target, ports, root) {
       terminals?.terminals?.length !== 0
     )
       return hold('terminal_release_unverified');
-    const folder = ports.folder(target.path);
+    let folder = ports.folder(target.path);
     const actions = [];
+    if (folder === 'nonempty') {
+      const names = ports.artifactDirs?.(target.path);
+      if (!names?.length) return hold('leftover_folder_has_files');
+      try {
+        await ports.removeArtifacts(target.path, names, root, false);
+        actions.push('artifacts_removed');
+      } catch {
+        return hold('artifact_removal_failed');
+      }
+      folder = ports.folder(target.path);
+    }
     if (folder === 'empty') {
       try {
         await ports.rmdir(target.path);
         actions.push('folder_removed');
       } catch {
-        return hold('leftover_removal_failed');
+        return hold('leftover_removal_failed', actions);
       }
-      if (ports.folder(target.path) !== 'absent') return hold('leftover_removal_unverified');
-    } else if (folder !== 'absent') return hold('leftover_folder_has_files');
+      if (ports.folder(target.path) !== 'absent')
+        return hold('leftover_removal_unverified', actions);
+    } else if (folder !== 'absent') return hold('leftover_folder_has_files', actions);
     return { state: 'clean', actions };
   }
   const decision = decide(target, worker, tree);
@@ -306,6 +421,17 @@ export async function cleanup(target, ports, root) {
     !ownedPath(root, target.path)
   )
     return hold('worktree_changed', actions);
+  if (tree.artifactDirs?.length) {
+    try {
+      await ports.removeArtifacts(target.path, tree.artifactDirs, root, true);
+      actions.push('artifacts_removed');
+      tree = await ports.tree(target);
+      if (decide(target, worker, tree).state !== 'ready' || tree.artifactDirs?.length)
+        return hold('artifact_removal_unverified', actions);
+    } catch {
+      return hold('artifact_removal_failed', actions);
+    }
+  }
   try {
     await ports.remove(target);
     actions.push('worktree_removed');
@@ -314,7 +440,18 @@ export async function cleanup(target, ports, root) {
   }
   const after = await ports.tree(target).catch(() => null);
   if (after?.registered !== false) return hold('worktree_remove_unverified', actions);
-  const folder = ports.folder(target.path);
+  let folder = ports.folder(target.path);
+  if (folder === 'nonempty') {
+    const names = ports.artifactDirs?.(target.path);
+    if (!names?.length) return hold('leftover_folder_has_files', actions);
+    try {
+      await ports.removeArtifacts(target.path, names, root, false);
+      actions.push('artifacts_removed');
+    } catch {
+      return hold('artifact_removal_failed', actions);
+    }
+    folder = ports.folder(target.path);
+  }
   if (folder === 'empty') {
     try {
       await ports.rmdir(target.path);
@@ -334,23 +471,69 @@ export async function collect({ settings, state, log, signal, docket }, options 
     throw Object.assign(new Error('Cleanup inventory overflow'), { code: 'cleanup_overflow' });
   const offset = (state?.offset ?? 0) % Math.max(1, targets.length);
   const chosen = [...targets.slice(offset), ...targets.slice(0, offset)].slice(0, 10);
+  let workers;
+  if (chosen.some((t) => !t.dispatch_id && t.path)) {
+    try {
+      workers = await (options.ports ?? hostPorts(orcaExecutable(), signal)).workers();
+    } catch {
+      workers = null;
+    }
+  }
   const records = [];
-  for (const target of chosen) {
+  for (const original of chosen) {
     if (signal?.aborted) break;
     const targetSignal = AbortSignal.any([signal, AbortSignal.timeout(20_000)].filter(Boolean));
-    const ports = options.ports ?? hostPorts(orcaExecutable(), targetSignal);
-    if (!options.ports && docket)
-      ports.current = async (target) => {
-        const latest = await docket.get('/api/sync/resource-cleanup', { signal: targetSignal });
-        return latest?.settings?.targets?.find((row) => row.run_id === target.run_id) ?? null;
+    const ports = { ...(options.ports ?? hostPorts(orcaExecutable(), targetSignal)) };
+    const matches =
+      !original.dispatch_id && workers
+        ? workers.filter(
+            (w) =>
+              w.host === 'local' &&
+              normalizedPath(w.workspace?.split('::').slice(1).join('::')) ===
+                normalizedPath(original.path),
+          )
+        : [];
+    const target =
+      original.dispatch_id || matches.length !== 1
+        ? original
+        : { ...original, dispatch_id: matches[0].dispatchId };
+    const readCurrent = ports.current;
+    if (docket || readCurrent)
+      ports.current = async () => {
+        const row = docket
+          ? (
+              await docket.get('/api/sync/resource-cleanup', { signal: targetSignal })
+            )?.settings?.targets?.find((row) => row.run_id === original.run_id)
+          : await readCurrent(original);
+        return sameTarget(original, row) ? { ...row, dispatch_id: target.dispatch_id } : null;
       };
-    const result = await cleanup(target, ports, root).catch(() => hold('unknown_host_state'));
+    const result =
+      !original.path || !original.repo_path || !original.closed_at
+        ? hold('resource_identity_unknown')
+        : !original.dispatch_id && !workers
+          ? hold('worker_inventory_unknown')
+          : !original.dispatch_id && matches.length !== 1
+            ? hold(matches.length ? 'dispatch_ambiguous' : 'dispatch_no_match')
+            : await cleanup(target, ports, root).catch(() => hold('unknown_host_state'));
     if (result.reason === 'retention_pending') continue;
     records.push({
-      key: target.run_id,
+      key: original.run_id,
       dispatch_id: target.dispatch_id,
-      item_id: target.item_id,
+      item_id: original.item_id,
       observed_at: new Date().toISOString(),
+      resolution: original.dispatch_id
+        ? 'recorded'
+        : matches.length === 1
+          ? 'workspace_unique'
+          : matches.length
+            ? 'ambiguous'
+            : 'none',
+      ...(!original.dispatch_id
+        ? {
+            candidates: matches.slice(0, 5).map((w) => w.dispatchId),
+            candidate_count: matches.length,
+          }
+        : {}),
       ...result,
     });
   }
