@@ -19,18 +19,19 @@ function fixture() {
   const folder = mkdtempSync(join(tmpdir(), 'dkt204-'));
   folders.push(folder);
   const ledger = new capture.RequestLedger(join(folder, 'ledger'));
+  const approvedRoot = process.platform === 'win32' ? 'C:/approved' : '/approved';
   const input = {
     itemId: 'DKT-204',
     runId: 'run_12345678',
     requestKey: 'req_12345678',
     repoId: 'repo_12345678',
-    repoPath: 'C:/approved/repo',
-    root: 'C:/approved',
+    repoPath: `${approvedRoot}/repo`,
+    root: approvedRoot,
     rootAlias: 'approved_1',
     from: 'orca_session_id:coordinator',
     task: 'task_12345678',
     agent: 'codex',
-    specFile: 'C:/approved/brief.md',
+    specFile: `${approvedRoot}/brief.md`,
     leaseSeconds: 3600,
   };
   const calls: string[] = [];
@@ -39,7 +40,7 @@ function fixture() {
   let started = false;
   let treeVisible = true;
   let workerVisible = true;
-  const treePath = 'C:/approved/managed-req_12345678';
+  const treePath = `${approvedRoot}/managed-req_12345678`;
   const tree = {
     hostId: 'local',
     repoId: input.repoId,
