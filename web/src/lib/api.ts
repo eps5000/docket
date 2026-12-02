@@ -333,6 +333,8 @@ export const queryKeys = {
    */
   overview: (query: RouteQueryInput<'overview.get'> = {}) =>
     [ROOT, 'needsYou', 'overview', query] as const,
+  delivery: (query: RouteQueryInput<'delivery.get'>) =>
+    [ROOT, 'needsYou', 'delivery', query] as const,
   overviewItems: (query: RouteQueryInput<'overview.items'>) =>
     [ROOT, 'needsYou', 'overview-items', query] as const,
   /** Decision 48: in the needsYou family too, so it refreshes with Overview. */

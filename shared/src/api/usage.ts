@@ -245,6 +245,9 @@ export const usageSyncBody = input({
   run: z.strictObject({
     ok: z.boolean(),
     partial: z.boolean().optional(),
+    /** True only after a complete inventory and all known log bytes were read. */
+    coverage_complete: z.boolean().optional(),
+    backlog_files: count.optional(),
     error: z
       .string()
       .regex(/^[a-z0-9_]{1,40}$/)

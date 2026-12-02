@@ -47,7 +47,19 @@ interface Rec {
 interface Result {
   records: Rec[];
   state: unknown;
+  coverage_complete: boolean;
+  backlog_files: number;
 }
+
+it('reports incomplete inventory before unread bytes become measured coverage', async () => {
+  write(roots.claude, 'coverage.jsonl', [claudeLine('coverage_1', usage(4, 2))]);
+  const partial = await run(undefined, { limits: { maxRecords: 0 } });
+  expect(partial.coverage_complete).toBe(false);
+  expect(partial.backlog_files).toBeGreaterThan(0);
+  const complete = await run(partial.state);
+  expect(complete.coverage_complete).toBe(true);
+  expect(complete.backlog_files).toBe(0);
+});
 
 let dir: string;
 let roots: { codex: string; claude: string };

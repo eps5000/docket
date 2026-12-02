@@ -150,7 +150,17 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
           {
             records: batch,
             // The last batch closes the run, so a run cut short never looks finished.
-            run: { ok: i === total - 1, partial: i < total - 1, interval_ms: source.intervalMs },
+            run: {
+              ok: i === total - 1,
+              partial: i < total - 1,
+              interval_ms: source.intervalMs,
+              ...(source.name === 'usage' && i === total - 1
+                ? {
+                    coverage_complete: result.coverage_complete === true,
+                    backlog_files: result.backlog_files ?? 0,
+                  }
+                : {}),
+            },
           },
           { signal },
         );

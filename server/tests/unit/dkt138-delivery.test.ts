@@ -1,0 +1,199 @@
+import { describe, expect, it } from 'vitest';
+import { addProject, startDomain } from '../us1-helpers.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
+import {
+  activityForAttempt,
+  attemptsFromEvents,
+  percentiles,
+} from '../../src/domain/delivery-metrics.js';
+
+const event = (seq: number, item_id: string, at: string, type: string, data: object) => ({
+  seq,
+  item_id,
+  at,
+  type,
+  data: JSON.stringify(data),
+});
+const at = (minute: number) => new Date(Date.UTC(2026, 10, 30, 12, minute)).toISOString();
+
+describe('DKT-138 controlled Gameflow window', () => {
+  it('counts reopenings as separate completed attempts and keeps open attempts censored', () => {
+    const status = (seq: number, minute: number, old: string, next: string) =>
+      event(seq, 'GF-1', at(minute), 'item.status_changed', { status: { old, new: next } });
+    const rows = [
+      status(1, 0, 'planning', 'ready'),
+      status(2, 20, 'progress', 'done'),
+      status(3, 25, 'done', 'planning'),
+      status(4, 30, 'planning', 'ready'),
+      status(5, 50, 'progress', 'done'),
+      status(6, 55, 'done', 'ready'),
+      status(7, 58, 'progress', 'done'),
+      event(8, 'GF-2', at(59), 'item.status_changed', { status: { old: 'progress', new: 'done' } }),
+    ];
+    const result = attemptsFromEvents(
+      rows,
+      new Map([
+        ['GF-1', 'One'],
+        ['GF-2', 'Two'],
+      ]),
+      Date.parse(at(10)),
+      Date.parse(at(60)),
+    );
+    expect(result.completed.map((a) => a.duration_ms)).toEqual([
+      20 * 60_000,
+      20 * 60_000,
+      3 * 60_000,
+    ]);
+    expect(result.missing_start_count).toBe(1);
+    expect(percentiles(result.completed.map((a) => a.duration_ms!))).toEqual({
+      count: 3,
+      p50_ms: 20 * 60_000,
+      p90_ms: 20 * 60_000,
+    });
+  });
+
+  it('partitions overlapping observed and declared wait without double counting', () => {
+    const rows = [
+      event(1, 'GF-1', at(0), 'run.activity_declared', {
+        run_id: 'run_a',
+        phase: 'ci',
+        own_session: true,
+        due_at: at(10),
+      }),
+      event(2, 'GF-1', at(8), 'run.activity_declared', {
+        run_id: 'run_a',
+        phase: 'review',
+        own_session: false,
+        due_at: at(14),
+      }),
+      event(3, 'GF-1', at(12), 'run.status_updated', { run_id: 'run_a', source: 'orca-presence' }),
+      event(4, 'GF-1', at(15), 'run.ended', { run_id: 'run_a' }),
+      event(5, 'GF-1', at(16), 'run.check_in_overdue', { run_id: 'run_a', due_at: at(14) }),
+    ];
+    const result = activityForAttempt(
+      'GF-1',
+      Date.parse(at(0)),
+      Date.parse(at(20)),
+      rows,
+      2 * 60_000,
+    );
+    expect(result).toMatchObject({
+      observed_ms: 4 * 60_000,
+      declared_wait_ms: 10 * 60_000,
+      unknown_ms: 6 * 60_000,
+    });
+    expect(result.observed_ms + result.declared_wait_ms + result.unknown_ms).toBe(20 * 60_000);
+    expect(result.evidence_seq).toContain(5);
+  });
+
+  it('reads Gameflow ticket events and all four usage categories with explicit collector coverage', async () => {
+    const d = startDomain({ seed: false, now: new Date('2026-12-02T00:00:00.000Z') });
+    try {
+      addProject(d, 'GF');
+      const id = d.write(OWNER_ACTOR, (w, s) =>
+        s.items.create(w, {
+          project: 'GF',
+          type: 'Task',
+          title: 'Controlled sample',
+          priority: 2,
+          status: 'planning',
+        }),
+      ).id;
+      const t = (minute: number) => new Date(Date.UTC(2026, 10, 30, 12, minute)).toISOString();
+      const addEvent = (type: string, at: string, data: object) =>
+        d.sql
+          .prepare(
+            'INSERT INTO events (at,actor_kind,project_key,item_id,type,summary,data,mutation_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          )
+          .run(at, 'system', 'GF', id, type, type, JSON.stringify(data), `fixture_${type}_${at}`);
+      addEvent('item.status_changed', t(0), { status: { old: 'planning', new: 'ready' } });
+      addEvent('run.activity_declared', t(2), {
+        run_id: 'run_sample',
+        phase: 'ci',
+        own_session: true,
+        due_at: t(12),
+      });
+      addEvent('item.status_changed', t(20), { status: { old: 'progress', new: 'done' } });
+      const query = { project: 'GF', start: t(0), end: t(30) };
+      expect(d.services.delivery.get(d.read(), query).usage).toMatchObject({
+        collector: 'off',
+        tokens: null,
+      });
+      d.write(OWNER_ACTOR, (w, s) =>
+        s.usage.setSettings(w, {
+          enabled: true,
+          coordinator_folders: [{ project: 'GF', path: 'c:/coordinator' }],
+        }),
+      );
+      expect(d.services.delivery.get(d.read(), query).usage).toMatchObject({
+        collector: 'zero_turn',
+        tokens: null,
+      });
+      for (const [index, link] of ['ticket', 'overhead', 'unlinked'].entries()) {
+        d.sql
+          .prepare(
+            'INSERT INTO usage_turns (key,project_key,item_id,link,client,session_id,at,workspace,model,fresh_input,cached_input,cache_write,cache_write_1h,output,received_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          )
+          .run(
+            `record_${index}`,
+            'GF',
+            link === 'ticket' ? id : null,
+            link,
+            'codex',
+            `session_${index}`,
+            t(4 + index),
+            link === 'overhead' ? 'c:/coordinator' : 'c:/sample',
+            'model',
+            10,
+            20,
+            30,
+            0,
+            40,
+            t(10),
+          );
+      }
+      d.services.usage.ingest(d.read(), {
+        records: [],
+        run: { ok: true, coverage_complete: false, interval_ms: 300_000 },
+      });
+      const partial = d.services.delivery.get(d.read(), query);
+      expect(partial.usage).toMatchObject({
+        collector: 'incomplete',
+        source: { state: 'unavailable' },
+        tokens: null,
+        turns: 3,
+        linked: { turns: 1 },
+        overhead: { turns: 1 },
+        unlinked: { turns: 1 },
+      });
+      d.services.usage.ingest(d.read(), {
+        records: [],
+        run: { ok: true, coverage_complete: true, interval_ms: 300_000 },
+      });
+      const report = d.services.delivery.get(d.read(), query);
+      expect(report.tickets.completed).toEqual({
+        count: 1,
+        p50_ms: 20 * 60_000,
+        p90_ms: 20 * 60_000,
+      });
+      expect(report.activity).toMatchObject({
+        eligible_ms: 20 * 60_000,
+        observed_ms: 2 * 60_000,
+        declared_wait_ms: 8 * 60_000,
+        unknown_ms: 10 * 60_000,
+      });
+      expect(report.usage).toMatchObject({
+        collector: 'complete',
+        turns: 3,
+        tokens: { fresh_input: 30, cached_input: 60, cache_write: 90, output: 120 },
+        linked: { turns: 1 },
+        overhead: { turns: 1 },
+        unlinked: { turns: 1 },
+      });
+      expect(report.tickets.attempts[0]?.item_id).toBe(id);
+      expect(report.activity.intervals[0]?.evidence_seq).toHaveLength(1);
+    } finally {
+      await d.cleanup();
+    }
+  });
+});

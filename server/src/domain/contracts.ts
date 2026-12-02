@@ -134,6 +134,7 @@ import {
 } from '@docket/shared';
 import type { Config, SecretStore } from '../config.js';
 import type { UsageService } from './usage.js';
+import type { createDeliveryService } from './delivery-metrics.js';
 import type { Db } from '../db/client.js';
 import type { CallLog } from '../jobs/logs.js';
 import type { Actor, WriteContext, WritePath } from './write.js';
@@ -1296,6 +1297,7 @@ export interface Services {
   epicPlanning: EpicPlanningService;
   /** Decision 48 (B63): token use from the local agent logs (usage.ts). */
   usage: UsageService;
+  delivery: ReturnType<typeof createDeliveryService>;
   undo: UndoService;
 }
 

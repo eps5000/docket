@@ -61,6 +61,8 @@ import { endedAt, parseJson } from './recovery-model.js';
 
 const SETTING_KEY = 'usage_source';
 const SEEN_KEY = 'usage_helper_seen_at';
+/** Latest pass state lets the report distinguish a partial scan from complete zero use. */
+const PASS_KEY = 'usage_helper_pass';
 /** Unlinked turns looked at again on each sync. */
 const RELINK_LIMIT = 5000;
 
@@ -707,6 +709,22 @@ export function createUsageService(deps: ServiceDeps): UsageService {
           relink(db, attribution, "link = 'unlinked'");
           // "Last read" is the last pass that finished, so a failing helper can't look healthy.
           if (run.ok && !run.partial) writeSettingValue(db, SEEN_KEY, r.now, r.now);
+          writeSettingValue(
+            db,
+            PASS_KEY,
+            {
+              at: r.now,
+              backlog_files: run.backlog_files ?? null,
+              state: run.partial
+                ? 'partial'
+                : !run.ok
+                  ? 'failed'
+                  : run.coverage_complete
+                    ? 'complete'
+                    : 'partial',
+            },
+            r.now,
+          );
         })
         .immediate();
       return out;
