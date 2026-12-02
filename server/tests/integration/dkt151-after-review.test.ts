@@ -1,0 +1,155 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { releaseGates } from '../../src/domain/release.js';
+import { legacyRelease } from '../release-helpers.js';
+import {
+  addProject,
+  declareNone,
+  emptyPostmortem,
+  forceStatus,
+  startDomain,
+  type Domain,
+} from '../us1-helpers.js';
+import { decide, packetArgs } from '../us3-helpers.js';
+
+let d: Domain;
+beforeEach(() => {
+  d = startDomain({ seed: false });
+  addProject(d, 'TST');
+});
+afterEach(() => d.cleanup());
+
+function releasePath(legacy = false) {
+  const maker = d.agent('claude', { label: 'maker' });
+  const epic = d.write(maker, (w, s) =>
+    s.items.create(w, {
+      project: 'TST',
+      type: 'Epic',
+      title: 'Review release',
+      priority: 2,
+      status: 'planning',
+    }),
+  ).id;
+  declareNone(d, epic);
+  emptyPostmortem(d, epic);
+  forceStatus(d, epic, 'progress');
+  const id = legacy ? legacyRelease(d.server.runtime.write, epic, { status: 'ready' }) : epic;
+  if (legacy) declareNone(d, id);
+  else forceStatus(d, id, 'ready');
+  const run_id = d.write(maker, (w, s) => s.runs.claim(w, { id, agent_label: 'producer' })).run_id;
+  const producer = d.agent('claude', { label: 'producer', run_id });
+  forceStatus(d, id, 'progress');
+  return { epic, id, producer };
+}
+
+const target = 'Verify target: docket-dev http://127.0.0.1:7421 version abc1234.';
+
+describe('DKT-155 after-review release gates', () => {
+  for (const legacy of [false, true]) {
+    it(`${legacy ? 'legacy Release' : 'epic'} reaches Review with later checks and steps open, but not Done`, () => {
+      const { epic, id, producer } = releasePath(legacy);
+      d.write(producer, (w, s) =>
+        s.checklist.setPlan(w, { id, mode: 'patch', steps: [{ text: 'Deploy after acceptance' }] }),
+      );
+      const checks = d.write(producer, (w, s) =>
+        s.checklist.setChecks(w, {
+          id,
+          mode: 'patch',
+          checks: [
+            { text: 'CI passed', state: 'pass', provenance: 'agent' },
+            { text: 'Production smoke after review', after_review: true, provenance: 'agent' },
+          ],
+        }),
+      ).checks;
+      const later = checks[1]!;
+      expect(later).toMatchObject({ state: 'todo', after_review: true });
+      d.write(producer, (w, s) =>
+        s.humanReview.declare(w, { id, items: ['Judge staged release'] }),
+      );
+      expect(
+        releaseGates(
+          d.server.runtime.db,
+          { id, epic_id: legacy ? epic : null, type: legacy ? 'Release' : 'Epic' },
+          undefined,
+          'review',
+        ),
+      ).toEqual([]);
+      const submitted = d.write(producer, (w, s) =>
+        s.packets.submit(w, packetArgs(id, { how: [target] })),
+      );
+      expect(submitted.item.status).toBe('review');
+      expect(d.services.views.itemDetail(d.read(), { id }).open_packet?.verify_target).toBe(
+        'docket-dev http://127.0.0.1:7421 version abc1234.',
+      );
+      expect(d.services.views.itemDetail(d.read(), { id }).item.checklist.checks[1]).toMatchObject({
+        after_review: true,
+        state: 'todo',
+      });
+      const hr = d.row<{ id: string }>('SELECT id FROM hr_items WHERE item_id = ?', id);
+      expect(decide(d, id, 1, [{ hr_item_id: hr.id, kind: 'approve' }]).outcome).toBe('progress');
+      expect(
+        d.fails(producer, (w, s) => s.items.setStatus(w, { id, status: 'done' }), 'release_gates')
+          .message,
+      ).toContain('Production smoke after review');
+      if (legacy) {
+        d.write(producer, (w, s) =>
+          s.checklist.updateCheck(w, { id, check_id: later.id, state: 'skipped' }),
+        );
+        expect(
+          d.fails(producer, (w, s) => s.items.setStatus(w, { id, status: 'done' }), 'release_gates')
+            .message,
+        ).toContain('Production smoke after review');
+      }
+      d.write(producer, (w, s) =>
+        s.checklist.updateCheck(w, {
+          id,
+          check_id: later.id,
+          state: legacy ? 'skipped' : 'pass',
+          evidence: legacy
+            ? 'Staging only; production smoke deferred with reason'
+            : 'Production smoke passed after approval',
+        }),
+      );
+      expect(
+        d.fails(producer, (w, s) => s.items.setStatus(w, { id, status: 'done' }), 'release_gates')
+          .message,
+      ).toContain('Deploy after acceptance');
+      const step = d.row<{ id: string }>('SELECT id FROM work_steps WHERE item_id = ?', id);
+      d.write(producer, (w, s) =>
+        s.checklist.updateStep(w, { id, step_id: step.id, state: 'done' }),
+      );
+      d.write(producer, (w, s) => s.items.setStatus(w, { id, status: 'done' }));
+      expect(d.row<{ status: string }>('SELECT status FROM items WHERE id = ?', id).status).toBe(
+        'done',
+      );
+    });
+  }
+
+  it('requires the Release target on epic packets and closes with no human review', () => {
+    const { id, producer } = releasePath();
+    d.write(producer, (w, s) => s.humanReview.declare(w, { id, items: ['Judge staged release'] }));
+    for (const how of [
+      ['Review the release'],
+      ['Verify target: http://127.0.0.1:7420 version abc1234.'],
+      ['Verify target: http://127.0.0.1:7421 version abc1234.'],
+      ['Verify target: document plan.md v1'],
+    ]) {
+      expect(
+        d.fails(producer, (w, s) => s.packets.submit(w, packetArgs(id, { how })), 'validation')
+          .message,
+      ).toMatch(/verify target|production|docket-dev/i);
+    }
+    // A separate straightforward epic has no review item and closes on agent checks.
+    const plain = releasePath();
+    d.write(plain.producer, (w, s) =>
+      s.checklist.setChecks(w, {
+        id: plain.id,
+        mode: 'patch',
+        checks: [{ text: 'CI passed', state: 'pass', provenance: 'agent' }],
+      }),
+    );
+    d.write(plain.producer, (w, s) => s.items.setStatus(w, { id: plain.id, status: 'done' }));
+    expect(
+      d.row<{ status: string }>('SELECT status FROM items WHERE id = ?', plain.id).status,
+    ).toBe('done');
+  });
+});

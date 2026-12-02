@@ -47,7 +47,7 @@ import { deferredOf, openPackets, scoped } from './views.js';
 import { designHold } from './design-review.js';
 import { declaredKeys, endLeasesOf, raiseHold, settleUndeclared } from './shared-changes.js';
 import { canonicalJson, type InverseOp } from './write.js';
-import { assertExplorationFinish, assertReleaseClear } from './release.js';
+import { assertExplorationFinish, assertReleaseClear, gatedEpicOf } from './release.js';
 import { addReportedBranch } from './radar.js';
 
 export interface PacketRow {
@@ -230,12 +230,13 @@ function epicCommitCount(db: Db, epicId: string): number {
 /** Refuse `built_from_documents` unless the item has no code to build from. */
 function assertCommitless(db: Db, item: ItemRow): void {
   if (item.type === 'Design' || item.type === 'Exploration') return;
-  if (item.type === 'Release' && item.epic_id) {
-    const n = epicCommitCount(db, item.epic_id);
+  const releaseEpic = gatedEpicOf(db, item);
+  if (releaseEpic) {
+    const n = epicCommitCount(db, releaseEpic);
     if (n === 0) return;
     throw new ToolError(
       'validation',
-      `${item.id} is the Release of epic ${item.epic_id}, which changed code (${plural(n, 'commit')} reported), so its packet is built from a commit: pass built_from_commit.`,
+      `${item.id} releases epic ${releaseEpic}, which changed code (${plural(n, 'commit')} reported), so its packet is built from a commit: pass built_from_commit.`,
       { details: { reason: 'documents_not_allowed', type: item.type, commits: n } },
     );
   }
@@ -264,11 +265,11 @@ function resolveDocuments(
   }
   const near = [item.id, ...(item.epic_id ? [item.epic_id] : [])];
   const others =
-    item.type === 'Release' && item.epic_id
+    (item.type === 'Release' || item.type === 'Epic') && (item.epic_id || item.type === 'Epic')
       ? (
           db.sqlite
             .prepare('SELECT id FROM items WHERE epic_id = ? AND id != ?')
-            .all(item.epic_id, item.id) as { id: string }[]
+            .all(item.type === 'Epic' ? item.id : item.epic_id, item.id) as { id: string }[]
         ).map((r) => r.id)
       : [];
   const where = JSON.stringify([...near, ...others]);
@@ -352,8 +353,9 @@ function sharedOf(db: Db, itemId: string, packet: PacketRow) {
 export function createPacketsService(deps: ServiceDeps): PacketsService {
   const windows = () => windowsOf(deps.config);
 
-  function assertVerifyTarget(item: ItemRow, first: string | undefined): void {
+  function assertVerifyTarget(db: Db, item: ItemRow, first: string | undefined): void {
     const target = first?.match(/^(?:1\.\s*)?Verify target:\s*(.+)$/i)?.[1]?.trim();
+    const release = gatedEpicOf(db, item) !== null;
     const urlText = target?.match(/https?:\/\/[^\s)]+/i)?.[0]?.replace(/[.,;]+$/, '');
     let url: URL | null = null;
     try {
@@ -362,10 +364,10 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       // Invalid URLs are missing targets, not server errors.
     }
     const documentTarget = target && /^document\s+\S+\s+v\d+\b/i.test(target);
-    if (!target || (!url && !documentTarget) || (item.type === 'Release' && !url)) {
+    if (!target || (!url && !documentTarget) || (release && !url)) {
       throw new ToolError(
         'validation',
-        `The first packet step must name a verify target${item.type === 'Release' ? ' on the staged dev copy' : ' URL or document version'}. Start how[0] with "Verify target:".`,
+        `The first packet step must name a verify target${release ? ' on the staged dev copy' : ' URL or document version'}. Start how[0] with "Verify target:".`,
         { details: { fields: { how: 'first step has no verify target' } } },
       );
     }
@@ -382,10 +384,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           { details: { fields: { how: 'production URL is not a verify target' } } },
         );
       }
-      if (
-        item.type === 'Release' &&
-        (!/\bdocket-dev\b/i.test(target) || !/\bversion\s+\S+/i.test(target))
-      ) {
+      if (release && (!/\bdocket-dev\b/i.test(target) || !/\bversion\s+\S+/i.test(target))) {
         throw new ToolError(
           'validation',
           'The Release packet first step must name docket-dev, its URL and the candidate version.',
@@ -447,7 +446,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           { details: { reason: 'nothing_declared' } },
         );
       }
-      assertVerifyTarget(item, input.how[0]);
+      assertVerifyTarget(w.db, item, input.how[0]);
       let chosen = declared;
       if (input.hr_item_ids) {
         chosen = [];

@@ -652,6 +652,10 @@ export function createChecklistService(_deps: ServiceDeps): ChecklistService {
         if (check.state !== undefined && check.state !== c.state) set.state = check.state;
         if (check.evidence !== undefined && check.evidence !== c.evidence)
           set.evidence = check.evidence;
+        if (check.after_review !== undefined && Number(check.after_review) !== c.after_review) {
+          if (isOwner(c.added_by)) throw ownerOnly('check', c.id);
+          set.after_review = Number(check.after_review);
+        }
         // Restating state or evidence is a new assertion, with this call's provenance.
         if (
           (check.state !== undefined || check.evidence !== undefined) &&
@@ -677,6 +681,7 @@ export function createChecklistService(_deps: ServiceDeps): ChecklistService {
           state: check.state ?? 'todo',
           evidence: check.evidence ?? null,
           provenance: check.provenance,
+          after_review: Number(check.after_review ?? false),
           added_by: who,
         });
         return id;

@@ -645,7 +645,9 @@ describe('decision outcomes', () => {
     forceStatus(d, epic.id, 'progress');
     emptyPostmortem(d, epic.id);
     declare(d, epic, ['Walk through the whole feature.']);
-    const p = submit(d, epic);
+    const p = submit(d, epic, {
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version abc1234.'],
+    });
     d.write(epic.agent, (w, s) =>
       s.items.create(w, {
         project: 'RCP',

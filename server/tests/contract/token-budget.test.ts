@@ -71,9 +71,16 @@ export const BEFORE_TEXT = 12_990;
  * text-only 12,513 → 12,513 (unchanged); structured 16,739 → 16,749 (+10).
  * The structured cap rose by exactly that, 16,747 → 16,757 (producer decision
  * on DKT-153); the text-only cap stays 12,523.
+ *
+ * DKT-155 (DKT-151 T3; BUILD_SPEC §14 T39, producer decision
+ * dec_01M8R8Z2VEPC9K1JY5RZQTQY15 G4): set_checks gains optional
+ * after_review and its concise description names the flag. Measured against
+ * main 3afafa4 (after DKT-154): text-only 12,505 → 12,514 (+9), structured
+ * 16,741 → 16,750 (+9). Both caps rise by exactly 9, preserving their
+ * existing margins and staying within G4's 50 / 60 token limits.
  */
-const STRUCTURED_BUDGET = 16_757;
-const TEXT_BUDGET = 12_523;
+const STRUCTURED_BUDGET = 16_766;
+const TEXT_BUDGET = 12_532;
 const PER_TOOL_CAP = 750;
 
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));
