@@ -110,6 +110,7 @@ import {
   type RouteBody,
   type RouteParams,
   type RouteQuery,
+  type RouteResult,
   type SearchResponse,
   type SettingsResponse,
   type StepResponse,
@@ -1096,7 +1097,25 @@ export interface ContextService {
 }
 
 /** Questions and owner notes (§5.7). */
+export interface LiveQuestionSession {
+  session_id: string;
+  client: string;
+  started_at: string;
+  stream_open: boolean;
+}
+
 export interface MessagesService {
+  listQuestionSuccessors(
+    r: ReadContext,
+    questionId: string,
+    sessions: readonly LiveQuestionSession[],
+  ): RouteResult<'questionSuccessors.list'>;
+  resolveQuestionSuccessor(
+    r: ReadContext,
+    questionId: string,
+    handle: string,
+    sessions: readonly LiveQuestionSession[],
+  ): { session_id: string; client: string };
   /** Owner-reviewed replacement for a lost no-claim question's exact MCP session. */
   reviewQuestionSuccessor(
     w: WriteContext,

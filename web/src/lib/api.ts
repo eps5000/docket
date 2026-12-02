@@ -347,6 +347,9 @@ export const queryKeys = {
   work: (query: RouteQueryInput<'work.get'> = {}) => [ROOT, 'work', query] as const,
   burndown: (query: RouteQueryInput<'burndown.get'> = {}) => [ROOT, 'burndown', query] as const,
   item: (id: string) => [ROOT, 'item', id] as const,
+  /** Owner-only live successor candidates; refreshed with the item. */
+  questionSuccessors: (itemId: string, questionId: string) =>
+    [ROOT, 'item', itemId, 'question-successors', questionId] as const,
   /** Without `round`: every round of the item's packets (a prefix key). */
   review: (id: string, round?: number) =>
     round === undefined ? ([ROOT, 'review', id] as const) : ([ROOT, 'review', id, round] as const),

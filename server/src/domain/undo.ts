@@ -110,10 +110,11 @@ export function applyUndo(ctx: WriteContext, mutationId: string): { undone: stri
     );
   }
 
-  // An answer the agent has already read can't be taken back: the receipt
+  // An answer the agent has already read can't be taken back, including the
+  // owner-reviewed successor that delivered it: the receipt
   // (`read_by_agent_at`) isn't an event, so the clash check below misses it.
   for (const e of events) {
-    if (e.type !== 'question.answered' || !e.data) continue;
+    if (!['question.answered', 'question.successor_reviewed'].includes(e.type) || !e.data) continue;
     const qid = (JSON.parse(e.data) as { question_id?: string }).question_id;
     const read = qid
       ? (sqlite.prepare('SELECT read_by_agent_at FROM questions WHERE id = ?').get(qid) as

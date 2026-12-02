@@ -5,29 +5,37 @@
  * Placeholders (tasks.md T045): each route is guarded and validated, and
  * calls its service; stubs answer 501 until US5 (T101) implements them.
  */
-import { LIMITS, ToolError } from '@docket/shared';
+import { LIMITS } from '@docket/shared';
 import type { Env, Hono } from 'hono';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 export function decisionsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
-  defineRoute(api, 'questionSuccessors.review', deps, ({ services, mutate, params, body }) => {
-    const session = deps.agentSession?.(body.session_id);
-    if (!session?.stream_open) {
-      throw new ToolError(
-        'validation',
-        'Choose a live, server-issued MCP session for the successor.',
+  defineRoute(api, 'questionSuccessors.list', deps, ({ services, read, params }) =>
+    services.messages.listQuestionSuccessors(read, params.id, deps.agentSessions?.() ?? []),
+  );
+  defineRoute(
+    api,
+    'questionSuccessors.review',
+    deps,
+    ({ services, mutate, read, params, body }) => {
+      const session = services.messages.resolveQuestionSuccessor(
+        read,
+        params.id,
+        body.handle,
+        deps.agentSessions?.() ?? [],
       );
-    }
-    const { result, mutation_id } = mutate((w) =>
-      services.messages.reviewQuestionSuccessor(w, {
-        question_id: params.id,
-        session_id: body.session_id,
-        client: session.client,
-        isSessionActive: (id) => deps.agentSession?.(id)?.stream_open === true,
-      }),
-    );
-    return { mutation_id, ...result };
-  });
+      const { result, mutation_id } = mutate((w) =>
+        services.messages.reviewQuestionSuccessor(w, {
+          question_id: params.id,
+          session_id: session.session_id,
+          client: session.client,
+          isSessionActive: (id) =>
+            deps.agentSessions?.().some((s) => s.session_id === id && s.stream_open) === true,
+        }),
+      );
+      return { mutation_id, ...result };
+    },
+  );
   defineRoute(api, 'grants.list', deps, ({ services, read, query }) => ({
     grants: services.decisions.listGrants(read, query.item_id),
   }));
