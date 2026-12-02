@@ -482,13 +482,21 @@ type Resource = { id: string; kind: 'process'|'dev_server'|'session'|'container'
 //   failed can settle a stale pending transfer without changing exact ownership.
 // POST /api/resource-register/:id/host-renew: request_key, lease_seconds, observed_at.
 // POST /api/resource-register/:id/host-release: request_key.
+// POST /api/resource-register/:id/host-settle: request_key, observed_at,
+//   proof:{result:absent,identity:<the recorded typed incarnation>} or
+//   proof:{result:never_created,ledger:action_not_started}. Only a held
+//   unknown row with no pending transfer may settle; the observation must be
+//   within 5m and after the row's hold update. Absence releases the recorded
+//   exact incarnation; a keyed action that never started becomes failed.
+//   Changed, partial, stale and client-supplied proof cannot settle it.
 // All host mutations require X-Docket-Host-Capability matching the configured
 // DOCKET_HOST_RECEIPT_KEY (at least 32 characters); absent or invalid fails 403.
 // The key is never a body, event, response or MCP field.
 // DKT-177: resource-cleanup settings expose bounded register_targets for ended
 // Done/canceled ticket runs. The helper rereads each exact row and host incarnation
-// before action, then uses host-release; declared/held/unknown/protected or
-// unmatched rows produce a producer-triage receipt and zero host mutation.
+// before action, then uses host-release. Held rows use read-only kind-specific
+// inspectors and host-settle, never a host stop or remove. Other declared,
+// unknown, protected or unmatched rows produce producer triage.
 // The additive sync receipt is {key:rrg_id,item_id,run_id,kind,observed_at,
 // state:clean|triage,reason?|action?:host_released}; a clean receipt is accepted
 // only after the durable register row is released. Legacy run/path receipts

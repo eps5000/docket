@@ -263,7 +263,7 @@ export interface TrustOptions {
 }
 
 const HOST_ROUTE =
-  /^\/api\/resource-register\/(?:host-intents|host-list|[^/]+\/host-(?:receipt|outcome|renew|release)|coverage\/host-observation)$/;
+  /^\/api\/resource-register\/(?:host-intents|host-list|[^/]+\/host-(?:receipt|outcome|renew|release|settle)|coverage\/host-observation)$/;
 const HOST_SYNC_PATH = '/api/sync/resource-cleanup';
 const HOST_HEADER = 'x-docket-host-capability';
 function hostRoute(c: Context): boolean {

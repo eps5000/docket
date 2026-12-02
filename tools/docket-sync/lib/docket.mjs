@@ -190,6 +190,13 @@ export function createDocket({ baseUrl, fetchImpl = fetch, hostKeyFile = hostKey
             host: true,
           })
         ).resource,
+      hostSettle: async (id, body, opts) =>
+        (
+          await writeJson(`/api/resource-register/${encodeURIComponent(id)}/host-settle`, body, {
+            ...opts,
+            host: true,
+          })
+        ).resource,
       hostCoverage: async (body, opts) =>
         writeJson('/api/resource-register/coverage/host-observation', body, {
           ...opts,
