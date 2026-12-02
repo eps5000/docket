@@ -75,6 +75,7 @@ export function Agents() {
   return (
     <div className="agents stack">
       <h1>Agents</h1>
+      <Link to={paths.resourceRegister()}>Resource register</Link>
       <StoriesLine />
       <QueryState
         query={query}

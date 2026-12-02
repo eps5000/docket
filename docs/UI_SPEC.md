@@ -97,6 +97,7 @@ Agents do almost all the writing. The owner verifies, decides, nudges and archiv
 - `/labels/:project/:name`
 - `/projects/:key/decisions?filter=review&decision=` (decision 38; §6.3.7): a project's Decisions page. `filter=review` shows only agents' unconfirmed records; `decision` scrolls to one record and focuses it
 - `/agents?state=` (Active now filtered to one run state) and `/agents#workspaces`
+- `/resources?item_id=&run_id=&kind=&state=` the global private resource register, reached from Agents. It is service-wide and is not narrowed by the project switcher.
 - `/agent-files?file=` (§6.7b); `?project=<KEY|all>` switches the scope, then drops out of the URL. `/settings/agent-setup` (B23–B24) redirects here
 - `/settings`
 - `/unlock`
@@ -811,6 +812,10 @@ Not in the sidebar. It opens from *Open packet* (Needs you, the ticket banner, t
   - Decisions: the label's records (§6.3.5).
 
 ### 6.6 Agents (`/agents`)
+h1's adjacent *Resource register* link opens `/resources`. The register is global because a resource may outlive a project's current scope; the route sits beside Agents after DKT-151's epic Release UI landed, rather than inside an epic tab.
+
+**Resource register (`/resources`; DKT-176):** read-only. The ticket, run, kind and state filters live in the URL; the default is all kinds and states, including held, declared and unknown rows. Each row shows kind, custody (Exact, Declared or Held), state, ticket and run owner, age, lease and holder, source and observation freshness, measured size or *Unknown size*, and the next action. An exact after-start receipt says *Receipt after start*. No host identity, path, command line, request key or raw payload is displayed. The list pages through the private register API with *Load more resources*. A separate *Unmanaged creation coverage* section reads DKT-175's host coverage: kind, source, observation age, scan completeness, unmatched count, held state and next actor. It says *Unmanaged creation coverage: not reported yet* for an empty response or while that read is unavailable. This section is never narrowed by register filters. Empty register filters say *No resources match these filters*; loading, error and retry use the standard inline states. Rows reflow to two columns on narrow screens and one column below 700px, with no horizontal page scroll.
+
 h1 "Agents", then one line with the ticket counts the sidebar and Overview show and what this page lists instead: "2 tickets being worked · 0 parked/waiting. The lists below show individual runs, so one ticket can have several." Then three collapsible `Section`s (B20), in this order:
 
 1. **Active now** (summary: "n runs"). Runs in the order **needs input, failed, stale, parked, live, reported**, newest signal first within a state.
