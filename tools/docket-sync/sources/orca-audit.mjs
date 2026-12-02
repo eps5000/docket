@@ -24,8 +24,12 @@ const workspacePath = (id) =>
   typeof id === 'string' && id.includes('::') ? id.slice(id.indexOf('::') + 2) : null;
 const pathKey = (path) =>
   // eslint-disable-next-line no-control-regex -- Reject control characters in host paths.
-  typeof path === 'string' && LOCAL_PATH.test(path) && !/[\x00-\x1f\x7f]/.test(path)
-    ? path.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase()
+  typeof path === 'string' &&
+  (process.platform === 'win32' ? LOCAL_PATH.test(path) : /^\/(?!\/)/.test(path)) &&
+  !/[\x00-\x1f\x7f]/.test(path)
+    ? process.platform === 'win32'
+      ? path.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase()
+      : path.replace(/\/+$/, '')
     : null;
 
 const promptCustody = (target) => ['open', 'parked', 'needs_input'].includes(target.state);
