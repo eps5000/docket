@@ -40,6 +40,7 @@ import { createUsageService } from './usage.js';
 import { createDeliveryService } from './delivery-metrics.js';
 import { createUndoService } from './undo.js';
 import { createViewsService } from './views.js';
+import type { LiveQuestionSession } from './contracts.js';
 import { cardGithubOf } from './sync.js';
 import {
   activityFactsOf,
@@ -54,10 +55,11 @@ export type ServiceOverrides = { [K in keyof Services]?: Partial<Services[K]> };
 export function createServices(
   deps: Omit<ServiceDeps, 'services'>,
   overrides: ServiceOverrides = {},
+  liveSessions: () => LiveQuestionSession[] = () => [],
 ): Services {
   // Late-bound, so a service can call another (e.g. evidence → packets.markStale).
   const full: ServiceDeps = { ...deps, services: () => services };
-  const baseViews = createViewsService(full);
+  const baseViews = createViewsService(full, liveSessions);
   const services: Services = {
     items: createItemsService(full),
     runs: createRunsService(full),

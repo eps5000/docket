@@ -4,7 +4,7 @@
  *
  * - An agent asks through `ask_owner` (the MCP helper); the owner answers
  *   inline in Needs you, or in the ticket's question banner. The ticket
- *   says "Waiting for codex to read it" until the agent's `get_item`
+ *   says "Answer not yet delivered" until the agent's `get_item`
  *   delivers the answer, once, and its run is back to open.
  * - A note for the agent is logged in History, shows as not read yet, and
  *   the agent's `get_item` delivers it once.
@@ -112,7 +112,7 @@ test.describe('questions', () => {
     // The ticket says it's waiting for the agent to read it.
     await page.goto('/items/RCP-17');
     await expect(page.locator('.callout.answered')).toHaveText(
-      'You answered: “Chose: In the URL (the recommended option). Note: So a reload keeps it.”. Waiting for codex · e2e-w1 to read it.',
+      'You answered: “Chose: In the URL (the recommended option). Note: So a reload keeps it.”. Answer not yet delivered.',
     );
 
     // The agent's next get_item delivers it, once; its run goes back to open.
@@ -135,7 +135,7 @@ test.describe('questions', () => {
     await expect(page.locator('.callout.answered')).toHaveCount(0);
   });
 
-  test('the question banner on the ticket: answer, then "Waiting for codex to read it"', async ({
+  test('the question banner on the ticket: answer, then delivery pending', async ({
     ownerPage: page,
   }) => {
     // DOC-4 has codex's seeded open question.
@@ -152,7 +152,7 @@ test.describe('questions', () => {
     await banner.getByRole('button', { name: 'Send answer' }).click();
     const answered = page.locator('.callout.answered');
     await expect(answered).toHaveText(
-      'You answered: “Per serving; put 100 g in a footnote.”. Waiting for codex to read it.',
+      'You answered: “Per serving; put 100 g in a footnote.”. Answer not yet delivered.',
     );
     await shoot(page, 'question-answered', answered);
     await expectAxeClean(page, 'answered callout', { include: '.callout.answered' });

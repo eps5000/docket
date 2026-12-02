@@ -21,6 +21,7 @@ import { HTTP_STATUS, SYNC_BODY_MAX_BYTES, isToolError } from '@docket/shared';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { Db } from '../db/client.js';
 import type { Services } from '../domain/contracts.js';
+import type { LiveQuestionSession } from '../domain/contracts.js';
 import { newId } from '../domain/ids.js';
 import { mapDbError, type WritePath } from '../domain/write.js';
 import type { RouteDeps } from './define.js';
@@ -62,6 +63,7 @@ export interface ApiDeps {
   hostReceiptKey?: string | null;
   services: Services;
   agentSession?: (id: string) => { client: string; stream_open: boolean } | undefined;
+  agentSessions?: () => LiveQuestionSession[];
   bus: EventEmitter;
   streamKeepAliveMs?: number;
   log?: (line: string) => void;
@@ -104,6 +106,7 @@ export function createApiApp(deps: ApiDeps): Hono<ApiEnv> {
     write: deps.write,
     log,
     agentSession: deps.agentSession,
+    agentSessions: deps.agentSessions,
     // Local trust: no route reveals the token (decision 32); see settings.ts.
     agentToken: deps.protectedMode ? deps.agentToken : undefined,
   };

@@ -211,6 +211,8 @@ describe('the service stubs', () => {
     packets: ['submit', 'getReview', 'deferredReviews', 'screen', 'refresh', 'markStale'],
     reviewDecisions: ['decide', 'createFollowUp'],
     messages: [
+      'listQuestionSuccessors',
+      'resolveQuestionSuccessor',
       'markDelivered',
       'askOwner',
       'reviewQuestionSuccessor',
