@@ -11,7 +11,8 @@
  *   generated placeholders were retired at startup.
  * - **Gates before Review or Done** (`release_gates`): every other ticket Done,
  *   canceled or moved out; no open bugs; no unsettled known gaps or partial
- *   exits; its own checklist done; mid-flight reasons; the postmortem.
+ *   exits; every ticket resource cleared; its own checklist done; mid-flight
+ *   reasons; the postmortem.
  */
 import { z } from 'zod';
 
@@ -67,6 +68,7 @@ export const RELEASE_GATES = [
   'open_tickets',
   'open_bugs',
   'unsettled',
+  'resources_remaining',
   'checklist',
   // DKT-60 FR-402: every ticket added mid-flight has a reason (DKT-88)
   'midflight_unclassified',
@@ -79,6 +81,7 @@ export const RELEASE_GATE_LABELS: Record<ReleaseGate, string> = {
   open_tickets: 'Every other ticket Done, canceled or moved out',
   open_bugs: 'No open bugs',
   unsettled: 'No unsettled known gaps or partial exits',
+  resources_remaining: 'Every ticket resource cleared',
   checklist: 'Its own checklist done',
   midflight_unclassified: 'Every ticket added mid-flight has a reason',
   postmortem_incomplete: 'The postmortem is set and answers every planning miss',
