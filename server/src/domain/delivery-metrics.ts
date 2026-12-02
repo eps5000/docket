@@ -119,26 +119,29 @@ export function activityForAttempt(
   const observed: Span[] = [],
     waits: Span[] = [],
     evidence = new Set<number>();
-  const ended = new Map<string, number>();
-  for (const e of relevant) {
-    const d = payload(e.data),
-      run = typeof d.run_id === 'string' ? d.run_id : null;
-    if (run && ['run.ended', 'run.parked'].includes(e.type)) ended.set(run, clock(e.at));
+  const followingStop = new Array<number | null>(relevant.length).fill(null);
+  const followingDeclaration = new Array<number | null>(relevant.length).fill(null);
+  const stops = new Map<string, number>();
+  const declarations = new Map<string, number>();
+  for (let n = relevant.length - 1; n >= 0; n--) {
+    const e = relevant[n]!;
+    const run = payload(e.data).run_id;
+    if (typeof run !== 'string') continue;
+    followingStop[n] = stops.get(run) ?? null;
+    followingDeclaration[n] = declarations.get(run) ?? null;
+    if (['run.ended', 'run.parked'].includes(e.type)) stops.set(run, clock(e.at));
+    if (e.type === 'run.activity_declared') declarations.set(run, clock(e.at));
   }
   for (let n = 0; n < relevant.length; n++) {
     const e = relevant[n]!,
       d = payload(e.data),
       at = clock(e.at);
     if (!Number.isFinite(at)) continue;
-    const run = typeof d.run_id === 'string' ? d.run_id : null;
-    const runEnd = run ? (ended.get(run) ?? end) : end;
+    const runEnd = followingStop[n] ?? end;
     if (e.type === 'run.activity_declared') {
-      const next = relevant
-        .slice(n + 1)
-        .find((v) => v.type === 'run.activity_declared' && payload(v.data).run_id === run);
       const due = typeof d.due_at === 'string' ? clock(d.due_at) : NaN;
       if (['ci', 'review', 'handoff'].includes(String(d.phase)) && Number.isFinite(due)) {
-        const span = clip(at, Math.min(due, next ? clock(next.at) : end, runEnd), start, end);
+        const span = clip(at, Math.min(due, followingDeclaration[n] ?? end, runEnd), start, end);
         if (span) {
           waits.push(span);
           evidence.add(e.seq);

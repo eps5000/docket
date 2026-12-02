@@ -86,6 +86,37 @@ describe('DKT-138 controlled Gameflow window', () => {
     expect(result.evidence_seq).toContain(5);
   });
 
+  it('stops each declaration at its first park even when the same run resumes', () => {
+    const rows = [
+      event(1, 'GF-1', at(0), 'run.activity_declared', {
+        run_id: 'run_a',
+        phase: 'ci',
+        own_session: true,
+        due_at: at(15),
+      }),
+      event(2, 'GF-1', at(5), 'run.parked', { run_id: 'run_a' }),
+      event(3, 'GF-1', at(10), 'run.activity_declared', {
+        run_id: 'run_a',
+        phase: 'review',
+        own_session: false,
+        due_at: at(18),
+      }),
+      event(4, 'GF-1', at(20), 'run.ended', { run_id: 'run_a' }),
+    ];
+    const result = activityForAttempt(
+      'GF-1',
+      Date.parse(at(0)),
+      Date.parse(at(20)),
+      rows,
+      10 * 60_000,
+    );
+    expect(result).toMatchObject({
+      observed_ms: 5 * 60_000,
+      declared_wait_ms: 8 * 60_000,
+      unknown_ms: 7 * 60_000,
+    });
+  });
+
   it('reads Gameflow ticket events and all four usage categories with explicit collector coverage', async () => {
     const d = startDomain({ seed: false, now: new Date('2026-12-02T00:00:00.000Z') });
     try {
