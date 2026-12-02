@@ -71,10 +71,11 @@ test.describe('Needs you', () => {
     // Decision 37: what's wrong, what fixes it and who acts; the facts stay in `title`.
     await expect(stale).toContainText("RCP-15's lead agent has been silent for");
     await expect(stale).toContainText('Docket treats the run as unknown, not finished.');
-    await expect(stale).toContainText('You, or your coordinator');
+    // DKT-179: with no producer or coordinator, the owner has the recovery action.
+    await expect(stale).toContainText('You (no producer or coordinator is on it)');
     await expect(stale.locator('.prob-x dd').first()).toHaveAttribute(
       'title',
-      /^Lead silent for \d+m · /,
+      /^Lead silent for 3d · /,
     );
     await stale.getByRole('link', { name: 'Inspect' }).click();
     await expect(page).toHaveURL(/\/items\/RCP-15\?tab=activity$/);
