@@ -336,12 +336,14 @@ function usageOf(
   };
 }
 
-type CiFact = NonNullable<GithubPrRecord['delivery_ci']>['attempts'][number];
+type SourceCiFact = NonNullable<GithubPrRecord['delivery_ci']>['attempts'][number];
+type CiFact =
+  SourceCiFact | (Omit<SourceCiFact, 'outcome'> & { outcome: 'superseded'; superseded_at: string });
 type CiSnapshot = {
   head_sha: string | null;
   merged_sha: string | null;
   attempts: CiFact[];
-  missing: 'none' | 'missing' | 'ambiguous';
+  missing: 'none' | 'missing' | 'ambiguous' | 'truncated';
   observed_at: string;
 };
 type PrRow = {
@@ -352,6 +354,7 @@ type PrRow = {
   head_sha: string | null;
   opened_at: string;
   merged_at: string | null;
+  remote_updated_at: string;
   item_id: string;
 };
 const validTime = (value: string | null | undefined) =>
@@ -387,7 +390,7 @@ function githubMeasures(db: Db, project: string, start: number, end: number, now
   const rows = db.sqlite
     .prepare(
       `
-    SELECT p.id,p.repo,p.number,p.state,p.head_sha,p.opened_at,p.merged_at,l.item_id
+    SELECT p.id,p.repo,p.number,p.state,p.head_sha,p.opened_at,p.merged_at,p.remote_updated_at,l.item_id
     FROM github_prs p JOIN github_pr_links l ON l.pr_id=p.id
     JOIN items i ON i.id=l.item_id
     WHERE i.project_key=? AND i.type!='Epic' AND i.imported=0
@@ -407,6 +410,7 @@ function githubMeasures(db: Db, project: string, start: number, end: number, now
   const identityOf = (repo: string, fact: CiFact) =>
     `${repo.toLowerCase()}/${fact.phase}/${fact.run_id}/${fact.attempt}`;
   for (const pr of prs) {
+    if (pr.state === 'closed') continue;
     const snapshot = snapshots[pr.id.toLowerCase()];
     if (!snapshot || snapshot.head_sha !== pr.head_sha) continue;
     for (const fact of snapshot.attempts) {
@@ -435,6 +439,7 @@ function githubMeasures(db: Db, project: string, start: number, end: number, now
     prSkew = 0,
     incompleteJobs = 0,
     pending = 0,
+    superseded = 0,
     skippedCanceled = 0,
     retries = 0,
     failed = 0,
@@ -455,12 +460,19 @@ function githubMeasures(db: Db, project: string, start: number, end: number, now
       !!pr.merged_at &&
       clock(pr.merged_at) >= start &&
       clock(pr.merged_at) < end;
+    const closedUpdated =
+      pr.state === 'closed' &&
+      clock(pr.remote_updated_at) >= start &&
+      clock(pr.remote_updated_at) < end;
     const prVisible =
-      pr.state !== 'merged' || mergedInWindow || (!!pr.merged_at && clock(pr.merged_at) >= end);
+      (pr.state !== 'merged' && pr.state !== 'closed') ||
+      mergedInWindow ||
+      closedUpdated ||
+      (!!pr.merged_at && clock(pr.merged_at) >= end);
     const censored =
       pr.state === 'open' ||
       (pr.state === 'merged' && !!pr.merged_at && clock(pr.merged_at) >= end);
-    if (pr.state === 'merged' && pr.merged_at && clock(pr.merged_at) < start) continue;
+    if (!prVisible) continue;
     const exactHead = pr.head_sha && /^[0-9a-f]{40}$/i.test(pr.head_sha) ? pr.head_sha : null;
     const missing = !exactHead
       ? 'Missing exact PR head SHA'
@@ -489,6 +501,9 @@ function githubMeasures(db: Db, project: string, start: number, end: number, now
         ticket_ids: pr.ticket_ids,
         missing,
       });
+    // A closed-unmerged PR has no exact CI cohort and must not create a
+    // permanent missing-run gap in every later report window.
+    if (pr.state === 'closed') continue;
     const snapshot = snapshots[pr.id.toLowerCase()];
     const reason =
       missing ??
@@ -498,12 +513,20 @@ function githubMeasures(db: Db, project: string, start: number, end: number, now
           ? 'Changed PR head SHA'
           : snapshot.missing === 'ambiguous'
             ? 'Ambiguous exact workflow association'
-            : snapshot.missing === 'missing'
-              ? 'Missing exact workflow association'
-              : null);
+            : snapshot.missing === 'truncated'
+              ? 'Exact workflow observations exceed the bounded source sample'
+              : snapshot.missing === 'missing' && snapshot.attempts.length === 0
+                ? 'Missing exact workflow association'
+                : null);
     if (reason)
       missingSources.push({ repo: pr.repo, number: pr.number, ticket_ids: pr.ticket_ids, reason });
-    if (!snapshot || (reason && reason !== 'Missing exact workflow association')) continue;
+    if (
+      !snapshot ||
+      (reason &&
+        reason !== 'Missing exact workflow association' &&
+        reason !== 'Exact workflow observations exceed the bounded source sample')
+    )
+      continue;
     for (const fact of snapshot.attempts) {
       if (fact.phase === 'pr_head' && fact.head_sha !== pr.head_sha) continue;
       if (fact.phase === 'main' && fact.head_sha !== snapshot.merged_sha) continue;
@@ -517,14 +540,24 @@ function githubMeasures(db: Db, project: string, start: number, end: number, now
         continue;
       }
       const terminalAt = validTime(fact.terminal_at);
+      const supersededAt = fact.outcome === 'superseded' ? validTime(fact.superseded_at) : null;
       const inWindow =
         fact.outcome === 'pending'
           ? (!!fact.created_at &&
               clock(fact.created_at) >= start &&
               clock(fact.created_at) < end) ||
             (clock(fact.observed_at) >= start && clock(fact.observed_at) < end)
-          : !!terminalAt && clock(terminalAt) >= start && clock(terminalAt) < end;
-      if (
+          : fact.outcome === 'superseded'
+            ? !!supersededAt && clock(supersededAt) >= start && clock(supersededAt) < end
+            : !!terminalAt && clock(terminalAt) >= start && clock(terminalAt) < end;
+      if (fact.outcome === 'superseded' && inWindow)
+        missingSources.push({
+          repo: pr.repo,
+          number: pr.number,
+          ticket_ids: pr.ticket_ids,
+          reason: `Prior outcome unknown after retry of run ${fact.run_id} attempt ${fact.attempt}`,
+        });
+      else if (
         fact.outcome !== 'pending' &&
         !terminalAt &&
         clock(fact.observed_at) >= start &&
@@ -539,6 +572,7 @@ function githubMeasures(db: Db, project: string, start: number, end: number, now
       if (!inWindow) continue;
       if (fact.attempt > 1) retries++;
       if (fact.outcome === 'pending') pending++;
+      if (fact.outcome === 'superseded') superseded++;
       if (fact.outcome === 'skipped' || fact.outcome === 'canceled') skippedCanceled++;
       if (fact.outcome === 'passed' || fact.outcome === 'failed') {
         terminal++;
@@ -546,7 +580,8 @@ function githubMeasures(db: Db, project: string, start: number, end: number, now
       }
       const complete =
         (fact.outcome === 'passed' || fact.outcome === 'failed') && fact.jobs_complete;
-      if (fact.outcome !== 'pending' && !fact.jobs_complete) incompleteJobs++;
+      if ((fact.outcome === 'passed' || fact.outcome === 'failed') && !fact.jobs_complete)
+        incompleteJobs++;
       const first = complete ? validTime(fact.first_job_started_at) : null;
       const last = complete ? validTime(fact.last_job_completed_at) : null;
       const created = validTime(fact.created_at);
@@ -567,6 +602,7 @@ function githubMeasures(db: Db, project: string, start: number, end: number, now
         attempt: fact.attempt,
         outcome: fact.outcome,
         observed_at: fact.observed_at,
+        superseded_at: supersededAt,
         jobs_observed_at: fact.jobs_observed_at ?? null,
         created_at: created,
         terminal_at: terminalAt,
@@ -580,9 +616,11 @@ function githubMeasures(db: Db, project: string, start: number, end: number, now
         missing: !complete
           ? fact.outcome === 'pending'
             ? 'Pending / censored'
-            : fact.outcome === 'skipped' || fact.outcome === 'canceled'
-              ? 'Skipped / canceled, excluded from duration cohort'
-              : 'Incomplete job set'
+            : fact.outcome === 'superseded'
+              ? 'Prior outcome unknown after retry'
+              : fact.outcome === 'skipped' || fact.outcome === 'canceled'
+                ? 'Skipped / canceled, excluded from duration cohort'
+                : 'Incomplete job set'
           : !created
             ? 'Attempt creation time unavailable'
             : null,
@@ -592,7 +630,7 @@ function githubMeasures(db: Db, project: string, start: number, end: number, now
   const latestPr = sourceRow?.last_success_at ?? null;
   const prSource: DeliveryResponse['pr']['source'] = {
     state:
-      !enabled || !latestPr || !prs.length
+      !enabled || !latestPr || !prRecords.length
         ? 'unavailable'
         : sourceStale || stalePrs || prSkew || missingHead
           ? 'partial'
@@ -602,7 +640,7 @@ function githubMeasures(db: Db, project: string, start: number, end: number, now
       ? 'GitHub source off'
       : !latestPr
         ? 'GitHub has not synced'
-        : !prs.length
+        : !prRecords.length
           ? 'No linked PRs in this project/window'
           : sourceStale || stalePrs
             ? 'GitHub source stale or errored'
@@ -655,6 +693,7 @@ function githubMeasures(db: Db, project: string, start: number, end: number, now
       source: ciSource,
       total_attempts: ciRecords.length,
       pending_count: pending,
+      superseded_count: superseded,
       incomplete_job_count: incompleteJobs,
       skipped_canceled_count: skippedCanceled,
       retry_count: retries,

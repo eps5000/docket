@@ -217,6 +217,93 @@ describe('ingest', () => {
     ingest([{ ...record, head_sha: 'c'.repeat(40), delivery_ci: undefined }]);
     expect(facts()).toBeUndefined();
   });
+  it('marks an unresolved pending attempt unknown when a higher retry appears', () => {
+    start();
+    const id = ticket('Retry observation');
+    const firstAt = d.clock.now().toISOString();
+    const head = 'a'.repeat(40);
+    const pending: NonNullable<GithubPrRecord['delivery_ci']>['attempts'][number] = {
+      phase: 'pr_head',
+      run_id: 92,
+      attempt: 1,
+      head_sha: head,
+      outcome: 'pending',
+      observed_at: firstAt,
+      created_at: firstAt,
+      jobs_complete: false,
+    };
+    const record = pr(92, {
+      head_branch: `dev/${id}-x`,
+      delivery_ci: { missing: 'none', attempts: [pending] },
+    });
+    const repoAt = (at: string) => ({
+      key: `repo:${REPO}`,
+      kind: 'repo',
+      repo: REPO,
+      ok: true,
+      error: null,
+      at,
+    });
+    ingest([record, repoAt(firstAt)]);
+    d.clock.advance(minutes(5));
+    const retryAt = d.clock.now().toISOString();
+    ingest([
+      {
+        ...record,
+        remote_updated_at: retryAt,
+        delivery_ci: {
+          missing: 'none',
+          attempts: [
+            {
+              ...pending,
+              attempt: 2,
+              outcome: 'passed',
+              observed_at: retryAt,
+              terminal_at: retryAt,
+              created_at: undefined,
+              jobs_complete: true,
+              first_job_started_at: retryAt,
+              last_job_completed_at: retryAt,
+            },
+          ],
+        },
+      },
+      repoAt(retryAt),
+    ]);
+    const detail = JSON.parse(
+      (
+        d.sql.prepare("SELECT detail FROM sync_sources WHERE name='github'").get() as {
+          detail: string;
+        }
+      ).detail,
+    ) as {
+      delivery_ci_by_pr: Record<
+        string,
+        { attempts: { attempt: number; outcome: string; superseded_at?: string }[] }
+      >;
+    };
+    expect(detail.delivery_ci_by_pr[`${REPO}#92`]!.attempts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ attempt: 1, outcome: 'superseded', superseded_at: retryAt }),
+        expect.objectContaining({ attempt: 2, outcome: 'passed' }),
+      ]),
+    );
+    d.clock.advance(minutes(1));
+    const report = d.services.delivery.get(d.read(), {
+      project: 'GF',
+      start: new Date(Date.parse(firstAt) - 60_000).toISOString(),
+      end: d.clock.now().toISOString(),
+    });
+    expect(report.ci).toMatchObject({
+      total_attempts: 2,
+      pending_count: 0,
+      superseded_count: 1,
+      failures: { failed: 0, total: 1 },
+    });
+    expect(report.ci.missing_sources).toContainEqual(
+      expect.objectContaining({ reason: 'Prior outcome unknown after retry of run 92 attempt 1' }),
+    );
+  });
   it('attaches a PR to its ticket, and GF-2430 never lands on GF-243', () => {
     start();
     const id = ticket('A ticket');

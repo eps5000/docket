@@ -339,8 +339,8 @@ export function DeliveryReport() {
             <Source source={data.pr.source} now={data.generated_at} />
             <p className="src">
               Merged in the window form the duration cohort. PRs still open at the window end are
-              right censored; current closed unmerged PRs are separate. A PR linked to several
-              tickets counts once.
+              right censored; closed unmerged PRs last updated in the window are separate. A PR
+              linked to several tickets counts once.
             </p>
             <div className="delivery-stats">
               <div>
@@ -465,14 +465,16 @@ export function DeliveryReport() {
             </div>
             <p>
               {data.ci.total_attempts} exact attempts; {data.ci.pending_count} pending / censored;{' '}
-              {data.ci.incomplete_job_count} incomplete job sets; {data.ci.skipped_canceled_count}{' '}
-              skipped or canceled; {data.ci.missing_source_count} missing, stale or ambiguous CI
-              source gaps; {data.ci.clock_skew_count} with clock skew.
+              {data.ci.superseded_count} prior outcomes unknown after retry;{' '}
+              {data.ci.incomplete_job_count} incomplete terminal job sets;{' '}
+              {data.ci.skipped_canceled_count} skipped or canceled; {data.ci.missing_source_count}{' '}
+              missing, stale or ambiguous CI source gaps; {data.ci.clock_skew_count} with clock
+              skew.
             </p>
             {data.ci.missing_sources.length > 0 && (
               <ul>
-                {data.ci.missing_sources.map((r) => (
-                  <li key={`${r.repo}#${r.number}`}>
+                {data.ci.missing_sources.map((r, index) => (
+                  <li key={`${r.repo}#${r.number}:${index}`}>
                     <a href={`https://github.com/${r.repo}/pull/${r.number}`}>
                       {r.repo} #{r.number}
                     </a>
@@ -531,7 +533,12 @@ export function DeliveryReport() {
                         <small>Jobs {timestamp(r.jobs_observed_at)}</small>
                       </td>
                       <td>
-                        {r.outcome} · {timestamp(r.terminal_at)}
+                        {r.outcome} ·{' '}
+                        {r.outcome === 'pending'
+                          ? 'Not finished'
+                          : r.outcome === 'superseded'
+                            ? `Prior outcome unknown after retry ${timestamp(r.superseded_at)}`
+                            : timestamp(r.terminal_at)}
                         {r.missing ? <small>{r.missing}</small> : null}
                         {r.clock_skew ? <small>Clock skew</small> : null}
                       </td>

@@ -434,6 +434,22 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
       const observed = [];
       const delivery = [];
       let deliveryMissing = 'missing';
+      const includeDelivery = (matches) => {
+        for (const match of matches) {
+          // Distinct exact runs on one head are separate attempts, not an
+          // ambiguous PR association. A repeated identity is unsafe to count.
+          if (
+            delivery.some(
+              (entry) =>
+                entry.phase === match.phase &&
+                entry.run_id === match.run_id &&
+                entry.attempt === match.attempt,
+            )
+          )
+            deliveryMissing = 'ambiguous';
+          else delivery.push(match);
+        }
+      };
       const rest = async (filter) => {
         used += 1;
         const result = await gh.workflowRuns(pr.repo, filter, signal);
@@ -484,16 +500,14 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
             matches = deliveryMatches(pr, runs, 'pr_head', at, true);
           }
         }
-        if (matches.length > 1) deliveryMissing = 'ambiguous';
-        else if (matches.length === 1) delivery.push(matches[0]);
+        includeDelivery(matches);
         if (exact) observed.push(exact);
       }
       if (pr.state === 'merged' && pr.merged_sha && !spent()) {
         const runs = await rest({ event: 'push', head_sha: pr.merged_sha });
         const exact = oneExactRun(pr, runs, 'main', at);
         const matches = deliveryMatches(pr, runs, 'main', at);
-        if (matches.length > 1) deliveryMissing = 'ambiguous';
-        else if (matches.length === 1) delivery.push(matches[0]);
+        includeDelivery(matches);
         if (exact) observed.push(exact);
       }
       pr.delivery_ci = { missing: deliveryMissing, attempts: delivery };
@@ -543,11 +557,13 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
         )?.jobs;
         return deliveryFact(jobs ? { ...run, jobs } : run);
       });
-      if (
-        pr.delivery_ci.missing !== 'ambiguous' &&
-        pr.delivery_ci.attempts.length === (pr.state === 'merged' ? 2 : 1)
-      )
-        pr.delivery_ci.missing = 'none';
+      if (pr.delivery_ci.missing !== 'ambiguous') {
+        pr.delivery_ci.missing = pr.delivery_ci.attempts.length ? 'none' : 'missing';
+      }
+      if (pr.delivery_ci.attempts.length > 12) {
+        pr.delivery_ci.attempts = pr.delivery_ci.attempts.slice(0, 12);
+        if (pr.delivery_ci.missing !== 'ambiguous') pr.delivery_ci.missing = 'truncated';
+      }
     }
     const advance = (examined, length, readPrs) =>
       examined < length ? examined : Math.max(1, readPrs.size);

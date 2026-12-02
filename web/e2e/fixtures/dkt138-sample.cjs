@@ -114,7 +114,7 @@ db.transaction(() => {
       merged === null ? null : t(merged),
       'pending',
       t(opened),
-      now,
+      state === 'closed' ? t(10) : now,
       now,
       now,
     );
@@ -149,8 +149,11 @@ db.transaction(() => {
         fact(101, 1, 'failed', 12, 2, 3, 11),
         fact(101, 2, 'passed', 18, null, 15, 17),
       ]),
-      'acme/gameflow#2': snap([fact(102, 1, 'pending', null, 6, 8, null, false)]),
-      'acme/gameflow#3': snap([fact(103, 1, 'skipped', 10, 7, null, null, false)]),
+      'acme/gameflow#2': snap([
+        fact(102, 1, 'pending', null, 6, 8, null, false),
+        fact(103, 1, 'skipped', 10, 7, null, null, false),
+      ]),
+      'acme/gameflow#3': snap([]),
       'acme/gameflow#4': snap([], 'ambiguous'),
     },
   };

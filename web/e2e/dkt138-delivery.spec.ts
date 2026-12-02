@@ -45,6 +45,7 @@ test('selected UTC report exposes source coverage and links in light and dark', 
     'https://github.com/acme/gameflow/actions/runs/101/attempts/2',
   );
   await expect(page.getByText('1/2', { exact: true })).toBeVisible();
+  await expect(ci.getByText('pending · Not finished')).toBeVisible();
   await expect(page.getByText('Ambiguous exact workflow association')).toBeVisible();
   await expect(page.getByRole('link', { name: 'GF-1' }).first()).toBeVisible();
   await expect(page.getByText('20 min', { exact: true }).first()).toBeVisible();

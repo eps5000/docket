@@ -68,7 +68,7 @@ describe('DKT-138 controlled Gameflow window', () => {
           merged === null ? null : t(merged),
           'pending',
           t(opened),
-          now,
+          state === 'closed' ? t(10) : now,
           now,
           now,
         );
@@ -108,12 +108,15 @@ describe('DKT-138 controlled Gameflow window', () => {
       const detail = {
         repos: { 'acme/gameflow': { last_sync_at: now, error: null } },
         delivery_ci_by_pr: {
-          'acme/gameflow#1': snapshot([
-            fact(101, 1, 'failed', 12, 1, 2, 11),
-            fact(101, 2, 'passed', 18, null, 15, 17),
+          'acme/gameflow#1': snapshot(
+            [fact(101, 1, 'failed', 12, 1, 2, 11), fact(101, 2, 'passed', 18, null, 15, 17)],
+            'missing',
+          ), // A merge-batch PR has no individual main-phase run.
+          'acme/gameflow#2': snapshot([
+            fact(102, 1, 'pending', null, 6, 8, null, false),
+            fact(103, 1, 'skipped', 10, 7, null, null, false),
           ]),
-          'acme/gameflow#2': snapshot([fact(102, 1, 'pending', null, 6, 8, null, false)]),
-          'acme/gameflow#3': snapshot([fact(103, 1, 'skipped', 10, 7, null, null, false)]),
+          'acme/gameflow#3': snapshot([]),
           'acme/gameflow#4': snapshot([], 'ambiguous'),
         },
       };
@@ -134,7 +137,7 @@ describe('DKT-138 controlled Gameflow window', () => {
       expect(report.ci).toMatchObject({
         total_attempts: 4,
         pending_count: 1,
-        incomplete_job_count: 1,
+        incomplete_job_count: 0,
         skipped_canceled_count: 1,
         retry_count: 1,
         failures: { failed: 1, total: 2 },
@@ -148,6 +151,17 @@ describe('DKT-138 controlled Gameflow window', () => {
           reason: 'Ambiguous exact workflow association',
         }),
       );
+      expect(report.ci.missing_sources.some((gap) => gap.number === 1 || gap.number === 3)).toBe(
+        false,
+      );
+      const laterWindow = d.services.delivery.get(d.read(), {
+        project: 'GF',
+        start: t(30),
+        end: t(60),
+      });
+      expect(laterWindow.pr.closed_unmerged_count).toBe(0);
+      expect(laterWindow.pr.records.some((row) => row.number === 3)).toBe(false);
+      expect(laterWindow.ci.missing_sources.some((gap) => gap.number === 3)).toBe(false);
       expect(report.ci.records.find((r) => r.attempt === 2)?.queue_ms).toBeNull();
       d.sql.prepare("UPDATE github_prs SET state='merged',merged_at=? WHERE number=2").run(t(40));
       const mergedLater = d.services.delivery.get(d.read(), {

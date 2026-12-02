@@ -121,7 +121,7 @@ export const githubPrRecord = z.strictObject({
   /** Optional DKT-168 report facts. Older servers and helpers may omit this whole block. */
   delivery_ci: z
     .strictObject({
-      missing: z.enum(['none', 'missing', 'ambiguous']).optional(),
+      missing: z.enum(['none', 'missing', 'ambiguous', 'truncated']).optional(),
       attempts: z
         .array(
           z.strictObject({
@@ -139,7 +139,7 @@ export const githubPrRecord = z.strictObject({
             last_job_completed_at: isoTime.optional(),
           }),
         )
-        .max(3),
+        .max(12),
     })
     .optional(),
   merged_sha: z

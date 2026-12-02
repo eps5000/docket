@@ -237,7 +237,7 @@ describe('reading GitHub', () => {
     ).toBe(false);
   });
 
-  it('leaves two matching runs on one head unknown', async () => {
+  it('keeps distinct exact runs on one head without guessing the card phase', async () => {
     const gh = {
       ...fakeGh(() => page([prNode(7)])),
       workflowRuns: async () => ({
@@ -259,8 +259,41 @@ describe('reading GitHub', () => {
     const { records } = await collect(gh);
     expect(records.find((r: { key: string }) => r.key === 'acme/web#7').workflow_runs).toEqual([]);
     expect(records.find((r: { key: string }) => r.key === 'acme/web#7').delivery_ci).toMatchObject({
-      missing: 'ambiguous',
-      attempts: [],
+      missing: 'none',
+      attempts: [{ run_id: 7 }, { run_id: 8 }],
+    });
+  });
+
+  it('keeps a skipped draft run and a passed ready run as two exact attempts', async () => {
+    const run = (id: number, conclusion: string) => ({
+      id,
+      run_attempt: 1,
+      head_sha: 'a'.repeat(40),
+      head_branch: 'dev/GF-7-x',
+      name: 'ci',
+      path: '.github/workflows/ci.yml',
+      repository: { full_name: 'acme/web' },
+      html_url: `https://github.com/acme/web/actions/runs/${id}`,
+      event: 'pull_request',
+      status: 'completed',
+      conclusion,
+      created_at: '2026-11-23T11:00:00Z',
+      updated_at: '2026-11-23T11:01:00Z',
+      pull_requests: [{ number: 7, head: { sha: 'a'.repeat(40) } }],
+    });
+    const gh = {
+      ...fakeGh(() => page([prNode(7)])),
+      workflowRuns: async () => ({ workflow_runs: [run(90, 'skipped'), run(91, 'success')] }),
+    };
+    const { records } = await collect(gh);
+    const record = records.find((r: { key: string }) => r.key === 'acme/web#7');
+    expect(record.workflow_runs).toMatchObject([{ run_id: 91, status: 'passed' }]);
+    expect(record.delivery_ci).toMatchObject({
+      missing: 'none',
+      attempts: [
+        { run_id: 90, outcome: 'skipped' },
+        { run_id: 91, outcome: 'passed' },
+      ],
     });
   });
 

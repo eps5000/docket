@@ -83,12 +83,18 @@ type CiSnapshot = {
   jobs_observed_at?: Partial<Record<GithubWorkflowRun['phase'], string>>;
 };
 
-type DeliveryCiAttempt = NonNullable<GithubPrRecord['delivery_ci']>['attempts'][number];
+type SourceDeliveryCiAttempt = NonNullable<GithubPrRecord['delivery_ci']>['attempts'][number];
+type DeliveryCiAttempt =
+  | SourceDeliveryCiAttempt
+  | (Omit<SourceDeliveryCiAttempt, 'outcome'> & {
+      outcome: 'superseded';
+      superseded_at: string;
+    });
 type DeliveryCiSnapshot = {
   head_sha: string | null;
   merged_sha: string | null;
   attempts: DeliveryCiAttempt[];
-  missing: 'none' | 'missing' | 'ambiguous';
+  missing: 'none' | 'missing' | 'ambiguous' | 'truncated';
   observed_at: string;
 };
 
@@ -703,19 +709,38 @@ const githubHandler: SyncHandler<GithubRecord> = {
           ))
             byAttempt.set(`${attempt.phase}/${attempt.run_id}/${attempt.attempt}`, attempt);
         for (const attempt of record.delivery_ci.attempts) {
+          // GitHub lists only the latest run attempt. Seeing a higher attempt
+          // proves an earlier pending observation is no longer pending, but
+          // it does not reveal that attempt's terminal outcome or duration.
+          for (const [priorKey, priorAttempt] of byAttempt) {
+            if (
+              priorAttempt.phase === attempt.phase &&
+              priorAttempt.run_id === attempt.run_id &&
+              priorAttempt.attempt < attempt.attempt &&
+              priorAttempt.outcome === 'pending'
+            )
+              byAttempt.set(priorKey, {
+                ...priorAttempt,
+                outcome: 'superseded',
+                superseded_at: attempt.observed_at,
+                jobs_complete: false,
+              });
+          }
           const key = `${attempt.phase}/${attempt.run_id}/${attempt.attempt}`;
           const old = byAttempt.get(key);
           // A complete terminal job page is immutable evidence for this exact
           // attempt. A later pass without a job read must not erase it.
           byAttempt.set(
             key,
-            old?.jobs_complete && !attempt.jobs_complete && old.outcome === attempt.outcome
-              ? {
-                  ...old,
-                  observed_at: attempt.observed_at,
-                  terminal_at: attempt.terminal_at ?? old.terminal_at,
-                }
-              : attempt,
+            old?.outcome === 'superseded' && attempt.outcome === 'pending'
+              ? old
+              : old?.jobs_complete && !attempt.jobs_complete && old.outcome === attempt.outcome
+                ? {
+                    ...old,
+                    observed_at: attempt.observed_at,
+                    terminal_at: attempt.terminal_at ?? old.terminal_at,
+                  }
+                : attempt,
           );
         }
         deliverySnapshots[id] = {
