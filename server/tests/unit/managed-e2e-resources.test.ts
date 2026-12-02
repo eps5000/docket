@@ -16,6 +16,11 @@ const source = await import(
     join(process.cwd(), '..', 'tools', 'docket-sync', 'sources', 'resource-register.mjs'),
   ).href
 );
+const inspectors = await import(
+  /* @vite-ignore */ pathToFileURL(
+    join(process.cwd(), '..', 'tools', 'docket-sync', 'lib', 'inspectors.mjs'),
+  ).href
+);
 const execFileAsync = promisify(execFile);
 const cleanup: string[] = [];
 const originalHome = process.env.DOCKET_E2E_REGISTER_HOME;
@@ -416,6 +421,7 @@ it('folder verifier rejects a changed file incarnation', async () => {
     path: 'C:/safe/fixture_req_12345678_abc',
     nonce: 'fixture_req_12345678_abc',
     file_id: 'file_12345678',
+    root_id: 'root_12345678',
   };
   const host = {
     hostId: 'local',
@@ -427,4 +433,55 @@ it('folder verifier rejects a changed file incarnation', async () => {
       host,
     }),
   ).toBeNull();
+  expect(
+    await managed.verifyFolder(observation, {
+      intent: { host_id: 'local', request_key: 'req_12345678' },
+      host: {
+        hostId: 'local',
+        inspectFolder: async () => ({ ...observation, root_id: 'root_other' }),
+      },
+    }),
+  ).toBeNull();
+});
+
+it('never treats a failed process probe as host absence', async () => {
+  const missing = Object.assign(new Error('missing executable or source'), { code: 'ENOENT' });
+  expect(
+    await inspectors.probeProcess(123, async () => {
+      throw missing;
+    }),
+  ).toEqual({ state: 'unknown' });
+  const io = {
+    readFile: async (path: string) => {
+      if (path === '/proc/123/stat') return '123 (fixture) 0';
+      if (path === '/proc/sys/kernel/random/boot_id') throw missing;
+      return 'btime 1';
+    },
+    exec: async () => ({ stdout: '100' }),
+  };
+  expect(await inspectors.probeProcess(123, () => inspectors.linuxProcess(123, io))).toEqual({
+    state: 'unknown',
+  });
+  expect(
+    await inspectors.probeProcess(123, () =>
+      inspectors.linuxProcess(123, {
+        ...io,
+        readFile: async () => '123 (fixture) 0',
+        exec: async () => {
+          throw missing;
+        },
+      }),
+    ),
+  ).toEqual({ state: 'unknown' });
+  expect(
+    await inspectors.probeProcess(123, () =>
+      inspectors.linuxProcess(123, {
+        ...io,
+        readFile: async (path: string) => {
+          if (path === '/proc/123/stat') throw missing;
+          return 'unused';
+        },
+      }),
+    ),
+  ).toEqual({ state: 'gone' });
 });

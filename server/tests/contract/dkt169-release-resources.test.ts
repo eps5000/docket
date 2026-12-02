@@ -1,10 +1,18 @@
 /** DKT-169: the MCP close contract reads DKT-167's exact resource observations. */
-import { afterEach, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { legacyRelease } from '../release-helpers.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 import { packetArgs } from '../us3-helpers.js';
 import { releaseGates } from '../../src/domain/release.js';
+const { settleHeld } = await import(
+  /* @vite-ignore */ pathToFileURL(
+    join(process.cwd(), '..', 'tools', 'docket-sync', 'sources', 'resource-cleanup.mjs'),
+  ).href
+);
 
 let h: ContractHarness | undefined;
 afterEach(async () => {
@@ -110,6 +118,138 @@ async function fixture(legacy: boolean) {
 
 describe('release resource close contract', () => {
   for (const legacy of [true, false]) {
+    it.each(['absent', 'never_created'])(
+      `${legacy ? 'legacy Release' : 'epic release'} holds until host settlement by %s`,
+      async (proofKind) => {
+        const { epic, release, ticket, ticketRun } = await fixture(legacy);
+        const db = h!.server.runtime.db.sqlite;
+        db.prepare('DELETE FROM sync_sources WHERE name = ?').run('resource-cleanup');
+        db.prepare('UPDATE runs SET workspace = NULL, orchestrator = NULL WHERE id = ?').run(
+          ticketRun,
+        );
+        const at = h!.server.clock.now().toISOString();
+        const identity = {
+          kind: 'container' as const,
+          host: 'local',
+          engine: `eng_${createHash('sha256').update('engine_test').digest('hex').slice(0, 32)}`,
+          container_id: 'a'.repeat(64),
+          created_at: at,
+        };
+        db.prepare(
+          `INSERT INTO resource_register
+          (id, request_key, request_hash, kind, state, custody, item_id, run_id, host_id,
+           identity_key, identity, receipt_boundary, lease_holder, lease_expires_at,
+           hold_reason, created_at, updated_at)
+          VALUES ('rrg_held', 'request_held', '', 'container', 'unknown', 'held', ?, ?, 'local',
+                  ?, ?, 'before_use', ?, ?, 'Host outcome unknown', ?, ?)`,
+        ).run(
+          ticket,
+          ticketRun,
+          proofKind === 'absent' ? 'exact_identity' : null,
+          proofKind === 'absent' ? JSON.stringify(identity) : null,
+          ticketRun,
+          at,
+          at,
+          at,
+        );
+        const item = {
+          id: release,
+          epic_id: legacy ? epic : null,
+          type: legacy ? 'Release' : 'Epic',
+        } as const;
+        const gate = () => releaseGates(h!.server.runtime.db, h!.server.runtime.config, item);
+        const stillHeld = () =>
+          expect(
+            gate()
+              .find((g) => g.gate === 'resources_remaining')
+              ?.items.join(' '),
+          ).toContain('rrg_held');
+        stillHeld();
+        const proof =
+          proofKind === 'absent'
+            ? { result: 'absent' as const, identity }
+            : { result: 'never_created' as const, ledger: 'action_not_started' as const };
+        const attempt = (request_key: string, observed_at: string, candidate: typeof proof) =>
+          h!.server.runtime.write.run(
+            { actor: OWNER_ACTOR, operation: 'test.host-settle-rejected', args: {} },
+            (w) =>
+              h!.server.runtime.services.resourceRegister.settle(w, 'rrg_held', {
+                request_key,
+                observed_at,
+                proof: candidate,
+              }),
+          );
+        expect(() => attempt('request_other', at, proof)).toThrow(/request key/);
+        stillHeld();
+        // Replaying the wrong intent never turns a later held row into a receipt.
+        expect(() => attempt('request_other', at, proof)).toThrow(/request key/);
+        stillHeld();
+        expect(() =>
+          attempt('request_held', new Date(Date.parse(at) - 6 * 60_000).toISOString(), proof),
+        ).toThrow(/stale/);
+        stillHeld();
+        expect(() =>
+          attempt('request_held', at, {
+            result: 'absent',
+            identity: {
+              ...identity,
+              container_id: 'b'.repeat(64),
+            },
+          }),
+        ).toThrow(/recorded incarnation/);
+        stillHeld();
+        if (proofKind === 'absent') {
+          const target = {
+            resource_id: 'rrg_held',
+            request_key: 'request_held',
+            item_id: ticket,
+            run_id: ticketRun,
+            ticket_state: 'done',
+            kind: 'container',
+            state: 'unknown',
+            custody: 'held',
+            host_id: 'local',
+            identity,
+            dispatch_id: null,
+            pending_transfer_key: null,
+            hold_at: at,
+          };
+          const hostSettle = vi.fn();
+          const present = await settleHeld(
+            target,
+            {},
+            '',
+            {
+              get: async () => ({ settings: { register_targets: [target] } }),
+              hostList: async () => ({
+                rows: [{ ...target, id: target.resource_id, updated_at: at }],
+                next_cursor: null,
+              }),
+              hostSettle,
+            },
+            new AbortController().signal,
+            {
+              docker: async (args: string[]) =>
+                args[0] === 'info' ? 'engine_test' : identity.container_id,
+            },
+          );
+          expect(present).toMatchObject({ state: 'triage', reason: 'resource_still_present' });
+          expect(hostSettle).not.toHaveBeenCalled();
+          stillHeld();
+        }
+        const settled = h!.server.runtime.write.run(
+          { actor: OWNER_ACTOR, operation: 'test.host-settle', args: {} },
+          (w) =>
+            h!.server.runtime.services.resourceRegister.settle(w, 'rrg_held', {
+              request_key: 'request_held',
+              observed_at: at,
+              proof,
+            }),
+        ).result;
+        expect(settled.state).toBe(proofKind === 'absent' ? 'released' : 'failed');
+        expect(gate().some((g) => g.gate === 'resources_remaining')).toBe(false);
+      },
+    );
     it(`${legacy ? 'legacy Release' : 'epic release'} gates every registered kind and clears released rows`, async () => {
       const { epic, release, releaseRun, ticket, ticketRun } = await fixture(legacy);
       const db = h!.server.runtime.db.sqlite;

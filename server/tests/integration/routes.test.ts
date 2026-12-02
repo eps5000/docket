@@ -99,6 +99,7 @@ const B2_ROUTES: readonly RouteId[] = [
   'resourceRegister.hostOutcome',
   'resourceRegister.hostRenew',
   'resourceRegister.hostRelease',
+  'resourceRegister.hostSettle',
   'runs.unpushedHandled',
   // US4 (B11, T107): removing a link, the project's blocker rule, and Settings (its project rows).
   'links.delete',
@@ -509,6 +510,14 @@ const VALID: Record<RouteId, Req> = {
     },
   },
   'resourceRegister.hostRelease': { params: { id: 'rrg_1' }, body: { request_key: 'request_1' } },
+  'resourceRegister.hostSettle': {
+    params: { id: 'rrg_1' },
+    body: {
+      request_key: 'request_1',
+      observed_at: '2026-12-02T00:00:00.000Z',
+      proof: { result: 'never_created', ledger: 'action_not_started' },
+    },
+  },
   'runs.unpushedHandled': { params: { runId: 'run_21' }, body: {} },
   'agentUpload.post': { body: { item_id: 'RCP-2', kind: 'planning' } },
   // Agent setup (decision 29): agent files and Workflow notes (B23), installs (B24).

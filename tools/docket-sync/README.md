@@ -106,6 +106,8 @@ Docket uses these facts only while they're under 10 minutes old (about three pas
 
 ## Install on Windows
 
+The installed cleanup helper includes `lib/inspectors.mjs`, shared with the e2e process, loopback listener and fixture-folder launchers. For held register rows on Done work it rereads the exact target under the host capability and only posts a fresh absence or keyed never-started proof. It never stops or removes a held host resource. A present, changed, protected or unprovable row stays held for triage; the host-settle route is unavailable to ordinary clients. Updating the source checkout alone does not update the installed helper.
+
 Docket's **Settings → Connections → GitHub** has these steps too. Run them in PowerShell from an up-to-date checkout of `main`. Install copies the tool to `%LOCALAPPDATA%\docket-sync\app`, so worktree cleanup can't remove it, and registers a per-user task at logon. **It doesn't start the task.**
 
 ```powershell

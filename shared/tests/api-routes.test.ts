@@ -152,6 +152,7 @@ const EXPECTED = [
   'POST /api/resource-register/:id/transfer',
   'POST /api/resource-register/:id/release',
   'POST /api/resource-register/:id/host-release',
+  'POST /api/resource-register/:id/host-settle',
   'POST /api/runs/:runId/unpushed-handled',
   // Agent setup (decision 29; BUILD_SPEC §7; B21).
   'GET /api/agent-files',
@@ -245,7 +246,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(162);
+    expect(labels).toHaveLength(163);
   });
 
   it('puts each route in a known group, and every group has a route', () => {
