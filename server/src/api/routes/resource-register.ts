@@ -81,4 +81,10 @@ export function resourceRegisterRoutes<E extends Env>(api: Hono<E>, deps: RouteD
     );
     return { mutation_id, resource: result };
   });
+  defineRoute(api, 'resourceRegister.hostSettle', deps, ({ services, mutate, params, body }) => {
+    const { result, mutation_id } = mutate((w) =>
+      services.resourceRegister.settle(w, params.id, body),
+    );
+    return { mutation_id, resource: result };
+  });
 }

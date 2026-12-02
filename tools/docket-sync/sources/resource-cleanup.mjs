@@ -1,10 +1,20 @@
 /** Deterministic cleanup of settled Docket work. Host actions stay here. */
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, rmdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
 import { verifiedCustody, suspectProcesses } from './orca-audit.mjs';
 import { findGit, gitEnv } from '../lib/git.mjs';
+import { dockerCall, RequestLedger } from './resource-register.mjs';
+import {
+  probeProcess,
+  probeListener,
+  probeFolder,
+  processBootToken,
+  processIncarnationToken,
+} from '../lib/inspectors.mjs';
 
 export const name = 'resource-cleanup';
 export const intervalMs = 3 * 60_000;
@@ -752,6 +762,236 @@ async function registeredRows(docket, runId, signal) {
   return null;
 }
 
+const sameHeldTarget = (before, after) =>
+  !!after &&
+  [
+    'resource_id',
+    'item_id',
+    'run_id',
+    'kind',
+    'request_key',
+    'host_id',
+    'state',
+    'custody',
+    'hold_at',
+    'pending_transfer_key',
+  ].every((key) => before[key] === after[key]) &&
+  JSON.stringify(before.identity) === JSON.stringify(after.identity);
+
+/** Read-only, kind-specific absence. Changed incarnations stay held. */
+export async function inspectHeldAbsence(target, rows, ports, root, options = {}) {
+  const identity = target.identity;
+  if (!identity || identity.kind !== target.kind || identity.host !== target.host_id)
+    return 'unknown';
+  if (target.kind === 'port') {
+    const processRow = rows.find(
+      (row) =>
+        row.kind === 'process' &&
+        row.item_id === target.item_id &&
+        row.run_id === target.run_id &&
+        row.identity?.kind === 'process' &&
+        row.identity.host === identity.host &&
+        row.identity.boot === identity.boot &&
+        processIncarnationToken(identity.boot, row.identity.pid, row.identity.created_at) ===
+          identity.process,
+    );
+    if (!processRow || identity.protocol !== 'tcp' || identity.address !== '127.0.0.1')
+      return 'unknown';
+    const seen = await (options.probeListener ?? probeListener)(
+      identity.port,
+      processRow.identity.pid,
+    );
+    return seen.state === 'gone' ? 'absent' : seen.state === 'live' ? 'present' : 'unknown';
+  }
+  if (target.kind === 'process') {
+    if (
+      rows.some(
+        (row) =>
+          row.kind === 'port' &&
+          row.item_id === target.item_id &&
+          row.run_id === target.run_id &&
+          !['released', 'failed'].includes(row.state),
+      )
+    )
+      return 'unknown';
+    const seen = await (options.probeProcess ?? probeProcess)(identity.pid);
+    if (seen.state === 'gone') return 'absent';
+    if (seen.state !== 'live') return 'unknown';
+    return processBootToken(seen.value.boot) === identity.boot &&
+      seen.value.created_at === identity.created_at
+      ? 'present'
+      : 'unknown';
+  }
+  if (target.kind === 'temp_dir') {
+    if (
+      identity.root !== 'e2e_host_git' ||
+      !identity.root_id ||
+      !identity.nonce.startsWith(`fixture_${target.request_key}_`)
+    )
+      return 'unknown';
+    const seen = await (options.probeFolder ?? probeFolder)(target.request_key);
+    if (seen.root_id !== identity.root_id) return 'unknown';
+    if (seen.state === 'gone') return 'absent';
+    return seen.state === 'live' &&
+      seen.value.nonce === identity.nonce &&
+      seen.value.file_id === identity.file_id
+      ? 'present'
+      : 'unknown';
+  }
+  if (target.kind === 'container') {
+    const docker = options.docker ?? dockerCall;
+    const engine = await docker(['info', '--format', '{{.ID}}']);
+    if (`eng_${createHash('sha256').update(engine).digest('hex').slice(0, 32)}` !== identity.engine)
+      return 'unknown';
+    const found = (
+      await docker([
+        'ps',
+        '-a',
+        '--no-trunc',
+        '--filter',
+        `id=${identity.container_id}`,
+        '--format',
+        '{{.ID}}',
+      ])
+    )
+      .split(/\r?\n/)
+      .filter(Boolean);
+    if (found.length === 0) return 'absent';
+    return found.length === 1 && found[0] === identity.container_id ? 'present' : 'unknown';
+  }
+  if (target.kind === 'worker') {
+    if (
+      identity.dispatch !== target.dispatch_id ||
+      !root ||
+      identity.repo.root !== identity.worktree.root
+    )
+      return 'unknown';
+    const path = join(root, identity.worktree.relative_path);
+    if (!ownedPath(root, path)) return 'unknown';
+    const worker = await ports.worker(identity.dispatch);
+    const workspace = worker?.projection?.workspace?.id;
+    return ['succeeded', 'failed'].includes(worker?.worker?.state) &&
+      ['succeeded', 'failed'].includes(worker?.projection?.outcome) &&
+      worker?.dispatch?.runId === identity.orca_run &&
+      worker?.dispatch?.taskId === identity.orca_task &&
+      worker?.worker?.dispatchId === identity.dispatch &&
+      workspace?.startsWith(`${identity.repo.repo_id}::`) &&
+      normalizedPath(workspace.slice(identity.repo.repo_id.length + 2)) === normalizedPath(path) &&
+      worker?.terminalResource?.releaseState === 'released' &&
+      Array.isArray(worker?.worker?.residualResources) &&
+      worker.worker.residualResources.length === 0
+      ? 'absent'
+      : 'unknown';
+  }
+  if (target.kind === 'worktree') {
+    if (!root || identity.repo.root !== identity.worktree.root) return 'unknown';
+    const path = join(root, identity.worktree.relative_path);
+    const repoPath = join(root, identity.repo.relative_path);
+    if (
+      !ownedPath(root, path) ||
+      !ownedPath(root, repoPath) ||
+      normalizedPath(path) === normalizedPath(repoPath)
+    )
+      return 'unknown';
+    const worker = rows.find(
+      (row) =>
+        row.kind === 'worker' &&
+        row.item_id === target.item_id &&
+        row.run_id === target.run_id &&
+        row.identity?.workspace_instance === identity.instance &&
+        row.identity?.repo?.repo_id === identity.repo.repo_id &&
+        row.identity?.host === identity.host &&
+        JSON.stringify(row.identity?.worktree) === JSON.stringify(identity.worktree),
+    );
+    if (!worker || !['released', 'failed'].includes(worker.state)) return 'unknown';
+    const tree = await ports.tree({ ...target, path, repo_path: repoPath });
+    const folder = ports.folder(path);
+    return tree?.registered === false && folder === 'absent'
+      ? 'absent'
+      : tree?.registered === true || folder === 'nonempty'
+        ? 'present'
+        : 'unknown';
+  }
+  return 'unknown';
+}
+
+/** Held rows are only inspected. No host stop, remove, or release method is called. */
+export async function settleHeld(target, ports, root, docket, signal, options = {}) {
+  if (
+    target.state !== 'unknown' ||
+    target.custody !== 'held' ||
+    target.pending_transfer_key ||
+    target.host_id !== 'local' ||
+    !docket?.hostSettle ||
+    !docket?.hostList ||
+    !docket?.get
+  )
+    return hold('register_custody_unproven');
+  const reread = async () => {
+    const current = (
+      await docket.get('/api/sync/resource-cleanup', { signal })
+    )?.settings?.register_targets?.find((row) => row.resource_id === target.resource_id);
+    const rows = await registeredRows(docket, target.run_id, signal);
+    const row = rows?.find((entry) => entry.id === target.resource_id);
+    return sameHeldTarget(target, current) &&
+      row &&
+      sameHeldTarget(
+        { ...target, resource_id: target.resource_id },
+        { ...row, resource_id: row.id, hold_at: row.updated_at },
+      ) &&
+      current.ticket_state === 'done' &&
+      !row.pending_transfer_key
+      ? rows
+      : null;
+  };
+  try {
+    let rows = await reread();
+    if (!rows) return hold('register_or_host_changed');
+    let proof;
+    if (target.identity) {
+      const result = await inspectHeldAbsence(target, rows, ports, root, options);
+      if (result !== 'absent')
+        return hold(result === 'present' ? 'resource_still_present' : 'absence_unproven');
+      proof = { result: 'absent', identity: target.identity };
+    } else {
+      const home =
+        options.ledgerHome ??
+        process.env.DOCKET_E2E_REGISTER_HOME ??
+        join(process.env.LOCALAPPDATA ?? tmpdir(), 'docket-e2e-register');
+      if (!home) return hold('ledger_unavailable');
+      const ledger = options.ledger ?? new RequestLedger(home);
+      const entry = await ledger.read(target.request_key);
+      if (
+        !entry ||
+        entry.phase === 'action_started' ||
+        entry.resource_id !== target.resource_id ||
+        entry.item_id !== target.item_id ||
+        entry.run_id !== target.run_id ||
+        entry.kind !== target.kind ||
+        entry.host_id !== target.host_id
+      )
+        return hold('never_created_unproven');
+      proof = { result: 'never_created', ledger: 'action_not_started' };
+    }
+    rows = await reread();
+    if (!rows) return hold('register_or_host_changed');
+    const settled = await docket.hostSettle(
+      target.resource_id,
+      {
+        request_key: target.request_key,
+        observed_at: options.observedAt?.() ?? new Date().toISOString(),
+        proof,
+      },
+      { signal },
+    );
+    return settled?.state === (proof.result === 'absent' ? 'released' : 'failed')
+      ? { state: 'clean', actions: [proof.result === 'absent' ? 'host_released' : 'never_created'] }
+      : hold('settlement_unverified');
+  } catch {
+    return hold('host_recheck_unavailable');
+  }
+}
+
 /** Exact register pair plus fresh Orca incarnation is the admission authority.
  * Other kinds remain held until a kind-specific host proof and stop path exists. */
 export async function pruneRegistered(target, siblings, ports, root, docket, signal) {
@@ -992,12 +1232,17 @@ export async function collect({ settings, state, log, signal, docket }, options 
         continue;
       const ports = options.ports ?? hostPorts(orcaExecutable(), targetSignal);
       const result =
-        target.kind === 'worktree'
-          ? await pruneRegistered(target, registered, ports, root, docket, targetSignal)
-          : target.custody !== 'exact' || target.state !== 'active'
-            ? hold('register_custody_unproven')
-            : hold('kind_host_pruner_unavailable');
+        target.state === 'unknown' && target.custody === 'held'
+          ? await settleHeld(target, ports, root, docket, targetSignal, options)
+          : target.kind === 'worktree'
+            ? await pruneRegistered(target, registered, ports, root, docket, targetSignal)
+            : target.custody !== 'exact' || target.state !== 'active'
+              ? hold('register_custody_unproven')
+              : hold('kind_host_pruner_unavailable');
       if (result.reason === 'retention_pending') continue;
+      // The register's failed transition is the durable receipt. Sync's
+      // historical clean-row shape only describes host-released resources.
+      if (result.actions?.includes('never_created')) continue;
       records.push({
         key: target.resource_id,
         item_id: target.item_id,

@@ -5,6 +5,7 @@ import {
   findSecret,
   registerReceiptBody,
   registerHostReceiptBody,
+  registerSettleBody,
   type RegisterIdentity,
   type RegisterHostReceipt,
   type RegisterCoverage,
@@ -190,6 +191,7 @@ export interface ResourceRegisterService {
     input: RouteBody<'resourceRegister.release'>,
     hostVerified?: boolean,
   ): RegisterRow;
+  settle(w: WriteContext, id: string, input: RouteBody<'resourceRegister.hostSettle'>): RegisterRow;
 }
 
 export function createResourceRegisterService(): ResourceRegisterService {
@@ -746,6 +748,58 @@ export function createResourceRegisterService(): ResourceRegisterService {
       });
       const current = row(w.db, id);
       event(w, current, 'release');
+      return view(current, w.now);
+    },
+    settle(w, id, input) {
+      if (!registerSettleBody.safeParse(input).success)
+        throw new ToolError('validation', 'Settlement needs a bounded kind-specific host proof.');
+      const old = row(w.db, id);
+      if (old.request_key !== input.request_key)
+        throw new ToolError('conflict', 'The settlement request key differs from the intent.');
+      const result = input.proof.result === 'absent' ? 'released' : 'failed';
+      if (old.state === result) return view(old, w.now);
+      if (old.state === 'released' || old.state === 'failed')
+        throw new ToolError('conflict', 'The resource already has a different terminal outcome.');
+      if (old.state !== 'unknown' || old.custody !== 'held' || old.pending_transfer_key)
+        throw new ToolError('conflict', 'Only a held resource with no transfer can settle.');
+      const observed = Date.parse(input.observed_at);
+      if (
+        !Number.isFinite(observed) ||
+        Math.abs(Date.parse(w.now) - observed) > 5 * 60_000 ||
+        observed < Date.parse(old.updated_at)
+      )
+        throw new ToolError(
+          'conflict',
+          'The host proof predates this hold or is stale. Recheck now.',
+        );
+      if (input.proof.result === 'absent') {
+        if (
+          !old.identity_key ||
+          old.kind !== input.proof.identity.kind ||
+          old.host_id !== input.proof.identity.host ||
+          !same(rawIdentity(old), input.proof.identity)
+        )
+          throw new ToolError(
+            'conflict',
+            'The absence proof does not match the recorded incarnation.',
+          );
+      } else if (old.identity || old.identity_key) {
+        throw new ToolError('conflict', 'A recorded incarnation cannot be marked never created.');
+      }
+      w.update('resource_register', id, {
+        state: result,
+        custody: input.proof.result === 'absent' ? 'exact' : 'held',
+        observed_at: input.observed_at,
+        observation_source: 'host_helper',
+        hold_reason: null,
+        released_at: result === 'released' ? w.now : null,
+      });
+      const current = row(w.db, id);
+      event(
+        w,
+        current,
+        input.proof.result === 'absent' ? 'settled_absent' : 'settled_never_created',
+      );
       return view(current, w.now);
     },
   };

@@ -230,6 +230,48 @@ it.each(['off', 'on'])(
       row.resource.version,
     );
     expect((await client()).status).toBe(mode === 'on' ? 401 : 403);
+    const settlePath = `/api/resource-register/${id}/host-settle`;
+    const settleBody = {
+      request_key: 'request_container_1',
+      observed_at: at,
+      proof: {
+        result: 'absent',
+        identity: {
+          kind: 'container',
+          host: 'host_1',
+          engine: 'engine_1',
+          container_id: 'a'.repeat(64),
+          created_at: at,
+        },
+      },
+    };
+    expect(
+      (
+        await server.request(settlePath, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(settleBody),
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await server.request(settlePath, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-docket-host-capability': 'wrong' },
+          body: JSON.stringify(settleBody),
+        })
+      ).status,
+    ).toBe(403);
+    const settled = await server.request(settlePath, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-docket-host-capability': capability },
+      body: JSON.stringify(settleBody),
+    });
+    expect(settled.status).toBe(200);
+    expect(((await settled.json()) as { resource: { state: string } }).resource.state).toBe(
+      'released',
+    );
   },
 );
 
