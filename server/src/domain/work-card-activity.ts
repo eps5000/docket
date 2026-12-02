@@ -26,6 +26,7 @@ import {
   type CurrentActivity,
   type EpicCard,
   type ItemDetailResponse,
+  type LabelPageResponse,
   type QuietLead,
   type ItemSummary,
   type ItemWait,
@@ -811,6 +812,30 @@ export function withDetailActivity(
     outside: detail.outside.map((o) => ({
       ...o,
       activity: cardActivityOf(o, facts, gh(o.id), now),
+    })),
+  };
+}
+
+/** Label-page map: reuse the same per-item reading as Work and the epic map. */
+export function withLabelActivity(
+  page: LabelPageResponse,
+  facts: ActivityFacts,
+  github: { tickets: Map<string, CardGithub>; epics: Map<string, CardGithub> },
+  now: string,
+): LabelPageResponse {
+  return {
+    ...page,
+    by_epic: page.by_epic.map((group) => ({
+      ...group,
+      items: group.items.map((item) => ({
+        ...item,
+        activity: cardActivityOf(
+          item,
+          facts,
+          item.type === 'Epic' ? github.epics.get(item.id) : github.tickets.get(item.id),
+          now,
+        ),
+      })),
     })),
   };
 }

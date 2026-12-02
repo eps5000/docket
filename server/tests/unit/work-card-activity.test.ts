@@ -46,10 +46,28 @@ const declare = (phase: string, check_in_minutes?: number) =>
 
 /** The reading on Work, on the item page and on its epic's map; they must be identical. */
 function reading(id: string, epic: string | null = 'RCP-1'): CardActivity | null {
+  // Put each state-matrix subject on a real label page, including DOC cases.
+  const project = id.split('-')[0]!;
+  const label = project === 'DOC' ? 'api-docs' : 'ui-refresh';
+  const now = d.clock.now().toISOString();
+  d.sql
+    .prepare(
+      `INSERT OR IGNORE INTO item_labels (id, item_id, label_id, created_at, updated_at)
+       SELECT ?, ?, id, ?, ? FROM labels WHERE project_key = ? AND name = ?`,
+    )
+    .run(`il_dkt182_${id}`, id, now, now, project, label);
   const work = d.services.views.work(d.read(), { scope: 'all', layout: 'board' } as never);
-  const onWork = work.items.find((i) => i.id === id)?.activity ?? null;
+  const workItem = work.items.find((i) => i.id === id);
+  const onWork = workItem?.activity ?? null;
   const onDetail = d.services.views.itemDetail(d.read(), { id }).card_activity ?? null;
   expect(onDetail).toEqual(onWork);
+  const onLabel = d.services.views
+    .labelPage(d.read(), { project, name: label })
+    .by_epic.flatMap((group) => group.items)
+    .find((item) => item.id === id);
+  expect(onLabel, `${id} appears on its label page`).toBeDefined();
+  expect(onLabel?.activity, `${id} label activity`).toEqual(onWork);
+  expect(onLabel?.wait, `${id} label dependency wait`).toEqual(workItem?.wait);
   if (epic) {
     const onMap = d.services.views
       .itemDetail(d.read(), { id: epic })

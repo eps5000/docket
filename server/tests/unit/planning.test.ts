@@ -17,7 +17,7 @@
  * - The owner's status moves and priority, `upsert_label` and the label page
  *   with *Move N to Ready*.
  */
-import { ToolError, patchItemBody, type ItemText } from '@docket/shared';
+import { ToolError, labelPageResponse, patchItemBody, type ItemText } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { In, Services } from '../../src/domain/contracts.js';
 import { undoMutation } from '../../src/domain/undo.js';
@@ -534,6 +534,7 @@ describe('labels', () => {
 
   it('the label page: counts, groups by epic, and the label’s decisions', () => {
     const page = d.services.views.labelPage(d.read(), { project: 'RCP', name: 'ui-refresh' });
+    expect(labelPageResponse.safeParse(page).success).toBe(true);
     expect(page.label).toMatchObject({ project: 'RCP', name: 'ui-refresh' });
     expect(page.counts).toEqual({ total: 4, done: 0, planning: 2 });
     expect(page.by_epic.map((g) => [g.epic?.id ?? null, g.items.map((i) => i.id)])).toEqual([
