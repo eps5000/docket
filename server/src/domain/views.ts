@@ -223,12 +223,15 @@ function activityRows(db: Db, itemId: string, limit: number, before?: number): A
     db.sqlite
       .prepare(
         `SELECT ${EVENT_COLUMNS}, e.project_key, json_extract(e.data, '$.kept') AS kept,
+           CASE WHEN e.type IN ('note.added', 'producer_note.added')
+             THEN json_extract(e.data, '$.receipt') END AS receipt_data,
            CASE WHEN e.type = 'grant.choice_recorded' THEN e.data END AS grant_data
          FROM ${EVENT_FROM} WHERE e.item_id = ?${cursorFilter} ORDER BY e.seq DESC LIMIT ?`,
       )
       .all(...args) as (StoredEvent & {
       project_key: string | null;
       kept: string | null;
+      receipt_data: string | null;
       grant_data: string | null;
     })[]
   ).map((e) => ({
@@ -237,8 +240,19 @@ function activityRows(db: Db, itemId: string, limit: number, before?: number): A
     actor_kind: e.actor_kind,
     project: e.project_key,
     ...keptDecisions(e.kept),
+    ...receiptActivity(e.receipt_data),
     ...grantChoice(e.type, e.grant_data),
   }));
+}
+
+function receiptActivity(raw: string | null): Pick<ActivityRow, 'receipt'> {
+  if (!raw) return {};
+  try {
+    const receipt = activityRowSchema.shape.receipt.unwrap().safeParse(JSON.parse(raw));
+    return receipt.success ? { receipt: receipt.data } : {};
+  } catch {
+    return {};
+  }
 }
 /** Ended runs and subagent log entries the Agents table shows, newest first. */
 export const AGENTS_ENDED_LIMIT = 50;

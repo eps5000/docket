@@ -227,6 +227,14 @@ export type WorkItem = z.infer<typeof workItemSchema>;
 export const activityRowSchema = eventRowSchema.extend({
   actor_kind: z.enum(ACTOR_KINDS),
   project: z.string().nullable(),
+  /** New receipt-only notes carry their exact structured identity and detail route. */
+  receipt: z
+    .object({
+      kind: z.enum(['check', 'run', 'commit', 'artifact', 'github-pr', 'github-action']),
+      identity: z.string(),
+      target: z.string(),
+    })
+    .optional(),
   /**
    * A review that kept approval notes as owner decisions (owner decision 35):
    * those decisions' IDs, so the row links to them. Absent otherwise.
