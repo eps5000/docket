@@ -71,7 +71,7 @@ async function browserHeaders(): Promise<Record<string, string>> {
 }
 
 async function call(
-  method: 'POST' | 'DELETE' | 'GET',
+  method: 'POST' | 'DELETE' | 'GET' | 'PATCH',
   path: string,
   body?: unknown,
   headers?: Record<string, string>,
@@ -97,6 +97,59 @@ const planning = async (id: string) =>
   (await call('GET', `/api/items/${id}`, undefined, {})).body.epic_planning as J;
 
 describe('Start planning (FR-001, FR-002)', () => {
+  it('DKT-188 computes four fixed planning steps without using the epic checklist', async () => {
+    const id = epic('planning');
+    const p = await planning(id);
+    expect(p.steps.map((step: J) => step.key)).toEqual([
+      'clarified_spec',
+      'technical_plan',
+      'ticket_breakdown',
+      'verification',
+    ]);
+    expect(p.steps.map((step: J) => step.state)).toEqual(['current', 'todo', 'todo', 'todo']);
+  });
+
+  it('DKT-188 refuses owner Ready with the incomplete step named', () => {
+    const id = epic('planning');
+    expect(() =>
+      write(OWNER_ACTOR, (w) => s.runtime.services.items.setStatus(w, { id, status: 'ready' })),
+    ).toThrow(/Clarified spec/);
+    expect(status(id)).toBe('planning');
+  });
+
+  it('DKT-188 refuses the owner PATCH route with the step and unready ticket', async () => {
+    const id = epic('planning');
+    const ticket = write<{ id: string }>(OWNER_ACTOR, (w) =>
+      s.runtime.services.items.create(w, {
+        project: 'RCP',
+        type: 'Implementation',
+        title: 'Unready slice',
+        epic: id,
+        status: 'planning',
+        priority: 2,
+      }),
+    ).id;
+    const response = await call('PATCH', `/api/items/${id}`, {
+      expected_version: version(id),
+      status: 'ready',
+    });
+    expect(response.status).toBe(400);
+    expect(response.body.error.details).toMatchObject({
+      step: 'clarified_spec',
+      unready_tickets: [{ id: ticket, status: 'planning' }],
+    });
+    expect(response.body.error.message).toContain('Clarified spec');
+    expect(response.body.error.message).toContain(`${ticket} (planning)`);
+    expect(status(id)).toBe('planning');
+    const override = await call('PATCH', `/api/items/${id}`, {
+      expected_version: version(id),
+      status: 'ready',
+      override_reason: 'Proceed anyway',
+    });
+    expect(override.body.error.details.step).toBe('clarified_spec');
+    expect(status(id)).toBe('planning');
+  });
+
   it('records the request on an Inbox epic, moves it to Planning and shows it requested', async () => {
     const id = epic();
     expect((await planning(id)).state).toBe('unplanned');

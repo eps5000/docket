@@ -107,6 +107,7 @@ import { typeInfoOf } from './ticket-types.js';
 import { clearShaping, markIfUnshaped, ownerShapingRequest } from './shaping.js';
 import { assertEpicTriaged, setMidflightReason } from './midflight.js';
 import { assertReadyAllowed, midflightStatus } from './readiness.js';
+import { assertEpicPlanningReady } from './epic-planning.js';
 import { setPostmortem } from './postmortem.js';
 
 /** Fields that write their own event: sent alone, they write no `item.updated`. */
@@ -817,6 +818,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           );
         }
         // The Ready gate (decision 36): undeclared items need the owner's reason.
+        if (to === 'ready' && before.type === 'Epic') assertEpicPlanningReady(w, before);
         if (to === 'ready' && !input.override_reason) assertReadyGate(w.db, before, true);
         // Decision 58: open known gaps move to Ready only with the owner's approval.
         if (to === 'ready' && !gapsCleared(gapsOf(w.db, before.id))) {
@@ -985,6 +987,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       if (from === 'planning' && to === 'ready') {
         // DKT-148: the owner's epic Ready decision precedes ticket gap handling.
         if (item.type === 'Epic') assertReadyAllowed(w, item);
+        if (item.type === 'Epic') assertEpicPlanningReady(w, item);
         assertReadyGate(w.db, item);
         // Decision 58: open known gaps need the owner's approval; the refusal asks for it.
         if (w.actor.kind !== 'owner') assertGapsApproved(w, item);

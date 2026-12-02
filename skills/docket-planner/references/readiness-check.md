@@ -22,7 +22,7 @@ You are read-only. Change no ticket, document, check, link or status. Report to 
 - No open owner question.
 - Known gaps listed.
 
-An Exploration needs only its question, time box and the decision it feeds. The epic release needs journeys, deploy and smoke checks on the epic or active legacy Release ticket. Apply the producer's fixed review reasons: if one fits, require a declared owner item and docket-dev staging before Review; checks that follow review are marked `after_review` and settle before Done. If none fits, require no owner item. Confirm the epic run and checklist record planning before implementation tickets; no ticket starts before the owner's epic Ready.
+An Exploration needs only its question, time box and the decision it feeds. The epic release needs journeys, deploy and smoke checks on the epic or active legacy Release ticket. Apply the producer's fixed review reasons: if one fits, require a declared owner item and docket-dev staging before Review; checks that follow review are marked `after_review` and settle before Done. If none fits, require no owner item. Confirm Docket's four computed planning steps pass before the owner's epic Ready; no ticket starts before it.
 
 **The epic,** in up to 20 findings, then an overflow count:
 

@@ -46,9 +46,14 @@ export function newTicket(
   // Decision 67: an epic starts only with its Release Ready, shaped here.
   if (opts.type === 'Epic') readyRelease(d, item.id);
   // DKT-60 FR-303: with no Workflow notes, only the owner moves work to Ready.
-  d.write(OWNER_ACTOR, (w, s) =>
-    s.items.setStatus(w, { id: item.id, status: 'ready' } as In<'set_status'>),
-  );
+  if (opts.type === 'Epic') {
+    // These review/lifecycle fixtures begin after planning; DKT-188 tests the real gate separately.
+    d.sql.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(item.id);
+  } else {
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.items.setStatus(w, { id: item.id, status: 'ready' } as In<'set_status'>),
+    );
+  }
   const { run_id } = d.write(plain, (w, s) => s.runs.claim(w, { id: item.id } as In<'claim_lead'>));
   return { id: item.id, agent: d.agent(client, { run_id }), run_id };
 }
