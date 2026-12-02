@@ -275,7 +275,7 @@ describe('Exploration', () => {
     expect(row(id).findings_md).toBe(findings);
   });
 
-  it('the epic start refusal says Exploration may run now', () => {
+  it('the epic start refusal directs all ticket planning onto the epic', () => {
     const epic = create({ type: 'Epic' }, 'ready');
     create({ epic });
     const err = d.fails(
@@ -283,6 +283,7 @@ describe('Exploration', () => {
       (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }),
       'epic_not_ready',
     );
-    expect(err.message).toContain('Exploration tickets may run now to settle them');
+    expect(err.message).toContain('Every ticket must be at least Ready before an epic starts');
+    expect(err.message).toContain('Plan on the epic with its producer run');
   });
 });
