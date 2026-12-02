@@ -30,6 +30,7 @@ import {
   closeSync,
   createWriteStream,
   existsSync,
+  mkdtempSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -864,6 +865,39 @@ export async function restoreBackup(opts: {
   rmSync(aside, { recursive: true, force: true });
   rmSync(staging, { recursive: true, force: true });
   return { archive, manifest: verified.manifest, checksums: verified.checksums };
+}
+
+/** Rehearse the offline restore into a disposable data directory, never the live volume. */
+export async function verifyIsolatedRestore(
+  config: Config,
+  archive: string,
+): Promise<{
+  checksums: DataChecksums;
+  archive_sha256: string;
+  archive_bytes: number;
+}> {
+  const isolated = mkdtempSync(join(config.paths.backups, '.audit-restore-'));
+  const copy: Config = {
+    ...config,
+    dataDir: isolated,
+    paths: {
+      ...config.paths,
+      db: join(isolated, basename(config.paths.db)),
+      docs: join(isolated, 'docs'),
+      backups: config.paths.backups,
+    },
+  };
+  try {
+    const restored = await restoreBackup({ config: copy, file: archive });
+    const readback = liveChecksums({ db: copy.paths.db, docs: copy.paths.docs });
+    if (!sameChecksums(restored.manifest.checksums, readback))
+      throw new ArchiveError('Isolated restore does not match the verified archive.');
+    const archive_sha256 = sha256File(archive);
+    if (!archive_sha256) throw new ArchiveError('Verified backup archive is missing.');
+    return { checksums: readback, archive_sha256, archive_bytes: statSync(archive).size };
+  } finally {
+    rmSync(isolated, { recursive: true, force: true });
+  }
 }
 
 // ---- Startup housekeeping and the nightly schedule ----

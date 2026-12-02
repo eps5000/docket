@@ -10,9 +10,8 @@
  * - **Primary or related.** A PR is primary on a ticket only when its head branch
  *   names that one ticket, as a whole key. A key in its title or body, or a
  *   branch naming several tickets, is only ever related.
- * - Status is bookkeeping (`sync_sources`). Orca resource observations that
- *   advance only their timestamp add one quiet `sync.ingested` event per batch:
- *   the write path still requires an event for every changed row.
+ * - Status is bookkeeping (`sync_sources`). Timestamp-only Orca audit renewals
+ *   use the guarded quiet receipt path; category changes remain event-guarded.
  */
 import {
   DEFAULT_BRANCH_EXEMPT,
@@ -49,6 +48,11 @@ import {
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import type { ReadContext, ServiceDeps } from './contracts.js';
+import {
+  auditCategories,
+  ensureAuditMarker,
+  sameAuditCategories,
+} from './audit-evidence-lifecycle.js';
 import { keysInBranch, suggestedBranch } from './git-naming.js';
 import { applyHostGitRecords } from './host-git.js';
 import { applyHostRecords, hostProjects, hostRepoPath } from './host-worktrees.js';
@@ -272,6 +276,8 @@ interface IngestCounts {
   ignored: number;
   /** Presence heartbeat bookkeeping, applied outside the event-guarded write path. */
   refreshRunIds?: string[];
+  /** Timestamp-only Orca renewals, revalidated in a quiet SQL transaction. */
+  quietObservations?: OrcaAuditRecord[];
 }
 
 /** What one source needs on this side. */
@@ -1226,7 +1232,8 @@ const orcaAuditHandler: SyncHandler<OrcaAuditRecord> = {
   ingest(w, records) {
     let changed = 0;
     let ignored = 0;
-    let refreshed = 0;
+    const quietObservations: OrcaAuditRecord[] = [];
+    ensureAuditMarker(w);
     for (const record of records) {
       const at = Date.parse(record.observed_at);
       if (at < Date.parse(w.now) - 90_000 || at > Date.parse(w.now) + 5_000) {
@@ -1262,34 +1269,30 @@ const orcaAuditHandler: SyncHandler<OrcaAuditRecord> = {
         ? (JSON.parse(row.resource_observation) as OrcaAuditRecord)
         : null;
       if (previous && Date.parse(previous.observed_at) >= at) continue;
-      w.db.sqlite
-        .prepare('UPDATE runs SET resource_observation = ? WHERE id = ?')
-        .run(JSON.stringify(record), row.id);
-      refreshed += 1;
-      const category = (r: OrcaAuditRecord) =>
-        `${r.outcome}|${r.liveness}|${r.terminal_state}|${r.protected_hold}|${r.agent_state}|${r.worktree_status}|${r.live_terminals}|${r.suspected_processes}|${r.process_read}|${r.artifacts}`;
-      if (!previous || category(previous) !== category(record)) {
+      if (!previous || !sameAuditCategories(previous, record)) {
+        w.db.sqlite
+          .prepare('UPDATE runs SET resource_observation = ? WHERE id = ?')
+          .run(JSON.stringify(record), row.id);
         changed += 1;
         w.event({
           type: 'run.status_updated',
           summary: `Orca resource audit changed for ${row.item_id}`,
           item_id: row.item_id,
-          data: { run_id: row.id, dispatch_id: record.key, source: 'orca-audit' },
+          data: {
+            run_id: row.id,
+            dispatch_id: record.key,
+            source: 'orca-audit',
+            observed_at: record.observed_at,
+            prior_categories: previous ? auditCategories(previous) : null,
+            new_categories: auditCategories(record),
+          },
           objects: [{ kind: 'run', id: row.id }],
         });
+      } else {
+        quietObservations.push(record);
       }
     }
-    // The write path requires an event for a changed row. A fresh observation
-    // with unchanged custody still advances observed_at, without a user-facing
-    // status change. One quiet event covers the whole batch in that case.
-    if (refreshed > 0 && changed === 0) {
-      w.event({
-        type: 'sync.ingested',
-        summary: 'Orca resource audit refreshed',
-        data: { source: 'orca-audit', refreshed },
-      });
-    }
-    return { accepted: records.length - ignored, changed, ignored };
+    return { accepted: records.length - ignored, changed, ignored, quietObservations };
   },
 };
 
@@ -1593,7 +1596,7 @@ export function createSyncService(deps: ServiceDeps): SyncService {
         },
         (w) => handler.ingest(w, records, deps.config, hostVerified),
       );
-      const { refreshRunIds, ...counts } = result;
+      const { refreshRunIds, quietObservations, ...counts } = result;
       const before = parseDetail(sourceRow(write.db, name));
       const now = write.now().toISOString();
       const detail = handler.detail
@@ -1601,6 +1604,40 @@ export function createSyncService(deps: ServiceDeps): SyncService {
         : null;
       // Like run signals and source status, repeat presence is freshness
       // bookkeeping. It must not manufacture an event merely to renew a clock.
+      if (quietObservations?.length) {
+        // Timestamp-only receipt renewals are deliberately outside WritePath.
+        // Recheck dispatch and monotonic timestamp inside one IMMEDIATE transaction.
+        write.db.sqlite
+          .transaction(() => {
+            const select = write.db.sqlite.prepare(
+              'SELECT orchestrator, resource_observation FROM runs WHERE id = ?',
+            );
+            const update = write.db.sqlite.prepare(
+              'UPDATE runs SET resource_observation = ? WHERE id = ?',
+            );
+            for (const record of quietObservations) {
+              const row = select.get(record.run_id) as
+                { orchestrator: string | null; resource_observation: string | null } | undefined;
+              if (!row?.orchestrator || !row.resource_observation) continue;
+              let dispatch: string | undefined;
+              let prior: OrcaAuditRecord;
+              try {
+                dispatch = (JSON.parse(row.orchestrator) as { dispatch_id?: string }).dispatch_id;
+                prior = JSON.parse(row.resource_observation) as OrcaAuditRecord;
+              } catch {
+                continue; // A corrupt or replaced identity cannot be renewed.
+              }
+              if (
+                dispatch !== record.key ||
+                Date.parse(prior.observed_at) >= Date.parse(record.observed_at) ||
+                !sameAuditCategories(prior, record)
+              )
+                continue;
+              update.run(JSON.stringify(record), record.run_id);
+            }
+          })
+          .immediate();
+      }
       if (refreshRunIds?.length) {
         write.db.sqlite
           .transaction(() => {

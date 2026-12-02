@@ -2,6 +2,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Actor } from '../../src/domain/write.js';
+import { compactAuditDetail, readAuditMarker } from '../../src/domain/audit-evidence-lifecycle.js';
+import { dataChecksums, sha256File, verifyIsolatedRestore } from '../../src/jobs/backup.js';
 import {
   auditFreshAt,
   ENDED_RESOURCE_AUDIT_FRESH_MS,
@@ -557,6 +559,221 @@ describe('Docket dispatch resource reconciliation', () => {
     }
   };
 
+  it('bounds a 160-target rotation and compacts after an isolated restore', async () => {
+    insertAuditRows(159);
+    const targets = [
+      record(),
+      ...Array.from({ length: 159 }, (_, index) =>
+        record({
+          run_id: `run_audit_${String(index).padStart(3, '0')}`,
+          key: `ctx_audit_${index}`,
+        }),
+      ),
+    ];
+    const batches = () => {
+      for (let offset = 0; offset < targets.length; offset += 51)
+        post(targets.slice(offset, offset + 51));
+    };
+    batches();
+    d.clock.advance(60_000);
+    const newer = d.clock.now().toISOString();
+    for (let offset = 0; offset < targets.length; offset += 51)
+      post(targets.slice(offset, offset + 51).map((r) => ({ ...r, observed_at: newer })));
+    const observations = d.sql.prepare('SELECT resource_observation FROM runs WHERE id = ?');
+    for (const target of targets)
+      expect(
+        JSON.parse(
+          (observations.get(target.run_id) as { resource_observation: string })
+            .resource_observation,
+        ).observed_at,
+      ).toBe(newer);
+    const detail = d.row<{ n: number; bytes: number }>(
+      `SELECT count(*) AS n, coalesce(sum(length(summary)+length(data)), 0) AS bytes
+       FROM events WHERE type = 'run.status_updated' AND json_extract(data, '$.source') = 'orca-audit'`,
+    );
+    expect(detail.n).toBe(160);
+    expect(detail.n).toBeLessThanOrEqual(51 * 1_440 * 15);
+    expect(
+      d.row<{ n: number }>(
+        "SELECT count(*) AS n FROM events WHERE type = 'sync.ingested' AND json_extract(data, '$.source') = 'orca-audit'",
+      ).n,
+    ).toBe(1);
+    d.clock.advance(60_000);
+    const changedAt = d.clock.now().toISOString();
+    for (let offset = 0; offset < targets.length; offset += 51)
+      post(
+        targets
+          .slice(offset, offset + 51)
+          .map((r) => ({ ...r, observed_at: changedAt, terminal_state: 'released' })),
+      );
+    const before = d.row<{ n: number; bytes: number }>(
+      "SELECT count(*) AS n, coalesce(sum(length(summary)+length(data)),0) AS bytes FROM events WHERE type='run.status_updated' AND json_extract(data,'$.source')='orca-audit'",
+    );
+    expect(before.n).toBe(320);
+    const beforeDbstat = d.row<{ bytes: number }>(
+      "SELECT coalesce(sum(pgsize),0) AS bytes FROM dbstat WHERE name = 'events' OR name LIKE 'events_%'",
+    ).bytes;
+    d.clock.advance(15 * 86_400_000);
+    const backup = await d.services.backup.runNow(d.read());
+    const proof = await verifyIsolatedRestore(d.server.runtime.config, backup.archive_path);
+    const result = compactAuditDetail(d.sql, d.clock.now(), {
+      archiveChecksums: proof.checksums,
+      fileSha: (path) => sha256File(join(d.server.runtime.config.paths.docs, path)),
+    });
+    expect(result).toMatchObject({ deleted: 160, anchors: 160 });
+    const after = d.row<{ n: number; bytes: number }>(
+      "SELECT count(*) AS n, coalesce(sum(length(summary)+length(data)),0) AS bytes FROM events WHERE type='run.status_updated' AND json_extract(data,'$.source')='orca-audit'",
+    );
+    const afterDbstat = d.row<{ bytes: number }>(
+      "SELECT coalesce(sum(pgsize),0) AS bytes FROM dbstat WHERE name = 'events' OR name LIKE 'events_%'",
+    ).bytes;
+    expect(after.n).toBe(160);
+    console.log(
+      `160-target >14-day replay: detail_before=${before.n}, anchors_after=${after.n}, deleted=${result.deleted}, payload_before_bytes=${before.bytes}, payload_after_bytes=${after.bytes}, dbstat_before_bytes=${beforeDbstat}, dbstat_after_bytes=${afterDbstat}, archive_bytes=${proof.archive_bytes}, strict_15_day_ceiling=${51 * 1_440 * 15}`,
+    );
+  });
+
+  it('compacts only post-cutover detail after a checksum-matching isolated restore and retries once', async () => {
+    const beforeMarker = dataChecksums(d.sql, () => null).events;
+    post([record()]);
+    d.clock.advance(60_000);
+    post([record({ terminal_state: 'released' })]);
+    d.clock.advance(60_000);
+    post([record({ terminal_state: 'retained' })]);
+    const marker = readAuditMarker(d.sql)!;
+    const prefix = dataChecksums(d.sql, () => null, { throughSeq: marker.cutover_seq }).events;
+    expect(prefix.count).toBe(beforeMarker.count + 1);
+    const original = d.sql
+      .prepare(
+        "SELECT seq, data FROM events WHERE type = 'run.status_updated' AND json_extract(data, '$.source') = 'orca-audit' ORDER BY seq",
+      )
+      .all() as { seq: number; data: string }[];
+    expect(original).toHaveLength(3);
+    d.clock.advance(15 * 86_400_000);
+    const backup = await d.services.backup.runNow(d.read());
+    const proof = await verifyIsolatedRestore(d.server.runtime.config, backup.archive_path);
+    const files = (path: string) => sha256File(join(d.server.runtime.config.paths.docs, path));
+    expect(() =>
+      compactAuditDetail(d.sql, d.clock.now(), {
+        archiveChecksums: { ...proof.checksums, events: { ...proof.checksums.events, count: -1 } },
+        fileSha: files,
+      }),
+    ).toThrow('differs from the verified pre-pass restore');
+    expect(
+      d.sql
+        .prepare(
+          "SELECT count(*) AS n FROM events WHERE type = 'run.status_updated' AND json_extract(data, '$.source') = 'orca-audit'",
+        )
+        .get(),
+    ).toMatchObject({ n: 3 });
+    d.sql.exec(
+      "CREATE TEMP TRIGGER audit_interrupt BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'forced interruption'); END",
+    );
+    expect(() =>
+      compactAuditDetail(d.sql, d.clock.now(), {
+        archiveChecksums: proof.checksums,
+        fileSha: files,
+      }),
+    ).toThrow('forced interruption');
+    d.sql.exec('DROP TRIGGER audit_interrupt');
+    expect(
+      d.sql
+        .prepare(
+          "SELECT seq, data FROM events WHERE type = 'run.status_updated' AND json_extract(data, '$.source') = 'orca-audit' ORDER BY seq",
+        )
+        .all(),
+    ).toEqual(original);
+    expect(readAuditMarker(d.sql)).toEqual(marker);
+    const result = compactAuditDetail(d.sql, d.clock.now(), {
+      archiveChecksums: proof.checksums,
+      fileSha: files,
+    });
+    expect(result).toMatchObject({ deleted: 2, anchors: 1 });
+    const retained = d.sql
+      .prepare(
+        "SELECT seq, data FROM events WHERE type = 'run.status_updated' AND json_extract(data, '$.source') = 'orca-audit'",
+      )
+      .all() as { seq: number; data: string }[];
+    expect(retained).toHaveLength(1);
+    expect(retained[0]!.seq).toBe(original[0]!.seq);
+    expect(JSON.parse(retained[0]!.data)).toMatchObject({
+      audit_summary: true,
+      category_change_count: 3,
+      run_id: run,
+    });
+    expect(dataChecksums(d.sql, () => null, { throughSeq: marker.cutover_seq }).events).toEqual(
+      prefix,
+    );
+    expect(() =>
+      d.services.search.getChanges(d.read(), {
+        cursor: String(result.pruned_through_seq),
+        limit: 100,
+      }),
+    ).toThrowError(/complete replay is impossible/);
+    const nextBackup = await d.services.backup.runNow(d.read());
+    const retryProof = await verifyIsolatedRestore(
+      d.server.runtime.config,
+      nextBackup.archive_path,
+    );
+    expect(
+      compactAuditDetail(d.sql, d.clock.now(), {
+        archiveChecksums: retryProof.checksums,
+        fileSha: files,
+      }),
+    ).toMatchObject({ deleted: 0, anchors: 0, pruned_through_seq: result.pruned_through_seq });
+    const size = d.row<{ bytes: number }>(
+      "SELECT coalesce(sum(length(summary)+length(data)),0) AS bytes FROM events WHERE json_extract(data, '$.source')='orca-audit'",
+    );
+    console.log(
+      `audit compaction: detail_before=3, anchors_after=1, deleted=${result.deleted}, payload_bytes_after=${size.bytes}, archive_bytes=${proof.archive_bytes}, archive_sha256=${proof.archive_sha256}`,
+    );
+    post([record({ terminal_state: 'active' })]);
+    d.clock.advance(15 * 86_400_000);
+    const foldBackup = await d.services.backup.runNow(d.read());
+    const foldProof = await verifyIsolatedRestore(d.server.runtime.config, foldBackup.archive_path);
+    expect(
+      compactAuditDetail(d.sql, d.clock.now(), {
+        archiveChecksums: foldProof.checksums,
+        fileSha: files,
+      }),
+    ).toMatchObject({ deleted: 2, anchors: 1 });
+    const folded = d.sql
+      .prepare(
+        "SELECT seq, data FROM events WHERE type='run.status_updated' AND json_extract(data,'$.source')='orca-audit'",
+      )
+      .all() as { seq: number; data: string }[];
+    expect(folded).toHaveLength(1);
+    expect(folded[0]!.seq).toBe(original[0]!.seq);
+    expect(JSON.parse(folded[0]!.data)).toMatchObject({
+      audit_summary: true,
+      category_change_count: 4,
+    });
+  });
+
+  it('continues current observations but refuses compaction with an invalid marker', () => {
+    post([record()]);
+    d.sql
+      .prepare('UPDATE settings SET value = ? WHERE key = ?')
+      .run('{bad', 'orca_audit_lifecycle_v1');
+    d.clock.advance(60_000);
+    expect(post([record({ terminal_state: 'released' })])).toMatchObject({ changed: 1 });
+    expect(() => readAuditMarker(d.sql)).toThrow('marker is invalid');
+    expect(() =>
+      compactAuditDetail(d.sql, d.clock.now(), {
+        archiveChecksums: dataChecksums(d.sql, () => null),
+        fileSha: () => null,
+      }),
+    ).toThrow('marker is invalid');
+    expect(
+      JSON.parse(
+        d.row<{ resource_observation: string }>(
+          'SELECT resource_observation FROM runs WHERE id = ?',
+          run,
+        ).resource_observation,
+      ).terminal_state,
+    ).toBe('released');
+  });
+
   it('returns the measured 117 eligible targets from 135 raw rows', () => {
     insertAuditRows(134, new Set(Array.from({ length: 18 }, (_, index) => index + 20)));
     d.sql.prepare('UPDATE runs SET state = ? WHERE id = ?').run('parked', run);
@@ -673,7 +890,22 @@ describe('Docket dispatch resource reconciliation', () => {
         "SELECT type FROM events WHERE type IN ('run.status_updated', 'sync.ingested') ORDER BY seq",
       )
       .all() as { type: string }[];
-    expect(events.map((event) => event.type)).toEqual(['run.status_updated', 'sync.ingested']);
+    expect(events.map((event) => event.type)).toEqual(['sync.ingested', 'run.status_updated']);
+    const marker = readAuditMarker(d.sql)!;
+    expect(
+      d.services.search
+        .getChanges(d.read(), { cursor: String(marker.cutover_seq - 1), limit: 100 })
+        .events.map((e) => e.type),
+    ).toEqual(['run.status_updated']);
+    expect(
+      d.services.search
+        .getChanges(d.read(), {
+          cursor: String(marker.cutover_seq - 1),
+          types: ['sync.ingested'],
+          limit: 100,
+        })
+        .events.map((e) => e.type),
+    ).toEqual(['sync.ingested']);
   });
 
   it('uses a category event for a mixed batch and no quiet event for out-of-order records', () => {
@@ -697,7 +929,11 @@ describe('Docket dispatch resource reconciliation', () => {
         "SELECT type FROM events WHERE type IN ('run.status_updated', 'sync.ingested') ORDER BY seq",
       )
       .all() as { type: string }[];
-    expect(events.map((event) => event.type)).toEqual(['run.status_updated', 'run.status_updated']);
+    expect(events.map((event) => event.type)).toEqual([
+      'sync.ingested',
+      'run.status_updated',
+      'run.status_updated',
+    ]);
     expect(
       JSON.parse(
         d.row<{ resource_observation: string }>(
@@ -708,7 +944,7 @@ describe('Docket dispatch resource reconciliation', () => {
     ).toBe(changedAt);
   });
 
-  it('emits one quiet event for a partially accepted unchanged batch', () => {
+  it('keeps a partially accepted unchanged batch quiet', () => {
     post([record()]);
     d.clock.advance(60_000);
     expect(post([record(), record({ key: 'ctx_other' })])).toMatchObject({
@@ -721,10 +957,10 @@ describe('Docket dispatch resource reconciliation', () => {
         "SELECT type FROM events WHERE type IN ('run.status_updated', 'sync.ingested') ORDER BY seq",
       )
       .all() as { type: string }[];
-    expect(events.map((event) => event.type)).toEqual(['run.status_updated', 'sync.ingested']);
+    expect(events.map((event) => event.type)).toEqual(['sync.ingested', 'run.status_updated']);
   });
 
-  it('emits only one quiet event for multiple refreshed runs in a batch', () => {
+  it('refreshes multiple runs without a quiet batch event', () => {
     const otherItem = d.write(worker, (w, s) =>
       s.items.create(w, {
         project: 'GF',
@@ -752,9 +988,9 @@ describe('Docket dispatch resource reconciliation', () => {
       )
       .all() as { type: string }[];
     expect(events.map((event) => event.type)).toEqual([
-      'run.status_updated',
-      'run.status_updated',
       'sync.ingested',
+      'run.status_updated',
+      'run.status_updated',
     ]);
   });
 
