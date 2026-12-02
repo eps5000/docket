@@ -757,6 +757,7 @@ export const EVENT_TYPES = [
   'question.relayed',
   'question.relay_attempted',
   'question.relay_acknowledged',
+  'question.successor_reviewed',
   // Agent setup (decision 29; BUILD_SPEC §5.17)
   'agent_file.updated',
   'agent_file.reverted',

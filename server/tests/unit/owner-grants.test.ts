@@ -282,6 +282,30 @@ describe('typed owner grants', () => {
     ).toBe('committed');
   });
 
+  it('scopes idempotency keys to each run while reserving distinct uses of one grant', () => {
+    grant({ max_uses: 2 });
+    const leadActor = d.agent('claude');
+    const { run_id: leadId } = d.write(leadActor, (w, s) =>
+      s.runs.claim(w, { id: 'RCP-17', agent_label: 'grant-worker' }),
+    );
+    const firstAgent = d.agent('codex');
+    const secondAgent = d.agent('claude', { session_id: 'sess-second' });
+    const first = d.write(firstAgent, (w, s) =>
+      s.runs.startRun(w, { id: 'RCP-17', parent_run_id: leadId, agent_label: 'first' }),
+    );
+    const second = d.write(secondAgent, (w, s) =>
+      s.runs.startRun(w, { id: 'RCP-17', parent_run_id: leadId, agent_label: 'second' }),
+    );
+    const firstUse = d.write({ ...firstAgent, run_id: first.run_id }, (w) =>
+      reserveGrant(w, { ...action, idempotency_key: 'same-local-key' }),
+    );
+    const secondUse = d.write({ ...secondAgent, run_id: second.run_id }, (w) =>
+      reserveGrant(w, { ...action, idempotency_key: 'same-local-key' }),
+    );
+    expect(secondUse.reservation_id).not.toBe(firstUse.reservation_id);
+    expect(d.row<{ n: number }>('SELECT count(*) AS n FROM owner_grant_uses').n).toBe(2);
+  });
+
   it('keeps an uncertain use held until the same run records an observed receipt', () => {
     grant();
     const agent = d.agent('claude');

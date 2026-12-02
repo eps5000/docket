@@ -96,6 +96,16 @@ export const grantResponse = ownerMutationOutput({ grant: ownerGrantSchema });
 export const grantListQuery = input({ item_id: objectId });
 export const grantListResponse = jsonResponse({ grants: z.array(ownerGrantSchema) });
 
+/** The owner selects an already issued MCP session after the original was lost. */
+export const questionSuccessorBody = input({
+  session_id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+});
+export const questionSuccessorResponse = ownerMutationOutput({
+  question_id: objectId,
+  successor_client: z.string(),
+  reviewed_at: z.iso.datetime(),
+});
+
 /**
  * *Acknowledge* on Needs you (owner decision 38; B44): keep agents'
  * project-wide records as agent decisions and take them off Needs you. One
@@ -110,6 +120,16 @@ export const acknowledgeDecisionsResponse = ownerMutationOutput({
 });
 
 export const decisionsRoutes = {
+  'questionSuccessors.review': route({
+    method: 'POST',
+    path: '/api/questions/:id/successor',
+    group: 'decisions',
+    params: decisionParams,
+    query: noInput,
+    body: questionSuccessorBody,
+    response: json(questionSuccessorResponse),
+    undoable: true,
+  }),
   'grants.list': route({
     method: 'GET',
     path: '/api/grants',
