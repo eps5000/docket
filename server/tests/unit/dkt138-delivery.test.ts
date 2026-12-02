@@ -279,6 +279,16 @@ describe('DKT-138 controlled Gameflow window', () => {
         overhead: { turns: 1 },
         unlinked: { turns: 1 },
       });
+      d.services.usage.ingest(d.read(), {
+        records: [],
+        run: { ok: false, partial: true, interval_ms: 300_000 },
+      });
+      expect(d.services.delivery.get(d.read(), query).usage.collector).toBe('incomplete');
+      d.services.usage.ingest(d.read(), {
+        records: [],
+        run: { ok: true, coverage_complete: true, interval_ms: 300_000 },
+      });
+      expect(d.services.delivery.get(d.read(), query).usage.collector).toBe('complete');
       expect(report.tickets.attempts[0]?.item_id).toBe(id);
       expect(report.activity.intervals[0]?.evidence_seq).toHaveLength(1);
       const old = d.services.delivery.get(d.read(), {

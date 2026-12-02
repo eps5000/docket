@@ -726,7 +726,11 @@ export function createUsageService(deps: ServiceDeps): UsageService {
             {
               at: r.now,
               backlog_files: run.backlog_files ?? null,
-              coverage_start_at: complete ? (previousPass?.coverage_start_at ?? r.now) : null,
+              coverage_start_at: run.partial
+                ? (previousPass?.coverage_start_at ?? null)
+                : complete
+                  ? (previousPass?.coverage_start_at ?? r.now)
+                  : null,
               state: run.partial
                 ? 'partial'
                 : !run.ok

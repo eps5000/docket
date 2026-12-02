@@ -128,7 +128,7 @@ export function DeliveryReport() {
       )}
       {data && (
         <>
-          {data.effective_end !== data.end && (
+          {Date.parse(data.effective_end) !== Date.parse(data.end) && (
             <p className="src">
               Future time is excluded; measured through {timestamp(data.effective_end)}.
             </p>
