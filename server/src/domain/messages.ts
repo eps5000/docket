@@ -26,6 +26,7 @@
  * question's `needs_input` run back to `open`. Only `get_item`'s standard
  * and full views deliver (MCP_SPEC §3.2); summary and `get_context` don't.
  */
+import { createHash } from 'node:crypto';
 import {
   ToolError,
   findInternalRef,
@@ -33,7 +34,7 @@ import {
   type QuestionChoice,
   type QuestionForm,
 } from '@docket/shared';
-import type { MessagesService, ServiceDeps } from './contracts.js';
+import type { LiveQuestionSession, MessagesService, ServiceDeps } from './contracts.js';
 import type { Db } from '../db/client.js';
 import { newId } from './ids.js';
 import { applicableGrants, evaluateGrant } from './owner-grants.js';
@@ -63,6 +64,72 @@ interface QuestionRow {
   withdrawn_at: string | null;
   withdrawn_reason: string | null;
   created_at: string;
+}
+
+const successorHandle = (questionId: string, sessionId: string) =>
+  createHash('sha256').update(questionId).update('\0').update(sessionId).digest('base64url');
+
+/** Owner read and fresh POST resolution share one question-scoped candidate calculation. */
+export function questionSuccessorCandidates(
+  db: Db,
+  questionId: string,
+  sessions: readonly LiveQuestionSession[],
+) {
+  const q = db.sqlite.prepare('SELECT * FROM questions WHERE id = ?').get(questionId) as
+    QuestionRow | undefined;
+  if (!q) throw new ToolError('not_found', 'No question with that ID. Reload the item.');
+  if (q.run_id || !q.asking_session_id || !q.asking_client) {
+    throw new ToolError(
+      'validation',
+      'Only a session-bound no-claim question can name a successor.',
+    );
+  }
+  const live = sessions.filter((s) => s.stream_open);
+  const askerLive = live.some((s) => s.session_id === q.asking_session_id);
+  const reviewedLive = live.some((s) => s.session_id === q.successor_session_id);
+  const status:
+    'withdrawn' | 'delivered' | 'unanswered' | 'asker_live' | 'successor_live' | 'lost' =
+    q.withdrawn_at
+      ? 'withdrawn'
+      : q.read_by_agent_at
+        ? 'delivered'
+        : !q.answered_at
+          ? 'unanswered'
+          : askerLive
+            ? 'asker_live'
+            : reviewedLive
+              ? 'successor_live'
+              : 'lost';
+  const candidates =
+    status === 'lost'
+      ? live
+          .filter((s) => s.session_id !== q.asking_session_id)
+          .map((s) => {
+            const run = db.sqlite
+              .prepare(
+                'SELECT r.label, r.item_id FROM runs r WHERE r.session_id = ? AND r.client = ? ORDER BY r.created_at DESC LIMIT 1',
+              )
+              .get(s.session_id, s.client) as { label: string | null; item_id: string } | undefined;
+            return {
+              handle: successorHandle(q.id, s.session_id),
+              client: s.client,
+              label: run?.label || 'Unclaimed session',
+              item_id: run?.item_id ?? null,
+              connected_since: s.started_at,
+            };
+          })
+      : [];
+  return {
+    question: {
+      id: q.id,
+      item_id: q.item_id,
+      client: q.asking_client,
+      label: q.asked_by,
+      since: q.created_at,
+    },
+    status,
+    candidates,
+  };
 }
 
 /** A read by another agent cannot consume or reveal the asking run's answer. */
@@ -184,6 +251,38 @@ function resolveAnswer(
 
 export function createMessagesService(deps: ServiceDeps): MessagesService {
   return {
+    listQuestionSuccessors(r, questionId, sessions) {
+      if (r.actor.kind !== 'owner') {
+        throw new ToolError('forbidden', 'Only the owner can read successor candidates.');
+      }
+      return questionSuccessorCandidates(r.db, questionId, sessions);
+    },
+    resolveQuestionSuccessor(r, questionId, handle, sessions) {
+      if (r.actor.kind !== 'owner') {
+        throw new ToolError('forbidden', 'Only the owner can choose a successor.');
+      }
+      const view = questionSuccessorCandidates(r.db, questionId, sessions);
+      const candidate = view.candidates.find((c) => c.handle === handle);
+      const session =
+        candidate &&
+        sessions.find(
+          (s) =>
+            s.stream_open &&
+            s.client === candidate.client &&
+            successorHandle(questionId, s.session_id) === handle,
+        );
+      if (!session || view.status !== 'lost') {
+        throw new ToolError(
+          'conflict',
+          view.status === 'asker_live'
+            ? 'The asking session is available again. Let it read the answer.'
+            : view.status === 'delivered'
+              ? 'The answer was already delivered.'
+              : 'That candidate is no longer available. Refresh the list and choose a live session.',
+        );
+      }
+      return { session_id: session.session_id, client: session.client };
+    },
     reviewQuestionSuccessor(w, input) {
       if (w.actor.kind !== 'owner') {
         throw new ToolError(
@@ -199,10 +298,10 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           'Only a session-bound no-claim question can name a successor.',
         );
       }
-      if (q.withdrawn_at || q.read_by_agent_at) {
+      if (q.withdrawn_at || q.read_by_agent_at || !q.answered_at) {
         throw new ToolError(
           'conflict',
-          'This question is withdrawn or its answer was already delivered.',
+          'This question is unanswered, withdrawn, or its answer was already delivered.',
         );
       }
       if (input.session_id === q.asking_session_id || input.isSessionActive(q.asking_session_id)) {

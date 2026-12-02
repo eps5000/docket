@@ -27,6 +27,7 @@
  */
 import { existsSync, rmSync } from 'node:fs';
 import type { Context, Env, Hono } from 'hono';
+import type { LiveQuestionSession } from '../domain/contracts.js';
 import {
   AGENT_UPLOAD_MAX_BYTES,
   API_ROUTES,
@@ -68,6 +69,8 @@ export interface RouteDeps {
   log: (line: string) => void;
   /** A session issued by the live MCP hub; absent after it is lost. */
   agentSession?: (id: string) => { client: string; stream_open: boolean } | undefined;
+  /** Server-owned live MCP sessions; never serialized directly to an API response. */
+  agentSessions?: () => LiveQuestionSession[];
   /** The agent token, for Settings → *Reveal token* only. Never logged. */
   agentToken?: () => string;
 }

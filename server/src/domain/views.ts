@@ -160,6 +160,7 @@ import { hostGitFactsFor, hostGitState } from './host-git.js';
 import { checkInRoute, checkInScan, checkInText, type OverdueCheckIn } from './check-ins.js';
 import { quietLeadsOf } from './quiet-lead.js';
 import { routeNeedsYou } from './needs-you-routing.js';
+import type { LiveQuestionSession } from './contracts.js';
 
 const checkInsOf = (scan: ReturnType<typeof checkInScan>) => ({
   checkIns: scan.overdue,
@@ -1530,7 +1531,10 @@ function healthOf(r: ReadContext, deps: ServiceDeps): BootstrapResponse['health'
 
 // ---- The service ----
 
-export function createViewsService(deps: ServiceDeps): ViewsService {
+export function createViewsService(
+  deps: ServiceDeps,
+  liveSessions: () => LiveQuestionSession[] = () => [],
+): ViewsService {
   const windows = () => windowsOf(deps.config);
 
   type CustodyRow = Pick<
@@ -1864,6 +1868,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
         scope,
         r.now,
         backup ? { last_success_at: backup.last_success_at, error: backup.error } : null,
+        liveSessions(),
       ),
     };
   }
