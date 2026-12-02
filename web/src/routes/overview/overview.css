@@ -94,6 +94,9 @@
   margin-top: 0;
   margin-bottom: 0;
 }
+.tl #handled-by-others a {
+  text-decoration: underline;
+}
 .tl .ov-h2 {
   margin: 0;
   font-size: 14px;

@@ -227,6 +227,9 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
   const actions = data.owner_actions ?? [];
   const handled = data.handled_by_others ?? [];
   const sources = new Set(actions.flatMap((a) => a.sources));
+  const forYouRows = data.for_you_now.filter((r) =>
+    sources.has(r.kind === 'packet' ? r.packet_id : r.question_id),
+  );
   return (
     <section id="needs-you" className="needs-you" tabIndex={-1} aria-labelledby="needs-you-title">
       <h2 id="needs-you-title" className="ov-h2" tabIndex={-1}>
@@ -250,11 +253,7 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
           </ul>
         </div>
       )}
-      <ForYouNow
-        rows={data.for_you_now.filter((r) =>
-          sources.has(r.kind === 'packet' ? r.packet_id : r.question_id),
-        )}
-      />
+      {forYouRows.length > 0 && <ForYouNow rows={forYouRows} />}
       <OnboardingReviews
         sessions={(data.onboarding_reviews ?? []).filter((r) => sources.has(r.id))}
       />
