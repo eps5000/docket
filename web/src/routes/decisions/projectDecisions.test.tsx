@@ -199,6 +199,21 @@ const grant = (over: Partial<OwnerGrant> = {}): OwnerGrant => ({
 describe('source-pinned typed grants', () => {
   const place = { kind: 'ticket' as const, project: 'RCP', id: 'RCP-12', epic: null };
 
+  it('keeps empty grant panels quiet and explains missing form fields on submit', async () => {
+    const user = userEvent.setup();
+    wrap(<DecisionsPanel place={place} records={[ownerSource]} />);
+    await waitFor(() => expect(screen.queryByText('Loading grant history…')).toBeNull());
+    expect(screen.queryByText('No active typed grants for this item.')).toBeNull();
+    expect(screen.queryByText('No confirmed grants recorded for this item.')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Prepare grant' }));
+    const review = screen.getByRole('button', { name: 'Review typed grant' });
+    expect(review).toHaveProperty('disabled', false);
+    await user.click(review);
+    expect(screen.getByRole('alert').textContent).toContain(
+      'Complete every exact field and choose a valid expiry.',
+    );
+  });
+
   it('shows redacted owner history with status, reason, source and version', async () => {
     grantHistoryRows = [
       {
@@ -230,7 +245,7 @@ describe('source-pinned typed grants', () => {
     const user = userEvent.setup();
     grantRecords = [grant()];
     wrap(<DecisionsPanel place={place} records={[ownerSource]} />);
-    expect(screen.getByLabelText('Owner source event 412, version 3')).toBeTruthy();
+    expect(screen.getByText('Source event 412 · v3')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Prepare grant' }));
     expect(screen.getByText('Proposed grant · no authority until you confirm it.')).toBeTruthy();
     await user.type(screen.getByLabelText('Exact operation'), 'deploy');
@@ -343,9 +358,7 @@ it('keeps coordinator relay distinct from answer delivery', () => {
   );
   expect(screen.getByText(/Coordinator: claude · coordinator/)).toBeTruthy();
   expect(screen.getByText(/Coordinator relay acknowledged/)).toBeTruthy();
-  expect(
-    screen.getByText(/Answer delivery to the asking agent has not been recorded/),
-  ).toBeTruthy();
+  expect(screen.queryByText(/Answer delivered to the asking agent at/)).toBeNull();
   rerender(
     <QuestionBanner
       itemId="RCP-12"

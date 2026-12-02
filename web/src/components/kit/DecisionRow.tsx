@@ -55,14 +55,7 @@ export function DecisionRow({
           agent={record.authority === 'agent' ? record.author : undefined}
         />
         {record.authority === 'owner' && (
-          <span
-            className="src"
-            aria-label={
-              record.source_event_seq == null
-                ? 'Owner source unavailable'
-                : `Owner source event ${record.source_event_seq}, version ${record.version}`
-            }
-          >
+          <span className="src">
             {record.source_event_seq == null
               ? 'Source unavailable'
               : `Source event ${record.source_event_seq} · v${record.version}`}

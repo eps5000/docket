@@ -165,7 +165,9 @@ function QuestionDialog({
       initialFocus={() => checkedRef.current}
       footer={
         <>
-          <span className="src q-foot">Coordinator relay and answer delivery are separate.</span>
+          <span className="src q-foot">
+            After sending, check this item for delivery. The coordinator handles the relay.
+          </span>
           <DialogCancel onClick={onClose}>Cancel</DialogCancel>
           <Button type="submit" form={formId} variant="primary" disabled={busy}>
             Send answer

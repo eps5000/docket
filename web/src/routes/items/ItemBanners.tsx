@@ -75,7 +75,7 @@ export function QuestionBanner({
       <Callout tone="ok" className="mb answered">
         You answered: “{question.answer}”.{unread ? ' Answer not yet delivered.' : ''}
         {status?.question_id === question.id && (
-          <div className="src" aria-label="Answer delivery status">
+          <div className="src" role="group" aria-label="Answer delivery status">
             {status.coordinator
               ? `Coordinator: ${status.coordinator}. `
               : 'Coordinator not recorded. '}
@@ -90,9 +90,13 @@ export function QuestionBanner({
                 Answer delivered to the asking agent at{' '}
                 <time dateTime={status.delivered_at}>{formatClock(status.delivered_at)}</time>.
               </>
-            ) : (
-              'Answer delivery to the asking agent has not been recorded.'
-            )}
+            ) : null}
+          </div>
+        )}
+        {unread && (
+          <div className="src">
+            If a successor is offered below, choose one; otherwise no action is needed while the
+            answer awaits delivery.
           </div>
         )}
         {unread && <QuestionSuccessor itemId={itemId} questionId={question.id} />}

@@ -288,11 +288,8 @@ export function DecisionsPanel({
       {itemId && grants.isError && (
         <Callout tone="warn">Typed grants unavailable. Refresh to try again.</Callout>
       )}
-      {itemId && grants.data?.grants.length === 0 && (
-        <p className="src">No active typed grants for this item.</p>
-      )}
       {grants.data && grants.data.grants.length > 0 && (
-        <div aria-label="Typed grants" className="stack1">
+        <div role="group" aria-label="Typed grants" className="stack1">
           <h3>Typed grants</h3>
           {grants.data.grants.map((grant) => (
             <GrantRow key={grant.id} grant={grant} />
@@ -303,24 +300,18 @@ export function DecisionsPanel({
       {itemId && history.isError && (
         <Callout tone="warn">Grant history unavailable. Refresh to try again.</Callout>
       )}
-      {itemId && history.isSuccess && (
-        <div className="stack1" aria-label="Grant history">
+      {itemId && history.isSuccess && historyRows.length > 0 && (
+        <div className="stack1" role="group" aria-label="Grant history">
           <h3>Grant history</h3>
-          {historyRows.length === 0 ? (
-            <p className="src">No confirmed grants recorded for this item.</p>
-          ) : (
-            <>
-              <p className="src">
-                Confirmed grants and their current state. A proposed grant is not saved until you
-                confirm it.
-              </p>
-              <ul className="stack1">
-                {historyRows.map((row) => (
-                  <GrantHistoryView key={row.id} row={row} />
-                ))}
-              </ul>
-            </>
-          )}
+          <p className="src">
+            Confirmed grants and their current state. A proposed grant is not saved until you
+            confirm it.
+          </p>
+          <ul className="stack1">
+            {historyRows.map((row) => (
+              <GrantHistoryView key={row.id} row={row} />
+            ))}
+          </ul>
           {history.hasNextPage && (
             <Button
               variant="ghost"
@@ -661,6 +652,7 @@ function GrantForm({
     <form
       className="decform"
       aria-labelledby={headingId}
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
         if (review) void confirm();
@@ -680,7 +672,7 @@ function GrantForm({
         </Callout>
       )}
       {review ? (
-        <div aria-label="Review typed grant">
+        <div role="group" aria-label="Review typed grant">
           <p>
             Source event {source.source_event_seq} · source version {source.version} · decision{' '}
             {source.id}
@@ -794,7 +786,11 @@ function GrantForm({
           </label>
         </div>
       )}
-      {error && <Callout tone="warn">{error}</Callout>}
+      {error && (
+        <div role="alert">
+          <Callout tone="warn">{error}</Callout>
+        </div>
+      )}
       <div className="row wrap" style={{ justifyContent: 'flex-end', gap: 6 }}>
         <Button type="button" size="sm" onClick={onCancel}>
           Cancel
@@ -804,7 +800,7 @@ function GrantForm({
             Edit grant
           </Button>
         )}
-        <Button type="submit" size="sm" variant="primary" disabled={busy || !valid}>
+        <Button type="submit" size="sm" variant="primary" disabled={busy}>
           {review ? 'Confirm typed grant' : 'Review typed grant'}
         </Button>
       </div>
