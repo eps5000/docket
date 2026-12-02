@@ -1,6 +1,6 @@
 /** Deterministic cleanup of settled Docket work. Host actions stay here. */
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, realpathSync, rmdirSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, rmdirSync } from 'node:fs';
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
 import { verifiedCustody, suspectProcesses } from './orca-audit.mjs';
@@ -470,13 +470,19 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
         }
         const candidate = join(path, name);
         const stat = lstatSync(candidate);
-        if (stat.isSymbolicLink() || containsLink(candidate)) throw new Error('link_bearing_held');
-        if (!stat.isDirectory()) throw new Error('artifact_link');
+        if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('artifact_link');
+        if (!registered) {
+          if (containsLink(candidate)) throw new Error('link_bearing_held');
+          if (readdirSync(candidate).length) throw new Error('nonempty_held');
+        }
         if (!artifactProof(candidate, name, endedAt, root))
           throw new Error('artifact_unknown_content');
         if (registered && (await git(path, ['ls-files', '--cached', '--', name])).length)
           throw new Error('tracked_artifact');
-        removeTreeNoFollow(candidate, root);
+        if (registered) {
+          rmSync(candidate, { recursive: true, force: false });
+          if (existsSync(candidate)) throw new Error('artifact_removal_unverified');
+        } else removeTreeNoFollow(candidate, root);
       }
     },
     rmdir: (path) => rmdirSync(path),
@@ -485,7 +491,6 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
 
 /** Every action is preceded and followed by exact identity reads. Fail closed. */
 export async function cleanup(target, ports, root) {
-  if (target?.path && pathEntry(target.path)?.isSymbolicLink()) return hold('link_bearing_held');
   if (
     !ownedPath(root, target?.path) ||
     !ownedPath(root, target?.repo_path) ||
@@ -493,9 +498,6 @@ export async function cleanup(target, ports, root) {
       resolve(target.repo_path).replaceAll('\\', '/').toLowerCase()
   )
     return hold('outside_worktree_root');
-  if (pathEntry(target.path)?.isDirectory()) {
-    if (containsLink(target.path)) return hold('link_bearing_held');
-  }
   let worker, tree;
   try {
     worker = await ports.worker(target.dispatch_id);
@@ -503,13 +505,6 @@ export async function cleanup(target, ports, root) {
   } catch {
     return hold('unknown_host_state');
   }
-  if (
-    tree?.registered === true &&
-    tree.artifactDirs?.length &&
-    pathEntry(target.path)?.isDirectory() &&
-    readdirSync(target.path).length
-  )
-    return hold('nonempty_held');
   if (tree?.registered === false) {
     if (
       worker?.terminalResource?.releaseState !== 'released' ||
@@ -530,6 +525,7 @@ export async function cleanup(target, ports, root) {
     let folder = ports.folder(target.path);
     const actions = [];
     if (folder === 'nonempty') {
+      if (containsLink(target.path)) return hold('link_bearing_held');
       return hold('nonempty_held');
     }
     if (folder === 'empty') {
