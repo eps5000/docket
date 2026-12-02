@@ -6,7 +6,7 @@
  *   `tools/docket-sync` reads through the host's `gh` login and posts here.
  * - **A new source** adds one entry to `HANDLERS`: its settings, how to check a
  *   record, and how to store it. Records are idempotent by `key`: the same
- *   batch twice changes nothing and records no event.
+ *   batch twice records no new status event (presence may refresh its clock).
  * - **Primary or related.** A PR is primary on a ticket only when its head branch
  *   names that one ticket, as a whole key. A key in its title or body, or a
  *   branch naming several tickets, is only ever related.
@@ -260,6 +260,8 @@ interface IngestCounts {
   accepted: number;
   changed: number;
   ignored: number;
+  /** Presence heartbeat bookkeeping, applied outside the event-guarded write path. */
+  refreshRunIds?: string[];
 }
 
 /** What one source needs on this side. */
@@ -1059,6 +1061,7 @@ const orcaPresenceHandler: SyncHandler<OrcaPresenceRecord> = {
       byRun.set(run.id, [...(byRun.get(run.id) ?? []), record]);
     }
     let changed = 0;
+    const refreshRunIds: string[] = [];
     const update = w.db.sqlite.prepare(
       `UPDATE runs SET orca_presence_at = ?,
          lease_expires_at = CASE WHEN lease_expires_at < ? THEN ? ELSE lease_expires_at END
@@ -1076,8 +1079,12 @@ const orcaPresenceHandler: SyncHandler<OrcaPresenceRecord> = {
         (run.last_signal_kind === 'session' &&
           Date.parse(w.now) - Date.parse(run.last_signal_at) <= config.liveWindowMs);
       const renewed = new Date(Date.parse(w.now) + config.leaseMs).toISOString();
-      update.run(w.now, renewed, renewed, run.id);
-      if (!wasLive) {
+      if (wasLive) {
+        // A continued observation is a heartbeat, not a new run status event.
+        // Apply its freshness after the event-guarded write path has finished.
+        refreshRunIds.push(run.id);
+      } else {
+        update.run(w.now, renewed, renewed, run.id);
         changed += 1;
         w.event({
           type: 'run.status_updated',
@@ -1089,7 +1096,7 @@ const orcaPresenceHandler: SyncHandler<OrcaPresenceRecord> = {
         });
       }
     }
-    return { accepted: records.length, changed, ignored };
+    return { accepted: records.length, changed, ignored, refreshRunIds };
   },
 };
 
@@ -1503,13 +1510,31 @@ export function createSyncService(deps: ServiceDeps): SyncService {
         },
         (w) => handler.ingest(w, records, deps.config),
       );
+      const { refreshRunIds, ...counts } = result;
       const before = parseDetail(sourceRow(write.db, name));
       const now = write.now().toISOString();
       const detail = handler.detail
         ? handler.detail(write.db, records, before, now, deps.config)
         : null;
-      report(write.db, name, body.run, result.accepted, detail, now);
-      return { ...result, ignored: result.ignored + dropped };
+      // Like run signals and source status, repeat presence is freshness
+      // bookkeeping. It must not manufacture an event merely to renew a clock.
+      if (refreshRunIds?.length) {
+        write.db.sqlite
+          .transaction(() => {
+            const renewed = new Date(Date.parse(now) + deps.config.leaseMs).toISOString();
+            const refresh = write.db.sqlite.prepare(
+              `UPDATE runs SET orca_presence_at = ?,
+               lease_expires_at = CASE WHEN lease_expires_at < ? THEN ? ELSE lease_expires_at END
+             WHERE id = ? AND state = 'open'`,
+            );
+            for (const runId of refreshRunIds) refresh.run(now, renewed, renewed, runId);
+            report(write.db, name, body.run, counts.accepted, detail, now);
+          })
+          .immediate();
+      } else {
+        report(write.db, name, body.run, counts.accepted, detail, now);
+      }
+      return { ...counts, ignored: counts.ignored + dropped };
     },
 
     github: (r) => githubSettings(r.db, r.now),
