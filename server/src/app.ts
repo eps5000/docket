@@ -163,6 +163,13 @@ export function createApp(runtime: Runtime, { webRoot }: AppOptions): Hono {
           ? { client: session.client, stream_open: runtime.mcp.hasStream(id) }
           : undefined;
       },
+      agentSessions: () =>
+        runtime.mcp.sessions().map((session) => ({
+          session_id: session.session_id,
+          client: session.client,
+          started_at: session.started_at,
+          stream_open: runtime.mcp.hasStream(session.session_id),
+        })),
       bus: runtime.bus,
       streamKeepAliveMs: runtime.streamKeepAliveMs,
       log: runtime.log,
