@@ -489,6 +489,11 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
       } catch {
         /* Unique commits must be retained. */
       }
+      const dirty =
+        (status ? status.trimEnd().split(/\r?\n/).length : 0) +
+        (artifactOnly ? 0 : ignoredFiles.length);
+      // HEAD already on main has no unique commits even without an upstream.
+      if (unpushed === null && merged && dirty === 0) unpushed = 0;
       return {
         registered: true,
         is_main:
@@ -497,9 +502,7 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
             target.repo_path.replaceAll('\\', '/').toLowerCase(),
         locked: /(?:^|\n)locked(?:\n|$)/.test(row),
         head,
-        dirty:
-          (status ? status.trimEnd().split(/\r?\n/).length : 0) +
-          (artifactOnly ? 0 : ignoredFiles.length),
+        dirty,
         artifactDirs: artifactOnly ? artifactDirs : [],
         unpushed: Number.isInteger(unpushed) && unpushed >= 0 ? unpushed : null,
         merged,
