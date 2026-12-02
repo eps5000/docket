@@ -247,13 +247,6 @@ test('Something else: needs text, then goes as a free-text answer', async ({ own
   await dialog.getByLabel('Your answer').fill('Show both amounts side by side.');
   await dialog.getByRole('button', { name: 'Send answer' }).click();
   await expect(page.locator('.callout.answered')).toContainText('Show both amounts side by side.');
-  const delivered = await codex.call('get_item', { id: 'RCP-16' });
-  expect(
-    (delivered.structured.item as { open_question: { answer: string | null } }).open_question
-      .answer,
-  ).toBe('Show both amounts side by side.');
-  const afterRead = await codex.call('get_item', { id: 'RCP-16' });
-  expect((afterRead.structured.item as { open_question: unknown }).open_question).toBeNull();
   const ownerResponse = await page.request.get('/api/items/RCP-16');
   expect(ownerResponse.ok()).toBe(true);
   const ownerItem = (await ownerResponse.json()) as {
@@ -262,6 +255,17 @@ test('Something else: needs text, then goes as a free-text answer', async ({ own
   const q = ownerItem.item.open_question;
   expect(q.answer).toBe('Show both amounts side by side.');
   expect(q).not.toHaveProperty('choice');
+  const delivered = await codex.call('get_item', { id: 'RCP-16' });
+  expect(
+    (delivered.structured.item as { open_question: { answer: string | null } }).open_question
+      .answer,
+  ).toBe('Show both amounts side by side.');
+  const afterRead = await codex.call('get_item', { id: 'RCP-16' });
+  expect((afterRead.structured.item as { open_question: unknown }).open_question).toBeNull();
+  const ownerAfterRead = await page.request.get('/api/items/RCP-16');
+  expect(
+    ((await ownerAfterRead.json()) as { item: { open_question: unknown } }).item.open_question,
+  ).toBeNull();
 });
 
 test('an older question keeps its inline answer box', async ({ ownerPage: page }) => {
