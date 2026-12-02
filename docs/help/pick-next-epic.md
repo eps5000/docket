@@ -39,7 +39,7 @@ Select a column heading to sort by it. Select it again to reverse the order, and
 
 Epic cards and the epic page say **No outside dependencies**, or **Waits on 2 epics** with their names.
 
-While bugs in an epic are open, its row, card and page also say **Release GF-12 · Waiting on 2 bugs**. Every epic gets its Release during creation. The bugs hold its Release, and the Release belongs to the epic's shaping before it starts. See *Blocker rules and dependencies* for the full gates.
+While bugs in an epic are open, its row, card and page also say so: **Release GF-12 · Waiting on 2 bugs** for an epic with a Release ticket. An epic releases on itself, so new epics have no Release ticket; older epics may still have one. Either way the open bugs hold the release. See *Blocker rules and dependencies* for the full gates.
 
 ## An epic starts only when its tickets are ready
 

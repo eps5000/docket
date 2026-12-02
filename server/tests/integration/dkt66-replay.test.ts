@@ -14,6 +14,7 @@
  * by item: the Release's accept item with `release_accept`, the rest with
  * `set_at_ready`, and nothing is removed.
  */
+import { legacyRelease } from '../release-helpers.js';
 import { RELEASE_ACCEPT_TEXT } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { In } from '../../src/domain/contracts.js';
@@ -58,10 +59,8 @@ describe('the 11-27 replay (guardrails.md G2 test 2)', () => {
       ).id;
 
     const epic = create('Epic', 'Make Orca work custody and cleanup reliable');
-    const release = d.row<{ id: string }>(
-      "SELECT id FROM items WHERE epic_id = ? AND type = 'Release'",
-      epic,
-    ).id;
+    // DKT-151: a legacy Release, as DKT-4 was.
+    const release = legacyRelease(d.server.runtime.write, epic);
     // Before DKT-60 the Release had no accept item from Docket; its producer declared one.
     d.sql.prepare('DELETE FROM hr_items WHERE item_id = ?').run(release);
     d.write(producer, (w, s) =>

@@ -55,7 +55,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   get_digest:
     'One compact snapshot for coordinators: what to start next, bottlenecks, runs, blockers, producer notes, what waits on the owner, problems, leases and the change cursor. Pass cursor for changes only. Read-only.',
   create_item:
-    "Create an item in Inbox or Planning; an Epic also gets its Release. Pass outcome_md, acceptance and shared (part keys or 'none'), or it Needs shaping. To split: split_from with 1-based acceptance positions. An agent's ticket in a started epic lands in Inbox.",
+    "Create an item in Inbox or Planning. Pass outcome_md, acceptance and shared (part keys or 'none'), or it Needs shaping. To split: split_from with 1-based acceptance positions. An agent's ticket in a started epic lands in Inbox.",
   update_item:
     "Edit an item's fields; pass expected_version. Status: set_status; plan: set_plan. known_gaps: what implementation will settle. producer: record yourself on an Epic. move_acceptance: move lines set at Ready. midflight_reason, midflight_note: why it joined a started epic. postmortem: an Epic's, at its Release.",
   set_status:

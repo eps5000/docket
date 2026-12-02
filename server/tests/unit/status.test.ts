@@ -2,7 +2,7 @@
  * Status transitions (BUILD_SPEC §5.1; FR-003 to FR-005; tasks.md T064).
  * Every guard runs in the domain layer, inside the mutation's transaction.
  */
-import type { ItemSummary, Status } from '@docket/shared';
+import type { ErrorCode, ItemSummary, Status } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Actor } from '../../src/domain/write.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
@@ -13,7 +13,7 @@ import {
   forceStatus,
   readinessPass,
   startDomain,
-  withoutRelease,
+  emptyPostmortem,
   type Domain,
 } from '../us1-helpers.js';
 
@@ -59,7 +59,7 @@ function move(id: string, status: Status, actor: Actor = claude, reason?: string
   return d.write(actor, (w, s) => s.items.setStatus(w, { id, status, reason }));
 }
 
-function moveFails(id: string, status: Status, code = 'validation' as const, reason?: string) {
+function moveFails(id: string, status: Status, code: ErrorCode = 'validation', reason?: string) {
   return d.fails(claude, (w, s) => s.items.setStatus(w, { id, status, reason }), code);
 }
 
@@ -278,17 +278,16 @@ describe('the Done gate (decision 13)', () => {
 describe('epics (FR-005)', () => {
   it('reach Done only when every child is Done or Canceled, naming the open ones', () => {
     const { id: epic } = create('Epic', { type: 'Epic' });
-    // Decision 67: as before every epic had a Release (b84-release covers closing with one).
-    withoutRelease(d, epic);
+    // DKT-151: the epic releases on itself, so its release gates name the open children.
     const a = create('Child A', { epic }).id;
     const b = create('Child B', { epic }).id;
     forceStatus(d, epic, 'progress');
-    const err = moveFails(epic, 'done');
-    expect(err.message).toContain(a);
-    expect(err.message).toContain(b);
+    const err = moveFails(epic, 'done', 'release_gates');
+    expect(err.message).toContain(`2 tickets still open: ${a}, ${b}`);
 
     move(a, 'canceled', claude, 'Dropped.');
     forceStatus(d, b, 'done');
+    emptyPostmortem(d, epic);
     expect(move(epic, 'done').status).toBe('done');
   });
 

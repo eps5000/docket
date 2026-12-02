@@ -118,7 +118,7 @@ describe('Start planning (FR-001, FR-002)', () => {
         picked_up_at: null,
       },
       readiness: null,
-      tickets: { ready: 0, total: 1 },
+      tickets: { ready: 0, total: 0 },
     });
     const [requested] = events('epic.planning_requested', id);
     expect(requested).toMatchObject({ actor_kind: 'owner' });
@@ -202,7 +202,7 @@ describe('Start planning (FR-001, FR-002)', () => {
     expect(r.status).toBe(400);
     expect(r.body.error.details).toMatchObject({ status: 'ready' });
     expect((await planning(ready)).state).toBe('planned');
-    const ticket = await request('RCP-31');
+    const ticket = await request('RCP-16');
     expect(ticket.status).toBe(400);
     const id = epic();
     const stale = await call('POST', `/api/items/${id}/planning-request`, {

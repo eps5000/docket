@@ -117,11 +117,8 @@ function startedEpic() {
   d.clock.advance(60_000);
   return { epic, first };
 }
-const releaseItem = (epic: string) => ({
-  id: d.row<{ id: string }>("SELECT id FROM items WHERE epic_id = ? AND type = 'Release'", epic).id,
-  epic_id: epic,
-  type: 'Release' as const,
-});
+/** DKT-151: a new epic releases on itself, so the gates run on the epic. */
+const releaseItem = (epic: string) => ({ id: epic, epic_id: null, type: 'Epic' as const });
 const pmGate = (epic: string) =>
   releaseGates(d.server.runtime.db, releaseItem(epic)).find(
     (g) => g.gate === 'postmortem_incomplete',
@@ -285,10 +282,9 @@ describe('the Release gate postmortem_incomplete (FR-404, feedback-loop test 5)'
     );
   });
 
-  it('refuses the Release move with release_gates naming the gate', () => {
+  it('refuses the release move with release_gates naming the gate', () => {
     const { epic } = startedEpic();
     const { id } = releaseItem(epic);
-    forceStatus(d, id, 'progress');
     const err = refusal(() =>
       d.write(OWNER, (w, s) => s.items.setStatus(w, { id, status: 'done', reason: 'synthetic' })),
     );
