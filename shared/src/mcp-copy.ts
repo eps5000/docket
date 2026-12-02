@@ -43,7 +43,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   search_items:
     'Find items. Filters: ready_to_start (what you may start), resumable (resume it), blocked, waiting_for_review, mine, deferred_review. Combine with project, status, type, label, epic or text.',
   get_item:
-    "Get one item: description, acceptance, blockers, checklist, runs, question and answer, owner notes, documents, packets, activity. Notes and answers arrive once: read them now. view 'summary' for status only.",
+    "Get an item; deliver notes and answers once. Read planning text with document_name and document_offset; view 'summary' for status only.",
   get_context:
     "Everything needed to work on an item: outcome, acceptance, decisions to follow, briefs, blockers, workflow notes, planning documents, the last review's notes. Sized to a budget. Read-only.",
   dependency_subgraph:

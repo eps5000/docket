@@ -170,7 +170,17 @@ const INPUTS: Record<string, [string[], string[]]> = {
       'limit',
     ],
   ],
-  get_item: [['id'], ['view', 'fields', 'agent_label', 'coordinator_dispatch_id']],
+  get_item: [
+    ['id'],
+    [
+      'view',
+      'fields',
+      'document_name',
+      'document_offset',
+      'agent_label',
+      'coordinator_dispatch_id',
+    ],
+  ],
   get_context: [['id'], ['budget']],
   dependency_subgraph: [['id'], ['depth', 'direction', 'delay_days']],
   deferred_reviews: [[], ['project', 'cursor', 'limit']],
@@ -477,6 +487,7 @@ const OUTPUTS: Record<string, string[]> = {
 
 /** Optional result fields, from the §5 Output lines (decisions 36 and 39: what's held). */
 const OPTIONAL_OUTPUTS: Record<string, string[]> = {
+  get_item: ['document_text'],
   get_digest: [
     'paused',
     'agent_files_update',

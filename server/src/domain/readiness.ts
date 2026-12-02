@@ -59,7 +59,11 @@ export function readinessTargets(
 ): { result: ReadinessResult; label: string; tickets: ItemRow[] } | null {
   if (input.readiness === undefined) {
     if (input.tickets !== undefined)
-      throw invalid('tickets', 'tickets goes with readiness: pass or gaps.', 'needs readiness');
+      throw invalid(
+        'tickets',
+        'Omit tickets for a handoff note. Only a read-only readiness verifier passes tickets with readiness: pass or gaps.',
+        'omit tickets, or add readiness: pass or gaps after verification',
+      );
     return null;
   }
   const label = callerLabel(w.db, w.actor);

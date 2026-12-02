@@ -885,7 +885,7 @@ export function assemble(
   if (room && full.docs.length > 0) {
     pending.delete('docs');
     const names = (from: number) =>
-      `${plural(full.docs.length - from, 'more planning doc')}; read them with get_item`;
+      `${plural(full.docs.length - from, 'more planning doc')}; read with get_item document_name`;
     const docs: Doc[] = [];
     b.planning_docs = docs;
     for (let i = 0; i < full.docs.length; i++) {
