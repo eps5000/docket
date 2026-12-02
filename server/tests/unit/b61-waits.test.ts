@@ -89,7 +89,7 @@ const split = (actor: Actor, id: string, extra: Partial<SplitInput>) =>
       ...extra,
     }),
   );
-/** A pre-DKT-36 question without a run, retained to cover withdrawal of old records. */
+/** A pre-DKT-36 question without a run or MCP session, retained to cover old-record withdrawal. */
 const askUnowned = (id: string) =>
   d.write(coordinator, (w) => {
     const question_id = newId('q', d.clock.now().getTime());

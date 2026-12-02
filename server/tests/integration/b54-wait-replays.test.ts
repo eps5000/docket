@@ -281,8 +281,8 @@ describe('the five-hour stall, replayed (decision 45)', () => {
     expect(events('run.wait_cleared', gf229)).toEqual([]);
     expect(context(gf229).wait?.waited_since).toBe('2026-11-22T21:14:27.000Z');
 
-    // Replay a historical Planning question without a run: the owner now has
-    // something to answer. New questions must carry an authenticated run.
+    // Replay a historical Planning question without a run or session binding:
+    // the owner now has something to answer. A new no-claim ask binds its MCP session.
     at('2026-11-22T21:40:00.000Z');
     const question_id = 'q_legacy_prerequisite';
     d.write(planner, (w) => {

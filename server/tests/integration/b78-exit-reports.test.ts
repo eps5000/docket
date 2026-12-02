@@ -86,7 +86,7 @@ const finishedPartly = (title = 'Synthetic export ticket', item?: string) => {
   );
   return { id, run };
 };
-/** Replay a historical runless question to test how partial exits settle. */
+/** Replay a historical runless question without an MCP session to test partial exits. */
 const legacyAsk = (id: string) =>
   d.write(producer, (w) => {
     const question_id = 'q_legacy_exit';

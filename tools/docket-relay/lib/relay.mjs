@@ -332,21 +332,19 @@ export function createRelay({
     const partial = genuine.some((event) => event.kinds.includes('partial'));
     const currentLead = liveLead(detail.runs);
     const relayRun = relayEvent?.run_id
-      ? detail.runs.find((run) => run.run_id === relayEvent.run_id && run.is_lead === true)
+      ? detail.runs.find((run) => run.run_id === relayEvent.run_id)
       : null;
     if (relayEvent?.run_id && !relayRun) {
-      enterHold('answer_relay_run_missing');
+      // The item read caps ended runs. Never guess the recipient from a later
+      // lead, and do not stop unrelated batches when this run is out of view.
+      undeliver(batch, [relayEvent], 'answer_relay_run_missing');
       return null;
     }
     // Decision 61: a partial exit goes to the producer of the run that left it, live or ended.
     const lead = relayEvent
-      ? (relayRun ?? currentLead)
+      ? relayRun
       : ((partial ? partialLead(detail.runs) : null) ?? currentLead);
     if (!lead) {
-      if (relayEvent?.run_id) {
-        enterHold('answer_relay_run_missing');
-        return null;
-      }
       s.counters.no_live_lead += 1;
       log('no_live_lead', { item, kinds: kindsOf(genuine) });
       settle(batch, events);

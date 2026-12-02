@@ -176,8 +176,8 @@ describe('Blocked, and why', () => {
       on: blocker,
       text: `${blocker} needs an owner decision nobody has asked for`,
     });
-    // Historical Planning questions can still clear this wait, though new ones
-    // require an authenticated asking run for answer delivery.
+    // Historical Planning questions can still clear this wait. New no-claim
+    // questions bind the asking MCP session for private answer delivery.
     d.write(planner, (w) => {
       w.insert('questions', {
         id: 'q_legacy_scope',

@@ -508,6 +508,80 @@ describe('docket-relay on the real server', () => {
     expect((await detail('RCP-17')).answer_unread).toBe(false);
   });
 
+  it('routes a child-run answer to that child run’s recorded coordinator', async () => {
+    h = await startHarness();
+    const parent = await claim();
+    const child = expectOk(
+      await h.call('start_run', {
+        id: 'RCP-17',
+        parent_run_id: parent.structured.run_id,
+        agent_label: 'child-worker',
+        orchestrator: {
+          name: 'child-coordinator',
+          dispatch_id: 'ctx_child1',
+          run_id: 'run_childhome1',
+          session_id: coordinatorSessionId,
+        },
+      }),
+    );
+    const sent: Sent[] = [];
+    const relay = makeRelay(sent);
+    await relay.pollOnce(undefined, 0);
+    const asked = expectOk(
+      await h.call('ask_owner', {
+        id: 'RCP-17',
+        run_id: child.structured.run_id,
+        ...askForm('Which unit?'),
+      }),
+    );
+    await api('POST', '/api/items/RCP-17/answer', {
+      question_id: asked.structured.question_id,
+      text: SECRET,
+    });
+    await step(relay);
+    expect(relay.state.hold).toBeNull();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body).toContain(`Docket run ${child.structured.run_id}`);
+    expect(sent[0]!.body).toContain('dispatch ctx_child1');
+    expect(sent[0]!.body).not.toContain(`Docket run ${parent.structured.run_id}`);
+    expect(JSON.stringify(sent)).not.toContain(SECRET);
+    expect((await detail('RCP-17')).answer_unread).toBe(true);
+  });
+
+  it('undelivers one answer when its ended asking run falls outside the item run list', async () => {
+    h = await startHarness();
+    const claimed = await claim();
+    const sent: Sent[] = [];
+    const relay = makeRelay(sent);
+    await relay.pollOnce(undefined, 0);
+    const asked = expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which unit?') }));
+    const sql = h.server.runtime.db.sqlite;
+    sql.prepare("UPDATE runs SET state = 'finished' WHERE id = ?").run(claimed.structured.run_id);
+    const addEnded = sql.prepare(
+      `INSERT INTO runs (id, item_id, client, is_lead, state, last_signal_at,
+         last_signal_kind, created_at, updated_at)
+       VALUES (?, 'RCP-17', 'claude', 1, 'finished', ?, 'session', ?, ?)`,
+    );
+    for (let n = 0; n < 6; n += 1) {
+      h.server.clock.advance(1_000);
+      const at = h.server.clock.now().toISOString();
+      addEnded.run(`run_later${n}`, at, at, at);
+    }
+    await api('POST', '/api/items/RCP-17/answer', {
+      question_id: asked.structured.question_id,
+      text: SECRET,
+    });
+    const shown = await detail('RCP-17');
+    expect(shown.item.runs).toHaveLength(5);
+    await step(relay);
+    expect(sent).toEqual([]);
+    expect(relay.state.hold).toBeNull();
+    expect(relay.state.undelivered).toContainEqual(
+      expect.objectContaining({ reason: 'answer_relay_run_missing', item: 'RCP-17' }),
+    );
+    expect((await detail('RCP-17')).answer_unread).toBe(true);
+  });
+
   it('wakes the recorded coordinator after the asking run ended, without reading the answer', async () => {
     h = await startHarness();
     const claimed = await claim();
