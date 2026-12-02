@@ -219,7 +219,7 @@ export function cleanupDetail(db: Db): CleanupDetail {
 
 export function currentCleanupRecord(
   record: ResourceCleanupRecord,
-  targets: ReadonlyMap<string, CleanupTarget>,
+  targets: ReadonlyMap<string, Pick<CleanupTarget, 'item_id' | 'dispatch_id' | 'path'>>,
   now: string,
 ): boolean {
   const target = targets.get(record.key);

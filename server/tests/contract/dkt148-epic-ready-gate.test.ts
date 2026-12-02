@@ -49,8 +49,11 @@ describe('DKT-148 epic Ready and start gates over MCP', () => {
       );
       expect(refused.message).toContain('Only the owner moves an epic to Ready');
       expect(status(epic)).toBe('planning');
-      owner((w) => h.server.runtime.services.items.setStatus(w, { id: epic, status: 'ready' }));
-      expect(status(epic)).toBe('ready');
+      // DKT-188: the owner is the authority, but the planning evidence still holds the move.
+      expect(() =>
+        owner((w) => h.server.runtime.services.items.setStatus(w, { id: epic, status: 'ready' })),
+      ).toThrow(/Clarified spec/);
+      expect(status(epic)).toBe('planning');
     },
   );
 

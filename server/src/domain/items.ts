@@ -107,6 +107,7 @@ import { typeInfoOf } from './ticket-types.js';
 import { clearShaping, markIfUnshaped, ownerShapingRequest } from './shaping.js';
 import { assertEpicTriaged, setMidflightReason } from './midflight.js';
 import { assertReadyAllowed, midflightStatus } from './readiness.js';
+import { assertEpicPlanningReady } from './epic-planning.js';
 import { setPostmortem } from './postmortem.js';
 
 /** Fields that write their own event: sent alone, they write no `item.updated`. */
@@ -817,6 +818,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           );
         }
         // The Ready gate (decision 36): undeclared items need the owner's reason.
+        if (to === 'ready' && before.type === 'Epic') assertEpicPlanningReady(w, before);
         if (to === 'ready' && !input.override_reason) assertReadyGate(w.db, before, true);
         // Decision 58: open known gaps move to Ready only with the owner's approval.
         if (to === 'ready' && !gapsCleared(gapsOf(w.db, before.id))) {
@@ -985,6 +987,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       if (from === 'planning' && to === 'ready') {
         // DKT-148: the owner's epic Ready decision precedes ticket gap handling.
         if (item.type === 'Epic') assertReadyAllowed(w, item);
+        if (item.type === 'Epic') assertEpicPlanningReady(w, item);
         assertReadyGate(w.db, item);
         // Decision 58: open known gaps need the owner's approval; the refusal asks for it.
         if (w.actor.kind !== 'owner') assertGapsApproved(w, item);
@@ -1290,15 +1293,14 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       if (!label) {
         throw new ToolError('not_found', `No label #${input.name} in ${input.project}.`);
       }
-      const ids = (
-        w.db.sqlite
-          .prepare(
-            `SELECT i.id FROM items i JOIN item_labels il ON il.item_id = i.id
+      const matches = w.db.sqlite
+        .prepare(
+          `SELECT i.id, i.type FROM items i JOIN item_labels il ON il.item_id = i.id
              WHERE il.label_id = ? AND i.status = 'planning' AND i.archived_at IS NULL
              ORDER BY CAST(substr(i.id, instr(i.id, '-') + 1) AS INTEGER)`,
-          )
-          .all(label.id) as { id: string }[]
-      ).map((r) => r.id);
+        )
+        .all(label.id) as { id: string; type: string }[];
+      const ids = matches.map((r) => r.id);
       if (ids.length === 0) {
         throw new ToolError('validation', `Nothing with #${input.name} is in Planning.`);
       }
@@ -1319,6 +1321,11 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           `${gapped.join(', ')} ${gapped.length === 1 ? 'has' : 'have'} open known gaps. Approve them on ${gapped.length === 1 ? 'its' : 'each'} item page, or shape them first.`,
           { details: { items: gapped } },
         );
+      }
+      // The label action is another owner route into Ready. Check every epic
+      // before writing any item so a mixed label moves atomically or refuses.
+      for (const match of matches) {
+        if (match.type === 'Epic') assertEpicPlanningReady(w, requireItem(w.db, match.id));
       }
       for (const id of ids) {
         const inverse = w.update('items', id, {

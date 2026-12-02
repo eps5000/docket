@@ -116,6 +116,9 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
         data: {
           text: input.text,
           ...(input.to === 'producer' ? { to: 'producer' } : {}),
+          ...(input.to === 'producer' && w.actor.session_id
+            ? { author_session: sessionFingerprint(w.actor.session_id) }
+            : {}),
           ...(readiness
             ? {
                 readiness: readiness.result,

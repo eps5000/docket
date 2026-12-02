@@ -43,14 +43,15 @@ beforeEach(async () => {
 afterEach(() => h.close());
 
 describe('epics release on themselves (DKT-151 FR-008, FR-009)', () => {
-  it('a new epic has no Release, is made Ready by the owner and starts with its first ticket', async () => {
+  it('a new epic has no Release and starts with its first ticket once Ready', async () => {
     const epic = await create('Epic');
     expect(
       sql().prepare("SELECT id FROM items WHERE epic_id = ? AND type = 'Release'").all(epic),
     ).toEqual([]);
     const ticket = await create('Implementation', { epic });
     owner((w) => h.server.runtime.services.items.setStatus(w, { id: ticket, status: 'ready' }));
-    owner((w) => h.server.runtime.services.items.setStatus(w, { id: epic, status: 'ready' }));
+    // This test begins after planning; DKT-188 checks the owner's Ready gate separately.
+    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);
     expect(status(epic)).toBe('ready');
     expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'dkt154-implementer' }));
     expect(status(ticket)).toBe('progress');

@@ -155,6 +155,31 @@ describe('DKT-151 SC-002 epic journey', () => {
       expectOk(await h.call('set_status', { id, status: 'ready', run_id: producer }));
       expect(status(id)).toBe('ready');
     }
+    // DKT-188: the epic verifier certifies the final ticket versions.
+    const finalVerifier = expectOk(
+      await h.call(
+        'start_run',
+        {
+          id: epic,
+          parent_run_id: producer,
+          agent_label: 'journey-verifier-final',
+        },
+        h.b,
+      ),
+    ).structured.run_id as string;
+    expectOk(
+      await h.call(
+        'add_note',
+        {
+          id: epic,
+          run_id: finalVerifier,
+          text: 'Final Ready versions checked.',
+          readiness: 'pass',
+          tickets: ticketIds,
+        },
+        h.b,
+      ),
+    );
 
     const beforeRefusedClaim = runs();
     const refused = expectToolError(

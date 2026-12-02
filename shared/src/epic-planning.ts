@@ -12,8 +12,9 @@
  * - **Withdraw.** The owner withdraws a request nobody has picked up
  *   (`epic.planning_request_withdrawn`); undo reverses the request itself.
  * - **On the page.** The epic's Planning section shows the request or lead,
- *   the planning documents, the epic's work steps, the latest readiness result
- *   recorded on the epic and how many tickets are Ready (`epic_planning`).
+ *   the planning documents, four computed planning steps, the latest readiness
+ *   result and how many tickets are Ready (`epic_planning`). Work steps stay on
+ *   the epic's separate Checklist tab.
  */
 import { z } from 'zod';
 
@@ -57,6 +58,16 @@ export const epicReadinessResultSchema = z.object({
 });
 export type EpicReadinessResult = z.infer<typeof epicReadinessResultSchema>;
 
+/** Fixed planning milestones, computed by Docket rather than edited as work steps. */
+export const epicPlanningStepSchema = z.object({
+  key: z.enum(['clarified_spec', 'technical_plan', 'ticket_breakdown', 'verification']),
+  title: z.string(),
+  state: z.enum(['done', 'current', 'todo', 'blocked']),
+  evidence: z.string(),
+  by: z.string().nullable(),
+});
+export type EpicPlanningStep = z.infer<typeof epicPlanningStepSchema>;
+
 /** `epic_planning` on an epic's item detail (UI API). */
 export const epicPlanningSchema = z.object({
   state: z.enum(EPIC_PLANNING_STATES),
@@ -65,6 +76,7 @@ export const epicPlanningSchema = z.object({
   /** Whether *Start planning* is offered: Inbox or Planning, no lead, no request waiting. */
   can_request: z.boolean(),
   readiness: epicReadinessResultSchema.nullable(),
+  steps: z.array(epicPlanningStepSchema).length(4),
   /** "n of N tickets Ready": tickets at least Ready, of those not canceled. */
   tickets: z.object({ ready: z.number().int(), total: z.number().int() }),
 });

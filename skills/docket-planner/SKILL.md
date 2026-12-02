@@ -75,7 +75,7 @@ Use `../docket-producer/references/release.md` for every ticket, including a Rel
 
 ## 5. Planning documents and decisions
 
-- **Planning an epic:** after the owner's Start planning request, the producer claims the epic and starts a planner child run there. Put the spec, clarify, plan, breakdown and readiness hand-off in the epic's checklist; read those four gated references in order, then hand the readiness check to a verifier who did not plan it. A single added ticket needs the breakdown reference. Planning docs use `put_document { item_id: <epic>, kind: "planning" }` (`spec.md`, `plan.md`); uploading again makes a new version.
+- **Planning an epic:** after Start planning, the producer claims the epic and starts a planner child run. Read the four gated references in order, then hand readiness to a verifier who did not plan it. Docket computes four planning steps; the epic checklist holds work steps. Put `spec.md` and `plan.md` on the epic as planning documents.
 - **Conventions:** record conventions that the epic's workers must share (units, API shapes, naming) with `publish_decision`, scoped to the epic or label. That way every worker gets them through `get_context`.
 
 **Forecast decisions while shaping.** In the planning document, separate the owner's expected outcomes, constraints and review points from choices the agents may make to reach them. Read the owner-expectations reference when shaping a new goal or when the approved boundary is unclear. Ask about genuine gaps and record the answer; don't turn every predicted choice into a question.

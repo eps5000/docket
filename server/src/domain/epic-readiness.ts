@@ -36,6 +36,7 @@ import {
 import type { Db } from '../db/client.js';
 import type { ServiceDeps } from './contracts.js';
 import { assertDesignCleared } from './design-review.js';
+import { assertEpicPlanningReady } from './epic-planning.js';
 import { newId } from './ids.js';
 import {
   activeLead,
@@ -345,6 +346,8 @@ export function approveGaps(
       { details: { status: item.status } },
     );
   }
+  const moved = opts.move && hasDeclared(w.db, item.id);
+  if (moved && item.type === 'Epic') assertEpicPlanningReady(w, item);
   const record = deps.services().decisions.publish(w, {
     project: item.project_key,
     scope: { kind: 'item', id: item.id },
@@ -356,7 +359,6 @@ export function approveGaps(
     ...(opts.note ? { rationale: clip(opts.note, LIMITS.rationale_md) } : {}),
   });
   const approved = { decision_id: record.id, at: w.now };
-  const moved = opts.move && hasDeclared(w.db, item.id);
   const set: Record<string, unknown> = { known_gaps: { ...gaps, approved } };
   if (moved) {
     Object.assign(set, { status: 'ready' }, clearShaping(w.db, item.id), readySnapshot(w, item.id));

@@ -1,25 +1,21 @@
 import { useId, useState } from 'react';
-import { Link } from 'react-router';
 import {
   PLANNING_NOTE_MAX,
   type EpicPlanning as Planning,
   type ItemDetailResponse,
-  type WorkStepState,
 } from '@docket/shared';
 import { Button, Section } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { formatAge, isoTitle } from '../../lib/format';
-import { paths } from '../../lib/paths';
 import { runOwnerMutation, showToast } from '../../lib/undo';
 import { DocumentList } from './details/DocumentsSection';
 
-const STEP_WORDS: Record<WorkStepState, string> = {
+const STEP_WORDS: Record<Planning['steps'][number]['state'], string> = {
   done: 'Done',
   current: 'Current',
   todo: 'To do',
   blocked: 'Blocked',
-  skipped: 'Skipped',
 };
 
 /**
@@ -27,9 +23,9 @@ const STEP_WORDS: Record<WorkStepState, string> = {
  * §5.52), first on its Details tab. Unplanned: "This epic hasn't been planned
  * yet." with *Start planning* and an optional note for the producer.
  * Requested: who asked and when, "waiting for a producer", and *Withdraw*.
- * Then: who leads the planning, the planning documents with versions, the
- * epic's own work steps, the latest readiness result recorded on the epic and
- * "n of N tickets Ready". Starting planning records a request; Docket starts
+ * Then: who leads the planning, the planning documents with versions, and
+ * four fixed, computed steps. The epic's work steps stay on Checklist. Starting
+ * planning records a request; Docket starts
  * no agent. Words, never colour alone.
  */
 export function EpicPlanning({ data }: { data: ItemDetailResponse }) {
@@ -46,7 +42,7 @@ export function EpicPlanning({ data }: { data: ItemDetailResponse }) {
 }
 
 function summaryText(data: ItemDetailResponse, p: Planning): string {
-  const ready = `${p.tickets.ready} of ${p.tickets.total} tickets Ready`;
+  const ready = `${p.steps.filter((step) => step.state === 'done').length} of 4 planning steps complete`;
   switch (p.state) {
     case 'unplanned':
       return 'Not planned yet';
@@ -199,14 +195,10 @@ function WithdrawButton({ data }: { data: ItemDetailResponse }) {
   );
 }
 
-/** Documents, steps, readiness and ticket readiness: what planning has produced so far. */
+/** Documents and four computed planning steps. */
 function PlanningBody({ data, planning }: { data: ItemDetailResponse; planning: Planning }) {
   const docs = data.item.documents.filter((d) => d.kind === 'planning');
-  const steps = data.item.checklist.work;
-  const r = planning.readiness;
-  if (planning.state === 'unplanned' || planning.state === 'requested') {
-    if (docs.length === 0 && steps.length === 0) return null;
-  }
+  const steps = planning.steps;
   return (
     <>
       <h4 className="epicplan-h">Planning documents</h4>
@@ -218,45 +210,15 @@ function PlanningBody({ data, planning }: { data: ItemDetailResponse; planning: 
         </p>
       )}
       <h4 className="epicplan-h">Planning steps</h4>
-      {steps.length > 0 ? (
-        <ol className="epicplan-steps" data-planning-steps="">
-          {steps.map((s) => (
-            <li key={s.id} data-step-state={s.state}>
-              <span className="src">{STEP_WORDS[s.state]}:</span> {s.text}
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p className="src">The producer hasn’t set a plan on the epic yet.</p>
-      )}
-      <h4 className="epicplan-h">Readiness</h4>
-      {r ? (
-        <p data-planning-readiness={r.result}>
-          {r.result === 'pass' ? 'Passed' : 'Gaps found'} by <b>{r.label}</b>{' '}
-          <span title={isoTitle(r.at)}>{formatAge(r.at)} ago</span> for{' '}
-          {r.tickets.map((t, i) => (
-            <span key={t.id}>
-              {i > 0 && ', '}
-              <Link to={paths.item(t.id)} className="mono">
-                {t.id}
-              </Link>{' '}
-              v{t.version}
-              {!t.current && ' (changed since)'}
-            </span>
-          ))}
-          .
-        </p>
-      ) : (
-        <p className="src" data-planning-readiness="none">
-          No readiness check recorded on this epic yet.
-        </p>
-      )}
-      <p data-planning-tickets="">
-        <b>
-          {planning.tickets.ready} of {planning.tickets.total}
-        </b>{' '}
-        tickets Ready
-      </p>
+      <ol className="epicplan-steps" data-planning-steps="">
+        {steps.map((s) => (
+          <li key={s.key} data-planning-step={s.key} data-step-state={s.state}>
+            <span className="src">{STEP_WORDS[s.state]}:</span> <b>{s.title}</b>
+            <span className="src"> · {s.evidence}</span>
+            {s.by && <span className="src"> · {s.by} working</span>}
+          </li>
+        ))}
+      </ol>
     </>
   );
 }

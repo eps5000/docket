@@ -119,6 +119,7 @@ export const forYouRowSchema = z.discriminatedUnion('kind', [
     item_id: z.string(),
     title: z.string(),
     project: z.string(),
+    item_type: z.string().optional(),
     question_id: z.string(),
     /** The live asking run; older questions may have no recoverable recipient. */
     run_id: z.string().nullable().optional(),
