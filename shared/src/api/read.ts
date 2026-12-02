@@ -65,6 +65,14 @@ import {
 
 export const bootstrapResponse = jsonResponse({
   server_version: z.string(),
+  /** Additive signal: older servers omit it, so host helpers send the older sync shape. */
+  sync_capabilities: z
+    .object({
+      github_workflow_details: z.boolean(),
+      github_delivery_ci: z.boolean(),
+      usage_run_metadata: z.boolean(),
+    })
+    .optional(),
   server_time: z.string(),
   projects: z.array(projectSchema),
   labels: z.array(labelSchema),

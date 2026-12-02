@@ -68,11 +68,26 @@ export function createDocket({ baseUrl, fetchImpl = fetch }) {
   };
 
   return {
-    /** Read the running server's version for every CI/usage pass, including after replacement. */
+    /** A positive signal is required for newer fields; old servers omit it. */
     async syncCapabilities({ signal } = {}) {
-      const boot = await get('/api/bootstrap', { signal });
-      if (typeof boot?.server_version !== 'string') throw new DocketError('bad_response');
-      return capabilitiesForVersion(boot.server_version);
+      try {
+        const boot = await get('/api/bootstrap', { signal });
+        const advertised = boot?.sync_capabilities;
+        return {
+          githubCiFields: advertised?.github_workflow_details === true,
+          githubDeliveryCi: advertised?.github_delivery_ci === true,
+          usageRunMetadata: advertised?.usage_run_metadata === true,
+          ...(!advertised ? { reason: 'server_capability_absent' } : {}),
+        };
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        return {
+          githubCiFields: false,
+          githubDeliveryCi: false,
+          usageRunMetadata: false,
+          reason: 'capability_read_failed',
+        };
+      }
     },
 
     /** The source's `{ settings, status }`, or null when this Docket doesn't know it. */
@@ -100,23 +115,5 @@ export function createDocket({ baseUrl, fetchImpl = fetch }) {
     },
 
     reader: () => ({ get }),
-  };
-}
-
-/** Main builds before these revisions lacked the strict sync fields. Unknown versions fail closed. */
-export function capabilitiesForVersion(version) {
-  const match = /^([0-9]+)\.([0-9]+)\.([0-9]+)(?:-dev\.([0-9]+)(?:\+g[0-9a-f]+)?)?$/.exec(version);
-  if (!match) throw new DocketError('unsupported_version');
-  const [, majorText, minorText, patchText, devText] = match;
-  const [major, minor, patch] = [majorText, minorText, patchText].map(Number);
-  const stable = devText === undefined;
-  const dev = stable ? 0 : Number(devText);
-  if (major === 0 && (minor < 3 || (minor === 3 && patch === 0 && !stable)))
-    throw new DocketError('unsupported_version');
-  const nextRelease = major > 0 || minor > 3 || (minor === 3 && patch > 1);
-  const currentRelease = major === 0 && minor === 3 && patch === 1;
-  return {
-    usageRunMetadata: nextRelease || (currentRelease && (stable || dev >= 79)),
-    githubCiFields: nextRelease || (currentRelease && (stable || dev >= 86)),
   };
 }

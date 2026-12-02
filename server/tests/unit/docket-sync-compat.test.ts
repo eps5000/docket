@@ -10,7 +10,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const tool = (file: string) =>
   import(/* @vite-ignore */ pathToFileURL(join(root, 'tools/docket-sync/lib', file)).href);
 const { createRunner } = await tool('runner.mjs');
-const { capabilitiesForVersion } = await tool('docket.mjs');
+const { createDocket } = await tool('docket.mjs');
 const { openStore } = await tool('store.mjs');
 
 const iso = z.iso.datetime({ offset: true });
@@ -87,8 +87,20 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('docket-sync against the 19403f9 contract', () => {
-  it('reads a version and sends old PRs without newer CI fields, then sends full records after a server change', async () => {
-    let version = '0.3.0'; // release.json at 19403f9
+  it('requires a positive capability signal before sending newer PR fields', async () => {
+    let version = '0.2.1-dev.28+g19403f9'; // Observed installed 19403f9 image.
+    let advertised: Record<string, boolean> | null = null;
+    const probe = createDocket({
+      baseUrl: 'http://127.0.0.1:7420',
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            server_version: version,
+            ...(advertised ? { sync_capabilities: advertised } : {}),
+          }),
+          { headers: { 'content-type': 'application/json' } },
+        ),
+    });
     const posted: unknown[] = [];
     const accepted: number[] = [];
     const store = openStore(dir);
@@ -103,13 +115,12 @@ describe('docket-sync against the 19403f9 contract', () => {
     };
     const docket = {
       readSource: async () => ({ settings: {} }),
-      syncCapabilities: async () => capabilitiesForVersion(version),
+      syncCapabilities: probe.syncCapabilities,
       post: async (_name: string, body: { records: unknown[] }) => {
         posted.push(...body.records);
-        const count =
-          version === '0.3.0'
-            ? body.records.filter((record) => oldPr.safeParse(record).success).length
-            : body.records.length;
+        const count = !advertised
+          ? body.records.filter((record) => oldPr.safeParse(record).success).length
+          : body.records.length;
         accepted.push(count);
         return { accepted: count, changed: count, ignored: body.records.length - count };
       },
@@ -123,14 +134,25 @@ describe('docket-sync against the 19403f9 contract', () => {
     expect(store.source('github').state).toEqual({ n: 1 });
 
     version = '0.3.1-dev.98+g7ab3f85';
+    advertised = {
+      github_workflow_details: true,
+      github_delivery_ci: false,
+      usage_run_metadata: true,
+    };
     expect(await runner.once()).toEqual({ github: 'ran' });
     expect(accepted).toEqual([1, 1]);
-    expect(posted[1]).toHaveProperty('delivery_ci');
+    expect(posted[1]).not.toHaveProperty('delivery_ci');
     expect(posted[1]).toHaveProperty('workflow_runs.0.jobs');
     expect(store.source('github').state).toEqual({ n: 2 });
+
+    advertised.github_delivery_ci = true;
+    expect(await runner.once()).toEqual({ github: 'ran' });
+    expect(posted[2]).toHaveProperty('delivery_ci');
+    expect(posted[2]).toHaveProperty('workflow_runs.0.jobs');
+    expect(store.source('github').state).toEqual({ n: 3 });
   });
 
-  it('omits the new usage final-run fields only for an old server', () => {
+  it('shows the old strict usage run and treats a failed capability read as old', async () => {
     expect(oldUsageRun.safeParse({ ok: true, partial: false, interval_ms: 300_000 })).toMatchObject(
       { success: true },
     );
@@ -142,17 +164,27 @@ describe('docket-sync against the 19403f9 contract', () => {
         backlog_files: 0,
       }).success,
     ).toBe(false);
-    expect(capabilitiesForVersion('0.3.0')).toEqual({
+    const probe = createDocket({
+      baseUrl: 'http://127.0.0.1:7420',
+      fetchImpl: async () => {
+        throw new Error('detection unavailable');
+      },
+    });
+    expect(await probe.syncCapabilities()).toEqual({
       usageRunMetadata: false,
       githubCiFields: false,
+      githubDeliveryCi: false,
+      reason: 'capability_read_failed',
     });
-    expect(capabilitiesForVersion('0.3.1-dev.79+g0fb5236')).toEqual({
-      usageRunMetadata: true,
+    const unknown = createDocket({
+      baseUrl: 'http://127.0.0.1:7420',
+      fetchImpl: async () => new Response(JSON.stringify({ server_version: 'unrecognized' })),
+    });
+    expect(await unknown.syncCapabilities()).toEqual({
+      usageRunMetadata: false,
       githubCiFields: false,
-    });
-    expect(capabilitiesForVersion('0.3.1-dev.86+g6488aff')).toEqual({
-      usageRunMetadata: true,
-      githubCiFields: true,
+      githubDeliveryCi: false,
+      reason: 'server_capability_absent',
     });
   });
 

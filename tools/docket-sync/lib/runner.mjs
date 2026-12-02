@@ -69,26 +69,30 @@ const DOCKET_CODES = new Set([
   'needs_local_trust',
   'bad_response',
   'rejected',
-  'unsupported_version',
 ]);
 
 /** Keep the 19403f9 PR shape; its strict nested parser otherwise drops the whole PR. */
 export function forServer(record, source, capabilities) {
-  if (source !== 'github' || capabilities.githubCiFields || record?.kind !== 'pr') return record;
-  const { delivery_ci: _deliveryCi, workflow_runs, ...pr } = record;
+  if (source !== 'github' || record?.kind !== 'pr') return record;
+  if (capabilities.githubCiFields && capabilities.githubDeliveryCi) return record;
+  const { delivery_ci, workflow_runs, ...pr } = record;
   return {
     ...pr,
+    ...(capabilities.githubDeliveryCi && delivery_ci !== undefined ? { delivery_ci } : {}),
     ...(workflow_runs === undefined
       ? {}
       : {
-          workflow_runs: workflow_runs.map(
-            ({ started_at: _started, completed_at: _completed, jobs: _jobs, ...run }) => run,
-          ),
+          workflow_runs: capabilities.githubCiFields
+            ? workflow_runs
+            : workflow_runs.map(
+                ({ started_at: _started, completed_at: _completed, jobs: _jobs, ...run }) => run,
+              ),
         }),
   };
 }
 
 export function createRunner({ docket, sources, store, log, now = Date.now }) {
+  const compatReasons = new Map();
   const wait = (ms, signal) =>
     new Promise((resolve) => {
       if (signal.aborted) return resolve();
@@ -156,6 +160,11 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
         source.name === 'github' || source.name === 'usage'
           ? await docket.syncCapabilities({ signal })
           : null;
+      if (capabilities?.reason && compatReasons.get(source.name) !== capabilities.reason) {
+        log('sync_compat', { source: source.name, reason: capabilities.reason });
+        compatReasons.set(source.name, capabilities.reason);
+      }
+      if (!capabilities?.reason) compatReasons.delete(source.name);
       const result = await source.collect({
         state: structuredClone(entry.state),
         log,

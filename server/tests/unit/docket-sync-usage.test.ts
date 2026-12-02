@@ -42,6 +42,7 @@ let posts: Posted[];
 let reads: string[];
 let serverVersion: string;
 let rejectedPosts: number;
+let bootstrapFails: boolean;
 
 const logLine = (id: string, output: number) =>
   JSON.stringify({
@@ -79,12 +80,27 @@ beforeEach(async () => {
   reads = [];
   serverVersion = '0.3.1-dev.98+g7ab3f85';
   rejectedPosts = 0;
+  bootstrapFails = false;
   writeLog(logLine('msg_fixture_1', 7), logLine('msg_fixture_2', 9));
   server = createServer((req, res) => {
     reads.push(`${req.method} ${req.url}`);
     res.setHeader('content-type', 'application/json');
     if (req.url === '/api/bootstrap') {
-      res.end(JSON.stringify({ server_version: serverVersion }));
+      if (bootstrapFails) res.statusCode = 503;
+      res.end(
+        JSON.stringify({
+          server_version: serverVersion,
+          ...(serverVersion === '0.2.1-dev.28+g19403f9' || bootstrapFails
+            ? {}
+            : {
+                sync_capabilities: {
+                  github_workflow_details: true,
+                  github_delivery_ci: false,
+                  usage_run_metadata: true,
+                },
+              }),
+        }),
+      );
       return;
     }
     if (req.url !== '/api/sync/usage') {
@@ -113,7 +129,7 @@ beforeEach(async () => {
       }
       const body = JSON.parse(text) as Posted;
       if (
-        serverVersion === '0.3.0' &&
+        serverVersion === '0.2.1-dev.28+g19403f9' &&
         Object.keys(body.run).some(
           (key) => !['ok', 'partial', 'error', 'interval_ms'].includes(key),
         )
@@ -264,7 +280,7 @@ describe('the real usage source under the runner', () => {
   });
 
   it('uses the running server version for old and current usage run metadata without losing offsets', async () => {
-    serverVersion = '0.3.0'; // 19403f9 release.json; its usage run is strict.
+    serverVersion = '0.2.1-dev.28+g19403f9'; // Observed installed 19403f9 image.
     expect((await cli('once')).code).toBe(0);
     expect(posts[0]!.run).not.toHaveProperty('coverage_complete');
     expect(posts[0]!.run).not.toHaveProperty('backlog_files');
@@ -278,6 +294,14 @@ describe('the real usage source under the runner', () => {
     expect(posts[1]!.run).toHaveProperty('backlog_files');
     expect(posts[1]!.records).toEqual([]);
     expect(savedState().sources.usage!.state.next).toBe('recent');
+  });
+
+  it('falls back to the accepted old shape when the capability read fails', async () => {
+    bootstrapFails = true;
+    expect((await cli('once')).code).toBe(0);
+    expect(posts[0]!.run).not.toHaveProperty('coverage_complete');
+    expect(posts[0]!.run).not.toHaveProperty('backlog_files');
+    expect(filesTracked()).toBe(1);
   });
 
   it('saves its state only after a successful post, then does not resend', async () => {
