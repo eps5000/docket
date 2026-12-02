@@ -1,0 +1,120 @@
+.tl .resource-register {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.tl .resource-register h1 {
+  margin: 0;
+}
+.tl .register-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+.tl .register-filters label {
+  display: grid;
+  gap: 4px;
+  min-width: 135px;
+  flex: 1 1 135px;
+}
+.tl .register-filters input,
+.tl .register-filters select {
+  width: 100%;
+  min-width: 0;
+}
+.tl .register-filters button {
+  min-height: 30px;
+}
+.tl .register-filters > a {
+  align-self: center;
+}
+.tl .register-coverage {
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--panel-2);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.tl .register-coverage h2,
+.tl .register-coverage p {
+  margin: 0;
+}
+.tl .register-coverage ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.tl .register-coverage li {
+  border-top: 1px solid var(--line);
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+.tl .register-list {
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.tl .register-row {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.tl .register-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.tl .register-main strong {
+  margin-right: 4px;
+}
+.tl .register-chip {
+  border-radius: 999px;
+  background: var(--gray-soft);
+  color: var(--ink);
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.tl .register-chip[data-custody='held'],
+.tl .register-chip[data-state='unknown'] {
+  background: var(--warn-soft);
+}
+.tl .register-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+}
+.tl .register-fields > div {
+  min-width: 0;
+}
+.tl .register-fields dt {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.tl .register-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.tl .register-fields dd a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media (max-width: 1100px) {
+  .tl .register-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 700px) {
+  .tl .register-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
