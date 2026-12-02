@@ -12,8 +12,8 @@ export function syncRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
   );
 
   /** Writes as the system through the write path: nothing here is the owner's own action. */
-  defineRoute(api, 'sync.ingest', deps, ({ services, params, body }) =>
-    services.sync.ingest(deps.write, params.source, body),
+  defineRoute(api, 'sync.ingest', deps, ({ c, services, params, body }) =>
+    services.sync.ingest(deps.write, params.source, body, c.get('hostVerified') === true),
   );
 
   defineRoute(api, 'github.get', deps, ({ services, read }) => services.sync.github(read));

@@ -1,8 +1,18 @@
 /** Host cleanup admission, receipts and the Release resource gate (DKT-167). */
-import type { ResourceCleanupRecord } from '@docket/shared';
+import {
+  registerIdentity,
+  type RegisterCleanupRecord,
+  type RegisterIdentity,
+  type ResourceCleanupRecord,
+} from '@docket/shared';
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import { hostRepoPath } from './host-worktrees.js';
+
+/** The same configured capability threshold governs host auth and gate admission. */
+export function hostCapabilityConfigured(key: string | null | undefined): key is string {
+  return (key?.trim().length ?? 0) >= 32;
+}
 
 export interface CleanupTarget {
   run_id: string;
@@ -16,6 +26,67 @@ export interface CleanupTarget {
   main_branch: string;
   closed_at: string;
   run_ended_at: string;
+}
+
+export interface RegisterCleanupTarget {
+  resource_id: string;
+  request_key: string;
+  item_id: string;
+  run_id: string;
+  ticket_state: 'done' | 'canceled';
+  kind: RegisterIdentity['kind'];
+  state: string;
+  custody: string;
+  host_id: string;
+  identity: RegisterIdentity | null;
+  dispatch_id: string | null;
+  pending_transfer_key: string | null;
+  closed_at: string;
+  run_ended_at: string;
+  main_branch: string;
+}
+
+/** A register resource is eligible only after its owner ticket and run end. */
+export function registerCleanupTargets(db: Db): {
+  targets: RegisterCleanupTarget[];
+  more: boolean;
+} {
+  const rows = db.sqlite
+    .prepare(
+      `
+    SELECT rr.id AS resource_id, rr.request_key, rr.item_id, rr.run_id, i.status AS ticket_state, rr.kind,
+           rr.state, rr.custody, rr.host_id, rr.identity, rr.dispatch_id,
+           rr.pending_transfer_key, COALESCE(i.closed_at, i.updated_at) AS closed_at,
+           r.last_signal_at AS run_ended_at, p.main_branch
+    FROM resource_register rr JOIN items i ON i.id = rr.item_id
+    JOIN runs r ON r.id = rr.run_id JOIN projects p ON p.key = i.project_key
+    WHERE i.status IN ('done', 'canceled')
+      AND r.state IN ('finished', 'failed', 'interrupted')
+      AND (rr.state NOT IN ('released', 'failed') OR
+           (rr.kind = 'worker' AND EXISTS (
+             SELECT 1 FROM resource_register tree
+             WHERE tree.run_id = rr.run_id AND tree.kind = 'worktree' AND tree.state = 'active')))
+    ORDER BY CASE rr.kind WHEN 'worker' THEN 0 WHEN 'process' THEN 1
+             WHEN 'port' THEN 2 WHEN 'container' THEN 3 WHEN 'temp_dir' THEN 4
+             WHEN 'worktree' THEN 5 ELSE 6 END, rr.id LIMIT 501
+  `,
+    )
+    .all() as (Omit<RegisterCleanupTarget, 'identity'> & { identity: string | null })[];
+  return {
+    targets: rows.slice(0, 500).map((r) => ({
+      ...r,
+      identity: parseRegisterIdentity(r.identity),
+    })),
+    more: rows.length > 500,
+  };
+}
+
+function parseRegisterIdentity(raw: string | null): RegisterIdentity | null {
+  try {
+    return registerIdentity.safeParse(JSON.parse(raw ?? '')).data ?? null;
+  } catch {
+    return null;
+  }
 }
 
 const dispatchOf = (raw: string | null): string | null => {
@@ -74,39 +145,17 @@ export function cleanupTargets(
     WHERE i.status IN ('done', 'canceled')
       AND r.state IN ('finished', 'failed', 'interrupted')
       AND (r.orchestrator IS NOT NULL OR r.workspace IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM resource_register rr WHERE rr.run_id = r.id)
     ORDER BY r.id LIMIT 5001`,
     )
     .all() as Candidate[];
-  const completed = pendingOnly ? cleanupDetail(db).rows : {};
+  const prior =
+    pendingOnly && !hostCapabilityConfigured(config.hostReceiptKey) ? cleanupDetail(db).rows : {};
   const targets: CleanupTarget[] = [];
   for (const row of rows) {
-    const prior = completed[row.run_id];
-    if (prior?.state === 'clean') continue;
-    const dispatch = dispatchOf(row.orchestrator);
-    const identityResolved = dispatch
-      ? prior?.resolution === 'recorded' && prior.dispatch_id === dispatch
-      : (prior?.resolution === 'none' &&
-          prior.dispatch_id === null &&
-          prior.candidate_count === 0) ||
-        (prior?.resolution === 'workspace_unique' &&
-          !!prior.dispatch_id &&
-          prior.candidate_count === 1);
-    // A host-verified absent legacy folder no longer needs a cleanup pass.
-    // Keep its resource receipt: retained workers and unknown processes must
-    // still hold the Release resource gate, never be presented as released.
-    if (
-      !row.repo_path &&
-      identityResolved &&
-      prior?.state === 'triage' &&
-      prior.reason === 'legacy_absent_retired' &&
-      prior.resources?.some(
-        (resource) =>
-          resource.kind === 'folder' &&
-          resource.state === 'absent' &&
-          resource.name === pathOf(row.workspace),
-      )
-    )
-      continue;
+    if (prior[row.run_id]?.state === 'clean') continue;
+    // Historical path and dispatch observations remain held, even if an older
+    // path-based pass once reported clean or an absent folder.
     const dispatch_id = dispatchOf(row.orchestrator);
     const path = pathOf(row.workspace);
     const repo_path = row.repo_path ? hostRepoPath(config, row.repo_path) : null;
@@ -127,7 +176,11 @@ export function cleanupTargets(
 }
 
 export interface CleanupDetail {
-  rows: Record<string, ResourceCleanupRecord & { resources: CleanupResource[] }>;
+  rows: Record<
+    string,
+    ResourceCleanupRecord & { resources: CleanupResource[]; host_verified_absence?: boolean }
+  >;
+  register_rows: Record<string, RegisterCleanupRecord>;
 }
 
 export interface CleanupResource {
@@ -139,13 +192,90 @@ export interface CleanupResource {
   next: string;
 }
 
-export interface RemainingTicketResource extends CleanupResource {
+export interface RemainingTicketResource extends Omit<CleanupResource, 'kind'> {
   item_id: string;
   run_id: string;
+  kind: string;
+}
+
+/** Only the new read-only host absence proof can retire a historical run. */
+export function legacyAbsentReceipt(record: ResourceCleanupRecord | undefined): boolean {
+  return !!(
+    record?.state === 'clean' &&
+    record.actions?.includes('worktree_absent') &&
+    record.actions.includes('folder_absent') &&
+    record.resources.some((r) => r.kind === 'worker' && ['released', 'absent'].includes(r.state)) &&
+    record.resources.some((r) => r.kind === 'process' && r.state === 'absent') &&
+    record.resources.some((r) => r.kind === 'worktree' && r.state === 'absent') &&
+    record.resources.some((r) => r.kind === 'folder' && r.state === 'absent') &&
+    record.resources.every((r) => ['released', 'absent'].includes(r.state))
+  );
 }
 
 /** A Release reads the host's last exact observations, not a guessed process or worker state. */
-export function remainingTicketResources(db: Db, epic: string): RemainingTicketResource[] {
+export function remainingTicketResources(
+  db: Db,
+  config: Config,
+  epic: string,
+): RemainingTicketResource[] {
+  const capabilityConfigured = hostCapabilityConfigured(config.hostReceiptKey);
+  const registered = db.sqlite
+    .prepare(
+      `SELECT rr.id, rr.item_id, rr.run_id, rr.kind, rr.state, rr.custody,
+              rr.pending_transfer_key, rr.hold_reason
+       FROM resource_register rr JOIN items i ON i.id = rr.item_id
+       WHERE i.epic_id = ? AND i.type NOT IN ('Epic', 'Release')
+       ORDER BY rr.item_id, rr.run_id, rr.id`,
+    )
+    .all(epic) as {
+    id: string;
+    item_id: string;
+    run_id: string;
+    kind: string;
+    state: string;
+    custody: string;
+    pending_transfer_key: string | null;
+    hold_reason: string | null;
+  }[];
+  const managedRuns = new Set(registered.map((r) => r.run_id));
+  const remaining: RemainingTicketResource[] = registered
+    .filter((r) => r.state !== 'released' && r.state !== 'failed')
+    .map((r) => ({
+      item_id: r.item_id,
+      run_id: r.run_id,
+      kind: r.kind,
+      name: r.id,
+      state: r.state === 'active' ? 'present' : 'unknown',
+      next:
+        r.custody !== 'exact' || r.hold_reason
+          ? 'producer triage: verify exact host custody; do not mutate the host'
+          : r.pending_transfer_key
+            ? 'reconcile the pending transfer with the host'
+            : 'run resource-cleanup host sync; release only after fresh identity and safety checks',
+    }));
+  // Explicit legacy declarations are bound to an epic ticket, unlike global
+  // shared-service coverage observations. They remain held until released.
+  const declarations = db.sqlite
+    .prepare(
+      `
+    SELECT rr.id, rr.kind, rr.run_id, r.item_id
+    FROM run_resources rr JOIN runs r ON r.id = rr.run_id
+    JOIN items i ON i.id = r.item_id
+    WHERE i.epic_id = ? AND i.type NOT IN ('Epic', 'Release') AND rr.released_at IS NULL
+    ORDER BY r.item_id, rr.run_id, rr.id
+  `,
+    )
+    .all(epic) as { id: string; kind: string; run_id: string; item_id: string }[];
+  remaining.push(
+    ...declarations.map((r) => ({
+      item_id: r.item_id,
+      run_id: r.run_id,
+      kind: r.kind,
+      name: r.id,
+      state: 'unknown' as const,
+      next: 'producer triage: release the ticket declaration after verifying host state',
+    })),
+  );
   const records = cleanupDetail(db).rows;
   const runs = db.sqlite
     .prepare(
@@ -161,9 +291,18 @@ export function remainingTicketResources(db: Db, epic: string): RemainingTicketR
     workspace: string | null;
     orchestrator: string | null;
   }[];
-  const remaining: RemainingTicketResource[] = [];
   for (const run of runs) {
+    // Managed runs use the register as their authority. Historical run claims
+    // and path-based cleanup receipts must not override a released register.
+    if (managedRuns.has(run.run_id)) continue;
     const record = records[run.run_id];
+    if (
+      record?.item_id === run.item_id &&
+      (capabilityConfigured
+        ? record.host_verified_absence === true && legacyAbsentReceipt(record)
+        : record.state === 'clean')
+    )
+      continue;
     // An ended run with no recorded resource identity has nothing for the host to inspect.
     if (
       !record &&
@@ -175,7 +314,7 @@ export function remainingTicketResources(db: Db, epic: string): RemainingTicketR
     const path = pathOf(run.workspace) ?? `(unknown worktree for ${run.run_id})`;
     const dispatch = dispatchOf(run.orchestrator) ?? `(unknown dispatch for ${run.run_id})`;
     const resources: CleanupResource[] =
-      record?.item_id === run.item_id
+      record?.item_id === run.item_id && record.state !== 'clean'
         ? record.resources
         : [
             {
@@ -237,10 +376,43 @@ export function cleanupDetail(db: Db): CleanupDetail {
     .get() as { detail: string | null } | undefined;
   try {
     const value = JSON.parse(row?.detail ?? '') as CleanupDetail;
-    return value?.rows && typeof value.rows === 'object' ? value : { rows: {} };
+    return value?.rows && typeof value.rows === 'object'
+      ? { rows: value.rows, register_rows: value.register_rows ?? {} }
+      : { rows: {}, register_rows: {} };
   } catch {
-    return { rows: {} };
+    return { rows: {}, register_rows: {} };
   }
+}
+
+/** Sync results are bookkeeping only. A clean receipt needs the durable host release. */
+export function currentRegisterCleanupRecord(
+  db: Db,
+  record: RegisterCleanupRecord,
+  now: string,
+): boolean {
+  const resource = db.sqlite
+    .prepare(
+      `
+    SELECT rr.item_id, rr.run_id, rr.kind, rr.state, i.status AS item_status
+    FROM resource_register rr JOIN items i ON i.id = rr.item_id WHERE rr.id = ?
+  `,
+    )
+    .get(record.key) as
+    | { item_id: string; run_id: string; kind: string; state: string; item_status: string }
+    | undefined;
+  const age = Date.parse(now) - Date.parse(record.observed_at);
+  return (
+    !!resource &&
+    resource.item_id === record.item_id &&
+    resource.run_id === record.run_id &&
+    resource.kind === record.kind &&
+    ['done', 'canceled'].includes(resource.item_status) &&
+    age >= -5_000 &&
+    age <= 5 * 60_000 &&
+    (record.state === 'clean'
+      ? resource.state === 'released' && record.action === 'host_released' && !record.reason
+      : resource.state !== 'released' && !!record.reason && !record.action)
+  );
 }
 
 export function currentCleanupRecord(
@@ -262,7 +434,7 @@ export function currentCleanupRecord(
       (target.dispatch_id === null &&
         record.resolution === 'workspace_unique' &&
         /^ctx_[A-Za-z0-9_-]{1,96}$/.test(record.dispatch_id ?? '')) ||
-      (target.dispatch_id === null && record.state === 'triage' && record.dispatch_id === null)) &&
+      (target.dispatch_id === null && record.dispatch_id === null)) &&
     age >= -5_000 &&
     age <= 5 * 60_000 &&
     worker?.name === (record.dispatch_id ?? '(unknown dispatch)') &&
@@ -278,10 +450,14 @@ export function currentCleanupRecord(
         r.name.replaceAll('\\', '/').startsWith(`${path.replaceAll('\\', '/')}/`),
     ) &&
     (record.state !== 'clean' ||
-      (worker.state === 'released' &&
+      (['released', 'absent'].includes(worker.state) &&
         processes.every((r) => r.state === 'absent') &&
         worktree.state === 'absent' &&
         folders.every((r) => r.state === 'absent'))) &&
+    (!legacyAbsentReceipt(record) ||
+      (record.dispatch_id === null
+        ? record.resolution === 'none'
+        : record.resolution === 'recorded')) &&
     (record.state !== 'clean' || (record.actions !== undefined && !record.reason)) &&
     (record.state !== 'triage' || !!record.reason)
   );

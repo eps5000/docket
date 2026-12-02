@@ -309,6 +309,23 @@ export const resourceCleanupRecord = z.strictObject({
 });
 export type ResourceCleanupRecord = z.infer<typeof resourceCleanupRecord>;
 
+/** DKT-177 additive receipt for one register row. The host capability releases
+ * exact custody; this sync receipt only records a bounded result for triage. */
+export const registerCleanupRecord = z.strictObject({
+  key: z.string().regex(/^rrg_[A-Za-z0-9_-]{1,96}$/),
+  item_id: z.string().regex(/^[A-Z][A-Z0-9]*-[0-9]+$/),
+  run_id: z.string().regex(/^run_[A-Za-z0-9_-]{1,96}$/),
+  kind: z.enum(['worktree', 'worker', 'process', 'port', 'container', 'temp_dir']),
+  observed_at: isoTime,
+  state: z.enum(['clean', 'triage']),
+  reason: z
+    .string()
+    .regex(/^[a-z_]{1,60}$/)
+    .optional(),
+  action: z.literal('host_released').optional(),
+});
+export type RegisterCleanupRecord = z.infer<typeof registerCleanupRecord>;
+
 // ---- The git source (B76) ----
 
 /**

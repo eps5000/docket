@@ -46,6 +46,7 @@ import {
 } from '@docket/shared';
 import type { SecretStore } from '../config.js';
 import type { Db } from '../db/client.js';
+import { hostCapabilityConfigured } from '../domain/resource-cleanup.js';
 import type { OwnerVia } from '../domain/write.js';
 import { defineRoute, type RouteDeps } from './define.js';
 import { errorBody, safeEqual } from './guards.js';
@@ -68,7 +69,7 @@ export interface OwnerSession {
 
 export interface ApiEnv {
   /** `session` is null in local trust without one; `via` is set on mutations. */
-  Variables: { session: OwnerSession | null; via: OwnerVia };
+  Variables: { session: OwnerSession | null; via: OwnerVia; hostVerified?: boolean };
 }
 
 /** How long a user agent is kept on an owner event (its first token). */
@@ -263,13 +264,14 @@ export interface TrustOptions {
 
 const HOST_ROUTE =
   /^\/api\/resource-register\/(?:host-intents|host-list|[^/]+\/host-(?:receipt|outcome|renew|release)|coverage\/host-observation)$/;
+const HOST_SYNC_PATH = '/api/sync/resource-cleanup';
 const HOST_HEADER = 'x-docket-host-capability';
 function hostRoute(c: Context): boolean {
   return HOST_ROUTE.test(c.req.path);
 }
 function validHostCapability(c: Context, key: string | null | undefined): boolean {
   const supplied = c.req.header(HOST_HEADER);
-  return !!key && key.length >= 32 && !!supplied && safeEqual(supplied, key);
+  return hostCapabilityConfigured(key) && !!supplied && safeEqual(supplied, key.trim());
 }
 
 /**
@@ -324,6 +326,19 @@ export function requireSession(
           errorBody('forbidden', 'Host receipt capability is unavailable or invalid.'),
           403,
         );
+      return next();
+    }
+    if (
+      c.req.path === HOST_SYNC_PATH &&
+      c.req.method === 'POST' &&
+      c.req.header(HOST_HEADER) !== undefined
+    ) {
+      if (!validHostCapability(c, trust.hostReceiptKey))
+        return c.json(
+          errorBody('forbidden', 'Host receipt capability is unavailable or invalid.'),
+          403,
+        );
+      c.set('hostVerified', true);
       return next();
     }
     c.header(CSRF_COOKIE_HINT_HEADER_NAME, sessions.cookieName(CSRF_COOKIE));
@@ -383,7 +398,7 @@ export function requireCsrf(
   trust: TrustOptions,
 ): MiddlewareHandler<ApiEnv> {
   return async (c, next) => {
-    if (hostRoute(c)) return next();
+    if (hostRoute(c) || c.get('hostVerified')) return next();
     if (SAFE_METHODS.has(c.req.method) || c.req.path === UNLOCK_PATH) return next();
     if (!trust.protectedMode && !fromBrowser(c)) {
       c.set('via', {

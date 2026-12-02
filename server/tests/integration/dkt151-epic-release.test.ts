@@ -49,7 +49,11 @@ const create = (type: ItemType, opts: { epic?: string; status?: Status; title?: 
 const status = (id: string) =>
   d.row<{ status: Status }>('SELECT status FROM items WHERE id = ?', id).status;
 const gates = (epic: string) =>
-  releaseGates(d.server.runtime.db, { id: epic, epic_id: null, type: 'Epic' });
+  releaseGates(d.server.runtime.db, d.server.runtime.config, {
+    id: epic,
+    epic_id: null,
+    type: 'Epic',
+  });
 
 /** An epic in progress, led by its producer, with two finished tickets. */
 function startedEpic() {

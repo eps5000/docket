@@ -120,7 +120,7 @@ function startedEpic() {
 /** DKT-151: a new epic releases on itself, so the gates run on the epic. */
 const releaseItem = (epic: string) => ({ id: epic, epic_id: null, type: 'Epic' as const });
 const pmGate = (epic: string) =>
-  releaseGates(d.server.runtime.db, releaseItem(epic)).find(
+  releaseGates(d.server.runtime.db, d.server.runtime.config, releaseItem(epic)).find(
     (g) => g.gate === 'postmortem_incomplete',
   );
 const proposal = (project = 'TST') =>
