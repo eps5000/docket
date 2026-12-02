@@ -23,6 +23,8 @@
  * marked after_review; every ticket added mid-flight has a reason
  * (DKT-60 FR-402); the epic's postmortem is set and answers every planning
  * miss (FR-404).
+ * DKT-177 binds the resource gate to register rows and ticket declarations;
+ * unbound shared-service coverage does not block an epic.
  *
  * **Review** (DKT-146): a release gets no automatic human review item.
  * Existing accept-or-defer items on legacy Releases are marked for DKT-66 protection.

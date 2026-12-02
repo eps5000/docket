@@ -304,6 +304,70 @@ describe('it depends on everything else in the epic, automatically', () => {
 });
 
 describe('the gates before Review and Done', () => {
+  it('accepts only register-bound cleanup receipts and a durable host release', () => {
+    const { a, epic, release } = epicWithRelease();
+    forceStatus(d, a, 'ready');
+    const run = claim(a).run_id!;
+    forceStatus(d, a, 'done');
+    d.sql.prepare("UPDATE runs SET state = 'finished' WHERE id = ?").run(run);
+    d.sql
+      .prepare(
+        `INSERT INTO resource_register
+      (id, request_key, request_hash, kind, state, custody, item_id, run_id, host_id,
+       identity, receipt_boundary, lease_holder, lease_expires_at, created_at, updated_at)
+      VALUES ('rrg_synthetic', 'request_synthetic', '', 'process', 'active', 'exact', ?, ?,
+        'local', ?, 'after_start', ?, ?, ?, ?)`,
+      )
+      .run(
+        a,
+        run,
+        JSON.stringify({
+          kind: 'process',
+          host: 'local',
+          boot: 'boot_1',
+          pid: 100,
+          created_at: '2026-11-24T07:00:00.000Z',
+          parent: 'parent_1',
+        }),
+        run,
+        '2026-11-25T08:00:00.000Z',
+        '2026-11-24T07:00:00.000Z',
+        '2026-11-24T07:00:00.000Z',
+      );
+    const settings = d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+      register_targets: { resource_id: string }[];
+    };
+    expect(settings.register_targets.map((r) => r.resource_id)).toContain('rrg_synthetic');
+    const receipt = {
+      key: 'rrg_synthetic',
+      item_id: a,
+      run_id: run,
+      kind: 'process',
+      observed_at: '2026-11-24T08:00:00.000Z',
+    };
+    const post = (record: object) =>
+      d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
+        records: [{ ...receipt, ...record }],
+        run: { ok: true, interval_ms: 180_000 },
+      });
+    expect(post({ state: 'clean', action: 'host_released' }).accepted).toBe(0);
+    expect(post({ state: 'triage', reason: 'kind_host_pruner_unavailable' }).accepted).toBe(1);
+    expect(
+      releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' })
+        .find((g) => g.gate === 'resources_remaining')
+        ?.items.join(' '),
+    ).toContain('rrg_synthetic');
+    d.sql
+      .prepare("UPDATE resource_register SET state = 'released', released_at = ? WHERE id = ?")
+      .run('2026-11-24T08:00:00.000Z', 'rrg_synthetic');
+    expect(post({ state: 'clean', action: 'host_released' }).accepted).toBe(1);
+    expect(
+      releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }).some(
+        (g) => g.gate === 'resources_remaining',
+      ),
+    ).toBe(false);
+  });
+
   it('retires an absent legacy cleanup target without clearing its retained worker', () => {
     const { a, epic } = epicWithRelease();
     forceStatus(d, a, 'ready');
@@ -393,7 +457,7 @@ describe('the gates before Review and Done', () => {
     const after = d.services.sync.source(d.read(), 'resource-cleanup').settings as {
       targets: { run_id: string }[];
     };
-    expect(after.targets.some((t) => t.run_id === run)).toBe(false);
+    expect(after.targets.some((t) => t.run_id === run)).toBe(true);
     expect(remainingTicketResources(d.server.runtime.db, epic)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ run_id: run, kind: 'worker', state: 'present' }),
@@ -578,14 +642,18 @@ describe('the gates before Review and Done', () => {
         a,
       ).n,
     ).toBe(2);
-    expect(d.services.sync.source(d.read(), 'resource-cleanup').settings).toMatchObject({
-      targets: [],
-    });
+    expect(
+      (
+        d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+          targets: { run_id: string }[];
+        }
+      ).targets.some((t) => t.run_id === run),
+    ).toBe(true);
     expect(
       releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }).some(
         (g) => g.gate === 'resources_remaining',
       ),
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it('routes an unbound workspace run to producer triage with named candidates', () => {
@@ -727,7 +795,7 @@ describe('the gates before Review and Done', () => {
       );
       expect(collected.records[0]).toMatchObject({
         state: 'triage',
-        reason: 'nonempty_held',
+        reason: 'legacy_register_custody_unproven',
       });
       expect(existsSync(report)).toBe(true);
       expect(
@@ -752,7 +820,7 @@ describe('the gates before Review and Done', () => {
     ['done', 'Design'],
     ['canceled', 'Bug'],
   ] as const)(
-    '%s %s without a PR reaches a clean receipt and clears the Release gate',
+    '%s %s without a PR stays held until register custody is established',
     async (state, type) => {
       const root = mkdtempSync(join(tmpdir(), 'dkt169-no-pr-'));
       const inside = relative(tmpdir(), root);
@@ -829,7 +897,10 @@ describe('the gates before Review and Done', () => {
           { settings: { targets: [target] } },
           { root, ports, observedAt: () => '2026-11-24T08:00:00.000Z' },
         );
-        expect(collected.records[0]).toMatchObject({ state: 'clean', actions: [] });
+        expect(collected.records[0]).toMatchObject({
+          state: 'triage',
+          reason: 'legacy_register_custody_unproven',
+        });
         expect(
           d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
             records: collected.records,
@@ -840,7 +911,7 @@ describe('the gates before Review and Done', () => {
           releaseGates(d.server.runtime.db, { id: release, epic_id: epic, type: 'Release' }).some(
             (g) => g.gate === 'resources_remaining',
           ),
-        ).toBe(false);
+        ).toBe(true);
         expect(
           cleanupTool.decide(target, worker, {
             registered: true,

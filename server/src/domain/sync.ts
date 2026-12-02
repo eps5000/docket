@@ -25,6 +25,7 @@ import {
   orcaPresenceRecord,
   orcaAuditRecord,
   resourceCleanupRecord,
+  registerCleanupRecord,
   type GithubPrRecord,
   type GithubRecord,
   type GithubRepoRecord,
@@ -37,6 +38,7 @@ import {
   type OrcaPresenceRecord,
   type OrcaAuditRecord,
   type ResourceCleanupRecord,
+  type RegisterCleanupRecord,
   type ItemGithubResponse,
   type ItemPr,
   type PutGithubProjectBody,
@@ -60,6 +62,8 @@ import {
   cleanupResources,
   cleanupTargets,
   currentCleanupRecord,
+  currentRegisterCleanupRecord,
+  registerCleanupTargets,
   type CleanupDetail,
 } from './resource-cleanup.js';
 import { SYSTEM_ACTOR, type WriteContext, type WritePath } from './write.js';
@@ -1300,16 +1304,30 @@ const sameCleanupIdentityAndResources = (
   });
 
 /** The host reports exact outcomes; changing triage reasons reach the producer once. */
-const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
+const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord | RegisterCleanupRecord> = {
   settings(db, config) {
     const inventory = cleanupTargets(db, config, true);
-    return { enabled: inventory.targets.length > 0 || inventory.more, ...inventory };
+    const registered = registerCleanupTargets(db);
+    return {
+      enabled:
+        inventory.targets.length > 0 ||
+        inventory.more ||
+        registered.targets.length > 0 ||
+        registered.more,
+      ...inventory,
+      register_targets: registered.targets,
+      register_more: registered.more,
+    };
   },
   clean(raw) {
-    const records: ResourceCleanupRecord[] = [];
+    const records: (ResourceCleanupRecord | RegisterCleanupRecord)[] = [];
     let dropped = 0;
     for (const value of raw) {
-      const parsed = resourceCleanupRecord.safeParse(value);
+      const parsed = (
+        value && typeof value === 'object' && 'kind' in value
+          ? registerCleanupRecord
+          : resourceCleanupRecord
+      ).safeParse(value);
       if (parsed.success) records.push(parsed.data);
       else dropped += 1;
     }
@@ -1321,6 +1339,40 @@ const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
     let accepted = 0;
     let changed = 0;
     for (const record of records) {
+      if ('kind' in record) {
+        if (!currentRegisterCleanupRecord(w.db, record, w.now)) continue;
+        accepted += 1;
+        const old = previous.register_rows?.[record.key];
+        if (old && Date.parse(old.observed_at) >= Date.parse(record.observed_at)) continue;
+        if (
+          old?.state === record.state &&
+          old.reason === record.reason &&
+          old.action === record.action
+        )
+          continue;
+        changed += 1;
+        const message =
+          record.state === 'clean'
+            ? `${record.item_id} ${record.kind} ${record.key}: host release verified`
+            : `${record.item_id} ${record.kind} ${record.key}: ${record.reason}; producer triage exact custody and host state`;
+        w.event({
+          type: record.state === 'clean' ? 'note.added' : 'producer_note.added',
+          item_id: record.item_id,
+          project_key: record.item_id.split('-')[0],
+          summary: message,
+          data: {
+            source: 'resource-cleanup',
+            resource_id: record.key,
+            run_id: record.run_id,
+            reason: record.reason,
+            action: record.action,
+            text: message,
+            ...(record.state === 'triage' ? { to: 'producer', next: 'triage' } : {}),
+          },
+          objects: [{ kind: 'run', id: record.run_id }],
+        });
+        continue;
+      }
       if (!currentCleanupRecord(record, targets, w.now)) continue;
       accepted += 1;
       const old = previous.rows?.[record.key];
@@ -1389,8 +1441,18 @@ const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
   },
   detail(db, records, previous, now, config) {
     const rows = { ...((previous as unknown as CleanupDetail).rows ?? {}) };
+    const register_rows = { ...((previous as unknown as CleanupDetail).register_rows ?? {}) };
     const targets = new Map(cleanupTargets(db, config).targets.map((t) => [t.run_id, t]));
     for (const record of records) {
+      if ('kind' in record) {
+        if (
+          currentRegisterCleanupRecord(db, record, now) &&
+          (!register_rows[record.key] ||
+            Date.parse(register_rows[record.key]!.observed_at) < Date.parse(record.observed_at))
+        )
+          register_rows[record.key] = record;
+        continue;
+      }
       if (!currentCleanupRecord(record, targets, now)) continue;
       if (
         (!rows[record.key] ||
@@ -1406,7 +1468,7 @@ const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord> = {
           resources: cleanupResources(targets.get(record.key)!, record),
         };
     }
-    return { rows };
+    return { rows, register_rows };
   },
 };
 
