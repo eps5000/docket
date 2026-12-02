@@ -29,6 +29,7 @@ import { callerName } from './model.js';
 import type { InverseOp, WriteContext } from './write.js';
 import {
   applicableGrants,
+  grantHistory,
   confirmGrant,
   withdrawGrant,
   reserveGrant,
@@ -369,6 +370,7 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
 
   return {
     listGrants: applicableGrants,
+    grantHistory,
     confirmGrant,
     withdrawGrant,
     reserveGrant,

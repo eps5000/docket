@@ -166,7 +166,7 @@ test('a real-length question: card and dialog at both sizes, axe, the recommenda
   await row.getByRole('button', { name: answerName }).click();
   await expect(dialog.getByRole('radio', { name: /Use their usual portions/ })).toBeFocused();
   await page.keyboard.press('Enter');
-  const posted = toast(page, 'Answer posted to RCP-17');
+  const posted = toast(page, 'Answer posted to RCP-17. Delivery is pending.');
   await expect(posted).toBeVisible();
   await expect(row).toHaveCount(0);
 

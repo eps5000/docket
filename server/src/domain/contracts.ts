@@ -151,6 +151,7 @@ import type {
   reserveGrant,
   reconcileGrant,
   recordDelegatedChoice,
+  grantHistory,
 } from './owner-grants.js';
 
 export type { Actor, WriteContext } from './write.js';
@@ -1054,6 +1055,7 @@ export interface SubgraphService {
 /** Decision records (§5.14): authority from the actor; owner records are authoritative. */
 export interface DecisionsService {
   listGrants(r: ReadContext, itemId: string): OwnerGrant[];
+  grantHistory(r: ReadContext, itemId: string, cursor?: string): ReturnType<typeof grantHistory>;
   confirmGrant(w: WriteContext, input: ConfirmGrantInput): OwnerGrant;
   withdrawGrant(w: WriteContext, id: string, expectedVersion: number): OwnerGrant;
   reserveGrant(
