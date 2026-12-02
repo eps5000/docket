@@ -4,6 +4,7 @@ import { currentTarget, sha256 } from './agent-files.js';
 import { targetName } from './agent-proposals.js';
 import { cleanupDetail, currentCleanupRecord } from './resource-cleanup.js';
 import { sessionFingerprint } from './epic-producer.js';
+import { projectCoordinators } from './model.js';
 
 type OwnerAction = NonNullable<NeedsYouResponse['owner_actions']>[number];
 type HandledRow = NonNullable<NeedsYouResponse['handled_by_others']>[number];
@@ -187,9 +188,37 @@ function decisionEvidence(raw: string | null | undefined): DecisionEvidence | nu
   return null;
 }
 
-function reservedEvidenceKind(raw: string | null | undefined): DecisionEvidence['kind'] | null {
-  if (raw?.includes('resource_triage')) return 'resource_triage';
-  if (raw?.includes('backup_recovery')) return 'backup_recovery';
+/** A malformed evidence hint cannot downgrade an active resource or backup
+ * problem to an ordinary owner question. The risk comes from problem records,
+ * with the hint used only to associate the question to the affected resource. */
+function highRiskKind(
+  row: Extract<NeedsYouResponse['for_you_now'][number], { kind: 'question' }>,
+  view: NeedsYouResponse,
+  evidence: DecisionEvidence | null,
+  backup?: { error: string | null } | null,
+): DecisionEvidence['kind'] | null {
+  if (evidence) return evidence.kind;
+  if (row.form?.details == null) return null;
+  let hint: Record<string, unknown> | null = null;
+  try {
+    const parsed = JSON.parse(row.form.details) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+      hint = parsed as Record<string, unknown>;
+  } catch {
+    /* The active problem, not untrusted detail text, determines the risk. */
+  }
+  const problems = problemRowsFor(view);
+  if (
+    problems.some(
+      (p) =>
+        ['orphaned_resources', 'dispatch_resources', 'unpushed_work', 'stale_run'].includes(
+          p.kind,
+        ) &&
+        (p.item_id === row.item_id || p.id === hint?.problem_id || p.run_id === hint?.run_id),
+    )
+  )
+    return 'resource_triage';
+  if (backup?.error && problems.some((p) => p.kind === 'backup_missed')) return 'backup_recovery';
   return null;
 }
 
@@ -262,7 +291,7 @@ export function routeNeedsYou(
     } else if (row.run_id && row.form && row.form.options.length > 0 && !row.settled_by) {
       const options = row.form.options.map((x) => x.label).join(' or ');
       const evidence = decisionEvidence(row.form.details);
-      const reservedKind = reservedEvidenceKind(row.form.details);
+      const reservedKind = highRiskKind(row, view, evidence, backup);
       const resourceEvidence = evidence?.kind === 'resource_triage' ? evidence : null;
       const backupEvidence = evidence?.kind === 'backup_recovery' ? evidence : null;
       const triageProblem = resourceEvidence
@@ -356,8 +385,10 @@ export function routeNeedsYou(
           )
         : undefined;
       const askingRun = backupEvidence
-        ? (db.sqlite.prepare('SELECT orchestrator FROM runs WHERE id = ?').get(row.run_id) as
-            { orchestrator: string | null } | undefined)
+        ? (db.sqlite
+            .prepare('SELECT orchestrator, session_id FROM runs WHERE id = ?')
+            .get(row.run_id) as
+            { orchestrator: string | null; session_id: string | null } | undefined)
         : undefined;
       let coordinator: { name?: string; session_client?: string; session_id?: string } | null =
         null;
@@ -377,7 +408,7 @@ export function routeNeedsYou(
         backupProblem
           ? (db.sqlite
               .prepare(
-                "SELECT e.seq, e.summary, e.client, e.label, e.actor_kind, json_extract(e.data, '$.author_session') AS author_session FROM events e WHERE e.seq = ? AND e.type = 'producer_note.added' AND e.item_id = ? AND e.at >= ? AND e.at <= ?",
+                "SELECT e.seq, e.run_id, e.summary, e.client, e.label, e.actor_kind, json_extract(e.data, '$.author_session') AS author_session FROM events e WHERE e.seq = ? AND e.type = 'producer_note.added' AND e.item_id = ? AND e.at >= ? AND e.at <= ?",
               )
               .get(
                 backupEvidence.diagnosis_seq,
@@ -387,6 +418,7 @@ export function routeNeedsYou(
               ) as
               | {
                   seq: number;
+                  run_id: string | null;
                   summary: string;
                   client: string | null;
                   label: string | null;
@@ -399,6 +431,13 @@ export function routeNeedsYou(
         coordinator?.name &&
         coordinator.session_client &&
         coordinator.session_id &&
+        // The claim's orchestrator pointer is caller supplied. Owner registration
+        // plus a different recorded run/session proves an independent diagnosis.
+        projectCoordinators(db, row.project).includes(coordinator.name) &&
+        askingRun?.session_id &&
+        coordinator.session_id !== askingRun.session_id &&
+        recovery?.run_id &&
+        recovery.run_id !== row.run_id &&
         recovery?.actor_kind === 'agent' &&
         recovery.client === coordinator.session_client &&
         recovery.label === coordinator.name &&

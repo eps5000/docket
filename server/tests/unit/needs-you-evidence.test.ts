@@ -185,38 +185,106 @@ describe('DKT-181 evidence-gated owner actions', () => {
     );
   });
 
-  it('requires a recorded diagnosis and current failed backup before a recovery choice', () => {
+  it('fails closed from active risk records when evidence kind is misspelled or missing', () => {
+    const inertDb = {
+      sqlite: { prepare: () => ({ all: () => [], get: () => undefined }) },
+    } as unknown as Db;
+    for (const entry of [
+      {
+        kind: 'resource_triage',
+        details: JSON.stringify({
+          kind: 'resource_trige',
+          problem_id: 'dispatch_resources:run_live',
+        }),
+        active: { ...problem('dispatch_resources', 'DKT-2'), run_id: 'run_live' },
+        backup: null,
+      },
+      {
+        kind: 'resource_triage',
+        details: JSON.stringify({ problem_id: 'dispatch_resources:run_live' }),
+        active: { ...problem('dispatch_resources', 'DKT-2'), run_id: 'run_live' },
+        backup: null,
+      },
+      {
+        kind: 'resource_triage',
+        details: '{"kind":"resource_trige","problem_id":',
+        active: { ...problem('dispatch_resources', 'DKT-2'), run_id: 'run_live' },
+        backup: null,
+      },
+      {
+        kind: 'backup_recovery',
+        details: JSON.stringify({ kind: 'backup_recover', problem_id: 'backup_missed:slot' }),
+        active: { ...problem('backup_missed', 'DKT-2'), id: 'backup_missed:slot', item_id: null },
+        backup: { last_success_at: null, error: 'copy failed' },
+      },
+      {
+        kind: 'backup_recovery',
+        details: JSON.stringify({ problem_id: 'backup_missed:slot' }),
+        active: { ...problem('backup_missed', 'DKT-2'), id: 'backup_missed:slot', item_id: null },
+        backup: { last_success_at: null, error: 'copy failed' },
+      },
+      {
+        kind: 'backup_recovery',
+        details: '{"kind":"backup_recover","problem_id":',
+        active: { ...problem('backup_missed', 'DKT-2'), id: 'backup_missed:slot', item_id: null },
+        backup: { last_success_at: null, error: 'copy failed' },
+      },
+    ] as const) {
+      const q = question();
+      q.form!.details = entry.details;
+      const routed = routeNeedsYou(
+        { ...empty(), for_you_now: [q], problems: [entry.active] },
+        inertDb,
+        'all',
+        NOW,
+        entry.backup,
+      );
+      expect(routed.owner_actions, entry.details).toEqual([]);
+      expect(routed.handled_by_others, entry.details).toContainEqual(
+        expect.objectContaining({ kind: entry.kind, resolver: 'coordinator' }),
+      );
+    }
+  });
+
+  it('requires an independent registered coordinator diagnosis and current failed backup', () => {
     let diagnosed = true;
     let coordinatorDiagnosis = true;
     let coordinatorSession = true;
+    let askingSession = 'sess_worker';
+    let noteRun = 'run_coordinator';
+    let registeredCoordinator = true;
     const recoveryDb = {
       sqlite: {
         prepare: (sql: string) => ({
           all: () => [],
           get: () =>
-            sql.includes('SELECT orchestrator FROM runs')
-              ? {
-                  orchestrator: JSON.stringify({
-                    name: 'coordinator',
-                    session_client: 'orca',
-                    session_id: 'sess_co',
-                  }),
-                }
-              : sql.includes('FROM events e')
-                ? diagnosed
-                  ? {
-                      seq: 44,
-                      summary:
-                        'Recovery diagnosis: nightly copy failed; protection unavailable after coordinator retry.',
-                      client: 'orca',
-                      label: coordinatorDiagnosis ? 'coordinator' : 'asking-worker',
-                      actor_kind: 'agent',
-                      author_session: sessionFingerprint(
-                        coordinatorSession ? 'sess_co' : 'sess_worker',
-                      ),
-                    }
-                  : undefined
-                : undefined,
+            sql.includes('FROM projects WHERE key')
+              ? { coordinators: registeredCoordinator ? '["coordinator"]' : '[]' }
+              : sql.includes('SELECT orchestrator, session_id FROM runs')
+                ? {
+                    orchestrator: JSON.stringify({
+                      name: 'coordinator',
+                      session_client: 'orca',
+                      session_id: 'sess_co',
+                    }),
+                    session_id: askingSession,
+                  }
+                : sql.includes('FROM events e')
+                  ? diagnosed
+                    ? {
+                        seq: 44,
+                        run_id: noteRun,
+                        summary:
+                          'Recovery diagnosis: nightly copy failed; protection unavailable after coordinator retry.',
+                        client: 'orca',
+                        label: coordinatorDiagnosis ? 'coordinator' : 'asking-worker',
+                        actor_kind: 'agent',
+                        author_session: sessionFingerprint(
+                          coordinatorSession ? 'sess_co' : 'sess_worker',
+                        ),
+                      }
+                    : undefined
+                  : undefined,
         }),
       },
     } as unknown as Db;
@@ -252,6 +320,19 @@ describe('DKT-181 evidence-gated owner actions', () => {
     coordinatorSession = false;
     expect(routeNeedsYou(view, recoveryDb, 'all', NOW, backup).owner_actions).toEqual([]);
     coordinatorSession = true;
+    askingSession = 'sess_co';
+    const selfCoordinator = routeNeedsYou(view, recoveryDb, 'all', NOW, backup);
+    expect(selfCoordinator.owner_actions).toEqual([]);
+    expect(selfCoordinator.handled_by_others).toContainEqual(
+      expect.objectContaining({ kind: 'backup_recovery', resolver: 'coordinator' }),
+    );
+    askingSession = 'sess_worker';
+    noteRun = 'run_live';
+    expect(routeNeedsYou(view, recoveryDb, 'all', NOW, backup).owner_actions).toEqual([]);
+    noteRun = 'run_coordinator';
+    registeredCoordinator = false;
+    expect(routeNeedsYou(view, recoveryDb, 'all', NOW, backup).owner_actions).toEqual([]);
+    registeredCoordinator = true;
     q.form!.details = '{"kind":"backup_recovery","diagnosis_seq":';
     const malformed = routeNeedsYou(view, recoveryDb, 'all', NOW, backup);
     expect(malformed.owner_actions).toEqual([]);
