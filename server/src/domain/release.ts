@@ -47,6 +47,7 @@ import {
   type Status,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import type { Config } from '../config.js';
 import { openPartialExit } from './exit-reports.js';
 import { activeLead, currentSteps, checkRows, type ItemRow } from './model.js';
 import { unclassifiedOf } from './midflight.js';
@@ -222,6 +223,7 @@ export interface FailedGate {
 /** Each gate a Release, or an epic releasing on itself, fails, in order; empty when it may finish. */
 export function releaseGates(
   db: Db,
+  config: Config,
   item: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
   settlingPartialRunId?: string,
   to: 'review' | 'done' = 'done',
@@ -256,7 +258,7 @@ export function releaseGates(
     failed.push({ gate: 'unsettled', items: [...unsettled].sort(compareKeys) });
   }
 
-  const resources = remainingTicketResources(db, epic);
+  const resources = remainingTicketResources(db, config, epic);
   if (resources.length > 0) {
     failed.push({
       gate: 'resources_remaining',
@@ -363,10 +365,11 @@ export function releaseGatesError(
 /** Throw `release_gates` when a Release, or an epic releasing on itself, would move to Review or Done with a gate failing. */
 export function assertReleaseClear(
   db: Db,
+  config: Config,
   item: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
   to: 'review' | 'done',
 ): void {
-  const failed = releaseGates(db, item, undefined, to);
+  const failed = releaseGates(db, config, item, undefined, to);
   if (failed.length > 0) throw releaseGatesError(item, failed, to);
 }
 
@@ -375,6 +378,7 @@ export function assertReleaseClear(
 /** DKT-151 FR-011: how an open epic releases, and each gate's state in order. */
 export function epicReleaseState(
   db: Db,
+  config: Config,
   epic: Pick<ItemRow, 'id' | 'type' | 'status'>,
 ): EpicReleaseState | null {
   if (epic.type !== 'Epic' || !OPEN.has(epic.status)) return null;
@@ -382,6 +386,7 @@ export function epicReleaseState(
   const failed = new Map(
     releaseGates(
       db,
+      config,
       ticket
         ? { id: ticket.id, epic_id: epic.id, type: 'Release' }
         : { id: epic.id, epic_id: null, type: 'Epic' },

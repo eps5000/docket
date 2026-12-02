@@ -303,7 +303,7 @@ describe('the Release gate midflight_unclassified (FR-402, feedback-loop test 1)
     const t = create('Task', { epic });
     // DKT-151: a new epic releases on itself, so the gates run on the epic.
     const item = { id: epic, epic_id: null, type: 'Epic' as const };
-    const gate = releaseGates(d.server.runtime.db, item).find(
+    const gate = releaseGates(d.server.runtime.db, d.server.runtime.config, item).find(
       (g) => g.gate === 'midflight_unclassified',
     );
     expect(gate).toEqual({ gate: 'midflight_unclassified', items: [t] });
@@ -314,7 +314,9 @@ describe('the Release gate midflight_unclassified (FR-402, feedback-loop test 1)
 
     setReason(t, 'planning_miss', 'Missed in planning.');
     expect(
-      releaseGates(d.server.runtime.db, item).some((g) => g.gate === 'midflight_unclassified'),
+      releaseGates(d.server.runtime.db, d.server.runtime.config, item).some(
+        (g) => g.gate === 'midflight_unclassified',
+      ),
     ).toBe(false);
   });
 });

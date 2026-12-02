@@ -9,6 +9,11 @@ import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import { hostRepoPath } from './host-worktrees.js';
 
+/** The same configured capability threshold governs host auth and gate admission. */
+export function hostCapabilityConfigured(key: string | null | undefined): key is string {
+  return (key?.trim().length ?? 0) >= 32;
+}
+
 export interface CleanupTarget {
   run_id: string;
   item_id: string;
@@ -145,7 +150,7 @@ export function cleanupTargets(
     )
     .all() as Candidate[];
   const prior =
-    pendingOnly && (config.hostReceiptKey?.length ?? 0) < 32 ? cleanupDetail(db).rows : {};
+    pendingOnly && !hostCapabilityConfigured(config.hostReceiptKey) ? cleanupDetail(db).rows : {};
   const targets: CleanupTarget[] = [];
   for (const row of rows) {
     if (prior[row.run_id]?.state === 'clean') continue;
@@ -208,8 +213,12 @@ export function legacyAbsentReceipt(record: ResourceCleanupRecord | undefined): 
 }
 
 /** A Release reads the host's last exact observations, not a guessed process or worker state. */
-export function remainingTicketResources(db: Db, epic: string): RemainingTicketResource[] {
-  const hostCapabilityConfigured = (process.env.DOCKET_HOST_RECEIPT_KEY?.length ?? 0) >= 32;
+export function remainingTicketResources(
+  db: Db,
+  config: Config,
+  epic: string,
+): RemainingTicketResource[] {
+  const capabilityConfigured = hostCapabilityConfigured(config.hostReceiptKey);
   const registered = db.sqlite
     .prepare(
       `SELECT rr.id, rr.item_id, rr.run_id, rr.kind, rr.state, rr.custody,
@@ -289,7 +298,7 @@ export function remainingTicketResources(db: Db, epic: string): RemainingTicketR
     const record = records[run.run_id];
     if (
       record?.item_id === run.item_id &&
-      (hostCapabilityConfigured
+      (capabilityConfigured
         ? record.host_verified_absence === true && legacyAbsentReceipt(record)
         : record.state === 'clean')
     )

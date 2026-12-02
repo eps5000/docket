@@ -998,7 +998,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       if (to === 'done') assertDesignCleared(w.db, item, 'close', !agent);
       // Decision 67: a Release finishes only once its gates pass (64's open bugs among them).
       // An epic releasing on itself (DKT-151) runs them after its triage check, below.
-      if (to === 'done' && item.type !== 'Epic') assertReleaseClear(w.db, item, 'done');
+      if (to === 'done' && item.type !== 'Epic')
+        assertReleaseClear(w.db, deps.config, item, 'done');
       // Decision 67: an Exploration finishes with its findings, linked to the tickets using them.
       if (to === 'done') assertExplorationFinish(w.db, item, input.reason);
       // Decision 61: not while a partial exit's items are left; the owner may close it anyway.
@@ -1060,7 +1061,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           // Decision 62: tickets added after the epic started are triaged before it closes.
           assertEpicTriaged(w.db, item);
           // DKT-151 FR-010: an epic without a Release ticket passes the release gates itself.
-          assertReleaseClear(w.db, item, 'done');
+          assertReleaseClear(w.db, deps.config, item, 'done');
           const open = openChildren(w.db, item.id);
           if (open.length > 0) {
             // Decision 67: an epic closes on its own when its Release is done.

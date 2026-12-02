@@ -141,7 +141,7 @@ describe('release resource close contract', () => {
         epic_id: legacy ? epic : null,
         type: legacy ? 'Release' : 'Epic',
       } as const;
-      const blocked = releaseGates(h!.server.runtime.db, item).find(
+      const blocked = releaseGates(h!.server.runtime.db, h!.server.runtime.config, item).find(
         (g) => g.gate === 'resources_remaining',
       );
       expect(blocked?.items).toHaveLength(kinds.length);
@@ -176,7 +176,9 @@ describe('release resource close contract', () => {
         '2026-12-02T12:00:00.000Z',
       );
       expect(
-        releaseGates(h!.server.runtime.db, item).some((g) => g.gate === 'resources_remaining'),
+        releaseGates(h!.server.runtime.db, h!.server.runtime.config, item).some(
+          (g) => g.gate === 'resources_remaining',
+        ),
       ).toBe(false);
       db.prepare(
         `INSERT INTO run_resources (id, run_id, kind, label, locator, started_at, created_at, updated_at)
@@ -188,7 +190,7 @@ describe('release resource close contract', () => {
         '2026-12-02T00:00:00.000Z',
       );
       expect(
-        releaseGates(h!.server.runtime.db, item)
+        releaseGates(h!.server.runtime.db, h!.server.runtime.config, item)
           .find((g) => g.gate === 'resources_remaining')
           ?.items.join(' '),
       ).toContain('rsc_bound');
@@ -211,7 +213,9 @@ describe('release resource close contract', () => {
         '2026-12-02T00:00:00.000Z',
       );
       expect(
-        releaseGates(h!.server.runtime.db, item).some((g) => g.gate === 'resources_remaining'),
+        releaseGates(h!.server.runtime.db, h!.server.runtime.config, item).some(
+          (g) => g.gate === 'resources_remaining',
+        ),
       ).toBe(false);
     });
   }

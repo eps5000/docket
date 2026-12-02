@@ -46,6 +46,7 @@ import {
 } from '@docket/shared';
 import type { SecretStore } from '../config.js';
 import type { Db } from '../db/client.js';
+import { hostCapabilityConfigured } from '../domain/resource-cleanup.js';
 import type { OwnerVia } from '../domain/write.js';
 import { defineRoute, type RouteDeps } from './define.js';
 import { errorBody, safeEqual } from './guards.js';
@@ -270,7 +271,7 @@ function hostRoute(c: Context): boolean {
 }
 function validHostCapability(c: Context, key: string | null | undefined): boolean {
   const supplied = c.req.header(HOST_HEADER);
-  return !!key && key.length >= 32 && !!supplied && safeEqual(supplied, key);
+  return hostCapabilityConfigured(key) && !!supplied && safeEqual(supplied, key.trim());
 }
 
 /**

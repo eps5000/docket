@@ -102,7 +102,9 @@ describe('retiring untouched Release placeholders (R7)', () => {
         'SELECT id, type, status FROM items WHERE id = ?',
         epic,
       );
-      expect(epicReleaseState(d.server.runtime.db, epicRow)?.on).toBe('epic');
+      expect(epicReleaseState(d.server.runtime.db, d.server.runtime.config, epicRow)?.on).toBe(
+        'epic',
+      );
     }
     expect(logs).toEqual([
       `Retired 2 untouched Release placeholders (${RELEASE_RETIRED_REASON}): ${inbox.release}, ${planning.release}.`,
