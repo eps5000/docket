@@ -6,6 +6,7 @@
  */
 import { TOOL_DESCRIPTIONS, getTool, inputJsonSchema } from '@docket/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { canDeliverAnswer } from '../../src/domain/messages.js';
 import { askForm } from '../helpers.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import {
@@ -210,6 +211,22 @@ describe('the answer (decision 47)', () => {
       session_id: nextSession,
     });
     expect(reviewed.status, JSON.stringify(reviewed.body)).toBe(200);
+    expect(
+      canDeliverAnswer(
+        h.server.runtime.db,
+        { kind: 'agent', client: 'claude', label: null, session_id: binding.asking_session_id },
+        {
+          item_id: 'RCP-17',
+          run_id: null,
+          asked_by: 'claude',
+          asking_session_id: binding.asking_session_id,
+          asking_client: binding.asking_client,
+          successor_session_id: nextSession,
+          successor_client: 'claude',
+          successor_reviewed_at: String(reviewed.body.reviewed_at),
+        },
+      ),
+    ).toBe(false);
     expect(
       questionOf(expectOk(await h.call('get_item', { id: 'RCP-17' }, h.b)).structured).answer,
     ).toBe('Per serving.');
