@@ -543,6 +543,8 @@ export const itemDetailResponse = jsonResponse({
       to_verify: z.number().int(),
       /** The agent's estimate, for "about 10 min" (UI_SPEC §6.3). */
       estimate: z.string().nullable(),
+      /** First packet step's staged verify target for the epic Release tab. */
+      verify_target: z.string().nullable(),
     })
     .nullable(),
   /** "Created from your human review of RCP-12 (…)": set on Bugs and follow-ups made by a review decision. */

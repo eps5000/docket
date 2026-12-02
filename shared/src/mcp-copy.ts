@@ -88,7 +88,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   log_subagent:
     "Record what a subagent contributed, as a line under its step: provenance 'observed' or 'relayed'. Never creates a ticket.",
   set_checks:
-    'Publish what you will verify yourself, with state and evidence. Patches like set_plan; owner-added checks stay.',
+    'Publish checks; after_review marks release work for after owner review. Patches like set_plan; owner checks stay.',
   update_check: "Update one check's state and evidence.",
   declare_human_review:
     'Declare what the owner must verify by hand before the item can close, one plain instruction each, early. For one PR across an epic, declare on the epic. Details: docket-review-packet.',

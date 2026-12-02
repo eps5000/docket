@@ -14,7 +14,7 @@ function beforeActivity(dir: string): string {
   const journal = JSON.parse(readFileSync(join(src, 'meta', '_journal.json'), 'utf8')) as {
     entries: { tag: string }[];
   };
-  journal.entries = journal.entries.filter((entry) => entry.tag !== '0040_run_activity_assertion');
+  journal.entries = journal.entries.filter((entry) => Number(entry.tag.slice(0, 4)) < 40);
   for (const entry of journal.entries)
     copyFileSync(join(src, `${entry.tag}.sql`), join(out, `${entry.tag}.sql`));
   writeFileSync(join(out, 'meta', '_journal.json'), JSON.stringify(journal));

@@ -118,6 +118,8 @@ export const checkInputSchema = z.strictObject({
   state: checkStateSchema.optional(),
   evidence: text(LIMITS.evidence).optional(),
   provenance: provenanceSchema.default('agent'),
+  /** A release check completed only after the owner's review. */
+  after_review: z.boolean().optional(),
 });
 
 export const setChecksInput = mutationInput({

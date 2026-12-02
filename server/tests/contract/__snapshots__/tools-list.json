@@ -3022,7 +3022,7 @@
   },
   {
     "name": "set_checks",
-    "description": "Publish what you will verify yourself, with state and evidence. Patches like set_plan; owner-added checks stay.",
+    "description": "Publish checks; after_review marks release work for after owner review. Patches like set_plan; owner checks stay.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3072,6 +3072,9 @@
                   "relayed",
                   "ci"
                 ]
+              },
+              "after_review": {
+                "type": "boolean"
               }
             },
             "additionalProperties": false

@@ -926,6 +926,7 @@ export interface CheckRow {
   state: 'todo' | 'pass' | 'fail' | 'skipped';
   evidence: string | null;
   provenance: 'agent' | 'observed' | 'relayed' | 'ci';
+  after_review: number;
   added_by: string;
 }
 
@@ -941,6 +942,7 @@ export const checkView = (c: CheckRow): Check => ({
   state: c.state,
   evidence: c.evidence,
   provenance: c.provenance,
+  after_review: c.after_review === 1,
   added_by: addedBy(c.added_by),
 });
 
