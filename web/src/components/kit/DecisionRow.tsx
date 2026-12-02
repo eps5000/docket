@@ -19,6 +19,7 @@ export function DecisionRow({
   onConfirm,
   onWithdraw,
   onSupersede,
+  onGrant,
 }: {
   record: DecisionRecord;
   /** False for read-only places (an inherited record shown on a ticket may still act; the caller decides). */
@@ -28,6 +29,7 @@ export function DecisionRow({
   onConfirm?: () => void;
   onWithdraw?: (reason: string) => void;
   onSupersede?: () => void;
+  onGrant?: () => void;
 }) {
   const [more, setMore] = useState(false);
   const [why, setWhy] = useState(false);
@@ -52,6 +54,20 @@ export function DecisionRow({
           authority={record.authority}
           agent={record.authority === 'agent' ? record.author : undefined}
         />
+        {record.authority === 'owner' && (
+          <span
+            className="src"
+            aria-label={
+              record.source_event_seq == null
+                ? 'Owner source unavailable'
+                : `Owner source event ${record.source_event_seq}, version ${record.version}`
+            }
+          >
+            {record.source_event_seq == null
+              ? 'Source unavailable'
+              : `Source event ${record.source_event_seq} · v${record.version}`}
+          </span>
+        )}
         {inactive && (
           <Chip kind="neutral">{record.status === 'superseded' ? 'Superseded' : 'Withdrawn'}</Chip>
         )}
@@ -84,6 +100,11 @@ export function DecisionRow({
             {record.authority === 'agent' && onConfirm && (
               <Button size="sm" onClick={onConfirm}>
                 Confirm
+              </Button>
+            )}
+            {record.authority === 'owner' && record.source_event_seq != null && onGrant && (
+              <Button size="sm" onClick={onGrant}>
+                Prepare grant
               </Button>
             )}
             {onSupersede && (

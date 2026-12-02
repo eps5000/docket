@@ -1,7 +1,12 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { LIMITS, type DecisionRecord, type DecisionScopeKind } from '@docket/shared';
+import {
+  LIMITS,
+  type DecisionRecord,
+  type DecisionScopeKind,
+  type OwnerGrant,
+} from '@docket/shared';
 import { Button, Callout, DecisionRow, EmptyState, Section } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
@@ -106,6 +111,13 @@ export function DecisionsPanel({
   const qc = useQueryClient();
   const [form, setForm] = useState<FormState | null>(null);
   const [showInactive, setShowInactive] = useState(revealInactive);
+  const [grantSource, setGrantSource] = useState<DecisionRecord | null>(null);
+  const itemId = place.kind === 'ticket' || place.kind === 'epic' ? place.id : null;
+  const grants = useQuery({
+    queryKey: [...queryKeys.all, 'grants', itemId],
+    queryFn: () => apiClient['grants.list']({ query: { item_id: itemId! } }),
+    enabled: itemId !== null,
+  });
   const recordButtonId = useId();
   const focusRecordButton = () => document.getElementById(recordButtonId)?.focus();
   /** Close the form and put focus back on *+ Record a decision* (the form held it). */
@@ -121,7 +133,15 @@ export function DecisionsPanel({
     : 0;
   const active = records.filter((d) => d.status === 'active');
   const inactive = records.filter((d) => d.status !== 'active');
-  if (hideWhenEmpty && active.length === 0 && alsoApply === 0 && !form) return null;
+  if (
+    hideWhenEmpty &&
+    active.length === 0 &&
+    alsoApply === 0 &&
+    !form &&
+    !grantSource &&
+    !grants.data?.grants.length
+  )
+    return null;
   const byAgents = active.filter((d) => d.authority === 'agent').length;
   const options = scopeOptions(place);
 
@@ -180,6 +200,7 @@ export function DecisionsPanel({
             supersedes: d,
           })
         }
+        onGrant={d.scope.kind === 'label' ? undefined : () => setGrantSource(d)}
       />
     ));
 
@@ -238,6 +259,25 @@ export function DecisionsPanel({
             if (result) closeForm();
           }}
         />
+      )}
+      {grantSource && (
+        <GrantForm
+          key={`${grantSource.id}:${grantSource.version}`}
+          source={grantSource}
+          onCancel={() => setGrantSource(null)}
+          onConfirmed={() => {
+            setGrantSource(null);
+            void refresh();
+          }}
+        />
+      )}
+      {grants.data && grants.data.grants.length > 0 && (
+        <div aria-label="Typed grants" className="stack1">
+          <h3>Typed grants</h3>
+          {grants.data.grants.map((grant) => (
+            <GrantRow key={grant.id} grant={grant} />
+          ))}
+        </div>
       )}
       {active.length === 0 && !form
         ? alsoApply === 0 && <EmptyState text={emptyText} />
@@ -427,5 +467,339 @@ function RecordForm({
         </Button>
       </div>
     </form>
+  );
+}
+
+const grantLines = (value: string) =>
+  value
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+function GrantForm({
+  source,
+  onCancel,
+  onConfirmed,
+}: {
+  source: DecisionRecord;
+  onCancel: () => void;
+  onConfirmed: () => void;
+}) {
+  const [operation, setOperation] = useState('');
+  const [target, setTarget] = useState('');
+  const [environment, setEnvironment] = useState('');
+  const [role, setRole] = useState('');
+  const [outcome, setOutcome] = useState('');
+  const [descendants, setDescendants] = useState('');
+  const [redLines, setRedLines] = useState('');
+  const [delegated, setDelegated] = useState('');
+  const [ownerOnly, setOwnerOnly] = useState('');
+  const [maxUses, setMaxUses] = useState(1);
+  const [expires, setExpires] = useState('');
+  const [review, setReview] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const headingId = useId();
+  const scope =
+    source.scope.kind === 'label'
+      ? null
+      : { kind: source.scope.kind as 'item' | 'epic' | 'project', id: source.scope.id };
+  const redLineRows = grantLines(redLines).map((line) => {
+    const [operation, target, environment] = line.split('|').map((part) => part.trim());
+    return {
+      operation: operation ?? '',
+      ...(target ? { target } : {}),
+      ...(environment ? { environment } : {}),
+    };
+  });
+  const expiry = expires ? new Date(expires) : null;
+  const valid = Boolean(
+    scope &&
+    source.authority === 'owner' &&
+    source.status === 'active' &&
+    source.source_event_seq != null &&
+    operation.trim() &&
+    target.trim() &&
+    environment.trim() &&
+    role.trim() &&
+    outcome.trim() &&
+    Number.isInteger(maxUses) &&
+    maxUses > 0 &&
+    maxUses <= 100 &&
+    expiry &&
+    !Number.isNaN(expiry.getTime()) &&
+    redLineRows.every((line) => line.operation),
+  );
+  const confirm = async () => {
+    if (!valid || !scope || !expiry || source.source_event_seq == null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await runOwnerMutation(
+        () =>
+          apiClient['grants.confirm']({
+            body: {
+              project: source.project,
+              scope: { kind: scope.kind, id: scope.id },
+              descendants: grantLines(descendants),
+              source_event_seq: source.source_event_seq!,
+              source_version: source.version,
+              source_ref: source.id,
+              source_kind: 'decision',
+              operation: operation.trim(),
+              target: target.trim(),
+              environment: environment.trim(),
+              role: role.trim(),
+              required_outcome: outcome.trim(),
+              red_lines: redLineRows,
+              delegated_choices: grantLines(delegated),
+              owner_only_choices: grantLines(ownerOnly),
+              max_uses: maxUses,
+              expires_at: expiry.toISOString(),
+              supersedes_id: null,
+            },
+          }),
+        {
+          success: 'Confirmed typed grant. Action-time checks still apply.',
+          refetch: [queryKeys.all],
+        },
+      );
+      if (result) onConfirmed();
+      else {
+        setReview(false);
+        setError('Source changed. Read it again.');
+      }
+    } catch (err) {
+      setReview(false);
+      setError(err instanceof Error ? err.message : 'The source changed. Review it again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="decform"
+      aria-labelledby={headingId}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (review) void confirm();
+        else if (valid) setReview(true);
+        else setError('Complete every exact field and choose a valid expiry.');
+      }}
+    >
+      <h3 id={headingId}>Prepare a typed grant</h3>
+      <p className="src">Proposed grant · no authority until you confirm it.</p>
+      <p>
+        Source: {source.title} · event {source.source_event_seq ?? 'unavailable'} · version{' '}
+        {source.version}
+      </p>
+      {!valid && source.source_event_seq == null && (
+        <Callout tone="warn">
+          Source unavailable. Confirm the owner decision and reload before preparing a grant.
+        </Callout>
+      )}
+      {review ? (
+        <div aria-label="Review typed grant">
+          <p>
+            Source event {source.source_event_seq} · source version {source.version} · decision{' '}
+            {source.id}
+          </p>
+          <p>
+            Operation: {operation.trim()} · Target: {target.trim()} · Environment:{' '}
+            {environment.trim()} · Role: {role.trim()}
+          </p>
+          <p>
+            Scope: {scope?.kind} {scope?.id} · Descendants:{' '}
+            {grantLines(descendants).join(', ') || 'none'}
+          </p>
+          <p>Required outcome: {outcome.trim()}</p>
+          <p>
+            Red lines:{' '}
+            {redLineRows
+              .map((line) =>
+                [line.operation, line.target, line.environment].filter(Boolean).join(' / '),
+              )
+              .join('; ') || 'none'}
+          </p>
+          <p>Delegated choices: {grantLines(delegated).join('; ') || 'none'}</p>
+          <p>Owner-only choices: {grantLines(ownerOnly).join('; ') || 'none'}</p>
+          <p>
+            Use limit: {maxUses} · Expires: {expiry?.toLocaleString()}
+          </p>
+          <p>
+            This grants only the exact operation and bounded choices above. Every use still needs
+            current action-time checks.
+          </p>
+        </div>
+      ) : (
+        <div className="stack1">
+          <label>
+            Exact operation
+            <input
+              className="input"
+              value={operation}
+              onChange={(e) => setOperation(e.target.value)}
+              required
+            />
+          </label>
+          <label>
+            Exact target
+            <input
+              className="input"
+              value={target}
+              onChange={(e) => setTarget(e.target.value)}
+              required
+            />
+          </label>
+          <label>
+            Environment
+            <input
+              className="input"
+              value={environment}
+              onChange={(e) => setEnvironment(e.target.value)}
+              required
+            />
+          </label>
+          <label>
+            Role
+            <input
+              className="input"
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+              required
+            />
+          </label>
+          <label>
+            Required outcome
+            <textarea value={outcome} onChange={(e) => setOutcome(e.target.value)} required />
+          </label>
+          <label>
+            Descendant item IDs (one per line)
+            <textarea value={descendants} onChange={(e) => setDescendants(e.target.value)} />
+          </label>
+          <label>
+            Red lines (one per line: operation | target | environment)
+            <textarea value={redLines} onChange={(e) => setRedLines(e.target.value)} />
+          </label>
+          <label>
+            Delegated routine choices (one per line)
+            <textarea value={delegated} onChange={(e) => setDelegated(e.target.value)} />
+          </label>
+          <label>
+            Owner-only choices (one per line)
+            <textarea value={ownerOnly} onChange={(e) => setOwnerOnly(e.target.value)} />
+          </label>
+          <label>
+            Use limit
+            <input
+              className="input"
+              type="number"
+              min={1}
+              max={100}
+              value={maxUses}
+              onChange={(e) => setMaxUses(Number(e.target.value))}
+              required
+            />
+          </label>
+          <label>
+            Expiry
+            <input
+              className="input"
+              type="datetime-local"
+              value={expires}
+              onChange={(e) => setExpires(e.target.value)}
+              required
+            />
+          </label>
+        </div>
+      )}
+      {error && <Callout tone="warn">{error}</Callout>}
+      <div className="row wrap" style={{ justifyContent: 'flex-end', gap: 6 }}>
+        <Button type="button" size="sm" onClick={onCancel}>
+          Cancel
+        </Button>
+        {review && (
+          <Button type="button" size="sm" onClick={() => setReview(false)}>
+            Edit grant
+          </Button>
+        )}
+        <Button type="submit" size="sm" variant="primary" disabled={busy || !valid}>
+          {review ? 'Confirm typed grant' : 'Review typed grant'}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function GrantRow({ grant }: { grant: OwnerGrant }) {
+  const status = grant.status[0]!.toUpperCase() + grant.status.slice(1);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="decrow" data-grant={grant.id}>
+      <div className="row wrap">
+        <b>{grant.operation}</b>
+        <span className="src">
+          {status} · {grant.id} v{grant.version}
+        </span>
+      </div>
+      <p>
+        Target: {grant.target} · Environment: {grant.environment} · Role: {grant.role}
+      </p>
+      <p>
+        Source: {grant.source_kind} {grant.source_ref} · event {grant.source_event_seq} · version{' '}
+        {grant.source_version}
+      </p>
+      <p>
+        Scope: {grant.scope.kind} {grant.scope.id} · Descendants:{' '}
+        {grant.descendants.join(', ') || 'none'}
+      </p>
+      <p>Required outcome: {grant.required_outcome}</p>
+      <p>
+        Red lines:{' '}
+        {grant.red_lines
+          .map((line) =>
+            [line.operation, line.target, line.environment].filter(Boolean).join(' / '),
+          )
+          .join('; ') || 'none'}
+      </p>
+      <p>
+        Delegated choices: {grant.delegated_choices.join('; ') || 'none'} · Owner-only:{' '}
+        {grant.owner_only_choices.join('; ') || 'none'}
+      </p>
+      <p>
+        Uses: {grant.uses_taken} of {grant.max_uses} · Expiry:{' '}
+        {new Date(grant.expires_at).toLocaleString()}
+      </p>
+      {grant.supersedes_id && <p>Supersedes {grant.supersedes_id}</p>}
+      {grant.status === 'active' && (
+        <Button
+          size="sm"
+          variant="danger-text"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setError(null);
+            try {
+              await runOwnerMutation(
+                () =>
+                  apiClient['grants.withdraw']({
+                    params: { id: grant.id },
+                    body: { expected_version: grant.version },
+                  }),
+                { success: 'Withdrew typed grant.', refetch: [queryKeys.all] },
+              );
+            } catch (err) {
+              setError(err instanceof Error ? err.message : 'Could not withdraw grant.');
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Withdraw grant
+        </Button>
+      )}
+      {error && <Callout tone="warn">{error}</Callout>}
+    </div>
   );
 }
