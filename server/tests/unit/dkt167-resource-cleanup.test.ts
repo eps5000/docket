@@ -86,6 +86,12 @@ function registeredFixture() {
       row.state = 'released';
       return row;
     }),
+    hostOutcome: vi.fn(async (id: string) => {
+      const row = rows.find((r) => r.id === id)!;
+      row.state = 'unknown';
+      row.custody = 'held';
+      return row;
+    }),
   };
   return { ...f, registerTree: tree, registerWorker: worker, rows, docket };
 }
@@ -182,7 +188,7 @@ describe('DKT-177 register custody pruner', () => {
     expect(f.docket.hostRelease).not.toHaveBeenCalled();
   });
 
-  it('reconciles a lost second release receipt without repeating host removal', async () => {
+  it('holds a failed release response without repeating host removal', async () => {
     const f = registeredFixture();
     const release = f.docket.hostRelease.getMockImplementation()!;
     f.docket.hostRelease.mockImplementation(async (id: string) => {
@@ -204,6 +210,15 @@ describe('DKT-177 register custody pruner', () => {
       ),
     ).toMatchObject({ state: 'triage' });
     expect(f.rows.find((r) => r.id === 'rrg_worker')?.state).toBe('released');
+    expect(f.rows.find((r) => r.id === 'rrg_tree')).toMatchObject({
+      state: 'unknown',
+      custody: 'held',
+    });
+    expect(f.docket.hostOutcome).toHaveBeenCalledWith(
+      'rrg_tree',
+      { request_key: 'request_tree', outcome: 'unknown' },
+      expect.anything(),
+    );
     expect(
       await pruneRegistered(
         f.registerTree,
@@ -213,10 +228,43 @@ describe('DKT-177 register custody pruner', () => {
         f.docket,
         new AbortController().signal,
       ),
-    ).toMatchObject({ state: 'clean' });
+    ).toMatchObject({ state: 'triage' });
     expect(f.ports.release).toHaveBeenCalledOnce();
     expect(f.ports.remove).toHaveBeenCalledOnce();
-    expect(f.rows.find((r) => r.id === 'rrg_tree')?.state).toBe('released');
+    expect(f.rows.find((r) => r.id === 'rrg_tree')?.state).toBe('unknown');
+  });
+
+  it('moves an uncertain host removal to held custody before another pass', async () => {
+    const f = registeredFixture();
+    f.ports.remove.mockRejectedValueOnce(new Error('lost removal response'));
+    expect(
+      await pruneRegistered(
+        f.registerTree,
+        [f.registerTree, f.registerWorker],
+        f.ports,
+        f.root,
+        f.docket,
+        new AbortController().signal,
+      ),
+    ).toMatchObject({ state: 'triage', reason: 'worktree_remove_failed' });
+    expect(f.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'rrg_tree', state: 'unknown', custody: 'held' }),
+        expect.objectContaining({ id: 'rrg_worker', state: 'unknown', custody: 'held' }),
+      ]),
+    );
+    expect(f.docket.hostOutcome).toHaveBeenCalledTimes(2);
+    expect(
+      await pruneRegistered(
+        f.registerTree,
+        [f.registerTree, f.registerWorker],
+        f.ports,
+        f.root,
+        f.docket,
+        new AbortController().signal,
+      ),
+    ).toMatchObject({ state: 'triage' });
+    expect(f.ports.remove).toHaveBeenCalledOnce();
   });
 
   it('finishes an empty leftover folder after an interrupted worktree removal', async () => {
@@ -352,6 +400,24 @@ describe('DKT-177 register custody pruner', () => {
     expect(f.ports.release).not.toHaveBeenCalled();
     expect(f.ports.remove).not.toHaveBeenCalled();
   });
+
+  it('does not report a register target during the retention window', async () => {
+    const f = registeredFixture();
+    f.registerTree.closed_at = new Date().toISOString();
+    const result = await collect(
+      {
+        settings: { register_targets: [f.registerTree, f.registerWorker] },
+        state: {},
+        signal: new AbortController().signal,
+        docket: f.docket,
+      },
+      { root: f.root, ports: f.ports },
+    );
+    expect(result.records).toEqual([]);
+    expect(f.ports.release).not.toHaveBeenCalled();
+    expect(f.ports.remove).not.toHaveBeenCalled();
+    expect(f.docket.hostRelease).not.toHaveBeenCalled();
+  });
 });
 
 function fixture() {
@@ -471,7 +537,32 @@ function fixture() {
 }
 
 describe('finished resource cleanup', () => {
-  it('holds an absent legacy folder and retained worker without host reads', async () => {
+  it('records absence for a settled recorded dispatch without host mutation', async () => {
+    const f = fixture();
+    rmSync(f.target.path, { recursive: true });
+    f.target.repo_path = '';
+    f.worker.terminalResource.releaseState = 'released';
+    f.ports.folder.mockReturnValue('absent');
+    const result = await collect(
+      { settings: { targets: [f.target] }, state: {}, signal: new AbortController().signal },
+      { ports: f.ports, root: f.root },
+    );
+    expect(result.records[0]).toMatchObject({
+      state: 'clean',
+      resolution: 'recorded',
+      actions: ['worktree_absent', 'folder_absent'],
+      resources: expect.arrayContaining([
+        expect.objectContaining({ kind: 'worker', state: 'released' }),
+        expect.objectContaining({ kind: 'process', state: 'absent' }),
+        expect.objectContaining({ kind: 'folder', state: 'absent' }),
+      ]),
+    });
+    expect(f.ports.release).not.toHaveBeenCalled();
+    expect(f.ports.remove).not.toHaveBeenCalled();
+    expect(f.ports.rmdir).not.toHaveBeenCalled();
+  });
+
+  it('holds an absent legacy folder with a retained worker without host mutation', async () => {
     const f = fixture();
     rmSync(f.target.path, { recursive: true });
     f.target.repo_path = '';
@@ -485,17 +576,17 @@ describe('finished resource cleanup', () => {
     expect(result.records).toEqual([
       expect.objectContaining({
         state: 'triage',
-        reason: 'legacy_register_custody_unproven',
+        reason: 'legacy_worker_unsettled',
         resources: expect.arrayContaining([
-          expect.objectContaining({ kind: 'worker', state: 'unknown' }),
-          expect.objectContaining({ kind: 'folder', state: 'unknown' }),
+          expect.objectContaining({ kind: 'worker', state: 'present' }),
+          expect.objectContaining({ kind: 'folder', state: 'absent' }),
         ]),
       }),
     ]);
     expect(f.ports.release).not.toHaveBeenCalled();
     expect(f.ports.remove).not.toHaveBeenCalled();
     expect(f.ports.rmdir).not.toHaveBeenCalled();
-    expect(f.ports.worker).not.toHaveBeenCalled();
+    expect(f.ports.worker).toHaveBeenCalledOnce();
   });
 
   it('holds a present legacy folder and a changed target without touching either', async () => {
@@ -508,13 +599,13 @@ describe('finished resource cleanup', () => {
     };
     expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
       state: 'triage',
-      reason: 'legacy_register_custody_unproven',
+      reason: 'legacy_folder_not_absent',
     });
     f.ports.folder.mockReturnValue('absent');
     f.ports.current.mockResolvedValue({ ...f.target, closed_at: new Date().toISOString() });
     expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
       state: 'triage',
-      reason: 'legacy_register_custody_unproven',
+      reason: 'legacy_target_changed',
     });
     expect(f.ports.release).not.toHaveBeenCalled();
     expect(f.ports.remove).not.toHaveBeenCalled();
@@ -533,13 +624,13 @@ describe('finished resource cleanup', () => {
     );
     expect(result.records[0]).toMatchObject({
       state: 'triage',
-      reason: 'legacy_register_custody_unproven',
+      reason: 'legacy_identity_unproven',
     });
     expect(f.ports.release).not.toHaveBeenCalled();
     expect(f.ports.rmdir).not.toHaveBeenCalled();
   });
 
-  it('keeps a legacy target held regardless of worker inventory candidates', async () => {
+  it('clears only when the complete worker inventory has no live candidate', async () => {
     const f = fixture();
     rmSync(f.target.path, { recursive: true });
     f.target.repo_path = '';
@@ -553,7 +644,7 @@ describe('finished resource cleanup', () => {
     };
     expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
       state: 'triage',
-      reason: 'legacy_register_custody_unproven',
+      reason: 'legacy_worker_inventory_unknown',
     });
     f.ports.workers.mockResolvedValueOnce([
       { dispatchId: 'ctx_one', host: 'local', workspace: `repo::${f.target.path}` },
@@ -561,7 +652,7 @@ describe('finished resource cleanup', () => {
     ]);
     expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
       state: 'triage',
-      reason: 'legacy_register_custody_unproven',
+      reason: 'legacy_worker_unsettled',
     });
     f.ports.workers.mockResolvedValueOnce([
       { dispatchId: 'ctx_unique', host: 'local', workspace: `repo::${f.target.path}` },
@@ -572,15 +663,15 @@ describe('finished resource cleanup', () => {
       dispatch_id: null,
       resolution: 'none',
       state: 'triage',
-      reason: 'legacy_register_custody_unproven',
+      reason: 'legacy_worker_unsettled',
     });
     f.ports.workers.mockResolvedValueOnce([]);
     expect((await collect(input, { ports: f.ports, root: f.root })).records[0]).toMatchObject({
       resolution: 'none',
-      state: 'triage',
-      reason: 'legacy_register_custody_unproven',
+      state: 'clean',
+      actions: ['worktree_absent', 'folder_absent'],
     });
-    expect(f.ports.workers).not.toHaveBeenCalled();
+    expect(f.ports.workers).toHaveBeenCalledTimes(4);
   });
 
   it('does not retire an absent legacy folder when its recorded worker cannot be read', async () => {
@@ -595,9 +686,9 @@ describe('finished resource cleanup', () => {
     );
     expect(result.records[0]).toMatchObject({
       state: 'triage',
-      reason: 'legacy_register_custody_unproven',
+      reason: 'legacy_worker_unsettled',
     });
-    expect(f.ports.worker).not.toHaveBeenCalled();
+    expect(f.ports.worker).toHaveBeenCalledOnce();
   });
 
   it('holds a link-bearing artifact tree without deleting the link or outside target', () => {
@@ -1077,7 +1168,7 @@ describe('finished resource cleanup', () => {
       );
       expect(result.records[0]).toMatchObject({
         state: 'triage',
-        reason: 'legacy_register_custody_unproven',
+        reason: 'legacy_target_changed',
         candidate_count: 0,
       });
       expect(f.ports.worker).not.toHaveBeenCalled();
@@ -1102,7 +1193,7 @@ describe('finished resource cleanup', () => {
     );
     expect(result.records[0]).toMatchObject({
       state: 'triage',
-      reason: 'legacy_register_custody_unproven',
+      reason: 'legacy_folder_not_absent',
       resolution: 'none',
       dispatch_id: null,
       candidate_count: 0,

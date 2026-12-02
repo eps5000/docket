@@ -12,7 +12,7 @@
  * - **Gates before Review or Done** (`release_gates`): every other ticket Done,
  *   canceled or moved out; no open bugs; no unsettled known gaps or partial
  *   exits; every ticket-bound register resource and declaration cleared;
- *   historical runs held until exact repair; its own checklist done; mid-flight
+ *   historical runs held until fresh absence proof or triage; its own checklist done; mid-flight
  *   reasons; the postmortem.
  */
 import { z } from 'zod';

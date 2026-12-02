@@ -1398,11 +1398,7 @@ const resourceCleanupHandler: SyncHandler<ResourceCleanupRecord | RegisterCleanu
         });
       }
       if (record.state === 'triage') {
-        if (
-          old?.reason !== record.reason ||
-          old?.state !== 'triage' ||
-          !sameCleanupIdentityAndResources(old, record)
-        ) {
+        if (old?.state !== 'triage') {
           const resources = cleanupResources(targets.get(record.key)!, record);
           const message = `${record.item_id} run ${record.key} cleanup needs triage: ${record.reason}. ${resources.map((r) => `${r.kind} ${r.name}: ${r.next}`).join('; ')}.`;
           w.event({

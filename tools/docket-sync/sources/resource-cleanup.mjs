@@ -83,11 +83,13 @@ function observedResources(target, seen, result) {
     {
       kind: 'worker',
       name: target.dispatch_id ?? '(unknown dispatch)',
-      state: seen.worker
-        ? seen.worker.terminalResource?.releaseState === 'released'
-          ? 'released'
-          : 'present'
-        : 'unknown',
+      state: seen.workerAbsent
+        ? 'absent'
+        : seen.worker
+          ? seen.worker.terminalResource?.releaseState === 'released'
+            ? 'released'
+            : 'present'
+          : 'unknown',
     },
     ...processes,
     {
@@ -647,23 +649,81 @@ export async function cleanup(target, ports, root) {
   return { state: 'clean', actions };
 }
 
-/** Retire only the missing folder of a legacy target, preserving other holds. */
-export async function retireLegacyAbsent(target, ports, root) {
-  if (target.repo_path || !ownedPath(root, target.path)) return hold('resource_identity_unknown');
-  if (ports.folder(target.path) !== 'absent') return hold('resource_identity_unknown');
-  if (target.dispatch_id) {
-    const worker = await ports.worker(target.dispatch_id).catch(() => null);
-    if (
-      worker?.dispatch?.id !== target.dispatch_id ||
-      worker?.terminalResource?.ownerDispatchId !== target.dispatch_id
-    )
-      return hold('unknown_host_state');
-  }
-  await ports.processes(target.path, true).catch(() => ({ read: false }));
+/** Historical claims never authorize a stop. A complete read-only absence proof
+ * may clear their close gate without assigning ownership to a path match. */
+export async function observeLegacyAbsent(target, ports, root) {
+  const seen = {};
+  const report = (result) => ({ result, seen });
+  if (!ownedPath(root, target?.path) || !target.closed_at || !target.run_ended_at)
+    return report(hold('legacy_identity_unproven'));
   const current = ports.current ? await ports.current(target).catch(() => null) : target;
-  if (!sameTarget(target, current) || ports.folder(target.path) !== 'absent')
-    return hold('custody_changed');
-  return hold('legacy_absent_retired', ['folder_absent']);
+  if (!sameTarget(target, current)) return report(hold('legacy_target_changed'));
+  seen.folder = ports.folder(target.path);
+  if (seen.folder !== 'absent') return report(hold('legacy_folder_not_absent'));
+  seen.tree = { registered: false };
+  if (target.repo_path) {
+    if (!ownedPath(root, target.repo_path)) return report(hold('legacy_repo_unproven'));
+    seen.tree = await ports.tree(target).catch(() => null);
+    if (seen.tree?.registered !== false) return report(hold('legacy_worktree_unproven'));
+  }
+  if (target.dispatch_id) {
+    seen.worker = await ports.worker(target.dispatch_id).catch(() => null);
+    if (
+      !verifiedCustody(target, seen.worker) ||
+      !['completed', 'failed'].includes(seen.worker?.dispatch?.status) ||
+      !['succeeded', 'failed'].includes(seen.worker?.projection?.outcome) ||
+      !['succeeded', 'failed'].includes(seen.worker?.worker?.state) ||
+      seen.worker?.terminalResource?.releaseState !== 'released' ||
+      !Array.isArray(seen.worker?.worker?.residualResources) ||
+      extraResources(target, seen.worker).length
+    )
+      return report(hold('legacy_worker_unsettled'));
+  } else {
+    const workers = await ports.workers().catch(() => null);
+    if (!workers) return report(hold('legacy_worker_inventory_unknown'));
+    const matching = workers.filter(
+      (worker) =>
+        normalizedPath(worker.workspace?.split('::').slice(1).join('::')) ===
+          normalizedPath(target.path),
+    );
+    if (
+      matching.some(
+        (worker) =>
+          worker.host !== 'local' ||
+          !['succeeded', 'failed'].includes(worker.state) ||
+          worker.terminalState !== 'released',
+      )
+    )
+      return report(hold('legacy_worker_unsettled'));
+    seen.workerAbsent = true;
+  }
+  seen.processes = await ports.processes(target.path, true).catch(() => ({ read: false }));
+  if (!seen.processes?.read || seen.processes.count !== 0)
+    return report(hold('legacy_process_unproven'));
+  const terminals = await ports.terminals(target.path).catch(() => null);
+  if (
+    terminals?.truncated !== false ||
+    terminals?.hostScope?.omittedHostIds?.length ||
+    terminals?.totalCount !== 0 ||
+    terminals?.terminals?.length !== 0
+  )
+    return report(hold('legacy_terminal_unproven'));
+  const agents = await ports.agents().catch(() => null);
+  if (
+    agents?.truncated !== false ||
+    agents?.hostScope?.omittedHostIds?.length ||
+    !Array.isArray(agents?.agents) ||
+    agents.agents.some(
+      (agent) =>
+        normalizedPath(agent.worktreeId?.split('::').slice(1).join('::')) ===
+        normalizedPath(target.path),
+    )
+  )
+    return report(hold('legacy_agent_unproven'));
+  const after = ports.current ? await ports.current(target).catch(() => null) : target;
+  if (!sameTarget(target, after) || ports.folder(target.path) !== 'absent')
+    return report(hold('legacy_target_changed'));
+  return report({ state: 'clean', actions: ['worktree_absent', 'folder_absent'] });
 }
 
 const sameRegisterRow = (expected, actual) =>
@@ -821,32 +881,69 @@ export async function pruneRegistered(target, siblings, ports, root, docket, sig
     }
     return true;
   };
+  let attempted = false;
+  let mutationActions = [];
+  const holdUnknown = async (reason, actions = []) => {
+    if (!docket?.hostOutcome) return hold('host_capability_unavailable', actions);
+    try {
+      for (const row of [target, worker]) {
+        const fresh = (await registeredRows(docket, target.run_id, signal))?.find(
+          (r) => r.id === row.resource_id,
+        );
+        if (fresh?.state === 'released') continue;
+        if (!sameRegisterRow({ ...row, id: row.resource_id }, fresh) || fresh.state !== 'active')
+          return hold('register_hold_unverified', actions);
+        const held = await docket.hostOutcome(
+          row.resource_id,
+          { request_key: row.request_key, outcome: 'unknown' },
+          { signal },
+        );
+        if (held?.state !== 'unknown' || held?.custody !== 'held')
+          return hold('register_hold_unverified', actions);
+      }
+      return hold(reason, actions);
+    } catch {
+      return hold('register_hold_unverified', actions);
+    }
+  };
   try {
     if (!(await readPair())) return hold('register_or_host_changed');
     const guardedPorts = {
       ...ports,
       current: async () => ((await readPair()) ? legacyTarget : null),
     };
+    for (const method of ['release', 'removeArtifacts', 'remove', 'rmdir']) {
+      if (typeof ports[method] === 'function')
+        guardedPorts[method] = async (...args) => {
+          attempted = true;
+          return ports[method](...args);
+        };
+    }
     const result = await cleanup(legacyTarget, guardedPorts, root);
-    if (result.state !== 'clean') return result;
-    if (!(await readPair())) return hold('register_or_host_changed', result.actions);
+    mutationActions = result.actions ?? [];
+    if (result.state !== 'clean')
+      return attempted ? holdUnknown(result.reason, mutationActions) : result;
+    if (!(await readPair()))
+      return attempted
+        ? holdUnknown('register_or_host_changed', mutationActions)
+        : hold('register_or_host_changed', mutationActions);
     for (const row of [worker, target]) {
       const fresh = (await registeredRows(docket, target.run_id, signal))?.find(
         (r) => r.id === row.resource_id,
       );
       if (!sameRegisterRow({ ...row, id: row.resource_id }, fresh))
-        return hold('register_or_host_changed', result.actions);
+        return holdUnknown('register_or_host_changed', mutationActions);
       if (fresh.state === 'released') continue;
-      const released = await docket.hostRelease(
-        row.resource_id,
-        { request_key: row.request_key },
-        { signal },
-      );
+      attempted = true;
+      const released = await docket
+        .hostRelease(row.resource_id, { request_key: row.request_key }, { signal })
+        .catch(() => null);
       if (released?.state !== 'released')
-        return hold('register_release_unverified', result.actions);
+        return holdUnknown('register_release_unverified', mutationActions);
     }
     return { state: 'clean', actions: result.actions };
   } catch (error) {
+    if (attempted) return holdUnknown('unknown_host_state', mutationActions);
     return hold(
       [
         'host_capability_absent',
@@ -872,6 +969,7 @@ export async function collect({ settings, state, log, signal, docket }, options 
   ];
   const offset = (state?.offset ?? 0) % Math.max(1, targets.length);
   const chosen = [...targets.slice(offset), ...targets.slice(0, offset)].slice(0, 10);
+  let workerInventory;
   const records = [];
   for (const { registered: isRegistered, target } of chosen) {
     if (signal?.aborted) break;
@@ -899,6 +997,7 @@ export async function collect({ settings, state, log, signal, docket }, options 
           : target.custody !== 'exact' || target.state !== 'active'
             ? hold('register_custody_unproven')
             : hold('kind_host_pruner_unavailable');
+      if (result.reason === 'retention_pending') continue;
       records.push({
         key: target.resource_id,
         item_id: target.item_id,
@@ -909,9 +1008,25 @@ export async function collect({ settings, state, log, signal, docket }, options 
         ...(result.state === 'clean' ? { action: 'host_released' } : { reason: result.reason }),
       });
     } else {
-      // Historical claims and paths are observations, never authority. DKT-186
-      // owns repair; no roster/path match can promote one to exact custody.
-      const result = hold('legacy_register_custody_unproven');
+      // A path match never grants cleanup authority. A complete fresh absence
+      // read may only clear the historical close gate; it cannot mutate a host.
+      const originalPorts = options.ports ?? hostPorts(orcaExecutable(), targetSignal);
+      const ports = {
+        ...originalPorts,
+        workers: () => (workerInventory ??= originalPorts.workers()),
+        current: async () =>
+          docket?.get
+            ? (
+                await docket.get('/api/sync/resource-cleanup', { signal: targetSignal })
+              )?.settings?.targets?.find((row) => row.run_id === target.run_id)
+            : originalPorts.current
+              ? originalPorts.current(target)
+              : target,
+      };
+      const { result, seen } = await observeLegacyAbsent(target, ports, root).catch(() => ({
+        result: hold('legacy_host_read_unknown'),
+        seen: {},
+      }));
       records.push({
         key: target.run_id,
         dispatch_id: target.dispatch_id,
@@ -920,7 +1035,7 @@ export async function collect({ settings, state, log, signal, docket }, options 
         resolution: target.dispatch_id ? 'recorded' : 'none',
         ...(!target.dispatch_id ? { candidates: [], candidate_count: 0 } : {}),
         ...result,
-        resources: observedResources(target, {}, result),
+        resources: observedResources(target, seen, result),
       });
     }
   }

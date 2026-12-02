@@ -168,6 +168,100 @@ function epicWithRelease() {
   return { epic, release, a, b };
 }
 
+function epicOwnedRelease() {
+  const { id: epic } = d.write(planner, (w, s) =>
+    s.items.create(w, {
+      project: 'TST',
+      type: 'Epic',
+      title: 'Synthetic epic release',
+      priority: 2,
+      status: 'planning',
+    }),
+  );
+  declareNone(d, epic);
+  forceStatus(d, epic, 'progress');
+  const a = create('Implementation', { epic, status: 'done' });
+  emptyPostmortem(d, epic);
+  return { epic, release: epic, a };
+}
+
+describe('historical run absence at both release gates', () => {
+  for (const legacy of [true, false]) {
+    for (const presence of ['absent', 'present', 'unknown'] as const) {
+      it(`${legacy ? 'legacy Release' : 'epic'} keeps ${presence} history deterministic`, async () => {
+        const root = mkdtempSync(join(tmpdir(), 'dkt177-history-'));
+        try {
+          const path = join(root, 'tree');
+          if (presence === 'present') mkdirSync(path);
+          const { epic, release, a } = legacy ? epicWithRelease() : epicOwnedRelease();
+          forceStatus(d, a, 'ready');
+          const run = claim(a).run_id!;
+          forceStatus(d, a, 'done');
+          d.sql
+            .prepare(
+              "UPDATE runs SET state = 'finished', workspace = ?, orchestrator = NULL WHERE id = ?",
+            )
+            .run(JSON.stringify({ path }), run);
+          const target = (
+            d.services.sync.source(d.read(), 'resource-cleanup').settings as {
+              targets: { run_id: string }[];
+            }
+          ).targets.find((row) => row.run_id === run)!;
+          const ports = {
+            current: async () => target,
+            workers: async () => [],
+            processes: async () => ({ read: presence !== 'unknown', count: 0, items: [] }),
+            terminals: async () => ({
+              truncated: false,
+              hostScope: { omittedHostIds: [] },
+              totalCount: 0,
+              terminals: [],
+            }),
+            agents: async () => ({
+              truncated: false,
+              hostScope: { omittedHostIds: [] },
+              agents: [],
+            }),
+            folder: () => (presence === 'present' ? 'nonempty' : 'absent'),
+          };
+          const result = await cleanupTool.collect(
+            { settings: { targets: [target] }, state: {}, signal: new AbortController().signal },
+            { root, ports, observedAt: () => d.clock.now().toISOString() },
+          );
+          expect(result.records).toHaveLength(1);
+          expect(result.records[0]).toMatchObject({
+            state: presence === 'absent' ? 'clean' : 'triage',
+            ...(presence === 'absent'
+              ? { actions: ['worktree_absent', 'folder_absent'] }
+              : {
+                  reason:
+                    presence === 'present' ? 'legacy_folder_not_absent' : 'legacy_process_unproven',
+                }),
+          });
+          expect(
+            d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
+              records: result.records,
+              run: { ok: true, interval_ms: 180_000 },
+            }).accepted,
+          ).toBe(1);
+          const gate = releaseGates(d.server.runtime.db, {
+            id: legacy ? release : epic,
+            epic_id: legacy ? epic : null,
+            type: legacy ? 'Release' : 'Epic',
+          }).find((g) => g.gate === 'resources_remaining');
+          if (presence === 'absent') expect(gate).toBeUndefined();
+          else {
+            expect(gate?.items.length).toBeGreaterThan(0);
+            expect(gate?.items.join(' ')).toContain(run);
+          }
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      });
+    }
+  }
+});
+
 describe('a legacy Release, kept with its epic', () => {
   it('can be renamed, but not canceled, archived, moved out or retyped while the epic is open', () => {
     const { epic, release } = epicWithRelease();
@@ -591,7 +685,11 @@ describe('the gates before Review and Done', () => {
         (g) => g.gate === 'resources_remaining',
       )?.items,
     ).toHaveLength(4);
-    post({ observed_at: '2026-11-24T08:00:01.000Z', state: 'triage', reason: 'dirty_worktree' });
+    post({
+      observed_at: '2026-11-24T08:00:01.000Z',
+      state: 'triage',
+      reason: 'legacy_worker_unsettled',
+    });
     expect(
       d.row<{ n: number }>(
         "SELECT count(*) AS n FROM events WHERE item_id = ? AND type = 'producer_note.added'",
@@ -612,7 +710,7 @@ describe('the gates before Review and Done', () => {
     const detail = d.row<{ detail: string }>(
       "SELECT detail FROM sync_sources WHERE name = 'resource-cleanup'",
     );
-    expect(JSON.parse(detail.detail).rows[run].observed_at).toBe('2026-11-24T08:00:00.000Z');
+    expect(JSON.parse(detail.detail).rows[run].observed_at).toBe('2026-11-24T08:00:01.000Z');
     post({
       observed_at: '2026-11-24T08:00:02.000Z',
       state: 'triage',
@@ -795,7 +893,7 @@ describe('the gates before Review and Done', () => {
       );
       expect(collected.records[0]).toMatchObject({
         state: 'triage',
-        reason: 'legacy_register_custody_unproven',
+        reason: 'legacy_folder_not_absent',
       });
       expect(existsSync(report)).toBe(true);
       expect(
@@ -899,7 +997,7 @@ describe('the gates before Review and Done', () => {
         );
         expect(collected.records[0]).toMatchObject({
           state: 'triage',
-          reason: 'legacy_register_custody_unproven',
+          reason: 'legacy_host_read_unknown',
         });
         expect(
           d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {

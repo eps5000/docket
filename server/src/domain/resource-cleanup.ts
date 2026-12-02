@@ -187,6 +187,20 @@ export interface RemainingTicketResource extends Omit<CleanupResource, 'kind'> {
   kind: string;
 }
 
+/** Only the new read-only host absence proof can retire a historical run. */
+export function legacyAbsentReceipt(record: ResourceCleanupRecord | undefined): boolean {
+  return !!(
+    record?.state === 'clean' &&
+    record.actions?.includes('worktree_absent') &&
+    record.actions.includes('folder_absent') &&
+    record.resources.some((r) => r.kind === 'worker' && ['released', 'absent'].includes(r.state)) &&
+    record.resources.some((r) => r.kind === 'process' && r.state === 'absent') &&
+    record.resources.some((r) => r.kind === 'worktree' && r.state === 'absent') &&
+    record.resources.some((r) => r.kind === 'folder' && r.state === 'absent') &&
+    record.resources.every((r) => ['released', 'absent'].includes(r.state))
+  );
+}
+
 /** A Release reads the host's last exact observations, not a guessed process or worker state. */
 export function remainingTicketResources(db: Db, epic: string): RemainingTicketResource[] {
   const registered = db.sqlite
@@ -266,6 +280,7 @@ export function remainingTicketResources(db: Db, epic: string): RemainingTicketR
     // and path-based cleanup receipts must not override a released register.
     if (managedRuns.has(run.run_id)) continue;
     const record = records[run.run_id];
+    if (record?.item_id === run.item_id && legacyAbsentReceipt(record)) continue;
     // An ended run with no recorded resource identity has nothing for the host to inspect.
     if (
       !record &&
@@ -397,7 +412,7 @@ export function currentCleanupRecord(
       (target.dispatch_id === null &&
         record.resolution === 'workspace_unique' &&
         /^ctx_[A-Za-z0-9_-]{1,96}$/.test(record.dispatch_id ?? '')) ||
-      (target.dispatch_id === null && record.state === 'triage' && record.dispatch_id === null)) &&
+      (target.dispatch_id === null && record.dispatch_id === null)) &&
     age >= -5_000 &&
     age <= 5 * 60_000 &&
     worker?.name === (record.dispatch_id ?? '(unknown dispatch)') &&
@@ -413,10 +428,14 @@ export function currentCleanupRecord(
         r.name.replaceAll('\\', '/').startsWith(`${path.replaceAll('\\', '/')}/`),
     ) &&
     (record.state !== 'clean' ||
-      (worker.state === 'released' &&
+      (['released', 'absent'].includes(worker.state) &&
         processes.every((r) => r.state === 'absent') &&
         worktree.state === 'absent' &&
         folders.every((r) => r.state === 'absent'))) &&
+    (!legacyAbsentReceipt(record) ||
+      (record.dispatch_id === null
+        ? record.resolution === 'none'
+        : record.resolution === 'recorded')) &&
     (record.state !== 'clean' || (record.actions !== undefined && !record.reason)) &&
     (record.state !== 'triage' || !!record.reason)
   );
