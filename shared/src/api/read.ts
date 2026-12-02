@@ -110,6 +110,9 @@ export const forYouRowSchema = z.discriminatedUnion('kind', [
     /** The commit it was built from, when stale ("code changed after it was written"). */
     built_from_commit: z.string(),
     submitted_at: z.string(),
+    /** The ready human checks and exact packet version the owner is reviewing. */
+    judgments: z.array(z.string()).optional(),
+    packet_version: z.number().int().optional(),
   }),
   z.object({
     kind: z.literal('question'),
@@ -125,6 +128,8 @@ export const forYouRowSchema = z.discriminatedUnion('kind', [
     asked_at: z.string(),
     /** Decision 47: the answer dialog's content. Null on a question asked before it. */
     form: questionFormSchema.nullable().optional(),
+    /** A current owner decision or valid standing delegation already covers it. */
+    settled_by: z.enum(['decision', 'delegation']).optional(),
   }),
 ]);
 export type ForYouRow = z.infer<typeof forYouRowSchema>;
@@ -214,6 +219,8 @@ export const problemSchema = z.object({
    * while agents are handling it, and for the owner's own problems.
    */
   reached_you: z.string().nullable().optional(),
+  /** Recorded onset for non-owner escalation; never an owner-action trigger. */
+  observed_at: z.string().optional(),
   /**
    * Decision 37 (B42; optional): a radar finding's reported branches, which
    * *Not an active branch* can remove from their item. A branch the radar

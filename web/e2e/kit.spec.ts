@@ -5,6 +5,46 @@
  * Runs in the `kit` project against the Vite dev server.
  */
 import { expect, expectAxeClean, setTheme, test } from './fixtures/index';
+import { bootstrap, emptyNeedsYou, mockGet } from './fixtures/api-mocks';
+import type { NeedsYouResponse } from '@docket/shared';
+
+test('DKT-181 routed Needs you is axe-clean in both themes on the current UI', async ({ page }) => {
+  await page.route('**/api/**', (route) => route.fulfill({ status: 404 }));
+  await mockGet(page, '/api/bootstrap', bootstrap);
+  const needs: NeedsYouResponse = {
+    ...emptyNeedsYou,
+    owner_actions: [
+      {
+        id: 'ticket:RCP-1',
+        kind: 'review',
+        reason: 'Current packet version 4',
+        action_text:
+          'Review RCP-1/packet 2 (version 4): Verify the staged build. Approve, request changes, or defer.',
+        sources: ['pkt_1'],
+        target: '/items/RCP-1',
+        item_id: 'RCP-1',
+      },
+    ],
+    handled_by_others: [
+      {
+        id: 'problem:dispatch_resources:run_1',
+        kind: 'dispatch_resources',
+        reason: 'Custody unknown',
+        resolver: 'coordinator',
+        next_step: 'Verify exact dispatch custody.',
+        target: '/items/RCP-2',
+        item_id: 'RCP-2',
+        escalated: true,
+      },
+    ],
+  };
+  await mockGet(page, '/api/needs-you', needs);
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Needs you · 1' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Handled by others · 1' })).toBeVisible();
+  const results = await expectAxeClean(page, 'DKT-181 Needs you');
+  expect(results.map((r) => r.theme)).toEqual(['light', 'dark']);
+});
 
 test.describe('kit gallery (/dev/kit)', () => {
   test.beforeEach(async ({ page }) => {
