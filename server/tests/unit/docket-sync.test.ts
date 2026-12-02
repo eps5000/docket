@@ -173,6 +173,13 @@ describe('reading GitHub', () => {
       ),
     ).toBeNull();
     expect(exactRun(pr, run, 'combined', at)).toBeNull();
+    expect(exactRun(pr, { ...run, conclusion: 'cancelled' }, 'pr_head', at)).toBeNull();
+    expect(
+      exactRun(pr, { ...run, conclusion: 'cancelled' }, 'pr_head', at, false, true),
+    ).toMatchObject({ run_id: 77, attempt: 2, status: 'canceled' });
+    expect(
+      exactRun(pr, { ...run, conclusion: 'skipped' }, 'pr_head', at, false, true),
+    ).toMatchObject({ status: 'skipped' });
     expect(
       exactRun(
         pr,
@@ -219,6 +226,10 @@ describe('reading GitHub', () => {
     const { records } = await collect(gh);
     const pr = records.find((r: { kind: string }) => r.kind === 'pr');
     expect(pr.workflow_runs).toMatchObject([{ phase: 'pr_head', run_id: 90, status: 'pending' }]);
+    expect(pr.delivery_ci).toMatchObject({
+      missing: 'none',
+      attempts: [{ run_id: 90, attempt: 1, outcome: 'pending', jobs_complete: false }],
+    });
     expect(
       pr.workflow_runs.some(
         (run: { phase: string }) => run.phase === 'combined' || run.phase === 'main',
@@ -247,6 +258,50 @@ describe('reading GitHub', () => {
     };
     const { records } = await collect(gh);
     expect(records.find((r: { key: string }) => r.key === 'acme/web#7').workflow_runs).toEqual([]);
+    expect(records.find((r: { key: string }) => r.key === 'acme/web#7').delivery_ci).toMatchObject({
+      missing: 'ambiguous',
+      attempts: [],
+    });
+  });
+
+  it('records an exact skipped terminal attempt only in the optional report block', async () => {
+    const gh = {
+      ...fakeGh(() => page([prNode(7)])),
+      workflowRuns: async () => ({
+        workflow_runs: [
+          {
+            id: 90,
+            run_attempt: 1,
+            head_sha: 'a'.repeat(40),
+            head_branch: 'dev/GF-7-x',
+            name: 'ci',
+            path: '.github/workflows/ci.yml',
+            repository: { full_name: 'acme/web' },
+            html_url: 'https://github.com/acme/web/actions/runs/90',
+            event: 'pull_request',
+            status: 'completed',
+            conclusion: 'skipped',
+            created_at: '2026-11-23T11:00:00Z',
+            updated_at: '2026-11-23T11:01:00Z',
+            pull_requests: [{ number: 7, head: { sha: 'a'.repeat(40) } }],
+          },
+        ],
+      }),
+    };
+    const { records } = await collect(gh);
+    const record = records.find((r: { key: string }) => r.key === 'acme/web#7');
+    expect(record.workflow_runs).toEqual([]);
+    expect(record.delivery_ci).toMatchObject({
+      missing: 'none',
+      attempts: [
+        {
+          outcome: 'skipped',
+          created_at: '2026-11-23T11:00:00Z',
+          terminal_at: '2026-11-23T11:01:00Z',
+          jobs_complete: false,
+        },
+      ],
+    });
   });
 
   it('clears a closed PR run without an Actions request', async () => {
@@ -329,6 +384,7 @@ describe('reading GitHub', () => {
               status: 'in_progress',
               conclusion: null,
               run_started_at: '2026-11-23T11:00:00Z',
+              created_at: '2026-11-23T10:59:00Z',
               pull_requests: [{ number, head: { sha: 'a'.repeat(40) } }],
             },
           ],
@@ -356,6 +412,13 @@ describe('reading GitHub', () => {
     expect(
       result.records.find((r: { key: string }) => r.key === 'acme/web#1').workflow_runs[0].jobs,
     ).toMatchObject({ running: 1, names: ['build'], observed_at: new Date(NOW).toISOString() });
+    expect(
+      result.records.find((r: { key: string }) => r.key === 'acme/web#1').delivery_ci,
+    ).toMatchObject({ attempts: [{ attempt: 2, jobs_complete: false }] });
+    expect(
+      result.records.find((r: { key: string }) => r.key === 'acme/web#1').delivery_ci.attempts[0]
+        .created_at,
+    ).toBeUndefined();
     expect(
       result.records.find((r: { key: string }) => r.key === 'acme/web#3').workflow_runs[0].jobs,
     ).toBeUndefined();

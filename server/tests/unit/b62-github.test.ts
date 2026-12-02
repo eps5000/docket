@@ -154,6 +154,69 @@ describe('primary and related links', () => {
 });
 
 describe('ingest', () => {
+  it('retains bounded exact report attempts across a retry and merge but clears a changed head', () => {
+    start();
+    const id = ticket('Report source');
+    const at = d.clock.now().toISOString();
+    const head = 'a'.repeat(40);
+    const fact = (
+      attempt: number,
+    ): NonNullable<GithubPrRecord['delivery_ci']>['attempts'][number] => ({
+      phase: 'pr_head',
+      run_id: 91,
+      attempt,
+      head_sha: head,
+      outcome: attempt === 1 ? 'failed' : 'passed',
+      observed_at: at,
+      created_at: at,
+      terminal_at: at,
+      jobs_complete: true,
+      first_job_started_at: at,
+      last_job_completed_at: at,
+    });
+    const record = pr(90, {
+      head_branch: `dev/${id}-x`,
+      delivery_ci: {
+        missing: 'none',
+        attempts: [fact(1)],
+      },
+    });
+    ingest([record]);
+    ingest([{ ...record, delivery_ci: { missing: 'none', attempts: [fact(2)] } }]);
+    const facts = () => {
+      const detail = JSON.parse(
+        (
+          d.sql.prepare("SELECT detail FROM sync_sources WHERE name='github'").get() as {
+            detail: string;
+          }
+        ).detail,
+      ) as { delivery_ci_by_pr: Record<string, { attempts: { attempt: number }[] }> };
+      return detail.delivery_ci_by_pr[`${REPO}#90`]?.attempts.map((entry) => entry.attempt);
+    };
+    expect(facts()?.sort()).toEqual([1, 2]);
+    ingest([
+      {
+        ...record,
+        state: 'merged',
+        merged_at: at,
+        merged_sha: 'b'.repeat(40),
+        delivery_ci: { missing: 'missing', attempts: [] },
+      },
+    ]);
+    expect(facts()?.sort()).toEqual([1, 2]);
+    ingest([
+      {
+        ...record,
+        state: 'merged',
+        merged_at: at,
+        merged_sha: 'b'.repeat(40),
+        delivery_ci: undefined,
+      },
+    ]);
+    expect(facts()?.sort()).toEqual([1, 2]);
+    ingest([{ ...record, head_sha: 'c'.repeat(40), delivery_ci: undefined }]);
+    expect(facts()).toBeUndefined();
+  });
   it('attaches a PR to its ticket, and GF-2430 never lands on GF-243', () => {
     start();
     const id = ticket('A ticket');

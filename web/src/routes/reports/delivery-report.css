@@ -75,6 +75,7 @@
   font-weight: 600;
   margin-bottom: 6px;
 }
-.tl .delivery-report table a {
+.tl .delivery-report table a,
+.tl .delivery-report li a {
   text-decoration: underline;
 }

@@ -7,6 +7,7 @@ import {
   type UsageTokens,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import type { GithubPrRecord } from '@docket/shared';
 import type { ReadContext, ServiceDeps } from './contracts.js';
 import { usageSetting } from './usage.js';
 
@@ -335,6 +336,340 @@ function usageOf(
   };
 }
 
+type CiFact = NonNullable<GithubPrRecord['delivery_ci']>['attempts'][number];
+type CiSnapshot = {
+  head_sha: string | null;
+  merged_sha: string | null;
+  attempts: CiFact[];
+  missing: 'none' | 'missing' | 'ambiguous';
+  observed_at: string;
+};
+type PrRow = {
+  id: string;
+  repo: string;
+  number: number;
+  state: 'open' | 'closed' | 'merged';
+  head_sha: string | null;
+  opened_at: string;
+  merged_at: string | null;
+  item_id: string;
+};
+const validTime = (value: string | null | undefined) =>
+  value && Number.isFinite(clock(value)) ? value : null;
+
+/** The source keeps current PR snapshots and bounded exact attempt observations. */
+function githubMeasures(db: Db, project: string, start: number, end: number, now: string) {
+  const setting = db.sqlite
+    .prepare("SELECT value FROM settings WHERE key='github_connection'")
+    .get() as { value: string | null } | undefined;
+  const enabled = payload(setting?.value ?? null).enabled === true;
+  const sourceRow = db.sqlite
+    .prepare(
+      "SELECT interval_ms,last_success_at,last_error,detail FROM sync_sources WHERE name='github'",
+    )
+    .get() as
+    | {
+        interval_ms: number | null;
+        last_success_at: string | null;
+        last_error: string | null;
+        detail: string | null;
+      }
+    | undefined;
+  const detail = payload(sourceRow?.detail ?? null);
+  const snapshots = (detail.delivery_ci_by_pr ?? {}) as Record<string, CiSnapshot>;
+  const repos = (detail.repos ?? {}) as Record<string, { last_sync_at?: string; error?: string }>;
+  const staleLimit = Math.max(15 * 60_000, (sourceRow?.interval_ms ?? 0) * 3);
+  const sourceStale =
+    !sourceRow?.last_success_at ||
+    !validTime(sourceRow.last_success_at) ||
+    !!sourceRow.last_error ||
+    clock(now) - clock(sourceRow.last_success_at) > staleLimit;
+  const rows = db.sqlite
+    .prepare(
+      `
+    SELECT p.id,p.repo,p.number,p.state,p.head_sha,p.opened_at,p.merged_at,l.item_id
+    FROM github_prs p JOIN github_pr_links l ON l.pr_id=p.id
+    JOIN items i ON i.id=l.item_id
+    WHERE i.project_key=? AND i.type!='Epic' AND i.imported=0
+      AND p.opened_at < ?
+    ORDER BY p.repo,p.number,l.item_id
+  `,
+    )
+    .all(project, iso(end)) as PrRow[];
+  const grouped = new Map<string, PrRow & { ticket_ids: string[] }>();
+  for (const row of rows) {
+    const prior = grouped.get(row.id);
+    if (prior) prior.ticket_ids.push(row.item_id);
+    else grouped.set(row.id, { ...row, ticket_ids: [row.item_id] });
+  }
+  const prs = [...grouped.values()];
+  const attemptOwners = new Map<string, number>();
+  const identityOf = (repo: string, fact: CiFact) =>
+    `${repo.toLowerCase()}/${fact.phase}/${fact.run_id}/${fact.attempt}`;
+  for (const pr of prs) {
+    const snapshot = snapshots[pr.id.toLowerCase()];
+    if (!snapshot || snapshot.head_sha !== pr.head_sha) continue;
+    for (const fact of snapshot.attempts) {
+      if (fact.phase === 'pr_head' && fact.head_sha !== pr.head_sha) continue;
+      if (fact.phase === 'main' && fact.head_sha !== snapshot.merged_sha) continue;
+      const key = identityOf(pr.repo, fact);
+      attemptOwners.set(key, (attemptOwners.get(key) ?? 0) + 1);
+    }
+  }
+  const repoStale = (repo: string) => {
+    const fact = repos[repo.toLowerCase()];
+    const observed = fact?.last_sync_at;
+    return (
+      sourceStale ||
+      !observed ||
+      !validTime(observed) ||
+      !!fact?.error ||
+      clock(now) - clock(observed) > staleLimit
+    );
+  };
+  const prRecords: DeliveryResponse['pr']['records'] = [];
+  const ciRecords: DeliveryResponse['ci']['records'] = [];
+  const missingSources: DeliveryResponse['ci']['missing_sources'] = [];
+  let missingHead = 0,
+    stalePrs = 0,
+    prSkew = 0,
+    incompleteJobs = 0,
+    pending = 0,
+    skippedCanceled = 0,
+    retries = 0,
+    failed = 0,
+    terminal = 0,
+    ciSkew = 0;
+  const prDurations: number[] = [],
+    queue: number[] = [],
+    execution: number[] = [],
+    wall: number[] = [];
+  const measure = (from: string | null, to: string | null) => {
+    if (!from || !to) return { ms: null, skew: false };
+    const delta = clock(to) - clock(from);
+    return { ms: Math.max(0, delta), skew: delta < 0 };
+  };
+  for (const pr of prs) {
+    const mergedInWindow =
+      pr.state === 'merged' &&
+      !!pr.merged_at &&
+      clock(pr.merged_at) >= start &&
+      clock(pr.merged_at) < end;
+    const prVisible =
+      pr.state !== 'merged' || mergedInWindow || (!!pr.merged_at && clock(pr.merged_at) >= end);
+    const censored =
+      pr.state === 'open' ||
+      (pr.state === 'merged' && !!pr.merged_at && clock(pr.merged_at) >= end);
+    if (pr.state === 'merged' && pr.merged_at && clock(pr.merged_at) < start) continue;
+    const exactHead = pr.head_sha && /^[0-9a-f]{40}$/i.test(pr.head_sha) ? pr.head_sha : null;
+    const missing = !exactHead
+      ? 'Missing exact PR head SHA'
+      : repoStale(pr.repo)
+        ? 'Stale GitHub source'
+        : null;
+    if (prVisible && !exactHead) missingHead++;
+    if (prVisible && missing === 'Stale GitHub source') stalePrs++;
+    const elapsed =
+      mergedInWindow && !missing
+        ? measure(validTime(pr.opened_at), validTime(pr.merged_at))
+        : { ms: null, skew: false };
+    if (prVisible && elapsed.skew) prSkew++;
+    if (mergedInWindow && elapsed.ms !== null) prDurations.push(elapsed.ms);
+    if (prVisible)
+      prRecords.push({
+        repo: pr.repo,
+        number: pr.number,
+        head_sha: exactHead,
+        state: pr.state,
+        censored,
+        opened_at: pr.opened_at,
+        merged_at: pr.merged_at,
+        duration_ms: elapsed.ms,
+        clock_skew: elapsed.skew,
+        ticket_ids: pr.ticket_ids,
+        missing,
+      });
+    const snapshot = snapshots[pr.id.toLowerCase()];
+    const reason =
+      missing ??
+      (!snapshot
+        ? 'Missing exact CI observation'
+        : snapshot.head_sha !== pr.head_sha
+          ? 'Changed PR head SHA'
+          : snapshot.missing === 'ambiguous'
+            ? 'Ambiguous exact workflow association'
+            : snapshot.missing === 'missing'
+              ? 'Missing exact workflow association'
+              : null);
+    if (reason)
+      missingSources.push({ repo: pr.repo, number: pr.number, ticket_ids: pr.ticket_ids, reason });
+    if (!snapshot || (reason && reason !== 'Missing exact workflow association')) continue;
+    for (const fact of snapshot.attempts) {
+      if (fact.phase === 'pr_head' && fact.head_sha !== pr.head_sha) continue;
+      if (fact.phase === 'main' && fact.head_sha !== snapshot.merged_sha) continue;
+      if ((attemptOwners.get(identityOf(pr.repo, fact)) ?? 0) > 1) {
+        missingSources.push({
+          repo: pr.repo,
+          number: pr.number,
+          ticket_ids: pr.ticket_ids,
+          reason: `Ambiguous shared workflow run ${fact.run_id} attempt ${fact.attempt}`,
+        });
+        continue;
+      }
+      const terminalAt = validTime(fact.terminal_at);
+      const inWindow =
+        fact.outcome === 'pending'
+          ? (!!fact.created_at &&
+              clock(fact.created_at) >= start &&
+              clock(fact.created_at) < end) ||
+            (clock(fact.observed_at) >= start && clock(fact.observed_at) < end)
+          : !!terminalAt && clock(terminalAt) >= start && clock(terminalAt) < end;
+      if (
+        fact.outcome !== 'pending' &&
+        !terminalAt &&
+        clock(fact.observed_at) >= start &&
+        clock(fact.observed_at) < end
+      )
+        missingSources.push({
+          repo: pr.repo,
+          number: pr.number,
+          ticket_ids: pr.ticket_ids,
+          reason: `Missing terminal time for run ${fact.run_id} attempt ${fact.attempt}`,
+        });
+      if (!inWindow) continue;
+      if (fact.attempt > 1) retries++;
+      if (fact.outcome === 'pending') pending++;
+      if (fact.outcome === 'skipped' || fact.outcome === 'canceled') skippedCanceled++;
+      if (fact.outcome === 'passed' || fact.outcome === 'failed') {
+        terminal++;
+        if (fact.outcome === 'failed') failed++;
+      }
+      const complete =
+        (fact.outcome === 'passed' || fact.outcome === 'failed') && fact.jobs_complete;
+      if (fact.outcome !== 'pending' && !fact.jobs_complete) incompleteJobs++;
+      const first = complete ? validTime(fact.first_job_started_at) : null;
+      const last = complete ? validTime(fact.last_job_completed_at) : null;
+      const created = validTime(fact.created_at);
+      const q = measure(created, first),
+        x = measure(first, last),
+        w = measure(created, last);
+      const skew = q.skew || x.skew || w.skew;
+      if (skew) ciSkew++;
+      if (q.ms !== null) queue.push(q.ms);
+      if (x.ms !== null) execution.push(x.ms);
+      if (w.ms !== null) wall.push(w.ms);
+      ciRecords.push({
+        repo: pr.repo,
+        number: pr.number,
+        head_sha: fact.head_sha,
+        phase: fact.phase,
+        run_id: fact.run_id,
+        attempt: fact.attempt,
+        outcome: fact.outcome,
+        observed_at: fact.observed_at,
+        jobs_observed_at: fact.jobs_observed_at ?? null,
+        created_at: created,
+        terminal_at: terminalAt,
+        first_job_started_at: first,
+        last_job_completed_at: last,
+        queue_ms: q.ms,
+        execution_ms: x.ms,
+        wall_ms: w.ms,
+        clock_skew: skew,
+        ticket_ids: pr.ticket_ids,
+        missing: !complete
+          ? fact.outcome === 'pending'
+            ? 'Pending / censored'
+            : 'Incomplete job set'
+          : !created
+            ? 'Attempt creation time unavailable'
+            : null,
+      });
+    }
+  }
+  const latestPr = sourceRow?.last_success_at ?? null;
+  const prSource: DeliveryResponse['pr']['source'] = {
+    state:
+      !enabled || !latestPr || !prs.length
+        ? 'unavailable'
+        : sourceStale || stalePrs || prSkew || missingHead
+          ? 'partial'
+          : 'available',
+    as_of: latestPr,
+    reason: !enabled
+      ? 'GitHub source off'
+      : !latestPr
+        ? 'GitHub has not synced'
+        : !prs.length
+          ? 'No linked PRs in this project/window'
+          : sourceStale || stalePrs
+            ? 'GitHub source stale or errored'
+            : prSkew
+              ? `${prSkew} PR duration(s) have clock skew`
+              : missingHead
+                ? `${missingHead} PR(s) lack an exact head SHA`
+                : null,
+  };
+  const ciSource: DeliveryResponse['ci']['source'] = {
+    state:
+      !enabled || !latestPr || !ciRecords.length
+        ? 'unavailable'
+        : sourceStale || missingSources.length || ciSkew
+          ? 'partial'
+          : 'available',
+    as_of:
+      prs
+        .map((pr) => snapshots[pr.id.toLowerCase()]?.observed_at)
+        .filter((value): value is string => !!value)
+        .sort()
+        .at(-1) ?? latestPr,
+    reason: !enabled
+      ? 'GitHub source off'
+      : !latestPr
+        ? 'GitHub has not synced'
+        : !ciRecords.length
+          ? 'No exact CI attempts in this window'
+          : sourceStale
+            ? 'GitHub source stale or errored'
+            : missingSources.length
+              ? `${missingSources.length} missing, stale or ambiguous CI source gap(s)`
+              : ciSkew
+                ? `${ciSkew} attempt duration(s) have clock skew`
+                : null,
+  };
+  return {
+    pr: {
+      source: prSource,
+      merged: percentiles(prDurations),
+      open_count: prRecords.filter((r) => r.censored).length,
+      closed_unmerged_count: prRecords.filter((r) => r.state === 'closed').length,
+      missing_head_count: missingHead,
+      clock_skew_count: prSkew,
+      record_count: prRecords.length,
+      records_truncated: prRecords.length > 100,
+      records: prRecords.slice(0, 100),
+    },
+    ci: {
+      source: ciSource,
+      total_attempts: ciRecords.length,
+      pending_count: pending,
+      incomplete_job_count: incompleteJobs,
+      skipped_canceled_count: skippedCanceled,
+      retry_count: retries,
+      missing_source_count: missingSources.length,
+      missing_sources: missingSources.slice(0, 100),
+      clock_skew_count: ciSkew,
+      failures: { failed, total: terminal },
+      queue: percentiles(queue),
+      execution: percentiles(execution),
+      wall: percentiles(wall),
+      record_count: ciRecords.length,
+      records_truncated: ciRecords.length > 100,
+      records: ciRecords.slice(0, 100),
+    },
+  };
+}
+
 export function createDeliveryService(deps: ServiceDeps) {
   return {
     get(read: ReadContext, query: RouteQuery<'delivery.get'>): DeliveryResponse {
@@ -452,12 +787,7 @@ export function createDeliveryService(deps: ServiceDeps) {
           intervals: spans,
         },
         usage: usageOf(read.db, query.project, startIso, endIso, read.now),
-        pr: {
-          source: { state: 'unavailable', as_of: null, reason: 'PR measures are pending DKT-168' },
-        },
-        ci: {
-          source: { state: 'unavailable', as_of: null, reason: 'CI measures are pending DKT-168' },
-        },
+        ...githubMeasures(read.db, query.project, start, effectiveEnd, read.now),
       };
     },
   };
