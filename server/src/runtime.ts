@@ -80,7 +80,14 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
   retireReleasePlaceholdersAtStart(write, log);
 
   const callLog = new CallLog({ dir: config.paths.logs, clock });
-  const services = createServices({ config, secrets, callLog, clock, log }, opts.services);
+  const services = createServices({ config, secrets, callLog, clock, log }, opts.services, () =>
+    runtime.mcp.sessions().map((session) => ({
+      session_id: session.session_id,
+      client: session.client,
+      started_at: session.started_at,
+      stream_open: runtime.mcp.hasStream(session.session_id),
+    })),
+  );
 
   let closed = false;
   const handlers = { ...TOOL_HANDLERS, ...opts.toolHandlers } as ToolHandlers;

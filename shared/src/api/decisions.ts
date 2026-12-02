@@ -96,9 +96,36 @@ export const grantResponse = ownerMutationOutput({ grant: ownerGrantSchema });
 export const grantListQuery = input({ item_id: objectId });
 export const grantListResponse = jsonResponse({ grants: z.array(ownerGrantSchema) });
 
-/** The owner selects an already issued MCP session after the original was lost. */
+/** The handle is opaque and valid only for this question's current live candidates. */
 export const questionSuccessorBody = input({
-  session_id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+  handle: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+});
+export const questionSuccessorCandidatesResponse = jsonResponse({
+  question: z.object({
+    id: objectId,
+    item_id: objectId,
+    client: z.string(),
+    label: z.string(),
+    since: z.iso.datetime(),
+  }),
+  status: z.enum([
+    'lost',
+    'asker_live',
+    'successor_live',
+    'delivered',
+    'unanswered',
+    'withdrawn',
+    'not_session_bound',
+  ]),
+  candidates: z.array(
+    z.object({
+      handle: z.string(),
+      client: z.string(),
+      label: z.string(),
+      item_id: objectId.nullable(),
+      connected_since: z.iso.datetime(),
+    }),
+  ),
 });
 export const questionSuccessorResponse = ownerMutationOutput({
   question_id: objectId,
@@ -120,6 +147,15 @@ export const acknowledgeDecisionsResponse = ownerMutationOutput({
 });
 
 export const decisionsRoutes = {
+  'questionSuccessors.list': route({
+    method: 'GET',
+    path: '/api/questions/:id/successor',
+    group: 'decisions',
+    params: decisionParams,
+    query: noInput,
+    body: null,
+    response: json(questionSuccessorCandidatesResponse),
+  }),
   'questionSuccessors.review': route({
     method: 'POST',
     path: '/api/questions/:id/successor',
