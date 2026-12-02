@@ -58,6 +58,36 @@ const base: Planning = {
   request: null,
   can_request: true,
   readiness: null,
+  steps: [
+    {
+      key: 'clarified_spec',
+      title: 'Clarified spec',
+      state: 'current',
+      evidence: 'spec.md is missing',
+      by: null,
+    },
+    {
+      key: 'technical_plan',
+      title: 'Technical plan',
+      state: 'todo',
+      evidence: 'plan.md is missing',
+      by: null,
+    },
+    {
+      key: 'ticket_breakdown',
+      title: 'Ticket breakdown',
+      state: 'todo',
+      evidence: 'No tickets yet',
+      by: null,
+    },
+    {
+      key: 'verification',
+      title: 'Verification',
+      state: 'todo',
+      evidence: 'No readiness check recorded',
+      by: null,
+    },
+  ],
   tickets: { ready: 0, total: 1 },
 };
 
@@ -94,8 +124,9 @@ describe('the epic Planning section (FR-005, FR-006)', () => {
       params: { id: 'TST-1' },
       body: { expected_version: 7, note: 'Start with the import flow' },
     });
-    // No documents or steps yet: nothing but the notice.
-    expect(screen.queryByText('Planning documents')).toBeNull();
+    expect(
+      screen.getAllByRole('listitem').filter((li) => li.hasAttribute('data-planning-step')),
+    ).toHaveLength(4);
   });
 
   it('requested: who asked and when, the note, and Withdraw', async () => {
@@ -152,6 +183,36 @@ describe('the epic Planning section (FR-005, FR-006)', () => {
             ],
           },
           tickets: { ready: 2, total: 3 },
+          steps: [
+            {
+              key: 'clarified_spec',
+              title: 'Clarified spec',
+              state: 'done',
+              evidence: 'spec.md v2; no open owner questions',
+              by: null,
+            },
+            {
+              key: 'technical_plan',
+              title: 'Technical plan',
+              state: 'done',
+              evidence: 'plan.md v1',
+              by: null,
+            },
+            {
+              key: 'ticket_breakdown',
+              title: 'Ticket breakdown',
+              state: 'done',
+              evidence: '3 shaped tickets',
+              by: null,
+            },
+            {
+              key: 'verification',
+              title: 'Verification',
+              state: 'blocked',
+              evidence: 'Tickets not Ready: TST-5',
+              by: 'tst-verifier',
+            },
+          ],
         },
         {
           lead: { client: 'claude', label: 'tst-producer', run_id: 'run_1', run_state: 'live' },
@@ -198,7 +259,7 @@ describe('the epic Planning section (FR-005, FR-006)', () => {
       ),
     );
     expect(
-      within(section()).getByText('· tst-producer planning · 2 of 3 tickets Ready'),
+      within(section()).getByText('· tst-producer planning · 3 of 4 planning steps complete'),
     ).toBeTruthy();
     expect(container.querySelector('[data-planning-request="picked-up"]')!.textContent).toMatch(
       /Your planning request was picked up by tst-producer .* ago\./,
@@ -209,17 +270,17 @@ describe('the epic Planning section (FR-005, FR-006)', () => {
     expect([...docs].map((d) => d.getAttribute('data-document'))).toEqual(['spec.md']);
     expect(docs[0]!.textContent).toContain('v2 · claude · tst-planner');
     const steps = container.querySelectorAll('[data-planning-steps] li');
-    expect([...steps].map((s) => s.textContent)).toEqual([
-      'Done: Write the spec',
-      'Current: Readiness check',
+    expect([...steps].map((s) => s.getAttribute('data-planning-step'))).toEqual([
+      'clarified_spec',
+      'technical_plan',
+      'ticket_breakdown',
+      'verification',
     ]);
-    const readiness = container.querySelector('[data-planning-readiness="pass"]')!;
-    expect(readiness.textContent).toMatch(
-      /^Passed by tst-verifier .* ago for TST-4 v3, TST-5 v2 \(changed since\)\.$/,
+    expect(steps[3]!.textContent).toContain(
+      'Blocked: Verification · Tickets not Ready: TST-5 · tst-verifier working',
     );
-    expect(within(readiness as HTMLElement).getByRole('link', { name: 'TST-4' })).toBeTruthy();
-    expect(container.querySelector('[data-planning-tickets]')!.textContent).toBe(
-      '2 of 3 tickets Ready',
+    expect(container.querySelector('[data-planning-steps]')!.textContent).not.toContain(
+      'Write the spec',
     );
     expect(screen.queryByRole('button', { name: 'Start planning' })).toBeNull();
   });
@@ -239,12 +300,13 @@ describe('the epic Planning section (FR-005, FR-006)', () => {
         tickets: { ready: 0, total: 0 },
       }),
     );
-    expect(within(section()).getByText('· In planning · 0 of 0 tickets Ready')).toBeTruthy();
+    expect(
+      within(section()).getByText('· In planning · 0 of 4 planning steps complete'),
+    ).toBeTruthy();
     expect(screen.getByText('Nobody is planning this epic now.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Start planning' })).toBeTruthy();
     expect(screen.getByText('No planning documents yet.')).toBeTruthy();
-    expect(screen.getByText('The producer hasn’t set a plan on the epic yet.')).toBeTruthy();
-    expect(screen.getByText('No readiness check recorded on this epic yet.')).toBeTruthy();
+    expect(screen.getByText(/No readiness check recorded/)).toBeTruthy();
   });
 
   it('planned: n of N in the summary, no request controls', () => {
@@ -254,7 +316,7 @@ describe('the epic Planning section (FR-005, FR-006)', () => {
         { status: 'ready' },
       ),
     );
-    expect(within(section()).getByText('· 4 of 4 tickets Ready')).toBeTruthy();
+    expect(within(section()).getByText('· 0 of 4 planning steps complete')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Start planning' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Withdraw' })).toBeNull();
   });

@@ -46,7 +46,7 @@ Order work by the graph, not by ticket number or what looks interesting.
 - **What's stuck upstream:** `bottlenecks` names unowned Inbox or Planning tickets holding up real work. Shape or assign those first.
 - **The longest chain:** `dependency_subgraph { id, depth: 3 }` on the epic. Move its first ticket.
 
-**Only the owner moves an epic to Ready.** The Ready switch controls ticket Ready. No ticket type, including Design and Exploration, starts while its epic is Inbox or Planning. The producer plans on the epic run; the first ticket starts a Ready epic when its full start gate passes. The verifier reference covers the other gates.
+**Only the owner moves an epic to Ready, after Docket's four planning steps pass.** The Ready switch controls ticket Ready. No ticket type, including Design and Exploration, starts while its epic is Inbox or Planning. The producer plans on the epic run; the first ticket starts a Ready epic when its full start gate passes. The verifier reference covers the other gates.
 
 Before Ready and again before the Release, start a read-only verifier who did not plan the epic. Read the verifier reference for its boundaries and report path.
 

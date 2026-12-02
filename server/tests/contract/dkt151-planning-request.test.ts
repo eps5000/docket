@@ -243,6 +243,20 @@ describe('planning on the epic with child runs, no planning ticket (FR-007, SC-0
         .structured.item as { status: string };
       expect(ready.status).toBe('ready');
     }
+    // DKT-188: certify the final Ready ticket versions on the epic.
+    expectOk(
+      await h.call(
+        'add_note',
+        {
+          id: epic,
+          run_id: verifier,
+          text: 'Final Ready versions checked.',
+          readiness: 'pass',
+          tickets,
+        },
+        h.b,
+      ),
+    );
     expect(
       (sql().prepare('SELECT status FROM items WHERE id = ?').get(epic) as { status: string })
         .status,

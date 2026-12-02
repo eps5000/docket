@@ -7,7 +7,7 @@ _Adapted from GitHub Spec Kit 1.4.1.dev0 (`templates/spec-template.md`, `templat
 
 The outcome and boundary are the owner's: read them from the epic. If either is missing, your first clarify question asks for it. Don't invent one.
 
-After the owner's Start planning request, the producer claims the epic and starts a planner child run. The epic's `set_plan` checklist holds spec, clarify, plan, breakdown and readiness hand-off; its planning documents live on the epic. Read existing `spec.md` or `plan.md` text with `get_item { id: <epic>, view: "summary", document_name: <name> }` (then `document_offset: <next_offset>` until done). No ticket starts before the owner makes the epic Ready.
+After the owner's Start planning request, the producer claims the epic and starts a planner child run. Put `spec.md` and `plan.md` on the epic; Docket computes its four planning steps. Read existing planning documents with `get_item { id: <epic>, view: "summary", document_name: <name> }` (then `document_offset: <next_offset>` until done). Keep the epic checklist for delivery work. No ticket starts before the owner makes the epic Ready.
 
 Write `put_document { item_id: <epic>, kind: "planning", name: "spec.md" }` with these sections, in order:
 

@@ -39,18 +39,22 @@ async function shots(page: Page, name: string) {
 }
 
 let agent: McpAgent;
+let verifier: McpAgent;
 test.beforeAll(async () => {
   agent = await connectAgent('codex');
+  verifier = await connectAgent('claude');
 });
 test.afterAll(async () => {
   await agent.close();
+  await verifier.close();
 });
 
-const ok = async (tool: string, args: Record<string, unknown>) => {
-  const res = await agent.call(tool, args);
+const okAs = async (who: McpAgent, tool: string, args: Record<string, unknown>) => {
+  const res = await who.call(tool, args);
   expect(res.isError, res.text).toBe(false);
   return res.structured;
 };
+const ok = (tool: string, args: Record<string, unknown>) => okAs(agent, tool, args);
 const create = async (type: string, title: string, extra: Record<string, unknown> = {}) => {
   const out = await ok('create_item', {
     project: 'RCP',
@@ -64,7 +68,11 @@ const create = async (type: string, title: string, extra: Record<string, unknown
 const versionOf = async (id: string) =>
   ((await ok('get_item', { id, view: 'summary' })).item as { version: number }).version;
 const gapped = async (title: string, epic: string) => {
-  const id = await create('Task', title, { epic });
+  const id = await create('Task', title, {
+    epic,
+    outcome_md: 'Show the retry setting and its state.',
+    acceptance: ['The retry setting is visible.'],
+  });
   await ok('declare_shared_changes', { id, none: true });
   await ok('update_item', {
     id,
@@ -74,14 +82,58 @@ const gapped = async (title: string, epic: string) => {
   return id;
 };
 
-/** One epic with a Planning ticket that has known gaps, and two Inbox ideas (DKT-151: no Release). */
+/** Complete the four planning steps before the owner readies a synthetic epic. */
+async function readyEpic(epic: string, tickets: string[]) {
+  await ok('declare_shared_changes', { id: epic, none: true });
+  const lead = await ok('claim_lead', { id: epic, agent_label: 'e2e-producer' });
+  for (const name of ['spec.md', 'plan.md']) {
+    await ok('put_document', {
+      item_id: epic,
+      kind: 'planning',
+      name,
+      content_text: `# Synthetic ${name}`,
+      run_id: lead.run_id,
+    });
+  }
+  const check = await okAs(verifier, 'start_run', {
+    id: epic,
+    parent_run_id: lead.run_id,
+    agent_label: 'e2e-verifier',
+  });
+  await okAs(verifier, 'add_note', {
+    id: epic,
+    run_id: check.run_id,
+    text: 'Current synthetic plan and tickets checked.',
+    readiness: 'pass',
+    tickets,
+  });
+  await okAs(verifier, 'finish_run', {
+    run_id: check.run_id,
+    result: 'finished',
+    summary: 'Synthetic planning verification complete.',
+  });
+  await ok('release_lead', {
+    id: epic,
+    run_id: lead.run_id,
+    reason: 'Synthetic planning complete.',
+  });
+  await ownerReady(epic);
+}
+
+/** A Ready epic gains a Planning ticket with known gaps and two Inbox ideas. */
 async function seedEpic() {
   const epic = await create('Epic', 'Synthetic offline mode');
+  const foundation = await create('Task', 'Synthetic offline foundation', {
+    epic,
+    outcome_md: 'Provide the base offline workflow.',
+    acceptance: ['The offline workflow starts.'],
+  });
+  await ok('declare_shared_changes', { id: foundation, none: true });
+  await ownerReady(foundation);
+  await readyEpic(epic, [foundation]);
   const later = await create('Task', 'Synthetic polish pass', { epic, status: 'inbox' });
   const shaped = await gapped('Synthetic retry settings', epic);
   const idea = await create('Task', 'Synthetic later idea', { epic, status: 'inbox' });
-  await ok('declare_shared_changes', { id: epic, none: true });
-  await ownerReady(epic); // DKT-60 FR-303: the seed has no Workflow notes, so the owner readies it.
   return { epic, later, shaped, idea };
 }
 
@@ -230,8 +282,7 @@ test('known gaps on the item page: the question dialog, approval in the header, 
   await expect(page.locator('[data-section="known-gaps"]')).toContainText('approved by you');
 
   // The implementer sees Known gaps to shape, and records how each was settled.
-  await ok('declare_shared_changes', { id: epic, none: true });
-  await ownerReady(epic);
+  await readyEpic(epic, [viaPage]);
   const claim = await ok('claim_lead', { id: viaPage, agent_label: 'e2e-worker' });
   const run_id = claim.run_id as string;
   const context = await agent.call('get_context', { id: viaPage, run_id, budget: 'small' });
