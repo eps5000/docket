@@ -55,6 +55,7 @@ describe('DKT-181 evidence-gated owner actions', () => {
   it('requires fresh matching resource triage before the owner sees a triage action', () => {
     const observed_at = '2026-12-01T23:58:00Z';
     let completedReport = true;
+    let wrongWorkspace = false;
     const triageDb = {
       sqlite: {
         prepare: (sql: string) => ({
@@ -94,6 +95,7 @@ describe('DKT-181 evidence-gated owner actions', () => {
                     item_id: 'DKT-2',
                     project_key: 'DKT',
                     orchestrator: '{"dispatch_id":"ctx_123"}',
+                    workspace: JSON.stringify({ path: wrongWorkspace ? 'another-tree' : 'tree' }),
                   },
         }),
       },
@@ -134,6 +136,15 @@ describe('DKT-181 evidence-gated owner actions', () => {
       expect.objectContaining({ kind: 'resource_triage', resolver: 'coordinator' }),
     );
     completedReport = true;
+    wrongWorkspace = true;
+    expect(routeNeedsYou(view, triageDb, 'all', NOW).owner_actions).toEqual([]);
+    wrongWorkspace = false;
+    q.form!.details = '{"kind":"resource_triage","run_id":';
+    const malformed = routeNeedsYou(view, triageDb, 'all', NOW);
+    expect(malformed.owner_actions).toEqual([]);
+    expect(malformed.handled_by_others).toContainEqual(
+      expect.objectContaining({ kind: 'resource_triage', resolver: 'coordinator' }),
+    );
     q.form!.details = JSON.stringify({
       kind: 'resource_triage',
       run_id: 'run_live',
@@ -150,20 +161,26 @@ describe('DKT-181 evidence-gated owner actions', () => {
 
   it('requires a recorded diagnosis and current failed backup before a recovery choice', () => {
     let diagnosed = true;
+    let coordinatorDiagnosis = true;
     const recoveryDb = {
       sqlite: {
         prepare: (sql: string) => ({
           all: () => [],
           get: () =>
-            sql.includes('FROM events e')
-              ? diagnosed
-                ? {
-                    seq: 44,
-                    summary:
-                      'Recovery diagnosis: nightly copy failed; protection unavailable after coordinator retry.',
-                  }
-                : undefined
-              : undefined,
+            sql.includes('SELECT orchestrator FROM runs')
+              ? { orchestrator: JSON.stringify({ name: 'coordinator', session_client: 'orca' }) }
+              : sql.includes('FROM events e')
+                ? diagnosed
+                  ? {
+                      seq: 44,
+                      summary:
+                        'Recovery diagnosis: nightly copy failed; protection unavailable after coordinator retry.',
+                      client: 'orca',
+                      label: coordinatorDiagnosis ? 'coordinator' : 'asking-worker',
+                      actor_kind: 'agent',
+                    }
+                  : undefined
+                : undefined,
         }),
       },
     } as unknown as Db;
@@ -193,6 +210,22 @@ describe('DKT-181 evidence-gated owner actions', () => {
     diagnosed = false;
     expect(routeNeedsYou(view, recoveryDb, 'all', NOW, backup).owner_actions).toEqual([]);
     diagnosed = true;
+    coordinatorDiagnosis = false;
+    expect(routeNeedsYou(view, recoveryDb, 'all', NOW, backup).owner_actions).toEqual([]);
+    coordinatorDiagnosis = true;
+    q.form!.details = '{"kind":"backup_recovery","diagnosis_seq":';
+    const malformed = routeNeedsYou(view, recoveryDb, 'all', NOW, backup);
+    expect(malformed.owner_actions).toEqual([]);
+    expect(malformed.handled_by_others).toContainEqual(
+      expect.objectContaining({ kind: 'backup_recovery', resolver: 'coordinator' }),
+    );
+    q.form!.details = JSON.stringify({
+      kind: 'backup_recovery',
+      problem_id: 'backup_missed:slot',
+      diagnosis_seq: 44,
+      last_good: '2026-12-01T09:00:00Z',
+      failed_action: 'nightly copy',
+    });
     const restored = routeNeedsYou(view, recoveryDb, 'all', NOW, { ...backup, error: null });
     expect(restored.owner_actions).toEqual([]);
     expect(restored.handled_by_others).toContainEqual(

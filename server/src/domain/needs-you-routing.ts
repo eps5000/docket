@@ -2,7 +2,7 @@ import type { NeedsYouResponse, Problem } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { currentTarget, sha256 } from './agent-files.js';
 import { targetName } from './agent-proposals.js';
-import { cleanupDetail } from './resource-cleanup.js';
+import { cleanupDetail, currentCleanupRecord } from './resource-cleanup.js';
 
 type OwnerAction = NonNullable<NeedsYouResponse['owner_actions']>[number];
 type HandledRow = NonNullable<NeedsYouResponse['handled_by_others']>[number];
@@ -186,6 +186,12 @@ function decisionEvidence(raw: string | null | undefined): DecisionEvidence | nu
   return null;
 }
 
+function reservedEvidenceKind(raw: string | null | undefined): DecisionEvidence['kind'] | null {
+  if (raw?.includes('resource_triage')) return 'resource_triage';
+  if (raw?.includes('backup_recovery')) return 'backup_recovery';
+  return null;
+}
+
 function governanceChoice(value: string): { change: string; effect: string } | null {
   const change = value.match(/^Rule change:\s*(.+)$/im)?.[1]?.trim();
   const effect = value.match(/^Effect:\s*(.+)$/im)?.[1]?.trim();
@@ -255,6 +261,7 @@ export function routeNeedsYou(
     } else if (row.run_id && row.form && row.form.options.length > 0 && !row.settled_by) {
       const options = row.form.options.map((x) => x.label).join(' or ');
       const evidence = decisionEvidence(row.form.details);
+      const reservedKind = reservedEvidenceKind(row.form.details);
       const resourceEvidence = evidence?.kind === 'resource_triage' ? evidence : null;
       const backupEvidence = evidence?.kind === 'backup_recovery' ? evidence : null;
       const triageProblem = resourceEvidence
@@ -272,18 +279,43 @@ export function routeNeedsYou(
         resourceEvidence && triageProblem
           ? cleanupDetail(db).rows[resourceEvidence.run_id]
           : undefined;
-      const exactRun = triage?.dispatch_id
-        ? (db.sqlite
-            .prepare(
-              'SELECT r.item_id, r.orchestrator, i.project_key FROM runs r JOIN items i ON i.id = r.item_id WHERE r.id = ?',
-            )
-            .get(resourceEvidence!.run_id) as
-            { item_id: string; orchestrator: string | null; project_key: string } | undefined)
-        : undefined;
-      let dispatchMatches = false;
+      const exactRun =
+        triage && resourceEvidence
+          ? (db.sqlite
+              .prepare(
+                'SELECT r.item_id, r.orchestrator, r.workspace, i.project_key FROM runs r JOIN items i ON i.id = r.item_id WHERE r.id = ?',
+              )
+              .get(resourceEvidence!.run_id) as
+              | {
+                  item_id: string;
+                  orchestrator: string | null;
+                  workspace: string | null;
+                  project_key: string;
+                }
+              | undefined)
+          : undefined;
+      let currentTriage = false;
       try {
-        dispatchMatches =
-          JSON.parse(exactRun?.orchestrator ?? 'null')?.dispatch_id === triage?.dispatch_id;
+        const dispatch = JSON.parse(exactRun?.orchestrator ?? 'null') as {
+          dispatch_id?: unknown;
+        } | null;
+        const workspace = JSON.parse(exactRun?.workspace ?? 'null') as { path?: unknown } | null;
+        if (triage && resourceEvidence && exactRun && typeof workspace?.path === 'string') {
+          const dispatch_id =
+            typeof dispatch?.dispatch_id === 'string' ? dispatch.dispatch_id : null;
+          currentTriage =
+            triage.key === resourceEvidence.run_id &&
+            currentCleanupRecord(
+              triage,
+              new Map([
+                [
+                  resourceEvidence.run_id,
+                  { item_id: exactRun.item_id, dispatch_id, path: workspace.path },
+                ],
+              ]),
+              now,
+            );
+        }
       } catch {
         /* Unknown custody stays with the coordinator. */
       }
@@ -307,11 +339,9 @@ export function routeNeedsYou(
       const triageReady =
         triage?.state === 'triage' &&
         triage.observed_at === resourceEvidence?.observed_at &&
-        overdue(triage.observed_at, now, 0) &&
-        !overdue(triage.observed_at, now, 5 * 60_000) &&
+        currentTriage &&
         exactRun?.item_id === triageProblem?.item_id &&
         exactRun?.project_key === row.project &&
-        dispatchMatches &&
         !!triageReport?.summary.startsWith('Triage complete:') &&
         triageReport.summary.includes(triage.reason ?? '\u0000') &&
         triageReport.summary.includes('parentage') &&
@@ -319,30 +349,66 @@ export function routeNeedsYou(
         !!disposition &&
         row.form.options.some((o) => o.label.toLowerCase() === 'keep') &&
         row.form.options.some((o) => o.label.toLowerCase() === 'investigate');
+      const backupProblem = backupEvidence
+        ? problemRowsFor(view).find(
+            (p) => p.id === backupEvidence.problem_id && p.kind === 'backup_missed',
+          )
+        : undefined;
+      const askingRun = backupEvidence
+        ? (db.sqlite.prepare('SELECT orchestrator FROM runs WHERE id = ?').get(row.run_id) as
+            { orchestrator: string | null } | undefined)
+        : undefined;
+      let coordinator: { name?: string; session_client?: string } | null = null;
+      try {
+        coordinator = JSON.parse(askingRun?.orchestrator ?? 'null') as {
+          name?: string;
+          session_client?: string;
+        } | null;
+      } catch {
+        /* Unrecorded authority stays with the coordinator. */
+      }
       const recovery =
         backupEvidence &&
         backup?.error &&
         backup.last_success_at === backupEvidence.last_good &&
-        problemRowsFor(view).some(
-          (p) => p.id === backupEvidence.problem_id && p.kind === 'backup_missed',
-        )
+        backupProblem
           ? (db.sqlite
               .prepare(
-                "SELECT e.seq, e.summary FROM events e WHERE e.seq = ? AND e.type = 'producer_note.added' AND e.run_id = ? AND e.at <= ?",
+                "SELECT e.seq, e.summary, e.client, e.label, e.actor_kind FROM events e WHERE e.seq = ? AND e.type = 'producer_note.added' AND e.item_id = ? AND e.at >= ? AND e.at <= ?",
               )
-              .get(backupEvidence.diagnosis_seq, row.run_id, row.asked_at) as
-              { seq: number; summary: string } | undefined)
+              .get(
+                backupEvidence.diagnosis_seq,
+                row.item_id,
+                backupProblem.observed_at,
+                row.asked_at,
+              ) as
+              | {
+                  seq: number;
+                  summary: string;
+                  client: string | null;
+                  label: string | null;
+                  actor_kind: string;
+                }
+              | undefined)
           : undefined;
       const recoveryReady = !!(
+        coordinator?.name &&
+        coordinator.session_client &&
+        recovery?.actor_kind === 'agent' &&
+        recovery.client === coordinator.session_client &&
+        recovery.label === coordinator.name &&
         recovery?.summary.startsWith('Recovery diagnosis:') &&
         recovery.summary.includes(backupEvidence?.failed_action ?? '\u0000') &&
         recovery.summary.includes('protection unavailable')
       );
-      if (evidence && !triageReady && !recoveryReady) {
+      if (reservedKind && !triageReady && !recoveryReady) {
         addHandled(
           {
-            id: resourceEvidence ? `resource:${resourceEvidence.run_id}` : 'backup:volume',
-            kind: resourceEvidence ? 'resource_triage' : 'backup_recovery',
+            id:
+              reservedKind === 'resource_triage'
+                ? `resource:${resourceEvidence?.run_id ?? row.item_id}`
+                : 'backup:volume',
+            kind: reservedKind,
             reason: 'The recorded triage or diagnosis no longer proves this owner choice.',
             resolver: 'coordinator',
             next_step:
