@@ -187,6 +187,32 @@ function keptDecisions(kept: string | null): { decision_ids?: string[] } {
     return {};
   }
 }
+function grantChoice(type: string, raw: string | null): Pick<ActivityRow, 'grant_choice'> {
+  if (type !== 'grant.choice_recorded' || !raw) return {};
+  try {
+    const data: unknown = JSON.parse(raw);
+    if (!data || typeof data !== 'object') return {};
+    const value = data as Record<string, unknown>;
+    const reasons = ['fit', 'clarity', 'reversibility', 'owner_preference'];
+    if (
+      typeof value.grant_id !== 'string' ||
+      !/^grt_[A-Za-z0-9]+$/.test(value.grant_id) ||
+      !Number.isSafeInteger(value.grant_version) ||
+      (value.grant_version as number) < 1 ||
+      !reasons.includes(value.reason_code as string)
+    )
+      return {};
+    return {
+      grant_choice: {
+        grant_id: value.grant_id,
+        grant_version: value.grant_version as number,
+        reason_code: value.reason_code as NonNullable<ActivityRow['grant_choice']>['reason_code'],
+      },
+    };
+  } catch {
+    return {};
+  }
+}
 /** One activity page, newest first; the sequence is stable while newer events arrive. */
 function activityRows(db: Db, itemId: string, limit: number, before?: number): ActivityRow[] {
   const cursorFilter = before === undefined ? '' : ' AND e.seq < ?';
@@ -194,16 +220,21 @@ function activityRows(db: Db, itemId: string, limit: number, before?: number): A
   return (
     db.sqlite
       .prepare(
-        `SELECT ${EVENT_COLUMNS}, e.project_key, json_extract(e.data, '$.kept') AS kept
+        `SELECT ${EVENT_COLUMNS}, e.project_key, json_extract(e.data, '$.kept') AS kept, e.data AS grant_data
          FROM ${EVENT_FROM} WHERE e.item_id = ?${cursorFilter} ORDER BY e.seq DESC LIMIT ?`,
       )
-      .all(...args) as (StoredEvent & { project_key: string | null; kept: string | null })[]
+      .all(...args) as (StoredEvent & {
+      project_key: string | null;
+      kept: string | null;
+      grant_data: string | null;
+    })[]
   ).map((e) => ({
     ...eventRow(e),
     type: e.type as EventType,
     actor_kind: e.actor_kind,
     project: e.project_key,
     ...keptDecisions(e.kept),
+    ...grantChoice(e.type, e.grant_data),
   }));
 }
 /** Ended runs and subagent log entries the Agents table shows, newest first. */
@@ -1632,25 +1663,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
         const item = s.items.get(q.item_id)!;
         const form = parseQuestionForm(q.form);
         const choices = form?.options.map((o) => o.label) ?? [];
-        let gap: { operation: string; target: string; environment: string; role: string } | null =
-          null;
-        try {
-          const candidate = (JSON.parse(q.form ?? '{}') as { gap?: Record<string, unknown> }).gap;
-          if (
-            candidate?.kind === 'action' &&
-            ['operation', 'target', 'environment', 'role'].every(
-              (key) => typeof candidate[key] === 'string',
-            )
-          )
-            gap = {
-              operation: candidate.operation as string,
-              target: candidate.target as string,
-              environment: candidate.environment as string,
-              role: candidate.role as string,
-            };
-        } catch {
-          /* A legacy form cannot assert delegated authority. */
-        }
+        const gap = form?.gap?.kind === 'action' ? form.gap : null;
         // Only an exact active authority or a still-valid, unexhausted grant
         // covering every proposed choice suppresses an owner question.
         const decisions = inScopeOf(r.db, { ...item, labels: labelsOf(r.db, item.id) });
@@ -2344,6 +2357,41 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
         .get(row.id) as
         | { answered_at: string | null; read_by_agent_at: string | null; form: string | null }
         | undefined;
+      const answeredQuestion = sql
+        .prepare(
+          `SELECT q.id, q.answered_at, q.read_by_agent_at, qr.coordinator,
+                qr.state AS relay_state, qr.attempt_count, qr.acknowledged_at
+         FROM questions q LEFT JOIN question_relays qr ON qr.question_id = q.id
+         WHERE q.item_id = ? AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL
+         ORDER BY q.answered_at DESC, q.id DESC LIMIT 1`,
+        )
+        .get(row.id) as
+        | {
+            id: string;
+            answered_at: string;
+            read_by_agent_at: string | null;
+            coordinator: string | null;
+            relay_state: 'pending' | 'acknowledged' | 'withdrawn' | null;
+            attempt_count: number | null;
+            acknowledged_at: string | null;
+          }
+        | undefined;
+      const latestQuestionStatus = answeredQuestion
+        ? {
+            question_id: answeredQuestion.id,
+            answered_at: answeredQuestion.answered_at,
+            coordinator: answeredQuestion.coordinator,
+            relay_state:
+              answeredQuestion.relay_state === 'pending' &&
+              (answeredQuestion.attempt_count ?? 0) > 0
+                ? ('attempted' as const)
+                : (answeredQuestion.relay_state ?? ('none' as const)),
+            relay_attempt_count: answeredQuestion.attempt_count ?? 0,
+            relay_acknowledged_at: answeredQuestion.acknowledged_at,
+            delivered_at: answeredQuestion.read_by_agent_at,
+            read_by_agent_at: answeredQuestion.read_by_agent_at,
+          }
+        : null;
       const notes = sql
         .prepare(
           'SELECT count(*) AS n FROM owner_notes WHERE item_id = ? AND read_by_agent_at IS NULL',
@@ -2397,6 +2445,7 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
         open_packet,
         from_review,
         answer_unread: !!question?.answered_at && question.read_by_agent_at === null,
+        latest_question_status: latestQuestionStatus,
         question_form: question && !question.answered_at ? parseQuestionForm(question.form) : null,
         notes_unread: notes.n,
         label_briefs,

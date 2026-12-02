@@ -2971,6 +2971,16 @@
                 "version": {
                   "type": "integer"
                 },
+                "source_event_seq": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "provenance": {
                   "type": "string",
                   "enum": [
@@ -10406,6 +10416,16 @@
           "version": {
             "type": "integer"
           },
+          "source_event_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "provenance": {
             "type": "string",
             "enum": [
@@ -10546,6 +10566,16 @@
             "version": {
               "type": "integer"
             },
+            "source_event_seq": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "provenance": {
               "type": "string",
               "enum": [
@@ -10682,6 +10712,16 @@
           },
           "version": {
             "type": "integer"
+          },
+          "source_event_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "provenance": {
             "type": "string",

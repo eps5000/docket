@@ -232,6 +232,13 @@ export const activityRowSchema = eventRowSchema.extend({
    * those decisions' IDs, so the row links to them. Absent otherwise.
    */
   decision_ids: z.array(z.string()).optional(),
+  grant_choice: z
+    .strictObject({
+      grant_id: z.string(),
+      grant_version: z.number().int().positive(),
+      reason_code: z.enum(['fit', 'clarity', 'reversibility', 'owner_preference']),
+    })
+    .optional(),
 });
 export type ActivityRow = z.infer<typeof activityRowSchema>;
 
