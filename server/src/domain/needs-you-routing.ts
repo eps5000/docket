@@ -2,6 +2,7 @@ import type { NeedsYouResponse, Problem } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { currentTarget, sha256 } from './agent-files.js';
 import { targetName } from './agent-proposals.js';
+import { planningStepsOf } from './epic-planning.js';
 import { cleanupDetail, currentCleanupRecord } from './resource-cleanup.js';
 import { sessionFingerprint } from './epic-producer.js';
 import { projectCoordinators } from './model.js';
@@ -728,6 +729,18 @@ export function routeNeedsYou(
     );
   }
   for (const row of view.planning_queue) {
+    if (row.type === 'Epic' && planningStepsOf(db, row).every((step) => step.state === 'done')) {
+      addOwner({
+        id: `ticket:${row.id}`,
+        kind: 'review',
+        reason: 'All four epic planning steps are complete.',
+        action_text: `Review ${row.id}'s planning and move the epic to Ready.`,
+        sources: [`epic-planning:${row.id}`],
+        target: target(row.id),
+        item_id: row.id,
+      });
+      continue;
+    }
     addHandled(
       {
         id: `ticket:${row.id}`,

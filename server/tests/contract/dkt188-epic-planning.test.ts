@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { approveGaps } from '../../src/domain/epic-readiness.js';
 import { epicPlanningOf } from '../../src/domain/epic-planning.js';
+import { readContext } from '../../src/domain/contracts.js';
 import type { ItemRow } from '../../src/domain/model.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
@@ -17,6 +18,12 @@ const planning = (id: string) =>
     h.server.runtime.db,
     sql().prepare('SELECT * FROM items WHERE id = ?').get(id) as ItemRow,
   )!;
+const readyAction = (id: string) =>
+  h.server.runtime.services.views
+    .needsYou(readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()), {
+      scope: 'RCP',
+    })
+    .owner_actions?.find((action) => action.sources.includes(`epic-planning:${id}`));
 const owner = (id: string, status: 'ready') =>
   h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
     h.server.runtime.services.items.setStatus(w, { id, status }),
@@ -127,6 +134,7 @@ describe('DKT-188 fixed epic planning', () => {
       'verification',
     ]);
     expect(states()).toEqual(['current', 'todo', 'todo', 'todo']);
+    expect(readyAction(epic)).toBeUndefined();
 
     const doc = async (name: string, text: string) =>
       expectOk(
@@ -176,10 +184,13 @@ describe('DKT-188 fixed epic planning', () => {
       );
     await pass();
     expect(states()).toEqual(['done', 'done', 'done', 'done']);
+    expect(readyAction(epic)).toMatchObject({ item_id: epic, kind: 'review' });
     await doc('plan.md', '# Revised plan');
     expect(states()[3]).toBe('blocked');
+    expect(readyAction(epic)).toBeUndefined();
     await pass();
     expect(states()[3]).toBe('done');
+    expect(readyAction(epic)).toBeDefined();
     expectOk(
       await h.call('update_item', {
         id: ticket,
@@ -190,9 +201,11 @@ describe('DKT-188 fixed epic planning', () => {
       }),
     );
     expect(states()[3]).toBe('blocked');
+    expect(readyAction(epic)).toBeUndefined();
     expect(planning(epic).readiness!.tickets[0]!.current).toBe(false);
     await pass();
     expect(states()[3]).toBe('done');
+    expect(readyAction(epic)).toBeDefined();
     const added = await create('Implementation', { epic, title: 'Later slice' });
     expect(states()[3]).toBe('blocked');
     owner(added, 'ready');
@@ -212,5 +225,6 @@ describe('DKT-188 fixed epic planning', () => {
     expect(states()[3]).toBe('done');
     expectOk(await h.call('declare_shared_changes', { id: epic, none: true, run_id: lead }));
     expect(() => owner(epic, 'ready')).not.toThrow();
+    expect(readyAction(epic)).toBeUndefined();
   });
 });
