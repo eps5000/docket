@@ -58,6 +58,10 @@ const canonicalPath = (path) => {
   const value = !trimmed ? '/' : /^[A-Za-z]:$/.test(trimmed) ? `${trimmed}/` : trimmed;
   return process.platform === 'win32' ? value.toLowerCase() : value;
 };
+const normalizedPath = (path) => {
+  const value = path?.replaceAll('\\', '/').replace(/\/+$/, '');
+  return process.platform === 'win32' ? value?.toLowerCase() : value;
+};
 const inventoryPath = (id) => {
   const separator = typeof id === 'string' ? id.indexOf('::') : -1;
   if (separator <= 0) return null;
@@ -403,7 +407,13 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
         !all?.hostScope?.hostIds?.includes('local') ||
         !Array.isArray(all?.hostScope?.omittedHostIds) ||
         all.hostScope.omittedHostIds.length ||
-        all.terminals.some((terminal) => !inventoryPath(terminal?.worktreeId))
+        all.terminals.some((terminal) => {
+          const idPath = inventoryPath(terminal?.worktreeId);
+          return (
+            !idPath ||
+            (terminal.worktreePath != null && canonicalPath(terminal.worktreePath) !== idPath)
+          );
+        })
       )
         throw new Error('terminal_inventory_unknown');
       const matching = all.terminals.filter(
@@ -882,7 +892,7 @@ export async function pruneRegistered(target, siblings, ports, root, docket, sig
   if (
     !ownedPath(root, path) ||
     !ownedPath(root, repo_path) ||
-    canonicalPath(path) === canonicalPath(repo_path)
+    normalizedPath(path) === normalizedPath(repo_path)
   )
     return hold('outside_worktree_root');
   const legacyTarget = {
@@ -941,7 +951,7 @@ export async function pruneRegistered(target, siblings, ports, root, docket, sig
       liveWorker?.projection?.taskId !== worker.identity.orca_task ||
       liveWorker?.worker?.dispatchId !== worker.identity.dispatch ||
       !workspace?.startsWith(`${identity.repo.repo_id}::`) ||
-      canonicalPath(workspace.slice(identity.repo.repo_id.length + 2)) !== canonicalPath(path) ||
+      normalizedPath(workspace.slice(identity.repo.repo_id.length + 2)) !== normalizedPath(path) ||
       !verifiedCustody(legacyTarget, liveWorker)
     )
       return false;
@@ -953,7 +963,7 @@ export async function pruneRegistered(target, siblings, ports, root, docket, sig
         exact?.identity?.instanceId !== identity.instance ||
         exact?.repoId !== identity.repo.repo_id ||
         exact?.hostId !== identity.host ||
-        canonicalPath(exact?.path) !== canonicalPath(path)
+        normalizedPath(exact?.path) !== normalizedPath(path)
       )
         return false;
     } else if (tree?.registered !== false || !['absent', 'empty'].includes(ports.folder(path))) {

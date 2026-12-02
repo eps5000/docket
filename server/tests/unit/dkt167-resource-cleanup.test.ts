@@ -1029,24 +1029,29 @@ describe('finished resource cleanup', () => {
     ).rejects.toThrow('terminal_inventory_unknown');
   });
 
-  it('holds when a global terminal has no absolute worktree path', async () => {
+  it('holds when a global terminal has no absolute or consistent worktree path', async () => {
     const f = fixture();
-    const execute = vi.fn(async (_exe: string, args: string[]) =>
-      args.includes('--worktree')
-        ? JSON.stringify({ ok: false, error: { code: 'selector_not_found' } })
-        : JSON.stringify({
-            ok: true,
-            result: {
-              terminals: [{ worktreeId: 'repo::' }],
-              totalCount: 1,
-              truncated: false,
-              hostScope: { hostIds: ['local'], omittedHostIds: [] },
-            },
-          }),
-    );
-    await expect(
-      hostPorts('orca', undefined, execute, 'git').terminals(f.target.path),
-    ).rejects.toThrow('terminal_inventory_unknown');
+    for (const terminal of [
+      { worktreeId: 'repo::' },
+      { worktreeId: `repo::${join(f.root, 'other')}`, worktreePath: f.target.path },
+    ]) {
+      const execute = vi.fn(async (_exe: string, args: string[]) =>
+        args.includes('--worktree')
+          ? JSON.stringify({ ok: false, error: { code: 'selector_not_found' } })
+          : JSON.stringify({
+              ok: true,
+              result: {
+                terminals: [terminal],
+                totalCount: 1,
+                truncated: false,
+                hostScope: { hostIds: ['local'], omittedHostIds: [] },
+              },
+            }),
+      );
+      await expect(
+        hostPorts('orca', undefined, execute, 'git').terminals(f.target.path),
+      ).rejects.toThrow('terminal_inventory_unknown');
+    }
   });
 
   it('does not retire an absent legacy folder when its recorded worker cannot be read', async () => {
