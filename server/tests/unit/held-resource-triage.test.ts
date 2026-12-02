@@ -4,7 +4,11 @@ import { OWNER_ACTOR, SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { sessionFingerprint } from '../../src/domain/epic-producer.js';
 import { routeNeedsYou } from '../../src/domain/needs-you-routing.js';
 import { remainingTicketResources } from '../../src/domain/resource-cleanup.js';
+import { releaseGates } from '../../src/domain/release.js';
 import { startDomain } from '../us1-helpers.js';
+
+const browserOwner = { ...OWNER_ACTOR, via: { via: 'browser' as const } };
+const scriptOwner = { ...OWNER_ACTOR, via: { via: 'script' as const, agent: 'curl' } };
 
 const empty = (): NeedsYouResponse => ({
   for_you_now: [],
@@ -72,7 +76,7 @@ function fixture() {
     reason: 'resource_still_present',
     observed_at: now,
   };
-  const present = (observedAt = now) =>
+  const present = (observedAt = now, hostVerified = true) =>
     d.sql
       .prepare(
         "INSERT OR REPLACE INTO sync_sources (name, detail, created_at, updated_at) VALUES ('resource-cleanup', ?, ?, ?)",
@@ -80,7 +84,13 @@ function fixture() {
       .run(
         JSON.stringify({
           rows: {},
-          register_rows: { rrg_held_owner: { ...record, observed_at: observedAt } },
+          register_rows: {
+            rrg_held_owner: {
+              ...record,
+              observed_at: observedAt,
+              host_verified_presence: hostVerified,
+            },
+          },
         }),
         now,
         now,
@@ -100,7 +110,7 @@ function fixture() {
     return d.row<{ seq: number }>('SELECT max(seq) AS seq FROM events').seq;
   };
   const route = () => routeNeedsYou(empty(), d.server.runtime.db, 'all', now);
-  return { d, run, epic_id, now, holdAt, holdSeq, identity, present, note, route };
+  return { d, run, epic_id, now, holdAt, holdSeq, identity, record, present, note, route };
 }
 
 describe('DKT-203 held resource owner routing', () => {
@@ -151,7 +161,7 @@ describe('DKT-203 held resource owner routing', () => {
         ),
       ).toThrow(/Only the owner/);
       const currentSeq = f.route().owner_actions![0]!.resource_decision!.triage_seq;
-      const kept = f.d.write(OWNER_ACTOR, (w, s) =>
+      const kept = f.d.write(browserOwner, (w, s) =>
         s.resourceRegister.ownerDisposition(w, 'rrg_held_owner', {
           action: 'keep',
           triage_seq: currentSeq,
@@ -203,20 +213,108 @@ describe('DKT-203 held resource owner routing', () => {
     }
   });
 
+  it('requires host-verified presence before a producer note becomes an owner action', async () => {
+    const f = fixture();
+    try {
+      f.d.server.runtime.services.sync.ingest(
+        f.d.server.runtime.write,
+        'resource-cleanup',
+        { records: [f.record], run: { ok: true, interval_ms: 300_000 } },
+        false,
+      );
+      f.note();
+      expect(f.route().owner_actions).toEqual([]);
+      expect(f.route().handled_by_others).toMatchObject([
+        { id: 'resource:rrg_held_owner', resolver: 'coordinator' },
+      ]);
+      f.d.server.runtime.services.sync.ingest(
+        f.d.server.runtime.write,
+        'resource-cleanup',
+        {
+          records: [
+            { ...f.record, observed_at: new Date(Date.parse(f.now) + 1_000).toISOString() },
+          ],
+          run: { ok: true, interval_ms: 300_000 },
+        },
+        true,
+      );
+      expect(f.route().owner_actions).toHaveLength(1);
+    } finally {
+      await f.d.cleanup();
+    }
+  });
+
+  it('refuses script owner requests for both keep and stop', async () => {
+    const f = fixture();
+    try {
+      f.present();
+      const seq = f.note();
+      for (const action of ['keep', 'stop'] as const) {
+        expect(() =>
+          f.d.write(scriptOwner, (w, s) =>
+            s.resourceRegister.ownerDisposition(w, 'rrg_held_owner', {
+              action,
+              triage_seq: seq,
+            }),
+          ),
+        ).toThrow(/Only the owner/);
+      }
+      expect(
+        f.d.row<{ state: string; hold_reason: string }>(
+          'SELECT state, hold_reason FROM resource_register WHERE id = ?',
+          'rrg_held_owner',
+        ),
+      ).toMatchObject({ state: 'unknown', hold_reason: 'host state unknown' });
+    } finally {
+      await f.d.cleanup();
+    }
+  });
+
+  it('clears the held row from both Release and epic-release resource gates after owner keep', async () => {
+    const f = fixture();
+    try {
+      f.d.sql
+        .prepare('UPDATE runs SET workspace = NULL, orchestrator = NULL WHERE id = ?')
+        .run(f.run);
+      const gate = (type: 'Release' | 'Epic') =>
+        releaseGates(f.d.server.runtime.db, f.d.server.runtime.config, {
+          id: type === 'Epic' ? f.epic_id : 'RCP-999',
+          epic_id: type === 'Epic' ? null : f.epic_id,
+          type,
+        }).find((entry) => entry.gate === 'resources_remaining');
+      for (const type of ['Release', 'Epic'] as const) {
+        expect(gate(type)?.items.join(' ')).toContain('rrg_held_owner');
+      }
+      f.present();
+      const seq = f.note();
+      f.d.write(browserOwner, (w, s) =>
+        s.resourceRegister.ownerDisposition(w, 'rrg_held_owner', {
+          action: 'keep',
+          triage_seq: seq,
+        }),
+      );
+      for (const type of ['Release', 'Epic'] as const) {
+        expect(gate(type)?.items.join(' ') ?? '').not.toContain('rrg_held_owner');
+      }
+    } finally {
+      await f.d.cleanup();
+    }
+  });
+
   it('records stop authority without host action and refuses stale or untriaged choices', async () => {
     const f = fixture();
     try {
       f.present();
       const seq = f.note();
       expect(() =>
-        f.d.write(OWNER_ACTOR, (w, s) =>
+        f.d.write(browserOwner, (w, s) =>
           s.resourceRegister.ownerDisposition(w, 'rrg_held_owner', {
             action: 'stop',
             triage_seq: seq - 1,
           }),
         ),
       ).toThrow(/fresh host presence and producer triage/);
-      const stopped = f.d.write(OWNER_ACTOR, (w, s) =>
+      const stopped = f.d.write(browserOwner, (w, s) =>
         s.resourceRegister.ownerDisposition(w, 'rrg_held_owner', {
           action: 'stop',
           triage_seq: seq,
@@ -240,6 +338,83 @@ describe('DKT-203 held resource owner routing', () => {
           "SELECT summary FROM events WHERE type = 'resource.register_changed' AND summary LIKE '%owner_stop_authorized%' ",
         ),
       ).toHaveLength(1);
+    } finally {
+      await f.d.cleanup();
+    }
+  });
+
+  it('returns a still-present failed stop to coordinator and allows a fresh owner choice', async () => {
+    const f = fixture();
+    try {
+      f.present();
+      const firstSeq = f.note();
+      f.d.write(browserOwner, (w, s) =>
+        s.resourceRegister.ownerDisposition(w, 'rrg_held_owner', {
+          action: 'stop',
+          triage_seq: firstSeq,
+        }),
+      );
+      expect(f.route().owner_actions).toEqual([]);
+      const stopAt = new Date(Date.parse(f.now) - 25 * 60 * 60_000).toISOString();
+      f.d.sql
+        .prepare(
+          "UPDATE events SET at = ? WHERE type = 'resource.register_changed' AND summary LIKE '%owner_stop_authorized%'",
+        )
+        .run(stopAt);
+      expect(f.route().owner_actions).toEqual([]);
+      expect(f.route().handled_by_others).toMatchObject([
+        {
+          id: 'resource:rrg_held_owner',
+          resolver: 'coordinator',
+          next_step: expect.stringContaining('has not cleared'),
+        },
+      ]);
+      const freshSeq = f.note();
+      expect(f.route().owner_actions).toMatchObject([
+        { resource_decision: { triage_seq: freshSeq } },
+      ]);
+      const kept = f.d.write(browserOwner, (w, s) =>
+        s.resourceRegister.ownerDisposition(w, 'rrg_held_owner', {
+          action: 'keep',
+          triage_seq: freshSeq,
+        }),
+      );
+      expect(kept).toMatchObject({ state: 'released', observation_source: 'owner_kept' });
+    } finally {
+      await f.d.cleanup();
+    }
+  });
+
+  it('uses the stable creation time when a historical hold has no transition event', async () => {
+    const f = fixture();
+    try {
+      f.d.sql.prepare('DELETE FROM events WHERE seq = ?').run(f.holdSeq);
+      f.present();
+      const seq = f.note();
+      f.d.write(browserOwner, (w, s) =>
+        s.resourceRegister.ownerDisposition(w, 'rrg_held_owner', {
+          action: 'stop',
+          triage_seq: seq,
+        }),
+      );
+      expect(f.route().handled_by_others).toMatchObject([
+        { id: 'resource:rrg_held_owner', resolver: 'coordinator' },
+      ]);
+    } finally {
+      await f.d.cleanup();
+    }
+  });
+
+  it('keeps a non-epic Done ticket with the coordinator', async () => {
+    const f = fixture();
+    try {
+      f.d.sql.prepare('UPDATE items SET epic_id = NULL WHERE id = ?').run('RCP-17');
+      f.present();
+      f.note();
+      expect(f.route().owner_actions).toEqual([]);
+      expect(f.route().handled_by_others).toMatchObject([
+        { id: 'resource:rrg_held_owner', resolver: 'coordinator' },
+      ]);
     } finally {
       await f.d.cleanup();
     }

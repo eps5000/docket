@@ -622,7 +622,11 @@ export function routeNeedsYou(
   }
   for (const resource of heldResourceTriage(db, now, scope)) {
     const id = `resource:${resource.id}`;
-    if (resource.present && resource.triage_seq && !resource.stop_authorized) {
+    if (
+      resource.present &&
+      resource.triage_seq &&
+      (!resource.stop_authorized || resource.retriage_due)
+    ) {
       addOwner({
         id,
         kind: 'triage',
@@ -641,7 +645,9 @@ export function routeNeedsYou(
           reason: `${resource.item_id} ${resource.kind} ${resource.id} remains held.`,
           resolver: 'coordinator',
           next_step: resource.stop_authorized
-            ? 'Under the recorded owner authorization, stop only the exact resource; then rerun host absence settlement.'
+            ? resource.retriage_due && resource.present
+              ? 'The authorized stop has not cleared this resource after 24 hours. Recheck it and ask the producer for fresh unresolved triage.'
+              : 'Under the recorded owner authorization, stop only the exact resource; then rerun host absence settlement.'
             : resource.present
               ? 'Ask the producer to record unresolved triage before routing an owner choice.'
               : 'Refresh kind-specific host presence; keep uncertain or protected custody held.',

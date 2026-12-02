@@ -182,7 +182,7 @@ export interface CleanupDetail {
     string,
     ResourceCleanupRecord & { resources: CleanupResource[]; host_verified_absence?: boolean }
   >;
-  register_rows: Record<string, RegisterCleanupRecord>;
+  register_rows: Record<string, RegisterCleanupRecord & { host_verified_presence?: boolean }>;
 }
 
 export interface CleanupResource {

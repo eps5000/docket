@@ -815,8 +815,11 @@ export function createResourceRegisterService(): ResourceRegisterService {
       return view(current, w.now);
     },
     ownerDisposition(w, id, input) {
-      if (w.actor.kind !== 'owner')
-        throw new ToolError('forbidden', 'Only the owner can choose a held resource disposition.');
+      if (w.actor.kind !== 'owner' || w.actor.via?.via !== 'browser')
+        throw new ToolError(
+          'forbidden',
+          'Only the owner can choose a held resource disposition in Docket.',
+        );
       if (!registerOwnerDispositionBody.safeParse(input).success)
         throw new ToolError('validation', 'Choose stop or keep for the current triage.');
       const old = row(w.db, id);
@@ -827,13 +830,17 @@ export function createResourceRegisterService(): ResourceRegisterService {
       )
         return view(old, w.now);
       const triage = heldResourceTriage(w.db, w.now).find((entry) => entry.id === id);
-      if (!triage || !triage.present || triage.triage_seq !== input.triage_seq)
+      if (
+        !triage ||
+        !triage.present ||
+        triage.triage_seq !== input.triage_seq ||
+        (triage.stop_authorized && !triage.retriage_due)
+      )
         throw new ToolError(
           'conflict',
           'The held resource needs fresh host presence and producer triage.',
         );
       if (input.action === 'stop') {
-        if (triage.stop_authorized) return view(old, w.now);
         w.update('resource_register', id, { hold_reason: 'owner_stop_authorized' });
         const current = row(w.db, id);
         event(w, current, 'owner_stop_authorized', {
@@ -842,11 +849,6 @@ export function createResourceRegisterService(): ResourceRegisterService {
         });
         return view(current, w.now);
       }
-      if (triage.stop_authorized)
-        throw new ToolError(
-          'conflict',
-          'Stop was already authorized. Recheck the host and triage again.',
-        );
       w.update('resource_register', id, {
         state: 'released',
         custody: 'held',

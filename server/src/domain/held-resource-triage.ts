@@ -14,6 +14,7 @@ export interface HeldResourceTriage {
   triage_seq: number | null;
   present: boolean;
   stop_authorized: boolean;
+  retriage_due: boolean;
 }
 
 /** Time is measured from the hold event. A later host recheck does not reset it. */
@@ -23,18 +24,36 @@ export function heldResourceTriage(db: Db, now: string, scope = 'all'): HeldReso
       `
     SELECT rr.id, rr.item_id, rr.run_id, rr.kind, rr.hold_reason, rr.identity_key,
            i.epic_id, i.project_key,
-           COALESCE((SELECT MAX(e.at) FROM events e
+           COALESCE((SELECT e.at FROM events e
              WHERE e.type = 'resource.register_changed'
                AND json_extract(e.data, '$.resource_id') = rr.id
                AND json_extract(e.data, '$.state') = 'unknown'
                AND json_extract(e.data, '$.custody') = 'held'
-               AND json_extract(e.data, '$.action') IN ('identity_conflict', 'host_unknown', 'unknown')),
-             rr.updated_at) AS hold_at
+               AND json_extract(e.data, '$.action') IN ('identity_conflict', 'host_unknown', 'unknown')
+             ORDER BY e.seq DESC LIMIT 1),
+             rr.created_at) AS hold_at,
+           (SELECT e.seq FROM events e
+             WHERE e.type = 'resource.register_changed'
+               AND json_extract(e.data, '$.resource_id') = rr.id
+               AND json_extract(e.data, '$.state') = 'unknown'
+               AND json_extract(e.data, '$.custody') = 'held'
+               AND json_extract(e.data, '$.action') IN ('identity_conflict', 'host_unknown', 'unknown')
+             ORDER BY e.seq DESC LIMIT 1) AS hold_seq,
+           (SELECT e.at FROM events e
+             WHERE e.type = 'resource.register_changed'
+               AND json_extract(e.data, '$.resource_id') = rr.id
+               AND json_extract(e.data, '$.action') = 'owner_stop_authorized'
+             ORDER BY e.seq DESC LIMIT 1) AS stop_at,
+           (SELECT e.seq FROM events e
+             WHERE e.type = 'resource.register_changed'
+               AND json_extract(e.data, '$.resource_id') = rr.id
+               AND json_extract(e.data, '$.action') = 'owner_stop_authorized'
+             ORDER BY e.seq DESC LIMIT 1) AS stop_seq
     FROM resource_register rr
     JOIN items i ON i.id = rr.item_id JOIN runs r ON r.id = rr.run_id
     WHERE rr.state = 'unknown' AND rr.custody = 'held'
       AND rr.pending_transfer_key IS NULL
-      AND i.status = 'done' AND i.epic_id IS NOT NULL
+      AND i.status = 'done'
       AND r.state IN ('finished', 'failed', 'interrupted')
       AND (? = 'all' OR i.project_key = ?)
     ORDER BY rr.id
@@ -42,12 +61,15 @@ export function heldResourceTriage(db: Db, now: string, scope = 'all'): HeldReso
     )
     .all(scope, scope) as (Omit<
     HeldResourceTriage,
-    'triage_seq' | 'present' | 'stop_authorized'
+    'triage_seq' | 'present' | 'stop_authorized' | 'retriage_due'
   > & {
-    epic_id: string;
+    epic_id: string | null;
     project_key: string;
     hold_reason: string | null;
     identity_key: string | null;
+    hold_seq: number | null;
+    stop_at: string | null;
+    stop_seq: number | null;
   })[];
   if (rows.length === 0) return [];
   const detail = cleanupDetail(db).register_rows;
@@ -60,8 +82,19 @@ export function heldResourceTriage(db: Db, now: string, scope = 'all'): HeldReso
       !!record &&
       record.state === 'triage' &&
       record.reason === 'resource_still_present' &&
+      record.host_verified_presence === true &&
       currentRegisterCleanupRecord(db, record, now);
-    const producer = epicProducer(db, row.epic_id);
+    const stopAuthorized = row.hold_reason === 'owner_stop_authorized';
+    const stopAt = Date.parse(row.stop_at ?? '');
+    const stopAge = Date.parse(now) - stopAt;
+    const retriageDue = stopAuthorized && Number.isFinite(stopAge) && stopAge >= DAY;
+    const producer = row.epic_id ? epicProducer(db, row.epic_id) : null;
+    const noteSince = stopAuthorized
+      ? Number.isFinite(stopAt)
+        ? new Date(stopAt + DAY).toISOString()
+        : null
+      : row.hold_at;
+    const noteAfter = stopAuthorized ? row.stop_seq : row.hold_seq;
     const notes = producer?.session
       ? (db.sqlite
           .prepare(
@@ -69,11 +102,11 @@ export function heldResourceTriage(db: Db, now: string, scope = 'all'): HeldReso
           SELECT e.seq, e.summary, e.label,
                  json_extract(e.data, '$.author_session') AS author_session
           FROM events e WHERE e.item_id = ? AND e.type = 'producer_note.added'
-            AND e.actor_kind = 'agent' AND e.at >= ?
+            AND e.actor_kind = 'agent' AND e.at >= ? AND e.seq > ?
           ORDER BY e.seq DESC LIMIT 40
         `,
           )
-          .all(row.item_id, row.hold_at) as {
+          .all(row.item_id, noteSince, noteAfter ?? 0) as {
           seq: number;
           summary: string;
           label: string | null;
@@ -98,7 +131,8 @@ export function heldResourceTriage(db: Db, now: string, scope = 'all'): HeldReso
         hold_at: row.hold_at,
         triage_seq: triage?.seq ?? null,
         present,
-        stop_authorized: row.hold_reason === 'owner_stop_authorized',
+        stop_authorized: stopAuthorized,
+        retriage_due: retriageDue,
       },
     ];
   });
