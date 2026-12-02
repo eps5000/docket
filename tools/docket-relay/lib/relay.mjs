@@ -342,7 +342,7 @@ export function createRelay({
     }
     // Decision 61: a partial exit goes to the producer of the run that left it, live or ended.
     const lead = relayEvent
-      ? relayRun
+      ? (relayRun ?? currentLead)
       : ((partial ? partialLead(detail.runs) : null) ?? currentLead);
     if (!lead) {
       s.counters.no_live_lead += 1;
