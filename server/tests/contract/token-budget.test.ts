@@ -80,9 +80,9 @@ export const BEFORE_TEXT = 12_990;
  * existing margins and staying within G4's 50 / 60 token limits.
  *
  * DKT-36 names exact no-claim session answer delivery in ask_owner copy.
- * Measured against current main: text-only 12,514 → 12,520 (+6), structured
- * 16,750 → 16,756 (+6). The existing caps, 12,532 / 16,766, still hold;
- * neither cap rises (12 / 10 tokens of remaining margin).
+ * Measured against merged main 6ee504a1: text-only 12,521 → 12,517 (-4),
+ * structured 16,766 → 16,762 (-4). The existing caps, 12,532 / 16,766,
+ * still hold; neither cap rises (15 / 4 tokens of remaining margin).
  */
 const STRUCTURED_BUDGET = 16_766;
 const TEXT_BUDGET = 12_532;

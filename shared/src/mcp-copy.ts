@@ -107,7 +107,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   get_review:
     "Read the owner's review decisions, round by round. 'changes' notes became steps or Bugs (result_ref); approved items stay approved; deferred items aren't verified.",
   ask_owner:
-    'Ask a typed owner question. Settled sources return before storage; covered actions return a grant. Answers stay bound to a run, its coordinator, or an exact no-claim session.',
+    'Ask a typed owner question. Return settled sources or covered grants. Bind answers to its run, coordinator, or exact no-claim session.',
   ack_question_relay: 'Acknowledge a recorded coordinator relay without reading its answer.',
   record_question_relay_attempt:
     'Relay client: record an idempotent attempt before sending an answer pointer.',

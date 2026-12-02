@@ -150,6 +150,7 @@ const EXPECTED = [
   'GET /api/install-state',
   'GET /api/push-target',
   'POST /api/push-target/test',
+  'POST /api/questions/:id/successor',
   'GET /install/:token',
   'GET /api/install-overview',
   'POST /api/installs/:id/uninstall',
@@ -227,7 +228,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(144);
+    expect(labels).toHaveLength(145);
   });
 
   it('puts each route in a known group, and every group has a route', () => {
