@@ -776,6 +776,40 @@ describe('Docket dispatch resource reconciliation', () => {
     ).toBe('released');
   });
 
+  it('refuses retention proof when the archive lacks a document version', async () => {
+    post([record()]);
+    d.clock.advance(15 * 86_400_000);
+    const at = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        'INSERT INTO documents (id, project_key, item_id, name, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run('doc_missing', 'GF', id, 'missing.txt', 'other', at, at);
+    d.sql
+      .prepare(
+        'INSERT INTO document_versions (id, document_id, version_no, mime, size, sha256, path, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        'dv_missing',
+        'doc_missing',
+        1,
+        'text/plain',
+        5,
+        '0'.repeat(64),
+        'GF/doc_missing/v1/missing.txt',
+        'test',
+        at,
+        at,
+      );
+    const before = dataChecksums(d.sql, () => null).events;
+    const backup = await d.services.backup.runNow(d.read());
+    await expect(
+      verifyIsolatedRestore(d.server.runtime.config, backup.archive_path),
+    ).rejects.toThrow('document versions are missing');
+    expect(dataChecksums(d.sql, () => null).events).toEqual(before);
+    expect(readAuditMarker(d.sql)?.pruned_through_seq).toBe(0);
+  });
+
   it('returns the measured 117 eligible targets from 135 raw rows', () => {
     insertAuditRows(134, new Set(Array.from({ length: 18 }, (_, index) => index + 20)));
     d.sql.prepare('UPDATE runs SET state = ? WHERE id = ?').run('parked', run);
