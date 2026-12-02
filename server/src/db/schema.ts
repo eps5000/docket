@@ -48,6 +48,9 @@ import {
   REVIEW_FOLLOW,
   REVIEW_INTO,
   RESOURCE_KINDS,
+  REGISTER_KINDS,
+  REGISTER_STATES,
+  REGISTER_CUSTODY,
   REVIEW_KINDS,
   SATISFIED_WHEN,
   SIGNAL_KINDS,
@@ -664,6 +667,97 @@ export const run_resources = sqliteTable(
     index('run_resources_unreleased').on(t.released_at),
     check('run_resources_kind', oneOf('kind', RESOURCE_KINDS)),
     check('run_resources_label', lenBetween('label', 1, RESOURCE_LABEL_MAX)),
+  ],
+);
+
+/** DKT-174: one intent and eventual receipt per host request key. Raw host output is never stored. */
+export const resource_register = sqliteTable(
+  'resource_register',
+  {
+    id: id(),
+    request_key: text('request_key').notNull(),
+    request_hash: text('request_hash').notNull(),
+    kind: text('kind', { enum: REGISTER_KINDS }).notNull(),
+    state: text('state', { enum: REGISTER_STATES }).notNull(),
+    custody: text('custody', { enum: REGISTER_CUSTODY }).notNull(),
+    item_id: itemRef('item_id'),
+    run_id: text('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'restrict' }),
+    pending_transfer_key: text('pending_transfer_key'),
+    dispatch_id: text('dispatch_id'),
+    host_id: text('host_id').notNull(),
+    identity_key: text('identity_key'),
+    identity: text('identity', { mode: 'json' }),
+    receipt_boundary: text('receipt_boundary', { enum: ['before_use', 'after_start'] }).notNull(),
+    lease_holder: text('lease_holder').notNull(),
+    lease_expires_at: text('lease_expires_at').notNull(),
+    observed_at: text('observed_at'),
+    observation_source: text('observation_source'),
+    measure_bytes: integer('measure_bytes'),
+    measure_at: text('measure_at'),
+    hold_reason: text('hold_reason'),
+    released_at: text('released_at'),
+    version: version(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('resource_register_request').on(t.request_key),
+    uniqueIndex('resource_register_identity').on(t.identity_key),
+    index('resource_register_item').on(t.item_id),
+    index('resource_register_run').on(t.run_id),
+    check('resource_register_kind', oneOf('kind', REGISTER_KINDS)),
+    check('resource_register_state', oneOf('state', REGISTER_STATES)),
+    check('resource_register_custody', oneOf('custody', REGISTER_CUSTODY)),
+    check('resource_register_request_len', lenBetween('request_key', 8, 100)),
+    check('resource_register_host_len', lenBetween('host_id', 1, 80)),
+  ],
+);
+
+/** A request ledger for handoffs; the resource ID and exact host incarnation stay stable. */
+export const resource_transfer_requests = sqliteTable(
+  'resource_transfer_requests',
+  {
+    id: id(),
+    resource_id: text('resource_id')
+      .notNull()
+      .references(() => resource_register.id, { onDelete: 'cascade' }),
+    request_key: text('request_key').notNull(),
+    request_hash: text('request_hash').notNull(),
+    from_run_id: text('from_run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'restrict' }),
+    target_run_id: text('target_run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'restrict' }),
+    lease_seconds: integer('lease_seconds').notNull(),
+    state: text('state', { enum: ['pending', 'unknown', 'failed', 'completed'] }).notNull(),
+    version: version(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('resource_transfer_request_key').on(t.request_key),
+    index('resource_transfer_resource').on(t.resource_id),
+    check('resource_transfer_state', oneOf('state', ['pending', 'unknown', 'failed', 'completed'])),
+  ],
+);
+
+/** Durable per-renewal keys make a delayed retry unable to extend a lease twice. */
+export const resource_renewal_requests = sqliteTable(
+  'resource_renewal_requests',
+  {
+    id: id(),
+    resource_id: text('resource_id')
+      .notNull()
+      .references(() => resource_register.id, { onDelete: 'cascade' }),
+    request_key: text('request_key').notNull(),
+    request_hash: text('request_hash').notNull(),
+    lease_expires_at: text('lease_expires_at').notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('resource_renewal_request_key').on(t.request_key),
+    index('resource_renewal_resource').on(t.resource_id),
   ],
 );
 

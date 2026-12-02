@@ -27,6 +27,7 @@ import { createPacketsService } from './packets.js';
 import { createProblemsService } from './problems.js';
 import { createProjectsService } from './projects.js';
 import { createRecoveryService } from './recovery.js';
+import { createResourceRegisterService } from './resource-register.js';
 import { createReviewDecisionsService } from './review-decisions.js';
 import { createRunsService } from './runs.js';
 import { createSearchService } from './search.js';
@@ -136,6 +137,7 @@ export function createServices(
     jiraImport: createJiraImportService(full),
     diagnostics: createDiagnosticsService(full),
     recovery: createRecoveryService(full),
+    resourceRegister: createResourceRegisterService(),
     agentFiles: createAgentFilesService(full),
     installs: createInstallsService(full),
     agentProposals: createAgentProposalsService(full),

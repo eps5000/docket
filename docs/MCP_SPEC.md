@@ -446,6 +446,28 @@ type WaitingOn = { items?: string[]; orchestrator?: boolean; person?: boolean; u
 type Resource = { id: string; kind: 'process'|'dev_server'|'session'|'container'|'temp_dir'|'port'|'other';
   label: string; locator: { pid?: number; port?: number; session_id?: string; container?: string; path?: string; host?: string };
   started_at: string; released_at: string|null; release_note: string|null };
+
+// DKT-174 private REST register (not a new MCP tool). `rsc_` declarations above remain
+// client assertions. `rrg_` intent/receipt rows have custody exact|declared|held.
+// GET /api/resource-register?item_id=&run_id=&kind=&state=&cursor=&limit= (max 100)
+// POST /api/resource-register/intents: request_key, item_id, live run_id, kind,
+//   host_id, receipt_boundary: before_use|after_start, lease_seconds.
+//   Exact worktree/worker identities require repo {repo_id,root,relative_path}
+//   and worktree {root,relative_path}; root aliases resolve under host-approved
+//   local roots. Repo-bound process/port/container/temp identities may include
+//   the same repo location. Legacy claims never gain these by path inference.
+// POST /api/resource-register/:id/receipt: same request_key, typed identity,
+//   optional dispatch_id, observed_at and measure_bytes. This local-trust
+//   client route records declared custody only. Exact requires a separately
+//   authenticated host helper path (DKT-175); a client field cannot assert it.
+// POST /api/resource-register/:id/outcome: failed|unknown.
+// POST /api/resource-register/:id/renew: new request_key, lease_seconds,
+//   observed_at?; each key has a durable renewal receipt for replay.
+// POST /api/resource-register/:id/transfer: new request_key, target_run_id,
+//   lease_seconds; returns the resource with pending_transfer_key. Host verification of the
+//   old holder's release and the same incarnation is required to finish it.
+// POST /api/resource-register/:id/release: request_key. Exact release requires
+//   a verified host receipt. Expiry only requests fresh recheck, never cleanup.
 type Question = { id: string; text: string; asked_at: string; answer: string|null; answered_at: string|null };
 type DocKind = 'planning'|'packet_attachment'|'import_report'|'brief'|'other';   // 'brief' is written only by claim_lead/start_run; put_document accepts planning|packet_attachment|other
 type DocVersionRef = { document_version_id: string; version_no: number; mime: string; size: number; sha256: string; created_at: string; created_by: string };
@@ -456,7 +478,7 @@ type EventType =
   | 'plan.updated' | 'step.updated' | 'subagent.logged' | 'checks.updated' | 'check.updated'
   | 'human_review.declared' | 'human_review.updated' | 'human_review.removed'
   | 'claim.granted' | 'claim.rejected' | 'claim.released' | 'run.started' | 'run.ended'
-  | 'run.parked' | 'run.resumed' | 'run.unpushed_handled' | 'service.restarted' | 'resource.declared' | 'resource.released'
+  | 'run.parked' | 'run.resumed' | 'run.unpushed_handled' | 'service.restarted' | 'resource.declared' | 'resource.released' | 'resource.register_changed'
   | 'packet.submitted' | 'packet.stale' | 'packet.withdrawn' | 'review.decided'
   | 'question.asked' | 'question.answered' | 'question.withdrawn' | 'question.relayed' | 'question.relay_attempted' | 'question.relay_acknowledged' | 'owner_note.added' | 'note.added'
   | 'document.added' | 'commit.reported' | 'artifact.linked'

@@ -1,0 +1,295 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { registerReceiptBody } from '@docket/shared';
+import { openDb, type Db } from '../../src/db/client.js';
+import { createResourceRegisterService } from '../../src/domain/resource-register.js';
+import { readContext } from '../../src/domain/contracts.js';
+import { OWNER_ACTOR, WritePath } from '../../src/domain/write.js';
+import { TestClock, createTestDb, insertItem, insertProject, type TestDb } from '../helpers.js';
+
+const service = createResourceRegisterService();
+const clock = new TestClock();
+let t: TestDb;
+let write: WritePath;
+const request = (n: number) => `request_${n}`;
+const identity = {
+  kind: 'worktree' as const,
+  host: 'host_1',
+  instance: 'instance_1',
+  repo: { repo_id: 'repo_1', root: 'orca_workspaces', relative_path: 'task-lite/hydra' },
+  worktree: { root: 'orca_workspaces', relative_path: 'task-lite/dkt-174-resource-register' },
+};
+
+function seedRun(db: Db, id: string, item = 'RCP-1', dispatch: string | null = null, lead = true) {
+  const at = clock.current.toISOString();
+  db.sqlite
+    .prepare(
+      `INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,lease_expires_at,orchestrator,created_at,updated_at)
+    VALUES (?,?,'codex','worker',?,'open',?,'session',?,?,?,?)`,
+    )
+    .run(
+      id,
+      item,
+      lead ? 1 : 0,
+      at,
+      new Date(clock.current.getTime() + 3_600_000).toISOString(),
+      dispatch ? JSON.stringify({ dispatch_id: dispatch }) : null,
+      at,
+      at,
+    );
+}
+function mutate<T>(name: string, args: unknown, fn: Parameters<WritePath['run']>[1]): T {
+  return write.run({ actor: OWNER_ACTOR, operation: name, args }, fn).result as T;
+}
+function intent(key = request(1), run = 'run_1') {
+  return mutate<ReturnType<typeof service.intent>>('intent', { key }, (w) =>
+    service.intent(w, {
+      request_key: key,
+      item_id: 'RCP-1',
+      run_id: run,
+      kind: 'worktree',
+      host_id: 'host_1',
+      receipt_boundary: 'before_use',
+      lease_seconds: 3600,
+    }),
+  );
+}
+function receipt(id: string, key = request(1), hostVerified = true) {
+  const body = { request_key: key, identity, observed_at: clock.current.toISOString() };
+  return mutate<ReturnType<typeof service.hostReceipt>>('receipt', { id, key }, (w) =>
+    hostVerified ? service.hostReceipt(w, id, body) : service.clientReceipt(w, id, body),
+  );
+}
+
+beforeEach(() => {
+  clock.current = new Date('2026-12-02T12:00:00.000Z');
+  t = createTestDb();
+  write = new WritePath({ db: t.db, clock: clock.now });
+  insertProject(t.db);
+  insertItem(t.db, { id: 'RCP-1' });
+  seedRun(t.db, 'run_1');
+});
+afterEach(() => t.cleanup());
+
+describe('managed register', () => {
+  it('replays intent and exact receipt once, preserves identity across restart, and makes expiry a recheck only', () => {
+    const first = intent();
+    expect(intent().id).toBe(first.id);
+    const declared = receipt(first.id, request(1), false);
+    expect(declared.custody).toBe('declared');
+    expect(declared.observed_at).toBeNull();
+    const exact = receipt(first.id);
+    expect(exact.custody).toBe('exact');
+    expect(receipt(first.id).version).toBe(exact.version);
+    expect(t.db.sqlite.prepare('SELECT count(*) n FROM resource_register').get()).toEqual({ n: 1 });
+    clock.advance(3_600_001);
+    expect(receipt(first.id).version).toBe(exact.version);
+    const expired = service
+      .list(readContext(t.db, OWNER_ACTOR, clock.now()), { limit: 50 })
+      .rows.find((x) => x.id === first.id)!;
+    expect(expired).toMatchObject({
+      state: 'active',
+      custody: 'exact',
+      lease_recheck_due: true,
+      next_action: 'fresh_host_recheck',
+    });
+    const reopened = openDb(t.db.path);
+    try {
+      expect(
+        service
+          .list(readContext(reopened, OWNER_ACTOR, clock.now()), { limit: 50 })
+          .rows.find((x) => x.id === first.id)?.identity,
+      ).toEqual(identity);
+    } finally {
+      reopened.sqlite.close();
+    }
+  });
+
+  it('rejects a second exact owner, a changed request, and client mutation of exact custody', () => {
+    const first = intent();
+    receipt(first.id);
+    const second = intent(request(2));
+    expect(receipt(second.id, request(2))).toMatchObject({ state: 'unknown', custody: 'held' });
+    expect(() => receipt(first.id, request(2))).toThrow(/request key/);
+    expect(() =>
+      mutate('release', {}, (w) => service.release(w, first.id, { request_key: request(1) })),
+    ).toThrow(/authenticated host/);
+    expect(() =>
+      mutate('renew', {}, (w) =>
+        service.renew(w, first.id, { request_key: request(4), lease_seconds: 7200 }),
+      ),
+    ).toThrow(/authenticated host/);
+  });
+
+  it('keeps transfer pending until verified release and matching host receipt', () => {
+    const first = intent();
+    receipt(first.id);
+    seedRun(t.db, 'run_2', 'RCP-1', null, false);
+    const next = mutate<ReturnType<typeof service.transfer>>('transfer', {}, (w) =>
+      service.transfer(w, first.id, {
+        request_key: request(3),
+        target_run_id: 'run_2',
+        lease_seconds: 3600,
+      }),
+    );
+    expect(next).toMatchObject({
+      id: first.id,
+      state: 'active',
+      custody: 'exact',
+      pending_transfer_key: request(3),
+      next_action: 'await_host_transfer_receipt',
+    });
+    expect(() => receipt(next.id, request(3), false)).toThrow(/authenticated host/);
+    expect(() => receipt(next.id, request(3))).toThrow(/old-holder release/);
+    const moved = mutate<ReturnType<typeof service.hostReceipt>>('transfer receipt', {}, (w) =>
+      service.hostReceipt(w, next.id, {
+        request_key: request(3),
+        identity,
+        observed_at: clock.current.toISOString(),
+        old_holder_released: true,
+      }),
+    );
+    expect(moved).toMatchObject({
+      id: first.id,
+      state: 'active',
+      custody: 'exact',
+      run_id: 'run_2',
+      pending_transfer_key: null,
+    });
+    expect(t.db.sqlite.prepare('SELECT count(*) n FROM resource_register').get()).toEqual({ n: 1 });
+    expect(
+      t.db.sqlite
+        .prepare('SELECT state FROM resource_transfer_requests WHERE request_key = ?')
+        .get(request(3)),
+    ).toEqual({ state: 'completed' });
+  });
+
+  it('records each renewal key once and leaves the exact incarnation reserved after release', () => {
+    const first = intent();
+    receipt(first.id);
+    const renewBody = {
+      request_key: request(4),
+      lease_seconds: 7200,
+      observed_at: clock.current.toISOString(),
+    };
+    const renewed = mutate<ReturnType<typeof service.renew>>('host renew', {}, (w) =>
+      service.renew(w, first.id, renewBody, true),
+    );
+    clock.advance(60_000);
+    expect(
+      mutate<ReturnType<typeof service.renew>>('host renew retry', {}, (w) =>
+        service.renew(w, first.id, renewBody, true),
+      ).lease_expires_at,
+    ).toBe(renewed.lease_expires_at);
+    expect(t.db.sqlite.prepare('SELECT count(*) n FROM resource_renewal_requests').get()).toEqual({
+      n: 1,
+    });
+    const released = mutate<ReturnType<typeof service.release>>('host release', {}, (w) =>
+      service.release(w, first.id, { request_key: request(1) }, true),
+    );
+    expect(released.state).toBe('released');
+    const second = intent(request(2));
+    expect(receipt(second.id, request(2))).toMatchObject({ state: 'unknown', custody: 'held' });
+  });
+
+  it('projects legacy declarations and claims without revealing paths or inventing dispatch custody', () => {
+    const at = clock.current.toISOString();
+    t.db.sqlite
+      .prepare(
+        `INSERT INTO run_resources (id,run_id,kind,label,locator,started_at,created_at,updated_at)
+      VALUES ('rsc_legacy','run_1','process','private','{"path":"C:/Users/private/secret"}',?,?,?)`,
+      )
+      .run(at, at, at);
+    const rows = service.list(readContext(t.db, OWNER_ACTOR, clock.now()), { limit: 50 }).rows;
+    expect(rows.find((x) => x.id === 'rsc_legacy')).toMatchObject({
+      custody: 'declared',
+      identity: null,
+    });
+    expect(rows.find((x) => x.id === 'legacyclaim_run_1')).toMatchObject({
+      custody: 'held',
+      dispatch_id: null,
+    });
+    expect(JSON.stringify(rows)).not.toContain('C:/Users/private');
+  });
+
+  it('rejects arbitrary host payload fields at the shared contract', () => {
+    expect(
+      registerReceiptBody.safeParse({
+        request_key: request(1),
+        identity,
+        observed_at: clock.current.toISOString(),
+        old_holder_released: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      registerReceiptBody.safeParse({
+        request_key: request(1),
+        identity: { kind: 'worktree', host: 'host_1', instance: 'instance_1' },
+        observed_at: clock.current.toISOString(),
+      }).success,
+    ).toBe(false);
+    expect(
+      registerReceiptBody.safeParse({
+        request_key: request(1),
+        identity: { ...identity, path: 'C:/secret' },
+        observed_at: clock.current.toISOString(),
+      }).success,
+    ).toBe(false);
+    expect(
+      registerReceiptBody.safeParse({
+        request_key: request(1),
+        identity,
+        observed_at: clock.current.toISOString(),
+        command: 'secret',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('rejects stale exact receipts and secret-like request fields before storing them', () => {
+    const first = intent();
+    expect(() =>
+      mutate('host receipt', {}, (w) =>
+        service.hostReceipt(w, first.id, {
+          request_key: request(1),
+          identity,
+          observed_at: new Date(clock.current.getTime() - 6 * 60_000).toISOString(),
+        }),
+      ),
+    ).toThrow(/stale/);
+    expect(
+      t.db.sqlite.prepare('SELECT state FROM resource_register WHERE id = ?').get(first.id),
+    ).toEqual({ state: 'pending' });
+    const secretInput = {
+      request_key: request(8),
+      item_id: 'RCP-1',
+      run_id: 'run_1',
+      kind: 'worktree' as const,
+      host_id: 'github_pat_' + 'A'.repeat(30),
+      receipt_boundary: 'before_use' as const,
+      lease_seconds: 3600,
+    };
+    expect(() =>
+      write.run({ actor: OWNER_ACTOR, operation: 'intent', args: { body: secretInput } }, (w) =>
+        service.intent(w, secretInput),
+      ),
+    ).toThrow(/Looks like a secret/);
+    expect(t.db.sqlite.prepare('SELECT count(*) n FROM resource_register').get()).toEqual({ n: 1 });
+  });
+
+  it('deletes register and request history with a removed project', () => {
+    const first = intent();
+    receipt(first.id);
+    seedRun(t.db, 'run_2', 'RCP-1', null, false);
+    mutate('transfer', {}, (w) =>
+      service.transfer(w, first.id, {
+        request_key: request(3),
+        target_run_id: 'run_2',
+        lease_seconds: 3600,
+      }),
+    );
+    t.db.sqlite.prepare("DELETE FROM projects WHERE key = 'RCP'").run();
+    expect(t.db.sqlite.prepare('SELECT count(*) n FROM resource_register').get()).toEqual({ n: 0 });
+    expect(t.db.sqlite.prepare('SELECT count(*) n FROM resource_transfer_requests').get()).toEqual({
+      n: 0,
+    });
+  });
+});
