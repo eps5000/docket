@@ -2,7 +2,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Actor } from '../../src/domain/write.js';
-import { compactAuditDetail, readAuditMarker } from '../../src/domain/audit-evidence-lifecycle.js';
+import {
+  compactAuditDetail,
+  readAuditMarker,
+  setAuditCutoverBlocked,
+} from '../../src/domain/audit-evidence-lifecycle.js';
 import { dataChecksums, sha256File, verifyIsolatedRestore } from '../../src/jobs/backup.js';
 import {
   auditFreshAt,
@@ -749,6 +753,103 @@ describe('Docket dispatch resource reconciliation', () => {
     expect(JSON.parse(folded[0]!.data)).toMatchObject({
       audit_summary: true,
       category_change_count: 4,
+    });
+  });
+
+  it('compacts only the verified archive range when a live audit write follows the backup', async () => {
+    post([record()]);
+    d.clock.advance(15 * 86_400_000);
+    const backup = await d.services.backup.runNow(d.read());
+    const proof = await verifyIsolatedRestore(d.server.runtime.config, backup.archive_path);
+    const archivedMax = proof.checksums.events.max_seq;
+    d.clock.advance(15 * 86_400_000);
+    post([record({ terminal_state: 'released' })]);
+    const newer = d.row<{ seq: number }>(
+      "SELECT max(seq) AS seq FROM events WHERE type='run.status_updated' AND json_extract(data,'$.source')='orca-audit'",
+    ).seq;
+    expect(newer).toBeGreaterThan(archivedMax);
+    const result = compactAuditDetail(d.sql, d.clock.now(), {
+      archiveChecksums: proof.checksums,
+      fileSha: (path) => sha256File(join(d.server.runtime.config.paths.docs, path)),
+    });
+    expect(result).toMatchObject({ deleted: 0, anchors: 1 });
+    expect(result.candidate_last_seq).toBeLessThanOrEqual(archivedMax);
+    expect(d.row<{ n: number }>('SELECT count(*) AS n FROM events WHERE seq = ?', newer).n).toBe(1);
+    expect(readAuditMarker(d.sql)?.pruned_through_seq).toBe(0);
+  });
+
+  it('holds cutover after failed startup proof while keeping observations, then cuts over', () => {
+    setAuditCutoverBlocked(d.sql, true);
+    post([record()]);
+    expect(readAuditMarker(d.sql)).toBeNull();
+    const historical = d.row<{ seq: number; data: string }>(
+      "SELECT seq, data FROM events WHERE type='run.status_updated' AND json_extract(data,'$.source')='orca-audit'",
+    );
+    setAuditCutoverBlocked(d.sql, false);
+    d.clock.advance(60_000);
+    post([record({ terminal_state: 'released' })]);
+    const marker = readAuditMarker(d.sql)!;
+    expect(marker.cutover_seq).toBeGreaterThan(historical.seq);
+    expect(
+      d.row<{ data: string }>('SELECT data FROM events WHERE seq = ?', historical.seq).data,
+    ).toBe(historical.data);
+  });
+
+  it('refuses to recreate a missing marker after cutover', () => {
+    post([record()]);
+    const marker = readAuditMarker(d.sql)!;
+    d.sql.prepare('DELETE FROM settings WHERE key = ?').run('orca_audit_lifecycle_v1');
+    expect(() => readAuditMarker(d.sql)).toThrow('cutover event has no lifecycle marker');
+    d.clock.advance(60_000);
+    expect(post([record({ terminal_state: 'released' })])).toMatchObject({ changed: 1 });
+    expect(
+      d.row<{ n: number }>(
+        "SELECT count(*) AS n FROM events WHERE type='sync.ingested' AND json_extract(data,'$.action')='cutover'",
+      ).n,
+    ).toBe(1);
+    expect(() =>
+      d.services.search.getChanges(d.read(), { cursor: String(marker.cutover_seq), limit: 100 }),
+    ).toThrow('cutover event has no lifecycle marker');
+  });
+
+  it('keeps first and last category sequence bounds when clock skew changes fold order', async () => {
+    post([record({ terminal_state: 'active' })]);
+    const first = d.row<{ seq: number }>(
+      "SELECT max(seq) AS seq FROM events WHERE type='run.status_updated' AND json_extract(data,'$.source')='orca-audit'",
+    ).seq;
+    d.clock.advance(60_000);
+    post([record({ terminal_state: 'released' })]);
+    const last = d.row<{ seq: number }>(
+      "SELECT max(seq) AS seq FROM events WHERE type='run.status_updated' AND json_extract(data,'$.source')='orca-audit'",
+    ).seq;
+    const skewedAt = new Date(d.clock.now().getTime() + 4 * 86_400_000).toISOString();
+    d.sql.prepare('UPDATE events SET at = ? WHERE seq = ?').run(skewedAt, first);
+    d.clock.advance(15 * 86_400_000);
+    const files = (path: string) => sha256File(join(d.server.runtime.config.paths.docs, path));
+    const compact = async () => {
+      const backup = await d.services.backup.runNow(d.read());
+      const proof = await verifyIsolatedRestore(d.server.runtime.config, backup.archive_path);
+      return compactAuditDetail(d.sql, d.clock.now(), {
+        archiveChecksums: proof.checksums,
+        fileSha: files,
+      });
+    };
+    expect(await compact()).toMatchObject({ deleted: 0, anchors: 1 });
+    d.clock.advance(5 * 86_400_000);
+    expect(await compact()).toMatchObject({ deleted: 1, anchors: 1 });
+    const summary = JSON.parse(
+      d.row<{ data: string }>('SELECT data FROM events WHERE seq = ?', last).data,
+    ) as {
+      first_change_seq: number;
+      last_change_seq: number;
+      first_categories: { terminal_state: string };
+      last_categories: { terminal_state: string };
+    };
+    expect(summary).toMatchObject({
+      first_change_seq: first,
+      last_change_seq: last,
+      first_categories: { terminal_state: 'active' },
+      last_categories: { terminal_state: 'released' },
     });
   });
 

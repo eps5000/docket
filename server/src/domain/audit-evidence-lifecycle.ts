@@ -2,11 +2,18 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { ToolError, type OrcaAuditRecord } from '@docket/shared';
 import type Database from 'better-sqlite3';
-import { dataChecksums, sameChecksums, type DataChecksums } from '../jobs/backup.js';
+import { dataChecksums, type DataChecksums } from '../jobs/backup.js';
 import type { WriteContext } from './write.js';
 
 export const AUDIT_LIFECYCLE_KEY = 'orca_audit_lifecycle_v1';
 export const AUDIT_DETAIL_DAYS = 14;
+const cutoverBlocked = new WeakSet<Database.Database>();
+
+/** A failed startup proof leaves subsequent observations in the preserved pre-cutover era. */
+export function setAuditCutoverBlocked(sqlite: Database.Database, blocked: boolean): void {
+  if (blocked) cutoverBlocked.add(sqlite);
+  else cutoverBlocked.delete(sqlite);
+}
 
 export interface AuditMarker {
   cutover_seq: number;
@@ -33,7 +40,18 @@ export function readAuditMarker(sqlite: Database.Database): AuditMarker | null {
   const row = sqlite
     .prepare('SELECT value FROM settings WHERE key = ?')
     .get(AUDIT_LIFECYCLE_KEY) as { value: string } | undefined;
-  if (!row) return null;
+  if (!row) {
+    const orphan = sqlite
+      .prepare(
+        `SELECT 1 FROM events WHERE type = 'sync.ingested'
+         AND json_valid(data) AND json_extract(data, '$.source') = 'orca-audit'
+         AND json_extract(data, '$.action') = 'cutover' LIMIT 1`,
+      )
+      .get();
+    if (orphan)
+      throw new Error('Orca audit cutover event has no lifecycle marker; compaction is disabled.');
+    return null;
+  }
   let value: unknown;
   try {
     value = JSON.parse(row.value);
@@ -70,6 +88,7 @@ export function ensureAuditMarker(w: WriteContext): AuditMarker | null {
     return null;
   }
   if (existing) return existing;
+  if (cutoverBlocked.has(w.db.sqlite)) return null;
   const cutover_seq = w.event({
     type: 'sync.ingested',
     summary: 'Orca audit detail cutover recorded',
@@ -175,10 +194,18 @@ export function compactAuditDetail(
       const marker = readAuditMarker(sqlite);
       if (!marker)
         throw new Error('Orca audit lifecycle marker is missing; compaction is disabled.');
+      const archiveMaxSeq = verified.archiveChecksums.events.max_seq;
       const before = dataChecksums(sqlite, verified.fileSha);
-      if (!sameChecksums(before, verified.archiveChecksums))
+      const archivedEvents = dataChecksums(sqlite, verified.fileSha, {
+        throughSeq: archiveMaxSeq,
+      }).events;
+      if (
+        archivedEvents.count !== verified.archiveChecksums.events.count ||
+        archivedEvents.max_seq !== archiveMaxSeq ||
+        archivedEvents.sha256 !== verified.archiveChecksums.events.sha256
+      )
         throw new Error(
-          'Live evidence differs from the verified pre-pass restore; compaction is disabled.',
+          'Live archived event prefix differs from the verified pre-pass restore; compaction is disabled.',
         );
       const prefix = dataChecksums(sqlite, verified.fileSha, {
         throughSeq: marker.cutover_seq,
@@ -204,11 +231,15 @@ export function compactAuditDetail(
       };
       const categoryRows = sqlite.prepare(
         `SELECT seq, at, item_id, data FROM events
-       WHERE seq > ? AND at < ? AND type = 'run.status_updated'
+       WHERE seq > ? AND seq <= ? AND at < ? AND type = 'run.status_updated'
          AND json_valid(data) AND json_extract(data, '$.source') = 'orca-audit'
        ORDER BY seq`,
       );
-      for (const row of categoryRows.iterate(marker.cutover_seq, cutoff) as Iterable<AuditEvent>) {
+      for (const row of categoryRows.iterate(
+        marker.cutover_seq,
+        archiveMaxSeq,
+        cutoff,
+      ) as Iterable<AuditEvent>) {
         countCandidate(row.seq);
         const data = JSON.parse(row.data) as Record<string, unknown>;
         if (typeof data.run_id !== 'string' || typeof data.dispatch_id !== 'string' || !row.item_id)
@@ -255,21 +286,25 @@ export function compactAuditDetail(
         const lastCategories = last.data.new_categories;
         if (!firstCategories || !lastCategories)
           throw new Error('Orca audit categories are missing; compaction is disabled.');
+        const earliest = !prior || first.row.seq < prior.first_change_seq;
+        const latest = !prior || last.row.seq > prior.last_change_seq;
         const summary: SummaryData = {
           source: 'orca-audit',
           audit_summary: true,
           item_id: anchor.row.item_id,
           run_id: anchor.data.run_id as string,
           dispatch_id: anchor.data.dispatch_id as string,
-          first_change_at: prior?.first_change_at ?? first.row.at,
-          last_change_at: last.row.at,
-          first_change_seq: prior?.first_change_seq ?? first.row.seq,
-          last_change_seq: last.row.seq,
+          first_change_at: earliest ? first.row.at : prior.first_change_at,
+          last_change_at: latest ? last.row.at : prior.last_change_at,
+          first_change_seq: earliest ? first.row.seq : prior.first_change_seq,
+          last_change_seq: latest ? last.row.seq : prior.last_change_seq,
           category_change_count: (prior?.category_change_count ?? 0) + group.fresh,
-          first_categories: (prior?.first_categories ?? firstCategories) as AuditCategories,
-          last_categories: lastCategories as AuditCategories,
-          latest_observed_at: last.data.observed_at as string,
-          compacted_through_seq: last.row.seq,
+          first_categories: (earliest
+            ? firstCategories
+            : prior.first_categories) as AuditCategories,
+          last_categories: (latest ? lastCategories : prior.last_categories) as AuditCategories,
+          latest_observed_at: latest ? (last.data.observed_at as string) : prior.latest_observed_at,
+          compacted_through_seq: Math.max(prior?.compacted_through_seq ?? 0, last.row.seq),
           objects: [{ kind: 'run', id: anchor.data.run_id as string }],
         };
         update.run(
@@ -286,11 +321,11 @@ export function compactAuditDetail(
       }
       const quiet = sqlite
         .prepare(
-          `SELECT seq FROM events WHERE seq > ? AND at < ? AND type = 'sync.ingested'
+          `SELECT seq FROM events WHERE seq > ? AND seq <= ? AND at < ? AND type = 'sync.ingested'
        AND json_valid(data) AND json_extract(data, '$.source') = 'orca-audit'
        AND coalesce(json_extract(data, '$.action'), '') != 'cutover'`,
         )
-        .all(marker.cutover_seq, cutoff) as { seq: number }[];
+        .all(marker.cutover_seq, archiveMaxSeq, cutoff) as { seq: number }[];
       for (const row of quiet) {
         countCandidate(row.seq);
         deleted += remove.run(row.seq, marker.cutover_seq).changes;
