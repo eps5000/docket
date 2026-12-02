@@ -223,6 +223,97 @@ export function applicableGrants(r: ReadContext, itemId: string): OwnerGrant[] {
     .map((row) => view(r.db, row));
 }
 
+/** Owner-only history projection. It intentionally excludes target, outcome, choices and receipts. */
+export interface GrantHistoryRow {
+  id: string;
+  version: number;
+  status: 'active' | 'superseded' | 'withdrawn' | 'expired' | 'invalid_source';
+  reason: 'current' | 'superseded' | 'withdrawn' | 'expired' | 'source_changed';
+  scope: { kind: ScopeKind; id: string | null };
+  source_kind: SourceKind;
+  source_ref: string;
+  source_event_seq: number;
+  source_version: number;
+  max_uses: number;
+  uses_taken: number;
+  expires_at: string;
+  confirmed_at: string;
+  supersedes_id: string | null;
+}
+
+export function grantHistory(
+  r: ReadContext,
+  itemId: string,
+  cursor?: string,
+): { grants: GrantHistoryRow[]; next_cursor: string | null } {
+  const item = requireItem(r.db, itemId);
+  let before: { at: string; id: string } | null = null;
+  if (cursor) {
+    try {
+      const parsed: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        typeof (parsed as { at?: unknown }).at !== 'string' ||
+        typeof (parsed as { id?: unknown }).id !== 'string'
+      )
+        throw new Error('cursor');
+      before = parsed as { at: string; id: string };
+    } catch {
+      throw new ToolError('validation', 'Invalid grant history cursor. Reload the first page.');
+    }
+  }
+  const all = r.db.sqlite
+    .prepare('SELECT * FROM owner_grants WHERE project_key = ? ORDER BY confirmed_at DESC, id DESC')
+    .all(item.project_key) as GrantRow[];
+  const matched = all.filter(
+    (row) =>
+      scopeMatches(row, item) &&
+      (!before ||
+        row.confirmed_at < before.at ||
+        (row.confirmed_at === before.at && row.id < before.id)),
+  );
+  const page = matched.slice(0, 100);
+  return {
+    grants: page.map((row) => {
+      const status =
+        row.status !== 'active'
+          ? row.status
+          : !sourceValid(r.db, row)
+            ? 'invalid_source'
+            : row.expires_at <= r.now
+              ? 'expired'
+              : 'active';
+      return {
+        id: row.id,
+        version: row.version,
+        status,
+        reason:
+          status === 'invalid_source' ? 'source_changed' : status === 'active' ? 'current' : status,
+        scope: { kind: row.scope_kind, id: row.scope_id },
+        source_kind: row.source_kind,
+        source_ref: row.source_ref,
+        source_event_seq: row.source_event_seq,
+        source_version: row.source_version,
+        max_uses: row.max_uses,
+        uses_taken: usedCount(r.db, row.id),
+        expires_at: row.expires_at,
+        confirmed_at: row.confirmed_at,
+        supersedes_id: row.supersedes_id,
+      };
+    }),
+    next_cursor:
+      matched.length > 100 && page.length
+        ? Buffer.from(
+            JSON.stringify({
+              at: page[page.length - 1]!.confirmed_at,
+              id: page[page.length - 1]!.id,
+            }),
+          ).toString('base64url')
+        : null,
+  };
+}
+
 export function rejectedGrants(
   r: ReadContext,
   itemId: string,
