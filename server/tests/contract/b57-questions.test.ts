@@ -152,6 +152,23 @@ describe('ask_owner (decision 47)', () => {
 });
 
 describe('the answer (decision 47)', () => {
+  it('returns a quiet non-applicable successor read for a run-bound answer', async () => {
+    h = await startHarness();
+    const { questionId } = await ask(h);
+    const owner = await ownerApi(h);
+    expect(
+      (
+        await owner('POST', '/api/items/RCP-17/answer', {
+          question_id: questionId,
+          text: 'Per serving.',
+        })
+      ).status,
+    ).toBe(200);
+    const read = await owner('GET', `/api/questions/${questionId}/successor`);
+    expect(read.status).toBe(200);
+    expect(read.body).toMatchObject({ status: 'not_session_bound', candidates: [] });
+  });
+
   it('keeps a no-claim answer private to the exact MCP session and an owner-reviewed successor', async () => {
     h = await startHarness();
     const asked = expectOk(

@@ -286,7 +286,23 @@ export function routeNeedsYou(
   const addHandled = (row: HandledRow, since?: string | null, limit = 24 * HOUR) => {
     const escalated = overdue(since, now, limit);
     const routed = escalated ? { ...row, resolver: 'coordinator' as const, escalated } : row;
-    if (!owner.has(row.id) && !handled.has(row.id)) handled.set(row.id, routed);
+    if (owner.has(row.id)) return;
+    const prior = handled.get(row.id);
+    handled.set(
+      row.id,
+      prior
+        ? {
+            ...prior,
+            reason: `${prior.reason}; ${routed.reason}`,
+            next_step: `${prior.next_step} ${routed.next_step}`,
+            resolver:
+              prior.resolver === 'coordinator' || routed.resolver === 'coordinator'
+                ? 'coordinator'
+                : prior.resolver,
+            escalated: prior.escalated || routed.escalated,
+          }
+        : routed,
+    );
   };
 
   for (const row of view.for_you_now) {

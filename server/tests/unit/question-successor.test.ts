@@ -69,6 +69,40 @@ describe('lost no-claim question successor', () => {
         resolver: 'coordinator',
       }),
     );
+    const collision = routeNeedsYou(
+      {
+        ...view,
+        for_you_now: [
+          {
+            kind: 'packet',
+            item_id: 'RCP-17',
+            title: 'Recipe cards',
+            project: 'RCP',
+            packet_id: 'packet_1',
+            round: 1,
+            to_verify: 0,
+            estimate: '10 min',
+            stale: true,
+            built_from_commit: 'old',
+            submitted_at: d.clock.now().toISOString(),
+            packet_version: 1,
+            judgments: [],
+          },
+        ],
+      },
+      d.server.runtime.db,
+      'all',
+      d.clock.now().toISOString(),
+      null,
+      [],
+    );
+    expect(collision.handled_by_others).toContainEqual(
+      expect.objectContaining({
+        id: 'ticket:RCP-17',
+        resolver: 'coordinator',
+        reason: expect.stringContaining('no live successor'),
+      }),
+    );
 
     const live = sessions();
     const candidates = questionSuccessorCandidates(d.server.runtime.db, q, live);

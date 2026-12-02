@@ -108,7 +108,15 @@ export const questionSuccessorCandidatesResponse = jsonResponse({
     label: z.string(),
     since: z.iso.datetime(),
   }),
-  status: z.enum(['lost', 'asker_live', 'successor_live', 'delivered', 'unanswered', 'withdrawn']),
+  status: z.enum([
+    'lost',
+    'asker_live',
+    'successor_live',
+    'delivered',
+    'unanswered',
+    'withdrawn',
+    'not_session_bound',
+  ]),
   candidates: z.array(
     z.object({
       handle: z.string(),
