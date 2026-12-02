@@ -159,6 +159,59 @@ describe('managed register', () => {
     expect(receipt(first.id).custody).toBe('exact');
   });
 
+  it('holds an active exact resource after authenticated unknown host outcome without releasing it', () => {
+    const first = intent();
+    receipt(first.id);
+    const outcome = (hostVerified: boolean) =>
+      mutate<ReturnType<typeof service.outcome>>('host outcome', {}, (w) =>
+        service.outcome(w, first.id, { request_key: request(1), outcome: 'unknown' }, hostVerified),
+      );
+    expect(() => outcome(false)).toThrow(/authenticated host/);
+    const held = outcome(true);
+    expect(held).toMatchObject({
+      state: 'unknown',
+      custody: 'held',
+      identity,
+      next_action: 'producer_triage',
+      released_at: null,
+    });
+    expect(outcome(true).version).toBe(held.version);
+    expect(() => outcome(false)).toThrow(/authenticated host/);
+    expect(() =>
+      mutate('host release', {}, (w) =>
+        service.release(w, first.id, { request_key: request(1) }, true),
+      ),
+    ).toThrow(/Resolve its hold/);
+    expect(
+      t.db.sqlite.prepare('SELECT identity_key FROM resource_register WHERE id = ?').get(first.id),
+    ).toMatchObject({ identity_key: expect.any(String) });
+  });
+
+  it('refuses an unknown outcome for released and failed resources', () => {
+    const released = intent();
+    receipt(released.id);
+    mutate('host release', {}, (w) =>
+      service.release(w, released.id, { request_key: request(1) }, true),
+    );
+    expect(() =>
+      mutate('released unknown', {}, (w) =>
+        service.outcome(w, released.id, { request_key: request(1), outcome: 'unknown' }, true),
+      ),
+    ).toThrow(/Only a pending intent/);
+    const failed = intent(request(2));
+    mutate('failed', {}, (w) =>
+      service.outcome(w, failed.id, { request_key: request(2), outcome: 'failed' }, true),
+    );
+    expect(() =>
+      mutate('failed unknown', {}, (w) =>
+        service.outcome(w, failed.id, { request_key: request(2), outcome: 'unknown' }, true),
+      ),
+    ).toThrow(/Only a pending intent/);
+    const rows = service.list(readContext(t.db, OWNER_ACTOR, clock.now()), { limit: 50 }).rows;
+    expect(rows.find((row) => row.id === released.id)?.state).toBe('released');
+    expect(rows.find((row) => row.id === failed.id)?.state).toBe('failed');
+  });
+
   it('keeps transfer pending until verified release and matching host receipt', () => {
     const first = intent();
     receipt(first.id);

@@ -567,7 +567,26 @@ export function createResourceRegisterService(): ResourceRegisterService {
       }
       if (old.request_key !== input.request_key)
         throw new ToolError('conflict', 'The outcome request key differs from the intent.');
+      // A host can lose custody after an exact receipt (for example, failed
+      // teardown). Preserve the identity for reconciliation, never release it.
+      if (input.outcome === 'unknown' && old.identity_key && !hostVerified)
+        throw new ToolError(
+          'forbidden',
+          'An exact resource hold requires authenticated host custody.',
+        );
       if (old.state === input.outcome) return view(old, w.now);
+      if (old.pending_transfer_key)
+        throw new ToolError('conflict', 'A transfer is pending. Reconcile it before this outcome.');
+      if (old.state === 'active' && old.custody === 'exact' && input.outcome === 'unknown') {
+        w.update('resource_register', id, {
+          state: 'unknown',
+          custody: 'held',
+          hold_reason: 'Host resource outcome unknown; producer triage required',
+        });
+        const current = row(w.db, id);
+        event(w, current, 'host_unknown');
+        return view(current, w.now);
+      }
       if (old.state !== 'pending')
         throw new ToolError(
           'conflict',
