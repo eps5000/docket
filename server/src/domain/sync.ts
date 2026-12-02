@@ -60,6 +60,7 @@ const GITHUB_SETTING = 'github_connection';
 const STALE_MIN_MS = 15 * 60_000;
 const STALE_INTERVALS = 3;
 const TITLE_WITHHELD = 'Title withheld: it looks like it contains a secret';
+const JOB_WITHHELD = 'Job name withheld';
 const BRANCH_WITHHELD = 'withheld';
 /** B76: a conflicting file whose name looks like a secret. */
 const FILE_WITHHELD = '(a file name withheld: it looks like it contains a secret)';
@@ -579,6 +580,19 @@ const githubHandler: SyncHandler<GithubRecord> = {
           ? BRANCH_WITHHELD
           : record.head_branch,
         related_keys: record.related_keys.filter((k) => !findSecret(k, { known })),
+        workflow_runs: record.workflow_runs?.map((run) => ({
+          ...run,
+          ...(run.jobs
+            ? {
+                jobs: {
+                  ...run.jobs,
+                  names: run.jobs.names.map((name) =>
+                    findSecret(name, { known }) ? JOB_WITHHELD : name,
+                  ),
+                },
+              }
+            : {}),
+        })),
       });
     }
     return { records, dropped };

@@ -230,6 +230,9 @@ describe('ingest', () => {
         head_sha: head,
         status: 'failed' as const,
         observed_at: at,
+        started_at: at,
+        completed_at: at,
+        jobs: { total: 2, completed: 2, running: 0, partial: false, names: [] },
       },
       {
         phase: 'main' as const,
@@ -238,6 +241,8 @@ describe('ingest', () => {
         head_sha: merged,
         status: 'pending' as const,
         observed_at: at,
+        started_at: at,
+        jobs: { total: 12, completed: 3, running: 2, partial: false, names: ['build', 'browser'] },
       },
       {
         phase: 'combined' as const,
@@ -378,6 +383,32 @@ describe('ingest', () => {
     expect(JSON.stringify(d.rows('SELECT * FROM github_prs'))).not.toContain(token);
     expect(JSON.stringify(d.rows('SELECT * FROM events'))).not.toContain(token);
     expect(panel(id).primary[0]!.title).toContain('withheld');
+  });
+
+  it('withholds a secret-looking job name from exact CI bookkeeping', () => {
+    start();
+    const id = ticket('Careful CI');
+    const token = `ghp_${'a1B2'.repeat(10)}`;
+    const at = d.clock.now().toISOString();
+    ingest([
+      pr(84, {
+        head_branch: `dev/${id}-x`,
+        workflow_runs: [
+          {
+            phase: 'pr_head',
+            run_id: 84,
+            attempt: 1,
+            head_sha: 'a'.repeat(40),
+            status: 'pending',
+            observed_at: at,
+            jobs: { total: 1, completed: 0, running: 1, partial: false, names: [token] },
+          },
+        ],
+      }),
+      { key: `repo:${REPO}`, kind: 'repo', repo: REPO, ok: true, error: null, at },
+    ]);
+    expect(JSON.stringify(d.rows('SELECT detail FROM sync_sources'))).not.toContain(token);
+    expect(panel(id).primary[0]?.workflow_runs?.[0]?.jobs?.names).toEqual(['Job name withheld']);
   });
 
   it('drops a malformed record and keeps the rest', () => {

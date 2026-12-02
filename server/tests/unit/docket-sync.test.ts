@@ -29,8 +29,16 @@ const lib = (name: string) =>
 
 const { GhError, assertReadOnly, childEnv, classifyFailure, createGh, findGh } =
   await lib('gh.mjs');
-const { MAX_REQUESTS, RATE_FLOOR, collectWith, exactRun, isMergeQueue, keysInText, toRecord } =
-  await lib('github.mjs');
+const {
+  MAX_REQUESTS,
+  RATE_FLOOR,
+  collectWith,
+  exactRun,
+  jobSummary,
+  isMergeQueue,
+  keysInText,
+  toRecord,
+} = await lib('github.mjs');
 const { BATCH_SIZE, backoffMs, createRunner, loadSources } = await lib('runner.mjs');
 const { DocketError } = await lib('docket.mjs');
 const { acquireLock, createLog, openStore, redact } = await lib('store.mjs');
@@ -126,7 +134,7 @@ describe('reading GitHub', () => {
     const run = {
       id: 77,
       run_attempt: 2,
-      head_sha: 'c'.repeat(40),
+      head_sha: 'a'.repeat(40),
       head_branch: pr.head_branch,
       name: 'ci',
       path: '.github/workflows/ci.yml@dev/GF-7-x',
@@ -146,6 +154,20 @@ describe('reading GitHub', () => {
       exactRun(
         pr,
         { ...run, pull_requests: [{ number: 8, head: { sha: pr.head_sha } }] },
+        'pr_head',
+        at,
+      ),
+    ).toBeNull();
+    expect(
+      exactRun(
+        pr,
+        {
+          ...run,
+          pull_requests: [
+            { number: 7, head: { sha: pr.head_sha } },
+            { number: 8, head: { sha: pr.head_sha } },
+          ],
+        },
         'pr_head',
         at,
       ),
@@ -180,7 +202,7 @@ describe('reading GitHub', () => {
           {
             id: 90,
             run_attempt: 1,
-            head_sha: 'c'.repeat(40),
+            head_sha: 'a'.repeat(40),
             head_branch: 'dev/GF-7-x',
             name: 'ci',
             path: '.github/workflows/ci.yml@dev/GF-7-x',
@@ -202,6 +224,124 @@ describe('reading GitHub', () => {
         (run: { phase: string }) => run.phase === 'combined' || run.phase === 'main',
       ),
     ).toBe(false);
+  });
+
+  it('leaves two matching runs on one head unknown', async () => {
+    const gh = {
+      ...fakeGh(() => page([prNode(7)])),
+      workflowRuns: async () => ({
+        workflow_runs: [7, 8].map((id) => ({
+          id,
+          run_attempt: 1,
+          head_sha: 'a'.repeat(40),
+          head_branch: 'dev/GF-7-x',
+          name: 'ci',
+          path: '.github/workflows/ci.yml',
+          repository: { full_name: 'acme/web' },
+          html_url: `https://github.com/acme/web/actions/runs/${id}`,
+          event: 'pull_request',
+          status: 'in_progress',
+          pull_requests: [{ number: 7, head: { sha: 'a'.repeat(40) } }],
+        })),
+      }),
+    };
+    const { records } = await collect(gh);
+    expect(records.find((r: { key: string }) => r.key === 'acme/web#7').workflow_runs).toEqual([]);
+  });
+
+  it('keeps only bounded exact-attempt job metadata and labels a partial page', () => {
+    const exact = { run_id: 90, attempt: 2, head_sha: 'a'.repeat(40) };
+    const job = (id: number, status: string, name: string) => ({
+      id,
+      run_id: 90,
+      head_sha: exact.head_sha,
+      status,
+      name,
+      started_at: '2026-11-23T11:00:00Z',
+      completed_at: status === 'completed' ? '2026-11-23T11:02:00Z' : null,
+      steps: [{ name: TOKEN, output: TOKEN }],
+    });
+    const result = jobSummary(
+      { total_count: 101, jobs: [job(1, 'completed', 'build'), job(2, 'in_progress', 'check')] },
+      exact,
+    );
+    expect(result).toMatchObject({
+      total: 101,
+      completed: 1,
+      running: 1,
+      partial: true,
+      names: ['check'],
+    });
+    expect(JSON.stringify(result)).not.toContain(TOKEN);
+    expect(
+      jobSummary(
+        { total_count: 1, jobs: [job(1, 'completed', 'build')] },
+        { ...exact, run_id: 91 },
+      ),
+    ).toBeNull();
+    expect(
+      jobSummary(
+        { total_count: 1, jobs: [job(1, 'completed', 'build')] },
+        { ...exact, head_sha: 'b'.repeat(40) },
+      ),
+    ).toBeNull();
+    expect(jobSummary({ total_count: 0, jobs: [job(1, 'completed', 'build')] }, exact)).toBeNull();
+  });
+
+  it('reads at most two exact job pages within the existing pass budget', async () => {
+    const reads: string[] = [];
+    const gh = {
+      ...fakeGh(() => page([prNode(1), prNode(2), prNode(3)])),
+      workflowRuns: async (_repo: string, filter: { branch: string }) => {
+        const number = Number(/GF-(\d+)/.exec(filter.branch)?.[1]);
+        return {
+          workflow_runs: [
+            {
+              id: number,
+              run_attempt: 2,
+              head_sha: 'a'.repeat(40),
+              head_branch: filter.branch,
+              name: 'ci',
+              path: '.github/workflows/ci.yml',
+              repository: { full_name: 'acme/web' },
+              html_url: `https://github.com/acme/web/actions/runs/${number}`,
+              event: 'pull_request',
+              status: 'in_progress',
+              conclusion: null,
+              run_started_at: '2026-11-23T11:00:00Z',
+              pull_requests: [{ number, head: { sha: 'a'.repeat(40) } }],
+            },
+          ],
+        };
+      },
+      workflowJobs: async (_repo: string, runId: number, attempt: number) => {
+        reads.push(`${runId}/${attempt}`);
+        return {
+          total_count: 1,
+          jobs: [
+            {
+              id: runId + 100,
+              run_id: runId,
+              head_sha: 'a'.repeat(40),
+              status: 'in_progress',
+              name: 'build',
+            },
+          ],
+        };
+      },
+    };
+    const result = await collect(gh);
+    expect(reads).toEqual(['1/2', '2/2']);
+    expect(result.state.next_ci_offset).toBe(2);
+    expect(
+      result.records.find((r: { key: string }) => r.key === 'acme/web#1').workflow_runs[0].jobs,
+    ).toMatchObject({ running: 1, names: ['build'] });
+    expect(
+      result.records.find((r: { key: string }) => r.key === 'acme/web#3').workflow_runs[0].jobs,
+    ).toBeUndefined();
+    expect(gh.calls.length + reads.length + 3).toBeLessThanOrEqual(MAX_REQUESTS);
+    await collect(gh, result.state);
+    expect(reads.slice(2)).toEqual(['3/2', '1/2']);
   });
 
   it('uses exact REST run identity and a unique commit-to-PR link for a merged PR behind the watermark', async () => {
@@ -536,6 +676,9 @@ describe('the gh wrapper', () => {
     expect(() =>
       assertReadOnly(['api', 'repos/acme/web/commits/' + 'a'.repeat(40) + '/pulls?per_page=100']),
     ).not.toThrow();
+    expect(() =>
+      assertReadOnly(['api', 'repos/acme/web/actions/runs/90/attempts/2/jobs?per_page=100']),
+    ).not.toThrow();
     for (const args of [
       ['api', 'graphql', '-f', 'query=mutation { addComment }'],
       ['api', 'graphql', '-f', 'query=query { x } mutation { y }'],
@@ -547,6 +690,8 @@ describe('the gh wrapper', () => {
       ['api', 'repos/acme/web/commits/' + 'a'.repeat(40) + '/pulls'],
       ['api', 'repos/acme/web/commits/' + 'a'.repeat(40) + '/pulls?per_page=100&x=1'],
       ['api', 'repos/acme/web/commits/short/pulls?per_page=100'],
+      ['api', 'repos/acme/web/actions/runs/90/attempts/2/logs?per_page=100'],
+      ['api', 'repos/acme/web/actions/runs/90/attempts/2/jobs?per_page=100&page=2'],
       ['api', 'repos/acme/web/issues'],
     ]) {
       expect(() => assertReadOnly(args), args.join(' ')).toThrow('not_read_only');

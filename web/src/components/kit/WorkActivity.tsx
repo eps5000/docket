@@ -20,8 +20,14 @@ function partText(part: CardActivityPart, now: Date): string {
  * segment that doesn't fit drops whole, and Details still lists it.
  */
 function Lines({ activity, now }: { activity: CardActivity; now: Date }) {
+  // CI counts and elapsed time are trailing layout segments. A narrow map can
+  // hide either whole segment while its evidence disclosure retains both.
+  const ciLine =
+    activity.line1.text.startsWith('PR CI ') || activity.line1.text.startsWith('Main CI ');
   const line1 = [
-    activity.line1.text,
+    ...(ciLine
+      ? activity.line1.text.split(' · ').map((part, i) => `${i ? '· ' : ''}${part}`)
+      : [activity.line1.text]),
     activity.line1.age ? `· ${formatAge(activity.line1.age, now)}` : null,
   ].filter((t): t is string => t !== null);
   const line2 = activity.line2.map((part, i) => `${i > 0 ? '· ' : ''}${partText(part, now)}`);
@@ -78,13 +84,11 @@ export function ActivityLines({
  */
 export function WorkActivity({
   activity,
-  github,
 }: {
   activity: CardActivity | null | undefined;
   github?: CardGithub | null;
 }) {
-  const ci = activity?.live ? null : ciProgress(github);
-  if (!activity && !ci) return null;
+  if (!activity) return null;
   const kind = activity?.kind ?? 'unknown';
   return (
     <span
@@ -92,12 +96,7 @@ export function WorkActivity({
       data-work-activity={kind}
       data-live={activity?.live ? '' : undefined}
     >
-      {activity && <Lines activity={activity} now={new Date()} />}
-      {ci && (
-        <span className="wa-ci-progress" data-ci-progress="">
-          {ci}
-        </span>
-      )}
+      <Lines activity={activity} now={new Date()} />
     </span>
   );
 }
@@ -172,7 +171,17 @@ export function ActivityDetails({
             <div key={`${row.label}-${index}`} className="wa-detail">
               <dt>{row.label}</dt>
               <dd>
-                {row.text}
+                {row.url &&
+                /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/actions\/runs\/[1-9]\d*\/attempts\/[1-9]\d*$/.test(
+                  row.url,
+                ) ? (
+                  <a href={row.url} target="_blank" rel="noreferrer noopener">
+                    {row.text}
+                    <span className="sr"> (opens GitHub)</span>
+                  </a>
+                ) : (
+                  row.text
+                )}
                 {row.at && (
                   <>
                     {' · '}
@@ -188,24 +197,6 @@ export function ActivityDetails({
       </div>
     </div>
   );
-}
-
-/** Fixed, owner-facing CI progress text from fresh PR facts and exact main runs. */
-function ciProgress(github: CardGithub | null | undefined): string | null {
-  if (!github) return null;
-  if (github.stale) return 'CI out of date';
-  if (github.state === 'merged') {
-    const main = github.workflow_runs.find((run) => run.phase === 'main');
-    if (!main) return 'Waiting for resulting-main CI evidence';
-    if (main.status === 'pending') return 'Waiting for resulting-main CI';
-    if (main.status === 'failed') return 'Resulting-main CI failed';
-    return null;
-  }
-  if (github.state !== 'open') return null;
-  if (github.checks_status === 'failed') return 'CI failed (PR checks)';
-  if (github.checks_status === 'pending') return 'Waiting for CI (PR checks)';
-  if (github.checks_status === 'passed') return 'Waiting for merge';
-  return null;
 }
 
 const safeRepo = (repo: string) =>
@@ -256,17 +247,26 @@ export function CiPhases({
   runs: readonly GithubWorkflowRun[];
   stale: boolean;
 }) {
+  const now = new Date();
   return (
     <span className="wa-ci-phases">
       {PHASES.map(([phase, label]) => {
         const run = stale ? undefined : runs.find((entry) => entry.phase === phase);
         const url = run && safeGithubRunUrl(repo, run.run_id, run.attempt);
+        const started = run?.started_at ?? run?.jobs?.started_at;
+        const elapsed =
+          started && run?.status === 'pending' ? ` · elapsed ${formatAge(started, now)}` : '';
+        const jobs = run?.jobs
+          ? ` · ${run.jobs.completed}/${run.jobs.total} jobs completed, ${run.jobs.running} running${run.jobs.partial ? ' (partial)' : ''}`
+          : ' · jobs unavailable';
         return (
           <span key={phase} className="wa-ci-phase" data-ci-phase={phase}>
             {url ? (
               <a href={url} target="_blank" rel="noreferrer noopener">
-                {label} · last observed {run.status} at {run.observed_at} (run {run.run_id}, attempt{' '}
-                {run.attempt})<span className="sr"> (opens GitHub)</span>
+                {label} · {run.status}
+                {elapsed}
+                {jobs} · last observed {run.observed_at} (run {run.run_id}, attempt {run.attempt})
+                <span className="sr"> (opens GitHub)</span>
               </a>
             ) : (
               <span>

@@ -123,7 +123,14 @@ export const cardActivitySchema = z.object({
   line2: z.array(cardActivityPartSchema).max(3),
   /** The evidence disclosure: each fact with its source and exact time. */
   details: z
-    .array(z.object({ label: z.string(), text: z.string(), at: z.string().optional() }))
+    .array(
+      z.object({
+        label: z.string(),
+        text: z.string(),
+        at: z.string().optional(),
+        url: z.url().optional(),
+      }),
+    )
     .max(12),
 });
 export type CardActivity = z.infer<typeof cardActivitySchema>;
@@ -136,6 +143,20 @@ export const githubWorkflowRunSchema = z.strictObject({
   head_sha: z.string().regex(/^[0-9a-f]{40}$/i),
   status: z.enum(['pending', 'passed', 'failed']),
   observed_at: z.iso.datetime({ offset: true }),
+  /** Attempt start from GitHub; omitted when the source did not provide it. */
+  started_at: z.iso.datetime({ offset: true }).optional(),
+  completed_at: z.iso.datetime({ offset: true }).optional(),
+  jobs: z
+    .strictObject({
+      total: z.number().int().nonnegative().max(100000),
+      completed: z.number().int().nonnegative().max(100),
+      running: z.number().int().nonnegative().max(100),
+      partial: z.boolean(),
+      names: z.array(z.string().max(80)).max(6),
+      started_at: z.iso.datetime({ offset: true }).optional(),
+      completed_at: z.iso.datetime({ offset: true }).optional(),
+    })
+    .optional(),
 });
 export type GithubWorkflowRun = z.infer<typeof githubWorkflowRunSchema>;
 

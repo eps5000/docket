@@ -21,6 +21,7 @@ const FIRST_RUN_DAYS = 30;
 const OVERLAP_MS = 2 * 60_000;
 const MAX_RELATED = 40;
 const TITLE_MAX = 300;
+const MAX_JOB_READS = 2;
 
 const FIELDS = `number title state isDraft headRefName headRefOid createdAt updatedAt mergedAt mergeCommit{oid} body
 commits(last:1){nodes{commit{statusCheckRollup{state}}}}`;
@@ -123,10 +124,12 @@ export function exactRun(pr, run, phase, at, commitLinked = false) {
   const status = runStatus(run);
   if (!status) return null;
   if (phase === 'pr_head') {
-    if (run.event !== 'pull_request' || run.head_branch !== pr.head_branch) return null;
-    const linked = run.pull_requests?.some(
-      (link) => link.number === pr.number && link.head?.sha === pr.head_sha,
-    );
+    if (run.event !== 'pull_request' || run.head_branch !== pr.head_branch || sha !== pr.head_sha)
+      return null;
+    const linked =
+      run.pull_requests?.length === 1 &&
+      run.pull_requests[0].number === pr.number &&
+      run.pull_requests[0].head?.sha === pr.head_sha;
     if (!linked && (!commitLinked || sha !== pr.head_sha || (run.pull_requests?.length ?? 0) > 0))
       return null;
   } else if (phase === 'main') {
@@ -148,8 +151,75 @@ export function exactRun(pr, run, phase, at, commitLinked = false) {
     head_sha: sha,
     status,
     observed_at: at,
+    ...(Number.isFinite(Date.parse(run.run_started_at ?? ''))
+      ? { started_at: run.run_started_at }
+      : {}),
   };
 }
+
+/** Bounded metadata from one exact attempt page; malformed identity means unavailable. */
+export function jobSummary(page, exact) {
+  if (
+    !Array.isArray(page?.jobs) ||
+    !Number.isSafeInteger(page.total_count) ||
+    page.total_count < page.jobs.length ||
+    page.jobs.length > 100 ||
+    page.total_count > 100000
+  )
+    return null;
+  let completed = 0;
+  let running = 0;
+  const names = [];
+  let firstStart = null;
+  let lastEnd = null;
+  for (const job of page.jobs) {
+    if (
+      job.run_id !== exact.run_id ||
+      job.head_sha?.toLowerCase() !== exact.head_sha.toLowerCase() ||
+      !Number.isSafeInteger(job.id) ||
+      job.id < 1 ||
+      !['queued', 'in_progress', 'completed', 'waiting', 'pending'].includes(job.status) ||
+      typeof job.name !== 'string' ||
+      !job.name.trim()
+    )
+      return null;
+    if (job.status === 'completed') completed += 1;
+    if (
+      Number.isFinite(Date.parse(job.started_at ?? '')) &&
+      (!firstStart || job.started_at < firstStart)
+    )
+      firstStart = job.started_at;
+    if (
+      Number.isFinite(Date.parse(job.completed_at ?? '')) &&
+      (!lastEnd || job.completed_at > lastEnd)
+    )
+      lastEnd = job.completed_at;
+    if (job.status === 'in_progress') {
+      running += 1;
+      if (names.length < 6)
+        names.push(
+          job.name
+            .trim()
+            .replace(/[\x00-\x1f\x7f]+/g, ' ')
+            .slice(0, 80),
+        );
+    }
+  }
+  return {
+    total: page.total_count,
+    completed,
+    running,
+    partial: page.total_count !== page.jobs.length,
+    names,
+    ...(firstStart ? { started_at: firstStart } : {}),
+    ...(lastEnd ? { completed_at: lastEnd } : {}),
+  };
+}
+
+const oneExactRun = (pr, runs, phase, at, commitLinked = false) => {
+  const matches = runs.map((run) => exactRun(pr, run, phase, at, commitLinked)).filter(Boolean);
+  return matches.length === 1 ? matches[0] : null;
+};
 
 function checkPage(response) {
   const errors = response?.errors ?? [];
@@ -288,7 +358,9 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
     const offset = candidates.length ? (state?.next_ci_offset ?? 0) % candidates.length : 0;
     const ordered = [...candidates.slice(offset), ...candidates.slice(0, offset)];
     let examined = 0;
-    for (const pr of ordered) {
+    let jobReads = 0;
+    let lastJobCandidate = 0;
+    for (const [index, pr] of ordered.entries()) {
       if (spent()) break;
       // Never publish one phase of a merged PR because its other phase ran
       // out of this cycle's budget. The offset retries it on a later cycle.
@@ -305,10 +377,7 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
         /^[A-Za-z0-9._/-]+$/.test(pr.head_branch)
       ) {
         const runs = await rest({ event: 'pull_request', branch: pr.head_branch });
-        let exact = runs
-          .map((run) => exactRun(pr, run, 'pr_head', at))
-          .filter(Boolean)
-          .sort((a, b) => b.run_id - a.run_id)[0];
+        let exact = oneExactRun(pr, runs, 'pr_head', at);
         if (
           !exact &&
           pr.state === 'merged' &&
@@ -342,25 +411,44 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
                 )
               : [];
           const linked = matching.length === 1 && matching[0].number === pr.number;
-          if (linked)
-            exact = runs
-              .map((run) => exactRun(pr, run, 'pr_head', at, true))
-              .filter(Boolean)
-              .sort((a, b) => b.run_id - a.run_id)[0];
+          if (linked) exact = oneExactRun(pr, runs, 'pr_head', at, true);
         }
         if (exact) observed.push(exact);
       }
       if (pr.state === 'merged' && pr.merged_sha && !spent()) {
         const runs = await rest({ event: 'push', head_sha: pr.merged_sha });
-        const exact = runs
-          .map((run) => exactRun(pr, run, 'main', at))
-          .filter(Boolean)
-          .sort((a, b) => b.run_id - a.run_id)[0];
+        const exact = oneExactRun(pr, runs, 'main', at);
         if (exact) observed.push(exact);
+      }
+      for (const exact of observed) {
+        if (jobReads >= MAX_JOB_READS || spent() || !gh.workflowJobs) break;
+        used += 1;
+        jobReads += 1;
+        lastJobCandidate = index + 1;
+        try {
+          const page = await gh.workflowJobs(pr.repo, exact.run_id, exact.attempt, signal);
+          const jobs = jobSummary(page, exact);
+          if (jobs) {
+            exact.jobs = jobs;
+            if (
+              exact.status !== 'pending' &&
+              !jobs.partial &&
+              jobs.completed === jobs.total &&
+              jobs.completed_at
+            )
+              exact.completed_at = jobs.completed_at;
+          }
+        } catch (error) {
+          if (error?.code !== 'gh_error') throw error;
+          log('ci_jobs_unavailable', { repo: pr.repo });
+        }
       }
       pr.workflow_runs = observed;
     }
-    next.next_ci_offset = candidates.length ? (offset + examined) % candidates.length : 0;
+    next.next_ci_offset = candidates.length
+      ? (offset + (examined < candidates.length ? examined : lastJobCandidate || examined)) %
+        candidates.length
+      : 0;
   }
   if (paused) {
     next.paused_until = paused;

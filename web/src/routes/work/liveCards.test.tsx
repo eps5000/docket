@@ -10,16 +10,17 @@ import { ListLayout } from './ListLayout';
 
 afterEach(cleanup);
 
-const activity = (kind: 'live' | 'unknown' | 'waiting'): CardActivity => ({
+const activity = (kind: 'live' | 'unknown' | 'waiting', ci?: string): CardActivity => ({
   kind,
   live: kind === 'live',
   line1: {
     text:
-      kind === 'live'
+      ci ??
+      (kind === 'live'
         ? 'Live · Implementing'
         : kind === 'waiting'
           ? 'Waiting for PR CI'
-          : 'Current activity unknown',
+          : 'Current activity unknown'),
   },
   line2: [
     { text: kind === 'live' ? 'Orca' : 'Agent claim', age: '2026-11-28T05:00:00Z' },
@@ -114,7 +115,7 @@ describe('live Work and Epic cards', () => {
       'https://github.com/eps5000/docket/pull/244/checks',
     );
     const run = screen.getByRole('link', {
-      name: /PR run · last observed failed at 2026-11-28T05:00:00Z \(run 456, attempt 2\)/,
+      name: /PR run · failed · jobs unavailable · last observed 2026-11-28T05:00:00Z \(run 456, attempt 2\)/,
     });
     expect(run.getAttribute('href')).toBe(
       'https://github.com/eps5000/docket/actions/runs/456/attempts/2',
@@ -161,9 +162,7 @@ describe('live Work and Epic cards', () => {
     expect(document.activeElement?.getAttribute('href')).toBe(
       'https://github.com/eps5000/docket/actions/runs/456/attempts/2',
     );
-    expect(document.activeElement?.textContent).toContain(
-      'last observed failed at 2026-11-28T05:00:00Z',
-    );
+    expect(document.activeElement?.textContent).toContain('last observed 2026-11-28T05:00:00Z');
     document.activeElement?.dispatchEvent(
       new MouseEvent('click', { bubbles: true, cancelable: true }),
     );
@@ -185,46 +184,50 @@ describe('live Work and Epic cards', () => {
 
   it('shows merged main CI as Unknown until its exact run is observed', () => {
     const merged = ticket({
-      activity: activity('waiting'),
+      activity: activity('waiting', 'Exact CI run unknown'),
       github: { ...ticket().github!, state: 'merged', checks_status: 'passed', workflow_runs: [] },
     });
     const { container } = show(<TicketCard item={merged} />);
     expect(container.querySelector('[data-ci-phase="main"]')?.textContent).toContain('Unknown');
     expect(container.querySelector('[data-ci-phase="combined"]')?.textContent).toContain('Unknown');
-    expect(container.querySelector('[data-ci-progress]')?.textContent).toBe(
-      'Waiting for resulting-main CI evidence',
+    expect(container.querySelector('[data-activity-line="1"]')?.textContent).toBe(
+      'Exact CI run unknown',
     );
+    expect(container.querySelector('[data-activity-line="2"]')).toBeTruthy();
+    expect(container.querySelector('[data-ci-progress]')).toBeNull();
   });
 
-  it.each([
-    ['pending', 'Waiting for CI (PR checks)'],
-    ['failed', 'CI failed (PR checks)'],
-    ['passed', 'Waiting for merge'],
-  ] as const)('shows fresh open PR %s as %s on card and list', (checks_status, phrase) => {
-    const current = ticket({
-      activity: activity('waiting'),
-      github: { ...ticket().github!, checks_status, workflow_runs: [] },
-    });
-    const { container } = show(
-      <>
-        <TicketCard item={current} />
-        <ListLayout items={[current]} />
-      </>,
-    );
-    expect(
-      Array.from(container.querySelectorAll('[data-ci-progress]')).map((node) => node.textContent),
-    ).toEqual([phrase, phrase]);
-    expect(container.querySelectorAll('[data-ci-phase="combined"]')[0]?.textContent).toContain(
-      'Unknown',
-    );
-    expect(container.querySelectorAll('[data-ci-phase="main"]')[0]?.textContent).toContain(
-      'Unknown',
-    );
-  });
+  it.each(['pending', 'failed', 'passed'] as const)(
+    'does not infer exact CI from open PR %s rollup on card and list',
+    (checks_status) => {
+      const current = ticket({
+        activity: activity('waiting', 'Exact CI run unknown'),
+        github: { ...ticket().github!, checks_status, workflow_runs: [] },
+      });
+      const { container } = show(
+        <>
+          <TicketCard item={current} />
+          <ListLayout items={[current]} />
+        </>,
+      );
+      expect(
+        Array.from(container.querySelectorAll('[data-activity-line="1"]')).map(
+          (node) => node.textContent,
+        ),
+      ).toEqual(['Exact CI run unknown', 'Exact CI run unknown']);
+      expect(container.querySelector('[data-ci-progress]')).toBeNull();
+      expect(container.querySelectorAll('[data-ci-phase="combined"]')[0]?.textContent).toContain(
+        'Unknown',
+      );
+      expect(container.querySelectorAll('[data-ci-phase="main"]')[0]?.textContent).toContain(
+        'Unknown',
+      );
+    },
+  );
 
   it('does not call stale GitHub facts fresh CI or override verified Live', () => {
     const stale = ticket({
-      activity: activity('unknown'),
+      activity: activity('unknown', 'CI out of date'),
       github: { ...ticket().github!, stale: true, checks_status: 'passed' },
     });
     const live = ticket({ activity: activity('live') });
@@ -234,10 +237,12 @@ describe('live Work and Epic cards', () => {
         <TicketCard item={live} />
       </>,
     );
-    expect(container.querySelector('.wa-unknown [data-ci-progress]')?.textContent).toBe(
+    expect(container.querySelector('.wa-unknown [data-activity-line="1"]')?.textContent).toBe(
       'CI out of date',
     );
-    expect(container.querySelector('.wa-live [data-ci-progress]')).toBeNull();
+    expect(container.querySelector('.wa-live [data-activity-line="1"]')?.textContent).toContain(
+      'Live',
+    );
     expect(container.querySelector('[data-ci-phase="combined"]')?.textContent).toContain(
       'Out of date',
     );
@@ -256,7 +261,7 @@ describe('live Work and Epic cards', () => {
             key={run.status}
             item={ticket({
               id: `DKT-${run.status}`,
-              activity: activity('waiting'),
+              activity: activity('waiting', `Main CI ${run.status} · jobs unavailable`),
               github: {
                 ...ticket().github!,
                 state: 'merged',
@@ -269,8 +274,11 @@ describe('live Work and Epic cards', () => {
       </>,
     );
     expect(
-      Array.from(container.querySelectorAll('[data-ci-progress]')).map((node) => node.textContent),
-    ).toEqual(['Waiting for resulting-main CI', 'Resulting-main CI failed']);
+      Array.from(container.querySelectorAll('[data-activity-line="1"]')).map(
+        (node) => node.textContent,
+      ),
+    ).toEqual(['Main CI pending · jobs unavailable', 'Main CI failed · jobs unavailable']);
+    expect(container.querySelectorAll('[data-activity-line="2"]')).toHaveLength(2);
     expect(
       Array.from(container.querySelectorAll('[data-ci-phase="combined"]')).every((node) =>
         node.textContent?.includes('Unknown'),

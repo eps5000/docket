@@ -288,7 +288,41 @@ function githubDetails(github: CardGithub | null | undefined): Detail[] {
   const seen = githubSeen(github);
   const state =
     github.state === 'open' ? `PR checks ${github.checks_status}` : `PR ${github.state}`;
-  return [{ label: 'GitHub', text: state, ...(seen ? { at: seen } : {}) }];
+  const details: Detail[] = [{ label: 'GitHub', text: state, ...(seen ? { at: seen } : {}) }];
+  const run = github.workflow_runs.find(
+    (r) => r.phase === (github.state === 'merged' ? 'main' : 'pr_head'),
+  );
+  if (run) {
+    details.push({
+      label: 'Exact CI',
+      text: `${github.repo} PR #${github.number}, run ${run.run_id}, attempt ${run.attempt}, ${run.status}`,
+      at: run.observed_at,
+      url: `https://github.com/${github.repo}/actions/runs/${run.run_id}/attempts/${run.attempt}`,
+    });
+    details.push({
+      label: 'CI jobs',
+      text: run.jobs
+        ? `${run.jobs.completed}/${run.jobs.total} completed, ${run.jobs.running} running${run.jobs.partial ? '; partial page' : ''}${run.jobs.names.length ? `; running: ${run.jobs.names.join(', ')}` : ''}`
+        : 'Job details unavailable',
+      at: run.observed_at,
+    });
+  }
+  return details;
+}
+
+function ciLine(github: CardGithub | null | undefined): CardActivityPart | null {
+  if (!github) return null;
+  if (github.stale) return { text: 'CI out of date' };
+  const phase = github.state === 'merged' ? 'main' : 'pr_head';
+  const run = github.workflow_runs.find((entry) => entry.phase === phase);
+  if (!run) return { text: 'Exact CI run unknown' };
+  const count = run.jobs
+    ? ` · ${run.jobs.completed}/${run.jobs.total} jobs${run.jobs.partial ? ' (partial)' : ''}`
+    : ' · jobs unavailable';
+  return {
+    text: `${phase === 'main' ? 'Main' : 'PR'} CI ${run.status}${count}`,
+    ...(run.status === 'pending' && run.started_at ? { age: run.started_at } : {}),
+  };
 }
 
 const OBSERVED_WORDS = (o: ActivityObservation): string =>
@@ -611,6 +645,7 @@ export function cardActivityOf(
   // 6. A declared wait inside its check-in: named, sourced, no live mark.
   if (current.state === 'expected_wait' && current.phase) {
     const handoff = current.phase === 'handoff';
+    const exactCi = current.phase === 'ci' ? ciLine(github) : null;
     const source =
       current.phase === 'ci' && gh
         ? { text: 'GitHub', age: gh }
@@ -620,7 +655,10 @@ export function cardActivityOf(
           };
     return make(
       'waiting',
-      { text: WAIT_WORDS[current.phase] ?? 'Waiting', ...(current.at ? { age: current.at } : {}) },
+      exactCi ?? {
+        text: WAIT_WORDS[current.phase] ?? 'Waiting',
+        ...(current.at ? { age: current.at } : {}),
+      },
       [
         source,
         current.due_at
