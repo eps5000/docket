@@ -451,7 +451,8 @@ type Resource = { id: string; kind: 'process'|'dev_server'|'session'|'container'
 // client assertions. `rrg_` intent/receipt rows have custody exact|declared|held.
 // GET /api/resource-register?item_id=&run_id=&kind=&state=&cursor=&limit= (max 100)
 // POST /api/resource-register/intents: request_key, item_id, live run_id, kind,
-//   host_id, receipt_boundary: before_use|after_start, lease_seconds.
+//   host_id, kind-fixed receipt_boundary (worktree/temp_dir/container:
+//   before_use; worker/process/port: after_start), lease_seconds.
 //   Exact worktree/worker identities require repo {repo_id,root,relative_path}
 //   and worktree {root,relative_path}; root aliases resolve under host-approved
 //   local roots. Repo-bound process/port/container/temp identities may include
@@ -460,7 +461,8 @@ type Resource = { id: string; kind: 'process'|'dev_server'|'session'|'container'
 //   optional dispatch_id, observed_at and measure_bytes. This local-trust
 //   client route records declared custody only. Exact requires a separately
 //   authenticated host helper path (DKT-175); a client field cannot assert it.
-// POST /api/resource-register/:id/outcome: failed|unknown.
+// POST /api/resource-register/:id/outcome: unknown; failed requires the
+//   authenticated host capability, not a local-trust client assertion.
 // POST /api/resource-register/:id/renew: new request_key, lease_seconds,
 //   observed_at?; each key has a durable renewal receipt for replay.
 // POST /api/resource-register/:id/transfer: new request_key, target_run_id,

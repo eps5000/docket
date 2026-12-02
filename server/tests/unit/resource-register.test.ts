@@ -108,7 +108,10 @@ describe('managed register', () => {
     const first = intent();
     receipt(first.id);
     const second = intent(request(2));
-    expect(receipt(second.id, request(2))).toMatchObject({ state: 'unknown', custody: 'held' });
+    const held = receipt(second.id, request(2));
+    expect(held).toMatchObject({ state: 'unknown', custody: 'held' });
+    clock.advance(6 * 60_000);
+    expect(receipt(second.id, request(2)).version).toBe(held.version);
     expect(() => receipt(first.id, request(2))).toThrow(/request key/);
     expect(() =>
       mutate('release', {}, (w) => service.release(w, first.id, { request_key: request(1) })),
@@ -118,6 +121,42 @@ describe('managed register', () => {
         service.renew(w, first.id, { request_key: request(4), lease_seconds: 7200 }),
       ),
     ).toThrow(/authenticated host/);
+  });
+
+  it('requires the kind-fixed receipt boundary and host proof for a failed outcome', () => {
+    expect(() =>
+      mutate('wrong worker boundary', {}, (w) =>
+        service.intent(w, {
+          request_key: request(3),
+          item_id: 'RCP-1',
+          run_id: 'run_1',
+          kind: 'worker',
+          host_id: 'host_1',
+          receipt_boundary: 'before_use',
+          lease_seconds: 3600,
+        }),
+      ),
+    ).toThrow(/after_start/);
+    expect(() =>
+      mutate('wrong worktree boundary', {}, (w) =>
+        service.intent(w, {
+          request_key: request(4),
+          item_id: 'RCP-1',
+          run_id: 'run_1',
+          kind: 'worktree',
+          host_id: 'host_1',
+          receipt_boundary: 'after_start',
+          lease_seconds: 3600,
+        }),
+      ),
+    ).toThrow(/before_use/);
+    const first = intent();
+    expect(() =>
+      mutate('client failed outcome', {}, (w) =>
+        service.outcome(w, first.id, { request_key: request(1), outcome: 'failed' }),
+      ),
+    ).toThrow(/authenticated host/);
+    expect(receipt(first.id).custody).toBe('exact');
   });
 
   it('keeps transfer pending until verified release and matching host receipt', () => {
@@ -217,6 +256,16 @@ describe('managed register', () => {
         .list(readContext(t.db, OWNER_ACTOR, clock.now()), { limit: 50 })
         .rows.find((x) => x.id === 'legacyclaim_run_1'),
     ).toMatchObject({ custody: 'held', dispatch_id: null });
+    t.db.sqlite
+      .prepare(
+        "UPDATE runs SET state = 'finished', orchestrator = '{\"dispatch_id\":\"dispatch_1\"}' WHERE id = 'run_1'",
+      )
+      .run();
+    expect(
+      service
+        .list(readContext(t.db, OWNER_ACTOR, clock.now()), { limit: 50 })
+        .rows.find((x) => x.id === 'legacyclaim_run_1'),
+    ).toMatchObject({ state: 'released', custody: 'held', next_action: 'none' });
   });
 
   it('rejects arbitrary host payload fields at the shared contract', () => {

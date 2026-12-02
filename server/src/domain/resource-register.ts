@@ -164,7 +164,12 @@ export interface ResourceRegisterService {
   clientReceipt(w: WriteContext, id: string, input: Receipt): RegisterRow;
   /** Future DKT-175 authenticated host capability only. Never bind this to an ordinary API/MCP field. */
   hostReceipt(w: WriteContext, id: string, input: HostReceipt): RegisterRow;
-  outcome(w: WriteContext, id: string, input: RouteBody<'resourceRegister.outcome'>): RegisterRow;
+  outcome(
+    w: WriteContext,
+    id: string,
+    input: RouteBody<'resourceRegister.outcome'>,
+    hostVerified?: boolean,
+  ): RegisterRow;
   renew(
     w: WriteContext,
     id: string,
@@ -276,7 +281,15 @@ export function createResourceRegisterService(): ResourceRegisterService {
         'conflict',
         'The receipt changes the dispatch. Recheck the original host request.',
       );
-    if (old.identity && (old.custody === 'exact' || !hostVerified)) return view(old, w.now);
+    if (
+      old.identity &&
+      (old.custody === 'exact' ||
+        !hostVerified ||
+        (old.state === 'unknown' &&
+          old.custody === 'held' &&
+          old.hold_reason?.startsWith('Host identity is already held by ')))
+    )
+      return view(old, w.now);
     if (hostVerified && Math.abs(Date.parse(w.now) - Date.parse(input.observed_at)) > 5 * 60_000)
       throw new ToolError(
         'conflict',
@@ -344,13 +357,14 @@ export function createResourceRegisterService(): ResourceRegisterService {
               THEN json_extract(r.orchestrator, '$.dispatch_id') ELSE NULL END
           ELSE NULL END,
           'worker',
-          CASE WHEN r.state IN ('open','needs_input','parked') THEN 'active' ELSE 'unknown' END,
-          CASE WHEN json_valid(r.orchestrator) THEN
+          CASE WHEN r.state IN ('open','needs_input','parked') THEN 'active' ELSE 'released' END,
+          CASE WHEN r.state IN ('open','needs_input','parked') AND json_valid(r.orchestrator) THEN
             CASE WHEN json_type(r.orchestrator, '$.dispatch_id') = 'text' THEN 'declared' ELSE 'held' END
           ELSE 'held' END,
           'unknown', NULL, NULL, 'after_start', r.id, COALESCE(r.lease_expires_at, r.created_at),
           r.last_signal_at, 'client_claim', NULL, NULL, 'Legacy claim lacks verified host receipt',
-          NULL, r.created_at, r.updated_at, r.version
+          CASE WHEN r.state IN ('open','needs_input','parked') THEN NULL ELSE r.updated_at END,
+          r.created_at, r.updated_at, r.version
         FROM runs r WHERE r.is_lead = 1`;
       const clauses: string[] = ['id > ?'];
       const args: unknown[] = [query.cursor ?? ''];
@@ -381,6 +395,14 @@ export function createResourceRegisterService(): ResourceRegisterService {
       };
     },
     intent(w, input) {
+      const boundary = ['worktree', 'temp_dir', 'container'].includes(input.kind)
+        ? 'before_use'
+        : 'after_start';
+      if (input.receipt_boundary !== boundary)
+        throw new ToolError(
+          'validation',
+          `The ${input.kind} receipt boundary must be ${boundary}.`,
+        );
       const keyUsedElsewhere = w.db.sqlite
         .prepare(
           `SELECT 1 FROM resource_transfer_requests WHERE request_key = ?
@@ -430,7 +452,9 @@ export function createResourceRegisterService(): ResourceRegisterService {
     },
     clientReceipt: (w, id, input) => receipt(w, id, input, false),
     hostReceipt: (w, id, input) => receipt(w, id, input, true),
-    outcome(w, id, input) {
+    outcome(w, id, input, hostVerified = false) {
+      if (input.outcome === 'failed' && !hostVerified)
+        throw new ToolError('forbidden', 'Failed outcome requires authenticated host custody.');
       const old = row(w.db, id);
       const transfer = w.db.sqlite
         .prepare('SELECT * FROM resource_transfer_requests WHERE request_key = ?')
