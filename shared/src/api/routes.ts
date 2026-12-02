@@ -36,6 +36,7 @@ import { syncRoutes } from './sync.js';
 import { timelineRoutes } from './timeline.js';
 import { updaterRoutes } from './updater.js';
 import { usageRoutes } from './usage.js';
+import { deliveryRoutes } from './delivery-metrics.js';
 
 export const API_ROUTES = {
   ...sessionRoutes,
@@ -61,6 +62,7 @@ export const API_ROUTES = {
   ...onboardingRoutes,
   ...sharedChangesRoutes,
   ...usageRoutes,
+  ...deliveryRoutes,
   ...updaterRoutes,
   ...undoRoutes,
   ...uploadRoutes,

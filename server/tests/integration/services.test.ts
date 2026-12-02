@@ -65,6 +65,7 @@ describe('the service stubs', () => {
         'checklist',
         'context',
         'decisions',
+        'delivery',
         'diagnostics',
         'digest',
         'documents',
@@ -304,6 +305,7 @@ describe('the service stubs', () => {
     ],
     // Decision 48 (B63): token use.
     usage: ['summary', 'item', 'settings', 'setSettings', 'syncConfig', 'ingest'],
+    delivery: ['get'],
     // DKT-109 (DKT-100): updating Docket from its UI.
     updater: ['status', 'next', 'request', 'cancel', 'acknowledge', 'report'],
     // DKT-153: the owner's planning request on an epic.
