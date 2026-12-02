@@ -1044,6 +1044,9 @@
                         "ci"
                       ]
                     },
+                    "after_review": {
+                      "type": "boolean"
+                    },
                     "added_by": {
                       "type": "string",
                       "enum": [
@@ -1058,6 +1061,7 @@
                     "state",
                     "evidence",
                     "provenance",
+                    "after_review",
                     "added_by"
                   ],
                   "additionalProperties": false
@@ -8670,6 +8674,9 @@
                 "ci"
               ]
             },
+            "after_review": {
+              "type": "boolean"
+            },
             "added_by": {
               "type": "string",
               "enum": [
@@ -8684,6 +8691,7 @@
             "state",
             "evidence",
             "provenance",
+            "after_review",
             "added_by"
           ],
           "additionalProperties": false
@@ -8740,6 +8748,9 @@
               "ci"
             ]
           },
+          "after_review": {
+            "type": "boolean"
+          },
           "added_by": {
             "type": "string",
             "enum": [
@@ -8754,6 +8765,7 @@
           "state",
           "evidence",
           "provenance",
+          "after_review",
           "added_by"
         ],
         "additionalProperties": false

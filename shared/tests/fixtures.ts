@@ -170,6 +170,7 @@ export const RCP14: Item = {
         state: 'pass',
         evidence: 'child run r-77 test output',
         provenance: 'observed',
+        after_review: false,
         added_by: 'agent',
       },
       {
@@ -178,6 +179,7 @@ export const RCP14: Item = {
         state: 'todo',
         evidence: null,
         provenance: 'agent',
+        after_review: false,
         added_by: 'agent',
       },
       {
@@ -186,6 +188,7 @@ export const RCP14: Item = {
         state: 'todo',
         evidence: null,
         provenance: 'agent',
+        after_review: false,
         added_by: 'agent',
       },
     ],

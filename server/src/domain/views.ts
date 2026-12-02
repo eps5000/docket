@@ -1720,6 +1720,11 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
       const view = needsYou(r, 'all');
       return {
         server_version: APP_VERSION,
+        sync_capabilities: {
+          github_workflow_details: true,
+          github_delivery_ci: false, // DKT-168 enables this with its grouped record contract.
+          usage_run_metadata: true,
+        },
         server_time: r.now,
         projects,
         labels,
@@ -2103,6 +2108,13 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
       const activity = activityRows(r.db, row.id, ACTIVITY_LIMIT);
 
       const packet = item.packets.find((p) => p.state === 'open');
+      const packetRow = packet
+        ? (sql.prepare('SELECT estimate, how FROM packets WHERE id = ?').get(packet.packet_id) as
+            { estimate: string | null; how: string | null } | undefined)
+        : undefined;
+      const firstPacketStep = packetRow?.how
+        ? (JSON.parse(packetRow.how) as string[])[0]
+        : undefined;
       const open_packet = packet
         ? {
             packet_id: packet.packet_id,
@@ -2110,11 +2122,9 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
             stale: packet.stale,
             criteria_changed: openPackets(r.db, [row.id]).get(row.id)?.criteria_changed ?? false,
             to_verify: item.checklist.human_review.filter((h) => h.state === 'ready').length,
-            estimate:
-              (
-                sql.prepare('SELECT estimate FROM packets WHERE id = ?').get(packet.packet_id) as
-                  { estimate: string | null } | undefined
-              )?.estimate ?? null,
+            estimate: packetRow?.estimate ?? null,
+            verify_target:
+              firstPacketStep?.match(/^(?:1\.\s*)?Verify target:\s*(.+)$/i)?.[1]?.trim() ?? null,
           }
         : null;
 

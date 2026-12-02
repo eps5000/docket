@@ -701,6 +701,7 @@ export const agent_checks = sqliteTable(
     state: text('state', { enum: CHECK_STATES }).notNull().default('todo'),
     evidence: text('evidence'),
     provenance: text('provenance', { enum: PROVENANCES }).notNull().default('agent'),
+    after_review: integer('after_review', { mode: 'boolean' }).notNull().default(false),
     /** `owner`, or the agent actor that added it. */
     added_by: text('added_by').notNull(),
     version: version(),

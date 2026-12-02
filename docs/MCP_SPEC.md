@@ -776,14 +776,16 @@ The format for each tool below:
 - **Output:** `{ logged: true }`.
 
 #### `set_checks`
-**Description:** "Publish what you will verify yourself, with state and evidence. Patches like set_plan; owner-added checks stay."
-- **Input:** `id`, `mode?: 'patch'|'replace' = 'patch'`, `checks?: [{ id?, text?, state?: 'todo'|'pass'|'fail'|'skipped', evidence?, provenance?: Provenance = 'agent' }]`, `remove?: check_id[]` (at most 30 checks in total).
+**Description:** "Publish checks; after_review marks release work for after owner review. Patches like set_plan; owner checks stay."
+- **Input:** `id`, `mode?: 'patch'|'replace' = 'patch'`, `checks?: [{ id?, text?, state?: 'todo'|'pass'|'fail'|'skipped', evidence?, provenance?: Provenance = 'agent', after_review?: boolean }]`, `remove?: check_id[]` (at most 30 checks in total). `after_review` defaults to false on a new check and patches only when given on an existing check. The check read carries the boolean.
 - **Output:** `{ checks: Check[] }`.
 
 #### `update_check`
 **Description:** "Update one check's state and evidence."
 - **Input:** `id`, `check_id`, `state`, `evidence?`, `provenance?`.
 - **Output:** `{ check: Check }`.
+
+For `set_checks` and `update_check`, skipping an `after_review` check requires a reason in `evidence` in the same write; marking an already-skipped check `after_review` has the same requirement. Without that reason, the write returns `validation`.
 
 #### `declare_human_review`
 **Description:** "Declare what the owner must verify by hand before the item can close, one plain instruction each, early. For one PR across an epic, declare on the epic. Details: docket-review-packet."
@@ -828,9 +830,9 @@ The format for each tool below:
 #### `submit_packet`
 **Description:** "Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must verify without asking you. No code: built_from_documents. Details: docket-review-packet."
 - **Input:**
-  - `id`, `built_from_commit` (recorded with `report_commit` if not already) or `built_from_documents: [{ name, version }]` (DKT-60 FR-115, §5.17: document versions on the item, for a Design or Exploration ticket or a Release whose epic changed no code), `estimate` (for example `"10 min"`);
+  - `id`, `built_from_commit` (recorded with `report_commit` if not already) or `built_from_documents: [{ name, version }]` (DKT-60 FR-115, §5.17: document versions on the item, for a Design or Exploration ticket or a Release ticket or epic release whose epic changed no code), `estimate` (for example `"10 min"`);
   - `hr_item_ids?` (defaults to every declared item);
-  - `how: string[]` (1–15 steps). The first starts `Verify target:` and names a URL or `document <name> vN`; it cannot point to the production URL derived from server configuration. A Release's first step names `docket-dev`, its URL and candidate version;
+  - `how: string[]` (1–15 steps). The first starts `Verify target:` and names a URL or `document <name> vN`; it cannot point to the production URL derived from server configuration. A Release ticket or epic release first step names `docket-dev`, its URL and candidate version;
   - `checked: [{ text, provenance, evidence }]`;
   - `gaps?: string[]`;
   - `attachments?: [{ document_version_id, caption? }]`;
@@ -842,10 +844,10 @@ The format for each tool below:
   - a packet is already open;
   - a failed agent check exists without a gap explaining it;
   - the item is blocked.
-- **`release_gates`** (decision 67): the item is its epic's Release, or an epic releasing on itself (DKT-151), and one or more gates remain open; as on `set_status`, with "can't move to Review".
+- **`release_gates`** (decision 67, DKT-155): the item is its epic's Release, or an epic releasing on itself (DKT-151), and one or more gates remain open; as on `set_status`, with "can't move to Review". Review allows checks marked `after_review` and work steps to remain open. Done requires them settled.
 - **Notes:**
   - Submitting doesn't end your run. Usually you call `finish_run` next and stop.
-  - On an epic, this submits an epic-level packet.
+  - On an epic releasing on itself, this submits an epic-level Release packet. The item read exposes each check's `after_review` and the open packet's `verify_target` for the Release tab.
 
 #### `get_review`
 **Description:** "Read the owner's review decisions, round by round. 'changes' notes became steps or Bugs (result_ref); approved items stay approved; deferred items aren't verified."

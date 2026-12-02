@@ -93,6 +93,11 @@ describe('GET /api/bootstrap', () => {
       undo_window_s: 60,
     });
     expect(b.health.status).toBe('ready');
+    expect(b.sync_capabilities).toEqual({
+      github_workflow_details: true,
+      github_delivery_ci: false,
+      usage_run_metadata: true,
+    });
     expect(b.server_time).toBe(NOW.toISOString());
   });
 });

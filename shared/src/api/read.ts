@@ -65,6 +65,14 @@ import {
 
 export const bootstrapResponse = jsonResponse({
   server_version: z.string(),
+  /** Additive signal: older servers omit it, so host helpers send the older sync shape. */
+  sync_capabilities: z
+    .object({
+      github_workflow_details: z.boolean(),
+      github_delivery_ci: z.boolean(),
+      usage_run_metadata: z.boolean(),
+    })
+    .optional(),
   server_time: z.string(),
   projects: z.array(projectSchema),
   labels: z.array(labelSchema),
@@ -535,6 +543,8 @@ export const itemDetailResponse = jsonResponse({
       to_verify: z.number().int(),
       /** The agent's estimate, for "about 10 min" (UI_SPEC §6.3). */
       estimate: z.string().nullable(),
+      /** First packet step's staged verify target for the epic Release tab. */
+      verify_target: z.string().nullable(),
     })
     .nullable(),
   /** "Created from your human review of RCP-12 (…)": set on Bugs and follow-ups made by a review decision. */

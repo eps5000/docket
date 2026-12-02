@@ -66,7 +66,9 @@ GitHub's 5,000 points per hour are shared with your other tools, so it:
 - backs off from 1 minute up to 30 on failure, and at least 15 minutes on a rate limit;
 - makes no GitHub request while Docket is down, or while the connection is off.
 
-For exact CI, the helper matches the configured repo, PR, current head SHA, CI workflow and run attempt. It reads at most two exact attempt job pages per pass, each capped at 100 jobs, prioritizing pending open PRs; a larger set is labelled partial. Only bounded run/job names, counts, status and times reach Docket. Logs, steps and test output do not. An ambiguous run, changed head, stale source or unavailable job page stays unknown or explicitly unavailable on the card. Deploy the DKT-137 server before installing this helper version: older servers reject the new strict run fields. DKT-144 owns that host update.
+For exact CI, the helper matches the configured repo, PR, current head SHA, CI workflow and run attempt. It reads at most two exact attempt job pages per pass, each capped at 100 jobs, prioritizing pending open PRs; a larger set is labelled partial. Only bounded run/job names, counts, status and times reach Docket. Logs, steps and test output do not. An ambiguous run, changed head, stale source or unavailable job page stays unknown or explicitly unavailable on the card.
+
+The helper supports the installed production server at commit `19403f9` (reported as `0.2.1-dev.28+g19403f9`) and newer servers. Before each enabled GitHub or usage pass it reads the server's optional `/api/bootstrap.sync_capabilities` signal. Only a positive field capability enables newer payload fields. The older server has no signal, so GitHub PRs omit workflow-run timing and jobs plus `delivery_ci`, and usage final runs omit coverage and backlog metadata. A failed read or absent signal uses that same older shape, which current servers also accept. A source absent from the older server, such as `resource-cleanup`, is reported unavailable locally and never collected or posted. DKT-144 can install this helper before the server update, subject to its own host and owner gates.
 
 ## The worktrees source
 

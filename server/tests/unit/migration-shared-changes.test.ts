@@ -132,7 +132,7 @@ describe('0010_shared_changes', () => {
     const migrated = openDb(copy);
     try {
       migrateDb(migrated);
-      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 41, expected: 41 });
+      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 42, expected: 42 });
 
       // Every existing row is unchanged, plus the new columns at their defaults (0032, decision
       // 67, made the Tasks Implementation, inferred: before0032 undoes that).
@@ -350,7 +350,7 @@ describe('0010_shared_changes', () => {
 
       // Migrating again is a no-op.
       migrateDb(migrated);
-      expect(migrationStatus(migrated).applied).toBe(41);
+      expect(migrationStatus(migrated).applied).toBe(42);
     } finally {
       migrated.sqlite.close();
     }
