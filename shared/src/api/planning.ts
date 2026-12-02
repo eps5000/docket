@@ -18,7 +18,8 @@ import { expectedVersion, input, jsonResponse, noInput, ownerMutationOutput } fr
 import { json, route } from './route.js';
 import { SHAPING_NOTE_MAX } from '../shaping.js';
 import { MIDFLIGHT_REASONS, POSTMORTEM_LIMITS, epicPostmortemInputSchema } from '../postmortem.js';
-import { itemTextSchema, labelSchema } from './types.js';
+import { cardActivitySchema, itemTextSchema, labelSchema } from './types.js';
+import { itemWaitSchema } from '../wait-kind.js';
 import { PLANNING_NOTE_MAX } from '../epic-planning.js';
 
 const itemParams = input({ id: itemId });
@@ -171,7 +172,12 @@ export const labelPageResponse = jsonResponse({
       epic: z.object({ id: z.string(), title: z.string() }).nullable(),
       done: z.number().int(),
       total: z.number().int(),
-      items: z.array(itemSummarySchema),
+      items: z.array(
+        itemSummarySchema.extend({
+          wait: itemWaitSchema.optional(),
+          activity: cardActivitySchema.nullable().optional(),
+        }),
+      ),
     }),
   ),
   decisions: z.array(decisionRecordSchema),

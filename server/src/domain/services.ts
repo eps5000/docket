@@ -41,7 +41,12 @@ import { createUndoService } from './undo.js';
 import { createViewsService } from './views.js';
 import { pendingReviewMoves } from './human-review.js';
 import { cardGithubOf } from './sync.js';
-import { activityFactsOf, withCardActivity, withDetailActivity } from './work-card-activity.js';
+import {
+  activityFactsOf,
+  withCardActivity,
+  withDetailActivity,
+  withLabelActivity,
+} from './work-card-activity.js';
 
 /** Replace some methods of some services (tests only). */
 export type ServiceOverrides = { [K in keyof Services]?: Partial<Services[K]> };
@@ -91,6 +96,18 @@ export function createServices(
           [],
         ).tickets;
         return withDetailActivity(detail, facts, github, read.now);
+      },
+      labelPage: (read, query) => {
+        const page = baseViews.labelPage(read, query);
+        const subjects = page.by_epic.flatMap((group) => group.items);
+        const facts = activityFactsOf(read.db, deps.config, read.now, subjects);
+        const github = cardGithubOf(
+          read.db,
+          read.now,
+          subjects.filter((item) => item.type !== 'Epic').map((item) => item.id),
+          subjects.filter((item) => item.type === 'Epic').map((item) => item.id),
+        );
+        return withLabelActivity(page, facts, github, read.now);
       },
       // DKT-60 FR-107: agents' pending review moves are cards on Needs you, counted as for you.
       needsYou: (read, query) => {
