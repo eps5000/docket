@@ -1,6 +1,6 @@
 # Workflow (Docket default 1.0)
 
-Owner-approved agent rules. See the constitution (`<path, set at onboarding>`) and `docket-*` skills. Owner decisions resolve conflicts.
+Rules. See the constitution (`<path, set at onboarding>`) and `docket-*` skills; owner decisions resolve conflicts.
 
 ## Switches
 
@@ -22,12 +22,13 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 
 ## What planning produces
 
-- **Epic:** outcome, in/out boundary, owner red lines, agent discretion, spec, plan, decisions, breakdown, readiness and release checks. Put shared changes in one early ticket; thin slices own their files end to end.
+- **Epic:** outcome, boundary, owner red lines, agent discretion, spec, plan, decisions, breakdown, readiness and release checks. Put shared changes in one early ticket; thin slices own their files.
 - **Exploration:** question, time box and decision fed. Closes with findings and a recommendation linked to tickets using them.
 - **Design:** decision or document to produce. Owner approval, when needed, is human review sent as a packet naming the document versions to review.
 - **Implementation:** outcome, 2-6 criteria, closing evidence at Ready, declared shared changes (or none), real links. A shared-environment deploy or cutover others await is its own rollout ticket.
 - **Bug:** steps, expected and actual result, evidence, severity; a reproducible fix carries a regression check.
 - **Legacy Release ticket:** journeys, deploy, smoke; review if reason below. New epics release on themselves.
+- **Existing planning tickets:** Done and canceled stay as history; an open one in an Inbox or Planning epic cannot start (`epic_not_ready`) until Ready. Its producer plans on the epic and cancels a pure planning ticket: "planning moved to the epic (DKT-151)".
 
 ## Acceptance, agent checks and human review
 
@@ -46,7 +47,7 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 ## Roles and limits
 
 - **Owner:** sets outcomes and scope, makes irreversible and product calls, performs declared human review.
-- **Producer:** owns one epic. Shapes through planners, readies, dispatches and runs its release. Does not implement or investigate its tickets, add scope or act on another epic. *Solo mode* requires `Solo mode: on`.
+- **Producer:** owns one epic. Shapes through planners, readies, dispatches and runs its release. Does not implement or investigate tickets, add scope or act on another epic. *Solo mode* requires `Solo mode: on`.
 - **Planner:** shapes tickets in Planning. Doesn't implement; readies only if Ready authority allows.
 - **Implementer:** owns one ticket and worktree through merge, deploy and Done. Fixes review findings, stays in declared files and asks for a split past a day. Stops when done.
 - **Verifier:** read-only. Reviews exact head, deployed build or ticket readiness. Reports to implementer or producer; may file an Inbox bug. Changes no code, claim, status, check or label.
@@ -88,9 +89,9 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 
 ## Release and epic close
 
-- An epic with an active legacy Release ticket closes through it; every new epic releases on itself. The producer records coverage, integrated journeys, deploy and smoke evidence on the release path. For owner review, stage on docket-dev and submit a packet with after-review checks still open as needed; settle them before Done. Production waits for owner acceptance.
+- An epic with an active legacy Release ticket closes through it; a new epic releases on itself. The producer records coverage, integrated journeys, deploy and smoke there. For owner review, stage on docket-dev and submit a packet with after-review checks open if needed; settle before Done. Production waits for owner acceptance.
 - Every ticket added after an epic starts gets a mid-flight reason at triage: known gap, new scope, external, planning miss or defect.
-- At close, the producer writes the epic postmortem: what was deferred, the mid-flight summary, and up to 5 lessons. Each planning miss gets a lesson or a reason why not. A lesson that should change how work runs becomes a proposed change to these notes, the agent files or the constitution, for the owner.
+- At close, the producer writes the epic postmortem: deferrals, mid-flight summary and up to 5 lessons. Each planning miss gets a lesson or reason. Changes to work rules become proposals to these notes, agent files or constitution for the owner.
 
 ## Project specifics (fill in)
 
