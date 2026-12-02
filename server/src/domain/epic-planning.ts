@@ -20,6 +20,7 @@
 import {
   ToolError,
   type EpicPlanning,
+  type EpicPlanningStep,
   type EpicPlanningState,
   type EpicReadinessResult,
   type ItemSummary,
@@ -29,6 +30,7 @@ import type { Db } from '../db/client.js';
 import type { EpicPlanningService, ServiceDeps } from './contracts.js';
 import { activeLead, requireItem, summaryOf, windowsOf, type ItemRow } from './model.js';
 import { lastShapeChange } from './readiness.js';
+import { shapingMissing } from './shaping.js';
 import { typeInfoOf, type StoredPlanningRequest, type TypeInfo } from './ticket-types.js';
 import type { InverseOp, WriteContext } from './write.js';
 
@@ -158,9 +160,181 @@ function latestReadiness(db: Db, epic: string): EpicReadinessResult | null {
       id: r.item_id,
       version: r.item_version,
       // The readiness gate's rule: nothing it reads changed after the result.
-      current: (r.note_event_seq ?? 0) > lastShapeChange(db, r.item_id),
+      current:
+        (r.note_event_seq ?? 0) > lastShapeChange(db, r.item_id) &&
+        r.item_version ===
+          (
+            db.sqlite.prepare('SELECT version FROM items WHERE id = ?').get(r.item_id) as
+              { version: number } | undefined
+          )?.version,
     })),
   };
+}
+
+const PLANNING_TITLES = {
+  clarified_spec: 'Clarified spec',
+  technical_plan: 'Technical plan',
+  ticket_breakdown: 'Ticket breakdown',
+  verification: 'Verification',
+} as const;
+
+/** Four fixed steps, derived afresh from the epic's documents, questions, tickets and check. */
+export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanningStep[] {
+  const docs = db.sqlite
+    .prepare(
+      `SELECT d.name, v.version_no FROM documents d
+       JOIN document_versions v ON v.document_id = d.id
+       WHERE d.item_id = ? AND d.kind = 'planning' AND d.name IN ('spec.md', 'plan.md')
+         AND v.version_no = (SELECT max(version_no) FROM document_versions WHERE document_id = d.id)`,
+    )
+    .all(epic.id) as { name: string; version_no: number }[];
+  const spec = docs.find((d) => d.name === 'spec.md');
+  const plan = docs.find((d) => d.name === 'plan.md');
+  const openQuestions = (
+    db.sqlite
+      .prepare(
+        `SELECT count(*) AS n FROM questions WHERE item_id = ?
+         AND answered_at IS NULL AND withdrawn_at IS NULL`,
+      )
+      .get(epic.id) as { n: number }
+  ).n;
+  const tickets = db.sqlite
+    .prepare(
+      `SELECT id, title, status, version FROM items WHERE epic_id = ?
+       AND archived_at IS NULL AND status <> 'canceled' AND type <> 'Epic'
+       ORDER BY id`,
+    )
+    .all(epic.id) as { id: string; title: string; status: string; version: number }[];
+  const unshaped = tickets.filter((t) => t.status === 'inbox' || shapingMissing(db, t.id).length);
+  const notReady = tickets.filter((t) => t.status === 'inbox' || t.status === 'planning');
+  const breakdownDone = !!plan && tickets.length > 0 && unshaped.length === 0;
+  const readiness = latestReadiness(db, epic.id);
+  const noteSeq =
+    (
+      db.sqlite
+        .prepare(`SELECT max(note_event_seq) AS seq FROM readiness_results WHERE note_item_id = ?`)
+        .get(epic.id) as { seq: number | null }
+    ).seq ?? 0;
+  const planningChange =
+    (
+      db.sqlite
+        .prepare(
+          `SELECT max(seq) AS seq FROM events WHERE item_id = ? AND
+         (type = 'document.added' OR type IN ('question.asked', 'question.answered', 'question.withdrawn'))`,
+        )
+        .get(epic.id) as { seq: number | null }
+    ).seq ?? 0;
+  const checker = db.sqlite
+    .prepare(
+      `SELECT child.item_id, child.is_lead, child.session_id AS checker_session,
+              parent.session_id AS producer_session
+       FROM readiness_results result
+       LEFT JOIN runs child ON child.id = result.run_id
+       LEFT JOIN runs parent ON parent.id = child.parent_run_id
+       WHERE result.note_item_id = ? ORDER BY coalesce(result.note_event_seq, 0) DESC,
+         result.created_at DESC, result.id DESC LIMIT 1`,
+    )
+    .get(epic.id) as
+    | {
+        item_id: string | null;
+        is_lead: number | null;
+        checker_session: string | null;
+        producer_session: string | null;
+      }
+    | undefined;
+  const independent =
+    checker?.item_id === epic.id &&
+    checker.is_lead === 0 &&
+    !!checker.checker_session &&
+    !!checker.producer_session &&
+    checker.checker_session !== checker.producer_session;
+  const coversAll =
+    readiness?.result === 'pass' &&
+    readiness.tickets.length === tickets.length &&
+    tickets.every((t) => readiness.tickets.some((r) => r.id === t.id && r.current));
+  const verificationDone =
+    !!spec &&
+    openQuestions === 0 &&
+    breakdownDone &&
+    !!readiness &&
+    coversAll &&
+    independent &&
+    noteSeq > planningChange &&
+    notReady.length === 0;
+  const facts = [
+    {
+      key: 'clarified_spec',
+      done: !!spec && openQuestions === 0,
+      blocked: openQuestions > 0,
+      evidence: spec
+        ? `spec.md v${spec.version_no}; ${openQuestions === 0 ? 'no open owner questions' : `${openQuestions} open owner question${openQuestions === 1 ? '' : 's'}`}`
+        : 'spec.md is missing',
+    },
+    {
+      key: 'technical_plan',
+      done: !!plan,
+      blocked: false,
+      evidence: plan ? `plan.md v${plan.version_no}` : 'plan.md is missing',
+    },
+    {
+      key: 'ticket_breakdown',
+      done: breakdownDone,
+      blocked: false,
+      evidence: !plan
+        ? 'Waiting for plan.md'
+        : tickets.length === 0
+          ? 'No tickets yet'
+          : unshaped.length
+            ? `${tickets.length} tickets; unshaped: ${unshaped.map((t) => t.id).join(', ')}`
+            : `${tickets.length} shaped tickets`,
+    },
+    {
+      key: 'verification',
+      done: verificationDone,
+      blocked: !!readiness && !verificationDone,
+      evidence: !readiness
+        ? 'No readiness check recorded'
+        : verificationDone
+          ? `Passed by ${readiness.label} for all ${tickets.length} current tickets`
+          : readiness.result === 'gaps'
+            ? `Gaps found by ${readiness.label}`
+            : notReady.length
+              ? `Tickets not Ready: ${notReady.map((t) => t.id).join(', ')}`
+              : 'Readiness pass needs an independent verifier and must cover every current ticket and document',
+    },
+  ] as const;
+  const first = facts.findIndex((f) => !f.done);
+  const active = db.sqlite
+    .prepare(
+      `SELECT label, client FROM runs WHERE item_id = ? AND is_lead = 0
+       AND state IN ('open', 'needs_input', 'parked') ORDER BY created_at DESC, id DESC LIMIT 1`,
+    )
+    .get(epic.id) as { label: string | null; client: string } | undefined;
+  return facts.map((f, i) => ({
+    key: f.key,
+    title: PLANNING_TITLES[f.key],
+    state: f.done ? 'done' : i === first ? (f.blocked ? 'blocked' : 'current') : 'todo',
+    evidence: f.evidence,
+    by: i === first ? (active?.label ?? active?.client ?? null) : null,
+  }));
+}
+
+/** The owner cannot Ready an epic until its four computed planning steps pass. */
+export function assertEpicPlanningReady(w: WriteContext, epic: ItemRow): void {
+  const steps = planningStepsOf(w.db, epic);
+  const incomplete = steps.find((step) => step.state !== 'done');
+  if (!incomplete) return;
+  const unready = w.db.sqlite
+    .prepare(
+      `SELECT id, status FROM items WHERE epic_id = ? AND archived_at IS NULL
+       AND status IN ('inbox', 'planning') ORDER BY id`,
+    )
+    .all(epic.id) as { id: string; status: string }[];
+  throw new ToolError(
+    'validation',
+    `${epic.id} cannot move to Ready: ${incomplete.title} is incomplete (${incomplete.evidence}).${unready.length ? ` Tickets still in Inbox or Planning: ${unready.map((t) => `${t.id} (${t.status})`).join(', ')}.` : ''}`,
+    { details: { step: incomplete.key, evidence: incomplete.evidence, unready_tickets: unready } },
+  );
 }
 
 /** `epic_planning` on an epic's item detail; undefined for any other item or a canceled epic. */
@@ -194,6 +368,7 @@ export function epicPlanningOf(db: Db, row: ItemRow): EpicPlanning | undefined {
     request,
     can_request: plannable && !lead && !waits,
     readiness: latestReadiness(db, row.id),
+    steps: planningStepsOf(db, row),
     tickets: { ready: counts.ready, total: counts.total },
   };
 }
