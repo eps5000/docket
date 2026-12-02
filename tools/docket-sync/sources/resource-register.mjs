@@ -778,13 +778,13 @@ export function createOrcaHost({
       const instance = reply.result?.worktree?.identity?.instanceId;
       return instance && (!ledger?.instance_id || instance === ledger.instance_id) ? reply : null;
     },
-    async startWorker(_key, { from, task, worktree, agent, specFile }) {
+    async startWorker(_key, { from, task, worktree, agent, briefFile }) {
       if (
         !TOKEN.test(task) ||
         !/^[a-z][a-z0-9_-]{1,39}$/.test(agent) ||
         !/^wt2:local:[A-Za-z0-9_-]+$/.test(worktree) ||
         !from ||
-        !(await confined(root, specFile, fs))
+        !(await confined(root, briefFile, fs))
       )
         throw Object.assign(problem('worker_request_invalid'), { noEffect: true });
       const reply = await orca(
@@ -801,8 +801,6 @@ export function createOrcaHost({
           `identity:${worktree}`,
           '--agent',
           agent,
-          '--spec-file',
-          specFile,
           '--json',
           '--full',
         ],

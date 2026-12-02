@@ -19,7 +19,7 @@ import {
 } from './sources/resource-register.mjs';
 
 export const usage =
-  'Usage: node tools/docket-sync/managed-dispatch.mjs --item DKT-204 --run run_... --request-key req_... --repo-id <Orca repo ID> --repo-path <absolute path> --root <approved worktree root> --root-alias <token> --from <Orca coordinator handle> --task <Orca task ID> --agent <agent> --spec-file <absolute path> [--lease-seconds 3600]';
+  'Usage: node tools/docket-sync/managed-dispatch.mjs --item DKT-204 --run run_... --request-key req_... --repo-id <Orca repo ID> --repo-path <absolute path> --root <approved worktree root> --root-alias <token> --from <Orca coordinator handle> --task <existing Orca task ID> --agent <agent> --brief-file <absolute path> [--lease-seconds 3600]';
 
 const token = /^[A-Za-z0-9_-]{8,100}$/;
 const digest = (value) => createHash('sha256').update(value).digest('hex');
@@ -50,7 +50,7 @@ export function parseArgs(args) {
     '--from',
     '--task',
     '--agent',
-    '--spec-file',
+    '--brief-file',
     '--lease-seconds',
   ]);
   if (Object.keys(values).some((key) => !allowed.has(key))) throw hold('invalid_arguments');
@@ -65,7 +65,7 @@ export function parseArgs(args) {
     from: values['--from'],
     task: values['--task'],
     agent: values['--agent'],
-    specFile: values['--spec-file'],
+    briefFile: values['--brief-file'],
     leaseSeconds: Number(values['--lease-seconds'] ?? 3600),
   };
   if (
@@ -76,7 +76,7 @@ export function parseArgs(args) {
     !/^[a-z][a-z0-9_-]{1,39}$/.test(input.agent ?? '') ||
     !input.from ||
     input.from.length > 200 ||
-    ![input.root, input.repoPath, input.specFile].every(
+    ![input.root, input.repoPath, input.briefFile].every(
       (v) => typeof v === 'string' && isAbsolute(v),
     ) ||
     !Number.isInteger(input.leaseSeconds) ||
@@ -91,7 +91,7 @@ export function parseArgs(args) {
 export async function managedDispatch(input, { docket, ledger, host, readSpec = readFile }) {
   let spec;
   try {
-    spec = await readSpec(input.specFile, 'utf8');
+    spec = await readSpec(input.briefFile, 'utf8');
   } catch {
     throw hold('spec_unreadable');
   }
@@ -158,7 +158,7 @@ export async function managedDispatch(input, { docket, ledger, host, readSpec = 
     from: input.from,
     task: input.task,
     agent: input.agent,
-    specFile: input.specFile,
+    briefFile: input.briefFile,
     worktree: `wt2:${host.hostId}:${tree.identity.instance}`,
   };
   const worker = await captureOrcaWorker({
@@ -225,8 +225,6 @@ export function capabilityFallback(input, reason = 'orca_dispatch_host_capabilit
       `id:${input.repoId}`,
       '--agent',
       input.agent,
-      '--spec-file',
-      input.specFile,
     ],
   };
 }
