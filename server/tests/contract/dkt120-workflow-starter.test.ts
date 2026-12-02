@@ -28,6 +28,10 @@ const retainedRules: [string, RegExp][] = [
     'legacy release',
     /\*\*Legacy Release ticket:\*\*.*journeys.*deploy.*smoke.*New epics release on themselves/,
   ],
+  [
+    'existing planning tickets',
+    /\*\*Existing planning tickets:\*\*.*Done and canceled.*history.*Inbox or Planning epic.*epic_not_ready.*producer.*epic.*cancels a pure planning ticket.*planning moved to the epic \(DKT-151\)/,
+  ],
   ['criteria ownership', /\*\*Acceptance criteria\*\*.*finishable.*deploy or switch.*known gap/],
   ['agent checks', /\*\*Agent checks\*\*.*verifiable.*evidence/],
   [
