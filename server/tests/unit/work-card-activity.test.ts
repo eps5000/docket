@@ -333,6 +333,7 @@ describe('the state matrix on Work, Map and item detail', () => {
       .children.find((i) => i.id === 'RCP-17')!;
     const facts = activityFactsOf(read.db, d.server.runtime.config, read.now, [item]);
     const started = new Date(d.clock.now().getTime() - minutes(4)).toISOString();
+    const jobsObserved = new Date(d.clock.now().getTime() - minutes(3)).toISOString();
     const github: CardGithub = {
       item_id: 'RCP-17',
       repo: 'acme/web',
@@ -349,7 +350,14 @@ describe('the state matrix on Work, Map and item detail', () => {
           status: 'pending',
           started_at: started,
           observed_at: read.now,
-          jobs: { total: 12, completed: 3, running: 2, partial: false, names: ['build', 'test'] },
+          jobs: {
+            total: 12,
+            completed: 3,
+            running: 2,
+            partial: false,
+            names: ['build', 'test'],
+            observed_at: jobsObserved,
+          },
         },
       ],
     };
@@ -361,7 +369,12 @@ describe('the state matrix on Work, Map and item detail', () => {
     expect(expected).toMatchObject({
       kind: 'waiting',
       live: false,
-      line1: { text: 'PR CI pending · 3/12 jobs', age: started },
+      line1: {
+        text: 'PR CI pending · 3/12 jobs',
+        age: started,
+        segments: ['PR CI pending', '3/12 jobs'],
+      },
+      line2: expect.arrayContaining([{ text: 'jobs checked', age: jobsObserved }]),
     });
     expect(expected!.details).toEqual(
       expect.arrayContaining([
@@ -372,6 +385,7 @@ describe('the state matrix on Work, Map and item detail', () => {
         expect.objectContaining({
           label: 'CI jobs',
           text: expect.stringContaining('running: build, test'),
+          at: jobsObserved,
         }),
       ]),
     );

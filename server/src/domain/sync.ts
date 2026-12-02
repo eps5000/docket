@@ -677,8 +677,11 @@ const githubHandler: SyncHandler<GithubRecord> = {
         const jobsObservedAt: CiSnapshot['jobs_observed_at'] = {};
         const workflowRuns = [...phases.values()].map((run) => {
           if (run.jobs) {
-            jobsObservedAt[run.phase] = now;
-            return run;
+            jobsObservedAt[run.phase] = run.jobs.observed_at ?? now;
+            return {
+              ...run,
+              jobs: { ...run.jobs, observed_at: jobsObservedAt[run.phase] },
+            };
           }
           const old =
             prior?.head_sha === record.head_sha && prior.merged_sha === (record.merged_sha ?? null)

@@ -232,7 +232,7 @@ describe('ingest', () => {
         observed_at: at,
         started_at: at,
         completed_at: at,
-        jobs: { total: 2, completed: 2, running: 0, partial: false, names: [] },
+        jobs: { total: 2, completed: 2, running: 0, partial: false, names: [], observed_at: at },
       },
       {
         phase: 'main' as const,
@@ -242,7 +242,14 @@ describe('ingest', () => {
         status: 'pending' as const,
         observed_at: at,
         started_at: at,
-        jobs: { total: 12, completed: 3, running: 2, partial: false, names: ['build', 'browser'] },
+        jobs: {
+          total: 12,
+          completed: 3,
+          running: 2,
+          partial: false,
+          names: ['build', 'browser'],
+          observed_at: at,
+        },
       },
       {
         phase: 'combined' as const,
@@ -335,14 +342,24 @@ describe('ingest', () => {
           head_sha: head,
           status: 'pending',
           observed_at: d.clock.now().toISOString(),
-          jobs: { total: 4, completed: 1, running: 2, partial: false, names: ['build'] },
+          jobs: {
+            total: 4,
+            completed: 1,
+            running: 2,
+            partial: false,
+            names: ['build'],
+            observed_at: d.clock.now().toISOString(),
+          },
         },
       ],
     });
     const refresh = (record: typeof first) => {
       const at = d.clock.now().toISOString();
       ingest([
-        record,
+        {
+          ...record,
+          workflow_runs: record.workflow_runs?.map((run) => ({ ...run, observed_at: at })),
+        },
         { key: `repo:${REPO}`, kind: 'repo', repo: REPO, ok: true, error: null, at },
       ]);
     };
@@ -355,6 +372,10 @@ describe('ingest', () => {
     d.clock.advance(minutes(5));
     refresh(withoutJobs);
     expect(panel(id).primary[0]?.workflow_runs?.[0]?.jobs).toEqual(exact.jobs);
+    expect(panel(id).primary[0]?.workflow_runs?.[0]?.observed_at).toBe(d.clock.now().toISOString());
+    expect(panel(id).primary[0]?.workflow_runs?.[0]?.jobs?.observed_at).toBe(
+      exact.jobs?.observed_at,
+    );
     d.clock.advance(minutes(11));
     refresh(withoutJobs);
     expect(panel(id).primary[0]?.workflow_runs?.[0]?.jobs).toBeUndefined();

@@ -103,6 +103,41 @@ function LocationProbe() {
 }
 
 describe('live Work and Epic cards', () => {
+  it('labels retained CI jobs with their own read time beside the newer run observation', () => {
+    const base = ticket();
+    const github = base.github!;
+    const run = github.workflow_runs[0]!;
+    show(
+      <TicketCard
+        item={ticket({
+          github: {
+            ...github,
+            workflow_runs: [
+              {
+                ...run,
+                status: 'pending',
+                observed_at: '2026-11-28T05:00:00Z',
+                jobs: {
+                  total: 12,
+                  completed: 3,
+                  running: 2,
+                  partial: false,
+                  names: ['build'],
+                  observed_at: '2026-11-28T04:50:00Z',
+                },
+              },
+            ],
+          },
+        })}
+      />,
+    );
+    expect(
+      screen.getByRole('link', {
+        name: /jobs checked 2026-11-28T04:50:00Z · last observed 2026-11-28T05:00:00Z/,
+      }),
+    ).toBeTruthy();
+  });
+
   it('keeps the primary item link separate from keyboard-reachable exact CI links', async () => {
     const { container } = show(<TicketCard item={ticket()} />);
     const user = userEvent.setup();

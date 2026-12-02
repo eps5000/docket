@@ -9,6 +9,7 @@ useSeededContainer();
 const out = process.env.DOCKET_E2E_SCREENSHOTS;
 const seen = new Date().toISOString();
 const started = new Date(Date.now() - 12 * 60_000).toISOString();
+const jobsSeen = new Date(Date.now() - 3 * 60_000).toISOString();
 const run: GithubWorkflowRun = {
   phase: 'pr_head',
   run_id: 9001,
@@ -17,7 +18,14 @@ const run: GithubWorkflowRun = {
   status: 'pending',
   observed_at: seen,
   started_at: started,
-  jobs: { total: 12, completed: 3, running: 2, partial: false, names: ['build', 'browser'] },
+  jobs: {
+    total: 12,
+    completed: 3,
+    running: 2,
+    partial: false,
+    names: ['build', 'browser'],
+    observed_at: jobsSeen,
+  },
 };
 const cases = [
   ['RCP-17', 'PR CI pending · 3/12 jobs', run, false],
@@ -41,9 +49,14 @@ const ci = (id: string) => {
   const activity: CardActivity = {
     kind: 'waiting',
     live: false,
-    line1: { text: phrase, ...(exact && !stale ? { age: started } : {}) },
+    line1: {
+      text: phrase,
+      ...(phrase.startsWith('PR CI ') ? { segments: phrase.split(' · ') } : {}),
+      ...(exact && !stale ? { age: started } : {}),
+    },
     line2: [
       { text: stale ? 'GitHub out of date' : 'GitHub', age: seen },
+      ...(exact?.jobs && !stale ? [{ text: 'jobs checked', age: jobsSeen }] : []),
       { text: 'check-in', clock: new Date(Date.now() + 8 * 60_000).toISOString() },
     ],
     details: [
@@ -65,7 +78,7 @@ const ci = (id: string) => {
               text: exact?.jobs
                 ? '3/12 completed, 2 running; running: build, browser'
                 : 'Job details unavailable',
-              at: seen,
+              at: exact?.jobs?.observed_at ?? seen,
             },
           ]
         : []),
@@ -124,7 +137,7 @@ test('exact CI states agree on Work, Map and detail in light and dark', async ({
   }
   await expect(
     page.locator('.tcw:has(a.tcard[data-item="RCP-17"]) [data-ci-phase="pr_head"]'),
-  ).toContainText('elapsed');
+  ).toContainText(`jobs checked ${jobsSeen} · last observed ${seen}`);
   const staleCard = page.locator('.tcw:has(a.tcard[data-item="RCP-19"])');
   await staleCard.getByRole('button', { name: 'Details: evidence for RCP-19' }).click();
   await expect(

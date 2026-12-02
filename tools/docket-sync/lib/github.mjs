@@ -464,7 +464,7 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
         const page = await gh.workflowJobs(pr.repo, exact.run_id, exact.attempt, signal);
         const jobs = jobSummary(page, exact);
         if (jobs) {
-          exact.jobs = jobs;
+          exact.jobs = { ...jobs, observed_at: at };
           if (
             exact.status !== 'pending' &&
             !jobs.partial &&

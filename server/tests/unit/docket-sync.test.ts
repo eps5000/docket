@@ -355,7 +355,7 @@ describe('reading GitHub', () => {
     expect(result.state.next_ci_offset).toBe(2);
     expect(
       result.records.find((r: { key: string }) => r.key === 'acme/web#1').workflow_runs[0].jobs,
-    ).toMatchObject({ running: 1, names: ['build'] });
+    ).toMatchObject({ running: 1, names: ['build'], observed_at: new Date(NOW).toISOString() });
     expect(
       result.records.find((r: { key: string }) => r.key === 'acme/web#3').workflow_runs[0].jobs,
     ).toBeUndefined();

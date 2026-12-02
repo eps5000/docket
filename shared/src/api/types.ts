@@ -109,6 +109,8 @@ export const cardActivityPartSchema = z.object({
   text: z.string(),
   age: z.string().optional(),
   clock: z.string().optional(),
+  /** Whole layout pieces supplied by the server when one phrase may be shortened. */
+  segments: z.array(z.string()).max(3).optional(),
 });
 export type CardActivityPart = z.infer<typeof cardActivityPartSchema>;
 
@@ -153,6 +155,8 @@ export const githubWorkflowRunSchema = z.strictObject({
       running: z.number().int().nonnegative().max(100),
       partial: z.boolean(),
       names: z.array(z.string().max(80)).max(6),
+      /** When this attempt's job page was actually read, separate from the run observation. */
+      observed_at: z.iso.datetime({ offset: true }).optional(),
       started_at: z.iso.datetime({ offset: true }).optional(),
       completed_at: z.iso.datetime({ offset: true }).optional(),
     })

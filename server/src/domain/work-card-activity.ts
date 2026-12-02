@@ -304,7 +304,7 @@ function githubDetails(github: CardGithub | null | undefined): Detail[] {
       text: run.jobs
         ? `${run.jobs.completed}/${run.jobs.total} completed, ${run.jobs.running} running${run.jobs.partial ? '; partial page' : ''}${run.jobs.names.length ? `; running: ${run.jobs.names.join(', ')}` : ''}`
         : 'Job details unavailable',
-      at: run.observed_at,
+      at: run.jobs?.observed_at ?? run.observed_at,
     });
   }
   return details;
@@ -316,11 +316,13 @@ function ciLine(github: CardGithub | null | undefined): CardActivityPart | null 
   const phase = github.state === 'merged' ? 'main' : 'pr_head';
   const run = github.workflow_runs.find((entry) => entry.phase === phase);
   if (!run) return { text: 'Exact CI run unknown' };
+  const prefix = `${phase === 'main' ? 'Main' : 'PR'} CI ${run.status}`;
   const count = run.jobs
-    ? ` · ${run.jobs.completed}/${run.jobs.total} jobs${run.jobs.partial ? ' (partial)' : ''}`
-    : ' · jobs unavailable';
+    ? `${run.jobs.completed}/${run.jobs.total} jobs${run.jobs.partial ? ' (partial)' : ''}`
+    : 'jobs unavailable';
   return {
-    text: `${phase === 'main' ? 'Main' : 'PR'} CI ${run.status}${count}`,
+    text: `${prefix} · ${count}`,
+    segments: [prefix, count],
     ...(run.status === 'pending' && run.started_at ? { age: run.started_at } : {}),
   };
 }
@@ -648,6 +650,12 @@ export function cardActivityOf(
   if (current.state === 'expected_wait' && current.phase) {
     const handoff = current.phase === 'handoff';
     const exactCi = current.phase === 'ci' ? ciLine(github) : null;
+    const ciRun =
+      current.phase === 'ci' && !github?.stale
+        ? github?.workflow_runs.find(
+            (run) => run.phase === (github.state === 'merged' ? 'main' : 'pr_head'),
+          )
+        : undefined;
     const source =
       current.phase === 'ci' && gh
         ? { text: 'GitHub', age: gh }
@@ -663,6 +671,9 @@ export function cardActivityOf(
       },
       [
         source,
+        ciRun?.jobs
+          ? { text: 'jobs checked', age: ciRun.jobs.observed_at ?? ciRun.observed_at }
+          : null,
         current.due_at
           ? { text: handoff ? 'pickup' : 'check-in', clock: current.due_at }
           : current.next_actor

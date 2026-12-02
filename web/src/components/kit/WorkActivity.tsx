@@ -20,10 +20,11 @@ function partText(part: CardActivityPart, now: Date): string {
  * segment that doesn't fit drops whole, and Details still lists it.
  */
 function Lines({ activity, now }: { activity: CardActivity; now: Date }) {
-  // The server's middle dots delimit whole layout segments on every reading.
-  // A narrow map hides whole segments while Details retains the full text.
+  // Only a server-provided split can shorten a phrase on a narrow map.
   const line1 = [
-    ...activity.line1.text.split(' · ').map((part, i) => `${i ? '· ' : ''}${part}`),
+    ...(activity.line1.segments ?? [activity.line1.text]).map((part, i) =>
+      i ? `· ${part}` : part,
+    ),
     activity.line1.age ? `· ${formatAge(activity.line1.age, now)}` : null,
   ].filter((t): t is string => t !== null);
   const line2 = activity.line2.map((part, i) => `${i > 0 ? '· ' : ''}${partText(part, now)}`);
@@ -253,7 +254,7 @@ export function CiPhases({
         const elapsed =
           started && run?.status === 'pending' ? ` · elapsed ${formatAge(started, now)}` : '';
         const jobs = run?.jobs
-          ? ` · ${run.jobs.completed}/${run.jobs.total} jobs completed, ${run.jobs.running} running${run.jobs.partial ? ' (partial)' : ''}`
+          ? ` · ${run.jobs.completed}/${run.jobs.total} jobs completed, ${run.jobs.running} running${run.jobs.partial ? ' (partial)' : ''} · jobs checked ${run.jobs.observed_at ?? run.observed_at}`
           : ' · jobs unavailable';
         return (
           <span key={phase} className="wa-ci-phase" data-ci-phase={phase}>
