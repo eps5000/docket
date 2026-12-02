@@ -1720,6 +1720,11 @@ export function createViewsService(deps: ServiceDeps): ViewsService {
       const view = needsYou(r, 'all');
       return {
         server_version: APP_VERSION,
+        sync_capabilities: {
+          github_workflow_details: true,
+          github_delivery_ci: false, // DKT-168 enables this with its grouped record contract.
+          usage_run_metadata: true,
+        },
         server_time: r.now,
         projects,
         labels,

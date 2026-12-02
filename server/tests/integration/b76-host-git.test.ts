@@ -601,7 +601,7 @@ describe('the helper’s git source, by itself', () => {
       store,
       log: () => {},
     });
-    expect(await runner.runSource({ ...gitSource }, { force: true })).toBe('unknown');
+    expect(await runner.runSource({ ...gitSource }, { force: true })).toBe('unavailable');
     expect(collected).toBe(0);
     expect(posts).toEqual([]);
   });
