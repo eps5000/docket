@@ -17,6 +17,199 @@ const event = (seq: number, item_id: string, at: string, type: string, data: obj
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 30, 12, minute)).toISOString();
 
 describe('DKT-138 controlled Gameflow window', () => {
+  it('extends the Gameflow sample with exact linked PR and CI attempt cohorts', async () => {
+    const now = '2026-12-02T00:00:00.000Z';
+    const d = startDomain({ seed: false, now: new Date(now) });
+    try {
+      addProject(d, 'GF');
+      const tickets = [1, 2].map(
+        (n) =>
+          d.write(OWNER_ACTOR, (w, s) =>
+            s.items.create(w, {
+              project: 'GF',
+              type: 'Task',
+              title: `Sample ${n}`,
+              priority: 2,
+              status: 'planning',
+            }),
+          ).id,
+      );
+      const t = (minute: number) => new Date(Date.UTC(2026, 11, 1, 12, minute)).toISOString();
+      d.sql
+        .prepare('INSERT INTO settings (key,value,created_at,updated_at) VALUES (?,?,?,?)')
+        .run('github_connection', JSON.stringify({ enabled: true }), now, now);
+      d.sql
+        .prepare(
+          'INSERT INTO project_git (project_key,github_repo,branch_rule,created_at,updated_at) VALUES (?,?,?,?,?)',
+        )
+        .run('GF', 'acme/gameflow', 'warn', now, now);
+      const pr = d.sql.prepare(`INSERT INTO github_prs
+        (id,repo,number,title,head_branch,state,draft,head_sha,merged_at,ci,opened_at,remote_updated_at,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+      const link = d.sql.prepare(`INSERT INTO github_pr_links
+        (id,pr_id,item_id,kind,created_at,updated_at) VALUES (?,?,?,?,?,?)`);
+      const head = 'a'.repeat(40);
+      for (const [number, state, opened, merged] of [
+        [1, 'merged', 0, 20],
+        [2, 'open', 5, null],
+        [3, 'closed', 7, null],
+        [4, 'open', 8, null],
+      ] as const) {
+        const id = `acme/gameflow#${number}`;
+        pr.run(
+          id,
+          'acme/gameflow',
+          number,
+          `PR ${number}`,
+          `dev/GF-${number}`,
+          state,
+          0,
+          head,
+          merged === null ? null : t(merged),
+          'pending',
+          t(opened),
+          state === 'closed' ? t(10) : now,
+          now,
+          now,
+        );
+        link.run(`${id}|${tickets[0]}`, id, tickets[0], 'primary', now, now);
+      }
+      link.run(`acme/gameflow#1|${tickets[1]}`, 'acme/gameflow#1', tickets[1], 'related', now, now);
+      const fact = (
+        run: number,
+        attempt: number,
+        outcome: string,
+        terminal: number | null,
+        created: number | null,
+        first: number | null,
+        last: number | null,
+        complete = true,
+      ) => ({
+        phase: 'pr_head',
+        run_id: run,
+        attempt,
+        head_sha: head,
+        outcome,
+        observed_at: now,
+        ...(terminal === null ? {} : { terminal_at: t(terminal) }),
+        ...(created === null ? {} : { created_at: t(created) }),
+        jobs_complete: complete,
+        jobs_observed_at: now,
+        ...(first === null ? {} : { first_job_started_at: t(first) }),
+        ...(last === null ? {} : { last_job_completed_at: t(last) }),
+      });
+      const snapshot = (attempts: object[], missing = 'none') => ({
+        head_sha: head,
+        merged_sha: null,
+        attempts,
+        missing,
+        observed_at: now,
+      });
+      const detail = {
+        repos: { 'acme/gameflow': { last_sync_at: now, error: null } },
+        delivery_ci_by_pr: {
+          'acme/gameflow#1': snapshot(
+            [fact(101, 1, 'failed', 12, 1, 2, 11), fact(101, 2, 'passed', 18, null, 15, 17)],
+            'missing',
+          ), // A merge-batch PR has no individual main-phase run.
+          'acme/gameflow#2': snapshot([
+            fact(102, 1, 'pending', null, 6, 8, null, false),
+            fact(103, 1, 'skipped', 10, 7, null, null, false),
+          ]),
+          'acme/gameflow#3': snapshot([]),
+          'acme/gameflow#4': snapshot([], 'ambiguous'),
+        },
+      };
+      d.sql
+        .prepare(
+          `INSERT INTO sync_sources
+        (name,interval_ms,last_report_at,last_success_at,records_total,detail,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?)`,
+        )
+        .run('github', 300_000, now, now, 4, JSON.stringify(detail), now, now);
+      const report = d.services.delivery.get(d.read(), { project: 'GF', start: t(0), end: t(30) });
+      expect(report.pr).toMatchObject({
+        merged: { count: 1, p50_ms: 20 * 60_000, p90_ms: 20 * 60_000 },
+        open_count: 2,
+        closed_unmerged_count: 1,
+      });
+      expect(report.pr.records.find((r) => r.number === 1)?.ticket_ids).toEqual(tickets);
+      expect(report.ci).toMatchObject({
+        total_attempts: 4,
+        pending_count: 1,
+        incomplete_job_count: 0,
+        skipped_canceled_count: 1,
+        retry_count: 1,
+        failures: { failed: 1, total: 2 },
+        queue: { count: 1, p50_ms: 60_000 },
+        execution: { count: 2, p50_ms: 2 * 60_000, p90_ms: 9 * 60_000 },
+        wall: { count: 1, p50_ms: 10 * 60_000 },
+      });
+      expect(report.ci.missing_sources).toContainEqual(
+        expect.objectContaining({
+          number: 4,
+          reason: 'Ambiguous exact workflow association',
+        }),
+      );
+      expect(report.ci.missing_sources.some((gap) => gap.number === 1 || gap.number === 3)).toBe(
+        false,
+      );
+      const laterWindow = d.services.delivery.get(d.read(), {
+        project: 'GF',
+        start: t(30),
+        end: t(60),
+      });
+      expect(laterWindow.pr.closed_unmerged_count).toBe(0);
+      expect(laterWindow.pr.records.some((row) => row.number === 3)).toBe(false);
+      expect(laterWindow.ci.missing_sources.some((gap) => gap.number === 3)).toBe(false);
+      expect(report.ci.records.find((r) => r.attempt === 2)?.queue_ms).toBeNull();
+      d.sql.prepare("UPDATE github_prs SET state='merged',merged_at=? WHERE number=2").run(t(40));
+      const mergedLater = d.services.delivery.get(d.read(), {
+        project: 'GF',
+        start: t(0),
+        end: t(30),
+      });
+      expect(mergedLater.pr.open_count).toBe(2);
+      expect(mergedLater.pr.records.find((r) => r.number === 2)).toMatchObject({
+        censored: true,
+        duration_ms: null,
+      });
+      d.sql.prepare("UPDATE github_prs SET state='open',merged_at=NULL WHERE number=2").run();
+      d.sql.prepare('UPDATE github_prs SET head_sha=? WHERE number=1').run('abc1234');
+      const shortHead = d.services.delivery.get(d.read(), {
+        project: 'GF',
+        start: t(0),
+        end: t(30),
+      });
+      expect(shortHead.pr).toMatchObject({ merged: { count: 0 }, missing_head_count: 1 });
+      expect(shortHead.ci.records.some((r) => r.run_id === 101)).toBe(false);
+      d.sql.prepare('UPDATE github_prs SET head_sha=? WHERE number=1').run(head);
+      detail.delivery_ci_by_pr['acme/gameflow#2'] = snapshot([
+        fact(101, 1, 'failed', 12, 1, 2, 11),
+      ]);
+      d.sql
+        .prepare("UPDATE sync_sources SET detail=? WHERE name='github'")
+        .run(JSON.stringify(detail));
+      const sharedRun = d.services.delivery.get(d.read(), {
+        project: 'GF',
+        start: t(0),
+        end: t(30),
+      });
+      expect(sharedRun.ci.records.some((r) => r.run_id === 101 && r.attempt === 1)).toBe(false);
+      expect(sharedRun.ci.missing_sources).toContainEqual(
+        expect.objectContaining({
+          reason: 'Ambiguous shared workflow run 101 attempt 1',
+        }),
+      );
+      d.sql.prepare("UPDATE sync_sources SET last_success_at=? WHERE name='github'").run(t(0));
+      expect(
+        d.services.delivery.get(d.read(), { project: 'GF', start: t(0), end: t(30) }).pr.source
+          .state,
+      ).toBe('partial');
+    } finally {
+      await d.cleanup();
+    }
+  });
   it('counts reopenings as separate completed attempts and keeps open attempts censored', () => {
     const status = (seq: number, minute: number, old: string, next: string) =>
       event(seq, 'GF-1', at(minute), 'item.status_changed', { status: { old, new: next } });
