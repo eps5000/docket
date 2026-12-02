@@ -59,7 +59,7 @@ export function cleanupTargets(
     .prepare(
       `
     SELECT r.id AS run_id, r.item_id, r.orchestrator, r.workspace,
-           r.updated_at AS run_ended_at, i.closed_at, p.repo_path, p.main_branch
+           r.last_signal_at AS run_ended_at, i.closed_at, p.repo_path, p.main_branch
     FROM runs r JOIN items i ON i.id = r.item_id
     JOIN projects p ON p.key = i.project_key
     WHERE i.status = 'done' AND i.archived_at IS NULL
@@ -96,62 +96,36 @@ export function cleanupTargets(
 }
 
 export interface CleanupDetail {
-  rows: Record<string, ResourceCleanupRecord & { resources?: CleanupResource[] }>;
+  rows: Record<string, ResourceCleanupRecord & { resources: CleanupResource[] }>;
 }
 
 export interface CleanupResource {
   kind: 'worker' | 'process' | 'worktree' | 'folder';
   name: string;
+  state: 'released' | 'present' | 'absent' | 'unknown';
+  pid?: number;
+  started_at?: string;
   next: string;
 }
 
 /** Store explicit resource names and next actions for producer triage and DKT-169. */
 export function cleanupResources(
-  target: CleanupTarget,
+  _target: CleanupTarget,
   record: ResourceCleanupRecord,
 ): CleanupResource[] {
-  const path = target.path || '(missing worktree path)';
-  const dispatch = record.dispatch_id ?? '(unknown dispatch)';
-  const candidates = record.candidates?.length
-    ? `; candidates ${record.candidates.join(', ')}${(record.candidate_count ?? 0) > record.candidates.length ? ` +${record.candidate_count! - record.candidates.length} more` : ''}`
-    : '';
-  const done = new Set(record.actions ?? []);
-  const clean = record.state === 'clean';
-  return [
-    {
-      kind: 'worker',
-      name: `${dispatch}${candidates}`,
-      next:
-        clean || done.has('worker_released')
-          ? 'released'
-          : 'verify exact custody and release, or triage ambiguous dispatches',
-    },
-    {
-      kind: 'process',
-      name: path,
-      next: clean
-        ? 'verified absent'
-        : record.reason === 'descendant_stop_needs_custody'
-          ? 'establish a no-send window before stopping proven descendants'
-          : 'verify parentage and triage any remaining process',
-    },
-    {
-      kind: 'worktree',
-      name: path,
-      next:
-        clean || done.has('worktree_removed')
-          ? 'removed'
-          : 'verify clean pushed merged state, then remove without force',
-    },
-    {
-      kind: 'folder',
-      name: path,
-      next:
-        clean || done.has('folder_removed')
-          ? 'removed'
-          : 'classify artifact-only contents and remove inside the root',
-    },
-  ];
+  return record.resources.map((resource) => ({
+    ...resource,
+    next:
+      resource.state === 'absent' || resource.state === 'released'
+        ? 'verified clear'
+        : resource.kind === 'worker'
+          ? `verify exact custody and release, or triage dispatch candidates${record.candidates?.length ? ` ${record.candidates.join(', ')}` : ''}`
+          : resource.kind === 'process'
+            ? 'prove parentage through DKT-175; triage unknown candidates without stopping them'
+            : resource.kind === 'worktree'
+              ? 'verify clean pushed merged state, then remove without force'
+              : 'classify artifact contents and remove inside the configured root',
+  }));
 }
 
 export function cleanupDetail(db: Db): CleanupDetail {
@@ -173,6 +147,11 @@ export function currentCleanupRecord(
 ): boolean {
   const target = targets.get(record.key);
   const age = Date.parse(now) - Date.parse(record.observed_at);
+  const path = target?.path || '(missing worktree path)';
+  const worker = record.resources.find((r) => r.kind === 'worker');
+  const processes = record.resources.filter((r) => r.kind === 'process');
+  const worktree = record.resources.find((r) => r.kind === 'worktree');
+  const folders = record.resources.filter((r) => r.kind === 'folder');
   return (
     !!target &&
     target.item_id === record.item_id &&
@@ -183,6 +162,23 @@ export function currentCleanupRecord(
       (target.dispatch_id === null && record.state === 'triage' && record.dispatch_id === null)) &&
     age >= -5_000 &&
     age <= 5 * 60_000 &&
+    worker?.name === (record.dispatch_id ?? '(unknown dispatch)') &&
+    processes.length > 0 &&
+    processes.every(
+      (r) => r.name === path && (r.pid === undefined) === (r.started_at === undefined),
+    ) &&
+    worktree?.name === path &&
+    folders.length > 0 &&
+    folders.every(
+      (r) =>
+        r.name === path ||
+        r.name.replaceAll('\\', '/').startsWith(`${path.replaceAll('\\', '/')}/`),
+    ) &&
+    (record.state !== 'clean' ||
+      (worker.state === 'released' &&
+        processes.every((r) => r.state === 'absent') &&
+        worktree.state === 'absent' &&
+        folders.every((r) => r.state === 'absent'))) &&
     (record.state !== 'clean' || (record.actions !== undefined && !record.reason)) &&
     (record.state !== 'triage' || !!record.reason)
   );

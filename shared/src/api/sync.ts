@@ -250,6 +250,18 @@ export const resourceCleanupRecord = z.strictObject({
     .max(5)
     .optional(),
   candidate_count: z.number().int().min(0).optional(),
+  resources: z
+    .array(
+      z.strictObject({
+        kind: z.enum(['worker', 'process', 'worktree', 'folder']),
+        name: z.string().min(1).max(1024),
+        state: z.enum(['released', 'present', 'absent', 'unknown']),
+        pid: z.number().int().positive().optional(),
+        started_at: isoTime.optional(),
+      }),
+    )
+    .min(4)
+    .max(60),
   observed_at: isoTime,
   state: z.enum(['clean', 'triage']),
   reason: z

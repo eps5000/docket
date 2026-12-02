@@ -371,7 +371,18 @@ describe('the gates before Review and Done', () => {
     const base = { key: run, item_id: a, dispatch_id: 'ctx_synthetic' };
     const post = (record: object) =>
       d.services.sync.ingest(d.server.runtime.write, 'resource-cleanup', {
-        records: [{ ...base, ...record }],
+        records: [
+          {
+            ...base,
+            resources: [
+              { kind: 'worker', name: 'ctx_synthetic', state: 'present' },
+              { kind: 'process', name: 'C:/synthetic/tree', state: 'unknown' },
+              { kind: 'worktree', name: 'C:/synthetic/tree', state: 'present' },
+              { kind: 'folder', name: 'C:/synthetic/tree', state: 'unknown' },
+            ],
+            ...record,
+          },
+        ],
         run: { ok: true, interval_ms: 180_000 },
       });
     post({ observed_at: '2026-11-24T08:00:00.000Z', state: 'triage', reason: 'dirty_worktree' });
@@ -413,6 +424,12 @@ describe('the gates before Review and Done', () => {
       observed_at: '2026-11-24T08:00:04.000Z',
       state: 'clean',
       actions: ['worker_released', 'worktree_removed'],
+      resources: [
+        { kind: 'worker', name: 'ctx_synthetic', state: 'released' },
+        { kind: 'process', name: 'C:/synthetic/tree', state: 'absent' },
+        { kind: 'worktree', name: 'C:/synthetic/tree', state: 'absent' },
+        { kind: 'folder', name: 'C:/synthetic/tree', state: 'absent' },
+      ],
     });
     expect(
       d.row<{ n: number }>(
@@ -459,6 +476,12 @@ describe('the gates before Review and Done', () => {
           observed_at: '2026-11-24T08:00:00.000Z',
           state: 'triage',
           reason: 'dispatch_no_match',
+          resources: [
+            { kind: 'worker', name: '(unknown dispatch)', state: 'unknown' },
+            { kind: 'process', name: 'C:/synthetic/tree', state: 'unknown' },
+            { kind: 'worktree', name: 'C:/synthetic/tree', state: 'unknown' },
+            { kind: 'folder', name: 'C:/synthetic/tree', state: 'unknown' },
+          ],
         },
       ],
       run: { ok: true, interval_ms: 180_000 },

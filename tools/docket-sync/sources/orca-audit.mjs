@@ -228,7 +228,7 @@ export async function suspectProcesses(path, signal, { allowMissing = false } = 
     safeLocalPath(path) || (allowMissing && !existsSync(path) && safeLocalPath(dirname(path)));
   if (!safe || process.platform !== 'win32') return { count: 0, read: false };
   const script =
-    '$a=$env:DOCKET_AUDIT_PATH.Replace("/", "\\"); $b=$a.Replace("\\", "/"); $n=@(Get-CimInstance Win32_Process | Where-Object { $c=$_.CommandLine; $c -and $_.ProcessId -ne $PID -and ($c.IndexOf($a, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $c.IndexOf($b, [StringComparison]::OrdinalIgnoreCase) -ge 0) }).Count; [Console]::Write($n)';
+    '$a=$env:DOCKET_AUDIT_PATH.Replace("/", "\\"); $b=$a.Replace("\\", "/"); $rows=@(Get-CimInstance Win32_Process | Where-Object { $c=$_.CommandLine; $c -and $_.ProcessId -ne $PID -and ($c.IndexOf($a, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $c.IndexOf($b, [StringComparison]::OrdinalIgnoreCase) -ge 0) } | ForEach-Object { @{ pid=[int]$_.ProcessId; started_at=$_.CreationDate.ToUniversalTime().ToString("o") } }); if($rows.Count -gt 50){throw "overflow"}; [Console]::Write((ConvertTo-Json -InputObject @{items=$rows} -Compress -Depth 3))';
   try {
     const output = await call(
       'powershell.exe',
@@ -237,12 +237,16 @@ export async function suspectProcesses(path, signal, { allowMissing = false } = 
       15_000,
       { DOCKET_AUDIT_PATH: path },
     );
-    const count = Number(output);
-    return Number.isInteger(count) && count >= 0 && count <= 50
-      ? { count, read: true }
-      : { count: 0, read: false };
+    const items = JSON.parse(output)?.items;
+    return Array.isArray(items) &&
+      items.length <= 50 &&
+      items.every(
+        (p) => Number.isInteger(p.pid) && p.pid > 0 && Number.isFinite(Date.parse(p.started_at)),
+      )
+      ? { count: items.length, read: true, items }
+      : { count: 0, read: false, items: [] };
   } catch {
-    return { count: 0, read: false };
+    return { count: 0, read: false, items: [] };
   }
 }
 

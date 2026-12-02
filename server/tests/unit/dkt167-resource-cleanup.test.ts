@@ -1,5 +1,5 @@
 /** Host cleanup with synthetic Orca, git and process inventories. */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -62,6 +62,7 @@ function fixture() {
     terminalResource: {
       worktreeId: `repo::${path}`,
       ownerDispatchId: target.dispatch_id,
+      terminalHandle: 'terminal_synthetic',
       releaseState: 'reclaimable',
       retainedReason: null as string | null,
     },
@@ -92,7 +93,13 @@ function fixture() {
       agents: [],
     })),
     tree: vi.fn(async () => (removed ? { registered: false } : tree)),
-    processes: vi.fn(async () => ({ read: true, count: 0 })),
+    processes: vi.fn(
+      async (): Promise<{
+        read: boolean;
+        count: number;
+        items?: { pid: number; started_at: string }[];
+      }> => ({ read: true, count: 0 }),
+    ),
     release: vi.fn(async () => {
       worker.terminalResource.releaseState = 'released';
     }),
@@ -164,18 +171,31 @@ describe('finished resource cleanup', () => {
   it('classifies and rechecks only ignored artifact directories before deletion', async () => {
     const f = fixture();
     const dir = join(f.target.path, 'node_modules');
-    mkdirSync(dir);
-    writeFileSync(join(dir, 'cache.js'), 'cache');
+    const pkg = join(dir, 'pkg');
+    mkdirSync(pkg, { recursive: true });
+    const manifest = join(pkg, 'package.json');
+    const compiled = join(pkg, 'index.js');
+    writeFileSync(manifest, '{}');
+    writeFileSync(compiled, 'compiled');
+    const old = new Date(Date.parse(f.target.run_ended_at) - 1000);
+    for (const file of [manifest, compiled, pkg, dir]) utimesSync(file, old, old);
     const fake = vi.fn(async (_exe: string, args: string[]) => {
       if (args.includes('list'))
         return `worktree ${f.target.path}\nHEAD ${'a'.repeat(40)}\nbranch refs/heads/test\n\n`;
-      if (args.includes('--ignored')) return 'node_modules/cache.js\0';
+      if (args.includes('--ignored'))
+        return 'node_modules/pkg/package.json\0node_modules/pkg/index.js\0';
       if (args.includes('rev-list')) return '0\n';
       return '';
     });
     const host = hostPorts('orca', undefined, fake, 'git');
     expect(await host.tree(f.target)).toMatchObject({ dirty: 0, artifactDirs: ['node_modules'] });
-    await host.removeArtifacts(f.target.path, ['node_modules'], f.root, true);
+    await host.removeArtifacts(
+      f.target.path,
+      ['node_modules'],
+      f.root,
+      true,
+      f.target.run_ended_at,
+    );
     expect(existsSync(dir)).toBe(false);
     expect(fake.mock.calls.some(([, args]) => args.includes('--cached'))).toBe(true);
   });
@@ -195,8 +215,32 @@ describe('finished resource cleanup', () => {
     await expect(hostPorts('orca', undefined, fake, 'git').workers()).rejects.toThrow('cursor');
   });
 
+  it('accepts only Orca pagination warnings and reads the final page', async () => {
+    const fake = vi.fn(async (_exe: string, args: string[]) =>
+      JSON.stringify({
+        ok: true,
+        result: {
+          workers: args.includes('--cursor')
+            ? [{ dispatchId: 'ctx_last' }]
+            : Array.from({ length: 100 }, (_, n) => ({ dispatchId: `ctx_first_${n}` })),
+          scope: { source: 'all' },
+          warnings: args.includes('--cursor')
+            ? []
+            : 'Showing 100 of 101 Dispatches, newest first; more are on later pages. Follow page.nextCursor with --cursor.',
+          nextCursor: args.includes('--cursor') ? null : 'next',
+        },
+      }),
+    );
+    expect(await hostPorts('orca', undefined, fake, 'git').workers()).toHaveLength(101);
+    expect(fake).toHaveBeenCalledTimes(2);
+  });
+
   it('releases the exact settled worker and removes a clean merged worktree', async () => {
     const f = fixture();
+    f.worker.worker.residualResources = [
+      { kind: 'worktree', id: f.worker.projection.workspace.id },
+      { kind: 'terminal', role: 'agent', id: f.worker.terminalResource.terminalHandle },
+    ];
     expect(await cleanup(f.target, f.ports, f.root)).toEqual({
       state: 'clean',
       actions: ['worker_released', 'worktree_removed'],
@@ -243,6 +287,26 @@ describe('finished resource cleanup', () => {
     });
     expect(f.ports.release).not.toHaveBeenCalled();
     expect(f.ports.remove).not.toHaveBeenCalled();
+  });
+
+  it('records candidate PID and start time as unknown without stopping it', async () => {
+    const f = fixture();
+    const started_at = new Date(Date.now() - 60_000).toISOString();
+    f.ports.processes.mockResolvedValue({
+      read: true,
+      count: 1,
+      items: [{ pid: 1234, started_at }],
+    });
+    const result = await collect(
+      { settings: { targets: [f.target] } },
+      { root: f.root, ports: f.ports },
+    );
+    expect(result.records[0].resources).toEqual(
+      expect.arrayContaining([
+        { kind: 'process', name: f.target.path, state: 'unknown', pid: 1234, started_at },
+      ]),
+    );
+    expect(f.ports.release).not.toHaveBeenCalled();
   });
 
   it('holds supervised descendants until coordinator custody is established', async () => {
@@ -297,8 +361,12 @@ describe('finished resource cleanup', () => {
     const f = fixture();
     f.worker.terminalResource.releaseState = 'released';
     f.setRemoved();
-    mkdirSync(join(f.target.path, 'node_modules'));
-    writeFileSync(join(f.target.path, 'node_modules', 'cache.js'), 'cache');
+    const dir = join(f.target.path, 'dist');
+    mkdirSync(dir);
+    const file = join(dir, 'bundle.js');
+    writeFileSync(file, 'compiled');
+    const old = new Date(Date.parse(f.target.run_ended_at) - 1000);
+    for (const entry of [file, dir]) utimesSync(entry, old, old);
     const host = hostPorts(null);
     f.ports.folder.mockImplementation(host.folder);
     f.ports.artifactDirs.mockImplementation(host.artifactDirs);
@@ -309,6 +377,30 @@ describe('finished resource cleanup', () => {
       actions: ['artifacts_removed', 'folder_removed'],
     });
   });
+
+  it.each(['.git', 'source.ts', 'late.js'])(
+    'holds a leftover artifact folder containing %s',
+    async (name) => {
+      const f = fixture();
+      const dir = join(f.target.path, 'dist');
+      mkdirSync(dir);
+      const entry = join(dir, name);
+      writeFileSync(entry, 'keep');
+      const old = new Date(Date.parse(f.target.run_ended_at) - 1000);
+      if (name !== 'late.js') utimesSync(entry, old, old);
+      utimesSync(dir, old, old);
+      await expect(
+        hostPorts(null).removeArtifacts(
+          f.target.path,
+          ['dist'],
+          f.root,
+          false,
+          f.target.run_ended_at,
+        ),
+      ).rejects.toThrow();
+      expect(existsSync(entry)).toBe(true);
+    },
+  );
 
   it('holds a partial artifact deletion before removing a registered worktree', async () => {
     const f = fixture();

@@ -1,6 +1,6 @@
 /** Deterministic cleanup of settled, merged Docket work. Host actions stay here. */
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, rmdirSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync, rmdirSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { orcaExecutable } from './orca-presence.mjs';
 import { verifiedCustody, suspectProcesses } from './orca-audit.mjs';
@@ -15,6 +15,9 @@ const RUN = /^run_[A-Za-z0-9_-]{1,96}$/;
 const DISPATCH = /^ctx_[A-Za-z0-9_-]{1,96}$/;
 const SHA = /^[0-9a-f]{40}$/i;
 const ARTIFACTS = new Set(['node_modules', 'dist', 'build', '.turbo', 'coverage', '.cache']);
+const COMPILED =
+  /\.(?:js|mjs|cjs|map|css|html|json|wasm|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|eot|txt)$/i;
+const CACHE = /\.(?:json|gz|bin|pack|log|txt|html|css|js|map|info|xml)$/i;
 const hold = (reason, actions = []) =>
   actions.length ? { state: 'triage', reason, actions } : { state: 'triage', reason };
 const sameTarget = (a, b) =>
@@ -36,6 +39,63 @@ const normalizedPath = (path) => {
   const value = path?.replaceAll('\\', '/').replace(/\/+$/, '');
   return process.platform === 'win32' ? value?.toLowerCase() : value;
 };
+const extraResources = (target, worker) =>
+  (worker?.worker?.residualResources ?? []).filter(
+    (r) =>
+      !(r.kind === 'worktree' && r.id === worker?.projection?.workspace?.id) &&
+      !(
+        r.kind === 'terminal' &&
+        r.role === 'agent' &&
+        r.id === worker?.terminalResource?.terminalHandle
+      ),
+  );
+
+function observedResources(target, seen) {
+  const path = target.path || '(missing worktree path)';
+  const processes = seen.processes?.read
+    ? seen.processes.count === 0
+      ? [{ kind: 'process', name: path, state: 'absent' }]
+      : seen.processes.items?.length === seen.processes.count
+        ? seen.processes.items.map((p) => ({
+            kind: 'process',
+            name: path,
+            state: 'unknown',
+            pid: p.pid,
+            started_at: p.started_at,
+          }))
+        : [{ kind: 'process', name: path, state: 'unknown' }]
+    : [{ kind: 'process', name: path, state: 'unknown' }];
+  return [
+    {
+      kind: 'worker',
+      name: target.dispatch_id ?? '(unknown dispatch)',
+      state: seen.worker
+        ? seen.worker.terminalResource?.releaseState === 'released'
+          ? 'released'
+          : 'present'
+        : 'unknown',
+    },
+    ...processes,
+    {
+      kind: 'worktree',
+      name: path,
+      state:
+        seen.tree?.registered === true
+          ? 'present'
+          : seen.tree?.registered === false
+            ? 'absent'
+            : 'unknown',
+    },
+    {
+      kind: 'folder',
+      name: path,
+      state: seen.folder === 'absent' ? 'absent' : seen.folder ? 'present' : 'unknown',
+    },
+    ...(seen.artifactDirs ?? [])
+      .slice(0, 6)
+      .map((name) => ({ kind: 'folder', name: join(path, name), state: 'present' })),
+  ];
+}
 
 /** No relative path, link, root itself, or escape may be removed. */
 export function ownedPath(root, path) {
@@ -59,6 +119,59 @@ function plainPath(path) {
       if (lstatSync(current).isSymbolicLink()) return false;
     }
     return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The run ended before worktree removal; that time is a conservative artifact cutoff. */
+function artifactProof(base, kind, endedAt, root) {
+  const cutoff = Date.parse(endedAt);
+  if (!Number.isFinite(cutoff) || cutoff > Date.now()) return false;
+  let count = 0;
+  const packageFile = (file) => {
+    const relativeName = relative(base, file).replaceAll('\\', '/');
+    if (['.modules.yaml', '.package-lock.json', '.pnpm/lock.yaml'].includes(relativeName))
+      return true;
+    if (relativeName.startsWith('.bin/')) return /\.(?:cmd|ps1)$/i.test(file);
+    for (let dir = dirname(file); dir !== base && dir.startsWith(base + sep); dir = dirname(dir))
+      if (existsSync(join(dir, 'package.json'))) return true;
+    return false;
+  };
+  const walk = (path) => {
+    const within = relative(resolve(root), resolve(path));
+    if (
+      ++count > 100_000 ||
+      !within ||
+      within === '..' ||
+      within.startsWith(`..${sep}`) ||
+      isAbsolute(within) ||
+      path.split(/[\\/]/).some((p) => p.toLowerCase() === '.git')
+    )
+      return false;
+    const stat = lstatSync(path);
+    if (stat.mtimeMs > cutoff) return false;
+    if (stat.isSymbolicLink()) {
+      const resolved = realpathSync(path);
+      const inside = relative(base, resolved);
+      return (
+        !!inside &&
+        inside !== '..' &&
+        !inside.startsWith(`..${sep}`) &&
+        !isAbsolute(inside) &&
+        !resolved.split(/[\\/]/).some((p) => p.toLowerCase() === '.git') &&
+        ownedPath(root, resolved)
+      );
+    }
+    if (stat.isDirectory()) return readdirSync(path).every((name) => walk(join(path, name)));
+    if (!stat.isFile()) return false;
+    if (kind === 'node_modules') return packageFile(path);
+    if (kind === 'dist' || kind === 'build')
+      return COMPILED.test(path) || /\.d\.ts(?:\.map)?$/i.test(path);
+    return CACHE.test(path) || /^[a-f0-9]{16,64}$/i.test(path.split(sep).at(-1) ?? '');
+  };
+  try {
+    return walk(base);
   } catch {
     return false;
   }
@@ -158,10 +271,21 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
         if (
           result?.scope?.source !== 'all' ||
           !Array.isArray(result.workers) ||
-          result.workers.length > 100 ||
-          result.warnings?.length
+          result.workers.length > 100
         )
           throw new Error('worker_inventory_unknown');
+        const warnings = result.warnings ? [result.warnings].flat() : [];
+        if (
+          warnings.some(
+            (warning) =>
+              !result.nextCursor ||
+              result.workers.length !== 100 ||
+              !/^Showing 100 of [1-9]\d* Dispatches, newest first; more are on later pages\. Follow page\.nextCursor with --cursor\.$/.test(
+                warning,
+              ),
+          )
+        )
+          throw new Error('worker_inventory_warning');
         if (result.workers.some((w) => !w || !DISPATCH.test(w.dispatchId ?? '')))
           throw new Error('worker_inventory_malformed');
         rows.push(...result.workers);
@@ -263,7 +387,7 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
         ? names
         : null;
     },
-    async removeArtifacts(path, names, root, registered) {
+    async removeArtifacts(path, names, root, registered, endedAt) {
       for (const name of names) {
         if (!ARTIFACTS.has(name) || !ownedPath(root, join(path, name)))
           throw new Error('artifact_path');
@@ -290,6 +414,8 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
         const candidate = join(path, name);
         const stat = lstatSync(candidate);
         if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('artifact_link');
+        if (!artifactProof(candidate, name, endedAt, root))
+          throw new Error('artifact_unknown_content');
         if (registered && (await git(path, ['ls-files', '--cached', '--', name])).length)
           throw new Error('tracked_artifact');
         rmSync(candidate, { recursive: true, force: false });
@@ -320,7 +446,7 @@ export async function cleanup(target, ports, root) {
     if (
       worker?.terminalResource?.releaseState !== 'released' ||
       !verifiedCustody(target, worker) ||
-      worker?.worker?.residualResources?.length
+      extraResources(target, worker).length
     )
       return hold('unknown_removed_worktree');
     const processes = await ports.processes(target.path, true).catch(() => ({ read: false }));
@@ -339,7 +465,7 @@ export async function cleanup(target, ports, root) {
       const names = ports.artifactDirs?.(target.path);
       if (!names?.length) return hold('leftover_folder_has_files');
       try {
-        await ports.removeArtifacts(target.path, names, root, false);
+        await ports.removeArtifacts(target.path, names, root, false, target.run_ended_at);
         actions.push('artifacts_removed');
       } catch {
         return hold('artifact_removal_failed');
@@ -378,7 +504,7 @@ export async function cleanup(target, ports, root) {
   const candidate = await ports.processes(target.path).catch(() => ({ read: false }));
   if (!candidate.read) return hold('unknown_processes');
   // Path matches alone do not establish parentage. Orca owns only its supervised tree.
-  if (candidate.count > 0 && worker.worker.residualResources.length === 0)
+  if (candidate.count > 0 && extraResources(target, worker).length === 0)
     return hold('unproven_process_parentage');
   const reread = await ports.worker(target.dispatch_id).catch(() => null);
   const current = ports.current ? await ports.current(target).catch(() => null) : target;
@@ -386,7 +512,7 @@ export async function cleanup(target, ports, root) {
     return hold('custody_changed');
   // A scheduled pass cannot guarantee the coordinator no-send window required
   // before worker-stop fences a Dispatch. Keep supervised descendants for triage.
-  if (reread.worker.residualResources.length > 0) return hold('descendant_stop_needs_custody');
+  if (extraResources(target, reread).length > 0) return hold('descendant_stop_needs_custody');
   const actions = [];
   if (reread.terminalResource.releaseState !== 'released') {
     try {
@@ -400,7 +526,7 @@ export async function cleanup(target, ports, root) {
   if (
     !verifiedCustody(target, worker) ||
     worker?.terminalResource?.releaseState !== 'released' ||
-    worker?.worker?.residualResources?.length
+    extraResources(target, worker).length
   )
     return hold('worker_release_unverified', actions);
   const remaining = await ports.processes(target.path).catch(() => ({ read: false }));
@@ -423,7 +549,7 @@ export async function cleanup(target, ports, root) {
     return hold('worktree_changed', actions);
   if (tree.artifactDirs?.length) {
     try {
-      await ports.removeArtifacts(target.path, tree.artifactDirs, root, true);
+      await ports.removeArtifacts(target.path, tree.artifactDirs, root, true, target.run_ended_at);
       actions.push('artifacts_removed');
       tree = await ports.tree(target);
       if (decide(target, worker, tree).state !== 'ready' || tree.artifactDirs?.length)
@@ -445,7 +571,7 @@ export async function cleanup(target, ports, root) {
     const names = ports.artifactDirs?.(target.path);
     if (!names?.length) return hold('leftover_folder_has_files', actions);
     try {
-      await ports.removeArtifacts(target.path, names, root, false);
+      await ports.removeArtifacts(target.path, names, root, false, target.run_ended_at);
       actions.push('artifacts_removed');
     } catch {
       return hold('artifact_removal_failed', actions);
@@ -484,6 +610,25 @@ export async function collect({ settings, state, log, signal, docket }, options 
     if (signal?.aborted) break;
     const targetSignal = AbortSignal.any([signal, AbortSignal.timeout(20_000)].filter(Boolean));
     const ports = { ...(options.ports ?? hostPorts(orcaExecutable(), targetSignal)) };
+    const seen = {};
+    for (const method of ['worker', 'tree', 'processes']) {
+      const read = ports[method];
+      if (read)
+        ports[method] = async (...args) => {
+          const value = await read(...args);
+          seen[method] = value;
+          return value;
+        };
+    }
+    for (const method of ['folder', 'artifactDirs']) {
+      const read = ports[method];
+      if (read)
+        ports[method] = (...args) => {
+          const value = read(...args);
+          seen[method] = value;
+          return value;
+        };
+    }
     const matches =
       !original.dispatch_id && workers
         ? workers.filter(
@@ -535,6 +680,7 @@ export async function collect({ settings, state, log, signal, docket }, options 
           }
         : {}),
       ...result,
+      resources: observedResources(target, seen),
     });
   }
   log?.('resource_cleanup', {
