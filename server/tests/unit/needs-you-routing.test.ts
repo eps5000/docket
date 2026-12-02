@@ -84,6 +84,15 @@ describe('DKT-181 computed owner routing', () => {
       expect(beforeGrace.handled_by_others).toMatchObject([
         { kind, resolver: PROBLEM_RESOLVERS[kind][0], escalated: false },
       ]);
+      const withOwnerQuestion = routeNeedsYou(
+        { ...empty(), for_you_now: [question('DKT-1')], problems: [problem(kind)] },
+        db,
+        'all',
+      );
+      expect(withOwnerQuestion.owner_actions).toMatchObject([
+        { kind: 'question', id: 'ticket:DKT-1' },
+      ]);
+      expect(withOwnerQuestion.handled_by_others).toHaveLength(1);
     },
   );
 
