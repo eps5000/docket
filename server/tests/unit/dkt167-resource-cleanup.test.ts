@@ -12,6 +12,14 @@ const tool = join(
 const { cleanup, collect, decide, hostPorts } = await import(
   /* @vite-ignore */ pathToFileURL(tool).href
 );
+const { verifiedCustody } = await import(
+  /* @vite-ignore */ pathToFileURL(
+    join(
+      fileURLToPath(new URL('../../../tools/docket-sync/sources', import.meta.url)),
+      'orca-audit.mjs',
+    ),
+  ).href
+);
 const folders: string[] = [];
 afterEach(() => {
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
@@ -124,6 +132,18 @@ function fixture() {
 }
 
 describe('finished resource cleanup', () => {
+  it('matches absolute Windows and POSIX custody paths by their own syntax', () => {
+    const f = fixture();
+    for (const [targetPath, workspacePath] of [
+      ['/tmp/dkt167/tree', '/tmp/dkt167/tree'],
+      ['C:\\dkt167\\tree', 'c:/DKT167/tree'],
+    ] as const) {
+      f.target.path = targetPath;
+      f.worker.projection.workspace.id = `repo::${workspacePath}`;
+      f.worker.terminalResource.worktreeId = `repo::${workspacePath}`;
+      expect(verifiedCustody(f.target, f.worker)).toBe(workspacePath);
+    }
+  });
   it('uses git worktree remove without force after exact clean reads', async () => {
     const f = fixture();
     const calls: string[][] = [];

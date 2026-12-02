@@ -22,15 +22,13 @@ const RUN = /^run_[A-Za-z0-9_-]{1,96}$/;
 const LOCAL_PATH = /^[A-Za-z]:[\\/](?![\\/])/;
 const workspacePath = (id) =>
   typeof id === 'string' && id.includes('::') ? id.slice(id.indexOf('::') + 2) : null;
-const pathKey = (path) =>
+const pathKey = (path) => {
   // eslint-disable-next-line no-control-regex -- Reject control characters in host paths.
-  typeof path === 'string' &&
-  (process.platform === 'win32' ? LOCAL_PATH.test(path) : /^\/(?!\/)/.test(path)) &&
-  !/[\x00-\x1f\x7f]/.test(path)
-    ? process.platform === 'win32'
-      ? path.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase()
-      : path.replace(/\/+$/, '')
-    : null;
+  if (typeof path !== 'string' || /[\x00-\x1f\x7f]/.test(path)) return null;
+  if (LOCAL_PATH.test(path)) return path.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase();
+  if (/^\/(?!\/)/.test(path)) return path.replace(/\/+$/, '');
+  return null;
+};
 
 const promptCustody = (target) => ['open', 'parked', 'needs_input'].includes(target.state);
 const RUN_STATES = new Set(['open', 'parked', 'needs_input', 'finished', 'failed', 'interrupted']);
