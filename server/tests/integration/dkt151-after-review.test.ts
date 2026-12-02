@@ -200,6 +200,74 @@ describe('DKT-155 after-review release gates', () => {
     });
   });
 
+  it('refuses a new after-review check created skipped without a reason', () => {
+    const { id, producer } = releasePath();
+    expect(
+      d.fails(
+        producer,
+        (w, s) =>
+          s.checklist.setChecks(w, {
+            id,
+            mode: 'patch',
+            checks: [
+              {
+                text: 'Production smoke',
+                state: 'skipped',
+                after_review: true,
+                provenance: 'agent',
+              },
+            ],
+          }),
+        'validation',
+      ).message,
+    ).toContain('reason');
+  });
+
+  it('refuses marking an already-skipped check after-review without a fresh reason', () => {
+    const { id, producer } = releasePath();
+    const check = d.write(producer, (w, s) =>
+      s.checklist.setChecks(w, {
+        id,
+        mode: 'patch',
+        checks: [
+          {
+            text: 'Production smoke',
+            state: 'skipped',
+            evidence: 'Old reason for an ordinary check',
+            provenance: 'agent',
+          },
+        ],
+      }),
+    ).checks[0]!;
+    expect(
+      d.fails(
+        producer,
+        (w, s) =>
+          s.checklist.setChecks(w, {
+            id,
+            mode: 'patch',
+            checks: [{ id: check.id, after_review: true, provenance: 'agent' }],
+          }),
+        'validation',
+      ).message,
+    ).toContain('reason');
+    const updated = d.write(producer, (w, s) =>
+      s.checklist.setChecks(w, {
+        id,
+        mode: 'patch',
+        checks: [
+          {
+            id: check.id,
+            after_review: true,
+            evidence: 'Fresh reason for skipping after owner review',
+            provenance: 'agent',
+          },
+        ],
+      }),
+    ).checks[0]!;
+    expect(updated).toMatchObject({ after_review: true, state: 'skipped' });
+  });
+
   it('requires the Release target on epic packets and closes with no human review', () => {
     const { id, producer } = releasePath();
     d.write(producer, (w, s) => s.humanReview.declare(w, { id, items: ['Judge staged release'] }));

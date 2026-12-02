@@ -785,6 +785,8 @@ The format for each tool below:
 - **Input:** `id`, `check_id`, `state`, `evidence?`, `provenance?`.
 - **Output:** `{ check: Check }`.
 
+For `set_checks` and `update_check`, skipping an `after_review` check requires a reason in `evidence` in the same write; marking an already-skipped check `after_review` has the same requirement. Without that reason, the write returns `validation`.
+
 #### `declare_human_review`
 **Description:** "Declare what the owner must verify by hand before the item can close, one plain instruction each, early. For one PR across an epic, declare on the epic. Details: docket-review-packet."
 - **Input:** `id`, `items: string[]` (1–10, each ≤ 500).
