@@ -563,17 +563,15 @@ export async function startDockerE2e({ docket, ledger, host, intent, requestKey 
 
 /** Down is allowed only for the exact labelled ID this setup created. */
 export async function stopDockerE2e({ docket, host, started }) {
-  const observation = await host.inspectContainer(started.request_key);
-  const identity = await verifyDockerContainer(observation, {
-    intent: { request_key: started.request_key, host_id: host.hostId },
-    host,
-    requireCreated: false,
-  });
-  if (!identity || identity.container_id !== started.container_id) {
-    await holdContainerResource(docket, started);
-    throw problem('container_identity_unknown');
-  }
   try {
+    const observation = await host.inspectContainer(started.request_key);
+    const identity = await verifyDockerContainer(observation, {
+      intent: { request_key: started.request_key, host_id: host.hostId },
+      host,
+      requireCreated: false,
+    });
+    if (!identity || identity.container_id !== started.container_id)
+      throw problem('container_identity_unknown');
     await host.assertSoleContainer(identity.container_id);
     await host.down(started.request_key);
     if (await host.inspectContainer(started.request_key))
@@ -584,9 +582,13 @@ export async function stopDockerE2e({ docket, host, started }) {
       });
       if (row.state !== 'released') throw problem('container_release_unverified');
     }
-  } catch {
+  } catch (err) {
     await holdContainerResource(docket, started);
-    throw problem('container_teardown_held');
+    throw problem(
+      err?.code === 'container_identity_unknown'
+        ? 'container_identity_unknown'
+        : 'container_teardown_held',
+    );
   }
 }
 

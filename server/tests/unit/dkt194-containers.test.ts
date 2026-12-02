@@ -286,6 +286,31 @@ it('holds the resource row and coverage if teardown fails', async () => {
   expect(f.events).not.toContain('release');
 });
 
+it('holds the exact row if Docker inspection fails before teardown', async () => {
+  const f = fixture();
+  const started = await source.startDockerE2e({
+    docket: f.docket,
+    ledger: f.ledger,
+    host: f.host,
+    intent: f.intent,
+    requestKey: f.requestKey,
+  });
+  await expect(
+    source.stopDockerE2e({
+      docket: f.docket,
+      host: {
+        ...f.host,
+        inspectContainer: async () => {
+          throw new Error('Docker unavailable');
+        },
+      },
+      started,
+    }),
+  ).rejects.toMatchObject({ code: 'container_teardown_held' });
+  expect(f.row).toMatchObject({ state: 'unknown', custody: 'held' });
+  expect(f.events).not.toContain('down');
+});
+
 it('counts unregistered Docker incarnations while excluding protected service names', async () => {
   const ownedId = 'a'.repeat(64);
   const unknownId = 'b'.repeat(64);
