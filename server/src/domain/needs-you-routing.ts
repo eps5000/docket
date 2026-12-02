@@ -4,6 +4,7 @@ import { currentTarget, sha256 } from './agent-files.js';
 import { targetName } from './agent-proposals.js';
 import { planningStepsOf } from './epic-planning.js';
 import { cleanupDetail, currentCleanupRecord } from './resource-cleanup.js';
+import { heldResourceTriage } from './held-resource-triage.js';
 import { sessionFingerprint } from './epic-producer.js';
 import { projectCoordinators } from './model.js';
 import { questionSuccessorCandidates } from './messages.js';
@@ -618,6 +619,39 @@ export function routeNeedsYou(
       p.observed_at,
       HANDLING_LIMIT_MS[p.kind],
     );
+  }
+  for (const resource of heldResourceTriage(db, now, scope)) {
+    const id = `resource:${resource.id}`;
+    if (resource.present && resource.triage_seq && !resource.stop_authorized) {
+      addOwner({
+        id,
+        kind: 'triage',
+        reason: `Producer marked held ${resource.kind} ${resource.id} unresolved after current host presence proof.`,
+        action_text: `Decide ${resource.item_id} ${resource.kind} ${resource.id}: Stop it (authorize the coordinator to stop it, then verify absence) or keep it (release as owner_kept without host action).`,
+        sources: [`producer-note:${resource.triage_seq}`],
+        target: '/#needs-you',
+        item_id: resource.item_id,
+        resource_decision: { resource_id: resource.id, triage_seq: resource.triage_seq },
+      });
+    } else {
+      addHandled(
+        {
+          id,
+          kind: 'held_resource',
+          reason: `${resource.item_id} ${resource.kind} ${resource.id} remains held.`,
+          resolver: 'coordinator',
+          next_step: resource.stop_authorized
+            ? 'Under the recorded owner authorization, stop only the exact resource; then rerun host absence settlement.'
+            : resource.present
+              ? 'Ask the producer to record unresolved triage before routing an owner choice.'
+              : 'Refresh kind-specific host presence; keep uncertain or protected custody held.',
+          target: target(resource.item_id),
+          item_id: resource.item_id,
+          escalated: true,
+        },
+        resource.hold_at,
+      );
+    }
   }
   for (const p of view.acknowledged ?? []) {
     // Acknowledged findings are history; a changed problem re-enters above.

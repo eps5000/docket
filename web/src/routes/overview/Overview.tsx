@@ -41,6 +41,7 @@ import { Welcome } from '../needs-you/Welcome';
 import { CompletedChart } from './CompletedChart';
 import { FlowChart } from './FlowChart';
 import { HealthCard } from './HealthCard';
+import { HeldResourceChoice } from './HeldResourceChoice';
 import { NeedsYouGroups, needsYouProblemGroups } from './NeedsYouGroups';
 import { OverviewStats } from './OverviewStats';
 import { useOverviewWindow, WINDOW_LABELS, WINDOW_WORDS } from './overviewWindow';
@@ -248,6 +249,7 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
               <li key={a.id}>
                 <Link to={a.target}>{a.action_text}</Link>
                 <p className="src">{a.reason}</p>
+                {a.resource_decision && <HeldResourceChoice action={a} />}
               </li>
             ))}
           </ul>
