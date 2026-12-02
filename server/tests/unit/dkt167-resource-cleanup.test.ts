@@ -799,6 +799,26 @@ describe('finished resource cleanup', () => {
       { ports: f.ports, root: f.root },
     );
     expect(result.records[0]).toMatchObject({ state: 'triage', reason: 'legacy_agent_unproven' });
+    for (const malformedId of ['repo::', 'repo::relative']) {
+      f.ports.allAgents.mockResolvedValueOnce({
+        truncated: false,
+        hostScope: { hostIds: ['local'], omittedHostIds: [] },
+        agents: [{ worktreeId: malformedId, state: 'blocked' }],
+      });
+      const malformed = await collect(
+        {
+          settings: { targets: [f.target] },
+          state: {},
+          signal: new AbortController().signal,
+          docket: { hostList: async () => ({ rows: [] }) },
+        },
+        { ports: f.ports, root: f.root },
+      );
+      expect(malformed.records[0]).toMatchObject({
+        state: 'triage',
+        reason: 'legacy_agent_unproven',
+      });
+    }
   });
 
   it('accepts a stopped historical worker only after its recorded terminal is released', async () => {
@@ -946,6 +966,26 @@ describe('finished resource cleanup', () => {
               terminals: [],
               totalCount: 1,
               truncated: true,
+              hostScope: { hostIds: ['local'], omittedHostIds: [] },
+            },
+          }),
+    );
+    await expect(
+      hostPorts('orca', undefined, execute, 'git').terminals(f.target.path),
+    ).rejects.toThrow('terminal_inventory_unknown');
+  });
+
+  it('holds when a global terminal has no absolute worktree path', async () => {
+    const f = fixture();
+    const execute = vi.fn(async (_exe: string, args: string[]) =>
+      args.includes('--worktree')
+        ? JSON.stringify({ ok: false, error: { code: 'selector_not_found' } })
+        : JSON.stringify({
+            ok: true,
+            result: {
+              terminals: [{ worktreeId: 'repo::' }],
+              totalCount: 1,
+              truncated: false,
               hostScope: { hostIds: ['local'], omittedHostIds: [] },
             },
           }),

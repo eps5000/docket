@@ -45,6 +45,12 @@ const normalizedPath = (path) => {
   const value = path?.replaceAll('\\', '/').replace(/\/+$/, '');
   return process.platform === 'win32' ? value?.toLowerCase() : value;
 };
+const inventoryPath = (id) => {
+  const separator = typeof id === 'string' ? id.indexOf('::') : -1;
+  if (separator <= 0) return null;
+  const path = id.slice(separator + 2);
+  return path && isAbsolute(path) ? normalizedPath(path) : null;
+};
 const pathEntry = (path) => {
   try {
     return lstatSync(path);
@@ -385,14 +391,13 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
         !all?.hostScope?.hostIds?.includes('local') ||
         !Array.isArray(all?.hostScope?.omittedHostIds) ||
         all.hostScope.omittedHostIds.length ||
-        all.terminals.some((terminal) => !terminal?.worktreeId?.includes('::'))
+        all.terminals.some((terminal) => !inventoryPath(terminal?.worktreeId))
       )
         throw new Error('terminal_inventory_unknown');
       const matching = all.terminals.filter(
         (terminal) =>
           normalizedPath(terminal.worktreePath) === normalizedPath(path) ||
-          normalizedPath(terminal.worktreeId.split('::').slice(1).join('::')) ===
-            normalizedPath(path),
+          inventoryPath(terminal.worktreeId) === normalizedPath(path),
       );
       return { ...all, terminals: matching, totalCount: matching.length };
     },
@@ -783,12 +788,8 @@ export async function observeLegacyAbsent(target, ports, root) {
     !Array.isArray(agents?.hostScope?.omittedHostIds) ||
     agents.hostScope.omittedHostIds.length ||
     !Array.isArray(agents?.agents) ||
-    agents.agents.some((agent) => !agent?.worktreeId?.includes('::')) ||
-    agents.agents.some(
-      (agent) =>
-        normalizedPath(agent.worktreeId?.split('::').slice(1).join('::')) ===
-        normalizedPath(target.path),
-    )
+    agents.agents.some((agent) => !inventoryPath(agent?.worktreeId)) ||
+    agents.agents.some((agent) => inventoryPath(agent.worktreeId) === normalizedPath(target.path))
   )
     return report(hold('legacy_agent_unproven'));
   const after = ports.current ? await ports.current(target).catch(() => null) : target;
