@@ -78,4 +78,15 @@ describe('bounded owner grant history projection', () => {
       /Invalid grant history cursor/,
     );
   });
+
+  it('pages every matching grant without repeating a grant at the boundary', () => {
+    for (let index = 0; index < 101; index += 1) grant(`service-${index}`);
+    const first = grantHistory(d.read(OWNER_ACTOR), 'RCP-17');
+    expect(first.grants).toHaveLength(100);
+    expect(first.next_cursor).toBeTruthy();
+    const second = grantHistory(d.read(OWNER_ACTOR), 'RCP-17', first.next_cursor!);
+    expect(second.grants).toHaveLength(1);
+    expect(second.next_cursor).toBeNull();
+    expect(new Set([...first.grants, ...second.grants].map((row) => row.id)).size).toBe(101);
+  });
 });

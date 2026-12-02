@@ -263,16 +263,28 @@ export function grantHistory(
       throw new ToolError('validation', 'Invalid grant history cursor. Reload the first page.');
     }
   }
-  const all = r.db.sqlite
-    .prepare('SELECT * FROM owner_grants WHERE project_key = ? ORDER BY confirmed_at DESC, id DESC')
-    .all(item.project_key) as GrantRow[];
-  const matched = all.filter(
-    (row) =>
-      scopeMatches(row, item) &&
-      (!before ||
-        row.confirmed_at < before.at ||
-        (row.confirmed_at === before.at && row.id < before.id)),
-  );
+  const matched = r.db.sqlite
+    .prepare(
+      `
+    SELECT g.* FROM owner_grants g
+    WHERE g.project_key = ?
+      AND (g.scope_kind = 'project' OR g.scope_id = ? OR
+        (g.scope_kind = 'epic' AND g.scope_id = ? AND
+          EXISTS (SELECT 1 FROM json_each(g.descendants) WHERE value = ?)))
+      AND (? IS NULL OR g.confirmed_at < ? OR (g.confirmed_at = ? AND g.id < ?))
+    ORDER BY g.confirmed_at DESC, g.id DESC LIMIT 101
+  `,
+    )
+    .all(
+      item.project_key,
+      item.id,
+      item.epic_id,
+      item.id,
+      before?.at ?? null,
+      before?.at ?? '',
+      before?.at ?? '',
+      before?.id ?? '',
+    ) as GrantRow[];
   const page = matched.slice(0, 100);
   return {
     grants: page.map((row) => {
