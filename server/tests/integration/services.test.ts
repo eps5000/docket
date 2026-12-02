@@ -113,6 +113,7 @@ describe('the service stubs', () => {
       'renew',
       'transfer',
       'release',
+      'settle',
     ],
     undo: ['undo'],
     // Decision 49 (B62).

@@ -41,6 +41,7 @@ export interface RegisterCleanupTarget {
   identity: RegisterIdentity | null;
   dispatch_id: string | null;
   pending_transfer_key: string | null;
+  hold_at: string;
   closed_at: string;
   run_ended_at: string;
   main_branch: string;
@@ -56,7 +57,8 @@ export function registerCleanupTargets(db: Db): {
       `
     SELECT rr.id AS resource_id, rr.request_key, rr.item_id, rr.run_id, i.status AS ticket_state, rr.kind,
            rr.state, rr.custody, rr.host_id, rr.identity, rr.dispatch_id,
-           rr.pending_transfer_key, COALESCE(i.closed_at, i.updated_at) AS closed_at,
+           rr.pending_transfer_key, rr.updated_at AS hold_at,
+           COALESCE(i.closed_at, i.updated_at) AS closed_at,
            r.last_signal_at AS run_ended_at, p.main_branch
     FROM resource_register rr JOIN items i ON i.id = rr.item_id
     JOIN runs r ON r.id = rr.run_id JOIN projects p ON p.key = i.project_key
@@ -66,8 +68,8 @@ export function registerCleanupTargets(db: Db): {
            (rr.kind = 'worker' AND EXISTS (
              SELECT 1 FROM resource_register tree
              WHERE tree.run_id = rr.run_id AND tree.kind = 'worktree' AND tree.state = 'active')))
-    ORDER BY CASE rr.kind WHEN 'worker' THEN 0 WHEN 'process' THEN 1
-             WHEN 'port' THEN 2 WHEN 'container' THEN 3 WHEN 'temp_dir' THEN 4
+    ORDER BY CASE rr.kind WHEN 'port' THEN 0 WHEN 'worker' THEN 1
+             WHEN 'process' THEN 2 WHEN 'container' THEN 3 WHEN 'temp_dir' THEN 4
              WHEN 'worktree' THEN 5 ELSE 6 END, rr.id LIMIT 501
   `,
     )

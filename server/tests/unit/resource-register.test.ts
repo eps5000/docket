@@ -187,6 +187,70 @@ describe('managed register', () => {
     ).toMatchObject({ identity_key: expect.any(String) });
   });
 
+  it('settles only a fresh absence proof of the recorded held incarnation', () => {
+    const first = intent();
+    receipt(first.id);
+    mutate('hold', {}, (w) =>
+      service.outcome(w, first.id, { request_key: request(1), outcome: 'unknown' }, true),
+    );
+    const settle = (observed_at: string, proven = identity) =>
+      mutate<ReturnType<typeof service.settle>>('settle', { observed_at, proven }, (w) =>
+        service.settle(w, first.id, {
+          request_key: request(1),
+          observed_at,
+          proof: { result: 'absent', identity: proven },
+        }),
+      );
+    expect(() => settle(new Date(clock.current.getTime() - 6 * 60_000).toISOString())).toThrow(
+      /stale/,
+    );
+    clock.advance(1000);
+    expect(() => settle(clock.current.toISOString(), { ...identity, instance: 'changed' })).toThrow(
+      /recorded incarnation/,
+    );
+    expect(() =>
+      mutate('wrong outcome', {}, (w) =>
+        service.settle(w, first.id, {
+          request_key: request(1),
+          observed_at: clock.current.toISOString(),
+          proof: { result: 'never_created', ledger: 'action_not_started' },
+        }),
+      ),
+    ).toThrow(/recorded incarnation/);
+    const released = settle(clock.current.toISOString());
+    expect(released).toMatchObject({ state: 'released', custody: 'exact', hold_reason: null });
+    expect(settle(clock.current.toISOString()).version).toBe(released.version);
+    expect(
+      t.db.sqlite
+        .prepare(
+          "SELECT count(*) n FROM events WHERE type = 'resource.register_changed' AND summary LIKE '%settled_absent%'",
+        )
+        .get(),
+    ).toEqual({ n: 1 });
+  });
+
+  it('marks a keyed held intent failed only when host proves action never started', () => {
+    const first = intent();
+    mutate('unknown', {}, (w) =>
+      service.outcome(w, first.id, { request_key: request(1), outcome: 'unknown' }),
+    );
+    clock.advance(1000);
+    const body = {
+      request_key: request(1),
+      observed_at: clock.current.toISOString(),
+      proof: { result: 'never_created' as const, ledger: 'action_not_started' as const },
+    };
+    const failed = mutate<ReturnType<typeof service.settle>>('never created', body, (w) =>
+      service.settle(w, first.id, body),
+    );
+    expect(failed).toMatchObject({ state: 'failed', identity: null, released_at: null });
+    expect(
+      mutate<ReturnType<typeof service.settle>>('repeat never created', body, (w) =>
+        service.settle(w, first.id, body),
+      ).version,
+    ).toBe(failed.version);
+  });
+
   it('refuses an unknown outcome for released and failed resources', () => {
     const released = intent();
     receipt(released.id);

@@ -114,6 +114,15 @@ export const registerTransferBody = input({
   lease_seconds: z.number().int().min(60).max(86_400),
 });
 export const registerReleaseBody = input({ request_key: token.min(8) });
+/** Only the installed host helper may assert one of these bounded observations. */
+export const registerSettleBody = input({
+  request_key: token.min(8),
+  observed_at: iso,
+  proof: z.discriminatedUnion('result', [
+    input({ result: z.literal('absent'), identity: registerIdentity }),
+    input({ result: z.literal('never_created'), ledger: z.literal('action_not_started') }),
+  ]),
+});
 const idParams = input({ id: token });
 const registerRow = z.object({
   id: z.string(),
@@ -315,6 +324,16 @@ export const resourceRegisterRoutes = {
     params: idParams,
     query: noInput,
     body: registerReleaseBody,
+    response: json(rowResponse),
+  }),
+  'resourceRegister.hostSettle': route({
+    method: 'POST',
+    path: '/api/resource-register/:id/host-settle',
+    group: 'recovery',
+    auth: 'host',
+    params: idParams,
+    query: noInput,
+    body: registerSettleBody,
     response: json(rowResponse),
   }),
 } as const;

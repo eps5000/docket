@@ -18,8 +18,15 @@ const tool = join(
   fileURLToPath(new URL('../../../tools/docket-sync/sources', import.meta.url)),
   'resource-cleanup.mjs',
 );
-const { cleanup, collect, decide, hostPorts, pruneRegistered, removeTreeNoFollow } = await import(
-  /* @vite-ignore */ pathToFileURL(tool).href
+const { cleanup, collect, decide, hostPorts, pruneRegistered, settleHeld, removeTreeNoFollow } =
+  await import(/* @vite-ignore */ pathToFileURL(tool).href);
+const { processBootToken, processIncarnationToken } = await import(
+  /* @vite-ignore */ pathToFileURL(
+    join(
+      fileURLToPath(new URL('../../../tools/docket-sync/lib', import.meta.url)),
+      'inspectors.mjs',
+    ),
+  ).href
 );
 const { verifiedCustody } = await import(
   /* @vite-ignore */ pathToFileURL(
@@ -417,6 +424,147 @@ describe('DKT-177 register custody pruner', () => {
     expect(f.ports.release).not.toHaveBeenCalled();
     expect(f.ports.remove).not.toHaveBeenCalled();
     expect(f.docket.hostRelease).not.toHaveBeenCalled();
+  });
+});
+
+describe('DKT-203 held settlement', () => {
+  const at = '2026-12-02T12:00:00.000Z';
+  const boot = processBootToken('boot_1');
+  const processIdentity = {
+    kind: 'process',
+    host: 'local',
+    boot,
+    pid: 4321,
+    created_at: at,
+    parent: 'parent_1',
+  };
+  const portIdentity = {
+    kind: 'port',
+    host: 'local',
+    boot,
+    protocol: 'tcp',
+    address: '127.0.0.1',
+    port: 54321,
+    process: processIncarnationToken(boot, 4321, at),
+  };
+  function fixtureRows() {
+    const make = (kind: string, identity: object | null) => ({
+      id: `rrg_${kind}`,
+      resource_id: `rrg_${kind}`,
+      request_key: `request_${kind}`,
+      item_id: 'RCP-1',
+      run_id: 'run_1',
+      ticket_state: 'done',
+      kind,
+      state: 'unknown',
+      custody: 'held',
+      host_id: 'local',
+      identity,
+      dispatch_id: null,
+      pending_transfer_key: null,
+      hold_at: at,
+      updated_at: at,
+    });
+    return [make('port', portIdentity), make('process', processIdentity)];
+  }
+  function fixtureDocket(rows: ReturnType<typeof fixtureRows>) {
+    return {
+      get: vi.fn(async () => ({
+        settings: { register_targets: rows.filter((r) => r.state === 'unknown') },
+      })),
+      hostList: vi.fn(async () => ({ rows, next_cursor: null })),
+      hostSettle: vi.fn(async (id: string) => {
+        const row = rows.find((r) => r.id === id)!;
+        row.state = row.identity ? 'released' : 'failed';
+        return row;
+      }),
+    };
+  }
+
+  it('settles port before process with zero host mutation and no repeat', async () => {
+    const rows = fixtureRows();
+    const docket = fixtureDocket(rows);
+    const ports = {
+      release: vi.fn(),
+      remove: vi.fn(),
+      stop: vi.fn(),
+      worker: vi.fn(),
+      tree: vi.fn(),
+      folder: vi.fn(),
+    };
+    const options = {
+      ports,
+      observedAt: () => '2026-12-02T12:00:01.000Z',
+      probeListener: vi.fn(async () => ({ state: 'gone' })),
+      probeProcess: vi.fn(async () => ({ state: 'gone' })),
+    };
+    const settings = { register_targets: rows };
+    const first = await collect(
+      { settings, state: {}, docket, signal: new AbortController().signal },
+      options,
+    );
+    expect(first.records).toHaveLength(2);
+    expect(docket.hostSettle.mock.calls.map(([id]) => id)).toEqual(['rrg_port', 'rrg_process']);
+    expect(rows.map((r) => r.state)).toEqual(['released', 'released']);
+    expect(ports.release).not.toHaveBeenCalled();
+    expect(ports.remove).not.toHaveBeenCalled();
+    expect(ports.stop).not.toHaveBeenCalled();
+    await collect({ settings, state: {}, docket, signal: new AbortController().signal }, options);
+    expect(docket.hostSettle).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds a present process and refuses a missing host capability', async () => {
+    const rows = fixtureRows();
+    const docket = fixtureDocket(rows);
+    const ports = { release: vi.fn(), remove: vi.fn(), stop: vi.fn() };
+    const target = rows[1]!;
+    const present = await settleHeld(target, ports, '', docket, new AbortController().signal, {
+      probeProcess: async () => ({ state: 'live', value: { boot: 'boot_1', created_at: at } }),
+    });
+    expect(present).toMatchObject({ state: 'triage', reason: 'absence_unproven' });
+    expect(docket.hostSettle).not.toHaveBeenCalled();
+    const missing = await settleHeld(
+      target,
+      ports,
+      '',
+      { ...docket, hostSettle: undefined },
+      new AbortController().signal,
+    );
+    expect(missing.state).toBe('triage');
+    expect(ports.release).not.toHaveBeenCalled();
+    expect(ports.remove).not.toHaveBeenCalled();
+    expect(ports.stop).not.toHaveBeenCalled();
+  });
+
+  it('fails only a keyed intent whose ledger proves no action started', async () => {
+    const rows = fixtureRows();
+    rows[0]!.identity = null;
+    rows.splice(1);
+    const docket = fixtureDocket(rows);
+    const target = rows[0]!;
+    const ledger = {
+      read: vi.fn(async () => ({
+        request_key: target.request_key,
+        resource_id: target.resource_id,
+        item_id: target.item_id,
+        run_id: target.run_id,
+        kind: target.kind,
+        host_id: target.host_id,
+      })),
+    };
+    const result = await settleHeld(target, {}, '', docket, new AbortController().signal, {
+      ledger,
+      observedAt: () => '2026-12-02T12:00:01.000Z',
+    });
+    expect(result).toMatchObject({ state: 'clean', actions: ['never_created'] });
+    expect(rows[0]!.state).toBe('failed');
+    expect(docket.hostSettle).toHaveBeenCalledWith(
+      'rrg_port',
+      expect.objectContaining({
+        proof: { result: 'never_created', ledger: 'action_not_started' },
+      }),
+      expect.anything(),
+    );
   });
 });
 

@@ -110,6 +110,71 @@ async function fixture(legacy: boolean) {
 
 describe('release resource close contract', () => {
   for (const legacy of [true, false]) {
+    it.each(['absent', 'never_created'])(
+      `${legacy ? 'legacy Release' : 'epic release'} holds until host settlement by %s`,
+      async (proofKind) => {
+        const { epic, release, ticket, ticketRun } = await fixture(legacy);
+        const db = h!.server.runtime.db.sqlite;
+        db.prepare('DELETE FROM sync_sources WHERE name = ?').run('resource-cleanup');
+        db.prepare('UPDATE runs SET workspace = NULL, orchestrator = NULL WHERE id = ?').run(
+          ticketRun,
+        );
+        const at = h!.server.clock.now().toISOString();
+        const identity = {
+          kind: 'container' as const,
+          host: 'local',
+          engine: 'engine_1',
+          container_id: 'a'.repeat(64),
+          created_at: at,
+        };
+        db.prepare(
+          `INSERT INTO resource_register
+          (id, request_key, request_hash, kind, state, custody, item_id, run_id, host_id,
+           identity_key, identity, receipt_boundary, lease_holder, lease_expires_at,
+           hold_reason, created_at, updated_at)
+          VALUES ('rrg_held', 'request_held', '', 'container', 'unknown', 'held', ?, ?, 'local',
+                  ?, ?, 'before_use', ?, ?, 'Host outcome unknown', ?, ?)`,
+        ).run(
+          ticket,
+          ticketRun,
+          proofKind === 'absent' ? 'exact_identity' : null,
+          proofKind === 'absent' ? JSON.stringify(identity) : null,
+          ticketRun,
+          at,
+          at,
+          at,
+        );
+        const item = {
+          id: release,
+          epic_id: legacy ? epic : null,
+          type: legacy ? 'Release' : 'Epic',
+        } as const;
+        expect(
+          releaseGates(h!.server.runtime.db, h!.server.runtime.config, item)
+            .find((g) => g.gate === 'resources_remaining')
+            ?.items.join(' '),
+        ).toContain('rrg_held');
+        const proof =
+          proofKind === 'absent'
+            ? { result: 'absent' as const, identity }
+            : { result: 'never_created' as const, ledger: 'action_not_started' as const };
+        const settled = h!.server.runtime.write.run(
+          { actor: OWNER_ACTOR, operation: 'test.host-settle', args: {} },
+          (w) =>
+            h!.server.runtime.services.resourceRegister.settle(w, 'rrg_held', {
+              request_key: 'request_held',
+              observed_at: at,
+              proof,
+            }),
+        ).result;
+        expect(settled.state).toBe(proofKind === 'absent' ? 'released' : 'failed');
+        expect(
+          releaseGates(h!.server.runtime.db, h!.server.runtime.config, item).some(
+            (g) => g.gate === 'resources_remaining',
+          ),
+        ).toBe(false);
+      },
+    );
     it(`${legacy ? 'legacy Release' : 'epic release'} gates every registered kind and clears released rows`, async () => {
       const { epic, release, releaseRun, ticket, ticketRun } = await fixture(legacy);
       const db = h!.server.runtime.db.sqlite;
