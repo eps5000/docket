@@ -35,6 +35,7 @@ export {
 } from './Badges';
 export type { ProvenanceKind } from './Badges';
 export { Label, EpicLink } from './Label';
+export { QuietLeadClock } from './QuietLead';
 export {
   Card,
   CardHeader,

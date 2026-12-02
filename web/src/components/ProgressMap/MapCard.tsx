@@ -21,6 +21,7 @@ import { useNavigate } from 'react-router';
 import { STATUS_LABELS, needsShapingText, ticketCount, waitingOnBugsText } from '@docket/shared';
 import { Icon, RunState, TypeIcon } from '../kit';
 import { ActivityDetails, ActivityLines } from '../kit/WorkActivity';
+import { QuietLeadClock } from '../kit/QuietLead';
 import { paths } from '../../lib/paths';
 import { waitKindOf, type MapItem } from './layout';
 
@@ -150,6 +151,7 @@ export function MapCard({
       <span className="pm-title">{item.title}</span>{' '}
       <span className="pm-status">
         <span>{STATUS_LABELS[item.status]}</span>
+        <QuietLeadClock quiet={activity?.quiet_lead} withinControl />
         {waiting ? (
           <>
             {' '}

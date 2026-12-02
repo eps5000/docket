@@ -156,6 +156,7 @@ import {
 } from './recovery-model.js';
 import { hostGitFactsFor, hostGitState } from './host-git.js';
 import { checkInRoute, checkInScan, checkInText, type OverdueCheckIn } from './check-ins.js';
+import { quietLeadsOf } from './quiet-lead.js';
 
 const checkInsOf = (scan: ReturnType<typeof checkInScan>) => ({
   checkIns: scan.overdue,
@@ -1001,13 +1002,19 @@ function problemsOf({
   }
 
   // Stale lead runs: unknown, never finished (Principle III).
+  const quiet = quietLeadsOf(
+    s.db,
+    runs.open.filter((r) => r.is_lead === 1).map((r) => r.id),
+    now,
+    s.windows.staleAfterMs,
+  );
   const staleRuns = runs.open.filter(
     (r) =>
       r.is_lead === 1 &&
+      quiet.has(r.item_id) &&
       !overdue.has(r.id) &&
       // DKT-136: quiet as declared (a wait inside its check-in, a picked-up handoff) isn't stale.
-      !calmRuns.has(r.id) &&
-      displayRunState(r, s.windows, now) === 'stale',
+      !calmRuns.has(r.id),
   );
   const rejected = new Map<string, string>();
   if (staleRuns.length > 0) {
@@ -1033,7 +1040,8 @@ function problemsOf({
     !!r.lease_expires_at &&
     ms(r.lease_expires_at) > ms(now);
   for (const r of staleRuns) {
-    const silent = durationLabel(ms(now) - ms(r.last_signal_at));
+    const silentSince = quiet.get(r.item_id)!.silent_since;
+    const silent = durationLabel(ms(now) - ms(silentSince));
     const lease = r.lease_expires_at
       ? ms(r.lease_expires_at) > ms(now)
         ? `the lease expires in ${durationLabel(ms(r.lease_expires_at) - ms(now))}`
@@ -1044,6 +1052,19 @@ function problemsOf({
       rej && ms(rej) >= ms(r.created_at)
         ? ` · another agent's claim was rejected ${durationLabel(ms(now) - ms(rej))} ago`
         : '';
+    const item = items.get(r.item_id);
+    const route = checkInRoute({
+      item: r.item_id,
+      producer: item?.epic_id ? producerPresence(s.db, item.epic_id, now) : null,
+      coordinator: item ? waitCoordinator(s.db, r, item.project_key) : null,
+      since: silentSince,
+      now,
+      graceMs: config.producerGraceMs,
+    });
+    const parkEndedBy =
+      r.lease_expires_at && ms(r.lease_expires_at) > ms(now)
+        ? coordinatorParkOf(r)?.ended_at && coordinatorParkOf(r)!.by
+        : undefined;
     push({
       ...base,
       kind: 'stale_run',
@@ -1052,16 +1073,17 @@ function problemsOf({
       title: title(r.item_id),
       reason: `Lead silent for ${silent} · ${lease} · treated as unknown, not finished${claim}`,
       run_id: r.id,
+      // A grace timer does not create an owner action while an agent can triage.
+      reached_you:
+        !inRestartGrace(r) && !parkEndedBy && route.who === 'owner' ? route.reached : null,
       explanation: explain.stale_run({
         item: r.item_id,
         silent,
         lease,
         restarted: inRestartGrace(r),
         // Decision 44: silent because a coordinator parked it; its short lease decides.
-        parkEndedBy:
-          r.lease_expires_at && ms(r.lease_expires_at) > ms(now) && coordinatorParkOf(r)?.ended_at
-            ? coordinatorParkOf(r)!.by
-            : undefined,
+        parkEndedBy,
+        route,
       }),
     });
   }

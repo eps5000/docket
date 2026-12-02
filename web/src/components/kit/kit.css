@@ -1080,6 +1080,40 @@
   outline: 3px solid var(--brand);
   outline-offset: 2px;
 }
+/* DKT-179: the existing warning token carries the clock in both themes. */
+.tl .quiet-lead {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  color: var(--warn);
+  border-radius: 4px;
+  flex: none;
+  vertical-align: middle;
+}
+.tl .quiet-lead:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.tl .quiet-lead:focus-visible::after,
+.tl .tcard:focus-visible .quiet-lead::after,
+.tl .pm-node:focus-visible .quiet-lead::after {
+  content: attr(data-tip);
+  position: absolute;
+  z-index: 20;
+  left: 0;
+  bottom: calc(100% + 5px);
+  width: max-content;
+  max-width: min(310px, 80vw);
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--ink) 14%, transparent);
+  white-space: normal;
+  font-size: 12px;
+  line-height: 1.35;
+}
 .tl a.tcard {
   display: grid;
   /* One shrinkable column: an auto track grows to the widest child's

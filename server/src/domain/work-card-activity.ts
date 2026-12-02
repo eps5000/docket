@@ -26,6 +26,7 @@ import {
   type CurrentActivity,
   type EpicCard,
   type ItemDetailResponse,
+  type QuietLead,
   type ItemSummary,
   type ItemWait,
   type WaitingOn,
@@ -37,6 +38,7 @@ import { currentActivityOf, observationsOf, type ActivityObservation } from './c
 import { producerPresence } from './epic-producer.js';
 import { BlockIndex, OPEN_STORED_SQL, type RunRow, type RunWindows } from './model.js';
 import { parkInfo } from './recovery-model.js';
+import { quietLeadsOf } from './quiet-lead.js';
 import { producersByItem } from './run-activity.js';
 import { waitCoordinator } from './wait.js';
 
@@ -70,6 +72,7 @@ export type ActivitySubject = Pick<ItemSummary, 'id' | 'type' | 'status' | 'lead
 /** Everything the reading needs beyond the subject, read once per response. */
 export interface ActivityFacts {
   runs: ReadonlyMap<string, RunFacts>;
+  quiet?: ReadonlyMap<string, QuietLead>;
   triage: ReadonlyMap<string, Triage>;
   /** Lead runs quiet as declared (DKT-136 `checkInScan` calm): a picked-up handoff among them. */
   calm: ReadonlySet<string>;
@@ -95,6 +98,7 @@ export function activityFactsOf(
   );
   return {
     runs: runFactsOf(db, windows, now, leadRunIds(subjects)),
+    quiet: quietLeadsOf(db, leadRunIds(subjects), now, config.staleAfterMs),
     triage,
     calm,
     producers: producersByItem(db),
@@ -464,7 +468,7 @@ export function cardActivityOf(
     kind: CardActivityKind,
     line1: CardActivityPart,
     line2: (CardActivityPart | null)[],
-    facts?: RunFacts,
+    runFacts?: RunFacts,
     extra: Detail[] = [],
   ): CardActivity => {
     const parts = line2.filter((p): p is CardActivityPart => p !== null).slice(0, 3);
@@ -474,7 +478,8 @@ export function cardActivityOf(
       live: kind === 'live',
       line1,
       line2: parts,
-      details: detailsOf(subject, kind, facts, next, extra, github, now),
+      details: detailsOf(subject, kind, runFacts, next, extra, github, now),
+      ...(facts.quiet?.has(subject.id) ? { quiet_lead: facts.quiet.get(subject.id)! } : {}),
     };
   };
 
@@ -617,6 +622,16 @@ export function cardActivityOf(
   }
 
   const gh = githubSeen(github);
+  // A recent MCP read can refresh the session signal without producing work.
+  // The quiet clock's stricter observation wins over that legacy live mark.
+  const quiet = facts.quiet?.get(subject.id);
+  if (quiet && current.state === 'live')
+    return make(
+      'unknown',
+      { text: 'Current activity unknown' },
+      [{ text: 'Lead quiet', age: quiet.silent_since }, producerNext],
+      ownFacts,
+    );
   // 5. Fresh observed work: the only live mark.
   if (current.state === 'live') {
     const failedCi = github?.state === 'open' && github.checks_status === 'failed' && !github.stale;

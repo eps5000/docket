@@ -132,8 +132,9 @@ describe('GET /api/needs-you', () => {
       ]),
     );
     const stale = n.problems.find((p) => p.kind === 'stale_run')!;
+    // DKT-179: silence starts at the lead's last run-bound write, not a read-only signal.
     expect(stale.reason).toBe(
-      "Lead silent for 47m · the lease expires in 13m · treated as unknown, not finished · another agent's claim was rejected 2m ago",
+      "Lead silent for 3d · the lease expires in 13m · treated as unknown, not finished · another agent's claim was rejected 2m ago",
     );
     expect(stale.run_id).toBeTruthy();
     const failed = n.problems.find((p) => p.kind === 'failed_run')!;
