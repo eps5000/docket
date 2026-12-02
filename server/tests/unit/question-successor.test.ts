@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ownerNeedsYouCount } from '@docket/shared';
 import { OWNER_ACTOR, type WriteContext } from '../../src/domain/write.js';
 import { questionSuccessorCandidates } from '../../src/domain/messages.js';
 import { routeNeedsYou } from '../../src/domain/needs-you-routing.js';
@@ -83,6 +84,16 @@ describe('lost no-claim question successor', () => {
     expect(questionSuccessorCandidates(d.server.runtime.db, q, sessions(false)).candidates).toEqual(
       [],
     );
+    const activeRun = d.row<{ id: string; item_id: string }>(
+      "SELECT id, item_id FROM runs WHERE state IN ('open', 'needs_input', 'parked') LIMIT 1",
+    );
+    d.sql
+      .prepare('UPDATE runs SET session_id = ?, client = ?, label = ? WHERE id = ?')
+      .run(live[0]!.session_id, 'codex', 'successor agent', activeRun.id);
+    expect(questionSuccessorCandidates(d.server.runtime.db, q, live).candidates[0]).toMatchObject({
+      label: 'successor agent',
+      item_id: activeRun.item_id,
+    });
     const routed = routeNeedsYou(
       view,
       d.server.runtime.db,
@@ -102,6 +113,7 @@ describe('lost no-claim question successor', () => {
       expect.objectContaining({ id: 'ticket:RCP-17' }),
     );
     expect(JSON.stringify(routed)).not.toContain(live[0]!.session_id);
+    expect(ownerNeedsYouCount({ ...view, ...routed })).toBe(routed.owner_actions!.length);
   });
 
   it('undoes before delivery, re-picks, then delivers once only to the chosen session', () => {
