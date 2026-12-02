@@ -95,6 +95,29 @@ export const confirmGrantBody = input({
 export const grantResponse = ownerMutationOutput({ grant: ownerGrantSchema });
 export const grantListQuery = input({ item_id: objectId });
 export const grantListResponse = jsonResponse({ grants: z.array(ownerGrantSchema) });
+/** Redacted owner history; active grant matching and MCP reads retain their existing shape. */
+export const grantHistoryQuery = input({ item_id: objectId, cursor: cursor.optional() });
+export const grantHistoryRowSchema = z.strictObject({
+  id: objectId,
+  version: z.number().int().positive(),
+  status: z.enum(['active', 'superseded', 'withdrawn', 'expired', 'invalid_source']),
+  reason: z.enum(['current', 'superseded', 'withdrawn', 'expired', 'source_changed']),
+  scope: z.strictObject({ kind: z.enum(['project', 'epic', 'item']), id: objectId.nullable() }),
+  source_kind: z.enum(['decision', 'answer', 'ready', 'instruction']),
+  source_ref: objectId,
+  source_event_seq: z.number().int().positive(),
+  source_version: z.number().int().positive(),
+  max_uses: z.number().int().positive(),
+  uses_taken: z.number().int().nonnegative(),
+  expires_at: z.iso.datetime(),
+  confirmed_at: z.iso.datetime(),
+  supersedes_id: objectId.nullable(),
+});
+export type GrantHistoryRow = z.infer<typeof grantHistoryRowSchema>;
+export const grantHistoryResponse = jsonResponse({
+  grants: z.array(grantHistoryRowSchema).max(100),
+  next_cursor: cursor.nullable(),
+});
 
 /** The handle is opaque and valid only for this question's current live candidates. */
 export const questionSuccessorBody = input({
@@ -174,6 +197,15 @@ export const decisionsRoutes = {
     query: grantListQuery,
     body: null,
     response: json(grantListResponse),
+  }),
+  'grants.history': route({
+    method: 'GET',
+    path: '/api/grants/history',
+    group: 'decisions',
+    params: noInput,
+    query: grantHistoryQuery,
+    body: null,
+    response: json(grantHistoryResponse),
   }),
   'grants.confirm': route({
     method: 'POST',

@@ -39,6 +39,9 @@ export function decisionsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): v
   defineRoute(api, 'grants.list', deps, ({ services, read, query }) => ({
     grants: services.decisions.listGrants(read, query.item_id),
   }));
+  defineRoute(api, 'grants.history', deps, ({ services, read, query }) =>
+    services.decisions.grantHistory(read, query.item_id, query.cursor),
+  );
 
   defineRoute(api, 'grants.confirm', deps, ({ services, mutate, body }) => {
     const { result, mutation_id } = mutate((w) => services.decisions.confirmGrant(w, body));

@@ -18,8 +18,13 @@ const rowKey = (r: ForYouRow) => `${r.kind}:${r.item_id}`;
  * open get a 1 s highlight (UI_SPEC §7; none under reduced motion).
  */
 export function ForYouNow({ rows }: { rows: readonly ForYouRow[] }) {
+  // One open question or packet per item is the read contract. Keep a single
+  // visible action if a refresh briefly repeats a row.
+  const visibleRows = rows.filter(
+    (row, index) => rows.findIndex((candidate) => rowKey(candidate) === rowKey(row)) === index,
+  );
   // Rows present on the first render are not new; later arrivals are (until the next change).
-  const keys = rows.map(rowKey);
+  const keys = visibleRows.map(rowKey);
   const joined = keys.join('|');
   const [track, setTrack] = useState(() => ({
     joined,
@@ -37,13 +42,15 @@ export function ForYouNow({ rows }: { rows: readonly ForYouRow[] }) {
   return (
     <Card data-card="for-you">
       <CardHeader
-        title={`For you now · ${rows.length}`}
+        title={`For you now · ${visibleRows.length}`}
         extra={<HelpLink anchor="needs-you.for-you" />}
       />
-      {rows.length === 0 ? (
+      {visibleRows.length === 0 ? (
         <EmptyState text="Nothing to verify. Agents will hand off when work is built." />
       ) : (
-        rows.map((r) => <ForYouRowView key={rowKey(r)} row={r} fresh={fresh.has(rowKey(r))} />)
+        visibleRows.map((r) => (
+          <ForYouRowView key={rowKey(r)} row={r} fresh={fresh.has(rowKey(r))} />
+        ))
       )}
     </Card>
   );
