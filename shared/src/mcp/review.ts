@@ -29,7 +29,12 @@ import {
   text,
 } from './common.js';
 import { LIMITS, QUESTION_FORM, TEXT_LIMITS } from './limits.js';
-import { checkQuestionForm, questionOptionInput } from './question-form.js';
+import {
+  checkQuestionForm,
+  exactActionField,
+  ownerGapSchema,
+  questionOptionInput,
+} from './question-form.js';
 import { branchInput, changedFilesInput, designHoldSchema } from './shared-changes.js';
 import {
   artifactSchema,
@@ -245,29 +250,6 @@ export const getReviewOutput = readOutput({
 });
 
 // ---- ask_owner ----
-
-const exactActionField = z
-  .string()
-  .trim()
-  .min(1)
-  .max(300)
-  .refine((s) => !s.includes('*'));
-export const ownerGapSchema = z.discriminatedUnion('kind', [
-  z.strictObject({
-    kind: z.literal('action'),
-    operation: exactActionField,
-    target: exactActionField,
-    environment: exactActionField,
-    role: exactActionField,
-    uncovered_field: z.string().trim().min(1).max(100),
-  }),
-  z.strictObject({
-    kind: z.literal('non_action'),
-    category: z.enum(['product_behavior', 'work_scope', 'priority', 'review_feedback']),
-    choice: z.string().trim().min(1).max(300),
-    boundary: z.string().trim().min(1).max(500),
-  }),
-]);
 
 export const askOwnerInput = mutationInput({
   id: itemId,

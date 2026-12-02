@@ -20,7 +20,14 @@ function parseJson(raw: string | null | undefined): unknown {
 }
 
 export function parseQuestionForm(raw: string | null | undefined): QuestionForm | null {
-  const parsed = questionFormSchema.safeParse(parseJson(raw));
+  const value = parseJson(raw);
+  const parsed = questionFormSchema.safeParse(value);
+  if (!parsed.success && value && typeof value === 'object' && 'gap' in value) {
+    const legacy = { ...value } as Record<string, unknown>;
+    delete legacy.gap;
+    const fallback = questionFormSchema.safeParse(legacy);
+    return fallback.success ? fallback.data : null;
+  }
   return parsed.success ? parsed.data : null;
 }
 

@@ -297,6 +297,7 @@ export const DEC_1: DecisionRecord = {
   superseded_by_id: null,
   created_at: '2026-11-01T09:00:00.000Z',
   confirmed_at: null,
+  source_event_seq: null,
   version: 1,
 };
 
