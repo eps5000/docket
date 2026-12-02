@@ -21,6 +21,7 @@ import { NotFound } from '../routes/NotFound';
 import { Overview } from '../routes/overview/Overview';
 import { OverviewListPage } from '../routes/overview/OverviewListPage';
 import { DeliveryReport } from '../routes/reports/DeliveryReport';
+import { ResourceRegister } from '../routes/resources/ResourceRegister';
 import { Brief } from '../routes/brief/Brief';
 import { PacketScreen } from '../routes/review/PacketScreen';
 import { Settings } from '../routes/settings/Settings';
@@ -56,6 +57,7 @@ export const shellRoutes: RouteObject[] = [
   { path: 'projects/:key/decisions', element: <ProjectDecisionsPage /> },
   { path: 'projects/:key/next-epic', element: <PickEpicPage /> },
   { path: 'agents', element: <Agents /> },
+  { path: 'resources', element: <ResourceRegister /> },
   { path: 'settings', element: <Settings /> },
   // Decision 36: Settings → Projects → <project> → Shared parts.
   { path: 'settings/projects/:key/shared-parts', element: <SharedPartsPage /> },
