@@ -192,6 +192,8 @@ export function endChildrenForPlanningReset(
         from: child.state,
       },
       objects: [{ kind: 'run', id: child.id }],
+      // Undo restores the item's status, never an ended child run.
+      inverse: [{ op: 'update', table: 'items', id: item.id, set: {} }],
     });
   }
 }

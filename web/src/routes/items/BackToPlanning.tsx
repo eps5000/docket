@@ -95,6 +95,10 @@ export function BackToPlanning({ data }: { data: ItemDetailResponse }) {
                 </li>
               )}
               <li>Ready acceptance and known gap approval will need a fresh review.</li>
+              <li>
+                Undo restores the previous status and packet, but ended runs stay ended. Agents must
+                claim again.
+              </li>
             </ul>
             <div className="row">
               <Button ref={keep} size="sm" disabled={busy} onClick={close}>

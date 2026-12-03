@@ -47,6 +47,9 @@ describe('Back to Planning confirmation', () => {
     expect(panel.textContent).toContain('In progress to Planning');
     expect(panel.textContent).toContain('worker’s claim ends');
     expect(panel.textContent).toContain('Any live planner or verifier runs on this item also end');
+    expect(panel.textContent).toContain(
+      'Undo restores the previous status and packet, but ended runs stay ended. Agents must claim again.',
+    );
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Keep item' })),
     );

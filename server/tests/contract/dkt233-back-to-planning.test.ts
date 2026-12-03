@@ -165,6 +165,7 @@ describe('DKT-233 owner Back to Planning', () => {
       if (leadState === 'parked') {
         expectOk(await h.call('park_run', { run_id: lead, reason: 'Waiting for plan' }));
       }
+      const priorStatus = status(item.id);
       const moved = await owner('PATCH', `/api/items/${item.id}`, {
         expected_version: version(item.id),
         status: 'planning',
@@ -197,6 +198,21 @@ describe('DKT-233 owner Back to Planning', () => {
           )
           .get(item.id, `%${child}%`),
       ).toMatchObject({ n: 1 });
+      const undone = await owner('POST', `/api/mutations/${String(moved.body.mutation_id)}/undo`);
+      expect(undone.status).toBe(200);
+      expect(status(item.id)).toBe(priorStatus);
+      for (const runId of [lead, child]) {
+        expect(
+          sql().prepare('SELECT state, end_reason FROM runs WHERE id = ?').get(runId),
+        ).toMatchObject({
+          state: 'interrupted',
+          end_reason: 'owner_released',
+        });
+      }
+      expectToolError(
+        await h.call('heartbeat', { run_id: child, note: 'After undo' }, h.b),
+        'conflict',
+      );
     },
   );
 });
