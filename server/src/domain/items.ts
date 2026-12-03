@@ -110,6 +110,7 @@ import { assertEpicTriaged, setMidflightReason } from './midflight.js';
 import { assertReadyAllowed, midflightStatus } from './readiness.js';
 import { assertEpicPlanningReady } from './epic-planning.js';
 import { setPostmortem } from './postmortem.js';
+import { endChildrenForPlanningReset, endLeadForOwner } from './runs.js';
 
 /** Fields that write their own event: sent alone, they write no `item.updated`. */
 const OWN_EVENT_FIELDS = new Set(['midflight_reason', 'midflight_note', 'postmortem']);
@@ -154,6 +155,8 @@ const OWNER_MOVES: Partial<Record<Status, Status[]>> = {
   inbox: ['planning'],
   planning: ['ready'],
   ready: ['planning'],
+  progress: ['planning'],
+  review: ['planning'],
 };
 
 /** How Activity names the fields the owner edits inline ("You edited the outcome"). */
@@ -811,11 +814,11 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         const ok =
           (from === 'inbox' && to === 'planning') ||
           (from === 'planning' && to === 'ready') ||
-          (from === 'ready' && to === 'planning');
+          ((['ready', 'progress', 'review'] as Status[]).includes(from) && to === 'planning');
         if (!ok) {
           throw new ToolError(
             'validation',
-            `${before.id} is ${from}; here you can move Inbox items to Planning, and Planning and Ready items between each other. Use Return to Ready or Release lead claim for work in progress.`,
+            `${before.id} is ${from}; here you can move Inbox items to Planning, Planning items to Ready, and Ready, In progress or Review items back to Planning.`,
             { details: { status: from, allowed: OWNER_MOVES[from] ?? [] } },
           );
         }
@@ -835,6 +838,34 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           approveGaps(w, deps, before, { via: 'item_page', move: false });
         }
         if (to === 'planning') Object.assign(set, clearApproval(w.db, before.id));
+        if (to === 'planning' && from !== 'inbox') {
+          // The owner can reset an item in one write. The ended run retains its
+          // workspace and branch; Undo restores the status, never the claim.
+          endLeadForOwner(w, before, 'owner_released', { reason: 'back to Planning' });
+          endChildrenForPlanningReset(w, before);
+          const packet = w.db.sqlite
+            .prepare("SELECT id, round FROM packets WHERE item_id = ? AND state = 'open'")
+            .get(before.id) as { id: string; round: number } | undefined;
+          if (packet) {
+            const packetInverse: InverseOp[] = [
+              w.update('packets', packet.id, { state: 'withdrawn' }),
+            ];
+            for (const hr of w.db.sqlite
+              .prepare("SELECT id FROM hr_items WHERE item_id = ? AND state = 'ready'")
+              .all(before.id) as { id: string }[]) {
+              packetInverse.push(w.update('hr_items', hr.id, { state: 'declared' }));
+            }
+            w.event({
+              type: 'packet.withdrawn',
+              summary: `Packet round ${packet.round} withdrawn: ${before.id} moved back to Planning`,
+              item_id: before.id,
+              project_key: before.project_key,
+              data: { packet_id: packet.id, reason: 'back_to_planning' },
+              objects: [{ kind: 'packet', id: packet.id }],
+              inverse: packetInverse,
+            });
+          }
+        }
         // Decision 65: Ready ends any request to shape it.
         if (to === 'ready') Object.assign(set, clearShaping(w.db, before.id));
         set.status = to;

@@ -4,9 +4,12 @@
  * authority (agents forbidden on owner records), supersede and withdraw
  * states, the owner's confirm, events, undo, and the item-reference check.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { performance } from 'node:perf_hooks';
 import { undoMutation } from '../../src/domain/undo.js';
 import { decisionBuildState } from '../../src/domain/decision-retirement.js';
+import { decisionById, inScopeOf } from '../../src/domain/decisions.js';
+import { buildLinkVersionBumps } from '../../src/domain/decision-provenance.js';
 import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
 import { addProject, startDomain, type Domain } from '../us1-helpers.js';
 
@@ -221,6 +224,137 @@ describe('building ticket retirement', () => {
         .list(d.read(claude), { project: 'TST', include_inactive: true, limit: 100 })
         .items.find((x) => x.id === linked.id)?.status,
     ).toBe('retired');
+  });
+
+  it('keeps decision reads bounded with production-sized PR and event history', () => {
+    const ticket = create('Delivered work');
+    d.sql.prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ticket);
+    const owner = publish(OWNER_ACTOR, { kind: 'project' }, 'Owner rule');
+    const ownerDecisions = [owner];
+    // GF has 23 owner decisions, the largest live project scope; DKT has
+    // 16 linked decisions and the shared event log has about 69,000 rows.
+    for (let i = 1; i < 23; i++)
+      ownerDecisions.push(publish(OWNER_ACTOR, { kind: 'project' }, `Owner rule ${i}`));
+    for (let i = 0; i < 16; i++) {
+      d.write(claude, (w, s) =>
+        s.decisions.publish(w, {
+          project: 'TST',
+          scope: { kind: 'project' },
+          title: `Temporary rule ${i}`,
+          decision: 'Build this rule.',
+          building_ticket_id: ticket,
+        }),
+      );
+    }
+    for (const decision of ownerDecisions.slice(0, 8)) {
+      d.write(OWNER_ACTOR, (w, s) =>
+        s.decisions.setBuild(w, {
+          decision_id: decision.id,
+          building_ticket_id: ticket,
+          build_kind: 'code',
+          expected_version: decision.version,
+        }),
+      );
+    }
+    d.sql.exec(`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<535)
+      INSERT INTO github_prs
+      (id,repo,number,title,head_branch,state,draft,head_sha,merged_sha,ci,opened_at,remote_updated_at,created_at,updated_at)
+      SELECT 'owner/repo#'||x,'owner/repo',x,'Change','branch','merged',0,
+        printf('%040x',x),printf('%040x',x),'passed',
+        '2026-01-01','2026-01-01','2026-01-01','2026-01-01' FROM n`);
+    d.sql.exec(`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<68890)
+      INSERT INTO events (at,actor_kind,project_key,type,summary,data,mutation_id)
+      SELECT '2026-01-01','agent','TST','note.added','History','{}','history-'||x FROM n`);
+
+    const prepare = vi.spyOn(d.sql, 'prepare');
+    const start = performance.now();
+    for (let i = 0; i < 8; i++) {
+      const records =
+        i % 2 === 0
+          ? d.services.decisions.list(d.read(claude), {
+              project: 'TST',
+              include_inactive: true,
+              limit: 50,
+            }).items
+          : inScopeOf(d.server.runtime.db, {
+              id: ticket,
+              project_key: 'TST',
+              type: 'Story',
+              epic_id: null,
+              labels: [],
+            });
+      expect(records).toHaveLength(39);
+      expect(records.find((r) => r.id === owner.id)?.source_event_seq).toBe(owner.source_event_seq);
+    }
+    const elapsed = performance.now() - start;
+    const fullScans = prepare.mock.calls.filter(
+      ([sql]) => typeof sql === 'string' && sql.includes('FROM events link'),
+    ).length;
+    prepare.mockRestore();
+    expect(elapsed).toBeLessThan(5000);
+    expect(fullScans).toBe(0);
+  });
+
+  it('counts linked owner decisions and their Undo without rescanning prior events', () => {
+    const ticket = create('Owner build');
+    const owner = publish(OWNER_ACTOR, { kind: 'project' }, 'Owner interim');
+    const linked = d.write(OWNER_ACTOR, (w, s) =>
+      s.decisions.setBuild(w, {
+        decision_id: owner.id,
+        building_ticket_id: ticket,
+        build_kind: 'code',
+        expected_version: owner.version,
+      }),
+    );
+    const db = d.server.runtime.db;
+    expect(linked.source_event_seq).toBe(owner.source_event_seq);
+    expect(buildLinkVersionBumps(db, owner.id)).toBe(1);
+    const mutation = d.row<{ mutation_id: string }>(
+      "SELECT mutation_id FROM events WHERE type = 'decision.build_linked' ORDER BY seq DESC LIMIT 1",
+    ).mutation_id;
+    undoMutation(d.server.runtime.write, mutation);
+    expect(buildLinkVersionBumps(db, owner.id)).toBe(2);
+    expect(decisionById(db, owner.id)?.source_event_seq).toBe(owner.source_event_seq);
+    expect(() =>
+      d.sql.transaction(() => {
+        d.sql
+          .prepare(
+            `INSERT INTO events (at,actor_kind,project_key,type,summary,data,mutation_id)
+             VALUES ('2026-01-01','owner','TST','decision.build_linked','Rolled back',?, 'rollback-link')`,
+          )
+          .run(JSON.stringify({ decision_id: owner.id }));
+        expect(buildLinkVersionBumps(db, owner.id)).toBe(3);
+        throw new Error('rollback');
+      })(),
+    ).toThrow('rollback');
+    expect(buildLinkVersionBumps(db, owner.id)).toBe(2);
+  });
+
+  it('counts an event appended between the max-sequence read and range fetch once', () => {
+    const db = d.server.runtime.db;
+    const decisionId = 'dec_race';
+    const insert = `INSERT INTO events (at,actor_kind,project_key,type,summary,data,mutation_id)
+      VALUES ('2026-01-01','owner','TST','decision.build_linked','Interleaved',?,?)`;
+    expect(buildLinkVersionBumps(db, decisionId)).toBe(0);
+    d.sql.prepare(insert).run(JSON.stringify({ decision_id: decisionId }), 'race-first');
+
+    const originalPrepare = d.sql.prepare.bind(d.sql);
+    let interleaved = false;
+    const prepare = vi.spyOn(d.sql, 'prepare').mockImplementation((sql) => {
+      if (!interleaved && sql.includes('SELECT seq, data, mutation_id FROM events')) {
+        interleaved = true;
+        originalPrepare(insert).run(JSON.stringify({ decision_id: decisionId }), 'race-second');
+      }
+      return originalPrepare(sql);
+    });
+    try {
+      expect(buildLinkVersionBumps(db, decisionId)).toBe(1);
+    } finally {
+      prepare.mockRestore();
+    }
+    expect(interleaved).toBe(true);
+    expect(buildLinkVersionBumps(db, decisionId)).toBe(2);
+    expect(buildLinkVersionBumps(db, decisionId)).toBe(2);
   });
 });
 
