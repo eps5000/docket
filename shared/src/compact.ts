@@ -1056,7 +1056,7 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
         ? `shared: ${own.changes.map((c) => `${c.part} ${c.change}`).join(', ')}`
         : own.state === 'none'
           ? 'shared: declared none'
-          : 'shared: not declared; declare_shared_changes before Ready',
+          : `shared: not declared; next shaping step: declare_shared_changes ${it.id} (or none)`,
     );
     const change = (c: (typeof sh.overlapping)[number]) =>
       join([

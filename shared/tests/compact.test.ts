@@ -1530,6 +1530,6 @@ describe('shared changes (MCP_SPEC §5.15; decision 36)', () => {
         },
         opts,
       ),
-    ).toContain('shared: not declared; declare_shared_changes before Ready');
+    ).toContain('shared: not declared; next shaping step: declare_shared_changes RCP-14 (or none)');
   });
 });
