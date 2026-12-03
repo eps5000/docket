@@ -84,6 +84,7 @@ export function BackToPlanning({ data }: { data: ItemDetailResponse }) {
                   the run.
                 </li>
               )}
+              <li>Any live planner or verifier runs on this item also end.</li>
               {packet && (
                 <li>The open review packet is withdrawn; its checks return to pending.</li>
               )}

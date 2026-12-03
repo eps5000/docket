@@ -46,6 +46,7 @@ describe('Back to Planning confirmation', () => {
     const panel = screen.getByRole('group', { name: 'Move TST-1 back to Planning' });
     expect(panel.textContent).toContain('In progress to Planning');
     expect(panel.textContent).toContain('worker’s claim ends');
+    expect(panel.textContent).toContain('Any live planner or verifier runs on this item also end');
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Keep item' })),
     );

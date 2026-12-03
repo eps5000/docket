@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
-import { expectToolError, startHarness, type ContractHarness } from './harness.js';
+import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
 const sql = () => h.server.runtime.db.sqlite;
@@ -136,4 +136,67 @@ describe('DKT-233 owner Back to Planning', () => {
     expect(stale.status).toBe(409);
     expect(status('RCP-14')).toBe('progress');
   });
+
+  it.each(['open', 'parked'] as const)(
+    'ends a %s lead and its live child run in the same owner reset',
+    async (leadState) => {
+      const item = expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Bug',
+          title: `DKT-233 ${leadState} child`,
+          status: 'planning',
+          outcome_md: 'Replan this work.',
+          acceptance: ['A new plan is recorded.'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string };
+      sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(item.id);
+      const lead = expectOk(await h.call('claim_lead', { id: item.id, agent_label: 'lead-worker' }))
+        .structured.run_id as string;
+      const child = expectOk(
+        await h.call(
+          'start_run',
+          { id: item.id, parent_run_id: lead, agent_label: 'read-only-verifier' },
+          h.b,
+        ),
+      ).structured.run_id as string;
+      expectOk(await h.call('heartbeat', { run_id: child, note: 'Checking' }, h.b));
+      if (leadState === 'parked') {
+        expectOk(await h.call('park_run', { run_id: lead, reason: 'Waiting for plan' }));
+      }
+      const moved = await owner('PATCH', `/api/items/${item.id}`, {
+        expected_version: version(item.id),
+        status: 'planning',
+      });
+      expect(moved.status).toBe(200);
+      expect(status(item.id)).toBe('planning');
+      for (const runId of [lead, child]) {
+        expect(
+          sql().prepare('SELECT state, end_reason FROM runs WHERE id = ?').get(runId),
+        ).toMatchObject({
+          state: 'interrupted',
+          end_reason: 'owner_released',
+        });
+      }
+      expect(
+        sql()
+          .prepare(
+            "SELECT count(*) AS n FROM runs WHERE item_id = ? AND state IN ('open', 'needs_input', 'parked')",
+          )
+          .get(item.id),
+      ).toMatchObject({ n: 0 });
+      expectToolError(
+        await h.call('heartbeat', { run_id: child, note: 'Still here' }, h.b),
+        'conflict',
+      );
+      expect(
+        sql()
+          .prepare(
+            "SELECT count(*) AS n FROM events WHERE item_id = ? AND type = 'run.ended' AND data LIKE ?",
+          )
+          .get(item.id, `%${child}%`),
+      ).toMatchObject({ n: 1 });
+    },
+  );
 });

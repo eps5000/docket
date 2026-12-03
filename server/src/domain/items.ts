@@ -109,7 +109,7 @@ import { assertEpicTriaged, setMidflightReason } from './midflight.js';
 import { assertReadyAllowed, midflightStatus } from './readiness.js';
 import { assertEpicPlanningReady } from './epic-planning.js';
 import { setPostmortem } from './postmortem.js';
-import { endLeadForOwner } from './runs.js';
+import { endChildrenForPlanningReset, endLeadForOwner } from './runs.js';
 
 /** Fields that write their own event: sent alone, they write no `item.updated`. */
 const OWN_EVENT_FIELDS = new Set(['midflight_reason', 'midflight_note', 'postmortem']);
@@ -840,6 +840,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           // The owner can reset an item in one write. The ended run retains its
           // workspace and branch; Undo restores the status, never the claim.
           endLeadForOwner(w, before, 'owner_released', { reason: 'back to Planning' });
+          endChildrenForPlanningReset(w, before);
           const packet = w.db.sqlite
             .prepare("SELECT id, round FROM packets WHERE item_id = ? AND state = 'open'")
             .get(before.id) as { id: string; round: number } | undefined;
