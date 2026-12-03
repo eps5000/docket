@@ -329,6 +329,33 @@ describe('building ticket retirement', () => {
     ).toThrow('rollback');
     expect(buildLinkVersionBumps(db, owner.id)).toBe(2);
   });
+
+  it('counts an event appended between the max-sequence read and range fetch once', () => {
+    const db = d.server.runtime.db;
+    const decisionId = 'dec_race';
+    const insert = `INSERT INTO events (at,actor_kind,project_key,type,summary,data,mutation_id)
+      VALUES ('2026-01-01','owner','TST','decision.build_linked','Interleaved',?,?)`;
+    expect(buildLinkVersionBumps(db, decisionId)).toBe(0);
+    d.sql.prepare(insert).run(JSON.stringify({ decision_id: decisionId }), 'race-first');
+
+    const originalPrepare = d.sql.prepare.bind(d.sql);
+    let interleaved = false;
+    const prepare = vi.spyOn(d.sql, 'prepare').mockImplementation((sql) => {
+      if (!interleaved && sql.includes('SELECT seq, data, mutation_id FROM events')) {
+        interleaved = true;
+        originalPrepare(insert).run(JSON.stringify({ decision_id: decisionId }), 'race-second');
+      }
+      return originalPrepare(sql);
+    });
+    try {
+      expect(buildLinkVersionBumps(db, decisionId)).toBe(1);
+    } finally {
+      prepare.mockRestore();
+    }
+    expect(interleaved).toBe(true);
+    expect(buildLinkVersionBumps(db, decisionId)).toBe(2);
+    expect(buildLinkVersionBumps(db, decisionId)).toBe(2);
+  });
 });
 
 /** Project, two epics, two labels and items in each place. */

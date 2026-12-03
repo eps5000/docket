@@ -52,9 +52,9 @@ function links(db: Db): LinkCache {
   const rows = db.sqlite
     .prepare(
       `SELECT seq, data, mutation_id FROM events
-       WHERE seq > ? AND type = 'decision.build_linked' ORDER BY seq`,
+       WHERE seq > ? AND seq <= ? AND type = 'decision.build_linked' ORDER BY seq`,
     )
-    .all(cache.throughSeq) as LinkEvent[];
+    .all(cache.throughSeq, latest) as LinkEvent[];
   for (const row of rows) {
     let data: { decision_id?: unknown; undo_of?: unknown };
     try {
