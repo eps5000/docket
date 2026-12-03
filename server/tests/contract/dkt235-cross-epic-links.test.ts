@@ -180,6 +180,25 @@ describe('DKT-235 cross-epic ticket dependency rule', () => {
     );
     expect(blocked.message).toContain('cross-epic ticket dependency');
     expect(blocked.message).toContain('readiness: gaps');
+    // The link remains the actionable refusal even if the ticket also lacks
+    // DKT-238's declaration prerequisite.
+    h.server.runtime.db.sqlite
+      .prepare('UPDATE items SET shared_none_at = NULL WHERE id = ?')
+      .run(from);
+    const alsoUndeclared = expectValidation(
+      await h.call(
+        'add_note',
+        {
+          id: a,
+          run_id: verifier,
+          text: 'Readiness pass again',
+          readiness: 'pass',
+          tickets: [from],
+        },
+        h.b,
+      ),
+    );
+    expect(alsoUndeclared.message).toContain(`link ${link.structured.link_id}`);
     expectOk(
       await h.call(
         'add_note',
