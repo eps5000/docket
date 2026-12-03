@@ -40,6 +40,36 @@ export function ImportedNoteView({ note }: { note: ImportedNote }) {
   );
 }
 
+const NOTE_PREVIEW = 240;
+
+function NoteContent({ row }: { row: ActivityRow }) {
+  const text = row.summary;
+  if (row.receipt) {
+    const target = row.receipt.target;
+    const label = text || `Receipt · ${row.receipt.kind}`;
+    if (target.startsWith('/items/')) return <Link to={target}>{label}</Link>;
+    if (target.startsWith('https://') || target.startsWith('http://')) {
+      return <a href={target}>{label}</a>;
+    }
+    return <>{label}</>;
+  }
+  const imported = parseImportedNote(text);
+  const full = imported ? (
+    <ImportedNoteView note={imported} />
+  ) : text.trim() ? (
+    text
+  ) : (
+    '(Empty note)'
+  );
+  if (text.length <= NOTE_PREVIEW) return <>{full}</>;
+  return (
+    <details>
+      <summary>{text.slice(0, NOTE_PREVIEW).trimEnd()}… Show full note</summary>
+      <div>{full}</div>
+    </details>
+  );
+}
+
 /**
  * History (summary "n updates"), with the *note for the agent* box at the
  * top (UI_SPEC §6.3). Rows are the item's events, newest first, with who
@@ -171,10 +201,11 @@ export function HistorySection({ kind, data }: { kind: ItemKind; data: ItemDetai
                   Withdrawn
                 </Chip>
               )}
-              {(() => {
-                const note = parseImportedNote(a.summary);
-                return note ? <ImportedNoteView note={note} /> : a.summary;
-              })()}
+              {['note.added', 'producer_note.added', 'owner_note.added'].includes(a.type) ? (
+                <NoteContent row={a} />
+              ) : (
+                a.summary
+              )}
               {a.grant_choice && (
                 <div className="src" data-grant-choice="">
                   Routine choice under grant {a.grant_choice.grant_id} v

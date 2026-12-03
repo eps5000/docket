@@ -67,3 +67,44 @@ it('loads older activity and offers recovery after a failed page', async () => {
   );
   expect(screen.getByText('history 2')).toBeTruthy();
 });
+
+it('links receipt detail and expands retained long and imported narrative', async () => {
+  const long = 'A decision with full retained context. '.repeat(15);
+  const imported = `Note imported from Jira: Comments from Jira sub-tasks\n\nTL-7 Keep history\n\nSam · 2026-03-06\n${'Old context. '.repeat(30)}`;
+  const data = {
+    item: { id: 'RCP-14', links: [] },
+    activity: [
+      {
+        ...row(4),
+        summary: 'Receipt · commit: pushed',
+        receipt: {
+          kind: 'commit',
+          identity: 'a'.repeat(40),
+          target: 'https://github.com/owner/repo/commit/' + 'a'.repeat(40),
+        },
+      },
+      { ...row(3), summary: long },
+      { ...row(2), type: 'owner_note.added', summary: imported },
+      { ...row(1), summary: '   ' },
+    ],
+    notes_unread: 0,
+    decisions: [],
+  } as unknown as ItemDetailResponse;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <HistorySection kind="ticket" data={data} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(
+    screen.getByRole('link', { name: 'Receipt · commit: pushed' }).getAttribute('href'),
+  ).toContain('/commit/');
+  expect(screen.getByText('(Empty note)')).toBeTruthy();
+  const expand = screen.getAllByText(/Show full note/);
+  expect(expand).toHaveLength(2);
+  await userEvent.setup().click(expand[1]!);
+  expect(screen.getByRole('heading', { name: 'TL-7 Keep history' })).toBeTruthy();
+  await userEvent.setup().click(expand[0]!);
+  expect(screen.getByText(long.trim())).toBeTruthy();
+});
