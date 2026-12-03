@@ -29,9 +29,11 @@
  *   The largest value of each field wins, here and on the server.
  */
 import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { open, opendir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { orcaExecutable } from './orca-presence.mjs';
 
 export const name = 'usage';
 export const intervalMs = 5 * 60_000;
@@ -66,6 +68,8 @@ const STAT_BATCH = 2_048;
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MESSAGE_ID = /^[A-Za-z0-9_-]{1,120}$/;
 const MODEL = /^[A-Za-z0-9._:/[\]-]{1,100}$/;
+const ITEM_FOLDER = /^([a-z][a-z0-9]*-\d+)(?:-|$)/i;
+const REPO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const shortHash = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
@@ -100,6 +104,86 @@ function matchWorkspace(cwd, known) {
     if (known.set.has(folder)) return folder;
   }
   return null;
+}
+
+/** Only dedicated worktrees of a repository already known to Docket. */
+export function registeredWorktrees(reply, workspaces) {
+  const rows = reply?.result?.worktrees;
+  if (
+    reply?.ok !== true ||
+    reply.result?.truncated !== false ||
+    !Array.isArray(rows) ||
+    rows.length > 5000 ||
+    reply.result?.hostScope?.omittedHostIds?.length
+  )
+    return [];
+  const known = new Set(workspaces.map(normalizeWorkspace));
+  const repoIds = new Set(
+    rows.flatMap((row) => {
+      const parts = typeof row?.id === 'string' ? row.id.split('::') : [];
+      return parts.length === 2 &&
+        REPO_ID.test(parts[0]) &&
+        typeof row.path === 'string' &&
+        known.has(normalizeWorkspace(row.path))
+        ? [parts[0]]
+        : [];
+    }),
+  );
+  return rows.flatMap((row) => {
+    const parts = typeof row?.id === 'string' ? row.id.split('::') : [];
+    if (
+      parts.length !== 2 ||
+      !repoIds.has(parts[0]) ||
+      typeof row.path !== 'string' ||
+      row.path.length > 500 ||
+      !/^[A-Za-z]:[\\/](?![\\/])/.test(row.path)
+    )
+      return [];
+    const path = normalizeWorkspace(row.path);
+    if (path !== normalizeWorkspace(parts[1])) return [];
+    const folder = path.slice(path.lastIndexOf('/') + 1);
+    const item = ITEM_FOLDER.exec(folder)?.[1]?.toUpperCase();
+    if (!item) return [];
+    const branch = row.branch;
+    if (branch !== null && typeof branch !== 'string') return [];
+    if (branch) {
+      const name = branch.replace(/^refs\/heads\//, '');
+      const afterOwner = name.slice(name.indexOf('/') + 1);
+      // The key is the first branch token. A slug such as producer-2 is not
+      // another ticket key merely because it also ends in a number.
+      if (ITEM_FOLDER.exec(afterOwner)?.[1]?.toUpperCase() !== item) return [];
+    }
+    return [path];
+  });
+}
+
+async function listOrcaWorktrees() {
+  const exe = orcaExecutable();
+  if (!exe) return null;
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/^ORCA_/i.test(key)),
+  );
+  return new Promise((resolve) => {
+    execFile(
+      exe,
+      ['worktree', 'list', '--json'],
+      {
+        shell: false,
+        windowsHide: true,
+        timeout: 15_000,
+        maxBuffer: 2 * 1024 * 1024,
+        env,
+      },
+      (error, stdout) => {
+        if (error) return resolve(null);
+        try {
+          resolve(JSON.parse(stdout));
+        } catch {
+          resolve(null);
+        }
+      },
+    );
+  });
 }
 
 /** Remember an unknown folder as hashes only, so it can be recognised if it becomes known. */
@@ -384,9 +468,13 @@ export async function collect(ctx, options = {}) {
   if (!enabled(settings)) return { records: [], state: previous };
 
   const workspaces = settings.workspaces.map(normalizeWorkspace);
+  const orca =
+    settings.orca_worktrees === true && workspaces.length > 0
+      ? registeredWorktrees(options.orcaReply ?? (await listOrcaWorktrees()), workspaces)
+      : [];
   const known = {
-    set: new Set(workspaces),
-    hashes: new Set(workspaces.map(shortHash)),
+    set: new Set([...workspaces, ...orca]),
+    hashes: new Set([...workspaces, ...orca].map(shortHash)),
   };
   if (known.set.size === 0) return { records: [], state: previous };
 

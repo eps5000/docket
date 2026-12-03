@@ -32,13 +32,14 @@ The status beside the switch is one of:
 
 Only token counts, model, session ID, time and working folder. It doesn't keep your messages, the agents' replies, tool output or file contents.
 
-It sends nothing for a session whose working folder isn't a known workspace of a Docket project. A workspace is known when a run recorded it, or when you added it as a coordinator folder.
+It sends nothing for a session whose working folder isn't a known workspace of a Docket project. A workspace is known when a run recorded it, when you added it as a coordinator folder, or when Orca registered a dedicated worktree in the same repository with an exact ticket key in its folder and branch. Detached review worktrees can use the folder key. Docket reads no conversation content from Orca.
 
 ## How tokens reach a ticket
 
 Docket never guesses.
 
 - **Linked to a ticket:** the turn ran in a run's recorded workspace, during that run, and exactly one ticket matches.
+- **Dedicated worktree:** when no run window matches, a registered Orca worktree named for exactly one ticket or epic links its turns there. This includes planners, designers, reviewers and producers who did not claim a Docket run in that folder.
 - **Project overhead:** the session ran in a **coordinator folder**, which you list under the switch. Add the folders where your coordinator or heartbeat sessions run.
 - **Not linked to a ticket:** the turn ran in a known workspace, but no single ticket matches. For example, it ran before the agent claimed the ticket, or two tickets shared the folder at that moment.
 

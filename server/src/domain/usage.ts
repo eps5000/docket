@@ -130,6 +130,8 @@ export interface Attribution {
   windows: Map<string, RunWindow[]>;
   /** Normalized coordinator folder → its project. */
   coordinators: Map<string, string>;
+  /** Ticket keys explicitly used as dedicated worktree folder names. */
+  namedItems: Map<string, string>;
 }
 
 export function attributionOf(db: Db): Attribution {
@@ -161,7 +163,14 @@ export function attributionOf(db: Db): Attribution {
   for (const folder of usageSetting(db).coordinator_folders) {
     if (live.has(folder.project)) coordinators.set(normalizeWorkspace(folder.path), folder.project);
   }
-  return { windows, coordinators };
+  const namedItems = new Map<string, string>();
+  for (const item of db.sqlite.prepare('SELECT id, project_key FROM items').all() as {
+    id: string;
+    project_key: string;
+  }[]) {
+    if (live.has(item.project_key)) namedItems.set(item.id.toUpperCase(), item.project_key);
+  }
+  return { windows, coordinators, namedItems };
 }
 
 export interface TurnLink {
@@ -177,8 +186,7 @@ export function attribute(
 ): TurnLink | null {
   const coordinator = a.coordinators.get(turn.workspace);
   if (coordinator) return { project_key: coordinator, item_id: null, link: 'overhead' };
-  const windows = a.windows.get(turn.workspace);
-  if (!windows || windows.length === 0) return null;
+  const windows = a.windows.get(turn.workspace) ?? [];
   const at = ms(turn.at);
   const during = windows.filter((w) => w.start <= at && (w.end === null || at <= w.end));
   const tickets = new Set(during.map((w) => w.item_id));
@@ -186,6 +194,16 @@ export function attribute(
     const only = during[0]!;
     return { project_key: only.project, item_id: only.item_id, link: 'ticket' };
   }
+  // An Orca worktree named for one exact item is dedicated to that item even
+  // when a planner, producer or read-only reviewer never claimed a Docket run.
+  // The collector accepts only registered Orca worktrees with a matching branch.
+  if (tickets.size === 0) {
+    const folder = turn.workspace.slice(turn.workspace.lastIndexOf('/') + 1);
+    const named = /^([a-z][a-z0-9]*-\d+)(?:-|$)/i.exec(folder)?.[1]?.toUpperCase();
+    const project = named && a.namedItems.get(named);
+    if (project) return { project_key: project, item_id: named!, link: 'ticket' };
+  }
+  if (windows.length === 0) return null;
   // No single ticket. It still belongs to a project: the latest run that had started, else the first.
   const byStart = [...windows].sort((x, y) => x.start - y.start);
   const started = byStart.filter((w) => w.start <= at);
@@ -656,8 +674,12 @@ export function createUsageService(deps: ServiceDeps): UsageService {
       return {
         name: 'usage',
         settings: view.enabled
-          ? { enabled: true, workspaces: knownWorkspaces(attributionOf(r.db)) }
-          : { enabled: false, workspaces: [] },
+          ? {
+              enabled: true,
+              workspaces: knownWorkspaces(attributionOf(r.db)),
+              orca_worktrees: true,
+            }
+          : { enabled: false, workspaces: [], orca_worktrees: false },
         status: {
           last_report_at: view.last_read_at,
           last_success_at: view.last_read_at,

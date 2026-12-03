@@ -206,7 +206,12 @@ export const putUsageSettingsResponse = ownerMutationOutput(usageSettingsShape);
  */
 export const usageSyncConfigResponse = jsonResponse({
   name: z.literal('usage'),
-  settings: z.object({ enabled: z.boolean(), workspaces: z.array(z.string()) }),
+  settings: z.object({
+    enabled: z.boolean(),
+    workspaces: z.array(z.string()),
+    /** Registered Orca worktrees in the same repository can supply dedicated review folders. */
+    orca_worktrees: z.boolean(),
+  }),
   status: z.object({
     last_report_at: z.string().nullable(),
     last_success_at: z.string().nullable(),
