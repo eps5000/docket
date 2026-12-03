@@ -13,7 +13,7 @@ export const SERVER_INSTRUCTIONS = [
   "Docket coordinates the owner's agent work. Use it to find work you may start, get its context, record your plan and progress, follow and record decisions, and hand finished work to the owner for review. It enforces claims, dependencies and review gates for you. The owner supervises in a web UI; keep entries short and factual.",
   '',
   'Workflow: Inbox → Planning → Ready → In progress → Review → Done.',
-  '- Only start work that is Ready (search_items filter "ready_to_start") or was sent back to you (filter "resumable"). Claim it first with claim_lead; if someone else holds it, pick something else.',
+  '- Claim a Planning item only when it has no parent epic; this hosts its planning work. Other work starts when Ready (search_items filter "ready_to_start") or sent back ("resumable"). Claim it first; if held, pick another.',
   '- Then call get_context: one call that gathers the item, the decisions you must follow, the epic and label briefs, blockers and planning docs. Start with budget "small" and widen only if needed.',
   '- Follow active decision records. Owner decisions are authoritative; to challenge one, use ask_owner. Record decisions other agents must follow with publish_decision.',
   "- Planning belongs to the owner. You may draft planning documents (put_document) and move an item to Ready only when the Workflow notes' Ready authority lets you, after someone else's readiness check passes.",
