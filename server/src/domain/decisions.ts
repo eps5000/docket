@@ -28,6 +28,7 @@ import { newId } from './ids.js';
 import { callerName } from './model.js';
 import { decisionBuildState, type BuildKind } from './decision-retirement.js';
 import { buildLinkVersionBumps } from './decision-provenance.js';
+import { ownerDecisionProvenance } from './decision-source-index.js';
 import type { InverseOp, WriteContext } from './write.js';
 import {
   applicableGrants,
@@ -65,27 +66,9 @@ interface DecisionDbRow {
   pauses_project: number;
   version: number;
   created_at: string;
-  source_event_seq: number | null;
 }
 
-const SELECT = `WITH undone AS MATERIALIZED (
-  SELECT json_extract(data, '$.undo_of') AS mutation_id FROM events
-  WHERE json_valid(data) AND json_type(data, '$.undo_of') IS NOT NULL
-)
-SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS superseded_by_id,
-  CASE WHEN d.authority = 'owner' AND d.status = 'active' THEN (
-    SELECT e.seq FROM events e
-    WHERE e.type = CASE WHEN d.confirmed_at IS NULL THEN 'decision.published' ELSE 'decision.confirmed' END
-      AND e.actor_kind = 'owner' AND e.project_key = d.project_key
-      AND e.at = CASE WHEN d.confirmed_at IS NULL THEN d.created_at ELSE d.confirmed_at END
-      AND CASE WHEN json_valid(e.data) THEN json_extract(e.data, '$.decision_id') END = d.id
-      AND CASE WHEN d.confirmed_at IS NULL
-        THEN CASE WHEN json_valid(e.data) THEN json_extract(e.data, '$.authority') END = 'owner'
-        ELSE CASE WHEN json_valid(e.data) THEN json_extract(e.data, '$.authority.new') END = 'owner'
-      END
-      AND NOT EXISTS (SELECT 1 FROM undone WHERE undone.mutation_id = e.mutation_id)
-    ORDER BY e.seq DESC LIMIT 1
-  ) ELSE NULL END AS source_event_seq
+const SELECT = `SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS superseded_by_id
   FROM decision_records d`;
 
 /** Owner records first, then newest. */
@@ -94,26 +77,10 @@ const ORDER = `ORDER BY CASE d.authority WHEN 'owner' THEN 0 ELSE 1 END, d.creat
 export function recordView(db: Db, d: DecisionDbRow): DecisionRecord {
   const build = decisionBuildState(db, d.building_ticket_id, d.build_kind);
   const retired = d.status === 'active' && build.state === 'retired';
-  let sourceEventSeq = d.source_event_seq;
+  const provenance = ownerDecisionProvenance(db, d);
+  let sourceEventSeq = provenance.sourceEventSeq;
   if (sourceEventSeq !== null) {
-    const acknowledgments = d.confirmed_at
-      ? (
-          db.sqlite
-            .prepare(
-              `SELECT count(*) AS n FROM events ack
-               WHERE ack.type = 'decision.acknowledged' AND ack.seq < ?
-                 AND (CASE WHEN json_valid(ack.data)
-                   THEN json_extract(ack.data, '$.decision_id') END) = ?
-                 AND NOT EXISTS (
-                   SELECT 1 FROM events undone
-                   WHERE (CASE WHEN json_valid(undone.data)
-                     THEN json_extract(undone.data, '$.undo_of') END) = ack.mutation_id
-                 )`,
-            )
-            .get(sourceEventSeq, d.id) as { n: number }
-        ).n
-      : 0;
-    const sourceVersion = (d.confirmed_at ? 2 : 1) + acknowledgments;
+    const sourceVersion = (d.confirmed_at ? 2 : 1) + provenance.acknowledgments;
     // Most owner decisions have no build-link writes. Their matching version
     // proves provenance without scanning the event log on every read.
     if (
