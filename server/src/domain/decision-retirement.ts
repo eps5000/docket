@@ -41,6 +41,7 @@ export function decisionBuildState(
 
   // Both PRs must have been merged onto the same observed default branch.
   // Only then does merge time give their position on this project's linear main.
+  // Known gap: a rewritten main would break this ordering; GitHub compare ancestry can follow if needed.
   // A linked PR alone, or one from another branch, never proves deployment.
   if (!buildCommit || !/^[0-9a-f]{40}$/.test(buildCommit)) {
     return { state: 'waiting_for_deploy', retired_by: null };
