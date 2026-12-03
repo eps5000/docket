@@ -7,6 +7,7 @@
 import { TOOL_DESCRIPTIONS, getTool, inputJsonSchema } from '@docket/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { canDeliverAnswer } from '../../src/domain/messages.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { askForm } from '../helpers.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import {
@@ -224,9 +225,25 @@ describe('the answer (decision 47)', () => {
         authorization: `Bearer ${h.server.runtime.secrets.agentToken()}`,
       },
     });
+    const chosenClaim = expectOk(
+      await h.call(
+        'claim_lead',
+        {
+          id: 'RCP-17',
+          agent_label: 'successor agent',
+          workspace: { path: '/worktrees/recipe-successor', branch: 'successor' },
+        },
+        h.b,
+      ),
+    );
     const candidates = (await owner('GET', `/api/questions/${questionId}/successor`)).body as {
-      candidates: { handle: string }[];
+      candidates: { handle: string; recommended: boolean; run_id: string; location: string }[];
     };
+    expect(candidates.candidates).toHaveLength(1);
+    expect(candidates.candidates[0]).toMatchObject({
+      recommended: true,
+      location: 'worktree recipe-successor',
+    });
     expect(JSON.stringify(candidates)).not.toContain(nextSession);
     expect(JSON.stringify(candidates)).not.toContain(binding.asking_session_id);
     for (const path of [
@@ -248,6 +265,26 @@ describe('the answer (decision 47)', () => {
       handle: candidates.candidates[0]!.handle,
     });
     expect(reviewed.status, JSON.stringify(reviewed.body)).toBe(200);
+    const chosenRun = String(chosenClaim.structured.run_id);
+    const relatedRuns = h.server.runtime.db.sqlite
+      .prepare(
+        "SELECT id FROM runs WHERE session_id = ? AND item_id IN ('RCP-17', (SELECT epic_id FROM items WHERE id = 'RCP-17'))",
+      )
+      .all(nextSession) as { id: string }[];
+    expect(relatedRuns.map((run) => run.id)).toContain(chosenRun);
+    for (const run of relatedRuns)
+      h.server.runtime.db.sqlite
+        .prepare("UPDATE runs SET state = 'finished' WHERE id = ?")
+        .run(run.id);
+    expect((await owner('GET', `/api/questions/${questionId}/successor`)).body).toMatchObject({
+      status: 'lost',
+      candidates: [],
+    });
+    expect(
+      questionOf(expectOk(await h.call('get_item', { id: 'RCP-17' }, h.b)).structured).answer,
+    ).toBeNull();
+    for (const run of relatedRuns)
+      h.server.runtime.db.sqlite.prepare("UPDATE runs SET state = 'open' WHERE id = ?").run(run.id);
     expect(
       canDeliverAnswer(
         h.server.runtime.db,
@@ -286,6 +323,72 @@ describe('the answer (decision 47)', () => {
     ).toBe('Grams.');
     expect(
       questionOf(expectOk(await h.call('get_item', { id: 'RCP-17' }, h.a)).structured),
+    ).toBeNull();
+  });
+
+  it('delivers a run answer to its authenticated current lead after explicit takeover', async () => {
+    h = await startHarness();
+    const { runId, questionId } = await ask(h);
+    const epicLead = h.server.runtime.db.sqlite
+      .prepare(
+        "SELECT id FROM runs WHERE item_id = (SELECT epic_id FROM items WHERE id = 'RCP-17') AND is_lead = 1 AND state IN ('open', 'needs_input')",
+      )
+      .get() as { id: string };
+    const owner = await ownerApi(h);
+    expect(
+      (
+        await owner('POST', '/api/items/RCP-17/answer', {
+          question_id: questionId,
+          text: 'Per serving.',
+        })
+      ).status,
+    ).toBe(200);
+    h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) => {
+      w.update('runs', runId, { state: 'interrupted', end_reason: 'released' });
+      w.event({
+        type: 'claim.released',
+        summary: 'Recorded takeover',
+        item_id: 'RCP-17',
+        project_key: 'RCP',
+        data: { run_id: runId, takeover: true, by_run_id: epicLead.id },
+      });
+    });
+    const newClaim = expectOk(
+      await h.call(
+        'claim_lead',
+        {
+          id: 'RCP-17',
+          agent_label: 'new lead',
+          workspace: { path: '/worktrees/new-lead', branch: 'new-lead' },
+        },
+        h.b,
+      ),
+    );
+    const newRun = String(newClaim.structured.run_id);
+    expect((await owner('GET', `/api/questions/${questionId}/successor`)).body).toMatchObject({
+      status: 'routed_to_lead',
+      note: expect.stringContaining(epicLead.id),
+      candidates: [],
+    });
+    expect(
+      questionOf(
+        expectOk(await h.call('get_item', { id: 'RCP-17', run_id: runId }, h.a)).structured,
+      ).answer,
+    ).toBeNull();
+    expect(
+      questionOf(
+        expectOk(await h.call('get_item', { id: 'RCP-17', run_id: newRun }, h.b)).structured,
+      ).answer,
+    ).toBeNull();
+    expect(
+      questionOf(
+        expectOk(await h.call('get_item', { id: 'RCP-17', run_id: epicLead.id }, h.a)).structured,
+      ).answer,
+    ).toBe('Per serving.');
+    expect(
+      questionOf(
+        expectOk(await h.call('get_item', { id: 'RCP-17', run_id: epicLead.id }, h.a)).structured,
+      ),
     ).toBeNull();
   });
 

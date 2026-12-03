@@ -35,9 +35,13 @@ const response = {
       client: 'codex',
       label: 'implementation agent',
       item_id: 'RCP-17',
+      run_id: 'run_1',
+      location: 'dispatch ctx_1',
+      recommended: true,
       connected_since: '2026-12-02T09:05:00.000Z',
     },
   ],
+  note: null,
 };
 
 afterEach(() => {
@@ -85,12 +89,15 @@ describe('owner successor picker', () => {
     const user = setup();
     await user.click(await screen.findByRole('button', { name: 'Choose successor' }));
     const dialog = within(screen.getByRole('dialog'));
-    expect(dialog.getByText(/codex · implementation agent on RCP-17/)).toBeTruthy();
+    expect(dialog.getByText(/Recommended/)).toBeTruthy();
+    expect(
+      dialog.getByText(/implementation agent · codex · RCP-17 · run_1 · dispatch ctx_1/),
+    ).toBeTruthy();
     expect(dialog.getByRole('button', { name: 'Select a session' }).hasAttribute('disabled')).toBe(
       true,
     );
-    await user.click(dialog.getByRole('radio', { name: /codex · implementation agent/ }));
-    await user.click(dialog.getByRole('button', { name: /Confirm codex · implementation agent/ }));
+    await user.click(dialog.getByRole('radio', { name: /implementation agent · codex/ }));
+    await user.click(dialog.getByRole('button', { name: /Confirm implementation agent · run_1/ }));
     await waitFor(() =>
       expect(mocks.review).toHaveBeenCalledWith({
         params: { id: 'q_1' },
@@ -98,7 +105,7 @@ describe('owner successor picker', () => {
       }),
     );
     expect(mocks.success).toHaveBeenCalledWith(
-      expect.stringContaining('codex · implementation agent'),
+      expect.stringContaining('implementation agent · codex'),
       'mut_1',
     );
     expect(document.body.textContent).not.toContain('private-successor-session');
@@ -117,12 +124,53 @@ describe('owner successor picker', () => {
     setup();
     await user.click(await screen.findByRole('button', { name: 'Choose successor' }));
     const dialog = within(screen.getByRole('dialog'));
-    await user.click(dialog.getByRole('radio', { name: /codex · implementation agent/ }));
-    await user.click(dialog.getByRole('button', { name: /Confirm codex/ }));
+    await user.click(dialog.getByRole('radio', { name: /implementation agent · codex/ }));
+    await user.click(dialog.getByRole('button', { name: /Confirm implementation agent · run_1/ }));
     await waitFor(() =>
       expect(mocks.error).toHaveBeenCalledWith(
         'That candidate is no longer available. Refresh the list.',
       ),
     );
+  });
+
+  it('distinguishes two same-client leads and recommends the item lead', async () => {
+    mocks.list.mockResolvedValue({
+      ...response,
+      candidates: [
+        response.candidates[0],
+        {
+          ...response.candidates[0],
+          handle: 'B'.repeat(43),
+          run_id: 'run_2',
+          item_id: 'RCP-1',
+          location: 'worktree epic-lead',
+          recommended: false,
+        },
+      ],
+    });
+    const user = setup();
+    await user.click(await screen.findByRole('button', { name: 'Choose successor' }));
+    const dialog = within(screen.getByRole('dialog'));
+    const rows = dialog.getAllByRole('radio');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.getAttribute('value')).not.toBe(rows[1]!.getAttribute('value'));
+    expect(rows[0]!.parentElement?.textContent).toContain('Recommended');
+    expect(rows[0]!.parentElement?.textContent).toContain('run_1');
+    expect(rows[1]!.parentElement?.textContent).toContain('run_2');
+    expect(rows[1]!.parentElement?.textContent).not.toContain('Recommended');
+  });
+
+  it('shows the automatic lead route as a note without an owner pick', async () => {
+    mocks.list.mockResolvedValue({
+      ...response,
+      status: 'routed_to_lead',
+      candidates: [],
+      note: 'Answer routed to current lead new lead on RCP-17 (run_2).',
+    });
+    setup();
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Answer routed to current lead new lead on RCP-17 (run_2).',
+    );
+    expect(screen.queryByRole('button', { name: 'Choose successor' })).toBeNull();
   });
 });
