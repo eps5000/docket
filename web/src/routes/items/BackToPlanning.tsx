@@ -47,7 +47,7 @@ export function BackToPlanning({ data }: { data: ItemDetailResponse }) {
       setBusy(false);
     }
   };
-  const packet = item.packets.some((p) => p.state === 'open');
+  const packet = item.packets?.some((p) => p.state === 'open') ?? false;
   return (
     <>
       <Button ref={trigger} size="sm" disabled={busy} onClick={() => setConfirm(true)}>

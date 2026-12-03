@@ -485,7 +485,7 @@ describe('owner text edits', () => {
       'validation',
     );
     expect(err.message).toBe(
-      'RCP-14 is progress; here you can move Inbox items to Planning, and Planning and Ready items between each other. Use Return to Ready or Release lead claim for work in progress.',
+      'RCP-14 is progress; here you can move Inbox items to Planning, Planning items to Ready, and Ready, In progress or Review items back to Planning.',
     );
   });
 });
