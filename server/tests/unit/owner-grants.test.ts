@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { decisionBuildState } from '../../src/domain/decision-retirement.js';
 import { undoMutation } from '../../src/domain/undo.js';
 import {
   applicableGrants,
@@ -92,6 +93,22 @@ describe('typed owner grants', () => {
         build_kind: 'agent_file',
       }),
     );
+    expect(evaluateGrant(d.read(), action).kind).toBe('covered');
+    d.sql.prepare("UPDATE items SET status = 'done' WHERE id = 'RCP-17'").run();
+    d.sql
+      .prepare(
+        `INSERT INTO runs (id,item_id,client,state,is_lead,last_signal_at,last_signal_kind,created_at,updated_at)
+         VALUES ('run_retire','RCP-17','claude','finished',1,'2026-01-01','report','2026-01-01','2026-01-01')`,
+      )
+      .run();
+    d.sql
+      .prepare(
+        `INSERT INTO agent_file_proposals
+         (id,project_key,file_key,content,reason,based_on_version_id,run_id,proposed_by,state,decided_at,created_at,updated_at)
+         VALUES ('afp_retire','RCP','skill:docket-worker','x','x',NULL,'run_retire','claude','approved','2026-01-01','2026-01-01','2026-01-01')`,
+      )
+      .run();
+    expect(decisionBuildState(d.server.runtime.db, 'RCP-17', 'agent_file').state).toBe('retired');
     expect(evaluateGrant(d.read(), action).kind).toBe('covered');
   });
 

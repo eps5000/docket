@@ -2316,6 +2316,8 @@ export const github_prs = sqliteTable(
     head_sha: text('head_sha'),
     /** Merge commit observed by the GitHub collector; used for deployed-build ordering. */
     merged_sha: text('merged_sha'),
+    base_branch: text('base_branch'),
+    default_branch: text('default_branch'),
     merged_at: text('merged_at'),
     ci: text('ci', { enum: ['passed', 'failed', 'pending', 'none'] }).notNull(),
     opened_at: text('opened_at').notNull(),

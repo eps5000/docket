@@ -1,7 +1,6 @@
 /** Typed owner authority. Decision prose and agent notes never become grants. */
 import { ToolError, type GrantHistoryRow, type OwnerGrant } from '@docket/shared';
 import type { Db } from '../db/client.js';
-import { decisionBuildState, type BuildKind } from './decision-retirement.js';
 import type { ReadContext } from './contracts.js';
 import { newId } from './ids.js';
 import { assertCallerRun, ms, requireItem } from './model.js';
@@ -156,23 +155,12 @@ function sourceValid(
     if (!['decision.published', 'decision.confirmed'].includes(event.type)) return false;
     if (data.decision_id !== row.source_ref) return false;
     const source = db.sqlite
-      .prepare(
-        'SELECT authority, status, version, building_ticket_id, build_kind FROM decision_records WHERE id = ?',
-      )
-      .get(row.source_ref) as
-      | {
-          authority: string;
-          status: string;
-          version: number;
-          building_ticket_id: string | null;
-          build_kind: BuildKind | null;
-        }
-      | undefined;
+      .prepare('SELECT authority, status, version FROM decision_records WHERE id = ?')
+      .get(row.source_ref) as { authority: string; status: string; version: number } | undefined;
     return (
       source?.authority === 'owner' &&
       source.status === 'active' &&
-      source.version >= row.source_version &&
-      decisionBuildState(db, source.building_ticket_id, source.build_kind).state !== 'retired'
+      source.version >= row.source_version
     );
   }
   if (row.source_kind === 'answer') {

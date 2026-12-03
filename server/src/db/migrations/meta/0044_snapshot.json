@@ -2112,6 +2112,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "base_branch": {
+          "name": "base_branch",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "default_branch": {
+          "name": "default_branch",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "merged_at": {
           "name": "merged_at",
           "type": "text",

@@ -257,6 +257,8 @@ RCP-14 Generate shopping list from week plan · implementation · P1 · progress
 
 exports[`every tool has a renderer > set_checks 1`] = `"Checks on RCP-14 · 1/3 pass"`;
 
+exports[`every tool has a renderer > set_decision_build 1`] = `"Decision dec_1 building ticket RCP-17"`;
+
 exports[`every tool has a renderer > set_plan 1`] = `"Plan v4 on RCP-14 · 1/4 done"`;
 
 exports[`every tool has a renderer > set_status 1`] = `"Moved RCP-14 to done · v9"`;

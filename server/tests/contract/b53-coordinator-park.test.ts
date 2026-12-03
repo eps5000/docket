@@ -102,7 +102,7 @@ describe('update_run_status with park_minutes', () => {
   });
 
   it('includes the six DKT-36 tools in the catalog', () => {
-    expect(TOOLS).toHaveLength(58);
+    expect(TOOLS).toHaveLength(59);
   });
 });
 

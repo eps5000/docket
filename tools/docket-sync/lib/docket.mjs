@@ -114,6 +114,7 @@ export function createDocket({ baseUrl, fetchImpl = fetch, hostKeyFile = hostKey
         return {
           githubCiFields: advertised?.github_workflow_details === true,
           githubDeliveryCi: advertised?.github_delivery_ci === true,
+          githubDecisionMain: advertised?.github_decision_main_position === true,
           usageRunMetadata: advertised?.usage_run_metadata === true,
           ...(!advertised ? { reason: 'server_capability_absent' } : {}),
         };
@@ -122,6 +123,7 @@ export function createDocket({ baseUrl, fetchImpl = fetch, hostKeyFile = hostKey
         return {
           githubCiFields: false,
           githubDeliveryCi: false,
+          githubDecisionMain: false,
           usageRunMetadata: false,
           reason: 'capability_read_failed',
         };

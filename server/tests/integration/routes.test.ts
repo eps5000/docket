@@ -109,6 +109,7 @@ const B2_ROUTES: readonly RouteId[] = [
   // US5 (B12, T115): the Decisions sections.
   'decisions.list',
   'decisions.create',
+  'decisions.setBuild',
   'decisions.confirm',
   'decisions.withdraw',
   'grants.list',

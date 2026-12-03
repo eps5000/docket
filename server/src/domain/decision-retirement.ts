@@ -10,6 +10,8 @@ interface MergedPr {
   repo: string;
   merged_at: string | null;
   merged_sha: string | null;
+  base_branch: string | null;
+  default_branch: string | null;
 }
 
 /** Only a Done ticket and observed delivery can retire a decision. */
@@ -37,33 +39,40 @@ export function decisionBuildState(
       : { state: 'waiting_for_approval', retired_by: null };
   }
 
-  // A running image without an exact commit, or a commit absent from synced main
-  // merge facts, proves no ancestry. A linked PR alone is never deployment proof.
+  // Both PRs must have been merged onto the same observed default branch.
+  // Only then does merge time give their position on this project's linear main.
+  // A linked PR alone, or one from another branch, never proves deployment.
   if (!buildCommit || !/^[0-9a-f]{40}$/.test(buildCommit)) {
     return { state: 'waiting_for_deploy', retired_by: null };
   }
   const built = db.sqlite
     .prepare(
-      `SELECT repo, merged_at, merged_sha FROM github_prs
-       WHERE lower(merged_sha) = ? AND state = 'merged' AND merged_at IS NOT NULL`,
+      `SELECT repo, merged_at, merged_sha, base_branch, default_branch FROM github_prs
+       WHERE lower(merged_sha) = ? AND state = 'merged' AND merged_at IS NOT NULL
+         AND base_branch IS NOT NULL AND base_branch = default_branch`,
     )
     .all(buildCommit) as MergedPr[];
   const linked = db.sqlite
     .prepare(
-      `SELECT p.repo, p.merged_at, p.merged_sha FROM github_prs p
+      `SELECT p.repo, p.merged_at, p.merged_sha, p.base_branch, p.default_branch FROM github_prs p
        JOIN github_pr_links l ON l.pr_id = p.id
        WHERE l.item_id = ? AND l.kind = 'primary' AND p.state = 'merged'
-         AND p.merged_at IS NOT NULL AND p.merged_sha IS NOT NULL`,
+         AND p.merged_at IS NOT NULL AND p.merged_sha IS NOT NULL
+         AND p.base_branch IS NOT NULL AND p.base_branch = p.default_branch`,
     )
     .all(ticketId) as MergedPr[];
   const included = linked.some((pr) =>
-    built.some(
-      (head) =>
+    built.some((head) => {
+      const prTime = Date.parse(pr.merged_at!);
+      const headTime = Date.parse(head.merged_at!);
+      return (
         head.repo.toLowerCase() === pr.repo.toLowerCase() &&
-        Date.parse(pr.merged_at!) <= Date.parse(head.merged_at!) &&
-        Number.isFinite(Date.parse(pr.merged_at!)) &&
-        Number.isFinite(Date.parse(head.merged_at!)),
-    ),
+        head.default_branch === pr.default_branch &&
+        Number.isFinite(prTime) &&
+        Number.isFinite(headTime) &&
+        (pr.merged_sha!.toLowerCase() === head.merged_sha!.toLowerCase() || prTime < headTime)
+      );
+    }),
   );
   return included
     ? { state: 'retired', retired_by: `running build ${buildVersion} (${buildCommit})` }

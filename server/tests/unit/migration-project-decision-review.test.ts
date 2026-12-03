@@ -103,11 +103,13 @@ describe('0014_project_decision_review', () => {
     const migrated = openDb(copy);
     try {
       migrateDb(migrated);
-      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 44, expected: 44 });
+      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 45, expected: 45 });
       const after = records(migrated);
       expect(after).toEqual(
         before.map((row) => ({
           ...row,
+          building_ticket_id: null,
+          build_kind: null,
           acknowledged_at: null,
           review_grouped: row.id === 'dec_a' ? 1 : 0,
           // Decision 53 (migration 0027): no existing record pauses its project.
@@ -138,7 +140,7 @@ describe('0014_project_decision_review', () => {
 
       // Migrating again is a no-op.
       migrateDb(migrated);
-      expect(migrationStatus(migrated).applied).toBe(44);
+      expect(migrationStatus(migrated).applied).toBe(45);
     } finally {
       migrated.sqlite.close();
     }

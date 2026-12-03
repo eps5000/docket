@@ -66,14 +66,21 @@ describe('building ticket retirement', () => {
   const currentBuild = 'b'.repeat(40);
   const olderMerge = 'a'.repeat(40);
 
-  function mergedPr(id: string, number: number, sha: string, at: string, itemId?: string) {
+  function mergedPr(
+    id: string,
+    number: number,
+    sha: string,
+    at: string,
+    itemId?: string,
+    baseBranch = 'main',
+  ) {
     d.sql
       .prepare(
         `INSERT INTO github_prs
-      (id,repo,number,title,head_branch,state,draft,head_sha,merged_sha,merged_at,ci,opened_at,remote_updated_at,created_at,updated_at)
-      VALUES (?, 'owner/repo', ?, 'Change', 'branch', 'merged', 0, ?, ?, ?, 'passed', ?, ?, ?, ?)`,
+      (id,repo,number,title,head_branch,state,draft,head_sha,merged_sha,base_branch,default_branch,merged_at,ci,opened_at,remote_updated_at,created_at,updated_at)
+      VALUES (?, 'owner/repo', ?, 'Change', 'branch', 'merged', 0, ?, ?, ?, 'main', ?, 'passed', ?, ?, ?, ?)`,
       )
-      .run(id, number, sha, sha, at, at, at, at, at);
+      .run(id, number, sha, sha, baseBranch, at, at, at, at, at);
     if (itemId)
       d.sql
         .prepare(
@@ -117,6 +124,38 @@ describe('building ticket retirement', () => {
     });
     expect(decisionBuildState(d.server.runtime.db, ticket, 'code', null).state).toBe(
       'waiting_for_deploy',
+    );
+  });
+
+  it('does not retire an older merge from a non-default branch', () => {
+    const ticket = create('Branch-only change');
+    d.write(claude, (w, s) =>
+      s.decisions.publish(w, {
+        project: 'TST',
+        scope: { kind: 'project' },
+        title: 'Branch-only rule',
+        decision: 'Wait for main.',
+        building_ticket_id: ticket,
+      }),
+    );
+    d.sql.prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ticket);
+    mergedPr('owner/repo#branch', 10, olderMerge, '2026-01-01T00:00:00Z', ticket, 'release');
+    mergedPr('owner/repo#main', 11, currentBuild, '2026-01-02T00:00:00Z');
+    expect(decisionBuildState(d.server.runtime.db, ticket, 'code', currentBuild).state).toBe(
+      'waiting_for_deploy',
+    );
+  });
+
+  it('does not infer main position from equal merge timestamps', () => {
+    const ticket = create('Ambiguous ordering');
+    d.sql.prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ticket);
+    mergedPr('owner/repo#ticket', 12, olderMerge, '2026-01-01T00:00:00Z', ticket);
+    mergedPr('owner/repo#build', 13, currentBuild, '2026-01-01T00:00:00Z');
+    expect(decisionBuildState(d.server.runtime.db, ticket, 'code', currentBuild).state).toBe(
+      'waiting_for_deploy',
+    );
+    expect(decisionBuildState(d.server.runtime.db, ticket, 'code', olderMerge).state).toBe(
+      'retired',
     );
   });
 

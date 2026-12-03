@@ -31,6 +31,7 @@ const { GhError, assertReadOnly, childEnv, classifyFailure, createGh, findGh } =
   await lib('gh.mjs');
 const {
   MAX_REQUESTS,
+  OPEN_QUERY,
   RATE_FLOOR,
   collectWith,
   exactRun,
@@ -119,6 +120,13 @@ describe('reading GitHub', () => {
       related_keys: ['GF-8'],
     });
     expect(JSON.stringify(record)).not.toContain('Private body');
+  });
+
+  it('records the merge target and observed default branch', () => {
+    const record = toRecord('acme/web', prNode(7, { baseRefName: 'release' }), 'main');
+    expect(record).toMatchObject({ base_branch: 'release', default_branch: 'main' });
+    expect(OPEN_QUERY).toContain('baseRefName');
+    expect(OPEN_QUERY).toContain('defaultBranchRef{name}');
   });
 
   it('accepts only an exact PR-head or resulting-main workflow association', () => {
