@@ -1485,7 +1485,7 @@ The senior-most item is claimable in Planning: an Epic or a ticket with no paren
 
 A ticket with a parent epic cannot be claimed until that epic has a held lead claim: an open or parked lead, including one whose lease expired but has not been recovered. A released or ended historical claim does not count. A refusal names the parent and asks for its claim first. The existing `epic_not_ready` refusal takes precedence while the epic is in Inbox or Planning; claiming the parent never bypasses that gate, dependencies, design review, shared-change checks or run admission. No schema change is required.
 
-`ready_to_start` and Ready/Waiting views classify a child without a held parent claim as waiting for that epic to be claimed; they do not offer it as startable.
+`ready_to_start`, Ready/Waiting views and Pick next epic use the same parent-claim check. A child without a held parent claim waits for that epic to be claimed and is not counted under Can start now.
 
 ## 6. MCP tool contract
 

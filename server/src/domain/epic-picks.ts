@@ -339,7 +339,7 @@ export function pickEpics(
     graph.tickets(e.id).filter((t) => graph.nodes.get(t)?.status === 'ready'),
   );
   // Decision 54: a pause doesn't make an epic look empty, so it's left out here.
-  const ready = readyStates(db, index, readyIds, { ignorePause: true, assumeParentClaimed: true });
+  const ready = readyStates(db, index, readyIds, { ignorePause: true });
   const holders = holdersByItem(db, graph, now);
   const kinds = waitKindsOf(db, now, index, ctx);
   // Decision 58: an epic not yet started with Inbox or Planning tickets can't start.

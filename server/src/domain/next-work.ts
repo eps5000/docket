@@ -25,6 +25,7 @@ import {
   type RunRow,
 } from './model.js';
 import { projectPauses } from './project-pause.js';
+import { unclaimedParentEpics } from './parent-claims.js';
 import { waitingOnOverlap } from './shared-changes.js';
 
 export interface ReadyState {
@@ -43,13 +44,12 @@ function blockerWords(ids: readonly string[]): string {
 /**
  * Startable or Waiting, for each of these Ready items. `ignorePause` is for
  * Pick next epic (decision 54), which shows what could start once resumed.
- * `assumeParentClaimed` shows the work available after a candidate epic is claimed.
  */
 export function readyStates(
   db: Db,
   index: BlockIndex,
   ids: readonly string[],
-  opts: { ignorePause?: boolean; assumeParentClaimed?: boolean } = {},
+  opts: { ignorePause?: boolean } = {},
 ): Map<string, ReadyState> {
   const out = new Map<string, ReadyState>();
   if (ids.length === 0) return out;
@@ -76,19 +76,7 @@ export function readyStates(
         .all(JSON.stringify(ids)) as { ticket_id: string; epic_id: string }[]
     ).map((row) => [row.ticket_id, row.epic_id]),
   );
-  const unclaimedEpics = new Map(
-    (
-      db.sqlite
-        .prepare(
-          `SELECT i.id AS ticket_id, e.id AS epic_id FROM items i
-           JOIN items e ON e.id = i.epic_id
-           WHERE i.id IN (SELECT value FROM json_each(?))
-             AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.item_id = e.id AND r.is_lead = 1
-               AND r.state IN ${OPEN_STORED_SQL})`,
-        )
-        .all(JSON.stringify(ids)) as { ticket_id: string; epic_id: string }[]
-    ).map((row) => [row.ticket_id, row.epic_id]),
-  );
+  const unclaimedEpics = unclaimedParentEpics(db, ids);
   // Decision 53: nothing in a paused project can start, so none of it counts as Startable.
   const paused = opts.ignorePause ? new Map() : projectPauses(db);
   for (const id of ids) {
@@ -100,7 +88,7 @@ export function readyStates(
       ? 'you to resume the project'
       : unreadyEpic
         ? `epic ${unreadyEpic} to reach Ready`
-        : unclaimedEpic && !opts.assumeParentClaimed
+        : unclaimedEpic
           ? `epic ${unclaimedEpic} to be claimed`
           : blockedBy.length > 0
             ? blockerWords(blockedBy)

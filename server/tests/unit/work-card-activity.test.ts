@@ -243,6 +243,19 @@ describe('the state matrix on Work, Map and item detail', () => {
     expect(d.services.views.itemDetail(d.read(), { id: 'RCP-1' }).card_activity).not.toBeNull();
   });
 
+  it('an epic with no lead of its own has no reading; its tickets speak for it (LOW 5)', () => {
+    d.sql
+      .prepare(
+        "UPDATE runs SET state = 'interrupted', end_reason = 'released' WHERE item_id = 'RCP-1' AND is_lead = 1",
+      )
+      .run();
+    const work = d.services.views.work(d.read(), { scope: 'all', layout: 'board' } as never);
+    const epic = work.epics.find((e) => e.id === 'RCP-1')!;
+    expect(epic.lead).toBeNull();
+    expect(epic.activity).toBeNull();
+    expect(d.services.views.itemDetail(d.read(), { id: 'RCP-1' }).card_activity).toBeNull();
+  });
+
   it('an overdue check-in reads unknown and late, without the live mark', () => {
     declare('ci', 10);
     d.clock.advance(minutes(15));

@@ -44,7 +44,6 @@ export function startDomain(
     seed?: boolean;
     env?: Record<string, string>;
     now?: Date;
-    quietParentLead?: boolean;
   } = {},
 ): Domain {
   const clock = new TestClock(new Date(opts.now ?? NOW));
@@ -73,17 +72,10 @@ export function startDomain(
           if (!held) {
             // Older domain scenarios establish the parent precondition through
             // the real claim service before exercising their child claim.
-            const parentRun = runtime.services.runs.claim(w, {
+            runtime.services.runs.claim(w, {
               id: parent.id,
               agent_label: '',
             });
-            if (opts.quietParentLead) {
-              // Pick-next fixtures keep the parent held for admission without
-              // adding it to the live-worker ranking being tested.
-              w.db.sqlite
-                .prepare('UPDATE runs SET lease_expires_at = ? WHERE id = ?')
-                .run(new Date(Date.parse(w.now) - 1_000).toISOString(), parentRun.run_id);
-            }
           }
         }
         return runtime.services.runs.claim(w, input);

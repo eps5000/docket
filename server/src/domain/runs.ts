@@ -78,6 +78,7 @@ import {
   projectPausedError,
 } from './project-pause.js';
 import { assertTicketStartAllowed, startEpicForTicket } from './epic-readiness.js';
+import { unclaimedParentEpics } from './parent-claims.js';
 import { pickUpPlanningRequest } from './epic-planning.js';
 import { WaitReader } from './wait.js';
 import { assertDesignCleared } from './design-review.js';
@@ -944,8 +945,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         // still cannot start a child ticket.
         assertTicketStartAllowed(w.db, item);
         const parent = requireItem(w.db, item.epic_id);
-        const parentLead = activeLead(w.db, parent.id);
-        if (!parentLead) {
+        if (unclaimedParentEpics(w.db, [item.id]).has(item.id)) {
           throw new ToolError(
             'validation',
             `${item.id} can't be claimed until parent epic ${parent.id} has a held lead claim. Claim ${parent.id} first, then claim this ticket after its existing start gates pass.`,
