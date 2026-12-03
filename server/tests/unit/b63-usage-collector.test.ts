@@ -24,7 +24,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const source = await import(
   /* @vite-ignore */ pathToFileURL(join(ROOT, 'tools', 'docket-sync', 'sources', 'usage.mjs')).href
 );
-const { collect, enabled, intervalMs, name, normalizeWorkspace } = source;
+const { collect, enabled, intervalMs, name, normalizeWorkspace, registeredWorktrees } = source;
 
 const SECRET = 'PLANTED-SECRET-do-not-store-7f3a';
 const WORK = 'C:/work/app-feature';
@@ -180,6 +180,68 @@ const codexCount = (last: unknown, total: unknown, at = AT) => ({
   timestamp: at,
   type: 'event_msg',
   payload: { type: 'token_count', info: { last_token_usage: last, total_token_usage: total } },
+});
+
+it('collects numeric fixture logs from dedicated Orca planning, design, review and producer worktrees', async () => {
+  const repo = '48ca27d0-4847-4d2e-a2e5-6c6c74a2133e';
+  const folders = [
+    'dkt-190-planner',
+    'dkt-15-design',
+    'dkt-7-verifier',
+    'dkt-191-review',
+    'dkt-7-producer',
+    'dkt-7-producer-2',
+  ];
+  const worktrees = [
+    { id: `${repo}::${WORK}`, path: WORK, branch: 'refs/heads/eps5000/dkt-191-impl' },
+    ...folders.map((folder) => ({
+      id: `${repo}::C:/work/${folder}`,
+      path: `C:/work/${folder}`,
+      branch: folder.endsWith('-review') ? '' : `refs/heads/eps5000/${folder}`,
+    })),
+    {
+      id: `${repo}::C:/work/dkt-7-mismatch`,
+      path: 'C:/work/dkt-7-mismatch',
+      branch: 'refs/heads/eps5000/dkt-8-other',
+    },
+    {
+      id: '11111111-1111-1111-1111-111111111111::C:/work/dkt-9-foreign',
+      path: 'C:/work/dkt-9-foreign',
+      branch: 'refs/heads/eps5000/dkt-9-foreign',
+    },
+  ];
+  const reply = { ok: true, result: { truncated: false, worktrees, hostScope: {} } };
+  expect(registeredWorktrees(reply, [WORK])).toEqual(folders.map((f) => `c:/work/${f}`));
+  for (const folder of folders) {
+    const cwd = `C:/work/${folder}`;
+    if (folder === 'dkt-190-planner' || folder === 'dkt-7-verifier') {
+      write(roots.codex, `${folder}.jsonl`, [
+        { type: 'session_meta', timestamp: AT, payload: { session_id: `session-${folder}`, cwd } },
+        { type: 'turn_context', timestamp: AT, payload: { model: 'gpt-5.5', cwd } },
+        codexCount(tokens(3, 0, 2), tokens(3, 0, 2)),
+      ]);
+      continue;
+    }
+    write(roots.claude, `${folder}.jsonl`, [
+      {
+        type: 'assistant',
+        sessionId: `session-${folder}`,
+        cwd,
+        timestamp: AT,
+        message: { id: `msg_${folder}`, model: 'claude-opus-5-5', usage: usage(3, 2) },
+      },
+    ]);
+  }
+  const settings = { ...settingsFor([WORK]), orca_worktrees: true };
+  const result = await collect(
+    { state: undefined, log: logTo, signal: new AbortController().signal, settings },
+    { roots, now: Date.parse('2026-11-21T00:00:00.000Z'), orcaReply: reply },
+  );
+  expect(result.records).toHaveLength(folders.length);
+  expect(result.records.map((r: Rec) => r.workspace).sort()).toEqual(
+    folders.map((f) => `c:/work/${f}`).sort(),
+  );
+  expect(result.records.every((r: Rec) => r.fresh_input === 3 && r.output === 2)).toBe(true);
 });
 
 /**
