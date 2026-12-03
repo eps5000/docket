@@ -19,6 +19,7 @@
  * by the subgraph service and the owner's views.
  */
 import { ToolError, type SatisfiedWhen } from '@docket/shared';
+import type { Db } from '../db/client.js';
 import type { LinksService, ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import { assertCallerRun, BlockIndex, callerName, ms, requireItem } from './model.js';
@@ -211,6 +212,52 @@ function hasHumanReview(w: WriteContext, id: string): boolean {
   );
 }
 
+/** The same boundary applies to link_items and create_item.blocked_by. */
+export function assertCrossEpicTicketBoundary(
+  from: { id: string; type: string; epic_id: string | null },
+  to: { id: string; type: string; epic_id: string | null },
+): void {
+  if (from.type === 'Epic' || to.type === 'Epic' || !from.epic_id || !to.epic_id) return;
+  if (from.epic_id === to.epic_id) return;
+  throw new ToolError(
+    'validation',
+    `${from.id} in epic ${from.epic_id} can't block ${to.id} in epic ${to.epic_id}. Link ${from.epic_id} to ${to.epic_id} instead, or move the tickets into the same epic.`,
+    {
+      details: {
+        from_epic: from.epic_id,
+        to_epic: to.epic_id,
+        ways_forward: ['link_epics', 'same_epic'],
+      },
+    },
+  );
+}
+
+/** Legacy links can predate the gate. Keep them visible until a producer fixes the boundary. */
+export function crossEpicTicketLinks(
+  db: Db,
+  scope: { project?: string; epic?: string } = {},
+): { link_id: string; from: string; to: string; from_epic: string; to_epic: string }[] {
+  return db.sqlite
+    .prepare(
+      `SELECT l.id AS link_id, l.from_id AS "from", l.to_id AS "to",
+              a.epic_id AS from_epic, b.epic_id AS to_epic
+       FROM links l JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
+       WHERE l.type = 'blocks' AND a.type <> 'Epic' AND b.type <> 'Epic'
+         AND a.epic_id IS NOT NULL AND b.epic_id IS NOT NULL AND a.epic_id <> b.epic_id
+         AND (? IS NULL OR a.project_key = ? OR b.project_key = ?)
+         AND (? IS NULL OR a.epic_id = ? OR b.epic_id = ?)
+       ORDER BY l.from_id, l.to_id`,
+    )
+    .all(
+      scope.project ?? null,
+      scope.project ?? null,
+      scope.project ?? null,
+      scope.epic ?? null,
+      scope.epic ?? null,
+      scope.epic ?? null,
+    ) as { link_id: string; from: string; to: string; from_epic: string; to_epic: string }[];
+}
+
 export function createLinksService(_deps: ServiceDeps): LinksService {
   return {
     link(w, input) {
@@ -244,6 +291,7 @@ export function createLinksService(_deps: ServiceDeps): LinksService {
           details: { field: 'reason' },
         });
       }
+      if (input.type === 'blocks') assertCrossEpicTicketBoundary(from, to);
       if (input.satisfied_when === 'verified' && !hasHumanReview(w, from.id)) {
         throw new ToolError('validation', `Declare human review on ${from.id}, or use done.`, {
           details: { field: 'satisfied_when' },

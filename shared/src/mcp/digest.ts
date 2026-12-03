@@ -31,6 +31,7 @@ export const DIGEST_CAPS = {
   producer_notes: 4,
   resource_inventory: 6,
   planning_requested: 3,
+  cross_epic_links: 3,
 } as const;
 
 /** The hard cap on the text block: 1,000 tokens at characters ÷ 4 (MCP_SPEC §3.2). */
@@ -216,6 +217,15 @@ export const digestPlanningRequestedSchema = z.object({
   picked_up_by: z.string().optional(),
 });
 
+/** A legacy ticket dependency crossing two epic boundaries. */
+export const crossEpicTicketLinkSchema = z.object({
+  link_id: z.string(),
+  from: z.string(),
+  to: z.string(),
+  from_epic: z.string(),
+  to_epic: z.string(),
+});
+
 /** DKT-114: an explicitly producer-directed note, with its ticket route. */
 export const digestProducerNoteSchema = z.object({
   item_id: z.string(),
@@ -290,6 +300,8 @@ export const getDigestOutput = readOutput({
     .optional(),
   /** DKT-153: epics whose planning the owner requested, waiting ones first; absent when none. */
   planning_requested: section(digestPlanningRequestedSchema).optional(),
+  /** Existing cross-epic ticket blockers; producers resolve these at the epic boundary. */
+  cross_epic_links: section(crossEpicTicketLinkSchema).optional(),
   /** Decision 58: "Started with N unshaped tickets", on full snapshots only; absent when none. */
   unshaped_epics: section(digestUnshapedEpicSchema).optional(),
   /** Decisions 64 and 67: open bugs holding each epic's Release; absent when none. */

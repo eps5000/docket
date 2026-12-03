@@ -81,7 +81,7 @@ import {
   type ServiceDeps,
   type ViewsService,
 } from './contracts.js';
-import { compareIds, cycleText, cyclesOf } from './links.js';
+import { compareIds, crossEpicTicketLinks, cycleText, cyclesOf } from './links.js';
 import { pendingProposalCount } from './agent-proposals.js';
 import { pendingReviewMoves } from './human-review.js';
 import { CREATED_BY_SQL, onboardingItemIds, readySessions } from './onboarding.js';
@@ -2482,6 +2482,9 @@ export function createViewsService(
         ...(epicWait ? { epic_waits: epicWait } : {}),
         ...(itemWait ? { item_wait: itemWait } : {}),
         ...(epicReady ? { epic_readiness: epicReady } : {}),
+        ...(row.type === 'Epic'
+          ? { cross_epic_links: crossEpicTicketLinks(r.db, { epic: row.id }) }
+          : {}),
         ...(activeBeforeStart ? { unstarted_active_epic: activeBeforeStart } : {}),
         ...(epicAdded ? { epic_midflight: epicAdded } : {}),
         ...(showPostmortem ? { epic_postmortem: postmortem } : {}),

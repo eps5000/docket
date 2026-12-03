@@ -27,6 +27,7 @@ import { ToolError, type ReadinessResult, type ReadinessWhy } from '@docket/shar
 import type { Db } from '../db/client.js';
 import { normaliseLabel, sessionFingerprint } from './epic-producer.js';
 import { newId } from './ids.js';
+import { crossEpicTicketLinks } from './links.js';
 import { epicStartedAt } from './midflight.js';
 import { getRun, ms, requireItem, type ItemRow } from './model.js';
 import { resolveSwitches } from './workflow-switches.js';
@@ -135,6 +136,7 @@ export function recordReadiness(
   targets: { result: ReadinessResult; label: string; tickets: ItemRow[] },
 ): void {
   for (const t of targets.tickets) {
+    if (targets.result === 'pass') assertNoCrossEpicTicketLinks(w.db, t);
     w.insert('readiness_results', {
       id: newId('rdy', ms(w.now)),
       item_id: t.id,
@@ -147,6 +149,19 @@ export function recordReadiness(
       note_event_seq: note.seq,
     });
   }
+}
+
+function assertNoCrossEpicTicketLinks(db: Db, ticket: ItemRow): void {
+  if (!ticket.epic_id || ticket.type === 'Epic') return;
+  const link = crossEpicTicketLinks(db, { epic: ticket.epic_id }).find(
+    (row) => row.from === ticket.id || row.to === ticket.id,
+  );
+  if (!link) return;
+  throw new ToolError(
+    'validation',
+    `${ticket.id} has a cross-epic ticket dependency: ${link.from} in ${link.from_epic} blocks ${link.to} in ${link.to_epic}. Link the epics instead, or move the tickets into the same epic; record readiness: gaps until fixed.`,
+    { details: { link_id: link.link_id, from_epic: link.from_epic, to_epic: link.to_epic } },
+  );
 }
 
 interface LatestResult {
@@ -187,6 +202,7 @@ export function lastShapeChange(db: Db, itemId: string): number {
  */
 export function assertReadyAllowed(w: WriteContext, item: ItemRow): void {
   if (w.actor.kind !== 'agent') return;
+  assertNoCrossEpicTicketLinks(w.db, item);
   if (item.type === 'Epic') {
     throw new ToolError(
       'ready_owner_only',

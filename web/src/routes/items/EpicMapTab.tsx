@@ -69,6 +69,20 @@ export function EpicMapTab({ data }: { data: ItemDetailResponse }) {
           </Link>
         </div>
       )}
+      {data.cross_epic_links && data.cross_epic_links.length > 0 && (
+        <Card padded>
+          <h3>Ticket links across epics</h3>
+          <ul>
+            {data.cross_epic_links.map((link) => (
+              <li key={link.link_id}>
+                <Link to={paths.item(link.from)}>{link.from}</Link> in {link.from_epic} blocks{' '}
+                <Link to={paths.item(link.to)}>{link.to}</Link> in {link.to_epic}. Link the epics,
+                or move the tickets into the same epic.
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <Card padded>
         {data.children.length === 0 ? (
           <EmptyState text="No items yet." />

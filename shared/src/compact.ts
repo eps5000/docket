@@ -1365,6 +1365,14 @@ function renderDigest(d: Digest, now: Date): string {
         `${x.id} started with ${x.unshaped.length} unshaped: ${partList(x.unshaped, 3)}${SEP}${clip(x.title, 30)}`,
     ),
   };
+  const crossEpic = {
+    title: 'cross-epic ticket links',
+    total: d.cross_epic_links?.total ?? 0,
+    rows: (d.cross_epic_links?.rows ?? []).map(
+      (x) =>
+        `${x.from} (${x.from_epic}) blocks ${x.to} (${x.to_epic}): link the epics, or move the tickets into the same epic`,
+    ),
+  };
   // Decision 61: partial exits first, until someone acts on them.
   const partly = {
     title: 'finished partly',
@@ -1432,6 +1440,7 @@ function renderDigest(d: Digest, now: Date): string {
     nextWork,
     bottlenecks,
     releaseBugs,
+    crossEpic,
     unshaped,
     shaping,
     ready,

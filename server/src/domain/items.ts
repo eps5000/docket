@@ -32,6 +32,7 @@ import {
 import { sessionFingerprint, setEpicProducer } from './epic-producer.js';
 import { LEASE_EXPIRED_SUMMARY, assertNoItemsLeft, recordExit } from './exit-reports.js';
 import { allocateItemId, newId } from './ids.js';
+import { assertCrossEpicTicketBoundary } from './links.js';
 import {
   assertAcceptanceKept,
   moveAcceptance,
@@ -611,6 +612,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       });
       if (alias) w.warn(aliasNote(alias, id));
       for (const blocker of blockers) {
+        assertCrossEpicTicketBoundary(requireItem(w.db, blocker), requireItem(w.db, id));
         checkReleaseLink(w.db, blocker, id);
         const linkId = newId('lnk', ms(w.now));
         w.insert('links', {

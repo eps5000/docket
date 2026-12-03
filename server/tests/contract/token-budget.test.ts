@@ -89,8 +89,13 @@ export const BEFORE_TEXT = 12_990;
  * (+172), structured 16,762 → 16,992 (+230). Caps rise to 12,700 / 17,000,
  * leaving 11 / 8 tokens of margin. The DKT-231 decision audit and skill
  * reminder are recorded on the ticket and in its agent-file proposal.
+ *
+ * DKT-235 adds only the optional get_digest cross_epic_links output field.
+ * Measured with that field absent/present on this branch: text-only 12,689 →
+ * 12,689 (+0), structured 16,992 → 17,001 (+9). The structured cap rises by
+ * exactly 9 to 17,009, preserving its eight-token margin; text stays 12,700.
  */
-const STRUCTURED_BUDGET = 17_000;
+const STRUCTURED_BUDGET = 17_009;
 const TEXT_BUDGET = 12_700;
 const PER_TOOL_CAP = 750;
 

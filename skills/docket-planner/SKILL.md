@@ -49,7 +49,7 @@ create_item { project: "RCP", type: "Implementation", title: "Pantry-aware recip
 
 ## 3. Dependencies
 
-- **Link only real dependencies.** "B can't start until A is finished" is a link: use `blocked_by` on create, or `link_items { type: "blocks" }`. "These are related" is `relates`, which is informational and never blocks.
+- **Link only real dependencies.** "B can't start until A is finished" is a link: use `blocked_by` on create, or `link_items { type: "blocks" }`. Between epics, link the epics; tickets in different epics cannot block each other. "These are related" is `relates`, which is informational and never blocks.
 - **Choose what "finished" means** for each `blocks` link with `satisfied_when`. Omit it to use the project default.
 
   | Rule       | Use when                                                                                     |
