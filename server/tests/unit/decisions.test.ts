@@ -10,6 +10,7 @@ import { undoMutation } from '../../src/domain/undo.js';
 import { decisionBuildState } from '../../src/domain/decision-retirement.js';
 import { decisionById, inScopeOf } from '../../src/domain/decisions.js';
 import { buildLinkVersionBumps } from '../../src/domain/decision-provenance.js';
+import { ownerDecisionProvenance } from '../../src/domain/decision-source-index.js';
 import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
 import { addProject, startDomain, type Domain } from '../us1-helpers.js';
 
@@ -290,9 +291,15 @@ describe('building ticket retirement', () => {
     const fullScans = prepare.mock.calls.filter(
       ([sql]) => typeof sql === 'string' && sql.includes('FROM events link'),
     ).length;
+    const ownerScans = prepare.mock.calls.filter(
+      ([sql]) =>
+        typeof sql === 'string' &&
+        (sql.includes('WITH undone AS MATERIALIZED') || sql.includes('FROM events ack')),
+    ).length;
     prepare.mockRestore();
-    expect(elapsed).toBeLessThan(5000);
+    expect(elapsed).toBeLessThan(1500);
     expect(fullScans).toBe(0);
+    expect(ownerScans).toBe(0);
   });
 
   it('counts linked owner decisions and their Undo without rescanning prior events', () => {
@@ -355,6 +362,87 @@ describe('building ticket retirement', () => {
     expect(interleaved).toBe(true);
     expect(buildLinkVersionBumps(db, decisionId)).toBe(2);
     expect(buildLinkVersionBumps(db, decisionId)).toBe(2);
+  });
+
+  it('indexes owner sources, acknowledgments and Undo across an interleaved append', () => {
+    const db = d.server.runtime.db;
+    const decision = {
+      id: 'dec_source_race',
+      project_key: 'TST',
+      authority: 'owner',
+      status: 'active',
+      created_at: '2026-01-01',
+      confirmed_at: '2026-01-02',
+    };
+    const insert = `INSERT INTO events (at,actor_kind,project_key,type,summary,data,mutation_id)
+      VALUES (?, 'owner', 'TST', ?, 'Provenance', ?, ?)`;
+    const ack = JSON.stringify({ decision_id: decision.id });
+    d.sql.prepare(insert).run('2026-01-01', 'decision.acknowledged', ack, 'ack-one');
+    const sourceData = JSON.stringify({ decision_id: decision.id, authority: { new: 'owner' } });
+    const source = d.sql
+      .prepare(insert)
+      .run(decision.confirmed_at, 'decision.confirmed', sourceData, 'source-mutation');
+    const sourceSeq = Number(source.lastInsertRowid);
+    expect(ownerDecisionProvenance(db, decision)).toEqual({
+      sourceEventSeq: sourceSeq,
+      acknowledgments: 1,
+    });
+    d.sql.prepare(insert).run('2026-01-01', 'decision.acknowledged', ack, 'ack-two');
+    const originalPrepare = d.sql.prepare.bind(d.sql);
+    let interleaved = false;
+    let secondSourceSeq = 0;
+    const prepare = vi.spyOn(d.sql, 'prepare').mockImplementation((sql) => {
+      if (!interleaved && sql.includes('SELECT seq, at, actor_kind, project_key')) {
+        interleaved = true;
+        secondSourceSeq = Number(
+          originalPrepare(insert).run(
+            decision.confirmed_at,
+            'decision.confirmed',
+            sourceData,
+            'source-two',
+          ).lastInsertRowid,
+        );
+      }
+      return originalPrepare(sql);
+    });
+    try {
+      expect(ownerDecisionProvenance(db, decision)).toEqual({
+        sourceEventSeq: sourceSeq,
+        acknowledgments: 1,
+      });
+    } finally {
+      prepare.mockRestore();
+    }
+    expect(interleaved).toBe(true);
+    expect(ownerDecisionProvenance(db, decision)).toEqual({
+      sourceEventSeq: secondSourceSeq,
+      acknowledgments: 2,
+    });
+    d.sql
+      .prepare(insert)
+      .run('2026-01-03', 'note.added', JSON.stringify({ undo_of: 'ack-one' }), 'undo-ack');
+    expect(ownerDecisionProvenance(db, decision).acknowledgments).toBe(1);
+    d.sql
+      .prepare(insert)
+      .run(
+        '2026-01-03',
+        'note.added',
+        JSON.stringify({ undo_of: 'source-two' }),
+        'undo-source-two',
+      );
+    expect(ownerDecisionProvenance(db, decision)).toEqual({
+      sourceEventSeq: sourceSeq,
+      acknowledgments: 0,
+    });
+    d.sql
+      .prepare(insert)
+      .run(
+        '2026-01-03',
+        'note.added',
+        JSON.stringify({ undo_of: 'source-mutation' }),
+        'undo-source',
+      );
+    expect(ownerDecisionProvenance(db, decision).sourceEventSeq).toBeNull();
   });
 });
 
