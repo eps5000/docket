@@ -84,8 +84,8 @@ function DesignDetails({ item }: { item: Item }) {
 
 function CheckRows({ checks }: { checks: Item['checklist']['checks'] }) {
   return checks.map((check) => (
-    <div className="lrow" key={check.id}>
-      <span className="grow">{check.text}</span>
+    <div className="release-checkrow" key={check.id} data-release-detail-check={check.id}>
+      <span>{check.text}</span>
       <span className="src">
         {check.state === 'pass'
           ? 'Passed'
@@ -94,16 +94,20 @@ function CheckRows({ checks }: { checks: Item['checklist']['checks'] }) {
             : check.state === 'skipped'
               ? 'Skipped'
               : 'Not run'}
-        {check.evidence ? ` · ${check.evidence}` : ''}
       </span>
+      {check.evidence && (
+        <span className="src release-evidence" data-check-evidence>
+          {check.evidence}
+        </span>
+      )}
     </div>
   ));
 }
 
 function WorkRows({ steps }: { steps: Item['checklist']['work'] }) {
   return steps.map((step) => (
-    <div className="lrow" key={step.id}>
-      <span className="grow">{step.text}</span>
+    <div className="release-checkrow" key={step.id}>
+      <span>{step.text}</span>
       <span className="src">{step.state}</span>
     </div>
   ));

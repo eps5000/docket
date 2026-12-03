@@ -127,7 +127,9 @@ describe('type-specific detail projections', () => {
     expect(screen.getByText('Integrated signup journey')).toBeTruthy();
     expect(screen.getByText('Smoke checkout journey')).toBeTruthy();
     expect(screen.getByText('FR coverage')).toBeTruthy();
-    expect(screen.getByText(/Failed · 2 gaps/)).toBeTruthy();
+    const coverage = globalThis.document.querySelector('[data-release-detail-check="b"]');
+    expect(coverage?.textContent).toContain('Failed');
+    expect(coverage?.querySelector('[data-check-evidence]')?.textContent).toBe('2 gaps');
   });
 
   it('shows missing Release evidence explicitly', () => {
