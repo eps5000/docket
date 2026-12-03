@@ -31,6 +31,7 @@ import { crossEpicTicketLinks } from './links.js';
 import { epicStartedAt } from './midflight.js';
 import { getRun, ms, requireItem, type ItemRow } from './model.js';
 import { resolveSwitches } from './workflow-switches.js';
+import { hasDeclared } from './shared-changes.js';
 import type { WriteContext } from './write.js';
 
 /** What the reply says when a mid-flight agent create is stored in Inbox. */
@@ -105,6 +106,7 @@ export function readinessTargets(
   if (input.tickets === undefined || input.tickets.length === 0) {
     if (input.tickets !== undefined)
       throw invalid('tickets', 'Name at least one ticket, or leave tickets out.', 'empty');
+    if (input.readiness === 'pass' && item.type !== 'Epic') assertDeclarations(w.db, [item]);
     return { result: input.readiness, label: label.slice(0, 40), tickets: [item] };
   }
   if (item.type !== 'Epic') {
@@ -126,7 +128,19 @@ export function readinessTargets(
     }
     tickets.push(t);
   }
+  if (input.readiness === 'pass') assertDeclarations(w.db, tickets);
   return { result: input.readiness, label: label.slice(0, 40), tickets };
+}
+
+/** Read only the named tickets (at most 100), never the events history. */
+function assertDeclarations(db: Db, tickets: ItemRow[]): void {
+  const undeclared = tickets.filter((t) => !hasDeclared(db, t.id)).map((t) => t.id);
+  if (undeclared.length === 0) return;
+  throw new ToolError(
+    'validation',
+    `Cannot record readiness: pass: shared changes are not declared for ${undeclared.join(', ')}. Call declare_shared_changes for each ticket (or declare none), then check again.`,
+    { details: { undeclared_tickets: undeclared } },
+  );
 }
 
 /** FR-305: one result per ticket at its current version, pointing at the note. */

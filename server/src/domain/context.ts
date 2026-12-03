@@ -632,7 +632,10 @@ export function assemble(
       .join(' and ')}${larger}`;
   if (full.problems.length + full.resolutions.length > 0)
     pending.set('problems', problemsMarker(full.problems.length, full.resolutions.length));
-  const sharedMarker = `shared changes; read them with list_shared_parts ${id.split('-')[0]!}`;
+  const sharedMarker =
+    full.shared.declaration.state === 'not_declared'
+      ? `next shaping step: declare_shared_changes ${id} (or none); read parts with list_shared_parts ${id.split('-')[0]!}`
+      : `shared changes; read them with list_shared_parts ${id.split('-')[0]!}`;
   pending.set('shared', sharedMarker);
   if (full.workflow) pending.set('workflow', `${notesName(full.workflow)}${larger}`);
   if (full.docs.length > 0)
