@@ -52,6 +52,7 @@ const WORK_EVENT: Record<EventType, boolean> = {
   'commit.reported': true,
   'artifact.linked': true,
   'decision.published': true,
+  'decision.build_linked': true,
   'decision.confirmed': true,
   'decision.superseded': true,
   'decision.withdrawn': true,

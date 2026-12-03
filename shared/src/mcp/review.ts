@@ -376,6 +376,8 @@ export const publishDecisionInput = mutationInput({
   decision: text(LIMITS.decision_md),
   rationale: text(LIMITS.rationale_md).optional(),
   supersedes: objectId.optional(),
+  building_ticket_id: itemId.optional(),
+  build_kind: z.enum(['code', 'agent_file']).optional(),
   /**
    * DKT-60 FR-406: `relayed` records an owner instruction you passed on; it
    * shows "(relayed, unconfirmed)" until the owner confirms it and never
@@ -386,6 +388,15 @@ export const publishDecisionInput = mutationInput({
   relayed_from: text(RELAYED_FROM_MAX).optional(),
 });
 export const publishDecisionOutput = mutationOutput({ decision: decisionRecordSchema });
+
+/** Attach an existing decision to the ticket that builds it, or clear the link. */
+export const setDecisionBuildInput = mutationInput({
+  decision_id: objectId,
+  building_ticket_id: itemId.nullable(),
+  build_kind: z.enum(['code', 'agent_file']).optional(),
+  expected_version: z.number().int().nonnegative().optional(),
+});
+export const setDecisionBuildOutput = mutationOutput({ decision: decisionRecordSchema });
 
 // ---- list_decisions ----
 

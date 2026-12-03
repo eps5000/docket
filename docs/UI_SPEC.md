@@ -173,7 +173,7 @@ Copy the prototype's `.tl` token block. Light and dark values below; the prototy
 | `Dialog` | default, destructive | `title, children, footer` | Max width 640px, overlay rgba(10,12,16,.38), 80px from the top. Traps focus, closes on Esc. Destructive dialogs focus Cancel first. |
 | `CommandPalette` | — | | Groups: Work items, Labels, Go to. Arrow keys move, Enter opens, Esc closes. Archived items show an "Archived" tag. |
 | `EmptyState` | — | `text` | One muted line inside the card. No illustrations. |
-| `DecisionRow` | owner, agent; active, superseded, withdrawn | `record, canAct` | §6.3.5. The authority badge must **not** look like review approval: no solid fill. |
+| `DecisionRow` | owner, agent; active, superseded, withdrawn, retired | `record, canAct` | §6.3.5. The authority badge must **not** look like review approval: no solid fill. |
 
 ---
 
@@ -727,13 +727,15 @@ Decision records (BUILD_SPEC §5.14) appear where they apply:
   - a scope chip ("◆ Epic name", "#label", "This item" on ticket Details; "This epic", "#label" on epic Details, where records are inherited);
   - the authority badge (§5); a relayed record (DKT-60 FR-406) adds a "Relayed · unconfirmed" chip, outlined like the badge, with "Relayed by <agent> from: <relayed_from>" under the text, until you confirm it, after which the chip reads "Relayed · confirmed by you";
   - the author and date ("claude · Nov 6").
+  - when linked, "Built by <ticket>" and its waiting state or retirement evidence. A retired row remains under *Show retired, withdrawn and superseded*.
 - **Actions:**
   - on an agent record: *Confirm* (makes it an owner decision) and *Withdraw…*;
   - on an owner record: *Withdraw…*;
   - *Supersede* opens the record form prefilled, and saving marks the old one superseded.
   - *Withdraw…* asks for an optional reason inline (no dialog) and shows an Undo toast.
-- **Order:** owner records first, then newest. *Show withdrawn and superseded* reveals the inactive records, greyed.
-- **Record form** (inline, under the header): Title (required, ≤ 120), Decision (required, Markdown, ≤ 4,000), Why (optional), Scope (preset to where you are; on a ticket you can pick This item, the epic, or the project). *Save* and *Cancel*. Records you create are owner decisions.
+  - *Building ticket* edits or clears the ticket and selects Code or Agent file. An owner can correct a retired link; the derived status updates on the next read.
+- **Order:** owner records first, then newest. *Show retired, withdrawn and superseded* reveals the inactive records, greyed.
+- **Record form** (inline, under the header): Title (required, ≤ 120), Decision (required, Markdown, ≤ 4,000), Why (optional), Scope (preset to where you are; on a ticket you can pick This item, the epic, or the project), optional Building ticket and Code/Agent file kind. *Save* and *Cancel*. Records you create are owner decisions.
 - **Typed grants (DKT-37):** Only a source record marked as an owner decision with a source event and version offers *Prepare grant*. Its form pins that event/version and asks for the exact operation, target, environment and role, required outcome, red lines, routine delegated choices, owner-only choices, use limit and expiry. A review stage says the proposal has no authority until the owner confirms it; a stale source keeps the form open with a conflict. Active grants show their exact bounds and withdrawal. Grant history shows confirmed grant ID/version, status and reason (including expired and invalid source), source event/version, scope, use count and expiry, with *Load older grants* for pagination. A proposal is local to the form until confirmed. The history omits secrets, private paths, target and choice details.
 - **Empty** (ticket): the section is hidden. Elsewhere: "No decisions recorded. Agents record conventions and choices here; yours are authoritative."
 
@@ -743,7 +745,7 @@ Agent decisions for an item, an epic or a label never appear in Needs you, unles
 Project-wide decisions, managed in one place.
 - **Breadcrumb:** project name › Decisions. **h1** "Project decisions · <project name>" with the "?" to "Decision records", and one line: "Decisions that apply to every item in RCP. Agents get them with every item's context; tickets show only their own, their epic's and their labels', with one line pointing here."
 - **Filter:** a `SegmentedControl` labelled "Show decisions", *All* and *Needs your review (n)*: agents' active, unconfirmed records. It is in the URL (`?filter=review`).
-- **The Decisions section** (§6.3.5), always open here (it is the page's content, so a collapse saved on a ticket doesn't apply and its header isn't a toggle), with every project-scope record: *Confirm* on agent records, *Supersede*, *Withdraw…*, *+ Record a decision* (scope Project, shown as text), *Show withdrawn and superseded*; each action toasts with Undo. Empty under *Needs your review*: "Nothing to review. Agents' project-wide decisions wait here until you confirm, supersede or withdraw them."
+- **The Decisions section** (§6.3.5), always open here (it is the page's content, so a collapse saved on a ticket doesn't apply and its header isn't a toggle), with every project-scope record: *Confirm* on agent records, *Supersede*, *Withdraw…*, *Building ticket*, *+ Record a decision* (scope Project, shown as text), *Show retired, withdrawn and superseded*; each action toasts with Undo. Empty under *Needs your review*: "Nothing to review. Agents' project-wide decisions wait here until you confirm, supersede or withdraw them."
 - **`?decision=<id>`** (a Needs you card's *Open*, a kept review note's link): once loaded, the record scrolls into view, gets focus and a focus ring. A withdrawn or superseded record opens with *Show withdrawn and superseded* on, so the link still lands.
 - **Opens from:** the "also apply" line, the project switcher's *Project decisions*, Settings → Projects ("n decisions"), the Needs you cards and Help.
 - An unknown key shows "There's no project XYZ." with a link to Settings. Fits 1024 px; axe-clean in both themes.

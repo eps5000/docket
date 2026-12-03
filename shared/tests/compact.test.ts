@@ -913,6 +913,16 @@ const SAMPLES: Record<ToolName, { result: unknown; args?: Record<string, unknown
   publish_decision: {
     result: { decision: { ...DEC_1, id: 'dec_9', authority: 'agent', author: 'claude' } },
   },
+  set_decision_build: {
+    result: {
+      decision: {
+        ...DEC_1,
+        building_ticket_id: 'RCP-17',
+        build_kind: 'code',
+        build_state: 'waiting_for_deploy',
+      },
+    },
+  },
   list_decisions: { result: { items: [DEC_1], next_cursor: null } },
   withdraw_decision: {
     result: { decision: { ...DEC_1, id: 'dec_9', authority: 'agent', status: 'withdrawn' } },

@@ -252,6 +252,7 @@ describe('the service stubs', () => {
     // US5 (B12, T114).
     decisions: [
       'publish',
+      'setBuild',
       'list',
       'withdraw',
       'confirm',

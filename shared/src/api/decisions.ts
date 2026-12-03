@@ -6,7 +6,7 @@
  */
 import { z } from 'zod';
 import { DECISION_SCOPE_KINDS } from '../enums.js';
-import { cursor, objectId, projectKey, text } from '../mcp/common.js';
+import { cursor, itemId, objectId, projectKey, text } from '../mcp/common.js';
 import { LIMITS } from '../mcp/limits.js';
 import { decisionScopeInputSchema } from '../mcp/review.js';
 import { decisionRecordSchema, ownerGrantSchema } from '../mcp/types.js';
@@ -52,8 +52,15 @@ export const publishDecisionBody = input({
   rationale: text(LIMITS.rationale_md).optional(),
   /** The owner may supersede any record. */
   supersedes: objectId.optional(),
+  building_ticket_id: itemId.optional(),
+  build_kind: z.enum(['code', 'agent_file']).optional(),
 });
 export const decisionResponse = ownerMutationOutput({ decision: decisionRecordSchema });
+export const setDecisionBuildBody = input({
+  building_ticket_id: itemId.nullable(),
+  build_kind: z.enum(['code', 'agent_file']).optional(),
+  expected_version: expectedVersion.optional(),
+});
 
 export const decisionParams = input({ id: objectId });
 export const confirmDecisionBody = input({ expected_version: expectedVersion.optional() });
@@ -243,6 +250,16 @@ export const decisionsRoutes = {
     params: noInput,
     query: noInput,
     body: publishDecisionBody,
+    response: json(decisionResponse),
+    undoable: true,
+  }),
+  'decisions.setBuild': route({
+    method: 'POST',
+    path: '/api/decisions/:id/build',
+    group: 'decisions',
+    params: decisionParams,
+    query: noInput,
+    body: setDecisionBuildBody,
     response: json(decisionResponse),
     undoable: true,
   }),

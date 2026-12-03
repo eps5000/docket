@@ -1944,6 +1944,7 @@ export function createViewsService(
         sync_capabilities: {
           github_workflow_details: true,
           github_delivery_ci: true,
+          github_decision_main_position: true,
           usage_run_metadata: true,
         },
         server_time: r.now,
@@ -2835,9 +2836,7 @@ export function createViewsService(
             review: count('review'),
             planning: count('planning'),
             // "n decisions" opens the project-wide Decisions section (UI_SPEC §6.7, §6.3.5).
-            decisions: n(
-              "SELECT count(*) AS n FROM decision_records WHERE project_key = ? AND scope_kind = 'project' AND status = 'active'",
-            ),
+            decisions: ofScope(r.db, p.key, { kind: 'project' }).length,
           },
           labels: (
             sql

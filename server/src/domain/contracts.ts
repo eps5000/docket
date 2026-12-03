@@ -1077,6 +1077,7 @@ export interface DecisionsService {
     opts?: { pausesProject?: boolean },
   ): DecisionRecord;
   list(r: ReadContext, input: Omit<In<'list_decisions'>, 'run_id'>): Out<'list_decisions'>;
+  setBuild(w: WriteContext, input: Omit<In<'set_decision_build'>, 'run_id'>): DecisionRecord;
   withdraw(
     w: WriteContext,
     input: { decision_id: string; reason: string; expected_version?: number },

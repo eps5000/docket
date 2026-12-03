@@ -12,6 +12,7 @@ import { omit, serviceArgs, type ToolHandlers } from '../register.js';
 export const decisionsHandlers: Pick<
   ToolHandlers,
   | 'publish_decision'
+  | 'set_decision_build'
   | 'list_decisions'
   | 'withdraw_decision'
   | 'list_grants'
@@ -52,6 +53,11 @@ export const decisionsHandlers: Pick<
   publish_decision: (args, ctx) => ({
     decision: ctx.mutate((w) =>
       ctx.services.decisions.publish(w, omit(serviceArgs(args), 'run_id')),
+    ),
+  }),
+  set_decision_build: (args, ctx) => ({
+    decision: ctx.mutate((w) =>
+      ctx.services.decisions.setBuild(w, omit(serviceArgs(args), 'run_id')),
     ),
   }),
   list_decisions: (args, ctx) => ctx.services.decisions.list(ctx.read, omit(args, 'run_id')),

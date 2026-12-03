@@ -109,6 +109,7 @@ const B2_ROUTES: readonly RouteId[] = [
   // US5 (B12, T115): the Decisions sections.
   'decisions.list',
   'decisions.create',
+  'decisions.setBuild',
   'decisions.confirm',
   'decisions.withdraw',
   'grants.list',
@@ -326,6 +327,10 @@ const VALID: Record<RouteId, Req> = {
       title: 'Units are metric internally',
       decision: 'Convert on display.',
     },
+  },
+  'decisions.setBuild': {
+    params: { id: 'dec_2' },
+    body: { building_ticket_id: 'RCP-17', expected_version: 1 },
   },
   'decisions.confirm': { params: { id: 'dec_2' }, body: { expected_version: 1 } },
   'decisions.withdraw': { params: { id: 'dec_3' }, body: { reason: 'No longer applies.' } },

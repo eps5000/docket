@@ -27,6 +27,7 @@ test.describe('e2e harness', () => {
     // 49 since decision 37 (B42): propose_resolution.
     // 51 since decision 42 (B50): update_run_status.
     // 58 with DKT-36: seven run recovery, grant, and question relay tools.
+    // 59 with DKT-231: set_decision_build.
     expect(tools).toEqual(
       expect.arrayContaining([
         'recover_run_session',
@@ -38,7 +39,7 @@ test.describe('e2e harness', () => {
         'ack_question_relay',
       ]),
     );
-    expect(tools.length).toBe(58);
+    expect(tools.length).toBe(59);
 
     const res = await agent.call('whoami');
     if (res.isError) {

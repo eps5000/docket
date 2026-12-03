@@ -509,6 +509,7 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   // A merged PR can clear a `merged` blocker (BUILD_SPEC §5.2).
   'artifact.linked': ['item', 'work', 'needsYou'],
   'decision.published': DECISIONS,
+  'decision.build_linked': DECISIONS,
   'decision.confirmed': DECISIONS,
   'decision.superseded': DECISIONS,
   'decision.withdrawn': DECISIONS,

@@ -10,7 +10,7 @@ import { githubPrRecord } from '@docket/shared';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const tool = (file: string) =>
   import(/* @vite-ignore */ pathToFileURL(join(root, 'tools/docket-sync/lib', file)).href);
-const { createRunner } = await tool('runner.mjs');
+const { createRunner, forServer } = await tool('runner.mjs');
 const { createDocket } = await tool('docket.mjs');
 const { openStore } = await tool('store.mjs');
 
@@ -106,6 +106,24 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('docket-sync against the 19403f9 contract', () => {
+  it('withholds main-position fields until the server advertises support', () => {
+    const record = { ...pr(), base_branch: 'main', default_branch: 'main' };
+    const old = forServer(record, 'github', {
+      githubCiFields: false,
+      githubDeliveryCi: false,
+      githubDecisionMain: false,
+    });
+    expect(old).not.toHaveProperty('base_branch');
+    expect(old).not.toHaveProperty('default_branch');
+    expect(oldPr.safeParse(old).success).toBe(true);
+    const current = forServer(record, 'github', {
+      githubCiFields: true,
+      githubDeliveryCi: true,
+      githubDecisionMain: true,
+    });
+    expect(current).toMatchObject({ base_branch: 'main', default_branch: 'main' });
+  });
+
   it('requires a positive capability signal before sending newer PR fields', async () => {
     let version = '0.2.1-dev.28+g19403f9'; // Observed installed 19403f9 image.
     let advertised: Record<string, boolean> | null = null;
@@ -197,6 +215,7 @@ describe('docket-sync against the 19403f9 contract', () => {
       usageRunMetadata: false,
       githubCiFields: false,
       githubDeliveryCi: false,
+      githubDecisionMain: false,
       reason: 'capability_read_failed',
     });
     const unknown = createDocket({
@@ -207,6 +226,7 @@ describe('docket-sync against the 19403f9 contract', () => {
       usageRunMetadata: false,
       githubCiFields: false,
       githubDeliveryCi: false,
+      githubDecisionMain: false,
       reason: 'server_capability_absent',
     });
   });

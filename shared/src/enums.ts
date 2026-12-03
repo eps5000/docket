@@ -350,7 +350,7 @@ export const DECISION_AUTHORITY_LABELS: Record<DecisionAuthority, string> = {
   agent: 'Agent',
 };
 
-export const DECISION_STATUSES = ['active', 'superseded', 'withdrawn'] as const;
+export const DECISION_STATUSES = ['active', 'superseded', 'withdrawn', 'retired'] as const;
 export type DecisionStatus = (typeof DECISION_STATUSES)[number];
 
 export const DECISION_SCOPE_KINDS = ['project', 'epic', 'label', 'item'] as const;
@@ -743,6 +743,7 @@ export const EVENT_TYPES = [
   'artifact.linked',
   // Decisions
   'decision.published',
+  'decision.build_linked',
   'decision.confirmed',
   'decision.superseded',
   'decision.withdrawn',

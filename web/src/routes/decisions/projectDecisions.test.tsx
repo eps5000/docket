@@ -111,6 +111,12 @@ beforeEach(() => {
           decision: rec('dec_replacement', { authority: 'owner' }),
         });
       }
+      if (/^\/api\/decisions\/[^/]+\/build$/.test(route ?? '') && method === 'POST') {
+        return json(200, {
+          mutation_id: 'mut_build',
+          decision: rec('dec_o', { building_ticket_id: 'RCP-22', build_kind: 'code' }),
+        });
+      }
       const confirm = /^\/api\/decisions\/([^/]+)\/confirm$/.exec(route ?? '');
       if (confirm) {
         return json(200, {
@@ -459,7 +465,7 @@ describe('ticket and epic Decisions: own scopes, project ones as one line', () =
     expect(view.getAttribute('href')).toBe('/projects/RCP/decisions');
     // The toggle covers only what's listed: one superseded item record.
     await user.click(
-      within(sec).getByRole('button', { name: 'Show withdrawn and superseded (1)' }),
+      within(sec).getByRole('button', { name: 'Show retired, withdrawn and superseded (1)' }),
     );
     expect(rowTitles(sec)).toEqual([
       'Units are metric',
@@ -510,6 +516,41 @@ describe('ticket and epic Decisions: own scopes, project ones as one line', () =
     const sec = document.querySelector('section[data-section="decisions"]') as HTMLElement;
     expect(rowTitles(sec)).toEqual(['Prototypes for owner review', 'Open with no commands']);
     expect(sec.querySelector('[data-also-apply]')).toBeNull();
+  });
+
+  it('shows retirement evidence and submits a building ticket link', async () => {
+    const user = userEvent.setup();
+    wrap(
+      <DecisionsPanel
+        place={{ kind: 'project', project: 'RCP', name: 'Recipes' }}
+        records={[
+          rec('dec_o', { title: 'Temporary rule', authority: 'owner', author: 'owner' }),
+          rec('dec_old', {
+            title: 'Delivered rule',
+            status: 'retired',
+            building_ticket_id: 'RCP-20',
+            build_kind: 'code',
+            build_state: 'retired',
+            retired_by: 'running build 1.2.3 (abc)',
+          }),
+        ]}
+      />,
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Show retired, withdrawn and superseded (1)' }),
+    );
+    expect(screen.getByText(/Built by RCP-20/).textContent).toContain('running build 1.2.3');
+    const row = document.querySelector('[data-decision="dec_o"]') as HTMLElement;
+    await user.click(within(row).getByRole('button', { name: 'Building ticket' }));
+    await user.type(within(row).getByRole('textbox', { name: 'Building ticket' }), 'RCP-22');
+    await user.click(within(row).getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: '/api/decisions/dec_o/build',
+        body: { building_ticket_id: 'RCP-22', build_kind: 'code', expected_version: 1 },
+      }),
+    );
   });
 });
 
@@ -611,7 +652,9 @@ describe('the project Decisions page', () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(document.querySelector('[data-decision="dec_w"]')),
     );
-    expect(screen.getByRole('button', { name: /^Hide withdrawn and superseded/ })).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: /^Hide retired, withdrawn and superseded/ }),
+    ).toBeTruthy();
   });
 
   it('stays open when Decisions was collapsed on a ticket, and shows which filter is on', async () => {
