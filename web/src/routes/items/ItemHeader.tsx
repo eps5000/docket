@@ -34,6 +34,7 @@ import { InlineTextEdit } from './InlineEdit';
 import { ReadyRefusal, refusedMissing } from './ReadyRefusal';
 import { TypeControl } from './TypeControl';
 import { AcknowledgeSelfReady } from '../needs-you/SelfReadyCards';
+import { BackToPlanning } from './BackToPlanning';
 
 /** Closed provenance on done items (UI_SPEC §6.3 header, second line). */
 function ClosedProvenance({ item }: { item: ItemDetailResponse['item'] }) {
@@ -241,6 +242,7 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
               </span>
             </>
           )}
+          {data && <BackToPlanning data={data} />}
           {item.status === 'done' &&
             (item.archived ? (
               <>

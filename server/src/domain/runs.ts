@@ -60,6 +60,7 @@ import {
   displayRunState,
   getRun,
   isRunOpen,
+  OPEN_STORED_SQL,
   isoPlus,
   leaseExpired,
   ms,
@@ -159,6 +160,42 @@ export function endLeadForOwner(
     inverse: opts.handoffEpic ? null : [touchItem],
   });
   return lead;
+}
+
+/** A Back to Planning reset fences every unfinished child on the item. */
+export function endChildrenForPlanningReset(
+  w: WriteContext,
+  item: { id: string; project_key: string },
+): void {
+  const children = w.db.sqlite
+    .prepare(
+      `SELECT * FROM runs WHERE item_id = ? AND is_lead = 0 AND state IN ${OPEN_STORED_SQL} ORDER BY created_at, id`,
+    )
+    .all(item.id) as RunRow[];
+  for (const child of children) {
+    w.update('runs', child.id, {
+      state: 'interrupted',
+      end_reason: 'owner_released',
+      summary: 'Ended: the owner moved the item back to Planning',
+    });
+    w.event({
+      type: 'run.ended',
+      summary: `Child run ${child.label ?? child.id} interrupted: ${item.id} moved back to Planning`,
+      item_id: item.id,
+      project_key: item.project_key,
+      data: {
+        run_id: child.id,
+        parent_run_id: child.parent_run_id,
+        end_reason: 'owner_released',
+        is_lead: false,
+        reason: 'back_to_planning',
+        from: child.state,
+      },
+      objects: [{ kind: 'run', id: child.id }],
+      // Undo restores the item's status, never an ended child run.
+      inverse: [{ op: 'update', table: 'items', id: item.id, set: {} }],
+    });
+  }
 }
 
 /**
