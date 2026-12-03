@@ -113,15 +113,17 @@ function GateRow({ gate }: { gate: ReleaseGateState }) {
 
 function CheckRow({ row }: { row: Item['checklist']['checks'][number] }) {
   return (
-    <div className="lrow" data-release-check={row.id}>
-      <span className="grow">
+    <div className="release-checkrow" data-release-check={row.id}>
+      <span data-check-text>
         {row.text}
         {row.after_review && <span className="src"> · after your review</span>}
       </span>
-      <span>
-        {CHECK_STATE_LABELS[row.state]}
-        {row.evidence && ` · ${row.evidence}`}
-      </span>
+      <span data-check-state>{CHECK_STATE_LABELS[row.state]}</span>
+      {row.evidence && (
+        <span className="src release-evidence" data-check-evidence>
+          {row.evidence}
+        </span>
+      )}
     </div>
   );
 }
@@ -152,8 +154,9 @@ function ReleaseChecks({ item, sourceId }: { item: Item; sourceId: string }) {
         <CheckRow key={c.id} row={c} />
       ))}
       {journeySteps.map((s) => (
-        <div className="lrow" key={s.id}>
-          {s.text} · {WORK_STATE_LABELS[s.state]}
+        <div className="release-checkrow" key={s.id} data-release-step={s.id}>
+          <span>{s.text}</span>
+          <span>{WORK_STATE_LABELS[s.state]}</span>
         </div>
       ))}
       {journeys.length === 0 && journeySteps.length === 0 && (

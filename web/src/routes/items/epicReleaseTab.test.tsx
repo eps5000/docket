@@ -10,6 +10,7 @@ import { EpicMapTab } from './EpicMapTab';
 import { EpicReleaseTab } from './EpicReleaseTab';
 import { itemTabs, resolveTab } from './ItemPage';
 import { AgentReviewSection } from './checklist/AgentReviewSection';
+import { TypeSpecificSection } from './details/TypeSpecificSection';
 
 const getItem = vi.hoisted(() => vi.fn());
 vi.mock('../../app/queryClient', async (original) => ({
@@ -161,6 +162,34 @@ function show(node: React.ReactNode) {
 }
 
 describe('epic Release tab', () => {
+  it('puts long check evidence below the text and state on both release views', () => {
+    const longEvidence = 'https://ci.example.test/long/evidence/path/'.repeat(8);
+    const data = epic(
+      {},
+      {
+        checklist: {
+          work: [],
+          checks: [
+            { ...check('coverage', 'Coverage check', 'pass'), evidence: longEvidence },
+            { ...check('journey', 'Integrated journey check', 'pass'), evidence: longEvidence },
+          ],
+          human_review: [],
+        },
+      },
+    );
+    show(<EpicReleaseTab data={data} />);
+    for (const row of document.querySelectorAll('[data-release-check]')) {
+      expect(row.querySelector('[data-check-text]')?.textContent).toMatch(/check/);
+      expect(row.querySelector('[data-check-state]')?.textContent).toBe('Passed');
+      expect(row.querySelector('[data-check-evidence]')?.textContent).toBe(longEvidence);
+    }
+    cleanup();
+    show(<TypeSpecificSection item={{ ...data.item, type: 'Release' }} />);
+    for (const row of document.querySelectorAll('[data-release-detail-check]')) {
+      expect(row.querySelector('[data-check-evidence]')?.textContent).toBe(longEvidence);
+    }
+  });
+
   it('shows gates, holders, checks, mid-flight reasons, review state and target', () => {
     show(<EpicReleaseTab data={epic()} />);
     expect(screen.getByText('This epic releases on itself')).toBeTruthy();
@@ -185,7 +214,9 @@ describe('epic Release tab', () => {
       'Passed',
     );
     expect(screen.getAllByText(/Integrated journey check/).length).toBeGreaterThan(0);
-    expect(screen.getByText('Integrated journey · Done')).toBeTruthy();
+    expect(document.querySelector('[data-release-step="step-1"]')?.textContent).toBe(
+      'Integrated journeyDone',
+    );
     expect(screen.getByText(/after your review/)).toBeTruthy();
     expect(screen.getByText(/planning miss · Missed in the plan/)).toBeTruthy();
     expect(screen.getByText('Verify target: docket-dev at abc123')).toBeTruthy();
@@ -244,7 +275,9 @@ describe('epic Release tab', () => {
     expect(document.querySelector('[data-release-check="coverage"]')!.textContent).toContain(
       'Failed',
     );
-    expect(screen.getByText('Integrated journey · Current')).toBeTruthy();
+    expect(document.querySelector('[data-release-step="step-1"]')?.textContent).toBe(
+      'Integrated journeyCurrent',
+    );
   });
 
   it('keeps a closed epic postmortem on Release and shows no gate inference', () => {
