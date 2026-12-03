@@ -70,6 +70,28 @@ describe('building ticket retirement', () => {
   const currentBuild = 'b'.repeat(40);
   const olderMerge = 'a'.repeat(40);
 
+  it('finds the running build by the indexed merge SHA', () => {
+    d.sql.exec(`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<535)
+      INSERT INTO github_prs
+      (id,repo,number,title,head_branch,state,draft,head_sha,merged_sha,ci,opened_at,remote_updated_at,created_at,updated_at)
+      SELECT 'owner/repo#'||x,'owner/repo',x,'Change','branch','merged',0,
+        printf('%040x',x),printf('%040x',x),'passed',
+        '2026-01-01','2026-01-01','2026-01-01','2026-01-01' FROM n`);
+    d.sql.exec('ANALYZE github_prs');
+    const plan = d.sql
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT repo, merged_at, merged_sha, base_branch, default_branch
+         FROM github_prs WHERE lower(merged_sha) = ? AND state = 'merged'
+           AND merged_at IS NOT NULL AND base_branch IS NOT NULL
+           AND base_branch = default_branch`,
+      )
+      .all(currentBuild) as { detail: string }[];
+    expect(
+      plan.some((step) => step.detail.includes('USING INDEX github_prs_merged_sha_lower')),
+    ).toBe(true);
+    expect(plan.some((step) => step.detail.includes('SCAN github_prs'))).toBe(false);
+  });
+
   function mergedPr(
     id: string,
     number: number,

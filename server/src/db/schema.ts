@@ -2324,7 +2324,11 @@ export const github_prs = sqliteTable(
     remote_updated_at: text('remote_updated_at').notNull(),
     ...timestamps,
   },
-  (t) => [index('github_prs_repo').on(t.repo), index('github_prs_merged').on(t.merged_at)],
+  (t) => [
+    index('github_prs_repo').on(t.repo),
+    index('github_prs_merged').on(t.merged_at),
+    index('github_prs_merged_sha_lower').on(sql`lower(${t.merged_sha})`),
+  ],
 );
 
 /**

@@ -38,6 +38,7 @@ const {
   jobSummary,
   isMergeQueue,
   keysInText,
+  queueMain,
   toRecord,
 } = await lib('github.mjs');
 const { BATCH_SIZE, backoffMs, createRunner, loadSources } = await lib('runner.mjs');
@@ -74,6 +75,7 @@ const prNode = (number: number, over: Record<string, unknown> = {}) => ({
   isDraft: false,
   headRefName: `dev/GF-${number}-x`,
   headRefOid: 'a'.repeat(40),
+  mergedBy: { login: 'owner' },
   createdAt: '2026-11-23T10:00:00Z',
   updatedAt: '2026-11-23T11:00:00Z',
   mergedAt: null,
@@ -126,7 +128,120 @@ describe('reading GitHub', () => {
     const record = toRecord('acme/web', prNode(7, { baseRefName: 'release' }), 'main');
     expect(record).toMatchObject({ base_branch: 'release', default_branch: 'main' });
     expect(OPEN_QUERY).toContain('baseRefName');
+    expect(OPEN_QUERY).toContain('mergedBy{login}');
     expect(OPEN_QUERY).toContain('defaultBranchRef{name}');
+  });
+
+  it('accepts only a merged Mergify batch on the observed default branch', () => {
+    const batch = prNode(516, {
+      title: 'merge queue: merged #511: DKT-231',
+      author: { login: 'mergify' },
+      headRefName: 'mergify/merge-queue/abc',
+      baseRefName: 'main',
+      state: 'MERGED',
+      mergedAt: '2026-11-23T11:00:00Z',
+      mergeCommit: { oid: 'b'.repeat(40) },
+    });
+    expect(queueMain(batch, 'main')).toEqual({
+      number: 511,
+      sha: 'b'.repeat(40),
+      merged_at: '2026-11-23T11:00:00Z',
+      default_branch: 'main',
+    });
+    expect(queueMain({ ...batch, author: { login: 'somebody' } }, 'main')).toBeNull();
+    expect(queueMain({ ...batch, baseRefName: 'release' }, 'main')).toBeNull();
+    expect(queueMain({ ...batch, state: 'OPEN' }, 'main')).toBeNull();
+  });
+
+  it('never emits a Mergify draft merge SHA before its batch is mapped', async () => {
+    const work = prNode(511, {
+      state: 'MERGED',
+      mergedBy: { login: 'mergify' },
+      baseRefName: 'main',
+      mergedAt: '2026-11-23T11:00:03Z',
+      mergeCommit: { oid: 'a'.repeat(40) },
+    });
+    const gh = fakeGh((query) => {
+      const result = page(query.includes('states:OPEN') ? [] : [work]);
+      return {
+        data: {
+          ...result.data,
+          repository: { ...result.data.repository, defaultBranchRef: { name: 'main' } },
+        },
+      };
+    });
+    const { records } = await collect(gh);
+    expect(records.find((record: { key: string }) => record.key === 'acme/web#511')).toMatchObject({
+      merged_sha: null,
+      base_branch: 'main',
+      default_branch: 'main',
+    });
+    expect(toRecord('acme/web', { ...work, mergedBy: null }, 'main').merged_sha).toBeNull();
+  });
+
+  it('backfills an old work PR with the batch commit that really landed on main', async () => {
+    const work = prNode(511, {
+      title: 'DKT-231: retire decisions',
+      state: 'MERGED',
+      mergedBy: { login: 'mergify' },
+      baseRefName: 'main',
+      updatedAt: '2026-11-21T11:00:00Z',
+      mergedAt: '2026-11-21T11:00:03Z',
+      mergeCommit: { oid: 'a'.repeat(40) }, // Mergify's draft, not main
+    });
+    const batch = prNode(516, {
+      title: 'merge queue: merged #511: DKT-231: retire decisions',
+      author: { login: 'mergify' },
+      headRefName: 'mergify/merge-queue/abc',
+      state: 'MERGED',
+      baseRefName: 'main',
+      updatedAt: '2026-11-21T10:59:00Z',
+      mergedAt: '2026-11-21T11:00:00Z',
+      mergeCommit: { oid: 'b'.repeat(40) }, // actual main commit
+    });
+    const mainPage = (nodes: unknown[], next?: string) => {
+      const result = page(nodes, { next });
+      return {
+        data: {
+          ...result.data,
+          repository: { ...result.data.repository, defaultBranchRef: { name: 'main' } },
+        },
+      };
+    };
+    const gh = fakeGh((query, vars) => {
+      if (query.includes('states:OPEN')) return mainPage([]);
+      const number = vars.cursor ? Number(vars.cursor.slice('page-'.length)) : 1;
+      return mainPage(
+        number === 1 ? [work] : number === 7 ? [batch] : [],
+        number < 7 ? `page-${number + 1}` : undefined,
+      );
+    });
+    const prior = { repos: { 'acme/web': { since: '2026-11-23T11:30:00Z' } } };
+    const partial = await collect(gh, prior);
+    expect(partial.state.repos['acme/web'].main_backfill).toMatchObject({
+      phase: 'map',
+      cursor: 'page-7',
+    });
+    expect(
+      partial.records.find((record: { key: string }) => record.key === 'acme/web#511'),
+    ).toMatchObject({
+      merged_sha: null,
+      base_branch: 'main',
+    });
+    const mapped = await collect(gh, partial.state);
+    expect(mapped.state.repos['acme/web'].main_backfill.phase).toBe('apply');
+    const applied = await collect(gh, mapped.state);
+    const record = applied.records.find((r: { key: string }) => r.key === 'acme/web#511');
+    expect(record).toMatchObject({
+      merged_sha: 'b'.repeat(40),
+      base_branch: 'main',
+      default_branch: 'main',
+    });
+    expect(applied.records.some((r: { key: string }) => r.key === 'acme/web#516')).toBe(false);
+    expect(applied.state.repos['acme/web'].main_backfill.phase).toBe('apply');
+    const done = await collect(gh, applied.state);
+    expect(done.state.repos['acme/web'].main_backfill.phase).toBe('done');
+    expect(gh.calls.length).toBeLessThanOrEqual(4 * MAX_REQUESTS);
   });
 
   it('accepts only an exact PR-head or resulting-main workflow association', () => {
