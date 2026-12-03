@@ -81,14 +81,21 @@ import {
   type ServiceDeps,
   type ViewsService,
 } from './contracts.js';
-import { compareIds, crossEpicTicketLinks, cycleText, cyclesOf } from './links.js';
+import {
+  compareIds,
+  crossEpicTicketLinks,
+  crossEpicTicketLinksForTicket,
+  crossEpicTicketLinksForTickets,
+  cycleText,
+  cyclesOf,
+} from './links.js';
 import { pendingProposalCount } from './agent-proposals.js';
 import { pendingReviewMoves } from './human-review.js';
 import { CREATED_BY_SQL, onboardingItemIds, readySessions } from './onboarding.js';
 import { driftProblems, runInstructions } from './drift.js';
 import { readyStates } from './next-work.js';
 import { waitKindsOf } from './wait-kind.js';
-import { needsYouShared, sharedFlagsOf } from './shared-changes.js';
+import { epicSharedChangesOf, needsYouShared, sharedFlagsOf } from './shared-changes.js';
 import {
   ackCovers,
   explain,
@@ -1252,6 +1259,30 @@ function problemsOf({
     }
   }
 
+  // DKT-239: seek only links touching scoped items through the two endpoint indexes.
+  // One problem appears on both tickets through `related` without a global link walk.
+  for (const link of crossEpicTicketLinksForTickets(s.db, [...items.keys()])) {
+    const fromInScope = items.has(link.from);
+    const toInScope = items.has(link.to);
+    if (!fromInScope && !toInScope) continue;
+    push({
+      ...base,
+      kind: 'cross_epic_link',
+      id: `cross_epic_link:${link.link_id}`,
+      item_id: fromInScope ? link.from : link.to,
+      title: fromInScope ? link.from_title : link.to_title,
+      reason: `${link.from} in ${link.from_epic} blocks ${link.to} in ${link.to_epic} across epics. Link the epics, or move the tickets into the same epic.`,
+      related: [link.from, link.to],
+      link_id: link.link_id,
+      explanation: explain.cross_epic_link({
+        from: link.from,
+        to: link.to,
+        fromEpic: link.from_epic,
+        toEpic: link.to_epic,
+      }),
+    });
+  }
+
   // Cycles (imported data can hold them; `link_items` refuses new ones).
   for (const cycle of cyclesOf(index, [...items.keys()])) {
     const members = cycle.filter((id) => items.has(id));
@@ -1350,7 +1381,8 @@ export function itemProblemsOf(all: readonly Problem[], id: string): Problem[] {
   return all.filter(
     (p) =>
       p.item_id === id ||
-      ((p.kind === 'radar_conflict' || p.kind === 'cycle') && p.related.includes(id)),
+      ((p.kind === 'radar_conflict' || p.kind === 'cycle' || p.kind === 'cross_epic_link') &&
+        p.related.includes(id)),
   );
 }
 
@@ -2484,7 +2516,8 @@ export function createViewsService(
         ...(epicReady ? { epic_readiness: epicReady } : {}),
         ...(row.type === 'Epic'
           ? { cross_epic_links: crossEpicTicketLinks(r.db, { epic: row.id }) }
-          : {}),
+          : { cross_epic_links: crossEpicTicketLinksForTicket(r.db, row.id) }),
+        ...(row.type === 'Epic' ? { epic_shared_changes: epicSharedChangesOf(r.db, row.id) } : {}),
         ...(activeBeforeStart ? { unstarted_active_epic: activeBeforeStart } : {}),
         ...(epicAdded ? { epic_midflight: epicAdded } : {}),
         ...(showPostmortem ? { epic_postmortem: postmortem } : {}),

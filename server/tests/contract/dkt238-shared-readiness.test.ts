@@ -56,7 +56,7 @@ const readyAction = (epic: string) =>
 
 describe('DKT-238 declaration before readiness', () => {
   it('refuses a pass naming every undeclared ticket and accepts explicit none', async () => {
-    const epic = await create('Epic', { shared: 'none' });
+    const epic = await create('Epic');
     const first = await create('Task', { epic });
     const second = await create('Bug', { epic });
     const run_id = await verifierOn(epic);
@@ -131,7 +131,11 @@ describe('DKT-238 declaration before readiness', () => {
   it('does not let an epic declaration stand in for its child ticket', async () => {
     const epic = await create('Epic');
     const child = await create('Task', { epic });
-    expectOk(await h.call('declare_shared_changes', { id: epic, none: true }));
+    const epicDeclaration = expectToolError(
+      await h.call('declare_shared_changes', { id: epic, none: true }),
+      'validation',
+    );
+    expect(epicDeclaration.message).toContain('Declare shared changes on its tickets');
     const run_id = await verifierOn(epic);
     const failed = expectToolError(
       await h.call(
@@ -151,7 +155,7 @@ describe('DKT-238 declaration before readiness', () => {
   });
 
   it('keeps Ticket breakdown incomplete and lists the undeclared ticket in the panel evidence', async () => {
-    const epic = await create('Epic', { shared: 'none' });
+    const epic = await create('Epic');
     for (const name of ['spec.md', 'plan.md'])
       expectOk(
         await h.call('put_document', {
@@ -176,7 +180,7 @@ describe('DKT-238 declaration before readiness', () => {
   });
 
   it('holds the owner Planning action until a legacy Ready ticket declares and passes', async () => {
-    const epic = await create('Epic', { shared: 'none' });
+    const epic = await create('Epic');
     for (const name of ['spec.md', 'plan.md'])
       expectOk(
         await h.call('put_document', {

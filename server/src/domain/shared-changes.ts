@@ -90,7 +90,7 @@ import {
   withdrawDesignReviews,
 } from './design-review.js';
 import { newId } from './ids.js';
-import { cycleFor } from './links.js';
+import { compareIds, cycleFor } from './links.js';
 import {
   asDocket,
   classifyPair,
@@ -479,6 +479,13 @@ function declare(
 ): { declaration: Declaration; registered: string[]; overlaps: OverlapFound[] } {
   const db = w.db;
   const item = requireItem(db, input.id);
+  if (item.type === 'Epic') {
+    throw new ToolError(
+      'validation',
+      `${item.id} is an epic. Declare shared changes on its tickets instead; epics do not have a shared-changes declaration.`,
+      { details: { fields: { id: 'declare on tickets, not an epic' } } },
+    );
+  }
   if (item.status === 'done' || item.status === 'canceled') {
     throw new ToolError(
       'validation',
@@ -799,8 +806,49 @@ export function hasDeclared(db: Db, itemId: string): boolean {
        FROM items WHERE id = ?`,
     )
     .get(itemId) as { shared_none_at: string | null; type: string; n: number } | undefined;
-  // Decision 67: an Exploration changes no code, so it needs no declaration.
-  return !!row && (row.n > 0 || row.shared_none_at !== null || row.type === 'Exploration');
+  // An epic rolls up its tickets' declarations; it has none of its own. Decision 67
+  // also exempts Exploration, which changes no code.
+  return (
+    !!row &&
+    (row.n > 0 || row.shared_none_at !== null || row.type === 'Exploration' || row.type === 'Epic')
+  );
+}
+
+/** One epic's ticket declarations, using items_epic and item_shared_changes_item_part. */
+export function epicSharedChangesOf(db: Db, epicId: string) {
+  const rows = db.sqlite
+    .prepare(
+      `SELECT i.id, i.type, i.shared_none_at, c.part_key
+       FROM items i LEFT JOIN item_shared_changes c ON c.item_id = i.id
+       WHERE i.epic_id = ? AND i.archived_at IS NULL AND i.status <> 'canceled'
+       ORDER BY i.id, c.part_key`,
+    )
+    .all(epicId) as {
+    id: string;
+    type: string;
+    shared_none_at: string | null;
+    part_key: string | null;
+  }[];
+  const parts = new Map<string, Set<string>>();
+  const undeclared: string[] = [];
+  for (const row of rows) {
+    if (!row.part_key) {
+      if (!row.shared_none_at && row.type !== 'Exploration') undeclared.push(row.id);
+      continue;
+    }
+    const key = row.part_key;
+    if (!parts.has(key)) parts.set(key, new Set());
+    parts.get(key)!.add(row.id);
+  }
+  return {
+    parts: [...parts]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([part, tickets]) => ({
+        part,
+        tickets: [...tickets].sort(compareIds),
+      })),
+    undeclared: { count: undeclared.length, tickets: undeclared.sort(compareIds) },
+  };
 }
 
 /**

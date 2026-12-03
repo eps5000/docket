@@ -56,7 +56,6 @@ describe('DKT-151 SC-002 epic journey', () => {
           status: 'inbox',
           outcome_md: 'Deliver the synthetic result.',
           acceptance: ['The synthetic result is delivered.'],
-          shared: 'none',
         }),
       ).structured.item as { id: string }
     ).id;

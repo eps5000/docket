@@ -31,7 +31,6 @@ async function fixture(legacy: boolean) {
         title: 'Synthetic resource gate',
         status: 'planning',
         outcome_md: 'Release only after cleanup.',
-        shared: 'none',
       }),
     ).structured.item as { id: string }
   ).id;

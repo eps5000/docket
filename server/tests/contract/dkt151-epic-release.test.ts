@@ -22,7 +22,7 @@ const create = async (type: string, extra: Record<string, unknown> = {}) =>
         status: 'planning',
         outcome_md: 'A synthetic outcome.',
         acceptance: ['It works.'],
-        shared: 'none',
+        ...(type === 'Epic' ? {} : { shared: 'none' }),
         ...extra,
       }),
     ).structured.item as { id: string }

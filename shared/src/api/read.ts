@@ -141,6 +141,7 @@ export const PROBLEM_KINDS = [
   'stale_run',
   'failed_run',
   'cycle',
+  'cross_epic_link',
   'date_risk',
   'canceled_blocker',
   'deferred_verified_blocker',
@@ -644,8 +645,15 @@ export const itemDetailResponse = jsonResponse({
   item_wait: itemWaitSchema.optional(),
   /** Decision 58 (optional): an epic's Inbox or Planning tickets, before or after it started. */
   epic_readiness: epicReadinessSchema.optional(),
-  /** Existing ticket blockers crossing this epic's boundary. */
+  /** Existing ticket blockers crossing this epic's boundary, or touching this ticket. */
   cross_epic_links: z.array(crossEpicTicketLinkSchema).optional(),
+  /** An epic's ticket declarations, including Planning tickets absent from the registry. */
+  epic_shared_changes: z
+    .object({
+      parts: z.array(z.object({ part: z.string(), tickets: z.array(z.string()) })),
+      undeclared: z.object({ count: z.number().int(), tickets: z.array(z.string()) }),
+    })
+    .optional(),
   /** Decision 62 (optional): an open epic's tickets added after it started, and how many are untriaged. */
   epic_midflight: epicMidflightSchema.optional(),
   /**

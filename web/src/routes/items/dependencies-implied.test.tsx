@@ -100,6 +100,28 @@ function view(data: ItemDetailResponse) {
 }
 
 describe('Dependencies tab: implied links (decision 60)', () => {
+  it('shows the legacy cross-epic blocker and ways forward on either ticket', () => {
+    const link = {
+      link_id: 'legacy-link',
+      from: 'T-1',
+      to: 'T-3',
+      from_epic: 'T-100',
+      to_epic: 'T-200',
+    };
+    for (const id of ['T-1', 'T-3']) {
+      const data = ticket();
+      data.item.id = id;
+      data.cross_epic_links = [link];
+      const { container, unmount } = view(data);
+      const warning = container.querySelector('[data-cross-epic-link="legacy-link"]');
+      expect(warning?.textContent).toContain('T-1 in T-100 blocks T-3 in T-200');
+      expect(warning?.textContent).toContain('Link the epics instead');
+      expect(warning?.textContent).toContain('move the tickets into the same epic');
+      expect(warning?.querySelectorAll('a')).toHaveLength(4);
+      unmount();
+    }
+  });
+
   it('lists every dependency and notes the one the epic map hides', async () => {
     api['items.get'].mockResolvedValue(epic);
     const { container } = view(ticket());

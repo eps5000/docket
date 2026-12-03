@@ -111,6 +111,12 @@ export const PROBLEM_ROWS: Record<
     tone: 'bad',
     actions: [{ label: 'Fix', kind: 'link', to: itemTab('deps') }],
   },
+  cross_epic_link: {
+    help: 'item.dependencies',
+    icon: 'cycle',
+    tone: 'warn',
+    actions: [{ label: 'Fix', kind: 'link', to: itemTab('deps') }],
+  },
   date_risk: {
     help: 'problems.date_risk',
     icon: 'date',

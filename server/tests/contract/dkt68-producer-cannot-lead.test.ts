@@ -169,6 +169,7 @@ describe('recording an epic producer (FR-112)', () => {
 describe('the claim check (FR-113)', () => {
   it('G1 tests 1 and 2: the recorded producer is refused by label, also normalised, and claim.rejected is written', async () => {
     h = await startHarness();
+    startable('RCP-16');
     expectOk(await record('RCP-1', 'rcp-1-producer'));
     const err = expectRefused(await claim({ id: 'RCP-16', agent_label: 'rcp-1-producer' }, h.b), {
       epic: 'RCP-1',
@@ -196,6 +197,7 @@ describe('the claim check (FR-113)', () => {
 
   it('G1 test 3: the producer of one open epic is refused on another epic’s ticket', async () => {
     h = await startHarness();
+    startable('RCP-21');
     expectOk(await record('RCP-1', 'rcp-1-producer'));
     expectRefused(await claim({ id: 'RCP-21', agent_label: 'rcp-1-producer' }, h.b), {
       epic: 'RCP-1',
@@ -222,6 +224,7 @@ describe('the claim check (FR-113)', () => {
 
   it('G1 test 5: naming yourself as your own producer is refused (self_named)', async () => {
     h = await startHarness();
+    startable('RCP-21');
     expectRefused(await claim({ id: 'RCP-21', agent_label: 'x', producer: 'x' }, h.b), {
       epic: 'RCP-2',
       producer: 'x',
@@ -335,6 +338,7 @@ describe('a claim from the producer’s session under another label (FR-114)', (
 
   it('a label match is still refused from the producer’s own session', async () => {
     h = await startHarness();
+    startable('RCP-16');
     expectOk(await record('RCP-1', 'rcp-1-producer'));
     expectRefused(await claim({ id: 'RCP-16', agent_label: 'rcp-1-producer' }), {
       epic: 'RCP-1',

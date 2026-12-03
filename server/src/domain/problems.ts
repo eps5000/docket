@@ -206,6 +206,20 @@ export const explain = {
     };
   },
 
+  cross_epic_link(f: {
+    from: string;
+    to: string;
+    fromEpic: string;
+    toEpic: string;
+  }): ProblemExplanation {
+    return {
+      what: `${f.from} in ${f.fromEpic} blocks ${f.to} in ${f.toEpic}. This ticket link crosses epic boundaries.`,
+      fix: `Link ${f.fromEpic} to ${f.toEpic} instead, or move the tickets into the same epic; then remove this ticket link.`,
+      who: 'agent',
+      who_text: 'An agent: the producer of the affected epics',
+    };
+  },
+
   date_risk(f: {
     item: string;
     start: string;

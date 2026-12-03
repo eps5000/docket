@@ -91,6 +91,17 @@ export function DependenciesTab({ data }: { data: ItemDetailResponse }) {
         </h3>
         <HelpLink anchor="item.dependencies" />
       </div>
+      {data.cross_epic_links?.map((link) => (
+        <Callout key={link.link_id} tone="warn" className="mb">
+          <div data-cross-epic-link={link.link_id}>
+            Ticket link across epics: <Link to={paths.item(link.from)}>{link.from}</Link> in{' '}
+            <Link to={paths.item(link.from_epic)}>{link.from_epic}</Link> blocks{' '}
+            <Link to={paths.item(link.to)}>{link.to}</Link> in{' '}
+            <Link to={paths.item(link.to_epic)}>{link.to_epic}</Link>. Link the epics instead, or
+            move the tickets into the same epic; then remove this ticket link.
+          </div>
+        </Callout>
+      ))}
       {cycles.map((c) => (
         <CycleCallout key={c.join()} itemId={item.id} component={c} links={data.links} />
       ))}

@@ -719,7 +719,6 @@ describe('packets built from documents (DKT-60 FR-115)', () => {
           type: 'Epic',
           title: 'Design-only epic',
           status: 'planning',
-          shared: 'none',
         }),
       ).item as { id: string }
     ).id;

@@ -37,6 +37,7 @@ import type { Db } from '../db/client.js';
 import type { ServiceDeps } from './contracts.js';
 import { assertDesignCleared } from './design-review.js';
 import { assertEpicPlanningReady } from './epic-planning.js';
+import { assertNoCrossEpicTicketLinks } from './readiness.js';
 import { newId } from './ids.js';
 import {
   activeLead,
@@ -609,6 +610,7 @@ export function assertTicketStartAllowed(
   ticket: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
 ): void {
   if (!ticket.epic_id) return;
+  assertNoCrossEpicTicketLinks(db, ticket, 'work');
   const epic = requireItem(db, ticket.epic_id);
   if (epic.status !== 'inbox' && epic.status !== 'planning') return;
   throw new ToolError(

@@ -84,7 +84,6 @@ const gapped = async (title: string, epic: string) => {
 
 /** Complete the four planning steps before the owner readies a synthetic epic. */
 async function readyEpic(epic: string, tickets: string[]) {
-  await ok('declare_shared_changes', { id: epic, none: true });
   const lead = await ok('claim_lead', { id: epic, agent_label: 'e2e-producer' });
   for (const name of ['spec.md', 'plan.md']) {
     await ok('put_document', {

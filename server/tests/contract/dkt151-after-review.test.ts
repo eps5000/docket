@@ -20,7 +20,6 @@ async function epic() {
         status: 'planning',
         outcome_md: 'Release the documented result.',
         acceptance: ['Owner judges the staged result.'],
-        shared: 'none',
       }),
     ).structured.item as { id: string }
   ).id;

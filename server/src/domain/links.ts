@@ -303,6 +303,58 @@ export function crossEpicTicketLinks(
     ) as { link_id: string; from: string; to: string; from_epic: string; to_epic: string }[];
 }
 
+export interface CrossEpicTicketLink {
+  link_id: string;
+  from: string;
+  to: string;
+  from_epic: string;
+  to_epic: string;
+}
+
+interface CrossEpicTicketLinkRow extends CrossEpicTicketLink {
+  from_title: string;
+  to_title: string;
+}
+
+/** Both endpoint arms seek through their existing indexes, for only the named tickets. */
+export const CROSS_EPIC_TICKET_LINKS_FOR_TICKETS_SQL = `
+  SELECT l.id AS link_id, l.from_id AS "from", l.to_id AS "to",
+         a.epic_id AS from_epic, b.epic_id AS to_epic,
+         a.title AS from_title, b.title AS to_title
+  FROM links l INDEXED BY links_from_to_type
+  JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
+  WHERE l.from_id IN (SELECT value FROM json_each(?)) AND l.type = 'blocks'
+    AND a.type <> 'Epic' AND b.type <> 'Epic'
+    AND a.epic_id IS NOT NULL AND b.epic_id IS NOT NULL AND a.epic_id <> b.epic_id
+  UNION
+  SELECT l.id AS link_id, l.from_id AS "from", l.to_id AS "to",
+         a.epic_id AS from_epic, b.epic_id AS to_epic,
+         a.title AS from_title, b.title AS to_title
+  FROM links l INDEXED BY links_to
+  JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
+  WHERE l.to_id IN (SELECT value FROM json_each(?)) AND l.type = 'blocks'
+    AND a.type <> 'Epic' AND b.type <> 'Epic'
+    AND a.epic_id IS NOT NULL AND b.epic_id IS NOT NULL AND a.epic_id <> b.epic_id
+  ORDER BY "from", "to"`;
+
+export function crossEpicTicketLinksForTickets(
+  db: Db,
+  tickets: readonly string[],
+): CrossEpicTicketLinkRow[] {
+  if (tickets.length === 0) return [];
+  const ids = JSON.stringify(tickets);
+  return db.sqlite
+    .prepare(CROSS_EPIC_TICKET_LINKS_FOR_TICKETS_SQL)
+    .all(ids, ids) as CrossEpicTicketLinkRow[];
+}
+
+/** Ticket detail and readiness use the same two-ended boundary check as Startable. */
+export function crossEpicTicketLinksForTicket(db: Db, ticket: string): CrossEpicTicketLink[] {
+  return crossEpicTicketLinksForTickets(db, [ticket]).map(
+    ({ link_id, from, to, from_epic, to_epic }) => ({ link_id, from, to, from_epic, to_epic }),
+  );
+}
+
 export function createLinksService(_deps: ServiceDeps): LinksService {
   return {
     link(w, input) {
