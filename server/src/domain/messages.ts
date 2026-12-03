@@ -39,13 +39,13 @@ import type { Db } from '../db/client.js';
 import { newId } from './ids.js';
 import { applicableGrants, evaluateGrant } from './owner-grants.js';
 import {
-  OPEN_STORED_SQL,
   activeLead,
   assertCallerRun,
   callerName,
   getRun,
   ms,
   requireItem,
+  type RunRow,
 } from './model.js';
 import { namesCoordinator, projectCoordinators } from './run-activity.js';
 import type { Actor } from './write.js';
@@ -77,6 +77,63 @@ interface QuestionRow {
 const successorHandle = (questionId: string, sessionId: string) =>
   createHash('sha256').update(questionId).update('\0').update(sessionId).digest('base64url');
 
+function runLocation(run: RunRow): string {
+  try {
+    const orchestrator = JSON.parse(run.orchestrator ?? '{}') as { dispatch_id?: string };
+    if (orchestrator.dispatch_id) return `dispatch ${orchestrator.dispatch_id}`;
+  } catch {
+    /* A malformed report cannot authorize a destination. */
+  }
+  try {
+    const workspace = JSON.parse(run.workspace ?? '{}') as { path?: string };
+    if (workspace.path)
+      return `worktree ${workspace.path.replace(/\\/g, '/').split('/').filter(Boolean).at(-1)}`;
+  } catch {
+    /* Show the stable run instead of an untrusted path. */
+  }
+  return `run ${run.id} (worktree or dispatch not reported)`;
+}
+
+function recordedTakeover(
+  db: Db,
+  q: Pick<QuestionRow, 'run_id' | 'item_id'>,
+): { by_run_id: string | null } | undefined {
+  if (!q.run_id) return undefined;
+  const asking = getRun(db, q.run_id);
+  if (!asking || asking.state !== 'interrupted') return undefined;
+  return db.sqlite
+    .prepare(
+      `SELECT json_extract(data, '$.by_run_id') AS by_run_id
+       FROM events WHERE item_id = ? AND type = 'claim.released'
+       AND json_extract(data, '$.run_id') = ? AND json_extract(data, '$.takeover') = 1
+       ORDER BY seq DESC LIMIT 1`,
+    )
+    .get(q.item_id, q.run_id) as { by_run_id: string | null } | undefined;
+}
+
+/** Only the current related leads can receive a session-bound owner handoff. */
+function relatedLeads(db: Db, itemId: string): RunRow[] {
+  const item = requireItem(db, itemId);
+  return [activeLead(db, itemId), item.epic_id ? activeLead(db, item.epic_id) : undefined].filter(
+    (run): run is RunRow =>
+      !!run &&
+      run.state !== 'parked' &&
+      requireItem(db, run.item_id).project_key === item.project_key,
+  );
+}
+
+function stillRelatedSession(db: Db, itemId: string, sessionId: string, client: string): boolean {
+  return relatedLeads(db, itemId).some(
+    (run) => run.session_id === sessionId && run.client === client,
+  );
+}
+
+/** The recorded taker keeps the answer; a later item claimant never inherits it. */
+function takeoverSuccessor(db: Db, itemId: string, byRunId: string | null): RunRow | null {
+  if (!byRunId) return null;
+  return relatedLeads(db, itemId).find((run) => run.id === byRunId) ?? null;
+}
+
 /** Owner read and fresh POST resolution share one question-scoped candidate calculation. */
 export function questionSuccessorCandidates(
   db: Db,
@@ -87,6 +144,8 @@ export function questionSuccessorCandidates(
     QuestionRow | undefined;
   if (!q) throw new ToolError('not_found', 'No question with that ID. Reload the item.');
   if (q.run_id || !q.asking_session_id || !q.asking_client) {
+    const takeover = q.answered_at && !q.read_by_agent_at ? recordedTakeover(db, q) : undefined;
+    const lead = takeover ? takeoverSuccessor(db, q.item_id, takeover.by_run_id) : null;
     return {
       question: {
         id: q.id,
@@ -95,13 +154,21 @@ export function questionSuccessorCandidates(
         label: q.asked_by,
         since: q.created_at,
       },
-      status: 'not_session_bound' as const,
+      status: lead ? ('routed_to_lead' as const) : ('not_session_bound' as const),
+      note: lead
+        ? `Answer routed to the recorded takeover lead ${lead.label || lead.client} on ${lead.item_id} (${lead.id}).`
+        : null,
       candidates: [],
     };
   }
   const live = sessions.filter((s) => s.stream_open);
   const askerLive = live.some((s) => s.session_id === q.asking_session_id);
-  const reviewedLive = live.some((s) => s.session_id === q.successor_session_id);
+  const reviewedLive = live.some(
+    (s) =>
+      s.session_id === q.successor_session_id &&
+      s.client === q.successor_client &&
+      stillRelatedSession(db, q.item_id, s.session_id, s.client),
+  );
   const status:
     'withdrawn' | 'delivered' | 'unanswered' | 'asker_live' | 'successor_live' | 'lost' =
     q.withdrawn_at
@@ -115,24 +182,35 @@ export function questionSuccessorCandidates(
             : reviewedLive
               ? 'successor_live'
               : 'lost';
+  const leads = relatedLeads(db, q.item_id);
   const candidates =
     status === 'lost'
-      ? live
-          .filter((s) => s.session_id !== q.asking_session_id)
-          .map((s) => {
-            const run = db.sqlite
-              .prepare(
-                `SELECT r.label, r.item_id FROM runs r WHERE r.session_id = ? AND r.client = ? AND r.state IN ${OPEN_STORED_SQL} ORDER BY r.created_at DESC LIMIT 1`,
-              )
-              .get(s.session_id, s.client) as { label: string | null; item_id: string } | undefined;
-            return {
-              handle: successorHandle(q.id, s.session_id),
-              client: s.client,
-              label: run?.label || 'Unclaimed session',
-              item_id: run?.item_id ?? null,
-              connected_since: s.started_at,
-            };
+      ? leads
+          .flatMap((run) => {
+            const session = live.find(
+              (s) =>
+                s.session_id === run.session_id &&
+                s.client === run.client &&
+                s.session_id !== q.asking_session_id,
+            );
+            if (!session) return [];
+            return [
+              {
+                handle: successorHandle(q.id, session.session_id),
+                client: session.client,
+                label: run.label || session.client,
+                item_id: run.item_id,
+                run_id: run.id,
+                location: runLocation(run),
+                connected_since: session.started_at,
+              },
+            ];
           })
+          .filter(
+            (candidate, index, all) =>
+              all.findIndex((other) => other.handle === candidate.handle) === index,
+          )
+          .map((candidate, index) => ({ ...candidate, recommended: index === 0 }))
       : [];
   return {
     question: {
@@ -143,6 +221,7 @@ export function questionSuccessorCandidates(
       since: q.created_at,
     },
     status,
+    note: null,
     candidates,
   };
 }
@@ -190,11 +269,31 @@ export function canDeliverAnswer(
   if (q.run_id === null) {
     if (!actor.session_id) return false;
     if (q.successor_reviewed_at) {
-      return q.successor_session_id === actor.session_id && q.successor_client === actor.client;
+      return (
+        q.successor_session_id === actor.session_id &&
+        q.successor_client === actor.client &&
+        relatedLeads(db, q.item_id).some(
+          (lead) =>
+            lead.session_id === actor.session_id &&
+            lead.client === actor.client &&
+            (!actor.run_id || lead.id === actor.run_id),
+        )
+      );
     }
     return q.asking_session_id === actor.session_id && q.asking_client === actor.client;
   }
   if (!run || run.item_id !== q.item_id) return false;
+  const takeover = recordedTakeover(db, q);
+  if (takeover) {
+    const successor = takeoverSuccessor(db, q.item_id, takeover.by_run_id);
+    return (
+      !!successor &&
+      actor.run_id === successor.id &&
+      actor.client === successor.client &&
+      !!successor.session_id &&
+      actor.session_id === successor.session_id
+    );
+  }
   if (
     actor.run_id === run.id &&
     actor.client === run.client &&
@@ -325,7 +424,12 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           'The asking MCP session is still available. Let it read the answer.',
         );
       }
-      if (q.successor_session_id && input.isSessionActive(q.successor_session_id)) {
+      if (
+        q.successor_session_id &&
+        q.successor_client &&
+        input.isSessionActive(q.successor_session_id) &&
+        stillRelatedSession(w.db, q.item_id, q.successor_session_id, q.successor_client)
+      ) {
         throw new ToolError(
           'conflict',
           'The reviewed successor session is still available. Let it read the answer.',

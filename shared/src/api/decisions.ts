@@ -146,13 +146,18 @@ export const questionSuccessorCandidatesResponse = jsonResponse({
     'unanswered',
     'withdrawn',
     'not_session_bound',
+    'routed_to_lead',
   ]),
+  note: z.string().nullable(),
   candidates: z.array(
     z.object({
       handle: z.string(),
       client: z.string(),
       label: z.string(),
       item_id: objectId.nullable(),
+      run_id: objectId,
+      location: z.string(),
+      recommended: z.boolean(),
       connected_since: z.iso.datetime(),
     }),
   ),
