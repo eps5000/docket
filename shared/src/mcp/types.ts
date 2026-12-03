@@ -686,6 +686,13 @@ export const decisionRecordSchema = z.object({
   authority: z.enum(DECISION_AUTHORITIES),
   author: z.string(),
   status: z.enum(DECISION_STATUSES),
+  building_ticket_id: z.string().nullable().optional(),
+  build_kind: z.enum(['code', 'agent_file']).nullable().optional(),
+  build_state: z
+    .enum(['waiting_for_ticket', 'waiting_for_deploy', 'waiting_for_approval', 'retired'])
+    .nullable()
+    .optional(),
+  retired_by: z.string().nullable().optional(),
   supersedes_id: z.string().nullable(),
   superseded_by_id: z.string().nullable(),
   created_at: z.string(),

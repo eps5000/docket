@@ -194,6 +194,21 @@ export function DecisionsPanel({
       `Withdrew “${d.title}”.`,
     );
   };
+  const setBuild = (d: DecisionRecord, ticketId: string | null, kind: 'code' | 'agent_file') =>
+    act(
+      () =>
+        apiClient['decisions.setBuild']({
+          params: { id: d.id },
+          body: {
+            building_ticket_id: ticketId,
+            ...(ticketId ? { build_kind: kind } : {}),
+            expected_version: d.version,
+          },
+        }),
+      ticketId
+        ? `Linked “${d.title}” to ${ticketId}.`
+        : `Cleared the building ticket for “${d.title}”.`,
+    );
 
   const rows = (list: readonly DecisionRecord[]) =>
     list.map((d) => (
@@ -211,9 +226,12 @@ export function DecisionsPanel({
             rationale: d.rationale_md ?? '',
             scope: { kind: d.scope.kind, id: d.scope.id ?? undefined },
             supersedes: d,
+            building_ticket_id: d.building_ticket_id ?? '',
+            build_kind: d.build_kind ?? 'code',
           })
         }
         onGrant={d.scope.kind === 'label' ? undefined : () => setGrantSource(d)}
+        onSetBuild={(ticketId, kind) => void setBuild(d, ticketId, kind)}
       />
     ));
 
@@ -263,6 +281,12 @@ export function DecisionsPanel({
                     decision: value.decision,
                     ...(value.rationale ? { rationale: value.rationale } : {}),
                     ...(form.supersedes ? { supersedes: form.supersedes.id } : {}),
+                    ...(value.building_ticket_id
+                      ? {
+                          building_ticket_id: value.building_ticket_id,
+                          build_kind: value.build_kind ?? 'code',
+                        }
+                      : {}),
                   },
                 }),
               form.supersedes
@@ -346,7 +370,7 @@ export function DecisionsPanel({
             aria-pressed={showInactive}
             onClick={() => setShowInactive(!showInactive)}
           >
-            {showInactive ? 'Hide' : 'Show'} withdrawn and superseded ({inactive.length})
+            {showInactive ? 'Hide' : 'Show'} retired, withdrawn and superseded ({inactive.length})
           </Button>
         </div>
       )}
@@ -395,6 +419,8 @@ interface FormState {
   rationale: string;
   scope: Scope;
   supersedes?: DecisionRecord;
+  building_ticket_id?: string;
+  build_kind?: 'code' | 'agent_file';
 }
 
 /**
@@ -413,11 +439,13 @@ function RecordForm({
   onSave: (value: FormState) => Promise<void>;
   onCancel: () => void;
 }) {
-  const ids = { title: useId(), decision: useId(), why: useId(), scope: useId() };
+  const ids = { title: useId(), decision: useId(), why: useId(), scope: useId(), build: useId() };
   const [title, setTitle] = useState(initial.title);
   const [decision, setDecision] = useState(initial.decision);
   const [rationale, setRationale] = useState(initial.rationale);
   const [scope, setScope] = useState(scopeKey(initial.scope));
+  const [buildingTicket, setBuildingTicket] = useState(initial.building_ticket_id ?? '');
+  const [buildKind, setBuildKind] = useState<'code' | 'agent_file'>(initial.build_kind ?? 'code');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
@@ -436,6 +464,8 @@ function RecordForm({
         decision: decision.trim(),
         rationale: rationale.trim(),
         scope: chosen.scope,
+        building_ticket_id: buildingTicket.trim(),
+        build_kind: buildKind,
       });
     } finally {
       setSaving(false);
@@ -498,6 +528,27 @@ function RecordForm({
         value={rationale}
         onChange={(e) => setRationale(e.target.value)}
       />
+      <label className="f" htmlFor={ids.build}>
+        Building ticket <span className="src">(optional; leave empty for a lasting decision)</span>
+      </label>
+      <input
+        id={ids.build}
+        className="input"
+        value={buildingTicket}
+        placeholder="DKT-123"
+        onChange={(e) => setBuildingTicket(e.target.value)}
+      />
+      {buildingTicket.trim() && (
+        <select
+          className="input"
+          aria-label="Build kind"
+          value={buildKind}
+          onChange={(e) => setBuildKind(e.target.value as 'code' | 'agent_file')}
+        >
+          <option value="code">Code</option>
+          <option value="agent_file">Agent file</option>
+        </select>
+      )}
       {options.length > 1 ? (
         <>
           <label className="f" htmlFor={ids.scope}>

@@ -83,9 +83,15 @@ export const BEFORE_TEXT = 12_990;
  * Measured against merged main 6ee504a1: text-only 12,521 → 12,517 (-4),
  * structured 16,766 → 16,762 (-4). The existing caps, 12,532 / 16,766,
  * still hold; neither cap rises (15 / 4 tokens of remaining margin).
+ *
+ * DKT-231 adds set_decision_build and two publish_decision inputs. Measured
+ * against this branch's prior 58-tool catalog: text-only 12,517 → 12,689
+ * (+172), structured 16,762 → 16,992 (+230). Caps rise to 12,700 / 17,000,
+ * leaving 11 / 8 tokens of margin. The DKT-231 decision audit and skill
+ * reminder are recorded on the ticket and in its agent-file proposal.
  */
-const STRUCTURED_BUDGET = 16_766;
-const TEXT_BUDGET = 12_532;
+const STRUCTURED_BUDGET = 17_000;
+const TEXT_BUDGET = 12_700;
 const PER_TOOL_CAP = 750;
 
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));

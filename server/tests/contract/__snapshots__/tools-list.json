@@ -4640,6 +4640,16 @@
         "supersedes": {
           "type": "string"
         },
+        "building_ticket_id": {
+          "type": "string"
+        },
+        "build_kind": {
+          "type": "string",
+          "enum": [
+            "code",
+            "agent_file"
+          ]
+        },
         "provenance": {
           "type": "string",
           "enum": [
@@ -4663,6 +4673,83 @@
         "project",
         "scope",
         "title"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "object"
+            },
+            "replayed": {
+              "type": "boolean"
+            },
+            "warnings": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "decision"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ]
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "set_decision_build",
+    "description": "Name the ticket that builds a decision; only the owner may change an owner decision.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "decision_id": {
+          "type": "string"
+        },
+        "building_ticket_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "build_kind": {
+          "type": "string",
+          "enum": [
+            "code",
+            "agent_file"
+          ]
+        },
+        "expected_version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "idempotency_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "building_ticket_id",
+        "decision_id"
       ],
       "additionalProperties": false
     },

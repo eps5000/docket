@@ -74,10 +74,18 @@ const DOCKET_CODES = new Set([
 /** Keep the 19403f9 PR shape; its strict nested parser otherwise drops the whole PR. */
 export function forServer(record, source, capabilities) {
   if (source !== 'github' || record?.kind !== 'pr') return record;
-  if (capabilities.githubCiFields && capabilities.githubDeliveryCi) return record;
-  const { delivery_ci, workflow_runs, ...pr } = record;
+  if (
+    capabilities.githubCiFields &&
+    capabilities.githubDeliveryCi &&
+    capabilities.githubDecisionMain
+  )
+    return record;
+  const { delivery_ci, workflow_runs, base_branch, default_branch, ...pr } = record;
   return {
     ...pr,
+    ...(capabilities.githubDecisionMain && base_branch !== undefined && default_branch !== undefined
+      ? { base_branch, default_branch }
+      : {}),
     ...(capabilities.githubDeliveryCi && delivery_ci !== undefined ? { delivery_ci } : {}),
     ...(workflow_runs === undefined
       ? {}

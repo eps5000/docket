@@ -26,6 +26,8 @@ import type { Db } from '../db/client.js';
 import { type DecisionsService, type ReadContext, type ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import { callerName } from './model.js';
+import { decisionBuildState, type BuildKind } from './decision-retirement.js';
+import { buildLinkVersionBumps } from './decision-provenance.js';
 import type { InverseOp, WriteContext } from './write.js';
 import {
   applicableGrants,
@@ -51,6 +53,8 @@ interface DecisionDbRow {
   author: string;
   status: DecisionRecord['status'];
   supersedes_id: string | null;
+  building_ticket_id: string | null;
+  build_kind: BuildKind | null;
   superseded_by_id: string | null;
   confirmed_at: string | null;
   provenance: DecisionRecord['provenance'] | null;
@@ -72,19 +76,14 @@ SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id OR
   CASE WHEN d.authority = 'owner' AND d.status = 'active' THEN (
     SELECT e.seq FROM events e
     WHERE e.type = CASE WHEN d.confirmed_at IS NULL THEN 'decision.published' ELSE 'decision.confirmed' END
-      AND e.actor_kind = 'owner' AND e.project_key = d.project_key AND e.at = d.updated_at
+      AND e.actor_kind = 'owner' AND e.project_key = d.project_key
+      AND e.at = CASE WHEN d.confirmed_at IS NULL THEN d.created_at ELSE d.confirmed_at END
       AND CASE WHEN json_valid(e.data) THEN json_extract(e.data, '$.decision_id') END = d.id
       AND CASE WHEN d.confirmed_at IS NULL
         THEN CASE WHEN json_valid(e.data) THEN json_extract(e.data, '$.authority') END = 'owner'
         ELSE CASE WHEN json_valid(e.data) THEN json_extract(e.data, '$.authority.new') END = 'owner'
       END
       AND NOT EXISTS (SELECT 1 FROM undone WHERE undone.mutation_id = e.mutation_id)
-      AND d.version = CASE WHEN d.confirmed_at IS NULL THEN 1 ELSE 2 + (
-        SELECT count(*) FROM events ack WHERE ack.type = 'decision.acknowledged'
-          AND ack.seq < e.seq
-          AND CASE WHEN json_valid(ack.data) THEN json_extract(ack.data, '$.decision_id') END = d.id
-          AND NOT EXISTS (SELECT 1 FROM undone WHERE undone.mutation_id = ack.mutation_id)
-      ) END
     ORDER BY e.seq DESC LIMIT 1
   ) ELSE NULL END AS source_event_seq
   FROM decision_records d`;
@@ -92,7 +91,31 @@ SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id OR
 /** Owner records first, then newest. */
 const ORDER = `ORDER BY CASE d.authority WHEN 'owner' THEN 0 ELSE 1 END, d.created_at DESC, d.id DESC`;
 
-export function recordView(d: DecisionDbRow): DecisionRecord {
+export function recordView(db: Db, d: DecisionDbRow): DecisionRecord {
+  const build = decisionBuildState(db, d.building_ticket_id, d.build_kind);
+  const retired = d.status === 'active' && build.state === 'retired';
+  let sourceEventSeq = d.source_event_seq;
+  if (sourceEventSeq !== null) {
+    const acknowledgments = d.confirmed_at
+      ? (
+          db.sqlite
+            .prepare(
+              `SELECT count(*) AS n FROM events ack
+               WHERE ack.type = 'decision.acknowledged' AND ack.seq < ?
+                 AND (CASE WHEN json_valid(ack.data)
+                   THEN json_extract(ack.data, '$.decision_id') END) = ?
+                 AND NOT EXISTS (
+                   SELECT 1 FROM events undone
+                   WHERE (CASE WHEN json_valid(undone.data)
+                     THEN json_extract(undone.data, '$.undo_of') END) = ack.mutation_id
+                 )`,
+            )
+            .get(sourceEventSeq, d.id) as { n: number }
+        ).n
+      : 0;
+    const sourceVersion = (d.confirmed_at ? 2 : 1) + acknowledgments;
+    if (d.version !== sourceVersion + buildLinkVersionBumps(db, d.id)) sourceEventSeq = null;
+  }
   return {
     id: d.id,
     project: d.project_key,
@@ -102,7 +125,11 @@ export function recordView(d: DecisionDbRow): DecisionRecord {
     rationale_md: d.rationale_md,
     authority: d.authority,
     author: d.author,
-    status: d.status,
+    status: retired ? 'retired' : d.status,
+    building_ticket_id: d.building_ticket_id,
+    build_kind: d.build_kind,
+    build_state: build.state,
+    retired_by: build.retired_by,
     supersedes_id: d.supersedes_id,
     superseded_by_id: d.superseded_by_id,
     created_at: d.created_at,
@@ -110,13 +137,13 @@ export function recordView(d: DecisionDbRow): DecisionRecord {
     ...(d.provenance ? { provenance: d.provenance } : {}),
     ...(d.relayed_from ? { relayed_from: d.relayed_from } : {}),
     version: d.version,
-    source_event_seq: d.source_event_seq,
+    source_event_seq: sourceEventSeq,
   };
 }
 
 export function decisionById(db: Db, id: string): DecisionRecord | undefined {
   const row = db.sqlite.prepare(`${SELECT} WHERE d.id = ?`).get(id) as DecisionDbRow | undefined;
-  return row ? recordView(row) : undefined;
+  return row ? recordView(db, row) : undefined;
 }
 
 // ---- Scope (the one rule) ----
@@ -170,7 +197,9 @@ export function inScopeOf(
         subject.id,
         JSON.stringify(subject.labels),
       ) as DecisionDbRow[]
-  ).map(recordView);
+  )
+    .map((row) => recordView(db, row))
+    .filter((row) => opts.includeInactive || row.status === 'active');
 }
 
 /** The records of exactly one scope (an epic's own, a label's, the project-wide ones). */
@@ -191,7 +220,9 @@ export function ofScope(
         scope.kind,
         scope.kind === 'project' ? null : (scope.id ?? null),
       ) as DecisionDbRow[]
-  ).map(recordView);
+  )
+    .map((row) => recordView(db, row))
+    .filter((row) => opts.includeInactive || row.status === 'active');
 }
 
 // ---- Needs you: agents' project-wide records to review (decision 38) ----
@@ -221,7 +252,9 @@ export function projectReviews(
          ORDER BY d.created_at DESC, d.id DESC`,
       )
       .all(...args) as DecisionDbRow[]
-  ).map(recordView);
+  )
+    .map((row) => recordView(db, row))
+    .filter((row) => row.status === 'active');
   const grouped = db.sqlite
     .prepare(
       `SELECT d.id, d.project_key, d.title, d.author FROM decision_records d
@@ -231,6 +264,7 @@ export function projectReviews(
     .all(...args) as { id: string; project_key: string; title: string; author: string }[];
   const groups = new Map<string, { id: string; title: string; author: string }[]>();
   for (const { project_key, ...d } of grouped) {
+    if (decisionById(db, d.id)?.status !== 'active') continue;
     const list = groups.get(project_key) ?? [];
     list.push(d);
     groups.set(project_key, list);
@@ -359,11 +393,12 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
   }
 
   function mustBeActive(db: Db, row: DecisionDbRow, verb: string): void {
-    if (row.status !== 'active') {
+    const effective = decisionById(db, row.id)!;
+    if (effective.status !== 'active') {
       throw new ToolError(
         'conflict',
-        `${row.id} is already ${row.status}; only an active decision can be ${verb}. List the active ones with list_decisions.`,
-        { current: decisionById(db, row.id) },
+        `${row.id} is already ${effective.status}; only an active decision can be ${verb}. List the active ones with list_decisions.`,
+        { current: effective },
       );
     }
   }
@@ -402,6 +437,24 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
         );
       }
       const scopeId = checkScope(w.db, input.project, input.scope);
+      const buildingTicket = input.building_ticket_id
+        ? itemCore(w.db, input.building_ticket_id)
+        : null;
+      if (input.build_kind && !input.building_ticket_id) {
+        throw validation('build_kind needs building_ticket_id.', {
+          building_ticket_id: 'required',
+        });
+      }
+      if (
+        input.building_ticket_id &&
+        (!buildingTicket ||
+          buildingTicket.project_key !== input.project ||
+          buildingTicket.type === 'Epic')
+      ) {
+        throw validation('The building ticket must be a ticket in this project.', {
+          building_ticket_id: 'not a ticket in this project',
+        });
+      }
       const author = owner ? 'owner' : callerName(w.db, w.actor);
       const inverse: InverseOp[] = [];
 
@@ -448,6 +501,8 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
           author,
           status: 'active',
           supersedes_id: old?.id ?? null,
+          building_ticket_id: buildingTicket?.id ?? null,
+          build_kind: buildingTicket ? (input.build_kind ?? 'code') : null,
           confirmed_at: null,
           provenance: agent ? provenance : null,
           relayed_from: provenance === 'relayed' ? relayedFrom : null,
@@ -530,7 +585,9 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
               `${SELECT} WHERE d.project_key = ? ${includeInactive ? '' : "AND d.status = 'active'"} ${ORDER}`,
             )
             .all(input.project) as DecisionDbRow[]
-        ).map(recordView);
+        )
+          .map((row) => recordView(r.db, row))
+          .filter((row) => includeInactive || row.status === 'active');
       }
       const limit = input.limit ?? LIMITS.page_default;
       const offset = input.cursor ? decodeCursor(input.cursor) : 0;
@@ -538,6 +595,54 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
         items: all.slice(offset, offset + limit),
         next_cursor: offset + limit < all.length ? encodeCursor(offset + limit) : null,
       };
+    },
+
+    setBuild(w, input) {
+      const row = load(w, input.decision_id, input.expected_version);
+      if (w.actor.kind !== 'agent' && w.actor.kind !== 'owner') {
+        throw new ToolError(
+          'forbidden',
+          'Only the owner or an agent can link a decision to its building ticket.',
+        );
+      }
+      if (w.actor.kind === 'agent' && row.authority === 'owner') throw ownerOnly(row.id);
+      if (row.pauses_project === 1) {
+        throw validation('A project pause must be lifted by the owner, not retired by delivery.', {
+          decision_id: 'project pause cannot have a building ticket',
+        });
+      }
+      if (row.status !== 'active') mustBeActive(w.db, row, 'linked to a building ticket');
+      const ticketId = input.building_ticket_id;
+      const ticket = ticketId ? itemCore(w.db, ticketId) : null;
+      if (
+        ticketId &&
+        (!ticket || ticket.project_key !== row.project_key || ticket.type === 'Epic')
+      ) {
+        throw validation("The building ticket must be a ticket in the decision's project.", {
+          building_ticket_id: 'not a ticket in this project',
+        });
+      }
+      if (!ticketId && input.build_kind) {
+        throw validation('build_kind needs building_ticket_id.', {
+          building_ticket_id: 'required',
+        });
+      }
+      const kind = ticketId ? (input.build_kind ?? 'code') : null;
+      if (row.building_ticket_id === ticketId && row.build_kind === kind)
+        return decisionById(w.db, row.id)!;
+      const inverse = w.update('decision_records', row.id, {
+        building_ticket_id: ticketId,
+        build_kind: kind,
+      });
+      w.event({
+        type: 'decision.build_linked',
+        summary: `${callerName(w.db, w.actor)} set ${row.id}'s building ticket to ${ticketId ?? 'none'}`,
+        ...where(row),
+        data: { decision_id: row.id, building_ticket_id: ticketId, build_kind: kind },
+        inverse: [inverse],
+        objects: [{ kind: 'decision', id: row.id }],
+      });
+      return decisionById(w.db, row.id)!;
     },
 
     withdraw(w, input) {

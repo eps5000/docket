@@ -147,6 +147,9 @@ export const githubPrRecord = z.strictObject({
     .regex(/^[0-9a-f]{40}$/i)
     .nullable()
     .optional(),
+  /** The collector's observed target and repository default branch at this merge. */
+  base_branch: z.string().max(255).optional(),
+  default_branch: z.string().max(255).optional(),
 });
 export type GithubPrRecord = z.infer<typeof githubPrRecord>;
 

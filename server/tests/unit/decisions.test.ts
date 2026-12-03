@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { undoMutation } from '../../src/domain/undo.js';
+import { decisionBuildState } from '../../src/domain/decision-retirement.js';
 import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
 import { addProject, startDomain, type Domain } from '../us1-helpers.js';
 
@@ -60,6 +61,168 @@ function publish(
 }
 
 const titles = (records: { title: string }[]) => records.map((r) => r.title);
+
+describe('building ticket retirement', () => {
+  const currentBuild = 'b'.repeat(40);
+  const olderMerge = 'a'.repeat(40);
+
+  function mergedPr(
+    id: string,
+    number: number,
+    sha: string,
+    at: string,
+    itemId?: string,
+    baseBranch = 'main',
+  ) {
+    d.sql
+      .prepare(
+        `INSERT INTO github_prs
+      (id,repo,number,title,head_branch,state,draft,head_sha,merged_sha,base_branch,default_branch,merged_at,ci,opened_at,remote_updated_at,created_at,updated_at)
+      VALUES (?, 'owner/repo', ?, 'Change', 'branch', 'merged', 0, ?, ?, ?, 'main', ?, 'passed', ?, ?, ?, ?)`,
+      )
+      .run(id, number, sha, sha, baseBranch, at, at, at, at, at);
+    if (itemId)
+      d.sql
+        .prepare(
+          `INSERT INTO github_pr_links
+      (id,pr_id,item_id,kind,run_id,created_at,updated_at)
+      VALUES (?, ?, ?, 'primary', NULL, ?, ?)`,
+        )
+        .run(`${id}|${itemId}`, id, itemId, at, at);
+  }
+
+  it('waits for Done and a linked merge included in the running build', () => {
+    const ticket = create('Build this');
+    const decision = d.write(claude, (w, s) =>
+      s.decisions.publish(w, {
+        project: 'TST',
+        scope: { kind: 'project' },
+        title: 'Interim',
+        decision: 'Build it.',
+        building_ticket_id: ticket,
+      }),
+    );
+    expect(decision.building_ticket_id).toBe(ticket);
+    expect(decision.build_state).toBe('waiting_for_ticket');
+    expect(decisionBuildState(d.server.runtime.db, ticket, 'code', currentBuild).state).toBe(
+      'waiting_for_ticket',
+    );
+    d.sql.prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ticket);
+    expect(decisionBuildState(d.server.runtime.db, ticket, 'code', currentBuild).state).toBe(
+      'waiting_for_deploy',
+    );
+    mergedPr('owner/repo#1', 1, olderMerge, '2026-01-01T00:00:00Z', ticket);
+    expect(decisionBuildState(d.server.runtime.db, ticket, 'code', currentBuild).state).toBe(
+      'waiting_for_deploy',
+    );
+    mergedPr('owner/repo#2', 2, currentBuild, '2026-01-02T00:00:00Z');
+    expect(
+      decisionBuildState(d.server.runtime.db, ticket, 'code', currentBuild, 'test-build'),
+    ).toEqual({
+      state: 'retired',
+      retired_by: `running build test-build (${currentBuild})`,
+    });
+    expect(decisionBuildState(d.server.runtime.db, ticket, 'code', null).state).toBe(
+      'waiting_for_deploy',
+    );
+  });
+
+  it('does not retire an older merge from a non-default branch', () => {
+    const ticket = create('Branch-only change');
+    d.write(claude, (w, s) =>
+      s.decisions.publish(w, {
+        project: 'TST',
+        scope: { kind: 'project' },
+        title: 'Branch-only rule',
+        decision: 'Wait for main.',
+        building_ticket_id: ticket,
+      }),
+    );
+    d.sql.prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ticket);
+    mergedPr('owner/repo#branch', 10, olderMerge, '2026-01-01T00:00:00Z', ticket, 'release');
+    mergedPr('owner/repo#main', 11, currentBuild, '2026-01-02T00:00:00Z');
+    expect(decisionBuildState(d.server.runtime.db, ticket, 'code', currentBuild).state).toBe(
+      'waiting_for_deploy',
+    );
+  });
+
+  it('does not infer main position from equal merge timestamps', () => {
+    const ticket = create('Ambiguous ordering');
+    d.sql.prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ticket);
+    mergedPr('owner/repo#ticket', 12, olderMerge, '2026-01-01T00:00:00Z', ticket);
+    mergedPr('owner/repo#build', 13, currentBuild, '2026-01-01T00:00:00Z');
+    expect(decisionBuildState(d.server.runtime.db, ticket, 'code', currentBuild).state).toBe(
+      'waiting_for_deploy',
+    );
+    expect(decisionBuildState(d.server.runtime.db, ticket, 'code', olderMerge).state).toBe(
+      'retired',
+    );
+  });
+
+  it('requires an approved proposal from the building ticket, and does not let agents retire owner decisions', () => {
+    const ticket = create('Agent-file change');
+    const ownerDecision = d.write(OWNER_ACTOR, (w, s) =>
+      s.decisions.publish(w, {
+        project: 'TST',
+        scope: { kind: 'project' },
+        title: 'Owner interim',
+        decision: 'Wait for file.',
+      }),
+    );
+    expect(ownerDecision.source_event_seq).toBeTypeOf('number');
+    d.fails(
+      claude,
+      (w, s) =>
+        s.decisions.setBuild(w, {
+          decision_id: ownerDecision.id,
+          building_ticket_id: ticket,
+          build_kind: 'agent_file',
+        }),
+      'forbidden',
+    );
+    const linked = d.write(OWNER_ACTOR, (w, s) =>
+      s.decisions.setBuild(w, {
+        decision_id: ownerDecision.id,
+        building_ticket_id: ticket,
+        build_kind: 'agent_file',
+        expected_version: ownerDecision.version,
+      }),
+    );
+    expect(linked.build_state).toBe('waiting_for_ticket');
+    expect(linked.source_event_seq).toBe(ownerDecision.source_event_seq);
+    d.sql.prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ticket);
+    expect(decisionBuildState(d.server.runtime.db, ticket, 'agent_file').state).toBe(
+      'waiting_for_approval',
+    );
+    const run = d.sql.prepare('SELECT id FROM runs WHERE item_id = ? LIMIT 1').get(ticket) as
+      { id: string } | undefined;
+    if (!run)
+      d.sql
+        .prepare(
+          `INSERT INTO runs (id,item_id,client,state,is_lead,last_signal_at,last_signal_kind,created_at,updated_at)
+      VALUES ('run_test', ?, 'claude', 'finished', 1, '2026-01-01', 'report', '2026-01-01', '2026-01-01')`,
+        )
+        .run(ticket);
+    d.sql
+      .prepare(
+        `INSERT INTO agent_file_proposals
+      (id,project_key,file_key,content,reason,based_on_version_id,run_id,proposed_by,state,decided_at,created_at,updated_at)
+      VALUES ('afp_test','TST','skill:docket-worker','x','x',NULL,?,'claude','approved','2026-01-01','2026-01-01','2026-01-01')`,
+      )
+      .run(run?.id ?? 'run_test');
+    expect(decisionBuildState(d.server.runtime.db, ticket, 'agent_file').state).toBe('retired');
+    expect(
+      d.services.decisions
+        .list(d.read(claude), { project: 'TST', include_inactive: false, limit: 100 })
+        .items.some((x) => x.id === linked.id),
+    ).toBe(false);
+    expect(
+      d.services.decisions
+        .list(d.read(claude), { project: 'TST', include_inactive: true, limit: 100 })
+        .items.find((x) => x.id === linked.id)?.status,
+    ).toBe('retired');
+  });
+});
 
 /** Project, two epics, two labels and items in each place. */
 function world() {

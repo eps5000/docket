@@ -120,6 +120,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Record a delegated choice by index and bounded reason under a current reservation.',
   publish_decision:
     'Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You may supersede agent decisions, never owner ones. Passing on an owner instruction: provenance relayed, with relayed_from.',
+  set_decision_build:
+    'Name the ticket that builds a decision; only the owner may change an owner decision.',
   list_decisions:
     "List a project's decision records, optionally for one scope; active only unless include_inactive.",
   withdraw_decision:
@@ -199,6 +201,7 @@ export const TOOL_SUMMARIES: Record<ToolName, string> = {
   reconcile_grant_action: 'Grant reservation {reservation_id} · {status}',
   record_delegated_choice: 'Recorded choice {choice_index} under grant {grant_id} v{grant_version}',
   publish_decision: 'Published {decision_id} {title} · {authority}',
+  set_decision_build: 'Decision {decision_id} building ticket {building_ticket_id}',
   list_decisions: 'Decisions: {count}{more}',
   withdraw_decision: 'Withdrew {decision_id} {title}',
   recovery_report:

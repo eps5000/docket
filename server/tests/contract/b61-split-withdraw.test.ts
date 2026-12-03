@@ -54,7 +54,7 @@ const versionOf = async (harness: ContractHarness, id: string) => {
 
 describe('no new tool (decision 48)', () => {
   it('includes the six DKT-36 tools', () => {
-    expect(TOOL_NAMES).toHaveLength(58);
+    expect(TOOL_NAMES).toHaveLength(59);
   });
 });
 

@@ -69,6 +69,12 @@ export function decisionsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): v
     const { result, mutation_id } = mutate((w) => services.decisions.publish(w, body));
     return { mutation_id, decision: result };
   });
+  defineRoute(api, 'decisions.setBuild', deps, ({ services, mutate, params, body }) => {
+    const { result, mutation_id } = mutate((w) =>
+      services.decisions.setBuild(w, { decision_id: params.id, ...body }),
+    );
+    return { mutation_id, decision: result };
+  });
 
   defineRoute(api, 'decisions.confirm', deps, ({ services, mutate, params, body }) => {
     const { result, mutation_id } = mutate((w) =>

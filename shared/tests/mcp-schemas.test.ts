@@ -29,14 +29,14 @@ const fails = (name: string, args: unknown) => {
 };
 
 describe('the registry', () => {
-  it('has 58 tools with unique names: 15 read, 1 delivering (get_item), 42 mutating', () => {
-    expect(TOOLS).toHaveLength(58);
-    expect(new Set(TOOLS.map((t) => t.name)).size).toBe(58);
+  it('has 59 tools with unique names: 15 read, 1 delivering (get_item), 43 mutating', () => {
+    expect(TOOLS).toHaveLength(59);
+    expect(new Set(TOOLS.map((t) => t.name)).size).toBe(59);
     const kinds = TOOLS.reduce<Record<string, number>>(
       (acc, t) => ({ ...acc, [t.kind]: (acc[t.kind] ?? 0) + 1 }),
       {},
     );
-    expect(kinds).toEqual({ read: 15, delivering: 1, mutating: 42 });
+    expect(kinds).toEqual({ read: 15, delivering: 1, mutating: 43 });
   });
 
   it('groups tools into the thirteen server files', () => {
@@ -64,7 +64,7 @@ describe('the registry', () => {
       checklist: 8,
       evidence: 4,
       review: 5,
-      decisions: 7,
+      decisions: 8,
       recovery: 1,
       agent_files: 2,
       onboarding: 2,

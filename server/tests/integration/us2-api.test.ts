@@ -96,6 +96,7 @@ describe('GET /api/bootstrap', () => {
     expect(b.sync_capabilities).toEqual({
       github_workflow_details: true,
       github_delivery_ci: true,
+      github_decision_main_position: true,
       usage_run_metadata: true,
     });
     expect(b.server_time).toBe(NOW.toISOString());

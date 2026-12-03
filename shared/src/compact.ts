@@ -874,6 +874,9 @@ function decisionRow(d: DecisionRecord): string {
     `v${d.version}`,
     `owner source ${d.source_event_seq ?? 'unverified'}`,
     d.status !== 'active' ? d.status : null,
+    d.building_ticket_id
+      ? `build ${d.building_ticket_id} · ${d.build_state?.replaceAll('_', ' ')}`
+      : null,
     scope,
   ]);
 }
@@ -1735,6 +1738,11 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
       decision_id: r.decision.id,
       title: title80(r.decision.title),
       authority: r.decision.authority,
+    }),
+  set_decision_build: (r) =>
+    s('set_decision_build', {
+      decision_id: r.decision.id,
+      building_ticket_id: r.decision.building_ticket_id ?? 'none',
     }),
   list_decisions: (r) =>
     [
