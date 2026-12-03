@@ -66,17 +66,26 @@ const make = (type: 'Epic' | 'Task', title: string, epic?: string, status = 'rea
   return id;
 };
 const epic = (title: string) => make('Epic', title, undefined, 'progress');
-const blocks = (from: string, to: string) =>
-  d.write(planner, (w, s) => s.links.link(w, { from, to, type: 'blocks' }));
-/** A link the service would refuse, for a loop that got in some other way. */
-const forceBlocks = (from: string, to: string) => {
+const blocks = (from: string, to: string) => {
+  const items = d.sql
+    .prepare('SELECT id, type, epic_id FROM items WHERE id IN (?, ?)')
+    .all(from, to) as { id: string; type: string; epic_id: string | null }[];
+  const a = items.find((item) => item.id === from)!;
+  const b = items.find((item) => item.id === to)!;
+  // Ranking still reads links from older data; the write gate now refuses new cross-epic ticket links.
+  if (a.type !== 'Epic' && b.type !== 'Epic' && a.epic_id && b.epic_id && a.epic_id !== b.epic_id)
+    return forceBlocks(from, to);
+  return d.write(planner, (w, s) => s.links.link(w, { from, to, type: 'blocks' }));
+};
+/** A legacy link or loop that the current service would refuse. */
+const forceBlocks = (from: string, to: string, satisfiedWhen: string | null = null) => {
   const at = d.clock.now().toISOString();
   d.sql
     .prepare(
-      `INSERT INTO links (id, from_id, to_id, type, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, 'blocks', 'test', ?, ?)`,
+      `INSERT INTO links (id, from_id, to_id, type, satisfied_when, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, 'blocks', ?, 'test', ?, ?)`,
     )
-    .run(`lnk_${from}_${to}`, from, to, at, at);
+    .run(`lnk_${from}_${to}`, from, to, satisfiedWhen, at, at);
 };
 const read = (project = 'TST') =>
   pickEpics(
@@ -152,9 +161,7 @@ describe('can finish on its own', () => {
     const [e, other] = [epic('Mine'), epic('Other')];
     const done = make('Task', 'Unmerged', other);
     const a = make('Task', 'A', e);
-    d.write(planner, (w, s) =>
-      s.links.link(w, { from: done, to: a, type: 'blocks', satisfied_when: 'merged' }),
-    );
+    forceBlocks(done, a, 'merged');
     forceStatus(d, done, 'done');
     expect(row(e).self_contained).toBe(0);
   });
@@ -282,9 +289,7 @@ describe('a closed ticket', () => {
     const closed = make('Task', 'Done, unmerged', f);
     const later = make('Task', 'Waits for the merge', g);
     blocks(a, f);
-    d.write(planner, (w, s) =>
-      s.links.link(w, { from: closed, to: later, type: 'blocks', satisfied_when: 'merged' }),
-    );
+    forceBlocks(closed, later, 'merged');
     forceStatus(d, closed, 'done');
     expect(row(e).unblocks_elsewhere).toBe(0);
   });

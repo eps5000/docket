@@ -37,6 +37,7 @@ import { epicReleaseStateSchema, releaseDetailSchema, releaseHoldSchema } from '
 import { epicMidflightSchema } from '../midflight.js';
 import { epicPostmortemSchema } from '../postmortem.js';
 import { epicPlanningSchema } from '../epic-planning.js';
+import { crossEpicTicketLinkSchema } from '../mcp/digest.js';
 import { problemAckSchema, problemExplanationSchema, resolutionRowSchema } from './problems.js';
 import { reviewMoveRowSchema } from './review.js';
 import {
@@ -643,6 +644,8 @@ export const itemDetailResponse = jsonResponse({
   item_wait: itemWaitSchema.optional(),
   /** Decision 58 (optional): an epic's Inbox or Planning tickets, before or after it started. */
   epic_readiness: epicReadinessSchema.optional(),
+  /** Existing ticket blockers crossing this epic's boundary. */
+  cross_epic_links: z.array(crossEpicTicketLinkSchema).optional(),
   /** Decision 62 (optional): an open epic's tickets added after it started, and how many are untriaged. */
   epic_midflight: epicMidflightSchema.optional(),
   /**
