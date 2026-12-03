@@ -13,9 +13,10 @@ import { AgentReviewSection } from './checklist/AgentReviewSection';
 import { TypeSpecificSection } from './details/TypeSpecificSection';
 
 const getItem = vi.hoisted(() => vi.fn());
+const getReview = vi.hoisted(() => vi.fn());
 vi.mock('../../app/queryClient', async (original) => ({
   ...(await original<typeof QueryClientModule>()),
-  apiClient: { 'items.get': getItem },
+  apiClient: { 'items.get': getItem, 'review.get': getReview },
 }));
 vi.mock('../../app/ShellState', async (original) => ({
   ...(await original<typeof ShellStateModule>()),
@@ -24,6 +25,7 @@ vi.mock('../../app/ShellState', async (original) => ({
 afterEach(() => {
   cleanup();
   getItem.mockReset();
+  getReview.mockReset();
 });
 
 const check = (id: string, text: string, state = 'todo', afterReview = false) => ({
@@ -91,6 +93,7 @@ const epic = (over: Record<string, unknown> = {}, itemOver: Record<string, unkno
         ],
       },
       documents: [],
+      packets: [],
       links: { blocks: [], blocked_by: [] },
       runs: [],
       ...itemOver,
@@ -162,6 +165,85 @@ function show(node: React.ReactNode) {
 }
 
 describe('epic Release tab', () => {
+  it('retains an approved packet after its open packet is gone', async () => {
+    getReview.mockResolvedValue({
+      packet: {
+        packet_id: 'pkt-approved',
+        round: 1,
+        state: 'decided',
+        items: [{ decision: { decided_at: '2026-12-02T16:00:00.000Z' } }],
+      },
+      rounds: [{ round: 1, state: 'decided', outcome: 'approved' }],
+    });
+    show(
+      <EpicReleaseTab
+        data={epic(
+          { open_packet: null },
+          { packets: [{ packet_id: 'pkt-approved', round: 1, state: 'decided' }] },
+        )}
+      />,
+    );
+    const section = document.querySelector('[data-section="epic-release-review"]') as HTMLElement;
+    expect(within(section).getByText(/Latest decision · round 1/)).toBeTruthy();
+    expect(await within(section).findByText(/Decided packet · round 1 · Approved/)).toBeTruthy();
+    expect(section.querySelector('[data-release-packet]')).toBeNull();
+  });
+
+  it('keeps the latest decided packet and an open packet visible together', async () => {
+    getReview.mockResolvedValue({
+      packet: {
+        packet_id: 'pkt-round-2',
+        round: 2,
+        state: 'decided',
+        items: [{ decision: { decided_at: '2026-12-02T17:45:00.000Z' } }],
+      },
+      rounds: [
+        { round: 1, state: 'decided', outcome: 'sent_back' },
+        { round: 2, state: 'decided', outcome: 'approved' },
+        { round: 3, state: 'open', outcome: null },
+      ],
+    });
+    show(
+      <EpicReleaseTab
+        data={epic(
+          {
+            open_packet: {
+              packet_id: 'pkt-round-3',
+              round: 3,
+              stale: false,
+              to_verify: 1,
+              estimate: '5 min',
+              verify_target: 'docket-dev',
+            },
+          },
+          {
+            packets: [
+              { packet_id: 'pkt-round-1', round: 1, state: 'decided' },
+              { packet_id: 'pkt-round-2', round: 2, state: 'decided' },
+              { packet_id: 'pkt-round-3', round: 3, state: 'open' },
+            ],
+          },
+        )}
+      />,
+    );
+    const decided = (await screen.findByText(/Decided packet · round 2/)).closest(
+      '[data-release-decided-packet]',
+    ) as HTMLElement;
+    await within(decided).findByText(/Approved/);
+    expect(decided.textContent).toContain('Approved');
+    expect(decided.textContent).toContain('Decided by you');
+    expect(decided.querySelector('time')?.getAttribute('dateTime')).toBe(
+      '2026-12-02T17:45:00.000Z',
+    );
+    expect(within(decided).getByRole('link', { name: 'View packet' }).getAttribute('href')).toBe(
+      '/review/TST-1?round=2',
+    );
+    expect(getReview).toHaveBeenCalledWith({ params: { id: 'TST-1' }, query: { round: 2 } });
+    expect(document.querySelector('[data-release-packet="pkt-round-3"]')?.textContent).toContain(
+      'Open packet · round 3',
+    );
+  });
+
   it('puts long check evidence below the text and state on both release views', () => {
     const longEvidence = 'https://ci.example.test/long/evidence/path/'.repeat(8);
     const data = epic(
@@ -227,6 +309,15 @@ describe('epic Release tab', () => {
   });
 
   it('reads a legacy Release ticket for its checks and packet', async () => {
+    getReview.mockResolvedValue({
+      packet: {
+        packet_id: 'legacy-decided',
+        round: 1,
+        state: 'decided',
+        items: [{ decision: { decided_at: '2026-12-02T16:00:00.000Z' } }],
+      },
+      rounds: [{ round: 1, state: 'decided', outcome: 'approved' }],
+    });
     getItem.mockResolvedValue(
       epic(
         {
@@ -239,7 +330,11 @@ describe('epic Release tab', () => {
             verify_target: 'legacy docket-dev',
           },
         },
-        { id: 'TST-30', type: 'Release' },
+        {
+          id: 'TST-30',
+          type: 'Release',
+          packets: [{ packet_id: 'legacy-decided', round: 1, state: 'decided' }],
+        },
       ),
     );
     show(
@@ -255,6 +350,11 @@ describe('epic Release tab', () => {
     expect(screen.getByRole('link', { name: 'Open packet' }).getAttribute('href')).toBe(
       '/review/TST-30',
     );
+    expect(await screen.findByText(/Decided packet · round 1 · Approved/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'View packet' }).getAttribute('href')).toBe(
+      '/review/TST-30?round=1',
+    );
+    expect(getReview).toHaveBeenCalledWith({ params: { id: 'TST-30' }, query: { round: 1 } });
   });
 
   it('renders failed checks and current journey steps as words', () => {
