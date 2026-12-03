@@ -103,7 +103,7 @@ describe('off by default', () => {
       last_read_at: null,
       turns_stored: 0,
     });
-    expect(syncSettings()).toEqual({ enabled: false, workspaces: [] });
+    expect(syncSettings()).toEqual({ enabled: false, workspaces: [], orca_worktrees: false });
     expect(ingest(record())).toEqual({ accepted: 0, changed: 0, ignored: 1 });
     expect(d.row<{ n: number }>('SELECT COUNT(*) AS n FROM usage_turns').n).toBe(0);
     expect(summary()).toMatchObject({ enabled: false, linked_pct: null, models: [] });
@@ -182,6 +182,41 @@ describe('known workspaces', () => {
 });
 
 describe('attribution', () => {
+  it('rolls dedicated planner, designer, verifier, reviewer and producer worktrees into their epic', () => {
+    const epic = ticket('Epic', { epic: true });
+    const plan = ticket('Plan', { epic_id: epic });
+    const design = ticket('Design', { epic_id: epic });
+    const implementation = ticket('Implementation', { epic_id: epic });
+    turnOn();
+    const cases = [
+      [plan, 'planner'],
+      [design, 'designer'],
+      [implementation, 'verifier'],
+      [implementation, 'reviewer'],
+      [epic, 'producer'],
+    ] as const;
+    ingest(
+      ...cases.map(([id, role], index) =>
+        record({
+          workspace: `c:/work/${id.toLowerCase()}-${role}`,
+          session_id: `session-${role}`,
+          fresh_input: index + 1,
+          cached_input: 0,
+          cache_write: 0,
+          output: 1,
+        }),
+      ),
+    );
+    expect(itemUsage(plan).total).toMatchObject({ turns: 1, sessions: 1 });
+    expect(itemUsage(design).total).toMatchObject({ turns: 1, sessions: 1 });
+    expect(itemUsage(implementation).total).toMatchObject({ turns: 2, sessions: 2 });
+    expect(itemUsage(epic).total).toMatchObject({
+      turns: 5,
+      sessions: 5,
+      tokens: { fresh_input: 15, output: 5 },
+    });
+  });
+
   it('links a turn in the run’s workspace during the run', () => {
     const id = ticket('A');
     claim(id);
@@ -304,7 +339,7 @@ describe('attribution', () => {
   });
 
   it('has a pure rule for the empty and unknown cases', () => {
-    const a: Attribution = { windows: new Map(), coordinators: new Map() };
+    const a: Attribution = { windows: new Map(), coordinators: new Map(), namedItems: new Map() };
     expect(attribute({ workspace: FOLDER, at: '2026-11-06T11:00:00.000Z' }, a)).toBeNull();
   });
 });
