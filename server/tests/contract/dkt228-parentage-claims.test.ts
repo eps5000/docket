@@ -89,7 +89,7 @@ describe('DKT-228 claimability follows parentage', () => {
     expect(status(ticket)).toBe('ready');
   });
 
-  it('refuses a child until the Ready parent has a live claim, naming that parent', async () => {
+  it('refuses a child until the Ready parent has a held claim, naming that parent', async () => {
     const epic = await create('Epic');
     const ticket = await create('Implementation', epic);
     sql().prepare("UPDATE items SET status = 'ready' WHERE id IN (?, ?)").run(epic, ticket);
