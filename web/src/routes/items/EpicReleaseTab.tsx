@@ -9,6 +9,7 @@ import {
 import { Card, EmptyState, HumanReviewChip, Section } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
+import { formatStamp, isoTitle } from '../../lib/format';
 import { paths } from '../../lib/paths';
 import { DocumentList } from './details/DocumentsSection';
 import { EpicPostmortem } from './EpicPostmortem';
@@ -169,6 +170,30 @@ function ReleaseChecks({ item, sourceId }: { item: Item; sourceId: string }) {
 function ReleaseReview({ data, sourceId }: { data: ItemDetailResponse; sourceId: string }) {
   const items = data.item.checklist.human_review;
   const packet = data.open_packet;
+  const decidedRound = data.item.packets
+    .filter((p) => p.state === 'decided')
+    .reduce((latest, p) => Math.max(latest, p.round), 0);
+  const decided = useQuery({
+    queryKey: queryKeys.review(sourceId, decidedRound),
+    queryFn: () =>
+      apiClient['review.get']({ params: { id: sourceId }, query: { round: decidedRound } }),
+    enabled: decidedRound > 0,
+  });
+  const decision = decided.data?.rounds.find((round) => round.round === decidedRound)?.outcome;
+  const decidedAt = decided.data?.packet.items
+    .map((item) => item.decision?.decided_at)
+    .filter((at): at is string => !!at)
+    .sort()
+    .at(-1);
+  const decisionLabel = decided.isPending
+    ? 'Loading decision…'
+    : decision === 'approved'
+      ? 'Approved'
+      : decision === 'sent_back'
+        ? 'Sent back'
+        : decision === 'closed_with_deferred'
+          ? 'Closed with deferred checks'
+          : 'Decision unavailable';
   return (
     <Section
       sectionKey="epic-release-review"
@@ -176,9 +201,11 @@ function ReleaseReview({ data, sourceId }: { data: ItemDetailResponse; sourceId:
       summary={
         packet
           ? `Packet ready · round ${packet.round}`
-          : items.length
-            ? `${items.length} items`
-            : 'None declared'
+          : decidedRound
+            ? `Latest decision · round ${decidedRound}`
+            : items.length
+              ? `${items.length} items`
+              : 'None declared'
       }
       extraHead={packet ? <Link to={paths.review(sourceId)}>Open packet</Link> : undefined}
     >
@@ -198,6 +225,27 @@ function ReleaseReview({ data, sourceId }: { data: ItemDetailResponse; sourceId:
             Open packet · round {packet.round} · {packet.to_verify} to verify
           </span>
           <span>Verify target: {packet.verify_target ?? 'Not recorded'}</span>
+        </div>
+      )}
+      {decidedRound > 0 && (
+        <div data-release-decided-packet={decidedRound}>
+          <div>
+            Decided packet · round {decidedRound} · {decisionLabel}
+          </div>
+          <div className="src">
+            {/* Packet decisions are owner-only; the review response supplies the exact round and time. */}
+            Decided by you
+            {decidedAt && (
+              <>
+                {' · '}
+                <time dateTime={decidedAt} title={isoTitle(decidedAt)}>
+                  {formatStamp(decidedAt)}
+                </time>
+              </>
+            )}
+            {' · '}
+            <Link to={paths.review(sourceId, decidedRound)}>View packet</Link>
+          </div>
         </div>
       )}
     </Section>
