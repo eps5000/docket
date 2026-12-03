@@ -114,7 +114,14 @@ export function recordView(db: Db, d: DecisionDbRow): DecisionRecord {
         ).n
       : 0;
     const sourceVersion = (d.confirmed_at ? 2 : 1) + acknowledgments;
-    if (d.version !== sourceVersion + buildLinkVersionBumps(db, d.id)) sourceEventSeq = null;
+    // Most owner decisions have no build-link writes. Their matching version
+    // proves provenance without scanning the event log on every read.
+    if (
+      d.version < sourceVersion ||
+      (d.version > sourceVersion &&
+        d.version !== sourceVersion + buildLinkVersionBumps(db, d.id))
+    )
+      sourceEventSeq = null;
   }
   return {
     id: d.id,

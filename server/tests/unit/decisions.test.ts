@@ -4,9 +4,11 @@
  * authority (agents forbidden on owner records), supersede and withdraw
  * states, the owner's confirm, events, undo, and the item-reference check.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { performance } from 'node:perf_hooks';
 import { undoMutation } from '../../src/domain/undo.js';
 import { decisionBuildState } from '../../src/domain/decision-retirement.js';
+import * as provenance from '../../src/domain/decision-provenance.js';
 import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
 import { addProject, startDomain, type Domain } from '../us1-helpers.js';
 
@@ -221,6 +223,52 @@ describe('building ticket retirement', () => {
         .list(d.read(claude), { project: 'TST', include_inactive: true, limit: 100 })
         .items.find((x) => x.id === linked.id)?.status,
     ).toBe('retired');
+  });
+
+  it('keeps decision reads bounded with production-sized PR and event history', () => {
+    const ticket = create('Delivered work');
+    d.sql.prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ticket);
+    const owner = publish(OWNER_ACTOR, { kind: 'project' }, 'Owner rule');
+    // GF has 23 owner decisions, the largest live project scope; DKT has
+    // 16 linked decisions and the shared event log has about 69,000 rows.
+    for (let i = 1; i < 23; i++) publish(OWNER_ACTOR, { kind: 'project' }, `Owner rule ${i}`);
+    for (let i = 0; i < 16; i++) {
+      d.write(claude, (w, s) =>
+        s.decisions.publish(w, {
+          project: 'TST',
+          scope: { kind: 'project' },
+          title: `Temporary rule ${i}`,
+          decision: 'Build this rule.',
+          building_ticket_id: ticket,
+        }),
+      );
+    }
+    d.sql.exec(`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<535)
+      INSERT INTO github_prs
+      (id,repo,number,title,head_branch,state,draft,head_sha,merged_sha,ci,opened_at,remote_updated_at,created_at,updated_at)
+      SELECT 'owner/repo#'||x,'owner/repo',x,'Change','branch','merged',0,
+        printf('%040x',x),printf('%040x',x),'passed',
+        '2026-01-01','2026-01-01','2026-01-01','2026-01-01' FROM n`);
+    d.sql.exec(`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<68890)
+      INSERT INTO events (at,actor_kind,project_key,type,summary,data,mutation_id)
+      SELECT '2026-01-01','agent','TST','note.added','History','{}','history-'||x FROM n`);
+
+    const versionScan = vi.spyOn(provenance, 'buildLinkVersionBumps');
+    const start = performance.now();
+    for (let i = 0; i < 8; i++) {
+      const records = d.services.decisions.list(d.read(claude), {
+        project: 'TST',
+        include_inactive: true,
+        limit: 50,
+      }).items;
+      expect(records).toHaveLength(39);
+      expect(records.find((r) => r.id === owner.id)?.source_event_seq).toBe(owner.source_event_seq);
+    }
+    const elapsed = performance.now() - start;
+    const scans = versionScan.mock.calls.length;
+    versionScan.mockRestore();
+    expect(elapsed).toBeLessThan(5000);
+    expect(scans).toBe(0);
   });
 });
 
