@@ -98,6 +98,8 @@ describe('claim_lead', () => {
 describe('100 concurrent claims (FR-013)', () => {
   it('exactly one wins; the other 99 get conflict naming the winner, recorded as rejected claims', async () => {
     const { runtime } = d.server;
+    // DKT-228: the parent claim is a precondition for the child claim race.
+    d.write(claude, (w, s) => s.runs.claim(w, { id: 'RCP-1', agent_label: 'rcp-producer' }));
     const opts = (i: number): RegisterOptions => {
       const info: McpSessionInfo = {
         session_id: `race-${i}`,

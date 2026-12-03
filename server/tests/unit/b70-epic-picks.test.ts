@@ -30,7 +30,11 @@ let d: Domain;
 let planner: Actor;
 
 beforeEach(() => {
-  d = startDomain({ seed: false, now: new Date('2026-11-24T08:00:00.000Z') });
+  d = startDomain({
+    seed: false,
+    now: new Date('2026-11-24T08:00:00.000Z'),
+    quietParentLead: true,
+  });
   addProject(d, 'TST');
   planner = d.agent('codex', { label: 'planner' });
 });

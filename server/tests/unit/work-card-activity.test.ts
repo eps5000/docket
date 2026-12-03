@@ -235,12 +235,12 @@ describe('the state matrix on Work, Map and item detail', () => {
     });
   });
 
-  it('an epic with no lead of its own has no reading; its tickets speak for it (LOW 5)', () => {
+  it('a claimed parent epic has its own reading alongside its tickets', () => {
     const work = d.services.views.work(d.read(), { scope: 'all', layout: 'board' } as never);
     const epic = work.epics.find((e) => e.id === 'RCP-1')!;
-    expect(epic.lead).toBeNull();
-    expect(epic.activity).toBeNull();
-    expect(d.services.views.itemDetail(d.read(), { id: 'RCP-1' }).card_activity).toBeNull();
+    expect(epic.lead).not.toBeNull();
+    expect(epic.activity).not.toBeNull();
+    expect(d.services.views.itemDetail(d.read(), { id: 'RCP-1' }).card_activity).not.toBeNull();
   });
 
   it('an overdue check-in reads unknown and late, without the live mark', () => {

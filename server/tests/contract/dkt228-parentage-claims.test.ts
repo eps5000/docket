@@ -9,7 +9,7 @@ const status = (id: string) =>
   (sql().prepare('SELECT status FROM items WHERE id = ?').get(id) as { status: string }).status;
 
 beforeEach(async () => {
-  h = await startHarness();
+  h = await startHarness({ autoClaimParent: false });
 });
 afterEach(() => h.close());
 
@@ -93,6 +93,10 @@ describe('DKT-228 claimability follows parentage', () => {
     const epic = await create('Epic');
     const ticket = await create('Implementation', epic);
     sql().prepare("UPDATE items SET status = 'ready' WHERE id IN (?, ?)").run(epic, ticket);
+    const readyBefore = expectOk(
+      await h.call('search_items', { project: 'RCP', filter: 'ready_to_start' }),
+    ).structured.items as { id: string }[];
+    expect(readyBefore.map((item) => item.id)).not.toContain(ticket);
     const refused = expectToolError(
       await h.call('claim_lead', { id: ticket, agent_label: 'child-worker' }),
       'validation',
@@ -102,6 +106,10 @@ describe('DKT-228 claimability follows parentage', () => {
     expect(status(ticket)).toBe('ready');
 
     expectOk(await h.call('claim_lead', { id: epic, agent_label: 'epic-producer' }));
+    const readyAfter = expectOk(
+      await h.call('search_items', { project: 'RCP', filter: 'ready_to_start' }),
+    ).structured.items as { id: string }[];
+    expect(readyAfter.map((item) => item.id)).toContain(ticket);
     expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'child-worker' }));
     expect(status(ticket)).toBe('progress');
   });
@@ -115,5 +123,31 @@ describe('DKT-228 claimability follows parentage', () => {
       'epic_not_ready',
     );
     expect(refused.details).toMatchObject({ epic, epic_status: 'planning' });
+  });
+
+  it('counts a held expired parent claim but not a released claim', async () => {
+    const epic = await create('Epic');
+    const first = await create('Design', epic);
+    const second = await create('Design', epic);
+    sql()
+      .prepare("UPDATE items SET status = 'ready' WHERE id IN (?, ?, ?)")
+      .run(epic, first, second);
+    const parentRun = expectOk(
+      await h.call('claim_lead', { id: epic, agent_label: 'epic-producer' }),
+    ).structured.run_id as string;
+    sql()
+      .prepare('UPDATE runs SET lease_expires_at = ? WHERE id = ?')
+      .run('2026-11-06T10:00:00.000Z', parentRun);
+    expectOk(await h.call('claim_lead', { id: first, agent_label: 'first-child' }));
+
+    // Recovery ended the held claim; its history alone cannot admit another child.
+    sql()
+      .prepare("UPDATE runs SET state = 'interrupted', end_reason = 'released' WHERE id = ?")
+      .run(parentRun);
+    const refused = expectToolError(
+      await h.call('claim_lead', { id: second, agent_label: 'second-child' }),
+      'validation',
+    );
+    expect(refused.details).toMatchObject({ epic, parent_claim_required: true });
   });
 });

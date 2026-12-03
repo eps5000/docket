@@ -429,6 +429,7 @@ describe('visible before choosing', () => {
     const heldExploration = create('Exploration', { epic: planning, status: 'ready' });
     const startable = create('Task', { epic: ready, status: 'ready' });
     const lone = create('Bug', { status: 'ready' });
+    claim(ready, planner);
 
     const work = d.services.views.work(d.read(), { scope: 'TST', layout: 'board' });
     expect(work.items.find((i) => i.id === heldDesign)?.ready_state).toEqual({

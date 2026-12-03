@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadSampleSeed } from '../../src/db/seed/loader.js';
 import { PING_MS, pingOnce, startSweeper } from '../../src/jobs/sweeper.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { TestClock } from '../helpers.js';
 import { MCP_HEADERS, createTestServer, initializeBody, type TestServer } from './harness.js';
 
@@ -21,6 +22,9 @@ let nextId = 10;
 beforeEach(() => {
   s = createTestServer({ clock: new TestClock(new Date('2026-11-06T11:00:00.000Z')) });
   loadSampleSeed(s.runtime.db, { now: s.clock.now(), docsDir: s.runtime.config.paths.docs });
+  s.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test.parent_claim', args: {} }, (w) =>
+    s.runtime.services.runs.claim(w, { id: 'RCP-1' }),
+  );
   auth = { ...MCP_HEADERS, authorization: `Bearer ${s.runtime.secrets.agentToken()}` };
 });
 afterEach(async () => {
@@ -187,6 +191,7 @@ describe('pings (every 60 s to sessions of open runs)', () => {
     const stream = await a.openStream();
     const b = await session('codex-mcp-client');
     await a.call('claim_lead', { id: 'RCP-17' });
+    await b.call('claim_lead', { id: 'RCP-2' });
     await b.call('claim_lead', { id: 'RCP-25' });
     s.clock.advance(5 * 60_000);
     expect(await pingOnce(s.runtime, 100)).toEqual([]);

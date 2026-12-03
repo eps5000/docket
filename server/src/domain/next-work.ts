@@ -2,7 +2,7 @@
  * A true Ready and "start this next" (owner decision 48; BUILD_SPEC §5.30).
  *
  * - **Startable** is the rule `search_items` `ready_to_start` uses: Ready,
- *   unblocked, unclaimed, with an epic at least Ready (if any), and not waiting
+ *   unblocked, unclaimed, with a claimed epic at least Ready (if any), and not waiting
  *   on the owner's overlap or design review. Everything else in Ready is
  *   **Waiting**, and says on what. The
  *   stored status never changes.
@@ -43,12 +43,13 @@ function blockerWords(ids: readonly string[]): string {
 /**
  * Startable or Waiting, for each of these Ready items. `ignorePause` is for
  * Pick next epic (decision 54), which shows what could start once resumed.
+ * `assumeParentClaimed` shows the work available after a candidate epic is claimed.
  */
 export function readyStates(
   db: Db,
   index: BlockIndex,
   ids: readonly string[],
-  opts: { ignorePause?: boolean } = {},
+  opts: { ignorePause?: boolean; assumeParentClaimed?: boolean } = {},
 ): Map<string, ReadyState> {
   const out = new Map<string, ReadyState>();
   if (ids.length === 0) return out;
@@ -75,25 +76,41 @@ export function readyStates(
         .all(JSON.stringify(ids)) as { ticket_id: string; epic_id: string }[]
     ).map((row) => [row.ticket_id, row.epic_id]),
   );
+  const unclaimedEpics = new Map(
+    (
+      db.sqlite
+        .prepare(
+          `SELECT i.id AS ticket_id, e.id AS epic_id FROM items i
+           JOIN items e ON e.id = i.epic_id
+           WHERE i.id IN (SELECT value FROM json_each(?))
+             AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.item_id = e.id AND r.is_lead = 1
+               AND r.state IN ${OPEN_STORED_SQL})`,
+        )
+        .all(JSON.stringify(ids)) as { ticket_id: string; epic_id: string }[]
+    ).map((row) => [row.ticket_id, row.epic_id]),
+  );
   // Decision 53: nothing in a paused project can start, so none of it counts as Startable.
   const paused = opts.ignorePause ? new Map() : projectPauses(db);
   for (const id of ids) {
     const blockedBy = index.state(id).blocked_by;
     const lead = leads.get(id);
     const unreadyEpic = unreadyEpics.get(id);
+    const unclaimedEpic = unclaimedEpics.get(id);
     const waiting_on = paused.has(index.project(id) ?? '')
       ? 'you to resume the project'
       : unreadyEpic
         ? `epic ${unreadyEpic} to reach Ready`
-        : blockedBy.length > 0
-          ? blockerWords(blockedBy)
-          : lead
-            ? `its lead, ${actorName({ kind: 'agent', client: lead.client, label: lead.label })}`
-            : overlap.has(id)
-              ? 'your overlap decision'
-              : design.has(id)
-                ? 'your design review'
-                : null;
+        : unclaimedEpic && !opts.assumeParentClaimed
+          ? `epic ${unclaimedEpic} to be claimed`
+          : blockedBy.length > 0
+            ? blockerWords(blockedBy)
+            : lead
+              ? `its lead, ${actorName({ kind: 'agent', client: lead.client, label: lead.label })}`
+              : overlap.has(id)
+                ? 'your overlap decision'
+                : design.has(id)
+                  ? 'your design review'
+                  : null;
     out.set(id, { startable: waiting_on === null, waiting_on });
   }
   return out;
