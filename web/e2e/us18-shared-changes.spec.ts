@@ -334,7 +334,7 @@ test('the item’s Shared changes: declaration, lease with Release lease, and a 
   await page.goto('/');
   await page
     .locator('[data-card="health"]')
-    .getByRole('button', { name: 'Agents are handling 1 problem' })
+    .getByRole('button', { name: /Agents are handling \d+ problems?/ })
     .click();
   const row = page.locator('[data-more-problems="agents"] [data-problem="radar_conflict"]');
   await expect(row).toContainText(

@@ -72,6 +72,10 @@ export function SharedPartsPage() {
         rest and asks you only when it needs you.{' '}
         <Link to={paths.settings()}>Back to Settings</Link>
       </p>
+      <p className="src">
+        Declarations shown here are in flight: Ready, In progress or Review. A Planning ticket’s
+        declaration is on its own ticket page.
+      </p>
       <Card>
         <CardHeader
           title="Registry"
@@ -111,7 +115,7 @@ export function SharedPartsPage() {
                       <th scope="col">Part</th>
                       <th scope="col">Paths</th>
                       <th scope="col">Single-writer</th>
-                      <th scope="col">In flight</th>
+                      <th scope="col">In-flight declarations</th>
                       <th scope="col">
                         <span className="sr">Actions</span>
                       </th>

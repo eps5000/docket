@@ -219,6 +219,10 @@ describe('§7.6 claim conflict', () => {
 describe('§7.7 subagents', () => {
   it('a child run with its own connection, and a relayed log for one without', async () => {
     h = await startHarness();
+    // This scenario predates the cross-epic boundary gate; remove that legacy fixture link.
+    h.server.runtime.db.sqlite
+      .prepare("DELETE FROM links WHERE from_id = 'RCP-14' AND to_id = 'RCP-21'")
+      .run();
     const lead = h.server.runtime.db.sqlite
       .prepare("SELECT id FROM runs WHERE item_id = 'RCP-14' AND is_lead = 1 AND state = 'open'")
       .get() as { id: string };

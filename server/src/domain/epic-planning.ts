@@ -30,6 +30,7 @@ import type { Db } from '../db/client.js';
 import type { EpicPlanningService, ServiceDeps } from './contracts.js';
 import { activeLead, requireItem, summaryOf, windowsOf, type ItemRow } from './model.js';
 import { lastShapeChange } from './readiness.js';
+import { crossEpicTicketLinksForTicket } from './links.js';
 import { shapingMissing } from './shaping.js';
 import { typeInfoOf, type StoredPlanningRequest, type TypeInfo } from './ticket-types.js';
 import type { InverseOp, WriteContext } from './write.js';
@@ -162,6 +163,7 @@ function latestReadiness(db: Db, epic: string): EpicReadinessResult | null {
       // The readiness gate's rule: nothing it reads changed after the result.
       current:
         (r.note_event_seq ?? 0) > lastShapeChange(db, r.item_id) &&
+        crossEpicTicketLinksForTicket(db, r.item_id).length === 0 &&
         r.item_version ===
           (
             db.sqlite.prepare('SELECT version FROM items WHERE id = ?').get(r.item_id) as

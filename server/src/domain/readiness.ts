@@ -27,7 +27,7 @@ import { ToolError, type ReadinessResult, type ReadinessWhy } from '@docket/shar
 import type { Db } from '../db/client.js';
 import { normaliseLabel, sessionFingerprint } from './epic-producer.js';
 import { newId } from './ids.js';
-import { crossEpicTicketLinks } from './links.js';
+import { crossEpicTicketLinksForTicket } from './links.js';
 import { epicStartedAt } from './midflight.js';
 import { getRun, ms, requireItem, type ItemRow } from './model.js';
 import { resolveSwitches } from './workflow-switches.js';
@@ -106,7 +106,10 @@ export function readinessTargets(
   if (input.tickets === undefined || input.tickets.length === 0) {
     if (input.tickets !== undefined)
       throw invalid('tickets', 'Name at least one ticket, or leave tickets out.', 'empty');
-    if (input.readiness === 'pass' && item.type !== 'Epic') assertDeclarations(w.db, [item]);
+    if (input.readiness === 'pass' && item.type !== 'Epic') {
+      assertNoCrossEpicTicketLinks(w.db, item);
+      assertDeclarations(w.db, [item]);
+    }
     return { result: input.readiness, label: label.slice(0, 40), tickets: [item] };
   }
   if (item.type !== 'Epic') {
@@ -128,7 +131,10 @@ export function readinessTargets(
     }
     tickets.push(t);
   }
-  if (input.readiness === 'pass') assertDeclarations(w.db, tickets);
+  if (input.readiness === 'pass') {
+    for (const ticket of tickets) assertNoCrossEpicTicketLinks(w.db, ticket);
+    assertDeclarations(w.db, tickets);
+  }
   return { result: input.readiness, label: label.slice(0, 40), tickets };
 }
 
@@ -165,15 +171,17 @@ export function recordReadiness(
   }
 }
 
-export function assertNoCrossEpicTicketLinks(db: Db, ticket: ItemRow): void {
+export function assertNoCrossEpicTicketLinks(
+  db: Db,
+  ticket: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
+  action: 'readiness' | 'work' = 'readiness',
+): void {
   if (!ticket.epic_id || ticket.type === 'Epic') return;
-  const link = crossEpicTicketLinks(db, { epic: ticket.epic_id }).find(
-    (row) => row.from === ticket.id || row.to === ticket.id,
-  );
+  const link = crossEpicTicketLinksForTicket(db, ticket.id)[0];
   if (!link) return;
   throw new ToolError(
     'validation',
-    `${ticket.id} has a cross-epic ticket dependency: ${link.from} in ${link.from_epic} blocks ${link.to} in ${link.to_epic}. Link the epics instead, or move the tickets into the same epic; record readiness: gaps until fixed.`,
+    `${ticket.id} has a cross-epic ticket dependency (link ${link.link_id}): ${link.from} in ${link.from_epic} blocks ${link.to} in ${link.to_epic}. Link the epics instead, or move the tickets into the same epic; ${action === 'readiness' ? 'record readiness: gaps' : 'do not claim or start this ticket'} until fixed.`,
     { details: { link_id: link.link_id, from_epic: link.from_epic, to_epic: link.to_epic } },
   );
 }

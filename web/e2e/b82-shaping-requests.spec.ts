@@ -101,7 +101,6 @@ test("a story added mid-epic is Needs shaping everywhere; the owner's Move to Re
       status: 'planning',
       outcome_md: 'Synthetic outcome.',
       acceptance: ['Synthetic criterion'],
-      shared: 'none',
     })
   ).structured.item as { id: string };
   const story = (

@@ -24,6 +24,10 @@ export const PROBLEM_RESOLVERS = {
   stale_run: ['producer', 'Verify custody, then use the safe takeover path.'],
   failed_run: ['producer', 'Read the failure and redispatch or return the ticket to Ready.'],
   cycle: ['producer', 'Correct the erroneous dependency or prepare a scope choice.'],
+  cross_epic_link: [
+    'producer',
+    'Link the epics or move the tickets together, then remove the ticket link.',
+  ],
   date_risk: ['producer', 'Adjust the plan after checking blocker dates.'],
   canceled_blocker: ['producer', 'Remove the stale link or prepare a scope choice.'],
   deferred_verified_blocker: [
@@ -93,6 +97,7 @@ export const HANDLING_LIMIT_MS: Record<Problem['kind'], number> = {
   stale_run: 2 * HOUR,
   failed_run: 4 * HOUR,
   cycle: 24 * HOUR,
+  cross_epic_link: 24 * HOUR,
   date_risk: 24 * HOUR,
   canceled_blocker: 24 * HOUR,
   deferred_verified_blocker: 24 * HOUR,

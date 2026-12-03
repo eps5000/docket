@@ -73,6 +73,7 @@ describe('claim_lead', () => {
   });
 
   it('refuses a held claim with conflict naming the lead, its last signal and lease', () => {
+    d.sql.prepare("DELETE FROM links WHERE from_id = 'RCP-14' AND to_id = 'RCP-21'").run();
     const err = d.fails(codex, (w, s) => s.runs.claim(w, { id: 'RCP-14' }), 'conflict');
     expect(err.current).toMatchObject({
       lead_client: 'claude',
@@ -86,8 +87,8 @@ describe('claim_lead', () => {
   });
 
   it('refuses a blocked Ready item with validation naming the blockers', () => {
-    const err = d.fails(claude, (w, s) => s.runs.claim(w, { id: 'RCP-16' }), 'validation');
-    expect(err.details?.blocked_by).toEqual(expect.arrayContaining(['DOC-4', 'RCP-19']));
+    const err = d.fails(claude, (w, s) => s.runs.claim(w, { id: 'RCP-22' }), 'validation');
+    expect(err.details?.blocked_by).toEqual(expect.arrayContaining(['RCP-12']));
   });
 
   it('an unknown item is not_found', () => {

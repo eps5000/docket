@@ -2028,7 +2028,10 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
   },
   // A line per part, then its in-flight declarations indented under it.
   list_shared_parts: (r, _a, now) => {
-    const lines = [s('list_shared_parts', { project: r.project, count: r.parts.length })];
+    const lines = [
+      s('list_shared_parts', { project: r.project, count: r.parts.length }),
+      'Declarations shown: in flight (Ready, In progress or Review); Planning declarations are on their tickets.',
+    ];
     for (const p of r.parts) {
       lines.push(
         `- ${join([

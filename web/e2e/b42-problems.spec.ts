@@ -122,6 +122,10 @@ test('an agent problem with no lead reaches you; Open lands on the banner; Remin
     ['RCP-1', 'rcp-1-old'],
     ['RCP-14', 'rcp-14-old'],
   ] as const) {
+    if (id === 'RCP-1') {
+      await owner(page, 'POST', `/api/items/${id}/shared/branches`, { op: 'add', branch });
+      continue;
+    }
     const r = await codex.call('declare_shared_changes', { id, none: true, branches: [branch] });
     expect(r.isError, r.text).toBe(false);
   }
@@ -147,11 +151,11 @@ test('an agent problem with no lead reaches you; Open lands on the banner; Remin
   const mine = card.locator(`[data-problem-id="${problemId}"]`);
   // RCP-14 has a lead: the agents handle it first, and Needs you says so.
   const health = page.locator('[data-card="health"]');
-  const handling = health.getByRole('button', { name: 'Agents are handling 1 problem' });
+  const handling = health.getByRole('button', { name: /Agents are handling \d+ problems?/ });
   await handling.click();
-  await expect(health.locator('[data-more-problems="agents"] [data-problem]')).toContainText(
-    'An agent (the lead of RCP-14)',
-  );
+  await expect(
+    health.locator('[data-more-problems="agents"] [data-problem="radar_conflict"]'),
+  ).toContainText('An agent (the lead of RCP-14)');
   await settle(page);
   await expectAxeClean(page, 'Needs you, problems with the three lines');
 

@@ -22,7 +22,7 @@ async function create(type: string, epic?: string) {
       status: 'planning',
       outcome_md: 'Plan this work under its own claim.',
       acceptance: ['Planning has a separate readiness check.'],
-      shared: 'none',
+      ...(type === 'Epic' ? {} : { shared: 'none' }),
       ...(epic ? { epic } : {}),
     }),
   ).structured;

@@ -48,7 +48,7 @@ const create = (extra: CreateArgs = {}, actor = producer) =>
       ...extra,
     } as ToolInput<'create_item'>),
   );
-const epic = () => create({ type: 'Epic', title: 'Synthetic epic', ...SHAPED, shared: 'none' }).id;
+const epic = () => create({ type: 'Epic', title: 'Synthetic epic', ...SHAPED }).id;
 const version = (id: string) =>
   d.row<{ version: number }>('SELECT version FROM items WHERE id = ?', id).version;
 const status = (id: string) =>

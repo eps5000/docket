@@ -79,6 +79,7 @@ import {
   projectPausedError,
 } from './project-pause.js';
 import { assertTicketStartAllowed, startEpicForTicket } from './epic-readiness.js';
+import { assertNoCrossEpicTicketLinks } from './readiness.js';
 import { unclaimedParentEpics } from './parent-claims.js';
 import { pickUpPlanningRequest } from './epic-planning.js';
 import { WaitReader } from './wait.js';
@@ -887,6 +888,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     },
     claim(w, input: In<'claim_lead'>): Out<'claim_lead'> {
       const item = requireItem(w.db, input.id);
+      if (item.type !== 'Epic') assertNoCrossEpicTicketLinks(w.db, item, 'work');
       // Decision 53: no new claim in a paused project, including on In progress with no lead.
       assertNotPaused(w.db, item.project_key);
       const lead = activeLead(w.db, item.id);
@@ -1269,6 +1271,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     startRun(w, input) {
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
+      if (item.type !== 'Epic') assertTicketStartAllowed(w.db, item);
       const parent = getRun(w.db, input.parent_run_id);
       if (
         !parent ||

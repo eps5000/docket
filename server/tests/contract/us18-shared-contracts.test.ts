@@ -44,6 +44,9 @@ import {
   type ContractHarness,
 } from './harness.js';
 import { writeDefaultHandling } from '../../src/domain/overlap-policy.js';
+import { readContext } from '../../src/domain/contracts.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { hasDeclared } from '../../src/domain/shared-changes.js';
 
 let h: ContractHarness | undefined;
 afterEach(async () => {
@@ -112,6 +115,33 @@ async function askEveryHarness(opts?: Parameters<typeof startHarness>[0]) {
 }
 
 describe('declare_shared_changes (MCP_SPEC §5.15)', () => {
+  it('refuses epic declarations before registering parts or writing events', async () => {
+    h = await askEveryHarness();
+    const epic = expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Epic',
+        title: 'Epic declarations belong to tickets',
+        status: 'planning',
+      }),
+    ).structured.item as { id: string };
+    const before = count('SELECT count(*) AS n FROM events');
+    for (const input of [
+      { id: epic.id, none: true },
+      {
+        id: epic.id,
+        changes: [{ part: 'model:EpicOnly', change: 'add' }],
+        new_parts: [{ key: 'model:EpicOnly' }],
+      },
+    ]) {
+      const err = expectToolError(await declare(input), 'validation');
+      expect(err.message).toContain('Declare shared changes on its tickets instead');
+      expect(count('SELECT count(*) AS n FROM events')).toBe(before);
+    }
+    expect(count('SELECT count(*) AS n FROM shared_parts')).toBe(0);
+    expect(hasDeclared(h.server.runtime.db, epic.id)).toBe(true);
+  });
+
   it('registers new parts, replaces the declaration, and returns in-flight overlaps', async () => {
     h = await askEveryHarness();
     const first = expectOk(
@@ -275,6 +305,61 @@ describe('declare_shared_changes (MCP_SPEC §5.15)', () => {
 });
 
 describe('list_shared_parts (MCP_SPEC §5.15)', () => {
+  it('shows Planning declarations in the epic rollup while the registry stays in-flight only', async () => {
+    h = await askEveryHarness();
+    const create = async (type: string, title: string, epic?: string) =>
+      (
+        expectOk(
+          await h!.call('create_item', {
+            project: 'RCP',
+            type,
+            title,
+            status: 'planning',
+            ...(epic ? { epic } : {}),
+          }),
+        ).structured.item as { id: string }
+      ).id;
+    const epic = await create('Epic', 'Rollup epic');
+    const first = await create('Task', 'First declaration', epic);
+    const second = await create('Task', 'Second declaration', epic);
+    const none = await create('Task', 'Declared none', epic);
+    const missing = await create('Task', 'Still undeclared', epic);
+    expectOk(
+      await declare({
+        id: first,
+        changes: [{ part: 'model:Rollup', change: 'change' }],
+        new_parts: [{ key: 'model:Rollup' }],
+      }),
+    );
+    expectOk(
+      await declare({
+        id: second,
+        changes: [
+          { part: 'model:Rollup', change: 'add' },
+          { part: 'model:Rollup.member', change: 'add' },
+        ],
+      }),
+    );
+    expectOk(await declare({ id: none, none: true }));
+    const registry = expectOk(await h.call('list_shared_parts', { project: 'RCP' }));
+    expect(
+      (registry.structured.parts as { key: string; in_flight: unknown[] }[]).find(
+        (p) => p.key === 'model:Rollup',
+      )?.in_flight,
+    ).toEqual([]);
+    const detail = h.server.runtime.services.views.itemDetail(
+      readContext(h.server.runtime.db, OWNER_ACTOR, new Date()),
+      { id: epic },
+    );
+    expect(detail.epic_shared_changes).toEqual({
+      parts: [
+        { part: 'model:Rollup', tickets: [first, second] },
+        { part: 'model:Rollup.member', tickets: [second] },
+      ],
+      undeclared: { count: 1, tickets: [missing] },
+    });
+  });
+
   it('lists parts by key with their in-flight declarations, and writes nothing', async () => {
     h = await askEveryHarness();
     expectOk(
@@ -288,6 +373,17 @@ describe('list_shared_parts (MCP_SPEC §5.15)', () => {
       }),
     );
     expectOk(await declare({ id: 'RCP-20', changes: [{ part: 'model:Recipe', change: 'add' }] }));
+    const planning = expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Task',
+        title: 'Planned recipe work',
+        status: 'planning',
+      }),
+    ).structured.item as { id: string };
+    expectOk(
+      await declare({ id: planning.id, changes: [{ part: 'model:Recipe', change: 'change' }] }),
+    );
     const events = count('SELECT count(*) AS n FROM events');
     const r = expectOk(await h.call('list_shared_parts', { project: 'RCP' }));
     expect(r.structured).toEqual({
@@ -301,7 +397,7 @@ describe('list_shared_parts (MCP_SPEC §5.15)', () => {
           note: null,
           created_by: 'claude',
           archived: false,
-          // RCP-20 is in Inbox: not in flight.
+          // Inbox and Planning declarations stay on their tickets, not this in-flight list.
           in_flight: [
             {
               id: 'RCP-18',
@@ -328,6 +424,7 @@ describe('list_shared_parts (MCP_SPEC §5.15)', () => {
     });
     expect(r.text.split('\n')).toEqual([
       'Shared parts in RCP: 2',
+      'Declarations shown: in flight (Ready, In progress or Review); Planning declarations are on their tickets.',
       '- model:Recipe · paths server/src/models/recipe.ts',
       '    RCP-18 Import recipes from URL · progress · change · Adds source URL',
       '- other:feature-flags',

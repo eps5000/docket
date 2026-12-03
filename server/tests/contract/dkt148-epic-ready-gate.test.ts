@@ -42,7 +42,6 @@ describe('DKT-148 epic Ready and start gates over MCP', () => {
         }),
       );
       const epic = await create('Epic');
-      expectOk(await h.call('declare_shared_changes', { id: epic, none: true }));
       const refused = expectToolError(
         await h.call('set_status', { id: epic, status: 'ready' }),
         'ready_owner_only',

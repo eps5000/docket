@@ -157,6 +157,25 @@ describe('DKT-181 computed owner routing', () => {
     ]);
   });
 
+  it('keeps a due check-in ahead of durable legacy cross-epic links in the digest', () => {
+    const links = Array.from({ length: 4 }, (_, index) =>
+      problem('cross_epic_link', `DKT-${index + 1}`),
+    );
+    const checkIn = {
+      ...problem('check_in_overdue', 'DKT-5'),
+      explanation: {
+        who: 'agent' as const,
+        who_text: 'The producer',
+        what: 'Check-in overdue',
+        fix: 'Investigate the exact overdue check-in',
+      },
+      reached_you: null,
+    };
+    const view = { ...empty(), problems: links, agent_problems: [checkIn] };
+    const routed = routeNeedsYou(view, db, 'all', NOW);
+    expect(problemRows({ ...view, ...routed })[0]?.kind).toBe('check_in_overdue');
+  });
+
   it('keeps distinct findings on one ticket visible and deduplicates one owner action for it', () => {
     const view = empty();
     view.for_you_now = [packet(), question('DKT-1')];

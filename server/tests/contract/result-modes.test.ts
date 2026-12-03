@@ -102,10 +102,10 @@ describe('the shipped default: claude-code and codex-mcp-client are text-only', 
     const bad = await call(h.a, 'create_item', { project: 'RCP', type: 'Task', title: '' });
     expect(bad.isError).toBe(true);
     expect(expectTextOnly(bad)).toMatch(/^validation: /);
-    const held = await call(h.a, 'claim_lead', { id: 'RCP-14' });
+    const held = await call(h.a, 'claim_lead', { id: 'RCP-15' });
     expect(held.isError).toBe(true);
     const conflict = expectTextOnly(held);
-    expect(conflict).toMatch(/^conflict: RCP-14 is led by /);
+    expect(conflict).toMatch(/^conflict: RCP-15 is led by /);
     expect(conflict).toContain('current: {');
   });
 
