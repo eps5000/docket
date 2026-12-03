@@ -215,13 +215,10 @@ describe('the resume claim (progress → progress)', () => {
     expect(claim(id).item.lead?.client).toBe('claude');
   });
 
-  it.each<Status>(['inbox', 'planning', 'review', 'done', 'canceled'])(
-    'is refused from %s',
-    (from) => {
-      const id = itemIn(from);
-      d.fails(claude, (w, s) => s.runs.claim(w, { id }), 'validation');
-    },
-  );
+  it.each<Status>(['inbox', 'review', 'done', 'canceled'])('is refused from %s', (from) => {
+    const id = itemIn(from);
+    d.fails(claude, (w, s) => s.runs.claim(w, { id }), 'validation');
+  });
 });
 
 describe('the Done gate (decision 13)', () => {

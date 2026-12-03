@@ -4,6 +4,7 @@
  * paused project costs in the digest and context budgets.
  */
 import { DIGEST_MAX_CHARS } from '@docket/shared';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import {
@@ -45,7 +46,10 @@ afterEach(() => h.close());
 describe('Pause project over MCP (decision 53)', () => {
   it('refuses claim_lead with project_paused, the reason and who to ask', async () => {
     pause();
-    const err = expectToolError(await h.call('claim_lead', { id: 'RCP-17' }), 'project_paused');
+    const err = expectToolError(
+      (await h.a.callTool({ name: 'claim_lead', arguments: { id: 'RCP-17' } })) as CallToolResult,
+      'project_paused',
+    );
     expect(err.message).toContain(REASON);
     expect(err.details).toMatchObject({ project: 'RCP', ask: 'the owner' });
   });

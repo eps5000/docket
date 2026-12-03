@@ -102,6 +102,11 @@ describe('DKT-148 epic Ready and start gates over MCP', () => {
     async (epicStatus, route) => {
       for (const type of ['Implementation', 'Bug', 'Release', 'Design', 'Exploration']) {
         const epic = await create('Epic');
+        if (route === 'claim_lead') {
+          // DKT-228: claim the parent before a child can claim its work.
+          sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);
+          expectOk(await h.call('claim_lead', { id: epic, agent_label: 'epic-producer' }));
+        }
         sql().prepare('UPDATE items SET status = ? WHERE id = ?').run(epicStatus, epic);
         const ticket =
           type === 'Release'
@@ -189,6 +194,7 @@ const runState = (runId: string) =>
 async function parkedTicket(type: 'Implementation' | 'Bug' | 'Release' | 'Design' | 'Exploration') {
   const epic = await create('Epic');
   sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);
+  expectOk(await h.call('claim_lead', { id: epic, agent_label: 'epic-producer' }));
   const ticket =
     type === 'Release' ? legacyRelease(h.server.runtime.write, epic) : await create(type, { epic });
   sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(ticket);

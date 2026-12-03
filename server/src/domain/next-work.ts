@@ -2,7 +2,7 @@
  * A true Ready and "start this next" (owner decision 48; BUILD_SPEC §5.30).
  *
  * - **Startable** is the rule `search_items` `ready_to_start` uses: Ready,
- *   unblocked, unclaimed, with an epic at least Ready (if any), and not waiting
+ *   unblocked, unclaimed, with a claimed epic at least Ready (if any), and not waiting
  *   on the owner's overlap or design review. Everything else in Ready is
  *   **Waiting**, and says on what. The
  *   stored status never changes.
@@ -25,6 +25,7 @@ import {
   type RunRow,
 } from './model.js';
 import { projectPauses } from './project-pause.js';
+import { unclaimedParentEpics } from './parent-claims.js';
 import { waitingOnOverlap } from './shared-changes.js';
 
 export interface ReadyState {
@@ -75,25 +76,29 @@ export function readyStates(
         .all(JSON.stringify(ids)) as { ticket_id: string; epic_id: string }[]
     ).map((row) => [row.ticket_id, row.epic_id]),
   );
+  const unclaimedEpics = unclaimedParentEpics(db, ids);
   // Decision 53: nothing in a paused project can start, so none of it counts as Startable.
   const paused = opts.ignorePause ? new Map() : projectPauses(db);
   for (const id of ids) {
     const blockedBy = index.state(id).blocked_by;
     const lead = leads.get(id);
     const unreadyEpic = unreadyEpics.get(id);
+    const unclaimedEpic = unclaimedEpics.get(id);
     const waiting_on = paused.has(index.project(id) ?? '')
       ? 'you to resume the project'
       : unreadyEpic
         ? `epic ${unreadyEpic} to reach Ready`
-        : blockedBy.length > 0
-          ? blockerWords(blockedBy)
-          : lead
-            ? `its lead, ${actorName({ kind: 'agent', client: lead.client, label: lead.label })}`
-            : overlap.has(id)
-              ? 'your overlap decision'
-              : design.has(id)
-                ? 'your design review'
-                : null;
+        : unclaimedEpic
+          ? `epic ${unclaimedEpic} to be claimed`
+          : blockedBy.length > 0
+            ? blockerWords(blockedBy)
+            : lead
+              ? `its lead, ${actorName({ kind: 'agent', client: lead.client, label: lead.label })}`
+              : overlap.has(id)
+                ? 'your overlap decision'
+                : design.has(id)
+                  ? 'your design review'
+                  : null;
     out.set(id, { startable: waiting_on === null, waiting_on });
   }
   return out;

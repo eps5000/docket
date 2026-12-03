@@ -71,6 +71,7 @@ describe('the shipped default: claude-code and codex-mcp-client are text-only', 
     // Reads and writes: the text block alone, the same text a structured client gets.
     const ctxA = expectTextOnly(await call(h.a, 'get_context', { id: 'RCP-14' }));
     expect(ctxA).toBe(expectOk(await call(other, 'get_context', { id: 'RCP-14' })).text);
+    expectTextOnly(await call(h.a, 'claim_lead', { id: 'RCP-1', agent_label: 'epic-lead' }));
     const search = expectTextOnly(
       await call(h.a, 'search_items', { project: 'RCP', filter: 'ready_to_start', limit: 1 }),
     );
