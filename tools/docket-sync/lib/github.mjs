@@ -23,7 +23,7 @@ const MAX_RELATED = 40;
 const TITLE_MAX = 300;
 const MAX_JOB_READS = 2;
 
-const FIELDS = `number title state isDraft headRefName headRefOid baseRefName createdAt updatedAt mergedAt mergeCommit{oid} body
+const FIELDS = `number title state isDraft headRefName headRefOid baseRefName author{login} createdAt updatedAt mergedAt mergeCommit{oid} body
 commits(last:1){nodes{commit{statusCheckRollup{state}}}}`;
 
 export const OPEN_QUERY = `query($owner:String!,$name:String!,$cursor:String){
@@ -97,6 +97,52 @@ export function toRecord(repo, pr, defaultBranch = null) {
         }
       : {}),
   };
+}
+
+/** A Mergify batch PR names the work PR and carries the commit that reached main. */
+export function queueMain(pr, defaultBranch) {
+  const number = /^merge queue: merged #(\d+):/i.exec(pr.title ?? '')?.[1];
+  const sha = pr.mergeCommit?.oid;
+  if (
+    !number ||
+    !Number.isSafeInteger(Number(number)) ||
+    Number(number) < 1 ||
+    pr.author?.login !== 'mergify' ||
+    !/^mergify\/merge-queue\//i.test(pr.headRefName ?? '') ||
+    pr.state !== 'MERGED' ||
+    !defaultBranch ||
+    pr.baseRefName !== defaultBranch ||
+    !/^[0-9a-f]{40}$/i.test(sha ?? '') ||
+    !Number.isFinite(Date.parse(pr.mergedAt ?? ''))
+  )
+    return null;
+  return {
+    number: Number(number),
+    sha: sha.toLowerCase(),
+    merged_at: pr.mergedAt,
+    default_branch: defaultBranch,
+  };
+}
+
+/** The batch and work PR must be the same delivery, not merely on the same branch. */
+function mainShaFor(record, batch) {
+  if (
+    !batch ||
+    record.state !== 'merged' ||
+    record.base_branch !== record.default_branch ||
+    !record.default_branch ||
+    record.default_branch !== batch.default_branch
+  )
+    return null;
+  const delta = Math.abs(Date.parse(record.merged_at ?? '') - Date.parse(batch.merged_at));
+  return Number.isFinite(delta) && delta <= 10 * 60_000 ? batch.sha : null;
+}
+
+function rememberQueueMain(mappings, batch) {
+  if (!batch) return;
+  const key = String(batch.number);
+  if (!(key in mappings)) mappings[key] = batch;
+  else if (mappings[key]?.sha !== batch.sha) mappings[key] = null;
 }
 
 const runStatus = (run) => {
@@ -323,6 +369,22 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
     if (graphqlSpent()) break;
     const [owner, repoName] = repo.split('/');
     const startedAt = now();
+    const priorBackfill = next.repos[repo]?.main_backfill;
+    const backfill = priorBackfill?.phase
+      ? { ...priorBackfill, mappings: { ...priorBackfill.mappings } }
+      : {
+          phase: 'map',
+          cursor: null,
+          mappings: {},
+        };
+    let defaultBranch = null;
+    const observe = (pr, page) => {
+      if (isMergeQueue(pr)) {
+        rememberQueueMain(backfill.mappings, queueMain(pr, page.defaultBranch));
+      } else {
+        records.set(`${repo}#${pr.number}`, toRecord(repo, pr, page.defaultBranch));
+      }
+    };
     const sinceText = next.repos[repo]?.since;
     const since = Number.isFinite(Date.parse(sinceText ?? ''))
       ? Date.parse(sinceText)
@@ -337,9 +399,9 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
           break;
         }
         const page = await fetchPage(OPEN_QUERY, owner, repoName, cursor);
+        defaultBranch = page.defaultBranch ?? defaultBranch;
         for (const pr of page.nodes) {
-          if (!isMergeQueue(pr))
-            records.set(`${repo}#${pr.number}`, toRecord(repo, pr, page.defaultBranch));
+          observe(pr, page);
         }
         if (!page.pageInfo?.hasNextPage) break;
         cursor = page.pageInfo.endCursor;
@@ -352,6 +414,7 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
           break;
         }
         const page = await fetchPage(CHANGED_QUERY, owner, repoName, cursor);
+        defaultBranch = page.defaultBranch ?? defaultBranch;
         for (const pr of page.nodes) {
           const at = Date.parse(pr.updatedAt);
           // A recent merged PR still needs CI identity even after the ordinary
@@ -361,8 +424,7 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
             break;
           }
           if (Number.isFinite(at)) oldest = Math.min(oldest, at);
-          if (!isMergeQueue(pr))
-            records.set(`${repo}#${pr.number}`, toRecord(repo, pr, page.defaultBranch));
+          observe(pr, page);
         }
         if (!page.pageInfo?.hasNextPage) reached = true;
         else cursor = page.pageInfo.endCursor;
@@ -373,7 +435,43 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
           ? startedAt - OVERLAP_MS
           : oldest
         : (next.repos[repo]?.since ?? null);
-      next.repos[repo] = { since: watermark ? new Date(watermark).toISOString() : null };
+      // Existing installations already have a change watermark. Backfill once
+      // in two bounded passes: learn queue-to-main commits, then re-send old PRs.
+      // The map pass precedes the apply pass so page boundaries cannot lose a pair.
+      if (defaultBranch && backfill.phase !== 'done') {
+        let pages = 0;
+        while (!graphqlSpent() && pages < MAX_PAGES_PER_QUERY) {
+          const page = await fetchPage(CHANGED_QUERY, owner, repoName, backfill.cursor);
+          if (page.defaultBranch !== defaultBranch) break;
+          pages += 1;
+          for (const pr of page.nodes) {
+            if (backfill.phase === 'map') {
+              rememberQueueMain(backfill.mappings, queueMain(pr, defaultBranch));
+            } else {
+              observe(pr, page);
+            }
+          }
+          if (!page.pageInfo?.hasNextPage) {
+            backfill.phase = backfill.phase === 'map' ? 'apply' : 'done';
+            backfill.cursor = null;
+            break;
+          }
+          if (!page.pageInfo.endCursor) break;
+          backfill.cursor = page.pageInfo.endCursor;
+        }
+        if (pages) log('decision_main_backfill', { repo, phase: backfill.phase, pages });
+      }
+      // Normal changed reads also learn new queue PRs after the one-time scan.
+      for (const record of records.values()) {
+        if (record.kind !== 'pr' || record.repo !== repo) continue;
+        record.merged_sha =
+          mainShaFor(record, backfill.mappings[record.number]) ?? record.merged_sha;
+      }
+      next.repos[repo] = {
+        ...next.repos[repo],
+        since: watermark ? new Date(watermark).toISOString() : null,
+        main_backfill: backfill,
+      };
       if (complete) {
         finished += 1;
         records.set(`repo:${repo}`, {

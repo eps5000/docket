@@ -65,7 +65,7 @@ The register's `GET /api/resource-register/coverage` returns kind, source, obser
 
 ## The GitHub source
 
-About once a minute, for each project's repository, it reads open PRs and whatever changed since the last run. The runner checks due sources every 30 seconds, so a change may take a little longer than a minute to appear. It sends the number, title, branch, state, draft flag, head SHA, merge time, CI result, and the ticket keys named in the title or body. **The PR body itself is never sent, logged or stored.** Mergify's temporary `merge queue:` PRs are left out.
+About once a minute, for each project's repository, it reads open PRs and whatever changed since the last run. The runner checks due sources every 30 seconds, so a change may take a little longer than a minute to appear. It sends the number, title, branch, state, draft flag, head SHA, resulting main merge SHA, merge time, CI result, and the ticket keys named in the title or body. **The PR body itself is never sent, logged or stored.** Mergify's temporary `merge queue:` PRs are excluded as work, but their merged commits identify the main commit for the named work PR. After upgrade, a bounded two-pass read backfills old PR targets and main commits without discarding the existing sync watermark.
 
 GitHub's 5,000 points per hour are shared with your other tools, so it:
 
