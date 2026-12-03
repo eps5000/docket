@@ -387,7 +387,7 @@ describe('the call log', () => {
       .trim()
       .split('\n')
       .map((l) => JSON.parse(l) as Record<string, unknown>);
-    expect(lines).toHaveLength(3);
+    expect(lines).toHaveLength(4);
     for (const line of lines) {
       expect(Object.keys(line)).toEqual([
         'time',
@@ -404,6 +404,7 @@ describe('the call log', () => {
     ).toEqual([
       // A mutation naming a run that doesn't exist (US1: not_found).
       { tool: 'add_note', client: 'claude', label: null, run: 'run_01JA', result: 'not_found' },
+      { tool: 'claim_lead', client: 'codex', label: null, run: null, result: 'ok' },
       { tool: 'claim_lead', client: 'codex', label: 'orca-w3', run: null, result: 'ok' },
       { tool: 'create_item', client: 'claude', label: null, run: null, result: 'validation' },
     ]);

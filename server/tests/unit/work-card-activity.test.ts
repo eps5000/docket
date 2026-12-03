@@ -235,7 +235,20 @@ describe('the state matrix on Work, Map and item detail', () => {
     });
   });
 
+  it('a claimed parent epic has its own reading alongside its tickets', () => {
+    const work = d.services.views.work(d.read(), { scope: 'all', layout: 'board' } as never);
+    const epic = work.epics.find((e) => e.id === 'RCP-1')!;
+    expect(epic.lead).not.toBeNull();
+    expect(epic.activity).not.toBeNull();
+    expect(d.services.views.itemDetail(d.read(), { id: 'RCP-1' }).card_activity).not.toBeNull();
+  });
+
   it('an epic with no lead of its own has no reading; its tickets speak for it (LOW 5)', () => {
+    d.sql
+      .prepare(
+        "UPDATE runs SET state = 'interrupted', end_reason = 'released' WHERE item_id = 'RCP-1' AND is_lead = 1",
+      )
+      .run();
     const work = d.services.views.work(d.read(), { scope: 'all', layout: 'board' } as never);
     const epic = work.epics.find((e) => e.id === 'RCP-1')!;
     expect(epic.lead).toBeNull();

@@ -140,6 +140,8 @@ test('Update… confirms with the runs in flight, Update when quiet by default (
   // An agent at work, so the dialog has a census to show.
   const agent = await connectAgent('claude-agent-sdk');
   try {
+    const parent = await agent.call('claim_lead', { id: 'RCP-1' });
+    expect(parent.isError, parent.text).toBe(false);
     const found = await agent.call('search_items', {
       project: 'RCP',
       filter: 'ready_to_start',

@@ -63,6 +63,8 @@ export interface ContractHarness {
 
 export interface HarnessOptions {
   seed?: boolean;
+  /** Existing contract scenarios arrange a parent claim for child claims. Disable for gate tests. */
+  autoClaimParent?: boolean;
   /** Also seed the 300-item STR stress project (B35), about the size of the Gameflow pilot. */
   stress?: boolean;
   toolHandlers?: Partial<ToolHandlers>;
@@ -117,13 +119,54 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<ContractH
 
   const a = await connect(CLIENT_A);
   const b = await connect(CLIENT_B);
+  const parentClaims = new Map<string, Promise<void>>();
   return {
     server,
     a,
     b,
     connect,
-    call: async (name, args = {}, client = a) =>
-      (await client.callTool({ name, arguments: args })) as CallToolResult,
+    call: async (name, args = {}, client = a) => {
+      if (name === 'claim_lead' && opts.autoClaimParent !== false && typeof args.id === 'string') {
+        const parent = server.runtime.db.sqlite
+          .prepare(
+            `SELECT e.id, e.status FROM items i JOIN items e ON e.id = i.epic_id WHERE i.id = ?`,
+          )
+          .get(args.id) as { id: string; status: string } | undefined;
+        if (parent && (parent.status === 'ready' || parent.status === 'progress')) {
+          const held = server.runtime.db.sqlite
+            .prepare(
+              "SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 AND state IN ('open', 'needs_input', 'parked')",
+            )
+            .get(parent.id);
+          if (!held) {
+            // Keep older scenarios focused on their own contract: establish the new
+            // parent precondition through MCP before exercising their child claim.
+            // A single in-flight setup also serves two clients racing for the child.
+            let pending = parentClaims.get(parent.id);
+            if (!pending) {
+              pending = (async () => {
+                const result = (await client.callTool({
+                  name: 'claim_lead',
+                  arguments:
+                    typeof args.producer === 'string'
+                      ? { id: parent.id, agent_label: args.producer }
+                      : { id: parent.id },
+                })) as CallToolResult;
+                if (result.isError)
+                  throw new Error(`Fixture parent claim failed: ${JSON.stringify(result)}`);
+              })();
+              parentClaims.set(parent.id, pending);
+            }
+            try {
+              await pending;
+            } finally {
+              if (parentClaims.get(parent.id) === pending) parentClaims.delete(parent.id);
+            }
+          }
+        }
+      }
+      return (await client.callTool({ name, arguments: args })) as CallToolResult;
+    },
     close: async () => {
       await Promise.allSettled(clients.map((c) => c.close()));
       await server.cleanup();

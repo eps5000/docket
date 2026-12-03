@@ -609,6 +609,9 @@ describe('where it shows', () => {
     const id = claim();
     const { cursor } = d.services.digest.get(d.read(), { project: 'RCP' });
     parkFor(120);
+    d.sql
+      .prepare("UPDATE runs SET lease_expires_at = ? WHERE item_id = 'RCP-1' AND state = 'open'")
+      .run(iso(minutes(240)));
     d.clock.advance(minutes(120));
     sweepOnce(d.server.runtime);
     const next = d.services.digest.get(d.read(), { project: 'RCP', cursor });
@@ -617,7 +620,7 @@ describe('where it shows', () => {
     expect(itemRun(id)?.coordinator_park?.ended_at).toBeTruthy();
     // The run is silent past the stale window, so it's a stale_run: the coordinator's for now.
     const view = needsYou();
-    expect(view.problems.filter((p) => p.kind === 'stale_run')).toEqual([]);
+    expect(view.problems.filter((p) => p.kind === 'stale_run' && p.run_id === id)).toEqual([]);
     const theirs = view.agent_problems!.find((p) => p.kind === 'stale_run' && p.run_id === id);
     expect(theirs?.explanation).toMatchObject({ who: 'agent' });
     expect(theirs?.explanation?.what).toContain(`${CO}'s park on RCP-17 ran out`);
@@ -638,12 +641,18 @@ describe('where it shows', () => {
 
 /** A Ready item other than the one under test. */
 function otherReady(): string {
-  const page = d.services.search.searchItems(d.read(), {
-    project: 'RCP',
-    filter: 'ready_to_start',
-    include_archived: false,
-    limit: 10,
-  });
+  const search = () =>
+    d.services.search.searchItems(d.read(), {
+      project: 'RCP',
+      filter: 'ready_to_start',
+      include_archived: false,
+      limit: 10,
+    });
+  let page = search();
+  if (!(page.items as { id: string }[]).some((i) => i.id !== 'RCP-17')) {
+    d.write(worker, (w, s) => s.runs.claim(w, { id: 'RCP-2', agent_label: 'other-parent' }));
+    page = search();
+  }
   return (page.items as { id: string }[]).find((i) => i.id !== 'RCP-17')!.id;
 }
 

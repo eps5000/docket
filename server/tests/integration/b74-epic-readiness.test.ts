@@ -429,6 +429,7 @@ describe('visible before choosing', () => {
     const heldExploration = create('Exploration', { epic: planning, status: 'ready' });
     const startable = create('Task', { epic: ready, status: 'ready' });
     const lone = create('Bug', { status: 'ready' });
+    claim(ready, planner);
 
     const work = d.services.views.work(d.read(), { scope: 'TST', layout: 'board' });
     expect(work.items.find((i) => i.id === heldDesign)?.ready_state).toEqual({
@@ -488,7 +489,13 @@ describe('visible before choosing', () => {
     expect(pick.best).toBeNull();
     const good = epicWith('ready', 'ready');
     const again = d.services.subgraph.pickEpic(d.read(), { key: 'TST' });
-    expect(again.best?.id).toBe(good.epic);
+    expect(again.best).toBeNull();
+    expect(again.epics.find((e) => e.id === good.epic)?.can_start.count).toBe(0);
+    const lead = claim(good.epic, planner);
+    d.sql
+      .prepare('UPDATE runs SET lease_expires_at = ? WHERE id = ?')
+      .run('2026-11-24T07:00:00.000Z', lead);
+    expect(d.services.subgraph.pickEpic(d.read(), { key: 'TST' }).best?.id).toBe(good.epic);
   });
 
   it('get_digest flags an In progress epic Started with N unshaped tickets, within its cap', () => {

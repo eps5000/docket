@@ -53,7 +53,7 @@ const minutes = (n: number) => n * 60_000;
 
 /** Call a tool, keep its compact text for the transcript, return the structured result. */
 async function step(name: string, args: S, client: Client): Promise<S> {
-  const res = (await client.callTool({ name, arguments: args })) as CallToolResult;
+  const res = await call(client, name, args);
   const { structured, text } = expectOk(res);
   transcript.push(
     `> ${name} ${JSON.stringify(args, (key, value) => (key === 'session_id' ? '[private]' : value))}`,
@@ -62,8 +62,30 @@ async function step(name: string, args: S, client: Client): Promise<S> {
   );
   return structured;
 }
-const call = async (client: Client, name: string, args: S) =>
-  (await client.callTool({ name, arguments: args })) as CallToolResult;
+const call = async (client: Client, name: string, args: S) => {
+  if (name === 'claim_lead' && typeof args.id === 'string') {
+    const db = restarted?.db ?? h?.server.runtime.db;
+    const parent = db?.sqlite
+      .prepare('SELECT e.id, e.status FROM items i JOIN items e ON e.id = i.epic_id WHERE i.id = ?')
+      .get(args.id) as { id: string; status: string } | undefined;
+    if (parent && (parent.status === 'ready' || parent.status === 'progress')) {
+      const held = db!.sqlite
+        .prepare(
+          "SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 AND state IN ('open', 'needs_input', 'parked')",
+        )
+        .get(parent.id);
+      if (!held) {
+        expectOk(
+          (await client.callTool({
+            name: 'claim_lead',
+            arguments: { id: parent.id, agent_label: 'fixture-parent-producer' },
+          })) as CallToolResult,
+        );
+      }
+    }
+  }
+  return (await client.callTool({ name, arguments: args })) as CallToolResult;
+};
 const sessionId = async (client: Client) =>
   (expectOk(await call(client, 'whoami', {})).structured as { session_id: string }).session_id;
 
@@ -686,6 +708,8 @@ describe('§7.13 crash recovery and SC-014 (MCP_SPEC §10 test 19)', () => {
 
     // Re-dispatch RCP-17 from the report alone: claim_lead with the stored brief and workspace, then continue.
     const worker = await connectTo(app, runtime, { name: 'claude-code', version: '2.0.0' });
+    // DKT-228: the swept parent claim must be recovered before a child can be reclaimed.
+    await step('claim_lead', { id: 'RCP-1', agent_label: 'rcp-producer' }, worker);
     const resumed = (await step(
       'claim_lead',
       {

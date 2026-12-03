@@ -40,7 +40,11 @@ export interface Domain {
 }
 
 export function startDomain(
-  opts: { seed?: boolean; env?: Record<string, string>; now?: Date } = {},
+  opts: {
+    seed?: boolean;
+    env?: Record<string, string>;
+    now?: Date;
+  } = {},
 ): Domain {
   const clock = new TestClock(new Date(opts.now ?? NOW));
   const server = createTestServer({ clock, env: opts.env });
@@ -49,13 +53,42 @@ export function startDomain(
     loadSampleSeed(runtime.db, { now: clock.now(), docsDir: runtime.config.paths.docs });
   }
   const sql = runtime.db.sqlite;
+  const testServices: Services = {
+    ...runtime.services,
+    runs: {
+      ...runtime.services.runs,
+      claim: (w: WriteContext, input: Parameters<Services['runs']['claim']>[1]) => {
+        const parent = w.db.sqlite
+          .prepare(
+            'SELECT e.id, e.status FROM items i JOIN items e ON e.id = i.epic_id WHERE i.id = ?',
+          )
+          .get(input.id) as { id: string; status: string } | undefined;
+        if (parent && (parent.status === 'ready' || parent.status === 'progress')) {
+          const held = w.db.sqlite
+            .prepare(
+              "SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 AND state IN ('open', 'needs_input', 'parked')",
+            )
+            .get(parent.id);
+          if (!held) {
+            // Older domain scenarios establish the parent precondition through
+            // the real claim service before exercising their child claim.
+            runtime.services.runs.claim(w, {
+              id: parent.id,
+              agent_label: '',
+            });
+          }
+        }
+        return runtime.services.runs.claim(w, input);
+      },
+    },
+  };
   const write = <T>(actor: Actor, fn: (w: WriteContext, s: Services) => T, key?: string): T =>
     runtime.write.run({ actor, operation: 'test', args: {}, idempotencyKey: key ?? null }, (w) =>
-      fn(w, runtime.services),
+      fn(w, testServices),
     ).result;
   return {
     server,
-    services: runtime.services,
+    services: testServices,
     clock,
     sql,
     agent: (client = 'claude', extra = {}) => ({

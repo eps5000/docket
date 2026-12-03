@@ -605,6 +605,16 @@ describe('GET /api/search', () => {
 
 describe('GET /api/stream', () => {
   it('pushes an agent change, with for_you false for a claim and true for a question', async () => {
+    const parentAgent = {
+      kind: 'agent' as const,
+      client: 'codex',
+      label: null,
+      session_id: 'sess-parent',
+      run_id: null,
+    };
+    s.runtime.write.run({ actor: parentAgent, operation: 'claim_lead', args: {} }, (w) =>
+      s.runtime.services.runs.claim(w, { id: 'RCP-1' }),
+    );
     const res = await s.request('/api/stream', { headers: { cookie } });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/event-stream');
