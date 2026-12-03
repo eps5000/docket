@@ -81,6 +81,9 @@ async function setup(opts: { clean?: boolean; park?: boolean } = {}): Promise<Se
       producer: 'rcp-1-producer',
     }),
   );
+  const producerRun = runIdOf(
+    await h.call('claim_lead', { id: 'RCP-1', agent_label: 'rcp-1-producer' }),
+  );
   const worker = runIdOf(
     await h.call(
       'claim_lead',
@@ -112,9 +115,15 @@ async function setup(opts: { clean?: boolean; park?: boolean } = {}): Promise<Se
       ),
     );
   }
-  // The producer claims its epic when it acts, so its own run is live.
-  const producer = async () =>
-    runIdOf(await h!.call('claim_lead', { id: 'RCP-1', agent_label: 'rcp-1-producer' }));
+  // The producer's epic run remains held when it acts.
+  const producer = async () => {
+    sql()
+      .prepare(
+        "UPDATE runs SET state = 'interrupted', end_reason = 'released' WHERE id = ? AND state IN ('open', 'needs_input', 'parked')",
+      )
+      .run(producerRun);
+    return runIdOf(await h!.call('claim_lead', { id: 'RCP-1', agent_label: 'rcp-1-producer' }));
+  };
   return { worker, producer };
 }
 

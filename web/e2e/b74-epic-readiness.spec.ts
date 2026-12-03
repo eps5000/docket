@@ -283,6 +283,7 @@ test('known gaps on the item page: the question dialog, approval in the header, 
 
   // The implementer sees Known gaps to shape, and records how each was settled.
   await readyEpic(epic, [viaPage]);
+  await ok('claim_lead', { id: epic, agent_label: 'e2e-producer' });
   const claim = await ok('claim_lead', { id: viaPage, agent_label: 'e2e-worker' });
   const run_id = claim.run_id as string;
   const context = await agent.call('get_context', { id: viaPage, run_id, budget: 'small' });

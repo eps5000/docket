@@ -53,6 +53,7 @@ describe('§7.1 start a session and pick up work', () => {
     expect(ids(await h.call('search_items', { project: 'RCP', filter: 'resumable' }))).toEqual([
       'RCP-18',
     ]);
+    expectOk(await h.call('claim_lead', { id: 'RCP-1', agent_label: 'epic-lead' }));
 
     // Ready to start: Ready, unblocked, unclaimed, and under a Ready epic; priority first.
     const ready = await h.call('search_items', {
@@ -507,6 +508,7 @@ describe('the run_id signal over MCP', () => {
 describe('the US1 independent test (spec.md User Story 1)', () => {
   it('one client finds, claims, plans, checks, commits and closes; a second client is refused naming the first', async () => {
     h = await startHarness();
+    expectOk(await h.call('claim_lead', { id: 'RCP-1', agent_label: 'epic-lead' }));
     const transcript: string[] = [];
     const step = async (name: string, args: Record<string, unknown>, client = h!.a) => {
       const r = await h!.call(name, args, client);

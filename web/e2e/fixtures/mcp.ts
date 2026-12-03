@@ -6,8 +6,23 @@
  */
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { readFileSync } from 'node:fs';
 import { baseURL } from '../container';
 import { agentToken } from './container';
+
+const sample = JSON.parse(
+  readFileSync(new URL('../../../design/sample-data.json', import.meta.url), 'utf8'),
+) as { items: { id: string; type: string; status: string; epic?: string }[] };
+const claimableSeedEpics = new Set(
+  sample.items
+    .filter((item) => item.type === 'Epic' && ['ready', 'progress'].includes(item.status))
+    .map((item) => item.id),
+);
+const seedParentOf = new Map(
+  sample.items
+    .filter((item) => item.epic && claimableSeedEpics.has(item.epic))
+    .map((item) => [item.id, item.epic!]),
+);
 
 export interface ToolCallResult {
   isError: boolean;
@@ -56,6 +71,21 @@ export async function connectAgent(name = 'e2e-agent', version = '0.0.0'): Promi
   return {
     client,
     async call(tool, args = {}) {
+      // Legacy seeded journeys claim children directly. Establish the held
+      // parent precondition through the real MCP claim, as the contract harness does.
+      if (tool === 'claim_lead' && typeof args.id === 'string') {
+        const parentId = seedParentOf.get(args.id);
+        if (parentId) {
+          const current = (await client.callTool({
+            name: 'get_item',
+            arguments: { id: parentId },
+          })) as { structuredContent?: { item?: { status?: string; lead?: unknown } } };
+          const parent = current.structuredContent?.item;
+          if ((!parent || ['ready', 'progress'].includes(parent.status ?? '')) && !parent?.lead) {
+            await client.callTool({ name: 'claim_lead', arguments: { id: parentId } });
+          }
+        }
+      }
       const res = (await client.callTool({ name: tool, arguments: args })) as {
         isError?: boolean;
         structuredContent?: Record<string, unknown>;

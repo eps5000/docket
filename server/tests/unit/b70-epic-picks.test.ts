@@ -30,7 +30,10 @@ let d: Domain;
 let planner: Actor;
 
 beforeEach(() => {
-  d = startDomain({ seed: false, now: new Date('2026-11-24T08:00:00.000Z') });
+  d = startDomain({
+    seed: false,
+    now: new Date('2026-11-24T08:00:00.000Z'),
+  });
   addProject(d, 'TST');
   planner = d.agent('codex', { label: 'planner' });
 });
@@ -49,7 +52,17 @@ const make = (type: 'Epic' | 'Task', title: string, epic?: string, status = 'rea
   );
   if (status !== 'planning') forceStatus(d, id, status);
   // Decision 67: these tests count tickets as before every epic had a Release.
-  if (type === 'Epic') withoutRelease(d, id);
+  if (type === 'Epic') {
+    withoutRelease(d, id);
+    if (status === 'ready' || status === 'progress') {
+      const runId = d.write(planner, (w, s) => s.runs.claim(w, { id })).run_id;
+      // The historical ranking fixtures have a held parent for child admission,
+      // but no live worker in the worked-by list.
+      d.sql
+        .prepare('UPDATE runs SET lease_expires_at = ? WHERE id = ?')
+        .run('2026-11-24T07:00:00.000Z', runId);
+    }
+  }
   return id;
 };
 const epic = (title: string) => make('Epic', title, undefined, 'progress');
@@ -183,6 +196,17 @@ describe('can finish on its own', () => {
 });
 
 describe('can start now', () => {
+  it('does not offer a Ready child whose parent claim ended', () => {
+    const e = epic('Unclaimed parent');
+    const child = make('Task', 'Ready child', e);
+    d.sql
+      .prepare("UPDATE runs SET state = 'interrupted', end_reason = 'released' WHERE item_id = ?")
+      .run(e);
+    expect(row(e).can_start).toEqual({ count: 0, first: [] });
+    expect(
+      readyStates(d.server.runtime.db, new BlockIndex(d.server.runtime.db), [child]).get(child),
+    ).toEqual({ startable: false, waiting_on: `epic ${e} to be claimed` });
+  });
   it('lists Ready tickets with no open blocker, and the first few only', () => {
     const e = epic('Mine');
     const tickets = ['A', 'B', 'C', 'D'].map((t) => make('Task', t, e));

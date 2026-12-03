@@ -205,7 +205,7 @@ describe('the claim check (FR-113)', () => {
   });
 
   it('G1 test 4: a producer may claim an Epic and a Release', async () => {
-    h = await startHarness();
+    h = await startHarness({ autoClaimParent: false });
     expectOk(await record('RCP-1', 'rcp-1-producer'));
     // DKT-151: new Release tickets are refused; a legacy one still gates its epic.
     const release = {
@@ -268,6 +268,7 @@ describe('the claim check (FR-113)', () => {
     h = await startHarness();
     startable('RCP-16', 'RCP-22');
     expectOk(await record('RCP-1', 'rcp-1-producer'));
+    expectOk(await claim({ id: 'RCP-1', agent_label: 'rcp-1-producer' }));
     const out = rt().write.run(
       { actor: OWNER_ACTOR, operation: 'test_owner_claim', args: {} },
       (w) => rt().services.runs.claim(w, { id: 'RCP-16', agent_label: 'rcp-1-producer' }),
@@ -290,6 +291,7 @@ describe('the claim check (FR-113)', () => {
     // This test exercises producer fallback after the epic has started; the
     // separate epic-start gate requires a Release before an unstarted claim.
     sql().prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-2'").run();
+    expectOk(await claim({ id: 'RCP-2', agent_label: 'p-x' }, h.b));
     expectOk(await claim({ id: 'RCP-25', agent_label: 'w1', producer: 'p-x' }, h.b));
     expectRefused(await claim({ id: 'RCP-21', agent_label: 'p_x' }), {
       epic: 'RCP-2',

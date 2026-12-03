@@ -78,6 +78,7 @@ import {
   projectPausedError,
 } from './project-pause.js';
 import { assertTicketStartAllowed, startEpicForTicket } from './epic-readiness.js';
+import { unclaimedParentEpics } from './parent-claims.js';
 import { pickUpPlanningRequest } from './epic-planning.js';
 import { WaitReader } from './wait.js';
 import { assertDesignCleared } from './design-review.js';
@@ -926,21 +927,34 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         // Decisions 36 and 39 (FR-160, FR-179): overlaps that can safely run together let the
         // claim go on; the rest refuse it, sequenced by Docket or asked of the owner.
         settleClaim(w, deps.services().links, item);
-      } else if (status !== 'progress' && !(item.type === 'Epic' && status === 'planning')) {
+      } else if (status !== 'progress' && !(status === 'planning' && !item.epic_id)) {
         throw new ToolError(
           'validation',
-          `${item.id} is ${status}; only Planning or Ready epics, Ready items, or In progress items with no lead can be claimed. Pick one from search_items "ready_to_start" or "resumable".`,
+          `${item.id} is ${status}; only senior-most Planning items, Ready items, or In progress items with no lead can be claimed. Pick one from search_items "ready_to_start" or "resumable".`,
           {
             details: {
               status,
-              allowed:
-                item.type === 'Epic' ? ['planning', 'ready', 'progress'] : ['ready', 'progress'],
+              allowed: !item.epic_id ? ['planning', 'ready', 'progress'] : ['ready', 'progress'],
             },
           },
         );
       }
 
-      if (item.type !== 'Epic') assertTicketStartAllowed(w.db, item);
+      if (item.epic_id) {
+        // Keep the existing epic readiness gate first: a claimed Planning epic
+        // still cannot start a child ticket.
+        assertTicketStartAllowed(w.db, item);
+        const parent = requireItem(w.db, item.epic_id);
+        if (unclaimedParentEpics(w.db, [item.id]).has(item.id)) {
+          throw new ToolError(
+            'validation',
+            `${item.id} can't be claimed until parent epic ${parent.id} has a held lead claim. Claim ${parent.id} first, then claim this ticket after its existing start gates pass.`,
+            {
+              details: { epic: parent.id, epic_status: parent.status, parent_claim_required: true },
+            },
+          );
+        }
+      }
 
       if (w.actor.kind === 'agent' && item.type !== 'Epic') {
         const admission = runAdmission(w.db, deps.config, item.project_key, item.epic_id);
