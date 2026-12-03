@@ -94,24 +94,44 @@ function runLocation(run: RunRow): string {
   return `run ${run.id} (worktree or dispatch not reported)`;
 }
 
-function wasTakenOver(db: Db, q: Pick<QuestionRow, 'run_id' | 'item_id'>): boolean {
-  if (!q.run_id) return false;
+function recordedTakeover(
+  db: Db,
+  q: Pick<QuestionRow, 'run_id' | 'item_id'>,
+): { by_run_id: string | null } | undefined {
+  if (!q.run_id) return undefined;
   const asking = getRun(db, q.run_id);
-  if (!asking || asking.state !== 'interrupted') return false;
-  const takeover = db.sqlite
+  if (!asking || asking.state !== 'interrupted') return undefined;
+  return db.sqlite
     .prepare(
-      `SELECT 1 FROM events WHERE item_id = ? AND type = 'claim.released'
-       AND json_extract(data, '$.run_id') = ? AND json_extract(data, '$.takeover') = 1 LIMIT 1`,
+      `SELECT json_extract(data, '$.by_run_id') AS by_run_id
+       FROM events WHERE item_id = ? AND type = 'claim.released'
+       AND json_extract(data, '$.run_id') = ? AND json_extract(data, '$.takeover') = 1
+       ORDER BY seq DESC LIMIT 1`,
     )
-    .get(q.item_id, q.run_id);
-  return !!takeover;
+    .get(q.item_id, q.run_id) as { by_run_id: string | null } | undefined;
 }
 
-/** An explicit, recorded takeover may hand an unread answer to the current lead. */
-function takeoverSuccessor(db: Db, q: Pick<QuestionRow, 'run_id' | 'item_id'>): RunRow | null {
-  if (!wasTakenOver(db, q)) return null;
-  const lead = activeLead(db, q.item_id);
-  return lead && lead.id !== q.run_id ? lead : null;
+/** Only the current related leads can receive a session-bound owner handoff. */
+function relatedLeads(db: Db, itemId: string): RunRow[] {
+  const item = requireItem(db, itemId);
+  return [activeLead(db, itemId), item.epic_id ? activeLead(db, item.epic_id) : undefined].filter(
+    (run): run is RunRow =>
+      !!run &&
+      run.state !== 'parked' &&
+      requireItem(db, run.item_id).project_key === item.project_key,
+  );
+}
+
+function stillRelatedSession(db: Db, itemId: string, sessionId: string, client: string): boolean {
+  return relatedLeads(db, itemId).some(
+    (run) => run.session_id === sessionId && run.client === client,
+  );
+}
+
+/** The recorded taker keeps the answer; a later item claimant never inherits it. */
+function takeoverSuccessor(db: Db, itemId: string, byRunId: string | null): RunRow | null {
+  if (!byRunId) return null;
+  return relatedLeads(db, itemId).find((run) => run.id === byRunId) ?? null;
 }
 
 /** Owner read and fresh POST resolution share one question-scoped candidate calculation. */
@@ -124,7 +144,8 @@ export function questionSuccessorCandidates(
     QuestionRow | undefined;
   if (!q) throw new ToolError('not_found', 'No question with that ID. Reload the item.');
   if (q.run_id || !q.asking_session_id || !q.asking_client) {
-    const lead = q.answered_at && !q.read_by_agent_at ? takeoverSuccessor(db, q) : null;
+    const takeover = q.answered_at && !q.read_by_agent_at ? recordedTakeover(db, q) : undefined;
+    const lead = takeover ? takeoverSuccessor(db, q.item_id, takeover.by_run_id) : null;
     return {
       question: {
         id: q.id,
@@ -135,14 +156,19 @@ export function questionSuccessorCandidates(
       },
       status: lead ? ('routed_to_lead' as const) : ('not_session_bound' as const),
       note: lead
-        ? `Answer routed to current lead ${lead.label || lead.client} on ${q.item_id} (${lead.id}).`
+        ? `Answer routed to the recorded takeover lead ${lead.label || lead.client} on ${lead.item_id} (${lead.id}).`
         : null,
       candidates: [],
     };
   }
   const live = sessions.filter((s) => s.stream_open);
   const askerLive = live.some((s) => s.session_id === q.asking_session_id);
-  const reviewedLive = live.some((s) => s.session_id === q.successor_session_id);
+  const reviewedLive = live.some(
+    (s) =>
+      s.session_id === q.successor_session_id &&
+      s.client === q.successor_client &&
+      stillRelatedSession(db, q.item_id, s.session_id, s.client),
+  );
   const status:
     'withdrawn' | 'delivered' | 'unanswered' | 'asker_live' | 'successor_live' | 'lost' =
     q.withdrawn_at
@@ -156,11 +182,7 @@ export function questionSuccessorCandidates(
             : reviewedLive
               ? 'successor_live'
               : 'lost';
-  const item = requireItem(db, q.item_id);
-  const leads = [
-    activeLead(db, q.item_id),
-    item.epic_id ? activeLead(db, item.epic_id) : null,
-  ].filter((run): run is RunRow => !!run && run.state !== 'parked');
+  const leads = relatedLeads(db, q.item_id);
   const candidates =
     status === 'lost'
       ? leads
@@ -247,13 +269,23 @@ export function canDeliverAnswer(
   if (q.run_id === null) {
     if (!actor.session_id) return false;
     if (q.successor_reviewed_at) {
-      return q.successor_session_id === actor.session_id && q.successor_client === actor.client;
+      return (
+        q.successor_session_id === actor.session_id &&
+        q.successor_client === actor.client &&
+        relatedLeads(db, q.item_id).some(
+          (lead) =>
+            lead.session_id === actor.session_id &&
+            lead.client === actor.client &&
+            (!actor.run_id || lead.id === actor.run_id),
+        )
+      );
     }
     return q.asking_session_id === actor.session_id && q.asking_client === actor.client;
   }
   if (!run || run.item_id !== q.item_id) return false;
-  if (wasTakenOver(db, q)) {
-    const successor = takeoverSuccessor(db, q);
+  const takeover = recordedTakeover(db, q);
+  if (takeover) {
+    const successor = takeoverSuccessor(db, q.item_id, takeover.by_run_id);
     return (
       !!successor &&
       actor.run_id === successor.id &&
@@ -392,7 +424,12 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           'The asking MCP session is still available. Let it read the answer.',
         );
       }
-      if (q.successor_session_id && input.isSessionActive(q.successor_session_id)) {
+      if (
+        q.successor_session_id &&
+        q.successor_client &&
+        input.isSessionActive(q.successor_session_id) &&
+        stillRelatedSession(w.db, q.item_id, q.successor_session_id, q.successor_client)
+      ) {
         throw new ToolError(
           'conflict',
           'The reviewed successor session is still available. Let it read the answer.',

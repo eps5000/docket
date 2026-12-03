@@ -157,6 +157,13 @@ describe('lost no-claim question successor', () => {
 
   it('undoes before delivery, re-picks, then delivers once only to the chosen session', () => {
     const q = ask();
+    d.write(d.agent('codex', { session_id: sessions()[0]!.session_id }), (w, s) =>
+      s.runs.claim(w, {
+        id: 'RCP-17',
+        agent_label: 'chosen lead',
+        workspace: { path: '/worktrees/chosen', branch: 'chosen' },
+      }),
+    );
     const first = review(q);
     expect(questionSuccessorCandidates(d.server.runtime.db, q, sessions()).status).toBe(
       'successor_live',
@@ -174,6 +181,43 @@ describe('lost no-claim question successor', () => {
       'delivered',
     );
     expect(() => undoMutation(d.server.runtime.write, second.mutation_id)).toThrow(/already read/);
+  });
+
+  it('withholds a reviewed no-claim answer when the chosen session loses its related claim', () => {
+    const q = ask();
+    const chosen = d.agent('codex', { session_id: sessions()[0]!.session_id });
+    d.write(chosen, (w, s) =>
+      s.runs.claim(w, {
+        id: 'RCP-17',
+        agent_label: 'chosen lead',
+        workspace: { path: '/worktrees/chosen', branch: 'chosen' },
+      }),
+    );
+    review(q);
+    const related = d.sql
+      .prepare(
+        "SELECT id, item_id FROM runs WHERE session_id = ? AND item_id IN ('RCP-17', 'RCP-1')",
+      )
+      .all(chosen.session_id) as { id: string; item_id: string }[];
+    expect(related.length).toBeGreaterThan(0);
+    const other = d.row<{ id: string }>("SELECT id FROM items WHERE project_key <> 'RCP' LIMIT 1");
+    d.sql.prepare('UPDATE runs SET item_id = ? WHERE id = ?').run(other.id, related[0]!.id);
+    for (const run of related.slice(1))
+      d.sql.prepare('UPDATE runs SET session_id = ? WHERE id = ?').run('different-session', run.id);
+    expect(questionSuccessorCandidates(d.server.runtime.db, q, sessions()).status).toBe('lost');
+    expect(getItem(chosen).open_question?.answer).toBeNull();
+    d.sql
+      .prepare('UPDATE runs SET item_id = ? WHERE id = ?')
+      .run(related[0]!.item_id, related[0]!.id);
+    for (const run of related.slice(1))
+      d.sql.prepare('UPDATE runs SET session_id = ? WHERE id = ?').run(chosen.session_id, run.id);
+    for (const run of related)
+      d.sql.prepare("UPDATE runs SET state = 'finished' WHERE id = ?").run(run.id);
+    expect(questionSuccessorCandidates(d.server.runtime.db, q, sessions()).status).toBe('lost');
+    expect(getItem(chosen).open_question?.answer).toBeNull();
+    for (const run of related)
+      d.sql.prepare("UPDATE runs SET state = 'open' WHERE id = ?").run(run.id);
+    expect(getItem(chosen).open_question?.answer).toBe('Per serving.');
   });
 
   it('offers the item lead before the epic lead with distinct run labels', () => {
@@ -245,7 +289,7 @@ describe('lost no-claim question successor', () => {
     expect(() => undoMutation(d.server.runtime.write, mutation.mutation_id)).toThrow(/60 seconds/);
   });
 
-  it('routes an answered run question to the current lead only after a recorded takeover', () => {
+  it('routes a taken-over run answer only to the recorded taker, not a later claimant', () => {
     const oldActor = d.agent('claude');
     const oldRun = d.write(oldActor, (w, s) =>
       s.runs.claim(w, {
@@ -269,6 +313,14 @@ describe('lost no-claim question successor', () => {
         text: 'Per serving.',
       }),
     );
+    const epic = d.row<{ epic_id: string }>('SELECT epic_id FROM items WHERE id = ?', 'RCP-17');
+    const producerRun = d.row<{ id: string }>(
+      "SELECT id FROM runs WHERE item_id = ? AND is_lead = 1 AND state IN ('open', 'needs_input')",
+      epic.epic_id,
+    );
+    d.sql
+      .prepare('UPDATE runs SET session_id = ?, client = ? WHERE id = ?')
+      .run('sess-producer', 'codex', producerRun.id);
     d.write(OWNER_ACTOR, (w) => {
       w.update('runs', oldRun, { state: 'interrupted', end_reason: 'released' });
       w.event({
@@ -276,7 +328,7 @@ describe('lost no-claim question successor', () => {
         summary: 'Recorded takeover',
         item_id: 'RCP-17',
         project_key: 'RCP',
-        data: { run_id: oldRun, takeover: true },
+        data: { run_id: oldRun, takeover: true, by_run_id: producerRun.id },
       });
     });
     const newActor = d.agent('codex');
@@ -291,12 +343,17 @@ describe('lost no-claim question successor', () => {
       'routed_to_lead',
     );
     expect(questionSuccessorCandidates(d.server.runtime.db, question_id, []).note).toContain(
-      'new lead',
+      producerRun.id,
     );
     expect(getItem(d.agent('claude', { run_id: oldRun })).open_question?.answer).toBeNull();
-    expect(getItem(d.agent('codex', { run_id: newRun })).open_question?.answer).toBe(
-      'Per serving.',
-    );
-    expect(getItem(d.agent('codex', { run_id: newRun })).open_question).toBeNull();
+    expect(getItem(d.agent('codex', { run_id: newRun })).open_question?.answer).toBeNull();
+    expect(
+      getItem(d.agent('codex', { run_id: producerRun.id, session_id: 'sess-producer' }))
+        .open_question?.answer,
+    ).toBe('Per serving.');
+    expect(
+      getItem(d.agent('codex', { run_id: producerRun.id, session_id: 'sess-producer' }))
+        .open_question,
+    ).toBeNull();
   });
 });
