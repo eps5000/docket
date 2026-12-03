@@ -118,8 +118,7 @@ export function recordView(db: Db, d: DecisionDbRow): DecisionRecord {
     // proves provenance without scanning the event log on every read.
     if (
       d.version < sourceVersion ||
-      (d.version > sourceVersion &&
-        d.version !== sourceVersion + buildLinkVersionBumps(db, d.id))
+      (d.version > sourceVersion && d.version !== sourceVersion + buildLinkVersionBumps(db, d.id))
     )
       sourceEventSeq = null;
   }
