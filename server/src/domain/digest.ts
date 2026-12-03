@@ -35,6 +35,7 @@ import { openPartialExits } from './exit-reports.js';
 import { projectNeedsShaping } from './shaping.js';
 import { midflightByEpic } from './midflight.js';
 import { planningRequestedRows } from './epic-planning.js';
+import { planningSubstatusOf } from './epic-planning.js';
 import { parseJson } from './recovery-model.js';
 import { digestWorkflowLines } from './default-notices.js';
 import { workflowProblemProject } from './problems.js';
@@ -662,6 +663,19 @@ export function createDigestService(deps: ServiceDeps): DigestService {
           note: x.request.note,
           ...(x.request.picked_up_by ? { picked_up_by: x.request.picked_up_by } : {}),
         }));
+      const planningEpicIds = sql
+        .prepare(
+          `SELECT id FROM items WHERE project_key = ? AND type = 'Epic'
+          AND status = 'planning' AND archived_at IS NULL ORDER BY priority, id`,
+        )
+        .all(input.project) as { id: string }[];
+      const planningStages = planningEpicIds.filter((epic) => keep(epic.id));
+      const planningSubstatusRows = planningStages
+        .slice(0, DIGEST_CAPS.planning_substatus)
+        .flatMap((epic) => {
+          const status = planningSubstatusOf(r.db, { id: epic.id, status: 'planning' });
+          return status ? [{ id: epic.id, ...status }] : [];
+        });
       const crossEpic = crossEpicTicketLinks(r.db, { project: input.project }).filter(
         (x) => since === null || keep(x.from) || keep(x.to) || keep(x.from_epic) || keep(x.to_epic),
       );
@@ -693,6 +707,9 @@ export function createDigestService(deps: ServiceDeps): DigestService {
           : {}),
         ...(planning.length > 0
           ? { planning_requested: section(planning, DIGEST_CAPS.planning_requested) }
+          : {}),
+        ...(planningStages.length > 0
+          ? { planning_substatus: { total: planningStages.length, rows: planningSubstatusRows } }
           : {}),
         ...(crossEpic.length > 0
           ? { cross_epic_links: section(crossEpic, DIGEST_CAPS.cross_epic_links) }

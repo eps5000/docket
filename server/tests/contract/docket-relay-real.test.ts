@@ -382,7 +382,7 @@ describe('docket-relay on the real server', () => {
       await h.call('park_run', {
         run_id: runId,
         reason: 'Waiting for owner answer',
-        waiting_on: { person: true },
+        waiting_on: { orchestrator: true },
       }),
     );
     const row = () =>

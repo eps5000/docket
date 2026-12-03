@@ -34,6 +34,7 @@ import {
   type WaitingOn,
 } from '@docket/shared';
 import {
+  readContext,
   type In,
   type Out,
   type ReceiptContext,
@@ -82,6 +83,7 @@ import { assertTicketStartAllowed, startEpicForTicket } from './epic-readiness.j
 import { assertNoCrossEpicTicketLinks } from './readiness.js';
 import { unclaimedParentEpics } from './parent-claims.js';
 import { pickUpPlanningRequest } from './epic-planning.js';
+import { ownerActionForWait, personWaitNextStep } from './person-wait.js';
 import { WaitReader } from './wait.js';
 import { assertDesignCleared } from './design-review.js';
 import { checkProducerClaim, setProducerGraceMs } from './epic-producer.js';
@@ -1520,6 +1522,21 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       const item = requireItem(w.db, run.item_id);
       const waiting: WaitingOn = input.waiting_on ?? {};
       checkWaiting(w, item, waiting);
+      if (waiting.person) {
+        // Use the completed Needs You routing, including its stale-evidence and
+        // question-authority rules. A free-standing question or packet is not proof.
+        const routed = deps.services().views.needsYou(readContext(w.db, w.actor, w.now), {
+          scope: item.project_key,
+        });
+        if (!ownerActionForWait(routed.owner_actions, item.id, item.epic_id)) {
+          const next = personWaitNextStep(w.db, item, routed.handled_by_others);
+          throw new ToolError(
+            'validation',
+            `Cannot park ${item.id} waiting on a person: Needs You has no pending owner action for ${item.id}${item.epic_id ? ` or ${item.epic_id}` : ''}. Next: ${next} If another item or the coordinator actually holds this run, name that in waiting_on instead.`,
+            { details: { next_step: next, owner_action_pending: false } },
+          );
+        }
+      }
       checkExit(w.db, input.exit);
       // Parking again updates what it waits on; it has been parked since the first time.
       const parkedAt = run.state === 'parked' && run.parked_at ? run.parked_at : w.now;

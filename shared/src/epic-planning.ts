@@ -64,9 +64,21 @@ export const epicPlanningStepSchema = z.object({
   title: z.string(),
   state: z.enum(['done', 'current', 'todo', 'blocked']),
   evidence: z.string(),
+  /** Why this step is incomplete and what the producer must change; null when done. */
+  reason: z.string().nullable().optional(),
   by: z.string().nullable(),
 });
 export type EpicPlanningStep = z.infer<typeof epicPlanningStepSchema>;
+
+/** One deterministic next stage while an epic is in Planning. */
+export const planningSubstatusSchema = z.object({
+  stage: z.enum(['spec', 'plan', 'breakdown', 'verification', 'awaiting_owner_ready']),
+  next_owner: z.enum(['producer', 'verifier', 'coordinator', 'owner']),
+  next_action: z.string(),
+});
+export type PlanningSubstatus = z.infer<typeof planningSubstatusSchema>;
+export const planningSubstatusText = (value: PlanningSubstatus): string =>
+  `Planning ${value.stage}; next ${value.next_owner}: ${value.next_action}`;
 
 /** `epic_planning` on an epic's item detail (UI API). */
 export const epicPlanningSchema = z.object({
@@ -77,6 +89,7 @@ export const epicPlanningSchema = z.object({
   can_request: z.boolean(),
   readiness: epicReadinessResultSchema.nullable(),
   steps: z.array(epicPlanningStepSchema).length(4),
+  planning_substatus: planningSubstatusSchema.optional(),
   /** "n of N tickets Ready": tickets at least Ready, of those not canceled. */
   tickets: z.object({ ready: z.number().int(), total: z.number().int() }),
 });

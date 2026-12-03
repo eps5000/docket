@@ -904,12 +904,14 @@ function recoveryProblems(
     const hold = decisionHold(db, run);
     const aging = agingFrom(since, hold);
     if (!custody && !missingWake && !heldByOwner(hold) && ms(now) - ms(aging) >= config.parkMaxMs) {
-      // Decision 41: its coordinator first. Waiting on a person is the owner's at once.
+      // DKT-246: a person label alone cannot make a problem the owner's. A
+      // current action appears separately in owner_actions; legacy unmatched
+      // parks stay with the producer and coordinator.
       const route: RecoveryRoute = waiting.person
         ? {
-            who: 'owner',
-            who_text: 'You (it is waiting on a person)',
-            reached: 'It is waiting on a person',
+            who: 'agent',
+            who_text: `Producer and coordinator of ${run.item_id}`,
+            reached: null,
           }
         : recoveryRoute({
             item: run.item_id,

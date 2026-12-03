@@ -67,7 +67,7 @@ import { contextResolutions } from './problems.js';
 import { knownGapsView } from './epic-readiness.js';
 import { releaseHoldOf } from './release.js';
 import { epicMidflight, midflightByEpic } from './midflight.js';
-import { openPlanningRequestOf } from './epic-planning.js';
+import { openPlanningRequestOf, planningStepsOf, planningSubstatusOf } from './epic-planning.js';
 import { postmortemOf } from './postmortem.js';
 import { openPartialExit } from './exit-reports.js';
 import { pausedForAgents, projectPause } from './project-pause.js';
@@ -172,6 +172,8 @@ interface Full {
   postmortem?: Bundle['postmortem'];
   /** DKT-153: on an Inbox or Planning epic, the owner's planning request. */
   planning_request?: NonNullable<Bundle['planning_request']>;
+  planning_steps?: NonNullable<Bundle['planning_steps']>;
+  planning_substatus?: NonNullable<Bundle['planning_substatus']>;
   finished_partly?: NonNullable<Bundle['finished_partly']>;
   waiting_runs?: NonNullable<Bundle['waiting_runs']>;
   /** Decision 53: the line an agent reads while the owner has this project paused. */
@@ -409,6 +411,13 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
     ...midflightSection(r, row),
     ...postmortemSection(r, row),
     ...planningRequestSection(row),
+    ...(row.type === 'Epic'
+      ? (() => {
+          const planning_steps = planningStepsOf(db, row);
+          const planning_substatus = planningSubstatusOf(db, row, planning_steps);
+          return { planning_steps, ...(planning_substatus ? { planning_substatus } : {}) };
+        })()
+      : {}),
     ...finishedPartlySection(r, row.id),
   };
 }
@@ -592,6 +601,8 @@ export function assemble(
     ...(full.postmortem !== undefined ? { postmortem: full.postmortem } : {}),
     // DKT-153: the owner's planning request on the epic; never cut.
     ...(full.planning_request ? { planning_request: full.planning_request } : {}),
+    ...(full.planning_steps ? { planning_steps: full.planning_steps } : {}),
+    ...(full.planning_substatus ? { planning_substatus: full.planning_substatus } : {}),
     // Decision 61: what the last lead left, never cut.
     ...(full.finished_partly ? { finished_partly: full.finished_partly } : {}),
     ...(full.waiting_runs ? { waiting_runs: full.waiting_runs } : {}),

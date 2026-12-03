@@ -181,7 +181,7 @@ describe('the limits', () => {
   it("can't turn the run's own park into a limited one", () => {
     const id = claim();
     d.write({ ...worker, run_id: id }, (w, s) =>
-      s.runs.park(w, { run_id: id, reason: 'Mine', waiting_on: { person: true } }),
+      s.runs.park(w, { run_id: id, reason: 'Mine', waiting_on: {} }),
     );
     expect(refused({ park_minutes: 30 }).message).toContain('parked itself');
     expect(stored(id)).toBeNull();
@@ -481,7 +481,7 @@ describe("the run's own word", () => {
     parkFor(60);
     d.clock.advance(minutes(10));
     d.write({ ...worker, run_id: id }, (w, s) =>
-      s.runs.park(w, { run_id: id, reason: 'My own wait', waiting_on: { person: true } }),
+      s.runs.park(w, { run_id: id, reason: 'My own wait', waiting_on: {} }),
     );
     expect(run(id)).toMatchObject({
       state: 'parked',

@@ -328,6 +328,35 @@ describe('the epic Planning section (FR-005, FR-006)', () => {
     expect(within(section()).getByText(/undeclared: TST-4/)).toBeTruthy();
   });
 
+  it('shows the computed next owner and exact stale verification action', () => {
+    show(
+      page({
+        ...base,
+        state: 'planning',
+        planning_substatus: {
+          stage: 'verification',
+          next_owner: 'verifier',
+          next_action: 'Readiness is stale: plan.md changed. Run a fresh verifier.',
+        },
+        steps: base.steps.map((step) =>
+          step.key === 'verification'
+            ? {
+                ...step,
+                state: 'blocked',
+                reason: 'Readiness is stale: plan.md changed. Run a fresh verifier.',
+              }
+            : step,
+        ),
+      }),
+    );
+    expect(section().querySelector('[data-planning-substatus]')?.textContent).toContain(
+      'Next: verifier · Readiness is stale: plan.md changed. Run a fresh verifier.',
+    );
+    expect(section().querySelector('[data-planning-step="verification"]')?.textContent).toContain(
+      'Readiness is stale: plan.md changed. Run a fresh verifier.',
+    );
+  });
+
   it('planned: n of N in the summary, no request controls', () => {
     show(
       page(

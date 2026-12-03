@@ -3,6 +3,7 @@ import type { Db } from '../db/client.js';
 import { currentTarget, sha256 } from './agent-files.js';
 import { targetName } from './agent-proposals.js';
 import { planningStepsOf } from './epic-planning.js';
+import { ownerActionForWait, personWaitNextStep } from './person-wait.js';
 import { cleanupDetail, currentCleanupRecord } from './resource-cleanup.js';
 import { heldResourceTriage } from './held-resource-triage.js';
 import { sessionFingerprint } from './epic-producer.js';
@@ -911,6 +912,41 @@ export function routeNeedsYou(
         item_id: null,
       });
     }
+  }
+  // Legacy parks predate the person gate. Classify them after owner routing so
+  // the warning uses precisely the same owner-actions source as park_run.
+  const personWaits = db.sqlite
+    .prepare(
+      `SELECT r.id, r.item_id, r.parked_at, i.epic_id, i.type, i.status
+       FROM runs r JOIN items i ON i.id = r.item_id
+       WHERE r.state = 'parked' AND json_extract(r.waiting_on, '$.person') = 1
+         AND (? = 'all' OR i.project_key = ?)`,
+    )
+    .all(scope, scope) as {
+    id: string;
+    item_id: string;
+    parked_at: string | null;
+    epic_id: string | null;
+    type: string;
+    status: string;
+  }[];
+  for (const run of personWaits) {
+    if (ownerActionForWait([...owner.values()], run.item_id, run.epic_id)) continue;
+    const next = personWaitNextStep(
+      db,
+      { id: run.item_id, epic_id: run.epic_id, type: run.type, status: run.status },
+      [...handled.values()],
+    );
+    addHandled({
+      id: `ticket:${run.item_id}`,
+      kind: 'person_wait_unmatched',
+      reason: `Run ${run.id} is parked on a person, but Needs You has no action for ${run.item_id}${run.epic_id ? ` or ${run.epic_id}` : ''}.`,
+      resolver: 'producer',
+      next_step: `Producer and coordinator: ${next} Revise this run's person wait to the real dependency or resume it.`,
+      target: target(run.item_id),
+      item_id: run.item_id,
+      escalated: false,
+    });
   }
   return { owner_actions: [...owner.values()], handled_by_others: [...handled.values()] };
 }

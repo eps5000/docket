@@ -1258,7 +1258,7 @@ describe('Docket dispatch resource reconciliation', () => {
       s.runs.park(w, {
         run_id: run,
         reason: 'Intentional hold',
-        waiting_on: { person: true },
+        waiting_on: { orchestrator: true },
       }),
     );
     expect(
@@ -1314,7 +1314,7 @@ describe('Docket dispatch resource reconciliation', () => {
       s.runs.park(w, {
         run_id: claims[0]!,
         reason: 'Intentional wait',
-        waiting_on: { person: true },
+        waiting_on: { orchestrator: true },
       }),
     );
     expect(

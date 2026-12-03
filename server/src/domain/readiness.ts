@@ -23,7 +23,12 @@
  *   stored in Inbox for triage, so a producer can't skip triage by creating
  *   straight into Planning (`midflight.ts` defines "started").
  */
-import { ToolError, type ReadinessResult, type ReadinessWhy } from '@docket/shared';
+import {
+  ToolError,
+  planningSubstatusText,
+  type ReadinessResult,
+  type ReadinessWhy,
+} from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { normaliseLabel, sessionFingerprint } from './epic-producer.js';
 import { newId } from './ids.js';
@@ -32,6 +37,7 @@ import { epicStartedAt } from './midflight.js';
 import { getRun, ms, requireItem, type ItemRow } from './model.js';
 import { resolveSwitches } from './workflow-switches.js';
 import { hasDeclared } from './shared-changes.js';
+import { planningSubstatusOf } from './epic-planning.js';
 import type { WriteContext } from './write.js';
 
 /** What the reply says when a mid-flight agent create is stored in Inbox. */
@@ -59,9 +65,13 @@ export function readinessTargets(
   item: ItemRow,
   input: { readiness?: ReadinessResult | undefined; tickets?: string[] | undefined },
 ): { result: ReadinessResult; label: string; tickets: ItemRow[] } | null {
+  const invalidHere = (field: string, message: string, why: string) => {
+    const status = item.type === 'Epic' ? planningSubstatusOf(w.db, item) : undefined;
+    return invalid(field, status ? `${message} ${planningSubstatusText(status)}` : message, why);
+  };
   if (input.readiness === undefined) {
     if (input.tickets !== undefined)
-      throw invalid(
+      throw invalidHere(
         'tickets',
         'Omit tickets for a handoff note. Only a read-only readiness verifier passes tickets with readiness: pass or gaps.',
         'omit tickets, or add readiness: pass or gaps after verification',
@@ -70,7 +80,7 @@ export function readinessTargets(
   }
   const label = callerLabel(w.db, w.actor);
   if (!label) {
-    throw invalid(
+    throw invalidHere(
       'readiness',
       "A readiness result needs a label, so Docket can tell it isn't the ticket's creator. Record it with your run's run_id.",
       'needs a label',
@@ -79,7 +89,7 @@ export function readinessTargets(
   if (w.actor.session_id && w.actor.run_id) {
     const run = getRun(w.db, w.actor.run_id);
     if (!run || run.session_id !== w.actor.session_id) {
-      throw invalid(
+      throw invalidHere(
         'readiness',
         'Record the readiness result from the session that owns its run.',
         'run belongs to another session',
@@ -96,7 +106,7 @@ export function readinessTargets(
       !parent ||
       parent.session_id === w.actor.session_id
     ) {
-      throw invalid(
+      throw invalidHere(
         'readiness',
         'An epic readiness result needs a verifier child run in a different session from its producer lead.',
         'needs an independent verifier session',
@@ -105,7 +115,7 @@ export function readinessTargets(
   }
   if (input.tickets === undefined || input.tickets.length === 0) {
     if (input.tickets !== undefined)
-      throw invalid('tickets', 'Name at least one ticket, or leave tickets out.', 'empty');
+      throw invalidHere('tickets', 'Name at least one ticket, or leave tickets out.', 'empty');
     if (input.readiness === 'pass' && item.type !== 'Epic') {
       assertNoCrossEpicTicketLinks(w.db, item);
       assertDeclarations(w.db, [item]);
@@ -113,7 +123,7 @@ export function readinessTargets(
     return { result: input.readiness, label: label.slice(0, 40), tickets: [item] };
   }
   if (item.type !== 'Epic') {
-    throw invalid(
+    throw invalidHere(
       'tickets',
       `${item.id} isn't an epic. Record the result on the ticket itself, without tickets.`,
       'epic notes only',
@@ -123,7 +133,7 @@ export function readinessTargets(
   for (const id of [...new Set(input.tickets)]) {
     const t = requireItem(w.db, id);
     if (t.epic_id !== item.id) {
-      throw invalid(
+      throw invalidHere(
         'tickets',
         `${t.id} isn't in ${item.id}. Name only ${item.id}'s tickets, or record ${t.id}'s result on it.`,
         `${t.id} is outside the epic`,
@@ -133,18 +143,25 @@ export function readinessTargets(
   }
   if (input.readiness === 'pass') {
     for (const ticket of tickets) assertNoCrossEpicTicketLinks(w.db, ticket);
-    assertDeclarations(w.db, tickets);
+    assertDeclarations(w.db, tickets, item);
   }
   return { result: input.readiness, label: label.slice(0, 40), tickets };
 }
 
 /** Read only the named tickets (at most 100), never the events history. */
-function assertDeclarations(db: Db, tickets: ItemRow[]): void {
+function assertDeclarations(db: Db, tickets: ItemRow[], epic?: ItemRow): void {
   const undeclared = tickets.filter((t) => !hasDeclared(db, t.id)).map((t) => t.id);
   if (undeclared.length === 0) return;
   throw new ToolError(
     'validation',
-    `Cannot record readiness: pass: shared changes are not declared for ${undeclared.join(', ')}. Call declare_shared_changes for each ticket (or declare none), then check again.`,
+    `Cannot record readiness: pass: shared changes are not declared for ${undeclared.join(', ')}. Call declare_shared_changes for each ticket (or declare none), then check again.${
+      epic
+        ? (() => {
+            const status = planningSubstatusOf(db, epic);
+            return status ? ` ${planningSubstatusText(status)}` : '';
+          })()
+        : ''
+    }`,
     { details: { undeclared_tickets: undeclared } },
   );
 }
@@ -226,9 +243,10 @@ export function assertReadyAllowed(w: WriteContext, item: ItemRow): void {
   if (w.actor.kind !== 'agent') return;
   assertNoCrossEpicTicketLinks(w.db, item);
   if (item.type === 'Epic') {
+    const status = planningSubstatusOf(w.db, item);
     throw new ToolError(
       'ready_owner_only',
-      `Only the owner moves an epic to Ready. Leave ${item.id} in Planning for the owner's decision.`,
+      `Only the owner moves an epic to Ready. Leave ${item.id} in Planning for the owner's decision.${status ? ` ${planningSubstatusText(status)}` : ''}`,
       {
         details: {
           authority: 'owner',

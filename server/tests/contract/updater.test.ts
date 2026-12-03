@@ -231,7 +231,7 @@ describe('GET /api/updater/next (FR-027, FR-028)', () => {
       await h!.call('park_run', {
         run_id: parked.run_id,
         reason: 'Waiting on the owner',
-        waiting_on: { person: true },
+        waiting_on: {},
       }),
     );
     expect((await get('/api/updater/next')).body.request).toBeNull();

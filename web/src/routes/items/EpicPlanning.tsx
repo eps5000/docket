@@ -201,6 +201,13 @@ function PlanningBody({ data, planning }: { data: ItemDetailResponse; planning: 
   const steps = planning.steps;
   return (
     <>
+      {planning.planning_substatus && (
+        <p className="src" data-planning-substatus="">
+          <b>Planning: {planning.planning_substatus.stage.replaceAll('_', ' ')}</b>
+          {' · '}Next: {planning.planning_substatus.next_owner} ·{' '}
+          {planning.planning_substatus.next_action}
+        </p>
+      )}
       <h4 className="epicplan-h">Planning documents</h4>
       {docs.length > 0 ? (
         <DocumentList docs={docs} />
@@ -214,7 +221,7 @@ function PlanningBody({ data, planning }: { data: ItemDetailResponse; planning: 
         {steps.map((s) => (
           <li key={s.key} data-planning-step={s.key} data-step-state={s.state}>
             <span className="src">{STEP_WORDS[s.state]}:</span> <b>{s.title}</b>
-            <span className="src"> · {s.evidence}</span>
+            <span className="src"> · {s.reason ?? s.evidence}</span>
             {s.by && <span className="src"> · {s.by} working</span>}
           </li>
         ))}
