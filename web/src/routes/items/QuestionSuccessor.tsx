@@ -21,15 +21,16 @@ export function QuestionSuccessor({ itemId, questionId }: { itemId: string; ques
   const query = useQuery({
     queryKey: queryKeys.questionSuccessors(itemId, questionId),
     queryFn: () => apiClient['questionSuccessors.list']({ params: { id: questionId } }),
-    refetchInterval: (query) =>
-      query.state.data?.status === 'not_session_bound' ||
-      query.state.data?.status === 'routed_to_lead'
-        ? false
-        : 10_000,
+    refetchInterval: (query) => (query.state.data?.status === 'not_session_bound' ? false : 10_000),
     retry: false,
   });
   const view = query.data;
-  if (view?.status === 'routed_to_lead') return <span className="src">{view.note}</span>;
+  if (view?.status === 'routed_to_lead')
+    return (
+      <span className="src" role="status">
+        {view.note}
+      </span>
+    );
   if (!view || view.status !== 'lost') return null;
   const candidate = view.candidates.find((c) => c.handle === selected) ?? null;
   const submit = async () => {
