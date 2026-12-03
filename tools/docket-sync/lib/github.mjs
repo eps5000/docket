@@ -22,6 +22,8 @@ const OVERLAP_MS = 2 * 60_000;
 const MAX_RELATED = 40;
 const TITLE_MAX = 300;
 const MAX_JOB_READS = 2;
+// Revisit historical pages when the batch-title mapping rules change.
+const MAIN_BACKFILL_VERSION = 2;
 
 const FIELDS = `number title state isDraft headRefName headRefOid baseRefName author{login} mergedBy{login} createdAt updatedAt mergedAt mergeCommit{oid} body
 commits(last:1){nodes{commit{statusCheckRollup{state}}}}`;
@@ -111,14 +113,16 @@ export function toRecord(repo, pr, defaultBranch = null) {
   };
 }
 
-/** A Mergify batch PR names the work PR and carries the commit that reached main. */
+/** A Mergify batch PR names every work PR and carries the commit that reached main. */
 export function queueMain(pr, defaultBranch) {
-  const number = /^merge queue: merged #(\d+):/i.exec(pr.title ?? '')?.[1];
+  const names = /^merge queue: merged (#\d+(?:, #\d+)*):/i.exec(pr.title ?? '')?.[1];
+  const numbers = names?.split(', ').map((name) => Number(name.slice(1)));
   const sha = pr.mergeCommit?.oid;
   if (
-    !number ||
-    !Number.isSafeInteger(Number(number)) ||
-    Number(number) < 1 ||
+    !numbers?.length ||
+    numbers.length > 20 ||
+    numbers.some((number) => !Number.isSafeInteger(number) || number < 1) ||
+    new Set(numbers).size !== numbers.length ||
     pr.author?.login !== 'mergify' ||
     !/^mergify\/merge-queue\//i.test(pr.headRefName ?? '') ||
     pr.state !== 'MERGED' ||
@@ -129,7 +133,7 @@ export function queueMain(pr, defaultBranch) {
   )
     return null;
   return {
-    number: Number(number),
+    numbers,
     sha: sha.toLowerCase(),
     merged_at: pr.mergedAt,
     default_branch: defaultBranch,
@@ -152,9 +156,11 @@ function mainShaFor(record, batch) {
 
 function rememberQueueMain(mappings, batch) {
   if (!batch) return;
-  const key = String(batch.number);
-  if (!(key in mappings)) mappings[key] = batch;
-  else if (mappings[key]?.sha !== batch.sha) mappings[key] = null;
+  for (const number of batch.numbers) {
+    const key = String(number);
+    if (!(key in mappings)) mappings[key] = batch;
+    else if (mappings[key]?.sha !== batch.sha) mappings[key] = null;
+  }
 }
 
 const runStatus = (run) => {
@@ -382,13 +388,15 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
     const [owner, repoName] = repo.split('/');
     const startedAt = now();
     const priorBackfill = next.repos[repo]?.main_backfill;
-    const backfill = priorBackfill?.phase
-      ? { ...priorBackfill, mappings: { ...priorBackfill.mappings } }
-      : {
-          phase: 'map',
-          cursor: null,
-          mappings: {},
-        };
+    const backfill =
+      priorBackfill?.version === MAIN_BACKFILL_VERSION && priorBackfill.phase
+        ? { ...priorBackfill, mappings: { ...priorBackfill.mappings } }
+        : {
+            version: MAIN_BACKFILL_VERSION,
+            phase: 'map',
+            cursor: null,
+            mappings: {},
+          };
     let defaultBranch = null;
     const observe = (pr, page) => {
       if (isMergeQueue(pr)) {

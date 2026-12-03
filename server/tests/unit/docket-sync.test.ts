@@ -143,11 +143,18 @@ describe('reading GitHub', () => {
       mergeCommit: { oid: 'b'.repeat(40) },
     });
     expect(queueMain(batch, 'main')).toEqual({
-      number: 511,
+      numbers: [511],
       sha: 'b'.repeat(40),
       merged_at: '2026-11-23T11:00:00Z',
       default_branch: 'main',
     });
+    expect(
+      queueMain({ ...batch, title: 'merge queue: merged #405, #409: DKT-158 (+1 more)' }, 'main')
+        ?.numbers,
+    ).toEqual([405, 409]);
+    expect(
+      queueMain({ ...batch, title: 'merge queue: merged #405, #405: duplicate' }, 'main'),
+    ).toBeNull();
     expect(queueMain({ ...batch, author: { login: 'somebody' } }, 'main')).toBeNull();
     expect(queueMain({ ...batch, baseRefName: 'release' }, 'main')).toBeNull();
     expect(queueMain({ ...batch, state: 'OPEN' }, 'main')).toBeNull();
@@ -189,8 +196,13 @@ describe('reading GitHub', () => {
       mergedAt: '2026-11-21T11:00:03Z',
       mergeCommit: { oid: 'a'.repeat(40) }, // Mergify's draft, not main
     });
+    const otherWork = prNode(512, {
+      ...work,
+      number: 512,
+      title: 'DKT-232: another item in the batch',
+    });
     const batch = prNode(516, {
-      title: 'merge queue: merged #511: DKT-231: retire decisions',
+      title: 'merge queue: merged #511, #512: DKT-231: retire decisions (+1 more)',
       author: { login: 'mergify' },
       headRefName: 'mergify/merge-queue/abc',
       state: 'MERGED',
@@ -212,13 +224,23 @@ describe('reading GitHub', () => {
       if (query.includes('states:OPEN')) return mainPage([]);
       const number = vars.cursor ? Number(vars.cursor.slice('page-'.length)) : 1;
       return mainPage(
-        number === 1 ? [work] : number === 7 ? [batch] : [],
+        number === 1 ? [work, otherWork] : number === 7 ? [batch] : [],
         number < 7 ? `page-${number + 1}` : undefined,
       );
     });
-    const prior = { repos: { 'acme/web': { since: '2026-11-23T11:30:00Z' } } };
+    // An installation that finished the single-PR backfill must revisit old
+    // pages to discover both members of an older Mergify batch.
+    const prior = {
+      repos: {
+        'acme/web': {
+          since: '2026-11-23T11:30:00Z',
+          main_backfill: { phase: 'done', cursor: null, mappings: {} },
+        },
+      },
+    };
     const partial = await collect(gh, prior);
     expect(partial.state.repos['acme/web'].main_backfill).toMatchObject({
+      version: 2,
       phase: 'map',
       cursor: 'page-7',
     });
@@ -236,6 +258,9 @@ describe('reading GitHub', () => {
       merged_sha: 'b'.repeat(40),
       base_branch: 'main',
       default_branch: 'main',
+    });
+    expect(applied.records.find((r: { key: string }) => r.key === 'acme/web#512')).toMatchObject({
+      merged_sha: 'b'.repeat(40),
     });
     expect(applied.records.some((r: { key: string }) => r.key === 'acme/web#516')).toBe(false);
     expect(applied.state.repos['acme/web'].main_backfill.phase).toBe('apply');
