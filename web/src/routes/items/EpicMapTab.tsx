@@ -75,9 +75,14 @@ export function EpicMapTab({ data }: { data: ItemDetailResponse }) {
           <ul>
             {data.cross_epic_links.map((link) => (
               <li key={link.link_id}>
-                <Link to={paths.item(link.from)}>{link.from}</Link> in {link.from_epic} blocks{' '}
-                <Link to={paths.item(link.to)}>{link.to}</Link> in {link.to_epic}. Link the epics,
-                or move the tickets into the same epic.
+                <Link to={paths.item(link.from)} style={{ textDecoration: 'underline' }}>
+                  {link.from}
+                </Link>{' '}
+                in {link.from_epic} blocks{' '}
+                <Link to={paths.item(link.to)} style={{ textDecoration: 'underline' }}>
+                  {link.to}
+                </Link>{' '}
+                in {link.to_epic}. Link the epics, or move the tickets into the same epic.
               </li>
             ))}
           </ul>

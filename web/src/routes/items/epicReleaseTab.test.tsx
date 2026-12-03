@@ -478,7 +478,9 @@ describe('epic Release tab', () => {
     );
     expect(screen.getByText('Ticket links across epics')).toBeTruthy();
     expect(screen.getByText(/Link the epics, or move the tickets into the same epic/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'TST-8' }).getAttribute('href')).toBe('/items/TST-8');
+    const ticketLink = screen.getByRole('link', { name: 'TST-8' });
+    expect(ticketLink.getAttribute('href')).toBe('/items/TST-8');
+    expect(ticketLink.style.textDecoration).toBe('underline');
   });
 
   it('labels after-review checks in the Checklist too', () => {
