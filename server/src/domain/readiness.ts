@@ -151,7 +151,7 @@ export function recordReadiness(
   }
 }
 
-function assertNoCrossEpicTicketLinks(db: Db, ticket: ItemRow): void {
+export function assertNoCrossEpicTicketLinks(db: Db, ticket: ItemRow): void {
   if (!ticket.epic_id || ticket.type === 'Epic') return;
   const link = crossEpicTicketLinks(db, { epic: ticket.epic_id }).find(
     (row) => row.from === ticket.id || row.to === ticket.id,

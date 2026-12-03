@@ -143,6 +143,8 @@ export interface PlannedLink {
   from: string;
   to: string;
   type: 'blocks' | 'relates';
+  /** Why a Jira dependency was imported without blocking across epics. */
+  reason?: string;
   /** The Jira link type names folded into this link. */
   jira_types: string[];
 }

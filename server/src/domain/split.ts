@@ -25,7 +25,8 @@
  *   `item.split`, which undo applies first, so the new ticket is deleted only
  *   after everything it took has gone back.
  *
- * It adds no gate: a split never blocks a claim, queue or delivery.
+ * A legacy cross-epic ticket blocker stays on the original during a split.
+ * Splitting it alone is refused; a split of other work warns and continues.
  */
 import {
   ToolError,
@@ -251,6 +252,19 @@ export function splitItem(
         }
       }
       return { row, copy: a.copy === true };
+    })
+    .filter(({ row }) => {
+      const blocker = requireItem(w.db, row.from_id);
+      const crosses =
+        blocker.type !== 'Epic' &&
+        blocker.epic_id &&
+        source.epic_id &&
+        blocker.epic_id !== source.epic_id;
+      if (!crosses) return true;
+      w.warn(
+        `${row.from_id} blocks ${source.id} across epics; that legacy link stays on the original. Link the epics, or move the related ticket into the same epic.`,
+      );
+      return false;
     });
   const parts = also
     .filter((a) => a.kind === 'part')
@@ -270,6 +284,12 @@ export function splitItem(
       if (!a.copy) assertStepMovable(w, row, lead);
       return { row, copy: a.copy === true };
     });
+  if (moved.length + copied.length + blockers.length + parts.length + steps.length === 0) {
+    throw invalid(
+      'also',
+      'Only a cross-epic ticket blocker was selected. Leave it on the original and split another part of the work.',
+    );
+  }
 
   // ---- The new ticket ----
   const who = callerName(w.db, w.actor);

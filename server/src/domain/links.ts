@@ -232,6 +232,51 @@ export function assertCrossEpicTicketBoundary(
   );
 }
 
+/** Refuse a move that would create invalid ticket blockers from formerly valid links. */
+export function assertTicketMoveKeepsEpicBoundary(
+  db: Db,
+  item: { id: string; type: string; epic_id: string | null },
+  nextEpic: string | null,
+): void {
+  if (item.type === 'Epic' || !nextEpic || nextEpic === item.epic_id) return;
+  const links = db.sqlite
+    .prepare(
+      `SELECT l.id AS link_id, l.from_id AS "from", l.to_id AS "to",
+              other.type AS other_type, other.epic_id AS other_epic
+       FROM links l JOIN items other ON other.id = CASE WHEN l.from_id = ? THEN l.to_id ELSE l.from_id END
+       WHERE l.type = 'blocks' AND (l.from_id = ? OR l.to_id = ?)
+       ORDER BY l.from_id, l.to_id`,
+    )
+    .all(item.id, item.id, item.id) as {
+    link_id: string;
+    from: string;
+    to: string;
+    other_type: string;
+    other_epic: string | null;
+  }[];
+  const crossing = links
+    .filter(
+      (link) =>
+        link.other_type !== 'Epic' &&
+        link.other_epic &&
+        link.other_epic !== nextEpic &&
+        (!item.epic_id || item.epic_id === link.other_epic),
+    )
+    .map((link) => ({
+      link_id: link.link_id,
+      from: link.from,
+      to: link.to,
+      from_epic: link.from === item.id ? nextEpic : link.other_epic!,
+      to_epic: link.to === item.id ? nextEpic : link.other_epic!,
+    }));
+  if (crossing.length === 0) return;
+  throw new ToolError(
+    'validation',
+    `Moving ${item.id} to ${nextEpic} would cross epic boundaries: ${crossing.map((link) => `${link.from} (${link.from_epic}) blocks ${link.to} (${link.to_epic})`).join('; ')}; link the epics instead, or move the related ticket into the same epic too.`,
+    { details: { links: crossing, ways_forward: ['link_epics', 'move_related_ticket'] } },
+  );
+}
+
 /** Legacy links can predate the gate. Keep them visible until a producer fixes the boundary. */
 export function crossEpicTicketLinks(
   db: Db,

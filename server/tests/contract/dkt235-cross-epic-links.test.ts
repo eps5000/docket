@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { readContext } from '../../src/domain/contracts.js';
-import { SYSTEM_ACTOR } from '../../src/domain/write.js';
+import { OWNER_ACTOR, SYSTEM_ACTOR } from '../../src/domain/write.js';
+import { commitPlan } from '../../src/import/jira/commit.js';
+import { mapSnapshot } from '../../src/import/jira/mapper.js';
+import { buildReport } from '../../src/import/jira/report.js';
 import { expectOk, expectValidation, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness | undefined;
@@ -20,6 +23,14 @@ async function create(type: string, epic?: string): Promise<string> {
     }),
   );
   return (result.structured.item as { id: string }).id;
+}
+
+function version(id: string): number {
+  return (
+    h!.server.runtime.db.sqlite.prepare('SELECT version FROM items WHERE id = ?').get(id) as {
+      version: number;
+    }
+  ).version;
 }
 
 describe('DKT-235 cross-epic ticket dependency rule', () => {
@@ -131,5 +142,154 @@ describe('DKT-235 cross-epic ticket dependency rule', () => {
         h.b,
       ),
     );
+    const ready = expectValidation(
+      await h.call('set_status', { id: from, status: 'ready', run_id: producer }),
+    );
+    expect(ready.message).toContain('cross-epic ticket dependency');
+    expect(ready.message).toContain(a);
+    expect(ready.message).toContain(b);
+  });
+
+  it('refuses a ticket move that would turn a valid blocker into a cross-epic link', async () => {
+    h = await startHarness();
+    const a = await create('Epic');
+    const b = await create('Epic');
+    const from = await create('Task', a);
+    const other = await create('Task', a);
+    const to = await create('Task', a);
+    const link = expectOk(await h.call('link_items', { from, to, type: 'blocks' }));
+    const second = expectOk(await h.call('link_items', { from: other, to, type: 'blocks' }));
+
+    const refused = expectValidation(
+      await h.call('update_item', { id: to, expected_version: version(to), epic: b }),
+    );
+    expect(refused.message).toContain(from);
+    expect(refused.message).toContain(other);
+    expect(refused.message).toContain(to);
+    expect(refused.message).toContain(a);
+    expect(refused.message).toContain(b);
+    expect(refused.message).toContain('link the epics');
+    expect(refused.message).toContain('move the related ticket');
+    expect(refused.details).toMatchObject({
+      links: [{ link_id: link.structured.link_id }, { link_id: second.structured.link_id }],
+    });
+    expect(
+      (
+        h.server.runtime.db.sqlite.prepare('SELECT epic_id FROM items WHERE id = ?').get(to) as {
+          epic_id: string;
+        }
+      ).epic_id,
+    ).toBe(a);
+  });
+
+  it('maps a Jira ticket blocker across epics to flagged relates with a reason', async () => {
+    h = await startHarness();
+    const issue = (id: string, type: string, parent?: string, outward?: string) => ({
+      id,
+      key: `JX-${id}`,
+      fields: {
+        summary: `${type} ${id}`,
+        issuetype: { name: type },
+        status: { name: 'To Do', statusCategory: { key: 'new' } },
+        ...(parent ? { parent: { key: parent } } : {}),
+        ...(outward
+          ? {
+              issuelinks: [
+                { id: 'jira-link-1', type: { name: 'Blocks' }, outwardIssue: { key: outward } },
+              ],
+            }
+          : {}),
+      },
+    });
+    const plan = mapSnapshot({
+      site: 'https://jira.example.test',
+      project: { key: 'JX', name: 'Jira cross-epic fixture' },
+      fields: [],
+      issues: [
+        issue('1', 'Epic'),
+        issue('2', 'Epic'),
+        issue('3', 'Task', 'JX-1', 'JX-4'),
+        issue('4', 'Task', 'JX-2'),
+      ],
+      comments: {},
+    });
+    expect(plan.links).toEqual([
+      expect.objectContaining({
+        from: 'JX-3',
+        to: 'JX-4',
+        type: 'relates',
+        reason: 'cross-epic dependency from Jira; reshape as an epic dependency',
+      }),
+    ]);
+    expect(plan.outcomes.find((row) => row.key === 'JX-3')?.reasons.join(' ')).toContain(
+      'cross-epic',
+    );
+    const { result } = h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'test.jira_import', args: {} },
+      (w) =>
+        commitPlan(w, {
+          import_id: 'imp_dkt235',
+          site: 'https://jira.example.test',
+          plan,
+          report: buildReport(plan),
+          target: { kind: 'new', key: 'JX', name: 'Jira cross-epic fixture' },
+          docsDir: h!.server.runtime.config.paths.docs,
+          documents: h!.server.runtime.services.documents,
+          known: [],
+        }),
+    );
+    const link = h.server.runtime.db.sqlite
+      .prepare('SELECT type, reason FROM links WHERE from_id = ? AND to_id = ?')
+      .get(result.ids.get('JX-3'), result.ids.get('JX-4')) as {
+      type: string;
+      reason: string | null;
+    };
+    expect(link).toEqual({
+      type: 'relates',
+      reason: 'cross-epic dependency from Jira; reshape as an epic dependency',
+    });
+  });
+
+  it('keeps a legacy cross-epic blocker on the original when splitting', async () => {
+    h = await startHarness();
+    const a = await create('Epic');
+    const b = await create('Epic');
+    const from = await create('Task', a);
+    const source = expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Task',
+        title: 'Legacy split source',
+        epic: a,
+        status: 'planning',
+        acceptance: ['Keep original work', 'Move part of work'],
+      }),
+    ).structured.item as { id: string };
+    const link = expectOk(await h.call('link_items', { from, to: source.id, type: 'blocks' }));
+    h.server.runtime.db.sqlite.prepare('UPDATE items SET epic_id = ? WHERE id = ?').run(b, from);
+
+    const split = expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Task',
+        title: 'Safe split part',
+        split_from: {
+          id: source.id,
+          expected_version: version(source.id),
+          move: [2],
+          relation: 'none',
+          also: [{ kind: 'blocker', id: from, copy: true }],
+        },
+      }),
+    ).structured.item as { id: string };
+    const rows = h.server.runtime.db.sqlite
+      .prepare("SELECT id, to_id FROM links WHERE from_id = ? AND type = 'blocks'")
+      .all(from) as { id: string; to_id: string }[];
+    expect(rows).toEqual([{ id: link.structured.link_id, to_id: source.id }]);
+    expect(rows.some((row) => row.to_id === split.id)).toBe(false);
+    const read = readContext(h.server.runtime.db, SYSTEM_ACTOR, new Date());
+    expect(
+      h.server.runtime.services.views.itemDetail(read, { id: a }).cross_epic_links,
+    ).toHaveLength(1);
   });
 });

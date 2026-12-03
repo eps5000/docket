@@ -190,6 +190,7 @@ export function commitPlan(w: WriteContext, input: CommitInput): CommitResult {
       from_id: from,
       to_id: to,
       type: link.type,
+      reason: link.reason ?? null,
       created_by: 'owner',
     });
     w.event({
