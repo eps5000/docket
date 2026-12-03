@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { epicPlanningOf } from '../../src/domain/epic-planning.js';
+import { readContext } from '../../src/domain/contracts.js';
 import type { ItemRow } from '../../src/domain/model.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
 import {
   expectOk,
   expectToolError,
@@ -45,6 +47,12 @@ const verifierOn = async (epic: string) => {
     ),
   ).structured.run_id as string;
 };
+const readyAction = (epic: string) =>
+  h.server.runtime.services.views
+    .needsYou(readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()), {
+      scope: 'RCP',
+    })
+    .owner_actions?.find((action) => action.sources.includes(`epic-planning:${epic}`));
 
 describe('DKT-238 declaration before readiness', () => {
   it('refuses a pass naming every undeclared ticket and accepts explicit none', async () => {
@@ -120,6 +128,28 @@ describe('DKT-238 declaration before readiness', () => {
     expect(failed.details).toMatchObject({ undeclared_tickets: [id] });
   });
 
+  it('does not let an epic declaration stand in for its child ticket', async () => {
+    const epic = await create('Epic');
+    const child = await create('Task', { epic });
+    expectOk(await h.call('declare_shared_changes', { id: epic, none: true }));
+    const run_id = await verifierOn(epic);
+    const failed = expectToolError(
+      await h.call(
+        'add_note',
+        {
+          id: epic,
+          text: 'Child checked.',
+          readiness: 'pass',
+          tickets: [child],
+          run_id,
+        },
+        h.b,
+      ),
+      'validation',
+    );
+    expect(failed.details).toMatchObject({ undeclared_tickets: [child] });
+  });
+
   it('keeps Ticket breakdown incomplete and lists the undeclared ticket in the panel evidence', async () => {
     const epic = await create('Epic', { shared: 'none' });
     for (const name of ['spec.md', 'plan.md'])
@@ -143,6 +173,40 @@ describe('DKT-238 declaration before readiness', () => {
     });
     expectOk(await h.call('declare_shared_changes', { id, none: true }));
     expect(planning()).toMatchObject({ state: 'done', evidence: '1 shaped ticket' });
+  });
+
+  it('holds the owner Planning action until a legacy Ready ticket declares and passes', async () => {
+    const epic = await create('Epic', { shared: 'none' });
+    for (const name of ['spec.md', 'plan.md'])
+      expectOk(
+        await h.call('put_document', {
+          item_id: epic,
+          name,
+          kind: 'planning',
+          content_text: `# ${name}`,
+        }),
+      );
+    const child = await create('Task', { epic });
+    // Simulate an old Ready ticket that predates the declaration gate.
+    h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(child);
+    expect(readyAction(epic)).toBeUndefined();
+    expectOk(await h.call('declare_shared_changes', { id: child, none: true }));
+    expect(readyAction(epic)).toBeUndefined();
+    const run_id = await verifierOn(epic);
+    expectOk(
+      await h.call(
+        'add_note',
+        {
+          id: epic,
+          text: 'Current planning checked.',
+          readiness: 'pass',
+          tickets: [child],
+          run_id,
+        },
+        h.b,
+      ),
+    );
+    expect(readyAction(epic)).toMatchObject({ item_id: epic, kind: 'review' });
   });
 
   it('puts the declaration call in get_context as the next shaping step within the small budget', async () => {
