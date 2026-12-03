@@ -32,6 +32,7 @@ import {
 import { sessionFingerprint, setEpicProducer } from './epic-producer.js';
 import { LEASE_EXPIRED_SUMMARY, assertNoItemsLeft, recordExit } from './exit-reports.js';
 import { allocateItemId, newId } from './ids.js';
+import { assertCrossEpicTicketBoundary, assertTicketMoveKeepsEpicBoundary } from './links.js';
 import {
   assertAcceptanceKept,
   moveAcceptance,
@@ -106,7 +107,7 @@ import {
 import { typeInfoOf } from './ticket-types.js';
 import { clearShaping, markIfUnshaped, ownerShapingRequest } from './shaping.js';
 import { assertEpicTriaged, setMidflightReason } from './midflight.js';
-import { assertReadyAllowed, midflightStatus } from './readiness.js';
+import { assertNoCrossEpicTicketLinks, assertReadyAllowed, midflightStatus } from './readiness.js';
 import { assertEpicPlanningReady } from './epic-planning.js';
 import { setPostmortem } from './postmortem.js';
 import { endChildrenForPlanningReset, endLeadForOwner } from './runs.js';
@@ -614,6 +615,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       });
       if (alias) w.warn(aliasNote(alias, id));
       for (const blocker of blockers) {
+        assertCrossEpicTicketBoundary(requireItem(w.db, blocker), requireItem(w.db, id));
         checkReleaseLink(w.db, blocker, id);
         const linkId = newId('lnk', ms(w.now));
         w.insert('links', {
@@ -673,6 +675,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
             project: before.project_key,
             type: before.type,
           });
+        assertTicketMoveKeepsEpicBoundary(w.db, before, input.epic);
         field('epic_id', input.epic);
       }
       if (input.effort !== undefined) field('effort', input.effort);
@@ -1019,6 +1022,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         // DKT-148: the owner's epic Ready decision precedes ticket gap handling.
         if (item.type === 'Epic') assertReadyAllowed(w, item);
         if (item.type === 'Epic') assertEpicPlanningReady(w, item);
+        if (item.type !== 'Epic' && w.actor.kind === 'agent')
+          assertNoCrossEpicTicketLinks(w.db, item);
         assertReadyGate(w.db, item);
         // Decision 58: open known gaps need the owner's approval; the refusal asks for it.
         if (w.actor.kind !== 'owner') assertGapsApproved(w, item);

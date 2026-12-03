@@ -17,6 +17,7 @@ You are read-only. Change no ticket, document, check, link or status. Report to 
 - Human review only for what the owner does personally.
 - Shared changes declared.
 - Links real, with the right `satisfied_when`.
+- No `blocks` link to a ticket in another epic. Link the epics instead, or move the tickets into the same epic; report an existing link as a blocking gap for each affected ticket.
 - Planning outputs present for its type.
 - Within about 1-2 hours or a 1,500-line PR.
 - No open owner question.

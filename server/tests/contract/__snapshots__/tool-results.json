@@ -6062,6 +6062,50 @@
         ],
         "additionalProperties": false
       },
+      "cross_epic_links": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "link_id": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "from_epic": {
+                  "type": "string"
+                },
+                "to_epic": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "link_id",
+                "from",
+                "to",
+                "from_epic",
+                "to_epic"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "total",
+          "rows"
+        ],
+        "additionalProperties": false
+      },
       "unshaped_epics": {
         "type": "object",
         "properties": {

@@ -28,6 +28,7 @@ import { pausedForCoordinators, projectPause } from './project-pause.js';
 import { WaitReader, digestWait } from './wait.js';
 import { waitKindsOf } from './wait-kind.js';
 import { unshapedByEpic } from './epic-readiness.js';
+import { crossEpicTicketLinks } from './links.js';
 import { inferredTypeCount } from './ticket-types.js';
 import { releaseDetails } from './release.js';
 import { openPartialExits } from './exit-reports.js';
@@ -658,6 +659,9 @@ export function createDigestService(deps: ServiceDeps): DigestService {
           note: x.request.note,
           ...(x.request.picked_up_by ? { picked_up_by: x.request.picked_up_by } : {}),
         }));
+      const crossEpic = crossEpicTicketLinks(r.db, { project: input.project }).filter(
+        (x) => since === null || keep(x.from) || keep(x.to) || keep(x.from_epic) || keep(x.to_epic),
+      );
       const update =
         since === null
           ? deps.services().installs.updateNoticeFor(r, { project: input.project })
@@ -686,6 +690,9 @@ export function createDigestService(deps: ServiceDeps): DigestService {
           : {}),
         ...(planning.length > 0
           ? { planning_requested: section(planning, DIGEST_CAPS.planning_requested) }
+          : {}),
+        ...(crossEpic.length > 0
+          ? { cross_epic_links: section(crossEpic, DIGEST_CAPS.cross_epic_links) }
           : {}),
         ...(untriaged.length > 0
           ? { untriaged_epics: section(untriaged, DIGEST_CAPS.untriaged_epics) }

@@ -267,6 +267,16 @@ async function onboardRepo(opts: { ask: boolean }): Promise<Report> {
         ids.set(task.path, found);
         continue;
       }
+      const localBlockers: string[] = [];
+      const epicBlockers = new Set<string>();
+      for (const dep of task.deps) {
+        const blocker = ids.get(dep)!;
+        const row = h.server.runtime.db.sqlite
+          .prepare('SELECT epic_id FROM items WHERE id = ?')
+          .get(blocker) as { epic_id: string | null };
+        if (row.epic_id && row.epic_id !== epic) epicBlockers.add(row.epic_id);
+        else localBlockers.push(blocker);
+      }
       const created = (
         await ok<{ item: { id: string } }>('create_item', {
           project: KEY,
@@ -276,10 +286,13 @@ async function onboardRepo(opts: { ask: boolean }): Promise<Report> {
           status: 'planning',
           acceptance: [task.acceptance],
           description_md: `From the ${spec.title} tasks.\n\nSource: ${task.path}`,
-          blocked_by: task.deps.map((d) => ids.get(d)!),
+          blocked_by: localBlockers,
           idempotency_key: `task-${task.path}-${report.session_id}`,
         })
       ).item.id;
+      for (const blockerEpic of epicBlockers) {
+        await ok('link_items', { from: blockerEpic, to: epic, type: 'blocks' });
+      }
       ids.set(task.path, created);
       report.created.push(created);
     }
@@ -422,7 +435,8 @@ describe('SC-018: onboarding a Spec Kit repo after a Jira import', () => {
       const [now] = all<{ status: string }>('SELECT status FROM items WHERE id = ?', i.id);
       expect(now!.status, i.id).toBe(i.status);
     }
-    // Dependencies: 3-D Secure waits on the sandbox (TL-3); the receipt send on three blockers.
+    // Dependencies: 3-D Secure waits on the sandbox (TL-3); the receipt send has two
+    // blockers in its epic, while the checkout dependency links the two epics.
     const blockers = (title: string) =>
       all<{ from_id: string }>(
         `SELECT l.from_id FROM links l JOIN items i ON i.id = l.to_id
@@ -431,7 +445,14 @@ describe('SC-018: onboarding a Spec Kit repo after a Jira import', () => {
         KEY,
       ).map((l) => l.from_id);
     expect(blockers('Handle 3-D Secure challenges')).toEqual([byJira.get('TL-3')!.id]);
-    expect(blockers('Send the receipt after payment')).toHaveLength(3);
+    expect(blockers('Send the receipt after payment')).toHaveLength(2);
+    expect(
+      all<{ from_id: string; to_id: string }>(
+        `SELECT from_id, to_id FROM links WHERE type = 'blocks' AND from_id = ? AND to_id = ?`,
+        byJira.get('TL-1')!.id,
+        first.created.find((id) => created.some((row) => row.id === id && row.type === 'Epic'))!,
+      ),
+    ).toHaveLength(1);
 
     // No duplicate titles or Jira keys in the project.
     const dupes = () =>

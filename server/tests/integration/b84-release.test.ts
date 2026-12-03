@@ -477,7 +477,7 @@ describe('it depends on everything else in the epic, automatically', () => {
     expect(detail.release_hold).toEqual({ epic, left: 2, waiting_on: [a, b], open_bugs: [] });
   });
 
-  it('links between a Release and its own epic are refused both ways; another epic may wait on it', () => {
+  it('links between a Release and its own epic are refused both ways; another epic waits on the epic', () => {
     const { epic, release } = epicWithRelease();
     const a = create('Implementation', { epic, status: 'ready' });
     const into = d.fails(
@@ -493,9 +493,8 @@ describe('it depends on everything else in the epic, automatically', () => {
     );
     expect(out.message).toContain('nothing inside the epic depends on it');
     const next = create('Epic', { status: 'ready' });
-    const later = create('Implementation', { epic: next, status: 'ready' });
-    d.write(planner, (w, s) => s.links.link(w, { from: release, to: later, type: 'blocks' }));
-    expect(blockers(later)).toEqual([release]);
+    d.write(planner, (w, s) => s.links.link(w, { from: epic, to: next, type: 'blocks' }));
+    expect(blockers(next)).toEqual([epic]);
   });
 });
 

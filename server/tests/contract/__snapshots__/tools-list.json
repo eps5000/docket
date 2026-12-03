@@ -732,6 +732,9 @@
             "planning_requested": {
               "type": "object"
             },
+            "cross_epic_links": {
+              "type": "object"
+            },
             "unshaped_epics": {
               "type": "object"
             },

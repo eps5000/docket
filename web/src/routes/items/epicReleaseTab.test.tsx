@@ -460,6 +460,29 @@ describe('epic Release tab', () => {
     expect(document.querySelector('[data-pid="TST-30"]')).toBeTruthy();
   });
 
+  it('names existing ticket links across epics and the two ways forward', () => {
+    show(
+      <EpicMapTab
+        data={epic({
+          cross_epic_links: [
+            {
+              link_id: 'link-1',
+              from: 'TST-2',
+              to: 'TST-8',
+              from_epic: 'TST-1',
+              to_epic: 'TST-7',
+            },
+          ],
+        })}
+      />,
+    );
+    expect(screen.getByText('Ticket links across epics')).toBeTruthy();
+    expect(screen.getByText(/Link the epics, or move the tickets into the same epic/)).toBeTruthy();
+    const ticketLink = screen.getByRole('link', { name: 'TST-8' });
+    expect(ticketLink.getAttribute('href')).toBe('/items/TST-8');
+    expect(ticketLink.style.textDecoration).toBe('underline');
+  });
+
   it('labels after-review checks in the Checklist too', () => {
     show(<AgentReviewSection kind="epic" data={epic()} />);
     expect(screen.getByText('· after your review')).toBeTruthy();

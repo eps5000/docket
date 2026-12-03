@@ -541,7 +541,6 @@ export function mapSnapshot(snapshot: JiraSnapshot, opts: MapOptions = {}): Impo
       if (!from || !to || from === to) continue;
       const name = str(link.type?.name) || 'Link';
       const blocks = name.toLowerCase() === 'blocks';
-      const type = blocks ? 'blocks' : 'relates';
       const fromOk = asItem(from);
       const toOk = asItem(to);
       if (!fromOk || !toOk) {
@@ -567,9 +566,26 @@ export function mapSnapshot(snapshot: JiraSnapshot, opts: MapOptions = {}): Impo
         }
         continue;
       }
-      const lossy = !blocks && name.toLowerCase() !== 'relates';
+      const importedEpic = (key: string): string | null => {
+        const issue = byKey.get(key)!;
+        const parent = parentKey(issue);
+        return !isEpic(issue) && parent && asItem(parent) && isEpic(byKey.get(parent)!)
+          ? parent
+          : null;
+      };
+      const fromEpic = importedEpic(from);
+      const toEpic = importedEpic(to);
+      const crossEpic = blocks && fromEpic !== null && toEpic !== null && fromEpic !== toEpic;
+      const type = blocks && !crossEpic ? 'blocks' : 'relates';
+      const reason = crossEpic
+        ? 'cross-epic dependency from Jira; reshape as an epic dependency'
+        : undefined;
+      const lossy = crossEpic || (!blocks && name.toLowerCase() !== 'relates');
       row('link', `Link: ${name}`, type, lossy);
-      if (lossy) {
+      if (crossEpic) {
+        note(from, `cross-epic link to ${to} imported as relates; reshape as an epic dependency`);
+        note(to, `cross-epic link from ${from} imported as relates; reshape as an epic dependency`);
+      } else if (lossy) {
         const phrase = str(link.type?.outward) || name.toLowerCase();
         footer(from, `${phrase} ${to}`);
         note(from, `link ${name} to ${to} imported as relates`);
@@ -578,8 +594,9 @@ export function mapSnapshot(snapshot: JiraSnapshot, opts: MapOptions = {}): Impo
       const existing = planned.get(k);
       if (existing) {
         if (!existing.jira_types.includes(name)) existing.jira_types.push(name);
+        if (reason) existing.reason = reason;
       } else {
-        planned.set(k, { from, to, type, jira_types: [name] });
+        planned.set(k, { from, to, type, jira_types: [name], ...(reason ? { reason } : {}) });
       }
     }
   }
