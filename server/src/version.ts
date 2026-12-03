@@ -27,3 +27,19 @@ export function readAppVersion(
 }
 
 export const APP_VERSION = readAppVersion();
+
+/** Exact commit baked into the running image. An absent manifest leaves retirement waiting. */
+export function readAppCommit(
+  file: URL = new URL('../../release.json', import.meta.url),
+): string | null {
+  try {
+    const { commit } = JSON.parse(readFileSync(file, 'utf8')) as { commit?: unknown };
+    return typeof commit === 'string' && /^[0-9a-f]{40}$/i.test(commit)
+      ? commit.toLowerCase()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export const APP_COMMIT = readAppCommit();

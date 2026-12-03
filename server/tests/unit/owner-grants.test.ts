@@ -69,6 +69,32 @@ const action = {
 };
 
 describe('typed owner grants', () => {
+  it('keeps an owner grant valid when its decision only gains a building ticket', () => {
+    const decision = d.write(OWNER_ACTOR, (w, s) =>
+      s.decisions.publish(w, {
+        project: 'RCP',
+        scope: { kind: 'item', id: 'RCP-17' },
+        title: 'Temporary install choice',
+        decision: 'The synthetic install may run once in test.',
+      }),
+    );
+    grant({
+      source_kind: 'decision',
+      source_ref: decision.id,
+      source_event_seq: decision.source_event_seq!,
+      source_version: decision.version,
+    });
+    expect(evaluateGrant(d.read(), action).kind).toBe('covered');
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.decisions.setBuild(w, {
+        decision_id: decision.id,
+        building_ticket_id: 'RCP-17',
+        build_kind: 'agent_file',
+      }),
+    );
+    expect(evaluateGrant(d.read(), action).kind).toBe('covered');
+  });
+
   it('records only an owner-listed choice under a current reservation without private text', () => {
     const ownerGrant = grant({ delegated_choices: ['scratch-layout'] });
     const agent = d.agent('claude');

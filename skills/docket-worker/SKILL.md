@@ -68,7 +68,7 @@ Skip `whoami`: `claim_lead` returns your lease's expiry. Then, only if needed: `
 - **Stay live.** Any call with `run_id` renews your lease. In a long stretch with nothing to record, send `heartbeat { run_id, note }`, well inside `stale_after_s`. Pausing with uncommitted changes? `heartbeat { workspace: { dirty: true } }` first.
 - **Started something long-lived** (a dev server, session, container, temp directory or held port)? Declare it with `heartbeat { resources_started: [{ kind, label, locator }] }` and keep the `rsc_…` IDs.
 - **Something the owner should know?** `add_note`, in one or two sentences.
-- **Decisions.** Follow those `get_context` gave you; owner decisions are authoritative. A convention others must follow: `publish_decision`, scoped narrowly. To challenge an owner decision, use `ask_owner`.
+- **Decisions.** Follow active `get_context` decisions; owner decisions are authoritative. Publish shared conventions narrowly, and name the building ticket for a temporary product decision. Challenge an owner decision with `ask_owner`.
 
 ## 4. When you can't carry on
 

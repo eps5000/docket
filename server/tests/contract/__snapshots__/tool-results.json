@@ -2576,6 +2576,7 @@
                     "commit.reported",
                     "artifact.linked",
                     "decision.published",
+                    "decision.build_linked",
                     "decision.confirmed",
                     "decision.superseded",
                     "decision.withdrawn",
@@ -2944,7 +2945,50 @@
                   "enum": [
                     "active",
                     "superseded",
-                    "withdrawn"
+                    "withdrawn",
+                    "retired"
+                  ]
+                },
+                "building_ticket_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "build_kind": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "code",
+                        "agent_file"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "build_state": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "waiting_for_ticket",
+                        "waiting_for_deploy",
+                        "waiting_for_approval",
+                        "retired"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "retired_by": {
+                  "type": [
+                    "string",
+                    "null"
                   ]
                 },
                 "supersedes_id": {
@@ -5133,6 +5177,7 @@
                 "commit.reported",
                 "artifact.linked",
                 "decision.published",
+                "decision.build_linked",
                 "decision.confirmed",
                 "decision.superseded",
                 "decision.withdrawn",
@@ -9197,6 +9242,7 @@
               "commit.reported",
               "artifact.linked",
               "decision.published",
+              "decision.build_linked",
               "decision.confirmed",
               "decision.superseded",
               "decision.withdrawn",
@@ -10389,7 +10435,241 @@
             "enum": [
               "active",
               "superseded",
-              "withdrawn"
+              "withdrawn",
+              "retired"
+            ]
+          },
+          "building_ticket_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "build_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "code",
+                  "agent_file"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "build_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "waiting_for_ticket",
+                  "waiting_for_deploy",
+                  "waiting_for_approval",
+                  "retired"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retired_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "supersedes_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "superseded_by_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "confirmed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "source_event_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provenance": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "relayed"
+            ]
+          },
+          "relayed_from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "project",
+          "scope",
+          "title",
+          "decision_md",
+          "rationale_md",
+          "authority",
+          "author",
+          "status",
+          "supersedes_id",
+          "superseded_by_id",
+          "created_at",
+          "confirmed_at",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "replayed": {
+        "type": "boolean"
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "decision"
+    ],
+    "additionalProperties": false
+  },
+  "set_decision_build": {
+    "type": "object",
+    "properties": {
+      "decision": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "project",
+                  "epic",
+                  "label",
+                  "item"
+                ]
+              },
+              "id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          "title": {
+            "type": "string"
+          },
+          "decision_md": {
+            "type": "string"
+          },
+          "rationale_md": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "authority": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "agent"
+            ]
+          },
+          "author": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "superseded",
+              "withdrawn",
+              "retired"
+            ]
+          },
+          "building_ticket_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "build_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "code",
+                  "agent_file"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "build_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "waiting_for_ticket",
+                  "waiting_for_deploy",
+                  "waiting_for_approval",
+                  "retired"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retired_by": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "supersedes_id": {
@@ -10539,7 +10819,50 @@
               "enum": [
                 "active",
                 "superseded",
-                "withdrawn"
+                "withdrawn",
+                "retired"
+              ]
+            },
+            "building_ticket_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "build_kind": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "code",
+                    "agent_file"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "build_state": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "waiting_for_ticket",
+                    "waiting_for_deploy",
+                    "waiting_for_approval",
+                    "retired"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "retired_by": {
+              "type": [
+                "string",
+                "null"
               ]
             },
             "supersedes_id": {
@@ -10686,7 +11009,50 @@
             "enum": [
               "active",
               "superseded",
-              "withdrawn"
+              "withdrawn",
+              "retired"
+            ]
+          },
+          "building_ticket_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "build_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "code",
+                  "agent_file"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "build_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "waiting_for_ticket",
+                  "waiting_for_deploy",
+                  "waiting_for_approval",
+                  "retired"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retired_by": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "supersedes_id": {

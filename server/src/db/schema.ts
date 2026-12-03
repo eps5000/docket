@@ -36,7 +36,6 @@ import {
   CLOSED_BY,
   DECISION_AUTHORITIES,
   DECISION_SCOPE_KINDS,
-  DECISION_STATUSES,
   DOC_KINDS,
   END_REASONS,
   HR_ITEM_KINDS,
@@ -2073,10 +2072,15 @@ export const decision_records = sqliteTable(
     rationale_md: text('rationale_md'),
     authority: text('authority', { enum: DECISION_AUTHORITIES }).notNull(),
     author: text('author').notNull(),
-    status: text('status', { enum: DECISION_STATUSES }).notNull().default('active'),
+    status: text('status', { enum: ['active', 'superseded', 'withdrawn'] })
+      .notNull()
+      .default('active'),
     supersedes_id: text('supersedes_id').references((): AnySQLiteColumn => decision_records.id, {
       onDelete: 'set null',
     }),
+    /** A temporary product decision retires after this ticket's change ships. */
+    building_ticket_id: text('building_ticket_id'),
+    build_kind: text('build_kind', { enum: ['code', 'agent_file'] }),
     confirmed_at: text('confirmed_at'),
     /**
      * Decision 38 (B44): when the owner acknowledged an agent's project-wide
@@ -2111,7 +2115,8 @@ export const decision_records = sqliteTable(
       .where(sql`"pauses_project" = 1`),
     check('decision_records_scope_kind', oneOf('scope_kind', DECISION_SCOPE_KINDS)),
     check('decision_records_authority', oneOf('authority', DECISION_AUTHORITIES)),
-    check('decision_records_status', oneOf('status', DECISION_STATUSES)),
+    check('decision_records_status', oneOf('status', ['active', 'superseded', 'withdrawn'])),
+    check('decision_records_build_kind', nullOrOneOf('build_kind', ['code', 'agent_file'])),
     check('decision_records_title', lenBetween('title', 1, DECISION_TITLE_MAX)),
     check('decision_records_decision_md', lenBetween('decision_md', 1, DECISION_MD_MAX)),
     check(
@@ -2309,6 +2314,8 @@ export const github_prs = sqliteTable(
     state: text('state', { enum: ['open', 'closed', 'merged'] }).notNull(),
     draft: integer('draft', { mode: 'boolean' }).notNull().default(false),
     head_sha: text('head_sha'),
+    /** Merge commit observed by the GitHub collector; used for deployed-build ordering. */
+    merged_sha: text('merged_sha'),
     merged_at: text('merged_at'),
     ci: text('ci', { enum: ['passed', 'failed', 'pending', 'none'] }).notNull(),
     opened_at: text('opened_at').notNull(),

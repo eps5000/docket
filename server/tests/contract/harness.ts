@@ -302,6 +302,7 @@ export const VALID_ARGS: Record<ToolName, Record<string, unknown>> = {
     title: 'Units are stored metric',
     decision: 'Store g and ml; convert on display.',
   },
+  set_decision_build: { decision_id: 'dec_9', building_ticket_id: 'RCP-17' },
   list_decisions: { project: 'RCP' },
   withdraw_decision: { decision_id: 'dec_9', reason: 'No longer applies.' },
   recovery_report: { include_briefs: true },

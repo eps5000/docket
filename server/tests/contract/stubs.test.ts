@@ -78,6 +78,7 @@ export const US1_TOOLS: readonly ToolName[] = [
   // US5 (B12, T115).
   'get_context',
   'publish_decision',
+  'set_decision_build',
   'list_decisions',
   'withdraw_decision',
   // US6 (B13, T120).

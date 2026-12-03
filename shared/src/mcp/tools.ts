@@ -208,6 +208,13 @@ export const TOOLS = [
     review.publishDecisionInput,
     review.publishDecisionOutput,
   ),
+  def(
+    'set_decision_build',
+    'decisions',
+    'mutating',
+    review.setDecisionBuildInput,
+    review.setDecisionBuildOutput,
+  ),
   def('list_decisions', 'decisions', 'read', review.listDecisionsInput, review.listDecisionsOutput),
   def(
     'withdraw_decision',

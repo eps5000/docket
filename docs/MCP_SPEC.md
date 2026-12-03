@@ -115,7 +115,7 @@ Every mutating tool accepts `idempotency_key` (≤ 100 characters, unique per lo
 - **Use one** for anything you might retry after a timeout.
 
 ### Runs as signals
-Pass `run_id` on every call you make while working. **Every tool accepts an optional `run_id`**, reads included. `idempotency_key` is accepted only by the 36 mutating tools (B3 resolution 1; 35 before decision 42 added `update_run_status`; 27 before decision 30 added `propose_agent_file_change`, 28 before decision 31 added `onboard_project` and `finish_onboarding`, 30 before decision 34 added `apply_batch`, 31 before decision 36 added `declare_shared_changes`, `take_lease` and `release_lease`, and 34 before decision 37 added `propose_resolution`).
+Pass `run_id` on every call you make while working. **Every tool accepts an optional `run_id`**, reads included. `idempotency_key` is accepted only by the 37 mutating tools (B3 resolution 1; 35 before decision 42 added `update_run_status`; 27 before decision 30 added `propose_agent_file_change`, 28 before decision 31 added `onboard_project` and `finish_onboarding`, 30 before decision 34 added `apply_batch`, 31 before decision 36 added `declare_shared_changes`, `take_lease` and `release_lease`, and 34 before decision 37 added `propose_resolution`).
 - **What it does:** renews your lead lease and keeps you *live*.
 - **Calls without it** are attributed to your client but don't touch any run.
 
@@ -970,7 +970,7 @@ For `set_checks` and `update_check`, skipping an `after_review` check requires a
 
 #### `publish_decision`
 **Description:** "Record a decision other agents must follow, with a short rationale, scoped as narrowly as it applies. You may supersede agent decisions, never owner ones. Passing on an owner instruction: provenance relayed, with relayed_from."
-- **Input:** `project`, `scope: { kind: 'project'|'epic'|'label'|'item', id? }` (`id` is required except for `project`), `title` (≤ 120), `decision` (≤ 4,000, Markdown), `rationale?` (≤ 4,000), `supersedes?: decision_id`, `provenance?: 'agent'|'relayed'` and `relayed_from?` (≤ 200; DKT-60 FR-406, §5.18).
+- **Input:** `project`, `scope: { kind: 'project'|'epic'|'label'|'item', id? }` (`id` is required except for `project`), `title` (≤ 120), `decision` (≤ 4,000, Markdown), `rationale?` (≤ 4,000), `supersedes?: decision_id`, `building_ticket_id?: item_id`, `build_kind?: 'code'|'agent_file'`, `provenance?: 'agent'|'relayed'` and `relayed_from?` (≤ 200; DKT-60 FR-406, §5.18).
 - **Output:** `{ decision: DecisionRecord }` (`authority: 'agent'`).
 - **Relayed** (DKT-60 FR-406; §5.18): `provenance: 'relayed'` records an owner instruction you pass on, and `relayed_from` (required with it) says who said it, when and where ("owner in chat to the coordinator, 2026-11-27"). Any scope goes to the owner's decision cards; `get_context` and `list_decisions` show it `(relayed, unconfirmed)` until the owner confirms it, and it never unlocks a protected action.
 - **Errors:**
@@ -978,10 +978,17 @@ For `set_checks` and `update_check`, skipping an `after_review` check requires a
   - `validation` (scope doesn't exist or is in another project; limits; a secret);
   - `not_found` (`supersedes`).
 
+#### `set_decision_build`
+**Description:** "Name the ticket that builds a decision; only the owner may change an owner decision."
+- **Input:** `decision_id`, `building_ticket_id: item_id|null`, `build_kind?: 'code'|'agent_file'`, `expected_version?`.
+- **Output:** `{ decision: DecisionRecord }`. The record includes `building_ticket_id`, `build_kind`, `build_state` (`waiting_for_ticket`, `waiting_for_deploy`, `waiting_for_approval`, `retired`, or null) and `retired_by` (or null). The effective `status` is `retired` when delivery is proven.
+- **Errors:** `forbidden` (agent changes owner record), `validation` (ticket absent, an epic, or another project), `conflict` (stale version or withdrawn/superseded record).
+
 #### `list_decisions`
 **Description:** "List a project's decision records, optionally for one scope; active only unless include_inactive."
 - **Input:** `project`, `scope?: { kind, id? }`, `in_scope_of?: item_id` (a top-level field; everything that applies to that item), `include_inactive?: boolean = false`, `cursor?`, `limit?`.
 - **Output:** `{ items: DecisionRecord[], next_cursor }`, with owner records first, then newest.
+- **Retirement (DKT-231):** active-only reads omit effectively retired decisions; `include_inactive` includes them with the building ticket and delivery evidence. Unknown running commit or merge ordering leaves a linked decision active as `waiting_for_deploy`.
 - **Source provenance (DKT-147):** decision reads for the owner API, `list_decisions` and `get_context` carry `source_event_seq` alongside ID, version and authority. It is the exact active owner `decision.published` or `decision.confirmed` event, or null when missing, unmatched, stale, inactive or undone. Compact decision lines show `owner source unverified` for null. This read field is evidence for a later confirmation input, never approval or a substitute for the write-time source/version check. `GET /api/items/:id` and `/api/items/:id/activity` also add `grant_choice: { grant_id, grant_version, reason_code }` only on validated `grant.choice_recorded` activity rows; other event data is never copied into the read shape.
 
 #### `withdraw_decision`
