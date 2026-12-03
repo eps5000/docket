@@ -168,9 +168,9 @@ describe('owner successor picker', () => {
       note: 'Answer routed to current lead new lead on RCP-17 (run_2).',
     });
     setup();
-    expect(
-      await screen.findByText('Answer routed to current lead new lead on RCP-17 (run_2).'),
-    ).toBeTruthy();
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Answer routed to current lead new lead on RCP-17 (run_2).',
+    );
     expect(screen.queryByRole('button', { name: 'Choose successor' })).toBeNull();
   });
 });
