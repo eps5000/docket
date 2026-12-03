@@ -209,6 +209,9 @@ export function problemRows(view: NeedsYouResponse): Digest['problems']['rows'] 
       .sort(
         (a, b) =>
           Number(b.escalated) - Number(a.escalated) ||
+          // The legacy-link fix remains in Problems and the dedicated digest
+          // section; don't let those durable links displace a due check-in.
+          Number(a.kind === 'cross_epic_link') - Number(b.kind === 'cross_epic_link') ||
           Number(agentIds.has(b.id)) - Number(agentIds.has(a.id)),
       )
       .map((x) => ({
