@@ -309,6 +309,25 @@ describe('the epic Planning section (FR-005, FR-006)', () => {
     expect(screen.getByText(/No readiness check recorded/)).toBeTruthy();
   });
 
+  it('lists undeclared tickets in the Ticket breakdown step', () => {
+    show(
+      page({
+        ...base,
+        state: 'planning',
+        steps: base.steps.map((step) =>
+          step.key === 'ticket_breakdown'
+            ? {
+                ...step,
+                state: 'current',
+                evidence: '2 tickets; unshaped: TST-4; undeclared: TST-4',
+              }
+            : step,
+        ),
+      }),
+    );
+    expect(within(section()).getByText(/undeclared: TST-4/)).toBeTruthy();
+  });
+
   it('planned: n of N in the summary, no request controls', () => {
     show(
       page(

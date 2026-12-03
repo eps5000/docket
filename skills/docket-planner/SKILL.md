@@ -82,7 +82,7 @@ Use `../docket-producer/references/release.md` for every ticket, including a Rel
 
 ## 6. Shared changes: declare before Ready
 
-Parallel items collide when they change the same table, model, endpoint or shared file. Before an item can move to Ready, declare what it will change with `declare_shared_changes`, or `none: true` when it changes no shared part; moving an undeclared item fails with `not_declared`. **Never leave a ticket undeclared.** Read the shared-changes reference before you declare, or when a problem needs a new plan.
+Parallel items collide when they change the same table, model, endpoint or shared file. Follow `get_context`'s next shaping step: declare what each ticket will change with `declare_shared_changes`, or `none: true` when it changes no shared part. A verifier cannot record `readiness: pass` for an undeclared ticket, and moving it to Ready fails with `not_declared`. **Never leave a ticket undeclared.** Read the shared-changes reference before you declare, or when a problem needs a new plan.
 
 ## 7. Known gaps and epic readiness
 

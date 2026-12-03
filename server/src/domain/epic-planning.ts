@@ -205,7 +205,9 @@ export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanning
        ORDER BY id`,
     )
     .all(epic.id) as { id: string; title: string; status: string; version: number }[];
-  const unshaped = tickets.filter((t) => t.status === 'inbox' || shapingMissing(db, t.id).length);
+  const missing = tickets.map((t) => ({ ticket: t, parts: shapingMissing(db, t.id) }));
+  const unshaped = missing.filter(({ ticket, parts }) => ticket.status === 'inbox' || parts.length);
+  const undeclared = missing.filter(({ parts }) => parts.includes('shared_changes'));
   const notReady = tickets.filter((t) => t.status === 'inbox' || t.status === 'planning');
   const breakdownDone = !!plan && tickets.length > 0 && unshaped.length === 0;
   const readiness = latestReadiness(db, epic.id);
@@ -295,8 +297,8 @@ export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanning
         : tickets.length === 0
           ? 'No tickets yet'
           : unshaped.length
-            ? `${tickets.length} tickets; unshaped: ${unshaped.map((t) => t.id).join(', ')}`
-            : `${tickets.length} shaped tickets`,
+            ? `${tickets.length} tickets; unshaped: ${unshaped.map(({ ticket }) => ticket.id).join(', ')}${undeclared.length ? `; undeclared: ${undeclared.map(({ ticket }) => ticket.id).join(', ')}` : ''}`
+            : `${tickets.length} shaped ticket${tickets.length === 1 ? '' : 's'}`,
     },
     {
       key: 'verification',

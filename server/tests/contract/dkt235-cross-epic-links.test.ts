@@ -115,6 +115,9 @@ describe('DKT-235 cross-epic ticket dependency rule', () => {
     );
     expect(digest.text).toContain('link the epics, or move the tickets into the same epic');
 
+    // Keep this check focused on the cross-epic link gate; declaration is a
+    // separate prerequisite for a readiness pass.
+    expectOk(await h.call('declare_shared_changes', { id: from, none: true }));
     const producer = expectOk(await h.call('claim_lead', { id: a, agent_label: 'producer' }))
       .structured.run_id as string;
     const verifier = expectOk(

@@ -1251,7 +1251,9 @@ describe('get_context.shared (FR-164)', () => {
     }
     // An undeclared item is told to declare.
     const bare = expectOk(await h.call('get_context', { id: 'RCP-25' }));
-    expect(bare.text).toContain('shared: not declared; declare_shared_changes before Ready');
+    expect(bare.text).toContain(
+      'shared: not declared; next shaping step: declare_shared_changes RCP-',
+    );
   });
 });
 
