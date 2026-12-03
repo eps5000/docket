@@ -85,6 +85,7 @@ import {
   compareIds,
   crossEpicTicketLinks,
   crossEpicTicketLinksForTicket,
+  crossEpicTicketLinksForTickets,
   cycleText,
   cyclesOf,
 } from './links.js';
@@ -1258,39 +1259,28 @@ function problemsOf({
     }
   }
 
-  // DKT-239: use the BlockIndex already built for this view. The same link is a
-  // problem on both tickets; no second scan of links or items is needed.
-  for (const links of index.blockers.values()) {
-    for (const link of links) {
-      const from = items.get(link.from_id);
-      const to = items.get(link.to_id);
-      if (
-        !from ||
-        !to ||
-        from.type === 'Epic' ||
-        to.type === 'Epic' ||
-        !from.epic_id ||
-        !to.epic_id ||
-        from.epic_id === to.epic_id
-      )
-        continue;
-      push({
-        ...base,
-        kind: 'cross_epic_link',
-        id: `cross_epic_link:${link.id}`,
-        item_id: from.id,
-        title: from.title,
-        reason: `${from.id} in ${from.epic_id} blocks ${to.id} in ${to.epic_id} across epics. Link the epics, or move the tickets into the same epic.`,
-        related: [from.id, to.id],
-        link_id: link.id,
-        explanation: explain.cross_epic_link({
-          from: from.id,
-          to: to.id,
-          fromEpic: from.epic_id,
-          toEpic: to.epic_id,
-        }),
-      });
-    }
+  // DKT-239: seek only links touching scoped items through the two endpoint indexes.
+  // One problem appears on both tickets through `related` without a global link walk.
+  for (const link of crossEpicTicketLinksForTickets(s.db, [...items.keys()])) {
+    const fromInScope = items.has(link.from);
+    const toInScope = items.has(link.to);
+    if (!fromInScope && !toInScope) continue;
+    push({
+      ...base,
+      kind: 'cross_epic_link',
+      id: `cross_epic_link:${link.link_id}`,
+      item_id: fromInScope ? link.from : link.to,
+      title: fromInScope ? link.from_title : link.to_title,
+      reason: `${link.from} in ${link.from_epic} blocks ${link.to} in ${link.to_epic} across epics. Link the epics, or move the tickets into the same epic.`,
+      related: [link.from, link.to],
+      link_id: link.link_id,
+      explanation: explain.cross_epic_link({
+        from: link.from,
+        to: link.to,
+        fromEpic: link.from_epic,
+        toEpic: link.to_epic,
+      }),
+    });
   }
 
   // Cycles (imported data can hold them; `link_items` refuses new ones).

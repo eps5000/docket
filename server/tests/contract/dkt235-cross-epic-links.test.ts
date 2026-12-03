@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { readContext } from '../../src/domain/contracts.js';
+import {
+  CROSS_EPIC_TICKET_LINKS_FOR_TICKETS_SQL,
+  crossEpicTicketLinksForTickets,
+} from '../../src/domain/links.js';
 import { OWNER_ACTOR, SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { commitPlan } from '../../src/import/jira/commit.js';
 import { mapSnapshot } from '../../src/import/jira/mapper.js';
@@ -250,6 +254,48 @@ describe('DKT-235 cross-epic ticket dependency rule', () => {
     );
     expect(child.message).toContain(`link ${link.structured.link_id}`);
     expect(child.message).toContain('move the tickets into the same epic');
+  });
+
+  it('keeps both ends out of Startable and Pick next with indexed endpoint reads', async () => {
+    h = await startHarness();
+    const a = await create('Epic');
+    const b = await create('Epic');
+    const from = await create('Task', a);
+    const to = await create('Task', a);
+    const link = expectOk(await h.call('link_items', { from, to, type: 'blocks' }));
+    const sql = h.server.runtime.db.sqlite;
+    sql.prepare("UPDATE items SET status = 'ready' WHERE id IN (?, ?, ?, ?)").run(a, b, from, to);
+    expectOk(await h.call('claim_lead', { id: a, agent_label: 'producer-a' }));
+    expectOk(await h.call('claim_lead', { id: b, agent_label: 'producer-b' }));
+    sql.prepare('UPDATE items SET epic_id = ? WHERE id = ?').run(b, to);
+
+    const ready = expectOk(
+      await h.call('search_items', { project: 'RCP', filter: 'ready_to_start' }),
+    ).structured.items as { id: string }[];
+    expect(ready.map((item) => item.id)).not.toContain(from);
+    expect(ready.map((item) => item.id)).not.toContain(to);
+    const pick = h.server.runtime.services.subgraph.pickEpic(
+      readContext(h.server.runtime.db, OWNER_ACTOR, new Date()),
+      { key: 'RCP' },
+    );
+    for (const epic of [a, b]) {
+      const row = pick.epics.find((item) => item.id === epic)!;
+      expect(row.can_start.first.map((item) => item.id)).not.toContain(from);
+      expect(row.can_start.first.map((item) => item.id)).not.toContain(to);
+    }
+    for (const ticket of [from, to]) {
+      const refused = expectValidation(await h.call('claim_lead', { id: ticket }));
+      expect(refused.message).toContain(`link ${link.structured.link_id}`);
+    }
+
+    expect(crossEpicTicketLinksForTickets(h.server.runtime.db, [from, to])).toHaveLength(1);
+    const plan = sql
+      .prepare(`EXPLAIN QUERY PLAN ${CROSS_EPIC_TICKET_LINKS_FOR_TICKETS_SQL}`)
+      .all(JSON.stringify([from, to]), JSON.stringify([from, to])) as { detail: string }[];
+    const linkReads = plan.map((step) => step.detail).filter((detail) => /\bl\b/.test(detail));
+    expect(linkReads.some((detail) => detail.includes('links_from_to_type'))).toBe(true);
+    expect(linkReads.some((detail) => detail.includes('links_to'))).toBe(true);
+    expect(linkReads.every((detail) => !/SCAN l\b/.test(detail))).toBe(true);
   });
 
   it('refuses a ticket move that would turn a valid blocker into a cross-epic link', async () => {

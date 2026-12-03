@@ -97,7 +97,6 @@ test('a bug and a story added mid-flight are untriaged in the digest, marked eve
   ownerPage: page,
 }) => {
   const epic = await create('Epic', 'Synthetic offline sync', { status: 'planning' });
-  await ok(producer, 'declare_shared_changes', { id: epic, none: true });
   const lead = await ok(producer, 'claim_lead', { id: epic, agent_label: 'e2e-producer' });
   for (const name of ['spec.md', 'plan.md']) {
     await ok(producer, 'put_document', {
