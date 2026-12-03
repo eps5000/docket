@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { decisionBuildState } from '../../src/domain/decision-retirement.js';
+import { decisionById } from '../../src/domain/decisions.js';
 import { undoMutation } from '../../src/domain/undo.js';
 import {
   applicableGrants,
@@ -109,7 +110,14 @@ describe('typed owner grants', () => {
       )
       .run();
     expect(decisionBuildState(d.server.runtime.db, 'RCP-17', 'agent_file').state).toBe('retired');
+    expect(decisionById(d.server.runtime.db, decision.id)?.source_event_seq).toBe(
+      decision.source_event_seq,
+    );
     expect(evaluateGrant(d.read(), action).kind).toBe('covered');
+    d.sql
+      .prepare('UPDATE decision_records SET version = version + 1 WHERE id = ?')
+      .run(decision.id);
+    expect(evaluateGrant(d.read(), action).kind).not.toBe('covered');
   });
 
   it('records only an owner-listed choice under a current reservation without private text', () => {

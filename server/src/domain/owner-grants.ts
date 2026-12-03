@@ -1,6 +1,7 @@
 /** Typed owner authority. Decision prose and agent notes never become grants. */
 import { ToolError, type GrantHistoryRow, type OwnerGrant } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import { buildLinkVersionBumps } from './decision-provenance.js';
 import type { ReadContext } from './contracts.js';
 import { newId } from './ids.js';
 import { assertCallerRun, ms, requireItem } from './model.js';
@@ -126,7 +127,7 @@ function sourceValid(
   row: Pick<
     GrantRow,
     'source_event_seq' | 'source_version' | 'source_ref' | 'source_kind' | 'project_key'
-  >,
+  > & { id?: string },
 ): boolean {
   const event = db.sqlite
     .prepare(
@@ -157,10 +158,22 @@ function sourceValid(
     const source = db.sqlite
       .prepare('SELECT authority, status, version FROM decision_records WHERE id = ?')
       .get(row.source_ref) as { authority: string; status: string; version: number } | undefined;
+    const grantEvent = row.id
+      ? (db.sqlite
+          .prepare(
+            `SELECT seq FROM events WHERE type = 'grant.confirmed'
+             AND (CASE WHEN json_valid(data) THEN json_extract(data, '$.grant_id') END) = ?
+             ORDER BY seq DESC LIMIT 1`,
+          )
+          .get(row.id) as { seq: number } | undefined)
+      : undefined;
+    const metadataBumps = grantEvent
+      ? buildLinkVersionBumps(db, row.source_ref, grantEvent.seq)
+      : 0;
     return (
       source?.authority === 'owner' &&
       source.status === 'active' &&
-      source.version >= row.source_version
+      source.version === row.source_version + metadataBumps
     );
   }
   if (row.source_kind === 'answer') {

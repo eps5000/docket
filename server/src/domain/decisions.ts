@@ -27,6 +27,7 @@ import { type DecisionsService, type ReadContext, type ServiceDeps } from './con
 import { newId } from './ids.js';
 import { callerName } from './model.js';
 import { decisionBuildState, type BuildKind } from './decision-retirement.js';
+import { buildLinkVersionBumps } from './decision-provenance.js';
 import type { InverseOp, WriteContext } from './write.js';
 import {
   applicableGrants,
@@ -93,6 +94,28 @@ const ORDER = `ORDER BY CASE d.authority WHEN 'owner' THEN 0 ELSE 1 END, d.creat
 export function recordView(db: Db, d: DecisionDbRow): DecisionRecord {
   const build = decisionBuildState(db, d.building_ticket_id, d.build_kind);
   const retired = d.status === 'active' && build.state === 'retired';
+  let sourceEventSeq = d.source_event_seq;
+  if (sourceEventSeq !== null) {
+    const acknowledgments = d.confirmed_at
+      ? (
+          db.sqlite
+            .prepare(
+              `SELECT count(*) AS n FROM events ack
+               WHERE ack.type = 'decision.acknowledged' AND ack.seq < ?
+                 AND (CASE WHEN json_valid(ack.data)
+                   THEN json_extract(ack.data, '$.decision_id') END) = ?
+                 AND NOT EXISTS (
+                   SELECT 1 FROM events undone
+                   WHERE (CASE WHEN json_valid(undone.data)
+                     THEN json_extract(undone.data, '$.undo_of') END) = ack.mutation_id
+                 )`,
+            )
+            .get(sourceEventSeq, d.id) as { n: number }
+        ).n
+      : 0;
+    const sourceVersion = (d.confirmed_at ? 2 : 1) + acknowledgments;
+    if (d.version !== sourceVersion + buildLinkVersionBumps(db, d.id)) sourceEventSeq = null;
+  }
   return {
     id: d.id,
     project: d.project_key,
@@ -114,7 +137,7 @@ export function recordView(db: Db, d: DecisionDbRow): DecisionRecord {
     ...(d.provenance ? { provenance: d.provenance } : {}),
     ...(d.relayed_from ? { relayed_from: d.relayed_from } : {}),
     version: d.version,
-    source_event_seq: retired ? null : d.source_event_seq,
+    source_event_seq: sourceEventSeq,
   };
 }
 
