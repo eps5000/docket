@@ -13,7 +13,7 @@ test('lost asking session: pick, undo, re-pick and one private delivery', async 
   const other = await connectAgent('other');
   try {
     const asked = await asker.call('ask_owner', {
-      id: 'RCP-16',
+      id: 'RCP-17',
       ...askForm('Where should the week live?'),
       gap: {
         kind: 'non_action',
@@ -27,7 +27,7 @@ test('lost asking session: pick, undo, re-pick and one private delivery', async 
     const askerId = String((await asker.call('whoami')).structured.session_id);
     const successorId = String((await successor.call('whoami')).structured.session_id);
 
-    await page.goto('/items/RCP-16');
+    await page.goto('/items/RCP-17');
     await page
       .locator('[data-banner="question"]')
       .getByRole('button', { name: /^Answer/ })
@@ -40,6 +40,12 @@ test('lost asking session: pick, undo, re-pick and one private delivery', async 
       method: 'DELETE',
       headers: { 'mcp-session-id': askerId, authorization: `Bearer ${agentToken()}` },
     });
+    const claimed = await successor.call('claim_lead', {
+      id: 'RCP-17',
+      agent_label: 'successor agent',
+      workspace: { path: '/worktrees/recipe-successor', branch: 'successor' },
+    });
+    expect(claimed.isError, claimed.text).toBe(false);
 
     const read = await page.request.get(`/api/questions/${questionId}/successor`);
     expect(read.status()).toBe(200);
@@ -59,21 +65,21 @@ test('lost asking session: pick, undo, re-pick and one private delivery', async 
       await expect(dialog.getByRole('radio', { name: /codex/ })).toBeVisible();
       await expectAxeClean(page, 'successor dialog', { include: '.dlg' });
       await dialog.getByRole('radio', { name: /codex/ }).check();
-      await dialog.getByRole('button', { name: /Confirm codex/ }).click();
+      await dialog.getByRole('button', { name: /Confirm successor agent/ }).click();
       await expect(dialog).toHaveCount(0);
       if (pick === 0) {
-        const toast = page.locator('.toast').filter({ hasText: 'Confirmed codex' });
+        const toast = page.locator('.toast').filter({ hasText: 'Confirmed successor agent' });
         await toast.getByRole('button', { name: 'Undo' }).click();
         await expect(banner.getByRole('button', { name: 'Choose successor' })).toBeVisible();
       }
     }
-    expect((await other.call('get_item', { id: 'RCP-16' })).structured.item).toMatchObject({
+    expect((await other.call('get_item', { id: 'RCP-17' })).structured.item).toMatchObject({
       open_question: { answer: null },
     });
-    expect((await successor.call('get_item', { id: 'RCP-16' })).structured.item).toMatchObject({
+    expect((await successor.call('get_item', { id: 'RCP-17' })).structured.item).toMatchObject({
       open_question: { answer: expect.stringContaining('In the URL') },
     });
-    expect((await successor.call('get_item', { id: 'RCP-16' })).structured.item).toMatchObject({
+    expect((await successor.call('get_item', { id: 'RCP-17' })).structured.item).toMatchObject({
       open_question: null,
     });
   } finally {
