@@ -1,0 +1,1 @@
+CREATE INDEX `github_prs_merged_sha_lower` ON `github_prs` (lower("merged_sha"));

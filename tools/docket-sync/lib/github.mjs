@@ -23,7 +23,7 @@ const MAX_RELATED = 40;
 const TITLE_MAX = 300;
 const MAX_JOB_READS = 2;
 
-const FIELDS = `number title state isDraft headRefName headRefOid baseRefName author{login} createdAt updatedAt mergedAt mergeCommit{oid} body
+const FIELDS = `number title state isDraft headRefName headRefOid baseRefName author{login} mergedBy{login} createdAt updatedAt mergedAt mergeCommit{oid} body
 commits(last:1){nodes{commit{statusCheckRollup{state}}}}`;
 
 export const OPEN_QUERY = `query($owner:String!,$name:String!,$cursor:String){
@@ -74,6 +74,15 @@ const STATES = { OPEN: 'open', CLOSED: 'closed', MERGED: 'merged' };
 
 /** One PR as Docket receives it. The body stays here. */
 export function toRecord(repo, pr, defaultBranch = null) {
+  const merger = pr.mergedBy?.login;
+  // A queue bot's mergeCommit can be a draft that never became a main head.
+  // Unknown merger identity also leaves delivery unknown until a batch maps it.
+  const directMerge =
+    pr.state === 'MERGED' &&
+    typeof merger === 'string' &&
+    merger.length > 0 &&
+    merger.toLowerCase() !== 'mergify' &&
+    !/\[bot\]$/i.test(merger);
   return {
     key: `${repo}#${pr.number}`,
     kind: 'pr',
@@ -89,7 +98,10 @@ export function toRecord(repo, pr, defaultBranch = null) {
     opened_at: pr.createdAt,
     remote_updated_at: pr.updatedAt,
     related_keys: keysInText(pr.title, pr.body),
-    merged_sha: /^[0-9a-f]{40}$/i.test(pr.mergeCommit?.oid ?? '') ? pr.mergeCommit.oid : null,
+    merged_sha:
+      directMerge && /^[0-9a-f]{40}$/i.test(pr.mergeCommit?.oid ?? '')
+        ? pr.mergeCommit.oid.toLowerCase()
+        : null,
     ...(defaultBranch && pr.baseRefName
       ? {
           base_branch: String(pr.baseRefName).slice(0, 255),
@@ -445,11 +457,9 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
           if (page.defaultBranch !== defaultBranch) break;
           pages += 1;
           for (const pr of page.nodes) {
-            if (backfill.phase === 'map') {
-              rememberQueueMain(backfill.mappings, queueMain(pr, defaultBranch));
-            } else {
-              observe(pr, page);
-            }
+            // Map phase sends null for an unmapped bot merge, clearing an old
+            // draft before its batch is found on a later page or cycle.
+            observe(pr, page);
           }
           if (!page.pageInfo?.hasNextPage) {
             backfill.phase = backfill.phase === 'map' ? 'apply' : 'done';

@@ -75,6 +75,7 @@ const prNode = (number: number, over: Record<string, unknown> = {}) => ({
   isDraft: false,
   headRefName: `dev/GF-${number}-x`,
   headRefOid: 'a'.repeat(40),
+  mergedBy: { login: 'owner' },
   createdAt: '2026-11-23T10:00:00Z',
   updatedAt: '2026-11-23T11:00:00Z',
   mergedAt: null,
@@ -127,6 +128,7 @@ describe('reading GitHub', () => {
     const record = toRecord('acme/web', prNode(7, { baseRefName: 'release' }), 'main');
     expect(record).toMatchObject({ base_branch: 'release', default_branch: 'main' });
     expect(OPEN_QUERY).toContain('baseRefName');
+    expect(OPEN_QUERY).toContain('mergedBy{login}');
     expect(OPEN_QUERY).toContain('defaultBranchRef{name}');
   });
 
@@ -151,10 +153,37 @@ describe('reading GitHub', () => {
     expect(queueMain({ ...batch, state: 'OPEN' }, 'main')).toBeNull();
   });
 
+  it('never emits a Mergify draft merge SHA before its batch is mapped', async () => {
+    const work = prNode(511, {
+      state: 'MERGED',
+      mergedBy: { login: 'mergify' },
+      baseRefName: 'main',
+      mergedAt: '2026-11-23T11:00:03Z',
+      mergeCommit: { oid: 'a'.repeat(40) },
+    });
+    const gh = fakeGh((query) => {
+      const result = page(query.includes('states:OPEN') ? [] : [work]);
+      return {
+        data: {
+          ...result.data,
+          repository: { ...result.data.repository, defaultBranchRef: { name: 'main' } },
+        },
+      };
+    });
+    const { records } = await collect(gh);
+    expect(records.find((record: { key: string }) => record.key === 'acme/web#511')).toMatchObject({
+      merged_sha: null,
+      base_branch: 'main',
+      default_branch: 'main',
+    });
+    expect(toRecord('acme/web', { ...work, mergedBy: null }, 'main').merged_sha).toBeNull();
+  });
+
   it('backfills an old work PR with the batch commit that really landed on main', async () => {
     const work = prNode(511, {
       title: 'DKT-231: retire decisions',
       state: 'MERGED',
+      mergedBy: { login: 'mergify' },
       baseRefName: 'main',
       updatedAt: '2026-11-21T11:00:00Z',
       mergedAt: '2026-11-21T11:00:03Z',
@@ -192,6 +221,12 @@ describe('reading GitHub', () => {
     expect(partial.state.repos['acme/web'].main_backfill).toMatchObject({
       phase: 'map',
       cursor: 'page-7',
+    });
+    expect(
+      partial.records.find((record: { key: string }) => record.key === 'acme/web#511'),
+    ).toMatchObject({
+      merged_sha: null,
+      base_branch: 'main',
     });
     const mapped = await collect(gh, partial.state);
     expect(mapped.state.repos['acme/web'].main_backfill.phase).toBe('apply');
