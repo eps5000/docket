@@ -5656,7 +5656,7 @@
   },
   {
     "name": "list_shared_parts",
-    "description": "List a project's shared parts: paths, whether single-writer, the lease holder and in-flight declarations. Read-only.",
+    "description": "List a project's shared parts and in-flight declarations (Ready, In progress or Review). Planning declarations are on their tickets. Includes paths, single-writer status and leases. Read-only.",
     "inputSchema": {
       "type": "object",
       "properties": {

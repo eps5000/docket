@@ -39,7 +39,7 @@ const create = async (type: string, extra: Record<string, unknown> = {}) =>
         status: 'planning',
         outcome_md: 'One bounded outcome.',
         acceptance: ['The outcome is proven.'],
-        shared: 'none',
+        ...(type === 'Epic' ? {} : { shared: 'none' }),
         ...extra,
       }),
     ).structured.item as { id: string }
@@ -63,7 +63,6 @@ describe('DKT-188 fixed epic planning', () => {
     }
     const ticket = await create('Implementation', { epic });
     owner(ticket, 'ready');
-    expectOk(await h.call('declare_shared_changes', { id: epic, none: true, run_id: lead }));
     expectOk(
       await h.call('update_item', {
         id: epic,
@@ -160,7 +159,6 @@ describe('DKT-188 fixed epic planning', () => {
       }
       const ticket = await create('Implementation', { epic });
       owner(ticket, 'ready');
-      expectOk(await h.call('declare_shared_changes', { id: epic, none: true, run_id: lead }));
       const check = expectOk(
         await h.call('start_run', { id: epic, parent_run_id: lead, agent_label: 'verifier' }, h.b),
       ).structured.run_id as string;
@@ -409,7 +407,6 @@ describe('DKT-188 fixed epic planning', () => {
       ),
     );
     expect(states()[3]).toBe('done');
-    expectOk(await h.call('declare_shared_changes', { id: epic, none: true, run_id: lead }));
     expect(() => owner(epic, 'ready')).not.toThrow();
     expect(readyAction(epic)).toBeUndefined();
   });

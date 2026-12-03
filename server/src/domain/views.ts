@@ -81,14 +81,20 @@ import {
   type ServiceDeps,
   type ViewsService,
 } from './contracts.js';
-import { compareIds, crossEpicTicketLinks, cycleText, cyclesOf } from './links.js';
+import {
+  compareIds,
+  crossEpicTicketLinks,
+  crossEpicTicketLinksForTicket,
+  cycleText,
+  cyclesOf,
+} from './links.js';
 import { pendingProposalCount } from './agent-proposals.js';
 import { pendingReviewMoves } from './human-review.js';
 import { CREATED_BY_SQL, onboardingItemIds, readySessions } from './onboarding.js';
 import { driftProblems, runInstructions } from './drift.js';
 import { readyStates } from './next-work.js';
 import { waitKindsOf } from './wait-kind.js';
-import { needsYouShared, sharedFlagsOf } from './shared-changes.js';
+import { epicSharedChangesOf, needsYouShared, sharedFlagsOf } from './shared-changes.js';
 import {
   ackCovers,
   explain,
@@ -1252,6 +1258,41 @@ function problemsOf({
     }
   }
 
+  // DKT-239: use the BlockIndex already built for this view. The same link is a
+  // problem on both tickets; no second scan of links or items is needed.
+  for (const links of index.blockers.values()) {
+    for (const link of links) {
+      const from = items.get(link.from_id);
+      const to = items.get(link.to_id);
+      if (
+        !from ||
+        !to ||
+        from.type === 'Epic' ||
+        to.type === 'Epic' ||
+        !from.epic_id ||
+        !to.epic_id ||
+        from.epic_id === to.epic_id
+      )
+        continue;
+      push({
+        ...base,
+        kind: 'cross_epic_link',
+        id: `cross_epic_link:${link.id}`,
+        item_id: from.id,
+        title: from.title,
+        reason: `${from.id} in ${from.epic_id} blocks ${to.id} in ${to.epic_id} across epics. Link the epics, or move the tickets into the same epic.`,
+        related: [from.id, to.id],
+        link_id: link.id,
+        explanation: explain.cross_epic_link({
+          from: from.id,
+          to: to.id,
+          fromEpic: from.epic_id,
+          toEpic: to.epic_id,
+        }),
+      });
+    }
+  }
+
   // Cycles (imported data can hold them; `link_items` refuses new ones).
   for (const cycle of cyclesOf(index, [...items.keys()])) {
     const members = cycle.filter((id) => items.has(id));
@@ -1350,7 +1391,8 @@ export function itemProblemsOf(all: readonly Problem[], id: string): Problem[] {
   return all.filter(
     (p) =>
       p.item_id === id ||
-      ((p.kind === 'radar_conflict' || p.kind === 'cycle') && p.related.includes(id)),
+      ((p.kind === 'radar_conflict' || p.kind === 'cycle' || p.kind === 'cross_epic_link') &&
+        p.related.includes(id)),
   );
 }
 
@@ -2484,7 +2526,8 @@ export function createViewsService(
         ...(epicReady ? { epic_readiness: epicReady } : {}),
         ...(row.type === 'Epic'
           ? { cross_epic_links: crossEpicTicketLinks(r.db, { epic: row.id }) }
-          : {}),
+          : { cross_epic_links: crossEpicTicketLinksForTicket(r.db, row.id) }),
+        ...(row.type === 'Epic' ? { epic_shared_changes: epicSharedChangesOf(r.db, row.id) } : {}),
         ...(activeBeforeStart ? { unstarted_active_epic: activeBeforeStart } : {}),
         ...(epicAdded ? { epic_midflight: epicAdded } : {}),
         ...(showPostmortem ? { epic_postmortem: postmortem } : {}),

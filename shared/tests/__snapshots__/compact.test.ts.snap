@@ -184,6 +184,7 @@ RCP Recipes · open 12 · ready_to_start 3 · in_progress 2 · review 1 · block
 
 exports[`every tool has a renderer > list_shared_parts 1`] = `
 "Shared parts in GF: 2
+Declarations shown: in flight (Ready, In progress or Review); Planning declarations are on their tickets.
 - model:Token · paths src/Gameflow.Domain/Token.cs
     GF-240 Token refresh · progress · change · Adds expiry
 - file:src/Gameflow.Api/Data/Migrations/GameflowDbContextModelSnapshot.cs · single-writer · lease GF-240 until 12:40Z · paths src/Gameflow.Api/Data/Migrations/GameflowDbContextModelSnapshot.cs · One migration at a time"

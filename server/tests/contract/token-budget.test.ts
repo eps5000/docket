@@ -95,8 +95,13 @@ export const BEFORE_TEXT = 12_990;
  * 12,689 (+0), structured 16,992 → 17,001 (+9). The structured cap rises by
  * exactly 9 to 17,009, preserving its eight-token margin; text stays 12,700.
  */
-const STRUCTURED_BUDGET = 17_009;
-const TEXT_BUDGET = 12_700;
+/**
+ * DKT-239 clarifies list_shared_parts scope in its description (Planning is on
+ * the ticket). Measured text-only 12,689 → 12,708 (+19), structured 17,001 →
+ * 17,020 (+19). Caps rise by exactly 19 to retain 11 / 8 tokens of margin.
+ */
+const STRUCTURED_BUDGET = 17_028;
+const TEXT_BUDGET = 12_719;
 const PER_TOOL_CAP = 750;
 
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));

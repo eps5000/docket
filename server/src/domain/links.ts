@@ -303,6 +303,37 @@ export function crossEpicTicketLinks(
     ) as { link_id: string; from: string; to: string; from_epic: string; to_epic: string }[];
 }
 
+/** Ticket detail and readiness use the links' endpoint indexes, never a project-wide scan. */
+export function crossEpicTicketLinksForTicket(
+  db: Db,
+  ticket: string,
+): { link_id: string; from: string; to: string; from_epic: string; to_epic: string }[] {
+  return db.sqlite
+    .prepare(
+      `SELECT l.id AS link_id, l.from_id AS "from", l.to_id AS "to",
+              a.epic_id AS from_epic, b.epic_id AS to_epic
+       FROM links l JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
+       WHERE l.from_id = ? AND l.type = 'blocks'
+         AND a.type <> 'Epic' AND b.type <> 'Epic'
+         AND a.epic_id IS NOT NULL AND b.epic_id IS NOT NULL AND a.epic_id <> b.epic_id
+       UNION ALL
+       SELECT l.id AS link_id, l.from_id AS "from", l.to_id AS "to",
+              a.epic_id AS from_epic, b.epic_id AS to_epic
+       FROM links l JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
+       WHERE l.to_id = ? AND l.type = 'blocks'
+         AND a.type <> 'Epic' AND b.type <> 'Epic'
+         AND a.epic_id IS NOT NULL AND b.epic_id IS NOT NULL AND a.epic_id <> b.epic_id
+       ORDER BY "from", "to"`,
+    )
+    .all(ticket, ticket) as {
+    link_id: string;
+    from: string;
+    to: string;
+    from_epic: string;
+    to_epic: string;
+  }[];
+}
+
 export function createLinksService(_deps: ServiceDeps): LinksService {
   return {
     link(w, input) {

@@ -6,6 +6,7 @@ import { DecisionsSection } from './details/DecisionsSection';
 import { DocumentsSection } from './details/DocumentsSection';
 import { EpicPlanning } from './EpicPlanning';
 import { EpicTicketsSection } from './details/EpicTicketsSection';
+import { EpicSharedChangesSection } from './details/EpicSharedChangesSection';
 import { GitHubSection } from './details/GitHubSection';
 import { KnownGapsSection } from './details/KnownGapsSection';
 import { OutcomeSection } from './details/OutcomeSection';
@@ -26,6 +27,7 @@ export function DetailsTab({ kind, data }: { kind: ItemKind; data: ItemDetailRes
         <EpicPlanning data={data} />
         <BriefSection data={data} />
         <DecisionsSection data={data} kind={kind} />
+        <EpicSharedChangesSection data={data} />
         <EpicTicketsSection data={data} />
         <UsageSection data={data} />
       </div>

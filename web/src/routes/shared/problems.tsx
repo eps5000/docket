@@ -30,6 +30,7 @@ export const PROBLEM_TITLES: Record<Problem['kind'], string> = {
   stale_run: 'Lead agent silent',
   failed_run: 'Lead run failed',
   cycle: 'Dependency cycle',
+  cross_epic_link: 'Ticket link across epics',
   date_risk: 'Date conflict',
   canceled_blocker: 'Blocked by a canceled item',
   deferred_verified_blocker: 'Blocker not verified',

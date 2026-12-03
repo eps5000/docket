@@ -96,6 +96,11 @@ const ROUTES: { name: string; path: string; ready: (p: Page) => Locator }[] = [
   },
   { name: 'Settings', path: '/settings', ready: (p) => p.getByRole('heading', { level: 1 }) },
   {
+    name: 'Settings: shared parts',
+    path: '/settings/projects/RCP/shared-parts',
+    ready: (p) => p.getByRole('heading', { name: /^Shared parts ·/ }),
+  },
+  {
     name: 'Agent files: one project, a file and its Workflow notes',
     path: '/agent-files?project=RCP&file=skill:docket-worker',
     ready: (p) => p.locator('[data-workflow="RCP"] .sectionhead'),
@@ -129,6 +134,11 @@ test.describe('axe on every route, both themes (T142)', () => {
       }
       await page.goto(r.path);
       await expect(r.ready(page)).toBeVisible();
+      if (r.name === 'Settings: shared parts') {
+        await expect(
+          page.getByText(/A Planning ticket’s declaration is on its own ticket page/),
+        ).toBeVisible();
+      }
       await page.waitForLoadState('networkidle');
       await expectAxeClean(page, r.name);
     });

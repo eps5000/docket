@@ -123,6 +123,8 @@ describe('signal kinds as recorded (BUILD_SPEC §5.4)', () => {
 
   it('a relayed signal (subagent log naming a child run) marks the child, never the lead, and never live', () => {
     d = startDomain();
+    // Isolate run signals from the sample's legacy cross-epic ticket link.
+    d.sql.prepare("DELETE FROM links WHERE from_id = 'RCP-14' AND to_id = 'RCP-21'").run();
     const leadId = lead(d);
     const actor = d.agent('claude', {
       label: 'orca-w3',

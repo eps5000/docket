@@ -20,7 +20,6 @@ describe('DKT-146 Release review is reason based', () => {
           title: 'Straightforward release',
           status: 'planning',
           outcome_md: 'Ship a routine improvement.',
-          shared: 'none',
         }),
       ).structured.item as { id: string }
     ).id;
