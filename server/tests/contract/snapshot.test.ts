@@ -84,8 +84,8 @@ describe('initialize', () => {
 });
 
 describe('tools/list: names and descriptions (§5)', () => {
-  it('lists exactly 58 tools, in MCP_SPEC §5 order', () => {
-    expect(tools).toHaveLength(58);
+  it('lists exactly 59 tools, in MCP_SPEC §5 order', () => {
+    expect(tools).toHaveLength(59);
     expect(tools.map((t) => t.name)).toEqual(specDescriptions().map(([name]) => name));
   });
 
@@ -138,9 +138,9 @@ describe('tools/list: annotations (§3)', () => {
     expect(byName('get_item').annotations?.readOnlyHint).toBe(false);
   });
 
-  it('the §3 counts hold: 14 read tools, 36 mutating', () => {
+  it('the §3 counts hold: 14 read tools, 37 mutating', () => {
     expect(SPEC).toContain('`true` for the 14 read tools');
-    expect(SPEC).toContain('accepted only by the 36 mutating tools');
+    expect(SPEC).toContain('accepted only by the 37 mutating tools');
     expect(READ_TOOLS).toHaveLength(15);
   });
 });
@@ -363,7 +363,11 @@ const INPUTS: Record<string, [string[], string[]]> = {
   record_delegated_choice: [['reservation_id', 'choice_index', 'reason_code'], []],
   publish_decision: [
     ['project', 'scope', 'title', 'decision'],
-    ['rationale', 'supersedes', 'provenance', 'relayed_from'],
+    ['rationale', 'supersedes', 'building_ticket_id', 'build_kind', 'provenance', 'relayed_from'],
+  ],
+  set_decision_build: [
+    ['decision_id', 'building_ticket_id'],
+    ['build_kind', 'expected_version'],
   ],
   list_decisions: [['project'], ['scope', 'in_scope_of', 'include_inactive', 'cursor', 'limit']],
   withdraw_decision: [['reason'], ['decision_id', 'question_id', 'coordinator']],
@@ -462,6 +466,7 @@ const OUTPUTS: Record<string, string[]> = {
     'recorded',
   ],
   publish_decision: ['decision'],
+  set_decision_build: ['decision'],
   list_decisions: ['items', 'next_cursor'],
   withdraw_decision: [],
   recovery_report: [
@@ -558,7 +563,7 @@ describe('tools/list: input schemas (§3, §5)', () => {
   });
 
   it('session recovery and relay bookkeeping reject run_id before the parked-run signal hook', () => {
-    expect(MUTATING).toHaveLength(42);
+    expect(MUTATING).toHaveLength(43);
     for (const t of tools) {
       const props = input(t.name).properties!;
       if (
@@ -933,7 +938,7 @@ describe('text-only sessions (§3 Results)', () => {
     expect(await t.a.getPrompt(args)).toEqual(await other.getPrompt(args));
   });
 
-  it('lists the same 58 tools, in order, with the §5 descriptions verbatim', () => {
+  it('lists the same 59 tools, in order, with the §5 descriptions verbatim', () => {
     expect(t.b.getServerVersion()?.name).toBe('docket');
     expect(textTools.map((x) => x.name)).toEqual(specDescriptions().map(([name]) => name));
     for (const [name, description] of specDescriptions()) {

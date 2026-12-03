@@ -20,6 +20,7 @@ export function DecisionRow({
   onWithdraw,
   onSupersede,
   onGrant,
+  onSetBuild,
 }: {
   record: DecisionRecord;
   /** False for read-only places (an inherited record shown on a ticket may still act; the caller decides). */
@@ -30,6 +31,7 @@ export function DecisionRow({
   onWithdraw?: (reason: string) => void;
   onSupersede?: () => void;
   onGrant?: () => void;
+  onSetBuild?: (ticketId: string | null, kind: 'code' | 'agent_file') => void;
 }) {
   const [more, setMore] = useState(false);
   const [why, setWhy] = useState(false);
@@ -43,6 +45,10 @@ export function DecisionRow({
   const whyId = useId();
   const [withdrawing, setWithdrawing] = useState(false);
   const [reason, setReason] = useState('');
+  const [editingBuild, setEditingBuild] = useState(false);
+  const [buildingTicket, setBuildingTicket] = useState(record.building_ticket_id ?? '');
+  const [buildKind, setBuildKind] = useState<'code' | 'agent_file'>(record.build_kind ?? 'code');
+  const buildId = useId();
   const reasonId = useId();
   const inactive = record.status !== 'active';
   return (
@@ -62,7 +68,13 @@ export function DecisionRow({
           </span>
         )}
         {inactive && (
-          <Chip kind="neutral">{record.status === 'superseded' ? 'Superseded' : 'Withdrawn'}</Chip>
+          <Chip kind="neutral">
+            {record.status === 'superseded'
+              ? 'Superseded'
+              : record.status === 'retired'
+                ? 'Retired'
+                : 'Withdrawn'}
+          </Chip>
         )}
         <span className="src" style={{ marginLeft: 'auto' }} title={isoTitle(record.created_at)}>
           {record.author} · {formatDay(record.created_at)}
@@ -71,6 +83,14 @@ export function DecisionRow({
       <div ref={textRef} className={`dtext${more ? ' open' : ''}`}>
         {record.decision_md}
       </div>
+      {record.building_ticket_id && (
+        <p className="src">
+          Built by {record.building_ticket_id} ·{' '}
+          {record.build_state === 'retired'
+            ? `Retired: ${record.retired_by ?? 'delivery observed'}`
+            : (record.build_state?.replaceAll('_', ' ') ?? 'waiting')}
+        </p>
+      )}
       <div className="row wrap" style={{ gap: 4 }}>
         {(clamped || more) && (
           <Button variant="ghost" size="sm" aria-expanded={more} onClick={() => setMore(!more)}>
@@ -88,24 +108,32 @@ export function DecisionRow({
             {why ? 'Hide reasoning' : 'Show reasoning'}
           </Button>
         )}
-        {canAct && !inactive && !withdrawing && (
+        {canAct && (!inactive || record.status === 'retired') && !withdrawing && (
           <span className="row" style={{ marginLeft: 'auto', gap: 4 }}>
-            {record.authority === 'agent' && onConfirm && (
+            {!inactive && record.authority === 'agent' && onConfirm && (
               <Button size="sm" onClick={onConfirm}>
                 Confirm
               </Button>
             )}
-            {record.authority === 'owner' && record.source_event_seq != null && onGrant && (
-              <Button size="sm" onClick={onGrant}>
-                Prepare grant
-              </Button>
-            )}
-            {onSupersede && (
+            {!inactive &&
+              record.authority === 'owner' &&
+              record.source_event_seq != null &&
+              onGrant && (
+                <Button size="sm" onClick={onGrant}>
+                  Prepare grant
+                </Button>
+              )}
+            {!inactive && onSupersede && (
               <Button size="sm" onClick={onSupersede}>
                 Supersede
               </Button>
             )}
-            {onWithdraw && (
+            {onSetBuild && (
+              <Button size="sm" variant="ghost" onClick={() => setEditingBuild(true)}>
+                Building ticket
+              </Button>
+            )}
+            {!inactive && onWithdraw && (
               <Button size="sm" variant="danger-text" onClick={() => setWithdrawing(true)}>
                 Withdraw…
               </Button>
@@ -116,6 +144,40 @@ export function DecisionRow({
       {why && record.rationale_md && (
         <div className="src" id={whyId}>
           <b>Why:</b> {record.rationale_md}
+        </div>
+      )}
+      {editingBuild && (
+        <div className="row wrap">
+          <label htmlFor={buildId}>Building ticket</label>
+          <input
+            id={buildId}
+            className="input"
+            value={buildingTicket}
+            placeholder="DKT-123"
+            onChange={(e) => setBuildingTicket(e.target.value)}
+            autoFocus
+          />
+          <select
+            className="input"
+            aria-label="Build kind"
+            value={buildKind}
+            onChange={(e) => setBuildKind(e.target.value as 'code' | 'agent_file')}
+          >
+            <option value="code">Code</option>
+            <option value="agent_file">Agent file</option>
+          </select>
+          <Button size="sm" onClick={() => setEditingBuild(false)}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => {
+              onSetBuild?.(buildingTicket.trim() || null, buildKind);
+              setEditingBuild(false);
+            }}
+          >
+            Save
+          </Button>
         </div>
       )}
       {withdrawing && (

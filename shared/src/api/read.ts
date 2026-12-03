@@ -70,6 +70,7 @@ export const bootstrapResponse = jsonResponse({
     .object({
       github_workflow_details: z.boolean(),
       github_delivery_ci: z.boolean(),
+      github_decision_main_position: z.boolean().optional(),
       usage_run_metadata: z.boolean(),
     })
     .optional(),

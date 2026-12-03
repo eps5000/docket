@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { decisionBuildState } from '../../src/domain/decision-retirement.js';
+import { decisionById } from '../../src/domain/decisions.js';
 import { undoMutation } from '../../src/domain/undo.js';
 import {
   applicableGrants,
@@ -69,6 +71,55 @@ const action = {
 };
 
 describe('typed owner grants', () => {
+  it('keeps an owner grant valid when its decision only gains a building ticket', () => {
+    const decision = d.write(OWNER_ACTOR, (w, s) =>
+      s.decisions.publish(w, {
+        project: 'RCP',
+        scope: { kind: 'item', id: 'RCP-17' },
+        title: 'Temporary install choice',
+        decision: 'The synthetic install may run once in test.',
+      }),
+    );
+    grant({
+      source_kind: 'decision',
+      source_ref: decision.id,
+      source_event_seq: decision.source_event_seq!,
+      source_version: decision.version,
+    });
+    expect(evaluateGrant(d.read(), action).kind).toBe('covered');
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.decisions.setBuild(w, {
+        decision_id: decision.id,
+        building_ticket_id: 'RCP-17',
+        build_kind: 'agent_file',
+      }),
+    );
+    expect(evaluateGrant(d.read(), action).kind).toBe('covered');
+    d.sql.prepare("UPDATE items SET status = 'done' WHERE id = 'RCP-17'").run();
+    d.sql
+      .prepare(
+        `INSERT INTO runs (id,item_id,client,state,is_lead,last_signal_at,last_signal_kind,created_at,updated_at)
+         VALUES ('run_retire','RCP-17','claude','finished',1,'2026-01-01','report','2026-01-01','2026-01-01')`,
+      )
+      .run();
+    d.sql
+      .prepare(
+        `INSERT INTO agent_file_proposals
+         (id,project_key,file_key,content,reason,based_on_version_id,run_id,proposed_by,state,decided_at,created_at,updated_at)
+         VALUES ('afp_retire','RCP','skill:docket-worker','x','x',NULL,'run_retire','claude','approved','2026-01-01','2026-01-01','2026-01-01')`,
+      )
+      .run();
+    expect(decisionBuildState(d.server.runtime.db, 'RCP-17', 'agent_file').state).toBe('retired');
+    expect(decisionById(d.server.runtime.db, decision.id)?.source_event_seq).toBe(
+      decision.source_event_seq,
+    );
+    expect(evaluateGrant(d.read(), action).kind).toBe('covered');
+    d.sql
+      .prepare('UPDATE decision_records SET version = version + 1 WHERE id = ?')
+      .run(decision.id);
+    expect(evaluateGrant(d.read(), action).kind).not.toBe('covered');
+  });
+
   it('records only an owner-listed choice under a current reservation without private text', () => {
     const ownerGrant = grant({ delegated_choices: ['scratch-layout'] });
     const agent = d.agent('claude');

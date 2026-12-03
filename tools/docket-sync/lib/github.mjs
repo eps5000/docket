@@ -23,17 +23,17 @@ const MAX_RELATED = 40;
 const TITLE_MAX = 300;
 const MAX_JOB_READS = 2;
 
-const FIELDS = `number title state isDraft headRefName headRefOid createdAt updatedAt mergedAt mergeCommit{oid} body
+const FIELDS = `number title state isDraft headRefName headRefOid baseRefName createdAt updatedAt mergedAt mergeCommit{oid} body
 commits(last:1){nodes{commit{statusCheckRollup{state}}}}`;
 
 export const OPEN_QUERY = `query($owner:String!,$name:String!,$cursor:String){
 rateLimit{remaining resetAt}
-repository(owner:$owner,name:$name){pullRequests(first:${PAGE_SIZE},after:$cursor,states:OPEN,orderBy:{field:UPDATED_AT,direction:DESC}){
+repository(owner:$owner,name:$name){defaultBranchRef{name} pullRequests(first:${PAGE_SIZE},after:$cursor,states:OPEN,orderBy:{field:UPDATED_AT,direction:DESC}){
 pageInfo{hasNextPage endCursor} nodes{${FIELDS}}}}}`;
 
 export const CHANGED_QUERY = `query($owner:String!,$name:String!,$cursor:String){
 rateLimit{remaining resetAt}
-repository(owner:$owner,name:$name){pullRequests(first:${PAGE_SIZE},after:$cursor,orderBy:{field:UPDATED_AT,direction:DESC}){
+repository(owner:$owner,name:$name){defaultBranchRef{name} pullRequests(first:${PAGE_SIZE},after:$cursor,orderBy:{field:UPDATED_AT,direction:DESC}){
 pageInfo{hasNextPage endCursor} nodes{${FIELDS}}}}}`;
 
 /** Mergify's temporary PRs: a merge queue's batch, never a piece of work. */
@@ -73,7 +73,7 @@ export function ciOf(pr) {
 const STATES = { OPEN: 'open', CLOSED: 'closed', MERGED: 'merged' };
 
 /** One PR as Docket receives it. The body stays here. */
-export function toRecord(repo, pr) {
+export function toRecord(repo, pr, defaultBranch = null) {
   return {
     key: `${repo}#${pr.number}`,
     kind: 'pr',
@@ -90,6 +90,12 @@ export function toRecord(repo, pr) {
     remote_updated_at: pr.updatedAt,
     related_keys: keysInText(pr.title, pr.body),
     merged_sha: /^[0-9a-f]{40}$/i.test(pr.mergeCommit?.oid ?? '') ? pr.mergeCommit.oid : null,
+    ...(defaultBranch && pr.baseRefName
+      ? {
+          base_branch: String(pr.baseRefName).slice(0, 255),
+          default_branch: String(defaultBranch).slice(0, 255),
+        }
+      : {}),
   };
 }
 
@@ -268,7 +274,10 @@ function checkPage(response) {
   if (errors.some((e) => e.type === 'FORBIDDEN')) throw new GhError('repo_forbidden');
   const page = response?.data?.repository?.pullRequests;
   if (!page || !Array.isArray(page.nodes)) throw new GhError('gh_error');
-  return { page, rate: response.data.rateLimit ?? null };
+  return {
+    page: { ...page, defaultBranch: response.data.repository.defaultBranchRef?.name ?? null },
+    rate: response.data.rateLimit ?? null,
+  };
 }
 
 /** A failure that belongs to one repository: the others still sync. */
@@ -329,7 +338,8 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
         }
         const page = await fetchPage(OPEN_QUERY, owner, repoName, cursor);
         for (const pr of page.nodes) {
-          if (!isMergeQueue(pr)) records.set(`${repo}#${pr.number}`, toRecord(repo, pr));
+          if (!isMergeQueue(pr))
+            records.set(`${repo}#${pr.number}`, toRecord(repo, pr, page.defaultBranch));
         }
         if (!page.pageInfo?.hasNextPage) break;
         cursor = page.pageInfo.endCursor;
@@ -351,7 +361,8 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
             break;
           }
           if (Number.isFinite(at)) oldest = Math.min(oldest, at);
-          if (!isMergeQueue(pr)) records.set(`${repo}#${pr.number}`, toRecord(repo, pr));
+          if (!isMergeQueue(pr))
+            records.set(`${repo}#${pr.number}`, toRecord(repo, pr, page.defaultBranch));
         }
         if (!page.pageInfo?.hasNextPage) reached = true;
         else cursor = page.pageInfo.endCursor;

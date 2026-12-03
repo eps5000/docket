@@ -6,7 +6,7 @@
  *   with their scope chips (◆ epic, #label, This item), and project records
  *   as one "also apply" line (decision 38); an agent record can be confirmed
  *   and becomes "Owner"; Withdraw… takes an optional reason inline, hides
- *   the record (it stays in Activity and under *Show withdrawn and
+ *   the record (it stays in Activity and under *Show retired, withdrawn and
  *   superseded*) and Undo brings it back; the Record form validates and
  *   records an owner decision.
  * - An epic's Details lists its own records ("This epic"); recording one on the epic shows
@@ -141,7 +141,9 @@ test.describe('Decisions on a ticket', () => {
       .getByRole('button', { name: 'Withdraw', exact: true })
       .click();
     await expect(row(page, 'Drop targets are at least 44 px')).toHaveCount(0);
-    const toggle = sec.getByRole('button', { name: /Show withdrawn and superseded \(1\)/ });
+    const toggle = sec.getByRole('button', {
+      name: /Show retired, withdrawn and superseded \(1\)/,
+    });
     await toggle.click();
     const withdrawn = row(page, 'Drop targets are at least 44 px');
     await expect(withdrawn).toHaveClass(/inactive/);
@@ -194,16 +196,17 @@ test.describe('Decisions on a ticket', () => {
 test.describe('Decisions on an epic', () => {
   test('its own records; recording one shows it on its child tickets; Supersede', async ({
     ownerPage: page,
+    agent,
   }) => {
+    await publish(agent, { kind: 'project' }, 'Epic project guidance');
     await openDetails(page, 'RCP-1');
     const sec = section(page);
     // Epic: its own records, chipped "This epic" (decision 38); the project one is a line.
     await expect(row(page, 'Units are metric internally')).toBeVisible();
     await expect(row(page, 'Units are metric internally')).toContainText('This epic');
     await expect(row(page, 'Units are metric internally')).not.toContainText('◆');
-    await expect(sec.locator('[data-also-apply]')).toHaveText(
-      '1 project decision also applies · View',
-    );
+    await expect(sec.locator('[data-also-apply]')).toContainText(/project decisions? also appl/);
+    await expect(row(page, 'Epic project guidance')).toHaveCount(0);
     await expect(row(page, 'Use design tokens v2 spacing')).toHaveCount(0);
 
     await sec.getByRole('button', { name: '+ Record a decision' }).click();
@@ -235,7 +238,7 @@ test.describe('Decisions on an epic', () => {
     await expect(row(page, 'Shopping lists group by store section')).toBeVisible();
     await expect(row(page, 'Shopping lists group by aisle')).toHaveCount(0);
     await section(page)
-      .getByRole('button', { name: /Show withdrawn and superseded/ })
+      .getByRole('button', { name: /Show retired, withdrawn and superseded/ })
       .click();
     await expect(row(page, 'Shopping lists group by aisle')).toContainText('Superseded');
   });

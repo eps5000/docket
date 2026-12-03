@@ -532,6 +532,9 @@ const PR_FIELDS = [
   'state',
   'draft',
   'head_sha',
+  'merged_sha',
+  'base_branch',
+  'default_branch',
   'merged_at',
   'ci',
   'opened_at',
@@ -540,17 +543,21 @@ const PR_FIELDS = [
 
 function storePr(w: WriteContext, id: string, record: GithubPrRecord): boolean {
   const before = w.get('github_prs', id);
-  const fields = Object.fromEntries(PR_FIELDS.map((f) => [f, record[f]]));
+  const fact = (f: (typeof PR_FIELDS)[number]) =>
+    f === 'merged_sha' || f === 'base_branch' || f === 'default_branch'
+      ? (record[f] ?? null)
+      : record[f];
+  const fields = Object.fromEntries(PR_FIELDS.map((f) => [f, fact(f)]));
   if (!before) {
     w.insert('github_prs', { id, repo: record.repo, number: record.number, ...fields });
     return true;
   }
   const changed = PR_FIELDS.filter((f) => {
     const old = f === 'draft' ? Boolean(before[f]) : before[f];
-    return old !== record[f];
+    return old !== fact(f);
   });
   if (changed.length === 0) return false;
-  w.update('github_prs', id, Object.fromEntries(changed.map((f) => [f, record[f]])));
+  w.update('github_prs', id, Object.fromEntries(changed.map((f) => [f, fact(f)])));
   return true;
 }
 
