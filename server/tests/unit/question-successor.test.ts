@@ -106,14 +106,7 @@ describe('lost no-claim question successor', () => {
 
     const live = sessions();
     const candidates = questionSuccessorCandidates(d.server.runtime.db, q, live);
-    expect(candidates.candidates).toEqual([
-      expect.objectContaining({
-        client: 'codex',
-        label: 'Unclaimed session',
-        item_id: null,
-        connected_since: live[0]!.started_at,
-      }),
-    ]);
+    expect(candidates.candidates).toEqual([]); // A live but unclaimed stream is not a safe destination.
     expect(JSON.stringify(candidates)).not.toContain(live[0]!.session_id);
     expect(questionSuccessorCandidates(d.server.runtime.db, q, sessions(false)).candidates).toEqual(
       [],
@@ -122,11 +115,23 @@ describe('lost no-claim question successor', () => {
       "SELECT id, item_id FROM runs WHERE state IN ('open', 'needs_input', 'parked') LIMIT 1",
     );
     d.sql
-      .prepare('UPDATE runs SET session_id = ?, client = ?, label = ? WHERE id = ?')
-      .run(live[0]!.session_id, 'codex', 'successor agent', activeRun.id);
+      .prepare(
+        'UPDATE runs SET session_id = ?, client = ?, label = ?, item_id = ?, workspace = ? WHERE id = ?',
+      )
+      .run(
+        live[0]!.session_id,
+        'codex',
+        'successor agent',
+        'RCP-17',
+        JSON.stringify({ path: '/worktrees/recipe-successor' }),
+        activeRun.id,
+      );
     expect(questionSuccessorCandidates(d.server.runtime.db, q, live).candidates[0]).toMatchObject({
       label: 'successor agent',
-      item_id: activeRun.item_id,
+      item_id: 'RCP-17',
+      run_id: activeRun.id,
+      location: 'worktree recipe-successor',
+      recommended: true,
     });
     const routed = routeNeedsYou(
       view,
@@ -171,6 +176,65 @@ describe('lost no-claim question successor', () => {
     expect(() => undoMutation(d.server.runtime.write, second.mutation_id)).toThrow(/already read/);
   });
 
+  it('offers the item lead before the epic lead with distinct run labels', () => {
+    const q = ask();
+    const itemLead = d.agent('codex', { session_id: 'sess-item-lead' });
+    const itemRun = d.write(itemLead, (w, s) =>
+      s.runs.claim(w, {
+        id: 'RCP-17',
+        agent_label: 'builder',
+        workspace: { path: '/worktrees/builder', branch: 'builder' },
+      }),
+    ).run_id;
+    const epic = d.row<{ epic_id: string }>('SELECT epic_id FROM items WHERE id = ?', 'RCP-17');
+    const producerRun = d.row<{ id: string }>(
+      "SELECT id FROM runs WHERE item_id = ? AND is_lead = 1 AND state IN ('open', 'needs_input')",
+      epic.epic_id,
+    );
+    d.sql
+      .prepare(
+        'UPDATE runs SET session_id = ?, client = ?, label = ?, orchestrator = ? WHERE id = ?',
+      )
+      .run(
+        'sess-producer-lead',
+        'claude',
+        'producer',
+        JSON.stringify({ dispatch_id: 'ctx_producer' }),
+        producerRun.id,
+      );
+    const live: LiveQuestionSession[] = [
+      {
+        session_id: 'sess-unrelated',
+        client: 'other',
+        started_at: '2026-12-02T08:00:00.000Z',
+        stream_open: true,
+      },
+      {
+        session_id: 'sess-producer-lead',
+        client: 'claude',
+        started_at: '2026-12-02T08:01:00.000Z',
+        stream_open: true,
+      },
+      {
+        session_id: 'sess-item-lead',
+        client: 'codex',
+        started_at: '2026-12-02T08:02:00.000Z',
+        stream_open: true,
+      },
+    ];
+    const candidates = questionSuccessorCandidates(d.server.runtime.db, q, live).candidates;
+    expect(candidates.map((candidate) => [candidate.run_id, candidate.recommended])).toEqual([
+      [itemRun, true],
+      [producerRun.id, false],
+    ]);
+    expect(candidates.map((candidate) => candidate.location)).toEqual([
+      'worktree builder',
+      'dispatch ctx_producer',
+    ]);
+    expect(new Set(candidates.map((candidate) => candidate.handle)).size).toBe(2);
+    expect(JSON.stringify(candidates)).not.toContain('sess-unrelated');
+  });
+
   it('refuses stale review when the asker returns, answer is delivered, or undo is late', () => {
     const q = ask();
     const asking = [{ ...sessions()[0]!, session_id: 'sess-claude', client: 'claude' }];
@@ -179,5 +243,60 @@ describe('lost no-claim question successor', () => {
     const mutation = review(q);
     d.clock.advance(61_000);
     expect(() => undoMutation(d.server.runtime.write, mutation.mutation_id)).toThrow(/60 seconds/);
+  });
+
+  it('routes an answered run question to the current lead only after a recorded takeover', () => {
+    const oldActor = d.agent('claude');
+    const oldRun = d.write(oldActor, (w, s) =>
+      s.runs.claim(w, {
+        id: 'RCP-17',
+        agent_label: 'old lead',
+        workspace: { path: '/worktrees/old', branch: 'old' },
+      }),
+    ).run_id;
+    const asker = d.agent('claude', { run_id: oldRun });
+    const { question_id } = d.write(asker, (w, s) =>
+      s.messages.askOwner(w, {
+        id: 'RCP-17',
+        ...askForm('Which basis?'),
+        run_id: oldRun,
+      }),
+    ) as { question_id: string };
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.messages.answer(w, {
+        id: 'RCP-17',
+        question_id,
+        text: 'Per serving.',
+      }),
+    );
+    d.write(OWNER_ACTOR, (w) => {
+      w.update('runs', oldRun, { state: 'interrupted', end_reason: 'released' });
+      w.event({
+        type: 'claim.released',
+        summary: 'Recorded takeover',
+        item_id: 'RCP-17',
+        project_key: 'RCP',
+        data: { run_id: oldRun, takeover: true },
+      });
+    });
+    const newActor = d.agent('codex');
+    const newRun = d.write(newActor, (w, s) =>
+      s.runs.claim(w, {
+        id: 'RCP-17',
+        agent_label: 'new lead',
+        workspace: { path: '/worktrees/new', branch: 'new' },
+      }),
+    ).run_id;
+    expect(questionSuccessorCandidates(d.server.runtime.db, question_id, []).status).toBe(
+      'routed_to_lead',
+    );
+    expect(questionSuccessorCandidates(d.server.runtime.db, question_id, []).note).toContain(
+      'new lead',
+    );
+    expect(getItem(d.agent('claude', { run_id: oldRun })).open_question?.answer).toBeNull();
+    expect(getItem(d.agent('codex', { run_id: newRun })).open_question?.answer).toBe(
+      'Per serving.',
+    );
+    expect(getItem(d.agent('codex', { run_id: newRun })).open_question).toBeNull();
   });
 });

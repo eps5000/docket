@@ -10,7 +10,7 @@ import { showToast, toastSuccess } from '../../lib/undo';
 type Candidate = RouteResult<'questionSuccessors.list'>['candidates'][number];
 
 const candidateName = (candidate: Candidate) =>
-  `${candidate.client} · ${candidate.label}${candidate.item_id ? ` on ${candidate.item_id}` : ''}`;
+  `${candidate.label} · ${candidate.client} · ${candidate.item_id} · ${candidate.run_id} · ${candidate.location}`;
 
 /** Owner's recovery control for an answered no-claim question. */
 export function QuestionSuccessor({ itemId, questionId }: { itemId: string; questionId: string }) {
@@ -21,10 +21,15 @@ export function QuestionSuccessor({ itemId, questionId }: { itemId: string; ques
   const query = useQuery({
     queryKey: queryKeys.questionSuccessors(itemId, questionId),
     queryFn: () => apiClient['questionSuccessors.list']({ params: { id: questionId } }),
-    refetchInterval: (query) => (query.state.data?.status === 'not_session_bound' ? false : 10_000),
+    refetchInterval: (query) =>
+      query.state.data?.status === 'not_session_bound' ||
+      query.state.data?.status === 'routed_to_lead'
+        ? false
+        : 10_000,
     retry: false,
   });
   const view = query.data;
+  if (view?.status === 'routed_to_lead') return <span className="src">{view.note}</span>;
   if (!view || view.status !== 'lost') return null;
   const candidate = view.candidates.find((c) => c.handle === selected) ?? null;
   const submit = async () => {
@@ -76,7 +81,9 @@ export function QuestionSuccessor({ itemId, questionId }: { itemId: string; ques
             <>
               <DialogCancel onClick={() => setOpen(false)}>Cancel</DialogCancel>
               <Button variant="primary" disabled={!candidate || busy} onClick={() => void submit()}>
-                {candidate ? `Confirm ${candidateName(candidate)}` : 'Select a session'}
+                {candidate
+                  ? `Confirm ${candidate.label} · ${candidate.run_id}`
+                  : 'Select a session'}
               </Button>
             </>
           }
@@ -94,6 +101,7 @@ export function QuestionSuccessor({ itemId, questionId }: { itemId: string; ques
                   onChange={() => setSelected(c.handle)}
                 />
                 <span>
+                  {c.recommended && <strong>Recommended · </strong>}
                   {candidateName(c)} · connected{' '}
                   <time title={isoTitle(c.connected_since)}>{formatClock(c.connected_since)}</time>
                 </span>
