@@ -55,6 +55,7 @@ describe('DKT-253 readiness reference coverage', () => {
     expect(reference).toContain(
       'An Exploration needs only its question, time box and the decision it feeds.',
     );
+    expect(SHAPE_CHANGE_SQL).toContain('$.changed.title');
     expect(SHAPE_CHANGE_SQL).toContain('$.changed.description_md');
     expect(SHAPE_CHANGE_SQL).toContain('$.changed.rollout');
     expect(SHAPE_CHANGE_SQL).toContain('$.changed.epic_id');
