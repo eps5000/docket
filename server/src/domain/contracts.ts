@@ -1004,6 +1004,11 @@ export interface SearchService {
 export interface ViewsService {
   bootstrap(r: ReadContext): BootstrapResponse;
   needsYou(r: ReadContext, input: RouteQuery<'needsYou.get'>): NeedsYouResponse;
+  /** Focused use of Needs You's owner-action router for a run item and its epic. */
+  ownerActionsForItems(
+    r: ReadContext,
+    itemIds: readonly string[],
+  ): NonNullable<NeedsYouResponse['owner_actions']>;
   /** Decision 43: the Overview metrics for a project or All projects, over a time window. */
   overview(r: ReadContext, input: RouteQuery<'overview.get'>): OverviewResponse;
   /** Decision 43: the tickets behind an Overview number that no Work filter can show. */

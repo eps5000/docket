@@ -91,6 +91,7 @@ test('Start planning on an unplanned epic, then follow it to Ready tickets on th
     page.locator('.toast').filter({ hasText: `Planning requested for ${epic}.` }),
   ).toBeVisible();
   await expect(section).toContainText('Waiting for a producer.');
+  await expect(section.locator('[data-planning-substatus]')).toContainText('Planning: spec');
   await expect(section).toContainText(`Your note: ${NOTE}`);
   await expect(page.locator('[data-section="header"] .chip.st-planning')).toBeVisible();
   for (const vp of SIZES) {
@@ -169,6 +170,7 @@ test('Start planning on an unplanned epic, then follow it to Ready tickets on th
     await expect(section).toContainText('rcp-producer leads this epic’s planning.');
     await expect(section.locator('[data-document]')).toHaveCount(2);
     await expect(section.locator('[data-planning-steps] li')).toHaveCount(4);
+    await expect(section.locator('[data-planning-substatus]')).toContainText('Next: owner');
     await expect(section.locator('[data-planning-step="verification"]')).toContainText(
       'Passed by rcp-verifier',
     );

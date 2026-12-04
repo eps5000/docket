@@ -132,7 +132,8 @@ test('a run parked on the owner’s decision says so, with a link', async ({ pag
     const parked = await agent.call('park_run', {
       run_id: claim.structured.run_id,
       reason: `Paused by ${decision}.`,
-      waiting_on: { person: true },
+      // The pause is a recorded owner decision, not a pending owner action.
+      waiting_on: {},
     });
     expect(parked.isError, parked.text).toBe(false);
   } finally {

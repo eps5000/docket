@@ -359,7 +359,12 @@ function moveView(
  * The pending moves the owner's Needs you shows, oldest first: in live
  * projects, whose step still exists and can still be removed (declared).
  */
-export function pendingReviewMoves(db: Db, scope: 'all' | string): ReviewMoveRow[] {
+export function pendingReviewMoves(
+  db: Db,
+  scope: 'all' | string,
+  itemIds?: readonly string[],
+): ReviewMoveRow[] {
+  if (itemIds?.length === 0) return [];
   const rows = db.sqlite
     .prepare(
       `SELECT m.*, i.project_key, i.title, h.text AS hr_text FROM review_moves m
@@ -367,9 +372,13 @@ export function pendingReviewMoves(db: Db, scope: 'all' | string): ReviewMoveRow
        JOIN projects p ON p.key = i.project_key AND p.deleted_at IS NULL
        JOIN hr_items h ON h.id = m.hr_item_id AND h.state = 'declared'
        WHERE m.state = 'pending' ${scope === 'all' ? '' : 'AND i.project_key = ?'}
+       ${itemIds ? 'AND m.item_id IN (SELECT value FROM json_each(?))' : ''}
        ORDER BY m.created_at, m.id`,
     )
-    .all(...(scope === 'all' ? [] : [scope])) as (MoveRow & {
+    .all(
+      ...(scope === 'all' ? [] : [scope]),
+      ...(itemIds ? [JSON.stringify(itemIds)] : []),
+    ) as (MoveRow & {
     project_key: string;
     title: string;
     hr_text: string;
