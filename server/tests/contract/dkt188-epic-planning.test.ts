@@ -89,6 +89,147 @@ describe('DKT-188 fixed epic planning', () => {
     expect(planning(epic).steps[3]).toMatchObject({ state: 'done' });
   });
 
+  it('uses substantive ticket changes, and ignores a relates reason, in epic Verification', async () => {
+    const epic = await create('Epic');
+    const lead = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
+      .structured.run_id as string;
+    for (const name of ['spec.md', 'plan.md'])
+      expectOk(
+        await h.call('put_document', {
+          item_id: epic,
+          name,
+          kind: 'planning',
+          content_text: `# ${name}`,
+          run_id: lead,
+        }),
+      );
+    const ticket = await create('Implementation', { epic });
+    owner(ticket, 'ready');
+    const verifier = expectOk(
+      await h.call('start_run', { id: epic, parent_run_id: lead, agent_label: 'verifier' }, h.b),
+    ).structured.run_id as string;
+    const pass = async () =>
+      expectOk(
+        await h.call(
+          'add_note',
+          {
+            id: epic,
+            run_id: verifier,
+            text: 'Ticket shape checked.',
+            readiness: 'pass',
+            tickets: [ticket],
+          },
+          h.b,
+        ),
+      );
+    const version = () =>
+      (sql().prepare('SELECT version FROM items WHERE id = ?').get(ticket) as { version: number })
+        .version;
+    const review = () =>
+      sql().prepare('SELECT id, version FROM hr_items WHERE item_id = ? LIMIT 1').get(ticket) as {
+        id: string;
+        version: number;
+      };
+    const edits: [string, () => void][] = [
+      [
+        'description',
+        () =>
+          h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
+            h.server.runtime.services.items.update(w, {
+              id: ticket,
+              expected_version: version(),
+              description_md: 'Revised failure behavior.',
+            }),
+          ),
+      ],
+      [
+        'effort',
+        () =>
+          h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
+            h.server.runtime.services.items.update(w, {
+              id: ticket,
+              expected_version: version(),
+              effort: 4,
+            }),
+          ),
+      ],
+      [
+        'rollout',
+        () =>
+          h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
+            h.server.runtime.services.items.update(w, {
+              id: ticket,
+              expected_version: version(),
+              rollout: true,
+            }),
+          ),
+      ],
+      [
+        'human review declared',
+        () =>
+          h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
+            h.server.runtime.services.humanReview.ownerAdd(w, {
+              id: ticket,
+              text: 'Judge the walkthrough',
+            }),
+          ),
+      ],
+      [
+        'human review updated',
+        () =>
+          h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
+            h.server.runtime.services.humanReview.ownerUpdate(w, {
+              id: ticket,
+              hrId: review().id,
+              expected_version: review().version,
+              text: 'Judge the revised walkthrough',
+            }),
+          ),
+      ],
+      [
+        'human review removed',
+        () =>
+          h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
+            h.server.runtime.services.humanReview.ownerRemove(w, {
+              id: ticket,
+              hrId: review().id,
+              expected_version: review().version,
+            }),
+          ),
+      ],
+    ];
+    await pass();
+    for (const [name, edit] of edits) {
+      expect(planning(epic).steps[3]!.state, name).toBe('done');
+      edit();
+      expect(planning(epic).readiness!.tickets[0]!.current, name).toBe(false);
+      expect(planning(epic).steps[3]!.state, name).toBe('blocked');
+      await pass();
+    }
+    const related = await create('Implementation');
+    h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
+      h.server.runtime.services.links.link(w, {
+        from: related,
+        to: ticket,
+        type: 'relates',
+        reason: 'Original context',
+      }),
+    );
+    h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
+      h.server.runtime.services.links.link(w, {
+        from: related,
+        to: ticket,
+        type: 'relates',
+        reason: 'Clarified context',
+      }),
+    );
+    expect(planning(epic).readiness!.tickets[0]!.current).toBe(true);
+    expect(planning(epic).steps[3]!.state).toBe('done');
+    const context = expectOk(await h.call('get_context', { id: epic, budget: 'large' })).structured
+      .context as { planning_substatus: { stage: string } };
+    expect(context.planning_substatus.stage).toBe('awaiting_owner_ready');
+  });
+
   it('owner approval of a Ready-with-gaps question keeps completed verification current', async () => {
     const epic = await create('Epic');
     const lead = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))

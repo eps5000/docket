@@ -230,11 +230,27 @@ describe('G3b: a current pass by someone else (FR-304)', () => {
     expect(toReady(id).status).toBe('ready');
   });
 
-  it('title, checks, blockers and epic changes invalidate a readiness pass', () => {
+  it('ticket content, review placement, blockers and epic changes invalidate a readiness pass', () => {
     const changes: Record<string, (id: string) => void> = {
       title: (id) =>
         d.write(producer, (w, s) =>
           s.items.update(w, { id, expected_version: version(id), title: 'Revised title' }),
+        ),
+      description: (id) =>
+        d.write(producer, (w, s) =>
+          s.items.update(w, {
+            id,
+            expected_version: version(id),
+            description_md: 'New failure and recovery detail.',
+          }),
+        ),
+      effort: (id) =>
+        d.write(producer, (w, s) =>
+          s.items.update(w, { id, expected_version: version(id), effort: 3 }),
+        ),
+      rollout: (id) =>
+        d.write(producer, (w, s) =>
+          s.items.update(w, { id, expected_version: version(id), rollout: true }),
         ),
       checks: (id) =>
         d.write(producer, (w, s) =>
@@ -277,13 +293,79 @@ describe('G3b: a current pass by someone else (FR-304)', () => {
           s.links.unlink(w, { from: prerequisite, to: id, type: 'blocks' }),
         );
       },
+      blocker_updated: (id) => {
+        const prerequisite = create();
+        d.write(producer, (w, s) =>
+          s.links.link(w, {
+            from: prerequisite,
+            to: id,
+            type: 'blocks',
+            reason: 'Original dependency',
+          }),
+        );
+        note(verifier, { id, readiness: 'pass' });
+        d.write(producer, (w, s) =>
+          s.links.link(w, {
+            from: prerequisite,
+            to: id,
+            type: 'blocks',
+            reason: 'Revised dependency',
+          }),
+        );
+      },
+      human_review_declared: (id) => {
+        d.write(producer, (w, s) =>
+          s.humanReview.declare(w, { id, items: ['Judge the walkthrough'] }),
+        );
+      },
+      human_review_updated: (id) => {
+        const review = d.write(producer, (w, s) =>
+          s.humanReview.declare(w, { id, items: ['Judge the walkthrough'] }),
+        )[0]!;
+        note(verifier, { id, readiness: 'pass' });
+        d.write(producer, (w, s) =>
+          s.humanReview.update(w, {
+            id,
+            hr_item_id: review.id,
+            expected_version: review.version,
+            text: 'Judge the revised walkthrough',
+          }),
+        );
+      },
+      human_review_removed: (id) => {
+        const review = d.write(producer, (w, s) =>
+          s.humanReview.declare(w, { id, items: ['Judge the walkthrough'] }),
+        )[0]!;
+        note(verifier, { id, readiness: 'pass' });
+        d.write(producer, (w, s) =>
+          s.humanReview.update(w, {
+            id,
+            hr_item_id: review.id,
+            expected_version: review.version,
+            remove: true,
+          }),
+        );
+      },
     };
     for (const [name, change] of Object.entries(changes)) {
-      const id = create();
+      const id = create(name === 'rollout' ? { type: 'Implementation' } : {});
       note(verifier, { id, readiness: 'pass' });
       change(id);
       expect(refused(id, 'readiness_unchecked').details, name).toMatchObject({ why: 'stale' });
     }
+  });
+
+  it('a relates reason edit does not stale a passing readiness result', () => {
+    const id = create();
+    const related = create();
+    d.write(producer, (w, s) =>
+      s.links.link(w, { from: related, to: id, type: 'relates', reason: 'Original context' }),
+    );
+    note(verifier, { id, readiness: 'pass' });
+    d.write(producer, (w, s) =>
+      s.links.link(w, { from: related, to: id, type: 'relates', reason: 'Clarified context' }),
+    );
+    expect(toReady(id).status).toBe('ready');
   });
 
   it('seeks ticket history through the events item index', () => {
@@ -294,6 +376,8 @@ describe('G3b: a current pass by someone else (FR-304)', () => {
     expect(plan.some((step) => step.detail.includes('SEARCH e USING INDEX events_item'))).toBe(
       true,
     );
+    expect(plan.some((step) => /SEARCH l USING (?:COVERING )?INDEX/.test(step.detail))).toBe(true);
+    expect(plan.some((step) => step.detail.startsWith('SCAN '))).toBe(false);
   });
 
   it('test 6: the newest result says gaps', () => {

@@ -215,23 +215,41 @@ interface LatestResult {
 const LABEL_OF = `coalesce(e.label, (SELECT r.label FROM runs r WHERE r.id = e.run_id))`;
 
 /**
- * The newest event that changed what a readiness check reads. Status, claims,
- * notes and other bookkeeping do not change the shaped ticket. The item-scoped
- * events index bounds this lookup to one ticket's history.
+ * Keep this list aligned with the ticket fields in the independent readiness
+ * check (skills/docket-planner/references/readiness-check.md). The verifier
+ * reads the ticket's scope, review placement, links and size. Status, claims,
+ * notes and scheduling bookkeeping do not change that shaped ticket.
  */
+const READINESS_ITEM_FIELDS = [
+  'title',
+  'description_md',
+  'outcome_md',
+  'acceptance',
+  'type',
+  'epic_id',
+  'known_gaps',
+  'effort',
+  'rollout',
+] as const;
+const READINESS_CHANGE_EVENTS = [
+  'shared.declared',
+  'checks.updated',
+  'check.updated',
+  'human_review.declared',
+  'human_review.updated',
+  'human_review.removed',
+] as const;
+
+/** The events_item index bounds this lookup to one ticket's history. */
 export const SHAPE_CHANGE_SQL = `SELECT max(e.seq) AS seq FROM events e WHERE e.item_id = ? AND (
-         e.type = 'shared.declared'
-         OR e.type IN ('checks.updated', 'check.updated')
+         e.type IN (${READINESS_CHANGE_EVENTS.map((type) => `'${type}'`).join(', ')})
          OR (e.type IN ('link.added', 'link.removed')
              AND json_extract(e.data, '$.type') = 'blocks')
-         OR e.type = 'link.updated'
+         OR (e.type = 'link.updated' AND EXISTS (
+              SELECT 1 FROM links l
+              WHERE l.id = json_extract(e.data, '$.link_id') AND l.type = 'blocks'))
          OR (e.type = 'item.updated' AND (
-              json_extract(e.data, '$.changed.title') IS NOT NULL
-           OR json_extract(e.data, '$.changed.outcome_md') IS NOT NULL
-           OR json_extract(e.data, '$.changed.acceptance') IS NOT NULL
-           OR json_extract(e.data, '$.changed.type') IS NOT NULL
-           OR json_extract(e.data, '$.changed.epic_id') IS NOT NULL
-           OR json_extract(e.data, '$.changed.known_gaps') IS NOT NULL))
+              ${READINESS_ITEM_FIELDS.map((field) => `json_extract(e.data, '$.changed.${field}') IS NOT NULL`).join('\n           OR ')}))
          OR (e.type = 'item.split' AND json_array_length(json_extract(e.data, '$.moved')) > 0))`;
 
 export function lastShapeChange(db: Db, itemId: string): number {
