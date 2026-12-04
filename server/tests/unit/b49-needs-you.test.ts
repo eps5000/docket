@@ -117,11 +117,13 @@ describe('parked_too_long goes to the coordinator first', () => {
     expect(p.explanation!.who).toBe('owner');
   });
 
-  it('waiting on a person is the owner’s at once, even with a coordinator', () => {
+  it('a legacy unmatched person wait stays with the coordinator', () => {
     const run_id = claim('RCP-17', { orchestrator: orca });
-    park(run_id, { person: true });
+    park(run_id, {});
+    d.sql.prepare('UPDATE runs SET waiting_on = ? WHERE id = ?').run('{"person":true}', run_id);
     d.clock.advance(d.server.runtime.config.parkMaxMs + minutes(1));
-    expect(owners(`parked_too_long:${run_id}`)!.reached_you).toBe('It is waiting on a person');
+    expect(owners(`parked_too_long:${run_id}`)).toBeUndefined();
+    expect(agents(`parked_too_long:${run_id}`)!.explanation?.who).toBe('agent');
   });
 });
 

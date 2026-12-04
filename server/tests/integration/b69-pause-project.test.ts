@@ -56,7 +56,15 @@ const claim = (id: string) => {
 };
 const parkOn = (id: string, waiting_on: Record<string, unknown>, reason = 'Synthetic wait') => {
   const run_id = claim(id);
-  d.write({ ...worker, run_id }, (w, s) => s.runs.park(w, { run_id, reason, waiting_on }));
+  // Preserve the old parked-person fixture while exercising pause behavior.
+  const { person: _person, ...currentWait } = waiting_on;
+  d.write({ ...worker, run_id }, (w, s) =>
+    s.runs.park(w, { run_id, reason, waiting_on: currentWait }),
+  );
+  if (_person)
+    d.sql
+      .prepare('UPDATE runs SET waiting_on = ? WHERE id = ?')
+      .run(JSON.stringify(waiting_on), run_id);
   return run_id;
 };
 const blocks = (from: string, to: string) =>
@@ -242,7 +250,7 @@ describe('nothing gets stranded', () => {
     });
     expect(state(runA)).toBe('parked');
     d.write({ ...worker, run_id: runA }, (w, s) =>
-      s.runs.park(w, { run_id: runA, reason: 'Still waiting', waiting_on: { person: true } }),
+      s.runs.park(w, { run_id: runA, reason: 'Still waiting', waiting_on: {} }),
     );
     expect(state(runA)).toBe('parked');
     d.write({ ...worker, run_id: runA }, (w, s) =>

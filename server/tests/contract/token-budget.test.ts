@@ -100,7 +100,9 @@ export const BEFORE_TEXT = 12_990;
  * the ticket). Measured text-only 12,689 → 12,708 (+19), structured 17,001 →
  * 17,020 (+19). Caps rise by exactly 19 to retain 11 / 8 tokens of margin.
  */
-const STRUCTURED_BUDGET = 17_028;
+/** DKT-246 adds the optional Planning substatus to bounded reads: 17,020 → 17,030
+ * structured (+10), text-only 12,708 → 12,708 (+0). Keep the eight-token margin. */
+const STRUCTURED_BUDGET = 17_038;
 const TEXT_BUDGET = 12_719;
 const PER_TOOL_CAP = 750;
 

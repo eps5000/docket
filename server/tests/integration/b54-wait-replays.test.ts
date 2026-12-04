@@ -83,10 +83,20 @@ const claim = (id: string, dispatch_id: string, blockers: string[] = []) => {
   return run_id;
 };
 
-const park = (run_id: string, reason: string, waiting_on: Record<string, unknown>) =>
-  d.write({ ...worker, run_id }, (w, s) => s.runs.park(w, { run_id, reason, waiting_on })) as {
-    wait?: CardLike;
-  };
+const park = (run_id: string, reason: string, waiting_on: Record<string, unknown>) => {
+  // Replay a pre-DKT-246 person park without passing today's admission gate.
+  const { person: _person, ...currentWait } = waiting_on;
+  d.write({ ...worker, run_id }, (w, s) =>
+    s.runs.park(w, { run_id, reason, waiting_on: currentWait }),
+  );
+  if (_person)
+    d.sql
+      .prepare('UPDATE runs SET waiting_on = ? WHERE id = ?')
+      .run(JSON.stringify(waiting_on), run_id);
+  return d.services.views.itemDetail(d.read(), {
+    id: d.row<{ item_id: string }>('SELECT item_id FROM runs WHERE id = ?', run_id).item_id,
+  }) as { wait?: CardLike };
+};
 
 const touch = (id: string, description_md: string) =>
   d.write(planner, (w, s) =>

@@ -56,8 +56,16 @@ const claim = (id: string) =>
   ).run_id;
 const blocks = (from: string, to: string) =>
   d.write(coordinator, (w, s) => s.links.link(w, { from, to, type: 'blocks' }));
-const park = (run_id: string, reason: string, waiting_on: WaitingOn) =>
-  d.write({ ...worker, run_id }, (w, s) => s.runs.park(w, { run_id, reason, waiting_on }));
+const park = (run_id: string, reason: string, waiting_on: WaitingOn) => {
+  const { person: _person, ...currentWait } = waiting_on;
+  d.write({ ...worker, run_id }, (w, s) =>
+    s.runs.park(w, { run_id, reason, waiting_on: currentWait }),
+  );
+  if (_person)
+    d.sql
+      .prepare('UPDATE runs SET waiting_on = ? WHERE id = ?')
+      .run(JSON.stringify(waiting_on), run_id);
+};
 /** A parked lead on a new ticket, blocked by each of `blockers`. */
 const parked = (blockers: string[], reason = 'Waiting on the other tickets.') => {
   const id = ticket('A parked synthetic story');

@@ -185,6 +185,7 @@ describe('the service stubs', () => {
     views: [
       'bootstrap',
       'needsYou',
+      'ownerActionsForItems',
       'overview',
       'overviewItems',
       'brief',
