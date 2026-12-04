@@ -31,3 +31,4 @@ export * from './legacy.js';
 export * from './connection.js';
 export * from './connection-shell.js';
 export * from './jira-site.js';
+export * from './workflow/index.js';

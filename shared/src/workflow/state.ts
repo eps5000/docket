@@ -1,0 +1,57 @@
+import type { Status } from '../enums.js';
+import type { FactName } from './facts.js';
+
+export type Phase = 'inbox' | 'planning' | 'build' | 'release' | 'closed';
+export type NextOwner =
+  'owner' | 'producer' | 'planner' | 'verifier' | 'implementer' | 'coordinator' | 'promote_runner';
+
+export const EPIC_SUBSTATUSES = [
+  'idea',
+  'requested',
+  'clarify',
+  'shaping',
+  'awaiting_approval',
+  'breakdown',
+  'verify',
+  'approved',
+  'building',
+  'release_checks',
+  'owner_review',
+  'fixing_findings',
+  'promoting',
+  'promote_failed',
+  'postmortem_pending',
+  'released',
+  'canceled',
+] as const;
+export type EpicSubstatus = (typeof EPIC_SUBSTATUSES)[number];
+
+export const TICKET_SUBSTATUSES = [
+  'drafting',
+  'shaped',
+  'triage',
+  'scope_check',
+  'owner_scope_decision',
+  'claimable',
+  'waiting_on_dependency',
+  'working',
+  'parked',
+  'in_merge',
+  'reaching_review_env',
+  'checkpoint',
+  'delivered',
+  'canceled',
+] as const;
+export type TicketSubstatus = (typeof TICKET_SUBSTATUSES)[number];
+
+export interface WorkflowState {
+  phase: Phase;
+  status: Status;
+  substatus: EpicSubstatus | TicketSubstatus;
+  next_owner: NextOwner | null;
+  next_action: string | null;
+  blocking: FactName[];
+  flags: { owner_waits: number; problems: number; pinned: boolean; disagrees: boolean };
+  definition: { id: string; version: number };
+  token: string;
+}
