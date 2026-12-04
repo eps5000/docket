@@ -344,7 +344,10 @@ export const isAutomaticLink = (id: string) => id.startsWith('auto:');
  * blocked by every other open ticket in its epic, bugs included. `BlockIndex`
  * adds them to the `blocks` links; no link rows are stored.
  */
-export function automaticBlockers(db: Db): { release: string; blocker: string }[] {
+export function automaticBlockers(
+  db: Db,
+  releaseId?: string,
+): { release: string; blocker: string }[] {
   return db.sqlite
     .prepare(
       `SELECT r.id AS release, t.id AS blocker FROM items r
@@ -352,9 +355,10 @@ export function automaticBlockers(db: Db): { release: string; blocker: string }[
        WHERE r.type = 'Release' AND r.archived_at IS NULL AND r.epic_id IS NOT NULL
          AND t.archived_at IS NULL AND t.type NOT IN ('Epic', 'Release')
          AND t.status NOT IN ('done', 'canceled')
+         ${releaseId ? 'AND r.id = ?' : ''}
        ORDER BY r.id, t.id`,
     )
-    .all() as { release: string; blocker: string }[];
+    .all(...(releaseId ? [releaseId] : [])) as { release: string; blocker: string }[];
 }
 
 interface LinkRow {
@@ -386,7 +390,11 @@ export class BlockIndex {
   /** blocker → its `blocks` links. */
   readonly dependents = new Map<string, LinkRow[]>();
 
-  constructor(db: Db) {
+  constructor(db: Db, onlyItemId?: string) {
+    if (onlyItemId) {
+      this.loadScoped(db, onlyItemId);
+      return;
+    }
     const sql = db.sqlite;
     for (const row of sql
       .prepare('SELECT id, project_key, status, type FROM items')
@@ -425,8 +433,7 @@ export class BlockIndex {
         "SELECT id, from_id, to_id, type, satisfied_when FROM links WHERE type = 'blocks' ORDER BY from_id, id",
       )
       .all() as LinkRow[]) {
-      this.blockers.set(link.to_id, [...(this.blockers.get(link.to_id) ?? []), link]);
-      this.dependents.set(link.from_id, [...(this.dependents.get(link.from_id) ?? []), link]);
+      this.addBlocker(link);
     }
     // Decision 67: every Release waits for every other open ticket in its epic, with no link row.
     for (const a of automaticBlockers(db)) {
@@ -437,9 +444,58 @@ export class BlockIndex {
         type: 'blocks',
         satisfied_when: 'done',
       };
-      this.blockers.set(link.to_id, [...(this.blockers.get(link.to_id) ?? []), link]);
-      this.dependents.set(link.from_id, [...(this.dependents.get(link.from_id) ?? []), link]);
+      this.addBlocker(link);
     }
+  }
+
+  /** The same rule index, populated only for one item's incoming blockers. */
+  private loadScoped(db: Db, itemId: string): void {
+    const target = db.sqlite
+      .prepare('SELECT id, project_key, status, type FROM items WHERE id = ?')
+      .get(itemId) as ItemCore | undefined;
+    if (!target) return;
+    this.items.set(itemId, target);
+    const project = db.sqlite
+      .prepare('SELECT key, default_satisfied_when FROM projects WHERE key = ?')
+      .get(target.project_key) as
+      { key: string; default_satisfied_when: SatisfiedWhen } | undefined;
+    if (project) this.defaults.set(project.key, project.default_satisfied_when);
+    const links = db.sqlite
+      .prepare(
+        "SELECT id, from_id, to_id, type, satisfied_when FROM links INDEXED BY links_to WHERE to_id = ? AND type = 'blocks' ORDER BY from_id, id",
+      )
+      .all(itemId) as LinkRow[];
+    const automatic = automaticBlockers(db, itemId).map((a): LinkRow => ({
+      id: automaticLinkId(a.blocker, a.release),
+      from_id: a.blocker,
+      to_id: a.release,
+      type: 'blocks',
+      satisfied_when: 'done',
+    }));
+    for (const link of [...links, ...automatic]) this.addBlocker(link);
+    const ids = [...new Set([...links, ...automatic].map((link) => link.from_id))];
+    const item = db.sqlite.prepare('SELECT id, project_key, status, type FROM items WHERE id = ?');
+    const artifact = db.sqlite.prepare(
+      "SELECT 1 FROM artifacts WHERE item_id = ? AND kind = 'pr' AND lower(state) = 'merged' LIMIT 1",
+    );
+    const pr = db.sqlite.prepare(
+      "SELECT 1 FROM github_pr_links l JOIN github_prs p ON p.id = l.pr_id WHERE l.item_id = ? AND l.kind = 'primary' AND p.state = 'merged' LIMIT 1",
+    );
+    const review = db.sqlite.prepare(
+      "SELECT count(*) AS total, sum(state = 'approved') AS approved FROM hr_items WHERE item_id = ?",
+    );
+    for (const id of ids) {
+      const row = item.get(id) as ItemCore | undefined;
+      if (row) this.items.set(id, row);
+      if (artifact.get(id) || pr.get(id)) this.merged.add(id);
+      const count = review.get(id) as { total: number; approved: number | null };
+      if (count.total) this.review.set(id, { total: count.total, approved: count.approved ?? 0 });
+    }
+  }
+
+  private addBlocker(link: LinkRow): void {
+    this.blockers.set(link.to_id, [...(this.blockers.get(link.to_id) ?? []), link]);
+    this.dependents.set(link.from_id, [...(this.dependents.get(link.from_id) ?? []), link]);
   }
 
   status(id: string): Status | undefined {

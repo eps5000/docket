@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FACT_NAMES } from '@docket/shared';
-import { computeFacts } from '../../src/domain/workflow/facts.js';
+import { computeFacts, factEvidence } from '../../src/domain/workflow/facts.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
@@ -130,25 +130,26 @@ describe('DKT-247 workflow facts', () => {
     }
   });
 
-  it('keeps facts owned by T3, T4, T5 and T7 false until their storage exists', async () => {
+  it.each([
+    'owner_outcomes_confirmed',
+    'planning_set_submitted',
+    'planning_set_approved',
+    'approval_current',
+    'scope_passed',
+    'scope_failed',
+    'owner_scope_answered',
+    'owner_scope_findings_open',
+    'promote_running',
+    'promote_failed',
+    'smoke_passed',
+    'grandfathered',
+    'owner_pin',
+  ] as const)('keeps deferred fact %s false until its ticket supplies storage', async (name) => {
     const epic = await create('Epic');
     const ticket = await buildTicket(epic);
-    const pending = [
-      'owner_outcomes_confirmed',
-      'planning_set_submitted',
-      'planning_set_approved',
-      'approval_current',
-      'scope_passed',
-      'scope_failed',
-      'owner_scope_answered',
-      'promote_running',
-      'promote_failed',
-      'smoke_passed',
-      'grandfathered',
-      'owner_pin',
-    ] as const;
     for (const id of [epic, ticket]) {
-      for (const name of pending) expect(facts(id)[name]).toBe(false);
+      expect(facts(id)[name]).toBe(false);
+      expect(factEvidence(h.server.runtime.db, id, name)).toMatch(/DKT-/);
     }
   });
 
@@ -225,6 +226,19 @@ describe('DKT-247 workflow facts', () => {
     expect(flips(before, after)).toEqual(['owner_question_open']);
   });
 
+  it('flips owner_question_open for a standalone ticket question', async () => {
+    const ticket = await create('Implementation');
+    const before = facts(ticket);
+    sql()
+      .prepare(
+        'INSERT INTO questions (id, item_id, text, asked_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .run('q_fact_ticket', ticket, 'Which result?', 'implementer', now(), now());
+    const after = facts(ticket);
+    expect(after.owner_question_open).toBe(true);
+    expect(flips(before, after)).toEqual(['owner_question_open']);
+  });
+
   it('flips ticket_shaped when its missing outcome is supplied', async () => {
     const ticket = await create('Implementation');
     sql().prepare("UPDATE items SET outcome_md = '' WHERE id = ?").run(ticket);
@@ -235,13 +249,17 @@ describe('DKT-247 workflow facts', () => {
     expect(flips(before, after)).toEqual(['ticket_shaped']);
   });
 
-  it('flips lead_claimed on an epic claim and lead_active on a ticket claim', async () => {
+  it('keeps lead_claimed after the epic lead run ends, and flips lead_active on a ticket claim', async () => {
     const epic = await create('Epic');
     const epicBefore = facts(epic);
-    expectOk(await h.call('claim_lead', { id: epic, agent_label: 'fact-producer' }));
+    sql()
+      .prepare(
+        "INSERT INTO runs (id, item_id, client, is_lead, state, last_signal_at, last_signal_kind, created_at, updated_at) VALUES ('run_fact_epic_claim', ?, 'codex', 1, 'finished', ?, 'report', ?, ?)",
+      )
+      .run(epic, now(), now(), now());
     const epicAfter = facts(epic);
     expect(epicAfter.lead_claimed).toBe(true);
-    expect(flips(epicBefore, epicAfter)).toEqual(['lead_claimed', 'lead_active']);
+    expect(flips(epicBefore, epicAfter)).toEqual(['lead_claimed']);
 
     const ticket = await create('Implementation');
     const ticketBefore = facts(ticket);
@@ -339,7 +357,9 @@ describe('DKT-247 workflow facts', () => {
       .run(now(), 'eps5000/docket#901');
     const after = facts(ticket);
     expect(after.pr_merged).toBe(true);
-    expect(flips(before, after)).toEqual(['pr_merged']);
+    expect(after.reached_review_env).toBe(true);
+    // With the interim merge review environment, the two facts are logically coupled.
+    expect(flips(before, after)).toEqual(['pr_merged', 'reached_review_env']);
   });
 
   it('flips all_tickets_shaped when the existing planning step has a plan and shaped ticket', async () => {
@@ -439,6 +459,32 @@ describe('DKT-247 workflow facts', () => {
     expect(flips(before, after)).toEqual(['owner_bug_findings_open']);
   });
 
+  it('keeps an unresolved owner Bug visible when a newer packet opens', async () => {
+    const epic = await create('Epic');
+    sql()
+      .prepare(
+        "INSERT INTO items (id, project_key, type, title, status, epic_id, from_review, created_at, updated_at) VALUES ('RCP-904', 'RCP', 'Bug', 'Review defect', 'ready', ?, ?, ?, ?)",
+      )
+      .run(
+        epic,
+        JSON.stringify({ item_id: epic, round: 1, hr_item_id: `hr_${epic}` }),
+        now(),
+        now(),
+      );
+    packet(epic, 'decided');
+    checkpoint(epic);
+    decision(epic, 'changes', 'bug', 'RCP-904');
+    expect(facts(epic).owner_bug_findings_open).toBe(true);
+    sql()
+      .prepare(
+        "INSERT INTO packets (id, item_id, round, content_hash, created_by, state, created_at, updated_at) VALUES ('pkt_fact_new', ?, 2, 'new', 'producer', 'open', ?, ?)",
+      )
+      .run(epic, now(), now());
+    expect(facts(epic).owner_bug_findings_open).toBe(true);
+    sql().prepare("UPDATE items SET status = 'done' WHERE id = 'RCP-904'").run();
+    expect(facts(epic).owner_bug_findings_open).toBe(false);
+  });
+
   it('flips postmortem_recorded when the epic has a complete record', async () => {
     const epic = await create('Epic');
     const before = facts(epic);
@@ -532,10 +578,124 @@ describe('DKT-247 workflow facts', () => {
     expect(flips(before, after)).toEqual(['verifier_pass_current']);
   });
 
+  it('flips blocker_open for an unresolved blocking link', async () => {
+    const blocker = await create('Implementation');
+    const ticket = await create('Implementation');
+    const before = facts(ticket);
+    sql()
+      .prepare(
+        "INSERT INTO links (id, from_id, to_id, type, created_by, created_at, updated_at) VALUES ('link_fact_block', ?, ?, 'blocks', 'producer', ?, ?)",
+      )
+      .run(blocker, ticket, now(), now());
+    const after = facts(ticket);
+    expect(after.blocker_open).toBe(true);
+    expect(flips(before, after)).toEqual(['blocker_open']);
+    sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(blocker);
+    expect(facts(ticket).blocker_open).toBe(false);
+  });
+
+  it('uses the same merged and verified blocker rules in the scoped lookup', async () => {
+    const blocker = await create('Implementation');
+    const ticket = await create('Implementation');
+    sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(blocker);
+    sql()
+      .prepare(
+        "INSERT INTO links (id, from_id, to_id, type, satisfied_when, created_by, created_at, updated_at) VALUES ('link_fact_modes', ?, ?, 'blocks', 'merged', 'producer', ?, ?)",
+      )
+      .run(blocker, ticket, now(), now());
+    expect(facts(ticket).blocker_open).toBe(true);
+    sql()
+      .prepare(
+        "INSERT INTO artifacts (id, item_id, kind, label, state, created_at, updated_at) VALUES ('art_fact_merge', ?, 'pr', 'Merged PR', 'merged', ?, ?)",
+      )
+      .run(blocker, now(), now());
+    expect(facts(ticket).blocker_open).toBe(false);
+    sql()
+      .prepare("UPDATE links SET satisfied_when = 'verified' WHERE id = 'link_fact_modes'")
+      .run();
+    expect(facts(ticket).blocker_open).toBe(true);
+    checkpoint(blocker);
+    expect(facts(ticket).blocker_open).toBe(true);
+    sql().prepare("UPDATE hr_items SET state = 'approved' WHERE id = ?").run(`hr_${blocker}`);
+    expect(facts(ticket).blocker_open).toBe(false);
+  });
+
+  it('applies the existing automatic blocker rule to a legacy Release ticket', async () => {
+    const epic = await create('Epic');
+    const ticket = await buildTicket(epic);
+    sql()
+      .prepare(
+        "INSERT INTO items (id, project_key, type, title, status, epic_id, created_at, updated_at) VALUES ('RCP-903', 'RCP', 'Release', 'Legacy release', 'ready', ?, ?, ?)",
+      )
+      .run(epic, now(), now());
+    expect(facts('RCP-903').blocker_open).toBe(true);
+    sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ticket);
+    expect(facts('RCP-903').blocker_open).toBe(false);
+  });
+
+  it('keeps resources_cleared false without config and derives it from the release gate with config', async () => {
+    const epic = await create('Epic');
+    const without = facts(epic);
+    expect(without.resources_cleared).toBe(false);
+    expect(factEvidence(h.server.runtime.db, epic, 'resources_cleared')).toMatch(/config/i);
+    const withConfig = computeFacts(h.server.runtime.db, epic, now(), {
+      config: h.server.runtime.config,
+    });
+    expect(withConfig.resources_cleared).toBe(true);
+    expect(flips(without, withConfig)).toEqual(['resources_cleared']);
+  });
+
+  it('holds resources_cleared until the child run resource is released', async () => {
+    const epic = await create('Epic');
+    const ticket = await buildTicket(epic);
+    sql()
+      .prepare(
+        "INSERT INTO runs (id, item_id, client, is_lead, state, last_signal_at, last_signal_kind, created_at, updated_at) VALUES ('run_fact_resource', ?, 'codex', 1, 'finished', ?, 'report', ?, ?)",
+      )
+      .run(ticket, now(), now(), now());
+    const withConfig = () =>
+      computeFacts(h.server.runtime.db, epic, now(), { config: h.server.runtime.config });
+    const before = withConfig();
+    expect(before.resources_cleared).toBe(true);
+    sql()
+      .prepare(
+        "INSERT INTO run_resources (id, run_id, kind, label, locator, started_at, created_at, updated_at) VALUES ('rsc_fact', 'run_fact_resource', 'temp_dir', 'fixture temp', '{}', ?, ?, ?)",
+      )
+      .run(now(), now(), now());
+    const held = withConfig();
+    expect(held.resources_cleared).toBe(false);
+    expect(flips(before, held)).toEqual(['resources_cleared']);
+    sql().prepare("UPDATE run_resources SET released_at = ? WHERE id = 'rsc_fact'").run(now());
+    expect(withConfig().resources_cleared).toBe(true);
+  });
+
   it('uses indexed item and event lookups for every statement it prepares', async () => {
     const epic = await create('Epic');
     const ticket = await buildTicket(epic);
     const standalone = await create('Implementation');
+    const blocker = await create('Implementation');
+    sql()
+      .prepare(
+        "INSERT INTO links (id, from_id, to_id, type, created_by, created_at, updated_at) VALUES ('link_fact_plan', ?, ?, 'blocks', 'producer', ?, ?)",
+      )
+      .run(blocker, ticket, now(), now());
+    packet(epic, 'decided');
+    checkpoint(epic);
+    decision(epic, 'approve');
+    sql()
+      .prepare(
+        "INSERT INTO epic_postmortems (epic_id, project_key, midflight_summary, signals, planning_miss_answers, set_by, created_at, updated_at) VALUES (?, 'RCP', '{\"counts\":{},\"planning_misses\":[]}', '{}', '[]', 'producer', ?, ?)",
+      )
+      .run(epic, now(), now());
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id IN (?, ?)").run(epic, ticket);
+    recordEvent(
+      ticket,
+      'item.status_changed',
+      now(),
+      JSON.stringify({ status: { old: 'ready', new: 'progress' } }),
+    );
+    const added = await buildTicket(epic);
+    recordEvent(added, 'item.created', new Date(Date.parse(now()) + 1000).toISOString());
     const db = sql();
     const original = db.prepare.bind(db);
     const plans: { query: string; detail: string }[] = [];
@@ -561,8 +721,12 @@ describe('DKT-247 workflow facts', () => {
       }) as typeof statement;
     });
     try {
-      for (const id of [epic, ticket, standalone]) facts(id);
-      if (process.env.DOCKET_FACT_PLAN_FAULT === '1') db.prepare('SELECT id FROM items').all();
+      for (const id of [epic, ticket, added, standalone]) facts(id);
+      computeFacts(h.server.runtime.db, epic, now(), { config: h.server.runtime.config });
+      if (process.env.DOCKET_FACT_PLAN_FAULT === '1') {
+        db.prepare('SELECT id FROM items').all();
+        db.prepare('SELECT seq FROM events').all();
+      }
     } finally {
       spy.mockRestore();
     }
