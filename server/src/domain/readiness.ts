@@ -240,9 +240,22 @@ const READINESS_CHANGE_EVENTS = [
   'human_review.removed',
 ] as const;
 
+/** Ticket and epic planning use the same question and document exceptions. */
+export const READINESS_PLANNING_CHANGE_SQL = `(
+  (e.type = 'document.added' AND json_extract(e.data, '$.kind') = 'planning')
+  OR e.type = 'question.withdrawn'
+  OR (e.type IN ('question.asked', 'question.answered') AND NOT EXISTS (
+    SELECT 1 FROM questions q
+    WHERE q.id = json_extract(e.data, '$.question_id')
+      AND CASE WHEN json_valid(q.form)
+        THEN json_type(q.form, '$.ready_with_gaps') ELSE NULL END = 'object'
+  ))
+)`;
+
 /** The events_item index bounds this lookup to one ticket's history. */
 export const SHAPE_CHANGE_SQL = `SELECT max(e.seq) AS seq FROM events e WHERE e.item_id = ? AND (
          e.type IN (${READINESS_CHANGE_EVENTS.map((type) => `'${type}'`).join(', ')})
+         OR ${READINESS_PLANNING_CHANGE_SQL}
          OR (e.type IN ('link.added', 'link.removed')
              AND json_extract(e.data, '$.type') = 'blocks')
          OR (e.type = 'link.updated' AND EXISTS (

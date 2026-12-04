@@ -31,7 +31,7 @@ import {
 import type { Db } from '../db/client.js';
 import type { EpicPlanningService, ServiceDeps } from './contracts.js';
 import { activeLead, requireItem, summaryOf, windowsOf, type ItemRow } from './model.js';
-import { lastShapeChange } from './readiness.js';
+import { lastShapeChange, READINESS_PLANNING_CHANGE_SQL } from './readiness.js';
 import { crossEpicTicketLinksForTicket } from './links.js';
 import { shapingMissing } from './shaping.js';
 import { typeInfoOf, type StoredPlanningRequest, type TypeInfo } from './ticket-types.js';
@@ -257,15 +257,8 @@ export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanning
     .prepare(
       `SELECT e.seq, e.type, d.name AS document_name FROM events e
          LEFT JOIN documents d ON d.id = json_extract(e.data, '$.document_id')
-         WHERE e.item_id = ? AND (
-             e.type IN ('document.added', 'question.withdrawn')
-             OR (e.type IN ('question.asked', 'question.answered') AND NOT EXISTS (
-               SELECT 1 FROM questions q
-               WHERE q.id = json_extract(e.data, '$.question_id')
-                 AND CASE WHEN json_valid(q.form)
-                   THEN json_type(q.form, '$.ready_with_gaps') ELSE NULL END = 'object'
-             ))
-           ) ORDER BY e.seq DESC LIMIT 1`,
+         WHERE e.item_id = ? AND ${READINESS_PLANNING_CHANGE_SQL}
+         ORDER BY e.seq DESC LIMIT 1`,
     )
     .get(epic.id) as { seq: number; type: string; document_name: string | null } | undefined;
   const planningChangeSeq = planningChange?.seq ?? 0;

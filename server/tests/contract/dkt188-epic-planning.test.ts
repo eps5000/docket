@@ -206,6 +206,44 @@ describe('DKT-188 fixed epic planning', () => {
       expect(planning(epic).steps[3]!.state, name).toBe('blocked');
       await pass();
     }
+    expectOk(
+      await h.call('put_document', {
+        item_id: ticket,
+        name: 'ticket-plan.md',
+        kind: 'planning',
+        content_text: '# Revised ticket plan',
+      }),
+    );
+    expect(planning(epic).readiness!.tickets[0]!.current).toBe(false);
+    expect(planning(epic).steps[3]!.state).toBe('blocked');
+    await pass();
+    expectOk(
+      await h.call('ask_owner', {
+        id: ticket,
+        question: 'Which export format is required?',
+        context: 'The ticket leaves the format open.',
+        why_it_matters: 'Acceptance depends on the answer.',
+        options: [
+          {
+            label: 'CSV',
+            description: 'Use CSV.',
+            consequences: 'A tabular export.',
+            recommended: true,
+          },
+          { label: 'JSON', description: 'Use JSON.', consequences: 'A structured export.' },
+        ],
+        recommendation_reason: 'The current consumers use CSV.',
+        gap: {
+          kind: 'non_action',
+          category: 'product_behavior',
+          choice: 'Export format',
+          boundary: 'Ticket acceptance',
+        },
+      }),
+    );
+    expect(planning(epic).readiness!.tickets[0]!.current).toBe(false);
+    expect(planning(epic).steps[3]!.state).toBe('blocked');
+    await pass();
     const related = await create('Implementation');
     h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
       h.server.runtime.services.links.link(w, {
