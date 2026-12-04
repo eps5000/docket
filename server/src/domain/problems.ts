@@ -818,13 +818,14 @@ export function latestResolutions(db: Db): Map<string, ResolutionRow> {
 
 /** Open proposed resolutions, oldest first; with `items`, only theirs. */
 export function openResolutions(db: Db, items?: ReadonlySet<string>): ResolutionRow[] {
+  if (items?.size === 0) return [];
   return (
     db.sqlite
-      .prepare("SELECT * FROM resolutions WHERE state = 'open' ORDER BY created_at, id")
-      .all() as ResolutionDbRow[]
-  )
-    .filter((r) => !items || items.has(r.item_id))
-    .map(resolutionRow);
+      .prepare(
+        `SELECT * FROM resolutions WHERE state = 'open'${items ? ' AND item_id IN (SELECT value FROM json_each(?))' : ''} ORDER BY created_at, id`,
+      )
+      .all(...(items ? [JSON.stringify([...items])] : [])) as ResolutionDbRow[]
+  ).map(resolutionRow);
 }
 
 /** The newest proposed resolutions for an item, for get_context (decision 37). */

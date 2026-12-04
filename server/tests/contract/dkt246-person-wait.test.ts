@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readContext } from '../../src/domain/contracts.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { LEGACY_PERSON_WAIT_SQL } from '../../src/domain/needs-you-routing.js';
+import { askForm } from '../helpers.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
@@ -38,6 +40,51 @@ const park = (run_id: string) =>
   });
 
 describe('DKT-246 person waits', () => {
+  it('allows a current owner question on the run item', async () => {
+    const epic = await create('Epic');
+    const lead = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
+      .structured.run_id as string;
+    expectOk(await h.call('ask_owner', { id: epic, run_id: lead, ...askForm('Which plan?') }));
+    expect(
+      needs().owner_actions?.some(
+        (action) => action.item_id === epic && action.kind === 'question',
+      ),
+    ).toBe(true);
+    expectOk(await park(lead));
+  });
+
+  it('allows a current personal-review packet on the run item', async () => {
+    const ticket = await create('Implementation');
+    const lead = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'implementer' }))
+      .structured.run_id as string;
+    // This packet scenario starts at work handoff; the ticket's Planning gate
+    // is exercised separately by the epic tests.
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(ticket);
+    expectOk(
+      await h.call('declare_human_review', {
+        id: ticket,
+        run_id: lead,
+        items: ['Review the result.'],
+      }),
+    );
+    expectOk(
+      await h.call('submit_packet', {
+        id: ticket,
+        run_id: lead,
+        built_from_commit: 'abc1234',
+        estimate: '5 min',
+        how: ['Verify target: document design.md v2.', 'Review the synthetic result.'],
+        checked: [],
+      }),
+    );
+    expect(
+      needs().owner_actions?.some(
+        (action) => action.item_id === ticket && action.kind === 'review',
+      ),
+    ).toBe(true);
+    expectOk(await park(lead));
+  });
+
   it('refuses an unearned owner wait, then accepts the exact Needs You planning action', async () => {
     const epic = await create('Epic');
     const lead = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
@@ -215,6 +262,19 @@ describe('DKT-246 person waits', () => {
     expect(flagged).toMatchObject({ resolver: 'producer' });
     expect(flagged?.next_step).toContain('Producer and coordinator:');
     expect(flagged?.next_step).toContain('Write spec.md');
+    const digest = expectOk(await h.call('get_digest', { project: 'RCP' })).structured as {
+      problems: { total: number; rows: { id: string; fix: string }[] };
+    };
+    expect(digest.problems.rows).toContainEqual(
+      expect.objectContaining({
+        id: `person_wait_unmatched:${lead}`,
+        fix: expect.stringContaining('Producer and coordinator:'),
+      }),
+    );
+    const plan = sql()
+      .prepare(`EXPLAIN QUERY PLAN ${LEGACY_PERSON_WAIT_SQL}`)
+      .all('RCP', 'RCP') as { detail: string }[];
+    expect(plan.some((step) => step.detail.includes('SEARCH r USING INDEX runs_state'))).toBe(true);
     expect(
       view.agent_problems?.find((p) => p.kind === 'parked_too_long' && p.item_id === epic),
     ).toMatchObject({ explanation: { who: 'agent' }, reached_you: null });

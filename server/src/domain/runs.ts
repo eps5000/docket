@@ -1525,11 +1525,12 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       if (waiting.person) {
         // Use the completed Needs You routing, including its stale-evidence and
         // question-authority rules. A free-standing question or packet is not proof.
-        const routed = deps.services().views.needsYou(readContext(w.db, w.actor, w.now), {
-          scope: item.project_key,
-        });
-        if (!ownerActionForWait(routed.owner_actions, item.id, item.epic_id)) {
-          const next = personWaitNextStep(w.db, item, routed.handled_by_others);
+        const actions = deps.services().views.ownerActionsForItems(
+          readContext(w.db, w.actor, w.now),
+          [item.id, item.epic_id].filter((id): id is string => id !== null),
+        );
+        if (!ownerActionForWait(actions, item.id, item.epic_id)) {
+          const next = personWaitNextStep(w.db, item, undefined);
           throw new ToolError(
             'validation',
             `Cannot park ${item.id} waiting on a person: Needs You has no pending owner action for ${item.id}${item.epic_id ? ` or ${item.epic_id}` : ''}. Next: ${next} If another item or the coordinator actually holds this run, name that in waiting_on instead.`,

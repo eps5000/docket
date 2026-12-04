@@ -209,6 +209,7 @@ export function problemRows(view: NeedsYouResponse): Digest['problems']['rows'] 
       .filter((x) => x.id.startsWith('problem:') && x.resolver !== 'docket')
       .sort(
         (a, b) =>
+          Number(b.kind === 'person_wait_unmatched') - Number(a.kind === 'person_wait_unmatched') ||
           Number(b.escalated) - Number(a.escalated) ||
           // The legacy-link fix remains in Problems and the dedicated digest
           // section; don't let those durable links displace a due check-in.
