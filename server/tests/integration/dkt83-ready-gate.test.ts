@@ -14,9 +14,11 @@
  * - An agent's create or split with status planning into a started epic is
  *   stored in Inbox, counts as untriaged and says so.
  */
-import type { ToolError, ErrorCode } from '@docket/shared';
+import { GAP_APPROVE_OPTION, type ToolError, type ErrorCode } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Services } from '../../src/domain/contracts.js';
+import { gapsQuestion } from '../../src/domain/epic-readiness.js';
+import { SHAPE_CHANGE_SQL } from '../../src/domain/readiness.js';
 import type { Actor, WriteContext } from '../../src/domain/write.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import {
@@ -76,6 +78,31 @@ const refused = (id: string, code: ErrorCode, by: Actor = producer): ToolError =
   d.fails(by, (w, s) => s.items.setStatus(w, { id, status: 'ready' }), code);
 const note = (by: Actor, input: { id: string; readiness?: 'pass' | 'gaps'; tickets?: string[] }) =>
   d.write(by, (w, s) => s.evidence.addNote(w, { text: 'Readiness check.', ...input } as never));
+const ask = (by: Actor, id: string) =>
+  d.write(by, (w, s) =>
+    s.messages.askOwner(w, {
+      id,
+      question: 'Which export format is required?',
+      context: 'The ticket leaves the format open.',
+      why_it_matters: 'The acceptance check depends on it.',
+      options: [
+        {
+          label: 'CSV',
+          description: 'Use CSV.',
+          consequences: 'A tabular export.',
+          recommended: true,
+        },
+        { label: 'JSON', description: 'Use JSON.', consequences: 'A structured export.' },
+      ],
+      recommendation_reason: 'The current consumers use CSV.',
+      gap: {
+        kind: 'non_action',
+        category: 'product_behavior',
+        choice: 'Export format',
+        boundary: 'Ticket acceptance',
+      },
+    }),
+  ).question_id!;
 /** One write, with its warnings. */
 const run = <T>(actor: Actor, fn: (w: WriteContext, s: Services) => T) =>
   d.server.runtime.write.run({ actor, operation: 'test', args: {} }, (w) =>
@@ -227,6 +254,225 @@ describe('G3b: a current pass by someone else (FR-304)', () => {
       s.items.update(w, { id, expected_version: version(id), priority: 1, add_labels: ['x'] }),
     );
     expect(toReady(id).status).toBe('ready');
+  });
+
+  it('ticket content, review placement, blockers and epic changes invalidate a readiness pass', () => {
+    const changes: Record<string, (id: string) => void> = {
+      title: (id) =>
+        d.write(producer, (w, s) =>
+          s.items.update(w, { id, expected_version: version(id), title: 'Revised title' }),
+        ),
+      description: (id) =>
+        d.write(producer, (w, s) =>
+          s.items.update(w, {
+            id,
+            expected_version: version(id),
+            description_md: 'New failure and recovery detail.',
+          }),
+        ),
+      effort: (id) =>
+        d.write(producer, (w, s) =>
+          s.items.update(w, { id, expected_version: version(id), effort: 3 }),
+        ),
+      rollout: (id) =>
+        d.write(producer, (w, s) =>
+          s.items.update(w, { id, expected_version: version(id), rollout: true }),
+        ),
+      checks: (id) =>
+        d.write(producer, (w, s) =>
+          s.checklist.setChecks(w, {
+            id,
+            mode: 'patch',
+            checks: [{ text: 'Verify the export', provenance: 'agent' }],
+          }),
+        ),
+      check_result: (id) => {
+        const check = d.write(producer, (w, s) =>
+          s.checklist.setChecks(w, {
+            id,
+            mode: 'patch',
+            checks: [{ text: 'Verify the export', provenance: 'agent' }],
+          }),
+        ).checks[0]!;
+        note(verifier, { id, readiness: 'pass' });
+        d.write(producer, (w, s) =>
+          s.checklist.updateCheck(w, { id, check_id: check.id, state: 'pass' }),
+        );
+      },
+      blockers: (id) => {
+        const prerequisite = create();
+        d.write(producer, (w, s) =>
+          s.links.link(w, { from: prerequisite, to: id, type: 'blocks' }),
+        );
+      },
+      epic: (id) => {
+        const epic = create({ type: 'Epic' });
+        d.write(producer, (w, s) => s.items.update(w, { id, expected_version: version(id), epic }));
+      },
+      blocker_removed: (id) => {
+        const prerequisite = create();
+        d.write(producer, (w, s) =>
+          s.links.link(w, { from: prerequisite, to: id, type: 'blocks' }),
+        );
+        note(verifier, { id, readiness: 'pass' });
+        d.write(producer, (w, s) =>
+          s.links.unlink(w, { from: prerequisite, to: id, type: 'blocks' }),
+        );
+      },
+      blocker_updated: (id) => {
+        const prerequisite = create();
+        d.write(producer, (w, s) =>
+          s.links.link(w, {
+            from: prerequisite,
+            to: id,
+            type: 'blocks',
+            reason: 'Original dependency',
+          }),
+        );
+        note(verifier, { id, readiness: 'pass' });
+        d.write(producer, (w, s) =>
+          s.links.link(w, {
+            from: prerequisite,
+            to: id,
+            type: 'blocks',
+            reason: 'Revised dependency',
+          }),
+        );
+      },
+      human_review_declared: (id) => {
+        d.write(producer, (w, s) =>
+          s.humanReview.declare(w, { id, items: ['Judge the walkthrough'] }),
+        );
+      },
+      human_review_updated: (id) => {
+        const review = d.write(producer, (w, s) =>
+          s.humanReview.declare(w, { id, items: ['Judge the walkthrough'] }),
+        )[0]!;
+        note(verifier, { id, readiness: 'pass' });
+        d.write(producer, (w, s) =>
+          s.humanReview.update(w, {
+            id,
+            hr_item_id: review.id,
+            expected_version: review.version,
+            text: 'Judge the revised walkthrough',
+          }),
+        );
+      },
+      human_review_removed: (id) => {
+        const review = d.write(producer, (w, s) =>
+          s.humanReview.declare(w, { id, items: ['Judge the walkthrough'] }),
+        )[0]!;
+        note(verifier, { id, readiness: 'pass' });
+        d.write(producer, (w, s) =>
+          s.humanReview.update(w, {
+            id,
+            hr_item_id: review.id,
+            expected_version: review.version,
+            remove: true,
+          }),
+        );
+      },
+    };
+    for (const [name, change] of Object.entries(changes)) {
+      const id = create(name === 'rollout' ? { type: 'Implementation' } : {});
+      note(verifier, { id, readiness: 'pass' });
+      change(id);
+      expect(refused(id, 'readiness_unchecked').details, name).toMatchObject({ why: 'stale' });
+    }
+  });
+
+  it('a relates reason edit does not stale a passing readiness result', () => {
+    const id = create();
+    const related = create();
+    d.write(producer, (w, s) =>
+      s.links.link(w, { from: related, to: id, type: 'relates', reason: 'Original context' }),
+    );
+    note(verifier, { id, readiness: 'pass' });
+    d.write(producer, (w, s) =>
+      s.links.link(w, { from: related, to: id, type: 'relates', reason: 'Clarified context' }),
+    );
+    expect(toReady(id).status).toBe('ready');
+  });
+
+  it('ordinary ticket questions stale a pass when asked, answered or withdrawn', () => {
+    for (const change of ['asked', 'answered', 'withdrawn'] as const) {
+      const id = create();
+      const claim = d.write(producer, (w, s) =>
+        s.runs.claim(w, { id, agent_label: 'dkt-3-producer' }),
+      );
+      const asker = { ...producer, run_id: claim.run_id };
+      if (change === 'asked') {
+        note(verifier, { id, readiness: 'pass' });
+        ask(asker, id);
+      } else {
+        const question_id = ask(asker, id);
+        note(verifier, { id, readiness: 'pass' });
+        if (change === 'answered')
+          d.write(OWNER_ACTOR, (w, s) =>
+            s.messages.answer(w, { id, question_id, text: 'Use CSV.' }),
+          );
+        else
+          d.write(asker, (w, s) =>
+            s.messages.withdraw(w, { question_id, reason: 'The ticket now states the format.' }),
+          );
+      }
+      expect(refused(id, 'readiness_unchecked').details, change).toMatchObject({ why: 'stale' });
+    }
+  });
+
+  it('ticket planning documents stale a pass, while a claim brief does not', () => {
+    const id = create();
+    note(verifier, { id, readiness: 'pass' });
+    d.write(producer, (w, s) =>
+      s.documents.put(w, {
+        item_id: id,
+        name: 'ticket-plan.md',
+        kind: 'planning',
+        content_text: '# Revised ticket plan',
+      }),
+    );
+    expect(refused(id, 'readiness_unchecked').details).toMatchObject({ why: 'stale' });
+
+    const briefed = create();
+    note(verifier, { id: briefed, readiness: 'pass' });
+    d.write(producer, (w, s) =>
+      s.runs.claim(w, {
+        id: briefed,
+        agent_label: 'dkt-3-producer',
+        brief: 'Implementation handoff only.',
+      }),
+    );
+    expect(toReady(briefed).status).toBe('ready');
+  });
+
+  it('the Ready-with-gaps question and answer do not stale a ticket pass', () => {
+    const id = create();
+    note(verifier, { id, readiness: 'pass' });
+    const question_id = ask(producer, id);
+    d.sql
+      .prepare('UPDATE questions SET form = ? WHERE id = ?')
+      .run(
+        JSON.stringify(
+          gapsQuestion({ id, title: 'Synthetic export ticket' }, ['A gap'], 'producer').form,
+        ),
+        question_id,
+      );
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.messages.answer(w, { id, question_id, option: GAP_APPROVE_OPTION }),
+    );
+    expect(toReady(id).status).toBe('ready');
+  });
+
+  it('seeks ticket history through the events item index', () => {
+    const id = create();
+    const plan = d.server.runtime.db.sqlite
+      .prepare(`EXPLAIN QUERY PLAN ${SHAPE_CHANGE_SQL}`)
+      .all(id) as { detail: string }[];
+    expect(plan.some((step) => step.detail.includes('SEARCH e USING INDEX events_item'))).toBe(
+      true,
+    );
+    expect(plan.some((step) => /SEARCH l USING (?:COVERING )?INDEX/.test(step.detail))).toBe(true);
+    expect(plan.some((step) => step.detail.startsWith('SCAN '))).toBe(false);
   });
 
   it('test 6: the newest result says gaps', () => {

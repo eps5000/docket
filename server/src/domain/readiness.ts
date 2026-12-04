@@ -215,23 +215,58 @@ interface LatestResult {
 const LABEL_OF = `coalesce(e.label, (SELECT r.label FROM runs r WHERE r.id = e.run_id))`;
 
 /**
- * The newest event that changed what a readiness check reads: outcome,
- * acceptance (an edit, or lines moved off by a split), type, known gaps or the
- * shared declaration. Its sequence number; 0 when none.
+ * Keep this list aligned with the ticket fields in the independent readiness
+ * check (skills/docket-planner/references/readiness-check.md). The verifier
+ * reads the ticket's scope, review placement, links and size. Status, claims,
+ * notes and scheduling bookkeeping do not change that shaped ticket.
  */
-export function lastShapeChange(db: Db, itemId: string): number {
-  const row = db.sqlite
-    .prepare(
-      `SELECT max(e.seq) AS seq FROM events e WHERE e.item_id = ? AND (
-         e.type = 'shared.declared'
+const READINESS_ITEM_FIELDS = [
+  'title',
+  'description_md',
+  'outcome_md',
+  'acceptance',
+  'type',
+  'epic_id',
+  'known_gaps',
+  'effort',
+  'rollout',
+] as const;
+const READINESS_CHANGE_EVENTS = [
+  'shared.declared',
+  'checks.updated',
+  'check.updated',
+  'human_review.declared',
+  'human_review.updated',
+  'human_review.removed',
+] as const;
+
+/** Ticket and epic planning use the same question and document exceptions. */
+export const READINESS_PLANNING_CHANGE_SQL = `(
+  (e.type = 'document.added' AND json_extract(e.data, '$.kind') = 'planning')
+  OR e.type = 'question.withdrawn'
+  OR (e.type IN ('question.asked', 'question.answered') AND NOT EXISTS (
+    SELECT 1 FROM questions q
+    WHERE q.id = json_extract(e.data, '$.question_id')
+      AND CASE WHEN json_valid(q.form)
+        THEN json_type(q.form, '$.ready_with_gaps') ELSE NULL END = 'object'
+  ))
+)`;
+
+/** The events_item index bounds this lookup to one ticket's history. */
+export const SHAPE_CHANGE_SQL = `SELECT max(e.seq) AS seq FROM events e WHERE e.item_id = ? AND (
+         e.type IN (${READINESS_CHANGE_EVENTS.map((type) => `'${type}'`).join(', ')})
+         OR ${READINESS_PLANNING_CHANGE_SQL}
+         OR (e.type IN ('link.added', 'link.removed')
+             AND json_extract(e.data, '$.type') = 'blocks')
+         OR (e.type = 'link.updated' AND EXISTS (
+              SELECT 1 FROM links l
+              WHERE l.id = json_extract(e.data, '$.link_id') AND l.type = 'blocks'))
          OR (e.type = 'item.updated' AND (
-              json_extract(e.data, '$.changed.outcome_md') IS NOT NULL
-           OR json_extract(e.data, '$.changed.acceptance') IS NOT NULL
-           OR json_extract(e.data, '$.changed.type') IS NOT NULL
-           OR json_extract(e.data, '$.changed.known_gaps') IS NOT NULL))
-         OR (e.type = 'item.split' AND json_array_length(json_extract(e.data, '$.moved')) > 0))`,
-    )
-    .get(itemId) as { seq: number | null };
+              ${READINESS_ITEM_FIELDS.map((field) => `json_extract(e.data, '$.changed.${field}') IS NOT NULL`).join('\n           OR ')}))
+         OR (e.type = 'item.split' AND json_array_length(json_extract(e.data, '$.moved')) > 0))`;
+
+export function lastShapeChange(db: Db, itemId: string): number {
+  const row = db.sqlite.prepare(SHAPE_CHANGE_SQL).get(itemId) as { seq: number | null };
   return row.seq ?? 0;
 }
 
