@@ -62,7 +62,9 @@ describe('§7.1 start a session and pick up work', () => {
       limit: 5,
     });
     expect(ids(ready)).toEqual(['RCP-17']);
-    expect(expectOk(ready).text.split('\n')[1]).toMatch(/^RCP-17 .* · bug · P1 · ready · v\d+$/);
+    expect(expectOk(ready).text.split('\n')[1]).toMatch(
+      /^RCP-17 .* · bug · P1 · ready · workflow \w+→\w+ · v\d+$/,
+    );
 
     const claim = ok(await h.call('claim_lead', { id: 'RCP-17', agent_label: 'orca-w3' }));
     expect(claim.run_id).toMatch(/^run_/);

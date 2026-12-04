@@ -26,6 +26,7 @@ import { APP_VERSION } from '../version.js';
 import { type In, type SearchService, type ServiceDeps } from './contracts.js';
 import { waitingOnDesign } from './design-review.js';
 import { planningSubstatusOf } from './epic-planning.js';
+import { evaluate } from './workflow/engine.js';
 import { readyStates } from './next-work.js';
 import {
   BlockIndex,
@@ -306,7 +307,13 @@ export function createSearchService(deps: ServiceDeps): SearchService {
         const source = row.get(item.id)!;
         const planning_substatus =
           source.type === 'Epic' ? planningSubstatusOf(r.db, source) : undefined;
-        return planning_substatus ? { ...item, planning_substatus } : item;
+        return {
+          ...item,
+          ...(planning_substatus ? { planning_substatus } : {}),
+          ...(!input.fields || input.fields.includes('workflow_state')
+            ? { workflow_state: evaluate(r.db, item.id, r.now, { config: deps.config }) }
+            : {}),
+        };
       });
       const fields = input.fields;
       return {

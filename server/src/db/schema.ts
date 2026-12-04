@@ -2037,6 +2037,29 @@ export const events = sqliteTable(
   ],
 );
 
+/** T3 migration snapshot: only these epics were already in Build at go-live. */
+export const workflow_meta = sqliteTable('workflow_meta', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+});
+
+export const workflow_grandfathered = sqliteTable('workflow_grandfathered', {
+  epic_id: text('epic_id').primaryKey(),
+});
+
+export const workflow_shadow_mismatches = sqliteTable(
+  'workflow_shadow_mismatches',
+  {
+    item_id: text('item_id').primaryKey(),
+    project_key: text('project_key').notNull(),
+    field: text('field').notNull(),
+    legacy: text('legacy').notNull(),
+    engine: text('engine').notNull(),
+    observed_at: text('observed_at').notNull(),
+  },
+  (t) => [index('workflow_shadow_project').on(t.project_key, t.item_id)],
+);
+
 export const idempotency = sqliteTable(
   'idempotency',
   {

@@ -509,6 +509,7 @@ const OPTIONAL_OUTPUTS: Record<string, string[]> = {
     'producer_notes',
     'planning_requested',
     'planning_substatus',
+    'workflow_state',
     'cross_epic_links',
   ], // decisions 53, 56, 58, 61, 62, 64, 65; DKT-60, DKT-153: only while they apply
   ask_owner: ['question_id', 'covered', 'settled'],

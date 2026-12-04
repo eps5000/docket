@@ -730,6 +730,7 @@ export function renderItem(
   const view = opts.view ?? 'standard';
   const lines: string[] = [item.title !== undefined ? `${item.id} ${item.title}` : item.id];
   lines.push(`${I1}${factsLine(item)}`);
+  if (item.workflow_state) lines.push(`${I1}${workflowStateText(item.workflow_state)}`);
   const lead = leadLine(item, now);
   if (lead) lines.push(lead);
   const links = linksLine(item);
@@ -858,9 +859,16 @@ export function renderItemRow(item: ItemSummaryView, _opts: RenderOptions = {}):
     item.archived ? 'archived' : null,
     item.needs_shaping ? 'needs shaping' : null,
     item.planning_substatus ? planningSubstatusText(item.planning_substatus) : null,
+    item.workflow_state
+      ? `workflow ${item.workflow_state.substatus}→${item.workflow_state.next_owner ?? 'done'}`
+      : null,
     item.unblocks ? `unblocks ${item.unblocks}` : null,
     `v${item.version}`,
   ]);
+}
+
+function workflowStateText(state: NonNullable<ItemSummaryView['workflow_state']>): string {
+  return `workflow ${state.phase}/${state.substatus}; next ${state.next_owner ?? 'none'}${state.next_action ? `: ${state.next_action}` : ''}${state.flags.disagrees ? '; disagrees' : ''}`;
 }
 
 // ---- Decisions, context, events ----
@@ -901,6 +909,7 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
     ...(ctx.rules ? [`rules: ${ctx.rules}`] : []),
     `${I1}${join([it.type.toLowerCase(), `P${it.priority}`, it.status, `v${it.version}`])}`,
   ];
+  if (ctx.workflow_state) lines.push(`${I1}${workflowStateText(ctx.workflow_state)}`);
   if (it.outcome_md) lines.push(...block('outcome', it.outcome_md));
   if (it.acceptance.length > 0)
     lines.push(`${I1}acceptance:`, ...it.acceptance.map((a) => `${I1}- ${a}`));
@@ -1233,6 +1242,11 @@ function partList(parts: string[], max = 3): string {
  */
 function renderDigest(d: Digest, now: Date): string {
   const clip = (t: string, max: number = DIGEST_TEXT_CHARS) => truncate(t, max);
+  const states = new Map(d.workflow_state?.rows.map(({ id, state }) => [id, state]) ?? []);
+  const workflowSuffix = (id: string) => {
+    const state = states.get(id);
+    return state ? `${SEP}${state.substatus} → ${state.next_owner ?? 'settled'}` : '';
+  };
   const head = s('get_digest', {
     project: d.project,
     cursor: d.cursor,
@@ -1253,20 +1267,24 @@ function renderDigest(d: Digest, now: Date): string {
   const nextWork = {
     title: 'next work',
     total: d.next_work.total,
-    rows: d.next_work.rows.map((x) => `${x.id}: ${x.reason}${SEP}${clip(x.title, 30)}`),
+    rows: d.next_work.rows.map(
+      (x) => `${x.id}: ${x.reason}${workflowSuffix(x.id)}${SEP}${clip(x.title, 30)}`,
+    ),
   };
   const bottlenecks = {
     title: 'bottlenecks',
     total: d.bottlenecks.total,
     rows: d.bottlenecks.rows.map(
-      (x) => `${x.id} ${x.status} unlocks ${x.unlocks}: ${x.next}${SEP}${clip(x.title, 30)}`,
+      (x) =>
+        `${x.id} ${x.status} unlocks ${x.unlocks}: ${x.next}${workflowSuffix(x.id)}${SEP}${clip(x.title, 30)}`,
     ),
   };
   const ready = {
     title: 'ready',
     total: d.ready.total,
     rows: d.ready.rows.map(
-      (x) => `${x.id} p${x.priority} unblocks ${x.unblocks}${SEP}${clip(x.title)}`,
+      (x) =>
+        `${x.id} p${x.priority} unblocks ${x.unblocks}${workflowSuffix(x.id)}${SEP}${clip(x.title)}`,
     ),
   };
   const runs = {
@@ -1274,7 +1292,7 @@ function renderDigest(d: Digest, now: Date): string {
     total: d.runs.total,
     rows: d.runs.rows.map((x) =>
       join([
-        `${x.item_id} ${x.state}${x.resume_ready ? ' resume_ready' : ''}`,
+        `${x.item_id} ${x.state}${x.resume_ready ? ' resume_ready' : ''}${workflowSuffix(x.item_id)}`,
         x.waiting ? `waiting ${clip(x.waiting, 30)}` : null,
         x.label ? clip(x.label, 20) : null,
         x.producer ? `producer ${clip(x.producer, 20)}` : null,
@@ -1300,7 +1318,7 @@ function renderDigest(d: Digest, now: Date): string {
     // Decision 57: Queued waits its turn; Blocked needs attention, and says why.
     rows: d.blocked.rows.map(
       (x) =>
-        `${x.id} p${x.priority} ${x.wait} unblocks ${x.unblocks} by ${partList(x.blocked_by, 2)}${x.why ? `${SEP}${clip(x.why, 60)}` : ''}${SEP}${clip(x.title, 30)}`,
+        `${x.id} p${x.priority} ${x.wait} unblocks ${x.unblocks} by ${partList(x.blocked_by, 2)}${workflowSuffix(x.id)}${x.why ? `${SEP}${clip(x.why, 60)}` : ''}${SEP}${clip(x.title, 30)}`,
     ),
   };
   const owner = {
@@ -1446,7 +1464,7 @@ function renderDigest(d: Digest, now: Date): string {
     title: 'planning next',
     total: d.planning_substatus?.total ?? 0,
     rows: (d.planning_substatus?.rows ?? []).map(
-      (x) => `${x.id} ${x.stage}; next ${x.next_owner}: ${x.next_action}`,
+      (x) => `${x.id} ${x.stage}; next ${x.next_owner}: ${x.next_action}${workflowSuffix(x.id)}`,
     ),
   };
   const rest = [

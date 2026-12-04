@@ -1,7 +1,7 @@
 import { FACT_NAMES, type FactName } from '@docket/shared';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
-import { planningRequestOf, planningStepsOf } from '../epic-planning.js';
+import { planningRequestOf, planningStepsOf, planningSubstatusOf } from '../epic-planning.js';
 import { midflightTicketOf, unclassifiedOf } from '../midflight.js';
 import { BlockIndex, activeLead, requireItem } from '../model.js';
 import { decisionsOf, packetRows, roundOutcome } from '../packets.js';
@@ -18,10 +18,6 @@ export interface FactOptions {
 
 /** These inputs have no authoritative storage yet; the named ticket fills each one. */
 const DEFERRED_FACTS = {
-  owner_outcomes_confirmed: 'DKT-258 (T4)',
-  planning_set_submitted: 'DKT-258 (T4)',
-  planning_set_approved: 'DKT-258 (T4)',
-  approval_current: 'DKT-258 (T4)',
   scope_passed: 'DKT-261 (T6)',
   scope_failed: 'DKT-261 (T6)',
   owner_scope_answered: 'DKT-261 (T6)',
@@ -29,7 +25,6 @@ const DEFERRED_FACTS = {
   promote_running: 'DKT-262 (T7)',
   promote_failed: 'DKT-262 (T7)',
   smoke_passed: 'DKT-262 (T7)',
-  grandfathered: 'DKT-257 (T3)',
   owner_pin: 'DKT-260 (T5a)',
 } as const satisfies Partial<Record<FactName, string>>;
 
@@ -74,11 +69,30 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       facts.epic_ready = epic?.status === 'ready';
     }
   } else {
+    facts.grandfathered = !!db.sqlite
+      .prepare('SELECT 1 FROM workflow_grandfathered WHERE epic_id = ?')
+      .get(itemId);
     facts.planning_requested = !!planningRequestOf(item);
     facts.lead_claimed = !!db.sqlite
       .prepare('SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 LIMIT 1')
       .get(itemId);
     const planning = planningStepsOf(db, item);
+    // Temporary DKT-188 compatibility bridge. T4 uses planning_approvals for
+    // epics with approval rows; T11 removes this legacy derivation. Keeping it
+    // in facts (not the evaluator) preserves the definition's single path.
+    const legacyStage = planningSubstatusOf(db, { ...item, status: 'planning' }, planning)?.stage;
+    const legacyComplete = planning.every((step) => step.state === 'done');
+    facts.owner_outcomes_confirmed = legacyStage !== undefined || legacyComplete;
+    facts.planning_set_submitted =
+      legacyStage === 'breakdown' ||
+      legacyStage === 'verification' ||
+      legacyStage === 'awaiting_owner_ready' ||
+      legacyComplete;
+    facts.planning_set_approved =
+      legacyStage === 'breakdown' ||
+      legacyStage === 'verification' ||
+      (legacyComplete && item.status !== 'planning');
+    facts.approval_current = facts.planning_set_approved;
     facts.all_tickets_shaped = planning.some(
       (step) => step.key === 'ticket_breakdown' && step.state === 'done',
     );
@@ -135,13 +149,30 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
 
 /** Human-readable provenance for a computed fact, when the source has one. */
 export function factEvidence(
-  _db: Db,
-  _itemId: string,
+  db: Db,
+  itemId: string,
   fact: FactName,
   opts: FactOptions = {},
 ): string | null {
   if (fact === 'resources_cleared' && !opts.config)
     return 'Resource gate not evaluated: config was not supplied.';
+  if (
+    [
+      'owner_outcomes_confirmed',
+      'planning_set_submitted',
+      'planning_set_approved',
+      'approval_current',
+    ].includes(fact)
+  ) {
+    const item = requireItem(db, itemId);
+    if (item.type === 'Epic') {
+      const steps = planningStepsOf(db, item);
+      const stage =
+        planningSubstatusOf(db, { ...item, status: 'planning' }, steps)?.stage ??
+        'outside Planning';
+      return `Temporary DKT-188 legacy planning step: ${stage}; DKT-258 replaces this with planning approvals.`;
+    }
+  }
   if (fact in DEFERRED_FACTS)
     return `Fact not yet available; ${DEFERRED_FACTS[fact as keyof typeof DEFERRED_FACTS]} supplies it.`;
   return null;
