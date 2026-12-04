@@ -63,6 +63,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'closed',
       when: all(
         releaseClear,
+        not('promote_failed'),
         'smoke_passed',
         'postmortem_recorded',
         'resources_cleared',
@@ -76,7 +77,13 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'postmortem_pending',
       status: 'done',
       phase: 'closed',
-      when: all(releaseClear, 'smoke_passed', 'open_bugs_none', 'midflight_reasons_set'),
+      when: all(
+        releaseClear,
+        not('promote_failed'),
+        'smoke_passed',
+        'open_bugs_none',
+        'midflight_reasons_set',
+      ),
       next_owner: 'producer',
       next_action: 'Record the postmortem and clear remaining resources for {id}',
     },

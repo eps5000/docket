@@ -63,6 +63,13 @@ function compile(expr: FactExpr, bitFor: Map<FactName, number>): (mask: number) 
   return (mask) => !part(mask);
 }
 
+function matches(expr: FactExpr, facts: ReadonlySet<FactName>): boolean {
+  if (typeof expr === 'string') return facts.has(expr);
+  if ('all' in expr) return expr.all.every((part) => matches(part, facts));
+  if ('any' in expr) return expr.any.some((part) => matches(part, facts));
+  return !matches(expr.not, facts);
+}
+
 describe('Docket default workflow definition', () => {
   it('lists the exact epic, Build ticket and standalone rows with their stored statuses', () => {
     expect(
@@ -193,5 +200,19 @@ describe('Docket default workflow definition', () => {
       winners.add(DOCKET_DEFAULT.epic[index]!.substatus);
     }
     expect(winners).toEqual(new Set(epicRows.map(([substatus]) => substatus)));
+  });
+
+  it('keeps a promotion failure in Review even if a prior smoke pass remains recorded', () => {
+    const facts = new Set<FactName>([
+      'owner_accepted',
+      'promote_failed',
+      'smoke_passed',
+      'open_bugs_none',
+      'midflight_reasons_set',
+      'postmortem_recorded',
+      'resources_cleared',
+    ]);
+    const first = DOCKET_DEFAULT.epic.find((step) => matches(step.when, facts));
+    expect(first?.substatus).toBe('promote_failed');
   });
 });
