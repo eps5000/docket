@@ -14,7 +14,11 @@ import { releaseHoldSchema } from '../release.js';
 import { epicMidflightSchema } from '../midflight.js';
 import { epicPostmortemSchema } from '../postmortem.js';
 import { needsShapingSchema } from '../shaping.js';
-import { planningRequestSchema } from '../epic-planning.js';
+import {
+  epicPlanningStepSchema,
+  planningRequestSchema,
+  planningSubstatusSchema,
+} from '../epic-planning.js';
 import {
   ADDED_BY,
   CHECK_STATES,
@@ -666,7 +670,8 @@ export type ItemView = z.infer<typeof itemViewSchema>;
 /** A `search_items` row: an ItemSummary, trimmed by `fields`. */
 export const itemSummaryViewSchema = itemSummarySchema
   .partial()
-  .required({ id: true, version: true });
+  .required({ id: true, version: true })
+  .extend({ planning_substatus: planningSubstatusSchema.optional() });
 export type ItemSummaryView = z.infer<typeof itemSummaryViewSchema>;
 
 // ---- Decisions and context ----
@@ -885,6 +890,9 @@ export const contextBundleSchema = z.object({
    * who picked it up once a producer claimed the epic. Never cut.
    */
   planning_request: planningRequestSchema.optional(),
+  /** DKT-246: the epic's fixed planning steps, including incomplete reasons. */
+  planning_steps: z.array(epicPlanningStepSchema).length(4).optional(),
+  planning_substatus: planningSubstatusSchema.optional(),
   /**
    * Decision 61: the last lead's partial exit, while nobody has acted on it:
    * what it left, why, and what would finish each. Never cut.

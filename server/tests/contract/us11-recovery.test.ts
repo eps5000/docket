@@ -344,9 +344,7 @@ describe('workspace states (MCP_SPEC §10 test 18)', () => {
 
     const a = await claim('RCP-17', 'C:/w/a');
     expect(await state('C:/w/a')).toBe('in_use');
-    expectOk(
-      await call(h.a, 'park_run', { run_id: a, reason: 'Wait', waiting_on: { person: true } }),
-    );
+    expectOk(await call(h.a, 'park_run', { run_id: a, reason: 'Wait', waiting_on: {} }));
     expect(await state('C:/w/a')).toBe('parked');
     // report_commit pushed:true moves pushed_sha.
     expectOk(

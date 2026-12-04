@@ -732,6 +732,9 @@
             "planning_requested": {
               "type": "object"
             },
+            "planning_substatus": {
+              "type": "object"
+            },
             "cross_epic_links": {
               "type": "object"
             },

@@ -54,10 +54,11 @@ const claim = (id: string) =>
   d.write(worker, (w, s) =>
     s.runs.claim(w, { id, agent_label: 'worker', orchestrator: { name: 'orca' } }),
   ).run_id;
-const park = (run_id: string, reason = 'Waiting on a person.') =>
-  d.write({ ...worker, run_id }, (w, s) =>
-    s.runs.park(w, { run_id, reason, waiting_on: { person: true } }),
-  );
+const park = (run_id: string, reason = 'Waiting on a person.') => {
+  d.write({ ...worker, run_id }, (w, s) => s.runs.park(w, { run_id, reason, waiting_on: {} }));
+  // Wait-kind tests cover historical person parks that the new gate refuses.
+  d.sql.prepare('UPDATE runs SET waiting_on = ? WHERE id = ?').run('{"person":true}', run_id);
+};
 const pastGrace = () => d.clock.advance(minutes(20));
 const kinds = () =>
   new WaitKinds(

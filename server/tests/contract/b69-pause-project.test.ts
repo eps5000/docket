@@ -32,9 +32,7 @@ const stateOf = (run: string) =>
 const parkedRun = async (id: string) => {
   const claim = expectOk(await h.call('claim_lead', { id, agent_label: 'worker' })).structured;
   const run_id = claim.run_id as string;
-  expectOk(
-    await h.call('park_run', { run_id, reason: 'Synthetic wait', waiting_on: { person: true } }),
-  );
+  expectOk(await h.call('park_run', { run_id, reason: 'Synthetic wait', waiting_on: {} }));
   return run_id;
 };
 

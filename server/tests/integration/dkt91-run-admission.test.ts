@@ -90,7 +90,7 @@ describe('DKT-91 run admission', () => {
       s.runs.park(w, {
         run_id: runs[0]!,
         reason: 'Waiting on an external decision',
-        waiting_on: { person: true },
+        waiting_on: {},
       }),
     );
     expect(claim(fourth)).toMatch(/^run_/);
