@@ -165,12 +165,7 @@ function latestReadiness(db: Db, epic: string): EpicReadinessResult | null {
       // The readiness gate's rule: nothing it reads changed after the result.
       current:
         (r.note_event_seq ?? 0) > lastShapeChange(db, r.item_id) &&
-        crossEpicTicketLinksForTicket(db, r.item_id).length === 0 &&
-        r.item_version ===
-          (
-            db.sqlite.prepare('SELECT version FROM items WHERE id = ?').get(r.item_id) as
-              { version: number } | undefined
-          )?.version,
+        crossEpicTicketLinksForTicket(db, r.item_id).length === 0,
     })),
   };
 }

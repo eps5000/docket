@@ -17,6 +17,7 @@
 import type { ToolError, ErrorCode } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Services } from '../../src/domain/contracts.js';
+import { SHAPE_CHANGE_SQL } from '../../src/domain/readiness.js';
 import type { Actor, WriteContext } from '../../src/domain/write.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import {
@@ -227,6 +228,72 @@ describe('G3b: a current pass by someone else (FR-304)', () => {
       s.items.update(w, { id, expected_version: version(id), priority: 1, add_labels: ['x'] }),
     );
     expect(toReady(id).status).toBe('ready');
+  });
+
+  it('title, checks, blockers and epic changes invalidate a readiness pass', () => {
+    const changes: Record<string, (id: string) => void> = {
+      title: (id) =>
+        d.write(producer, (w, s) =>
+          s.items.update(w, { id, expected_version: version(id), title: 'Revised title' }),
+        ),
+      checks: (id) =>
+        d.write(producer, (w, s) =>
+          s.checklist.setChecks(w, {
+            id,
+            mode: 'patch',
+            checks: [{ text: 'Verify the export', provenance: 'agent' }],
+          }),
+        ),
+      check_result: (id) => {
+        const check = d.write(producer, (w, s) =>
+          s.checklist.setChecks(w, {
+            id,
+            mode: 'patch',
+            checks: [{ text: 'Verify the export', provenance: 'agent' }],
+          }),
+        ).checks[0]!;
+        note(verifier, { id, readiness: 'pass' });
+        d.write(producer, (w, s) =>
+          s.checklist.updateCheck(w, { id, check_id: check.id, state: 'pass' }),
+        );
+      },
+      blockers: (id) => {
+        const prerequisite = create();
+        d.write(producer, (w, s) =>
+          s.links.link(w, { from: prerequisite, to: id, type: 'blocks' }),
+        );
+      },
+      epic: (id) => {
+        const epic = create({ type: 'Epic' });
+        d.write(producer, (w, s) => s.items.update(w, { id, expected_version: version(id), epic }));
+      },
+      blocker_removed: (id) => {
+        const prerequisite = create();
+        d.write(producer, (w, s) =>
+          s.links.link(w, { from: prerequisite, to: id, type: 'blocks' }),
+        );
+        note(verifier, { id, readiness: 'pass' });
+        d.write(producer, (w, s) =>
+          s.links.unlink(w, { from: prerequisite, to: id, type: 'blocks' }),
+        );
+      },
+    };
+    for (const [name, change] of Object.entries(changes)) {
+      const id = create();
+      note(verifier, { id, readiness: 'pass' });
+      change(id);
+      expect(refused(id, 'readiness_unchecked').details, name).toMatchObject({ why: 'stale' });
+    }
+  });
+
+  it('seeks ticket history through the events item index', () => {
+    const id = create();
+    const plan = d.server.runtime.db.sqlite
+      .prepare(`EXPLAIN QUERY PLAN ${SHAPE_CHANGE_SQL}`)
+      .all(id) as { detail: string }[];
+    expect(plan.some((step) => step.detail.includes('SEARCH e USING INDEX events_item'))).toBe(
+      true,
+    );
   });
 
   it('test 6: the newest result says gaps', () => {

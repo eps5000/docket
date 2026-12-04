@@ -215,23 +215,27 @@ interface LatestResult {
 const LABEL_OF = `coalesce(e.label, (SELECT r.label FROM runs r WHERE r.id = e.run_id))`;
 
 /**
- * The newest event that changed what a readiness check reads: outcome,
- * acceptance (an edit, or lines moved off by a split), type, known gaps or the
- * shared declaration. Its sequence number; 0 when none.
+ * The newest event that changed what a readiness check reads. Status, claims,
+ * notes and other bookkeeping do not change the shaped ticket. The item-scoped
+ * events index bounds this lookup to one ticket's history.
  */
-export function lastShapeChange(db: Db, itemId: string): number {
-  const row = db.sqlite
-    .prepare(
-      `SELECT max(e.seq) AS seq FROM events e WHERE e.item_id = ? AND (
+export const SHAPE_CHANGE_SQL = `SELECT max(e.seq) AS seq FROM events e WHERE e.item_id = ? AND (
          e.type = 'shared.declared'
+         OR e.type IN ('checks.updated', 'check.updated')
+         OR (e.type IN ('link.added', 'link.removed')
+             AND json_extract(e.data, '$.type') = 'blocks')
+         OR e.type = 'link.updated'
          OR (e.type = 'item.updated' AND (
-              json_extract(e.data, '$.changed.outcome_md') IS NOT NULL
+              json_extract(e.data, '$.changed.title') IS NOT NULL
+           OR json_extract(e.data, '$.changed.outcome_md') IS NOT NULL
            OR json_extract(e.data, '$.changed.acceptance') IS NOT NULL
            OR json_extract(e.data, '$.changed.type') IS NOT NULL
+           OR json_extract(e.data, '$.changed.epic_id') IS NOT NULL
            OR json_extract(e.data, '$.changed.known_gaps') IS NOT NULL))
-         OR (e.type = 'item.split' AND json_array_length(json_extract(e.data, '$.moved')) > 0))`,
-    )
-    .get(itemId) as { seq: number | null };
+         OR (e.type = 'item.split' AND json_array_length(json_extract(e.data, '$.moved')) > 0))`;
+
+export function lastShapeChange(db: Db, itemId: string): number {
+  const row = db.sqlite.prepare(SHAPE_CHANGE_SQL).get(itemId) as { seq: number | null };
   return row.seq ?? 0;
 }
 

@@ -46,6 +46,49 @@ const create = async (type: string, extra: Record<string, unknown> = {}) =>
   ).id;
 
 describe('DKT-188 fixed epic planning', () => {
+  it('keeps one independent pass current while each ticket moves to Ready', async () => {
+    const epic = await create('Epic');
+    const lead = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
+      .structured.run_id as string;
+    for (const name of ['spec.md', 'plan.md'])
+      expectOk(
+        await h.call('put_document', {
+          item_id: epic,
+          name,
+          kind: 'planning',
+          content_text: `# ${name}`,
+          run_id: lead,
+        }),
+      );
+    const tickets = [await create('Implementation', { epic }), await create('Bug', { epic })];
+    const verifier = expectOk(
+      await h.call('start_run', { id: epic, parent_run_id: lead, agent_label: 'verifier' }, h.b),
+    ).structured.run_id as string;
+    expectOk(
+      await h.call(
+        'add_note',
+        { id: epic, run_id: verifier, text: 'Both tickets checked.', readiness: 'pass', tickets },
+        h.b,
+      ),
+    );
+    for (const ticket of tickets) owner(ticket, 'ready');
+    expect(planning(epic).readiness!.tickets.every((ticket) => ticket.current)).toBe(true);
+    expect(planning(epic).steps[3]).toMatchObject({ state: 'done' });
+    const context = expectOk(await h.call('get_context', { id: epic, budget: 'large' })).structured
+      .context as { planning_substatus: { stage: string; next_owner: string } };
+    expect(context.planning_substatus).toMatchObject({
+      stage: 'awaiting_owner_ready',
+      next_owner: 'owner',
+    });
+    owner(epic, 'ready');
+    const worker = expectOk(
+      await h.call('claim_lead', { id: tickets[0], agent_label: 'implementer' }),
+    ).structured.run_id as string;
+    expectOk(await h.call('add_note', { id: tickets[0], run_id: worker, text: 'Work started.' }));
+    expect(planning(epic).readiness!.tickets.every((ticket) => ticket.current)).toBe(true);
+    expect(planning(epic).steps[3]).toMatchObject({ state: 'done' });
+  });
+
   it('owner approval of a Ready-with-gaps question keeps completed verification current', async () => {
     const epic = await create('Epic');
     const lead = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
