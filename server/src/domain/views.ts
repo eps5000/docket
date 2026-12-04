@@ -1973,7 +1973,10 @@ export function createViewsService(
         r.now,
         backup ? { last_success_at: backup.last_success_at, error: backup.error } : null,
         liveSessions(),
-        { itemIds: ids, planning: rows.filter((row) => row.status === 'planning') },
+        {
+          itemIds: ids,
+          planning: rows.filter((row) => row.status === 'planning' && row.archived_at === null),
+        },
       ).owner_actions ?? []
     );
   }
