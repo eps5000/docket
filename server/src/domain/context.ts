@@ -411,7 +411,7 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
     ...midflightSection(r, row),
     ...postmortemSection(r, row),
     ...planningRequestSection(row),
-    ...(row.type === 'Epic'
+    ...(row.type === 'Epic' && row.status === 'planning'
       ? (() => {
           const planning_steps = planningStepsOf(db, row);
           const planning_substatus = planningSubstatusOf(db, row, planning_steps);
