@@ -3,6 +3,7 @@ import type { Db } from '../db/client.js';
 import { currentTarget, sha256 } from './agent-files.js';
 import { targetName } from './agent-proposals.js';
 import { planningStepsOf } from './epic-planning.js';
+import { ownerActionForWait, personWaitNextStep } from './person-wait.js';
 import { cleanupDetail, currentCleanupRecord } from './resource-cleanup.js';
 import { heldResourceTriage } from './held-resource-triage.js';
 import { sessionFingerprint } from './epic-producer.js';
@@ -12,6 +13,11 @@ import type { LiveQuestionSession } from './contracts.js';
 
 type OwnerAction = NonNullable<NeedsYouResponse['owner_actions']>[number];
 type HandledRow = NonNullable<NeedsYouResponse['handled_by_others']>[number];
+/** The state index bounds legacy inspection to parked runs; tests assert the plan. */
+export const LEGACY_PERSON_WAIT_SQL = `SELECT r.id, r.item_id, r.parked_at, i.epic_id, i.type, i.status
+       FROM runs r INDEXED BY runs_state JOIN items i ON i.id = r.item_id
+       WHERE r.state = 'parked' AND json_extract(r.waiting_on, '$.person') = 1
+         AND (? = 'all' OR i.project_key = ?)`;
 const problemRowsFor = (view: NeedsYouResponse) => [
   ...view.problems,
   ...(view.agent_problems ?? []),
@@ -271,6 +277,10 @@ export function routeNeedsYou(
   now: string,
   backup?: { last_success_at: string | null; error: string | null } | null,
   liveSessions: readonly LiveQuestionSession[] = [],
+  focus?: {
+    itemIds: readonly string[];
+    planning: readonly { id: string; type: string; status: string; updated_at: string }[];
+  },
 ): Pick<NeedsYouResponse, 'owner_actions' | 'handled_by_others'> {
   const owner = new Map<string, OwnerAction>();
   const handled = new Map<string, HandledRow>();
@@ -571,9 +581,15 @@ export function routeNeedsYou(
      FROM questions q JOIN items i ON i.id = q.item_id
      WHERE q.run_id IS NULL AND q.asking_session_id IS NOT NULL
        AND q.answered_at IS NOT NULL AND q.read_by_agent_at IS NULL
-       AND q.withdrawn_at IS NULL AND i.archived_at IS NULL`,
+       AND q.withdrawn_at IS NULL AND i.archived_at IS NULL
+       ${focus ? 'AND q.item_id IN (SELECT value FROM json_each(?))' : ''}`,
     )
-    .all() as { id: string; item_id: string; created_at: string; project_key: string }[];
+    .all(...(focus ? [JSON.stringify(focus.itemIds)] : [])) as {
+    id: string;
+    item_id: string;
+    created_at: string;
+    project_key: string;
+  }[];
   for (const q of lostQuestions) {
     if (scope !== 'all' && q.project_key !== scope) continue;
     const view = questionSuccessorCandidates(db, q.id, liveSessions);
@@ -625,7 +641,9 @@ export function routeNeedsYou(
       HANDLING_LIMIT_MS[p.kind],
     );
   }
-  for (const resource of heldResourceTriage(db, now, scope)) {
+  // A focused park check concerns a live run; held resources belong to ended
+  // runs on Done items and cannot authorize this run's person wait.
+  for (const resource of focus ? [] : heldResourceTriage(db, now, scope)) {
     const id = `resource:${resource.id}`;
     if (
       resource.present &&
@@ -835,7 +853,7 @@ export function routeNeedsYou(
       row.readied_at,
     );
   }
-  for (const row of view.planning_queue) {
+  for (const row of focus?.planning ?? view.planning_queue) {
     if (row.type === 'Epic' && planningStepsOf(db, row).every((step) => step.state === 'done')) {
       addOwner({
         id: `ticket:${row.id}`,
@@ -863,20 +881,22 @@ export function routeNeedsYou(
       7 * 24 * HOUR,
     );
   }
-  const proposals = db.sqlite
-    .prepare(
-      `SELECT id, project_key, file_key, content, reason, created_at FROM agent_file_proposals
+  const proposals = focus
+    ? []
+    : (db.sqlite
+        .prepare(
+          `SELECT id, project_key, file_key, content, reason, created_at FROM agent_file_proposals
     WHERE state = 'pending' AND (? = 'all' OR project_key = ?)
     ORDER BY created_at DESC, id DESC`,
-    )
-    .all(scope, scope) as {
-    id: string;
-    project_key: string | null;
-    file_key: string;
-    content: string;
-    reason: string;
-    created_at: string;
-  }[];
+        )
+        .all(scope, scope) as {
+        id: string;
+        project_key: string | null;
+        file_key: string;
+        content: string;
+        reason: string;
+        created_at: string;
+      }[]);
   for (const row of proposals) {
     const project = row.project_key ?? 'default';
     const id = `install:${project}:${row.file_key}`;
@@ -911,6 +931,36 @@ export function routeNeedsYou(
         item_id: null,
       });
     }
+  }
+  // Legacy parks predate the person gate. Classify them after owner routing so
+  // the warning uses precisely the same owner-actions source as park_run.
+  const personWaits = focus
+    ? []
+    : (db.sqlite.prepare(LEGACY_PERSON_WAIT_SQL).all(scope, scope) as {
+        id: string;
+        item_id: string;
+        parked_at: string | null;
+        epic_id: string | null;
+        type: string;
+        status: string;
+      }[]);
+  for (const run of personWaits) {
+    if (ownerActionForWait([...owner.values()], run.item_id, run.epic_id)) continue;
+    const next = personWaitNextStep(
+      db,
+      { id: run.item_id, epic_id: run.epic_id, type: run.type, status: run.status },
+      [...handled.values()],
+    );
+    addHandled({
+      id: `problem:person_wait_unmatched:${run.id}`,
+      kind: 'person_wait_unmatched',
+      reason: `Run ${run.id} is parked on a person, but Needs You has no action for ${run.item_id}${run.epic_id ? ` or ${run.epic_id}` : ''}.`,
+      resolver: 'producer',
+      next_step: `Producer and coordinator: ${next} Revise this run's person wait to the real dependency or resume it.`,
+      target: target(run.item_id),
+      item_id: run.item_id,
+      escalated: false,
+    });
   }
   return { owner_actions: [...owner.values()], handled_by_others: [...handled.values()] };
 }

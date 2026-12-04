@@ -91,6 +91,7 @@ import {
 } from './links.js';
 import { pendingProposalCount } from './agent-proposals.js';
 import { pendingReviewMoves } from './human-review.js';
+import { itemDesignReviews } from './design-review.js';
 import { CREATED_BY_SQL, onboardingItemIds, readySessions } from './onboarding.js';
 import { driftProblems, runInstructions } from './drift.js';
 import { readyStates } from './next-work.js';
@@ -904,12 +905,14 @@ function recoveryProblems(
     const hold = decisionHold(db, run);
     const aging = agingFrom(since, hold);
     if (!custody && !missingWake && !heldByOwner(hold) && ms(now) - ms(aging) >= config.parkMaxMs) {
-      // Decision 41: its coordinator first. Waiting on a person is the owner's at once.
+      // DKT-246: a person label alone cannot make a problem the owner's. A
+      // current action appears separately in owner_actions; legacy unmatched
+      // parks stay with the producer and coordinator.
       const route: RecoveryRoute = waiting.person
         ? {
-            who: 'owner',
-            who_text: 'You (it is waiting on a person)',
-            reached: 'It is waiting on a person',
+            who: 'agent',
+            who_text: `Producer and coordinator of ${run.item_id}`,
+            reached: null,
           }
         : recoveryRoute({
             item: run.item_id,
@@ -1686,12 +1689,16 @@ export function createViewsService(
     }
   }
 
-  function attention(s: Scoped) {
+  function attention(s: Pick<Scoped, 'db' | 'items'>) {
     const ids = [...s.items.keys()];
     return { packets: openPackets(s.db, ids), questions: openQuestions(s.db, ids) };
   }
 
-  function forYouRows(r: ReadContext, s: Scoped, att: ReturnType<typeof attention>): ForYouRow[] {
+  function forYouRows(
+    r: ReadContext,
+    s: Pick<Scoped, 'db' | 'items'>,
+    att: ReturnType<typeof attention>,
+  ): ForYouRow[] {
     const packets: ForYouRow[] = [...att.packets.values()]
       .sort((a, b) => a.created_at.localeCompare(b.created_at))
       .map((p) => ({
@@ -1934,6 +1941,46 @@ export function createViewsService(
     };
   }
 
+  /** The same owner-action router, fed only the named run item and epic. */
+  function ownerActionsForItems(r: ReadContext, itemIds: readonly string[]) {
+    const ids = [...new Set(itemIds)];
+    if (ids.length === 0) return [];
+    const rows = r.db.sqlite
+      .prepare(
+        `SELECT i.* FROM items i JOIN projects p ON p.key = i.project_key
+         WHERE p.deleted_at IS NULL AND i.id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify(ids)) as ItemRow[];
+    const focused = { db: r.db, items: new Map(rows.map((row) => [row.id, row])) };
+    const view: NeedsYouResponse = {
+      for_you_now: forYouRows(r, focused, attention(focused)),
+      problems: [],
+      deferred: [],
+      planning_queue: [],
+      agent_counts: {},
+      design_reviews: ids
+        .flatMap((id) => itemDesignReviews(r.db, id))
+        .filter((x) => x.state === 'open'),
+      review_moves: pendingReviewMoves(r.db, 'all', ids),
+      resolutions: openResolutions(r.db, new Set(ids)),
+    };
+    const backup = backupTroubleOf(r);
+    return (
+      routeNeedsYou(
+        view,
+        r.db,
+        'all',
+        r.now,
+        backup ? { last_success_at: backup.last_success_at, error: backup.error } : null,
+        liveSessions(),
+        {
+          itemIds: ids,
+          planning: rows.filter((row) => row.status === 'planning' && row.archived_at === null),
+        },
+      ).owner_actions ?? []
+    );
+  }
+
   return {
     bootstrap(r) {
       const sql = r.db.sqlite;
@@ -2002,6 +2049,7 @@ export function createViewsService(
     needsYou(r, input) {
       return needsYou(r, input.scope);
     },
+    ownerActionsForItems,
 
     overview(r, input) {
       return overviewOf(scoped(r, windows(), input.scope), input.window, {

@@ -19,11 +19,13 @@
  */
 import {
   ToolError,
+  planningSubstatusText,
   type EpicPlanning,
   type EpicPlanningStep,
   type EpicPlanningState,
   type EpicReadinessResult,
   type ItemSummary,
+  type PlanningSubstatus,
   type PlanningRequest,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
@@ -180,6 +182,40 @@ const PLANNING_TITLES = {
   verification: 'Verification',
 } as const;
 
+/** Reuse the four computed steps on reads and refusals; only Planning has this field. */
+export function planningSubstatusOf(
+  db: Db,
+  epic: Pick<ItemRow, 'id' | 'status'>,
+  steps?: EpicPlanningStep[],
+): PlanningSubstatus | undefined {
+  if (epic.status !== 'planning') return undefined;
+  const first = (steps ?? planningStepsOf(db, epic)).find((step) => step.state !== 'done');
+  if (!first)
+    return {
+      stage: 'awaiting_owner_ready',
+      next_owner: 'owner',
+      next_action: `Review ${epic.id}'s completed planning and move the epic to Ready.`,
+    };
+  const stage = (
+    {
+      clarified_spec: 'spec',
+      technical_plan: 'plan',
+      ticket_breakdown: 'breakdown',
+      verification: 'verification',
+    } as const
+  )[first.key];
+  const producerAction =
+    stage === 'verification' &&
+    /^(Resolve the gaps|Move these shaped tickets|Finish the ticket breakdown)/.test(
+      first.reason ?? '',
+    );
+  return {
+    stage,
+    next_owner: stage === 'verification' && !producerAction ? 'verifier' : 'producer',
+    next_action: first.reason ?? first.evidence,
+  };
+}
+
 /** Four fixed steps, derived afresh from the epic's documents, questions, tickets and check. */
 export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanningStep[] {
   const docs = db.sqlite
@@ -222,11 +258,11 @@ export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanning
   // The Ready-with-gaps question is how the owner approves an already verified
   // epic. Its ask and answer do not change what the verifier checked. Ordinary
   // questions and every withdrawal still require a fresh pass.
-  const planningChange =
-    (
-      db.sqlite
-        .prepare(
-          `SELECT max(e.seq) AS seq FROM events e WHERE e.item_id = ? AND (
+  const planningChange = db.sqlite
+    .prepare(
+      `SELECT e.seq, e.type, d.name AS document_name FROM events e
+         LEFT JOIN documents d ON d.id = json_extract(e.data, '$.document_id')
+         WHERE e.item_id = ? AND (
              e.type IN ('document.added', 'question.withdrawn')
              OR (e.type IN ('question.asked', 'question.answered') AND NOT EXISTS (
                SELECT 1 FROM questions q
@@ -234,10 +270,10 @@ export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanning
                  AND CASE WHEN json_valid(q.form)
                    THEN json_type(q.form, '$.ready_with_gaps') ELSE NULL END = 'object'
              ))
-           )`,
-        )
-        .get(epic.id) as { seq: number | null }
-    ).seq ?? 0;
+           ) ORDER BY e.seq DESC LIMIT 1`,
+    )
+    .get(epic.id) as { seq: number; type: string; document_name: string | null } | undefined;
+  const planningChangeSeq = planningChange?.seq ?? 0;
   const checker = db.sqlite
     .prepare(
       `SELECT child.item_id, child.is_lead, child.session_id AS checker_session,
@@ -273,13 +309,48 @@ export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanning
     !!readiness &&
     coversAll &&
     independent &&
-    noteSeq > planningChange &&
+    noteSeq > planningChangeSeq &&
     notReady.length === 0;
+  const verificationReason = !spec
+    ? 'Write spec.md before verification.'
+    : openQuestions > 0
+      ? `Resolve ${openQuestions} open owner question${openQuestions === 1 ? '' : 's'} before verification.`
+      : !breakdownDone
+        ? 'Finish the ticket breakdown before verification.'
+        : notReady.length > 0
+          ? `Move these shaped tickets to Ready, then verify again: ${notReady.map((ticket) => ticket.id).join(', ')}.`
+          : !readiness
+            ? 'Ask an independent verifier to record a readiness pass for every current ticket and planning document.'
+            : readiness.result === 'gaps'
+              ? `Resolve the gaps found by ${readiness.label}, then ask for another readiness pass.`
+              : !independent
+                ? 'Ask a verifier in a different session from the producer to record the readiness pass.'
+                : readiness.tickets.length !== tickets.length ||
+                    readiness.tickets.some((ticket) => !ticket.current)
+                  ? `Readiness is stale: ticket scope or content changed after the pass (${
+                      tickets
+                        .filter(
+                          (ticket) =>
+                            !readiness.tickets.some(
+                              (checked) => checked.id === ticket.id && checked.current,
+                            ),
+                        )
+                        .map((ticket) => ticket.id)
+                        .join(', ') || 'a removed ticket'
+                    }). Ask an independent verifier to check every current ticket again.`
+                  : noteSeq <= planningChangeSeq
+                    ? `Readiness is stale: ${planningChange?.type === 'document.added' ? `${planningChange.document_name ?? 'a planning document'} changed` : 'a planning question changed'} after the pass. Ask an independent verifier to check the current plan again.`
+                    : 'Ask an independent verifier to check every current ticket and planning document again.';
   const facts = [
     {
       key: 'clarified_spec',
       done: !!spec && openQuestions === 0,
       blocked: openQuestions > 0,
+      reason: !spec
+        ? 'Write spec.md.'
+        : openQuestions > 0
+          ? `Resolve ${openQuestions} open owner question${openQuestions === 1 ? '' : 's'} before continuing.`
+          : null,
       evidence: spec
         ? `spec.md v${spec.version_no}; ${openQuestions === 0 ? 'no open owner questions' : `${openQuestions} open owner question${openQuestions === 1 ? '' : 's'}`}`
         : 'spec.md is missing',
@@ -288,12 +359,20 @@ export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanning
       key: 'technical_plan',
       done: !!plan,
       blocked: false,
+      reason: plan ? null : 'Write plan.md.',
       evidence: plan ? `plan.md v${plan.version_no}` : 'plan.md is missing',
     },
     {
       key: 'ticket_breakdown',
       done: breakdownDone,
       blocked: false,
+      reason: breakdownDone
+        ? null
+        : !plan
+          ? 'Write plan.md first.'
+          : tickets.length === 0
+            ? 'Create and shape at least one ticket.'
+            : `Shape ${unshaped.map(({ ticket }) => ticket.id).join(', ')}${undeclared.length ? `; declare shared changes for ${undeclared.map(({ ticket }) => ticket.id).join(', ')}` : ''}.`,
       evidence: !plan
         ? 'Waiting for plan.md'
         : tickets.length === 0
@@ -306,6 +385,7 @@ export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanning
       key: 'verification',
       done: verificationDone,
       blocked: !!readiness && !verificationDone,
+      reason: verificationDone ? null : verificationReason,
       evidence: !readiness
         ? 'No readiness check recorded'
         : verificationDone
@@ -329,6 +409,7 @@ export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanning
     title: PLANNING_TITLES[f.key],
     state: f.done ? 'done' : i === first ? (f.blocked ? 'blocked' : 'current') : 'todo',
     evidence: f.evidence,
+    reason: f.reason,
     by: i === first ? (active?.label ?? active?.client ?? null) : null,
   }));
 }
@@ -338,6 +419,7 @@ export function assertEpicPlanningReady(w: WriteContext, epic: ItemRow): void {
   const steps = planningStepsOf(w.db, epic);
   const incomplete = steps.find((step) => step.state !== 'done');
   if (!incomplete) return;
+  const substatus = planningSubstatusOf(w.db, epic, steps);
   const unready = w.db.sqlite
     .prepare(
       `SELECT id, status FROM items WHERE epic_id = ? AND archived_at IS NULL
@@ -346,8 +428,15 @@ export function assertEpicPlanningReady(w: WriteContext, epic: ItemRow): void {
     .all(epic.id) as { id: string; status: string }[];
   throw new ToolError(
     'validation',
-    `${epic.id} cannot move to Ready: ${incomplete.title} is incomplete (${incomplete.evidence}).${unready.length ? ` Tickets still in Inbox or Planning: ${unready.map((t) => `${t.id} (${t.status})`).join(', ')}.` : ''}`,
-    { details: { step: incomplete.key, evidence: incomplete.evidence, unready_tickets: unready } },
+    `${epic.id} cannot move to Ready: ${incomplete.title} is incomplete (${incomplete.evidence}).${substatus ? ` ${planningSubstatusText(substatus)}` : ''}${unready.length ? ` Tickets still in Inbox or Planning: ${unready.map((t) => `${t.id} (${t.status})`).join(', ')}.` : ''}`,
+    {
+      details: {
+        step: incomplete.key,
+        evidence: incomplete.evidence,
+        planning_substatus: substatus,
+        unready_tickets: unready,
+      },
+    },
   );
 }
 
@@ -377,12 +466,15 @@ export function epicPlanningOf(db: Db, row: ItemRow): EpicPlanning | undefined {
       : lead || docs > 0 || !!request
         ? 'planning'
         : 'unplanned';
+  const steps = planningStepsOf(db, row);
+  const planning_substatus = planningSubstatusOf(db, row, steps);
   return {
     state,
     request,
     can_request: plannable && !lead && !waits,
     readiness: latestReadiness(db, row.id),
-    steps: planningStepsOf(db, row),
+    steps,
+    ...(planning_substatus ? { planning_substatus } : {}),
     tickets: { ready: counts.ready, total: counts.total },
   };
 }

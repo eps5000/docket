@@ -25,6 +25,7 @@ import { assertAuditCursor } from './audit-evidence-lifecycle.js';
 import { APP_VERSION } from '../version.js';
 import { type In, type SearchService, type ServiceDeps } from './contracts.js';
 import { waitingOnDesign } from './design-review.js';
+import { planningSubstatusOf } from './epic-planning.js';
 import { readyStates } from './next-work.js';
 import {
   BlockIndex,
@@ -301,7 +302,12 @@ export function createSearchService(deps: ServiceDeps): SearchService {
 
       const offset = input.cursor ? decodeCursor(input.cursor) : 0;
       const limit = Math.min(input.limit ?? LIMITS.page_default, LIMITS.page_max);
-      const page = items.slice(offset, offset + limit);
+      const page = items.slice(offset, offset + limit).map((item) => {
+        const source = row.get(item.id)!;
+        const planning_substatus =
+          source.type === 'Epic' ? planningSubstatusOf(r.db, source) : undefined;
+        return planning_substatus ? { ...item, planning_substatus } : item;
+      });
       const fields = input.fields;
       return {
         items: page.map((s): ItemSummaryView =>

@@ -278,7 +278,7 @@ describe('resume_ready and the parking Problems', () => {
     park(a, { items: ['RCP-12'] });
     forceStatus(d, 'RCP-12', 'canceled');
     const b = claim('RCP-25').run_id;
-    park(b, { orchestrator: true, person: true });
+    park(b, { orchestrator: true });
     d.clock.advance(hours(48));
     expect(runView('RCP-17', a).parked!.resume_ready).toBe(false);
     expect(runView('RCP-25', b).parked!.resume_ready).toBe(false);

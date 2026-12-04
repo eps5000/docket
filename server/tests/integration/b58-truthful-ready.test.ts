@@ -56,7 +56,15 @@ const parkOn = (id: string, reason: string, waiting_on: Record<string, unknown>)
     }),
   );
   for (const from of (waiting_on.items as string[] | undefined) ?? []) blocks(from, id);
-  d.write({ ...worker, run_id }, (w, s) => s.runs.park(w, { run_id, reason, waiting_on }));
+  // These historical scenarios exercise waits created before DKT-246's gate.
+  const { person: _person, ...currentWait } = waiting_on;
+  d.write({ ...worker, run_id }, (w, s) =>
+    s.runs.park(w, { run_id, reason, waiting_on: currentWait }),
+  );
+  if (_person)
+    d.sql
+      .prepare('UPDATE runs SET waiting_on = ? WHERE id = ?')
+      .run(JSON.stringify(waiting_on), run_id);
   return run_id;
 };
 const check = () => waitCheckOnce(d.server.runtime);

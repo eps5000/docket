@@ -355,6 +355,39 @@
             "rollout": {
               "type": "boolean",
               "const": true
+            },
+            "planning_substatus": {
+              "type": "object",
+              "properties": {
+                "stage": {
+                  "type": "string",
+                  "enum": [
+                    "spec",
+                    "plan",
+                    "breakdown",
+                    "verification",
+                    "awaiting_owner_ready"
+                  ]
+                },
+                "next_owner": {
+                  "type": "string",
+                  "enum": [
+                    "producer",
+                    "verifier",
+                    "coordinator",
+                    "owner"
+                  ]
+                },
+                "next_action": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "stage",
+                "next_owner",
+                "next_action"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -4565,6 +4598,93 @@
             ],
             "additionalProperties": false
           },
+          "planning_steps": {
+            "minItems": 4,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "enum": [
+                    "clarified_spec",
+                    "technical_plan",
+                    "ticket_breakdown",
+                    "verification"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "done",
+                    "current",
+                    "todo",
+                    "blocked"
+                  ]
+                },
+                "evidence": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "title",
+                "state",
+                "evidence",
+                "by"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "planning_substatus": {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "type": "string",
+                "enum": [
+                  "spec",
+                  "plan",
+                  "breakdown",
+                  "verification",
+                  "awaiting_owner_ready"
+                ]
+              },
+              "next_owner": {
+                "type": "string",
+                "enum": [
+                  "producer",
+                  "verifier",
+                  "coordinator",
+                  "owner"
+                ]
+              },
+              "next_action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "stage",
+              "next_owner",
+              "next_action"
+            ],
+            "additionalProperties": false
+          },
           "finished_partly": {
             "type": "object",
             "properties": {
@@ -6051,6 +6171,59 @@
                 "title",
                 "at",
                 "note"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "total",
+          "rows"
+        ],
+        "additionalProperties": false
+      },
+      "planning_substatus": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "stage": {
+                  "type": "string",
+                  "enum": [
+                    "spec",
+                    "plan",
+                    "breakdown",
+                    "verification",
+                    "awaiting_owner_ready"
+                  ]
+                },
+                "next_owner": {
+                  "type": "string",
+                  "enum": [
+                    "producer",
+                    "verifier",
+                    "coordinator",
+                    "owner"
+                  ]
+                },
+                "next_action": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "stage",
+                "next_owner",
+                "next_action"
               ],
               "additionalProperties": false
             }
