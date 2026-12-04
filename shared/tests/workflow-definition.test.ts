@@ -1,0 +1,218 @@
+import { describe, expect, it } from 'vitest';
+import { DOCKET_DEFAULT, FACT_NAMES } from '../src/workflow/index.js';
+import type { FactExpr, FactName } from '../src/workflow/index.js';
+
+const epicRows = [
+  ['idea', 'inbox'],
+  ['requested', 'planning'],
+  ['clarify', 'planning'],
+  ['shaping', 'planning'],
+  ['awaiting_approval', 'planning'],
+  ['breakdown', 'planning'],
+  ['verify', 'planning'],
+  ['approved', 'ready'],
+  ['building', 'progress'],
+  ['release_checks', 'progress'],
+  ['owner_review', 'review'],
+  ['fixing_findings', 'review'],
+  ['promoting', 'review'],
+  ['promote_failed', 'review'],
+  ['postmortem_pending', 'done'],
+  ['released', 'done'],
+  ['canceled', 'canceled'],
+] as const;
+
+const ticketRows = [
+  ['drafting', 'planning'],
+  ['shaped', 'planning'],
+  ['triage', 'inbox'],
+  ['scope_check', 'planning'],
+  ['owner_scope_decision', 'planning'],
+  ['claimable', 'ready'],
+  ['waiting_on_dependency', 'ready'],
+  ['working', 'progress'],
+  ['parked', 'progress'],
+  ['in_merge', 'progress'],
+  ['reaching_review_env', 'progress'],
+  ['checkpoint', 'review'],
+  ['delivered', 'done'],
+  ['canceled', 'canceled'],
+] as const;
+
+function references(expr: FactExpr): FactName[] {
+  if (typeof expr === 'string') return [expr];
+  if ('all' in expr) return expr.all.flatMap(references);
+  if ('any' in expr) return expr.any.flatMap(references);
+  return references(expr.not);
+}
+
+function compile(expr: FactExpr, bitFor: Map<FactName, number>): (mask: number) => boolean {
+  if (typeof expr === 'string') {
+    const bit = bitFor.get(expr)!;
+    return (mask) => (mask & (1 << bit)) !== 0;
+  }
+  if ('all' in expr) {
+    const parts = expr.all.map((part) => compile(part, bitFor));
+    return (mask) => parts.every((part) => part(mask));
+  }
+  if ('any' in expr) {
+    const parts = expr.any.map((part) => compile(part, bitFor));
+    return (mask) => parts.some((part) => part(mask));
+  }
+  const part = compile(expr.not, bitFor);
+  return (mask) => !part(mask);
+}
+
+function matches(expr: FactExpr, facts: ReadonlySet<FactName>): boolean {
+  if (typeof expr === 'string') return facts.has(expr);
+  if ('all' in expr) return expr.all.every((part) => matches(part, facts));
+  if ('any' in expr) return expr.any.some((part) => matches(part, facts));
+  return !matches(expr.not, facts);
+}
+
+describe('Docket default workflow definition', () => {
+  it('lists the exact epic, Build ticket and standalone rows with their stored statuses', () => {
+    expect(
+      DOCKET_DEFAULT.epic.map(({ substatus, status }) => [substatus, status]).reverse(),
+    ).toEqual(epicRows);
+    expect(
+      DOCKET_DEFAULT.ticket.map(({ substatus, status }) => [substatus, status]).reverse(),
+    ).toEqual(ticketRows);
+    expect(
+      DOCKET_DEFAULT.standalone.map(({ substatus, status }) => [substatus, status]).reverse(),
+    ).toEqual(
+      ticketRows.filter(
+        ([substatus]) => !['shaped', 'scope_check', 'owner_scope_decision'].includes(substatus),
+      ),
+    );
+  });
+
+  it('routes each row to the actor named by the status table', () => {
+    const epicOwners = [
+      'owner',
+      'producer',
+      { if: 'owner_question_open', then: 'owner', else: 'planner' },
+      { if: 'owner_question_open', then: 'owner', else: 'planner' },
+      'owner',
+      'planner',
+      'verifier',
+      'implementer',
+      'implementer',
+      'producer',
+      'owner',
+      'implementer',
+      'promote_runner',
+      'producer',
+      'producer',
+      null,
+      null,
+    ];
+    const ticketOwners = [
+      'planner',
+      { from: 'epic' },
+      'producer',
+      'verifier',
+      'owner',
+      'implementer',
+      { from: 'blocker' },
+      'implementer',
+      { from: 'park' },
+      'implementer',
+      'implementer',
+      'owner',
+      null,
+      null,
+    ];
+    expect(DOCKET_DEFAULT.epic.map((step) => step.next_owner).reverse()).toEqual(epicOwners);
+    expect(DOCKET_DEFAULT.ticket.map((step) => step.next_owner).reverse()).toEqual(ticketOwners);
+    expect(DOCKET_DEFAULT.standalone.map((step) => step.next_owner).reverse()).toEqual(
+      ticketOwners.filter((_, index) => ![1, 3, 4].includes(index)),
+    );
+  });
+
+  it('uses only declared facts in every gate and owner condition', () => {
+    const declared = new Set<string>(FACT_NAMES);
+    for (const step of [
+      ...DOCKET_DEFAULT.epic,
+      ...DOCKET_DEFAULT.ticket,
+      ...DOCKET_DEFAULT.standalone,
+    ]) {
+      for (const fact of references(step.when)) expect(declared.has(fact)).toBe(true);
+      if (step.next_owner && typeof step.next_owner === 'object' && 'if' in step.next_owner) {
+        expect(declared.has(step.next_owner.if)).toBe(true);
+      }
+    }
+    expect(FACT_NAMES).toEqual(
+      expect.arrayContaining([
+        'open_bugs_none',
+        'midflight_reasons_set',
+        'resources_cleared',
+        'postmortem_recorded',
+      ]),
+    );
+    const legacyReleaseGate = DOCKET_DEFAULT.ticket.find((step) => step.substatus === 'delivered')!;
+    expect(references(legacyReleaseGate.when)).toEqual(
+      expect.arrayContaining([
+        'legacy_release_ticket',
+        'open_bugs_none',
+        'midflight_reasons_set',
+        'resources_cleared',
+        'postmortem_recorded',
+      ]),
+    );
+  });
+
+  it('has an action for every live row and no placeholders beyond id and blocking', () => {
+    for (const step of [
+      ...DOCKET_DEFAULT.epic,
+      ...DOCKET_DEFAULT.ticket,
+      ...DOCKET_DEFAULT.standalone,
+    ]) {
+      if (
+        step.substatus === 'released' ||
+        step.substatus === 'delivered' ||
+        step.substatus === 'canceled'
+      ) {
+        expect(step.next_action).toBeNull();
+        expect(step.next_owner).toBeNull();
+      } else {
+        expect(step.next_action).toEqual(expect.any(String));
+        expect(step.next_action!.trim().length).toBeGreaterThan(0);
+        expect(
+          [...step.next_action!.matchAll(/\{([^{}]+)\}/g)]
+            .map((match) => match[1])
+            .every((name) => name === 'id' || name === 'blocking'),
+        ).toBe(true);
+        expect(step.next_action!.replace(/\{(?:id|blocking)\}/g, '')).not.toMatch(/[{}]/);
+      }
+    }
+  });
+
+  it('selects one first-match epic step for every combination of its gate facts', () => {
+    const names = [...new Set(DOCKET_DEFAULT.epic.flatMap((step) => references(step.when)))];
+    const winners = new Set<string>();
+    expect(names.length).toBeLessThanOrEqual(22);
+    const bitFor = new Map(names.map((name, bit) => [name, bit]));
+    const gates = DOCKET_DEFAULT.epic.map((step) => compile(step.when, bitFor));
+    for (let mask = 0; mask < 2 ** names.length; mask++) {
+      const index = gates.findIndex((gate) => gate(mask));
+      if (index < 0) throw new Error(`No epic step for fact mask ${mask}`);
+      winners.add(DOCKET_DEFAULT.epic[index]!.substatus);
+    }
+    expect(winners).toEqual(new Set(epicRows.map(([substatus]) => substatus)));
+  });
+
+  it('keeps a promotion failure in Review even if a prior smoke pass remains recorded', () => {
+    const facts = new Set<FactName>([
+      'owner_accepted',
+      'promote_failed',
+      'smoke_passed',
+      'open_bugs_none',
+      'midflight_reasons_set',
+      'postmortem_recorded',
+      'resources_cleared',
+    ]);
+    const first = DOCKET_DEFAULT.epic.find((step) => matches(step.when, facts));
+    expect(first?.substatus).toBe('promote_failed');
+  });
+});

@@ -1,0 +1,419 @@
+import type { Status } from '../enums.js';
+import type { FactExpr, FactName } from './facts.js';
+import type { EpicSubstatus, NextOwner, Phase, TicketSubstatus } from './state.js';
+
+/** Dynamic actors are resolved from the epic, blocking item or named park. */
+export type NextOwnerRule =
+  | NextOwner
+  | null
+  | { if: FactName; then: NextOwner; else: NextOwner }
+  | { from: 'epic' | 'blocker' | 'park' };
+
+export interface StepDef<S extends string> {
+  substatus: S;
+  status: Status;
+  phase: Phase;
+  /** The first matching step wins. Rows are ordered from furthest to earliest. */
+  when: FactExpr;
+  next_owner: NextOwnerRule;
+  /** Only {id} and {blocking} may be substituted by the engine. */
+  next_action: string | null;
+}
+
+export interface WorkflowDefinition {
+  id: 'docket-default';
+  version: number;
+  epic: StepDef<EpicSubstatus>[];
+  ticket: StepDef<TicketSubstatus>[];
+  standalone: StepDef<TicketSubstatus>[];
+  switches: {
+    review_env: string;
+    promote_command: string | null;
+    smoke_command: string | null;
+  };
+}
+
+const all = (...facts: FactExpr[]): FactExpr => ({ all: facts });
+const any = (...facts: FactExpr[]): FactExpr => ({ any: facts });
+const not = (fact: FactExpr): FactExpr => ({ not: fact });
+const always = all();
+const releaseClear = all(not('owner_scope_findings_open'), not('owner_bug_findings_open'));
+
+/**
+ * DKT-247 spec v4 §3.7. Progression wins over earlier steps; explicit
+ * regressions (scope findings, stale approval, promote failure) take precedence.
+ * Project-specific commands are supplied by the project's Workflow switches.
+ */
+export const DOCKET_DEFAULT: WorkflowDefinition = {
+  id: 'docket-default',
+  version: 1,
+  switches: { review_env: 'docket-dev', promote_command: null, smoke_command: null },
+  epic: [
+    {
+      substatus: 'canceled',
+      status: 'canceled',
+      phase: 'closed',
+      when: 'item_canceled',
+      next_owner: null,
+      next_action: null,
+    },
+    {
+      substatus: 'released',
+      status: 'done',
+      phase: 'closed',
+      when: all(
+        releaseClear,
+        not('promote_failed'),
+        'smoke_passed',
+        'postmortem_recorded',
+        'resources_cleared',
+        'open_bugs_none',
+        'midflight_reasons_set',
+      ),
+      next_owner: null,
+      next_action: null,
+    },
+    {
+      substatus: 'postmortem_pending',
+      status: 'done',
+      phase: 'closed',
+      when: all(
+        releaseClear,
+        not('promote_failed'),
+        'smoke_passed',
+        'open_bugs_none',
+        'midflight_reasons_set',
+      ),
+      next_owner: 'producer',
+      next_action: 'Record the postmortem and clear remaining resources for {id}',
+    },
+    {
+      substatus: 'promote_failed',
+      status: 'review',
+      phase: 'release',
+      when: all(releaseClear, 'promote_failed'),
+      next_owner: 'producer',
+      next_action: 'Resolve the promote failure for {id} and rerun promotion',
+    },
+    {
+      substatus: 'promoting',
+      status: 'review',
+      phase: 'release',
+      when: all(releaseClear, 'owner_accepted'),
+      next_owner: 'promote_runner',
+      next_action: 'Promote {id} and run smoke checks',
+    },
+    {
+      substatus: 'fixing_findings',
+      status: 'review',
+      phase: 'release',
+      when: all(not('owner_scope_findings_open'), 'owner_bug_findings_open'),
+      next_owner: 'implementer',
+      next_action: 'Fix the owner review findings for {id}',
+    },
+    {
+      substatus: 'owner_review',
+      status: 'review',
+      phase: 'release',
+      when: all(releaseClear, 'release_packet_sent'),
+      next_owner: 'owner',
+      next_action: 'Test and accept or return findings on {id}',
+    },
+    {
+      substatus: 'release_checks',
+      status: 'progress',
+      phase: 'release',
+      when: all(releaseClear, 'all_build_tickets_done'),
+      next_owner: 'producer',
+      next_action: 'Check integrated journeys and send the release packet for {id}',
+    },
+    {
+      substatus: 'building',
+      status: 'progress',
+      phase: 'build',
+      when: any('any_build_ticket_claimed', 'owner_scope_findings_open', 'grandfathered'),
+      next_owner: 'implementer',
+      next_action: 'Complete the Build tickets for {id}; {blocking}',
+    },
+    {
+      substatus: 'approved',
+      status: 'ready',
+      phase: 'build',
+      when: all('verifier_pass_current', 'approval_current'),
+      next_owner: 'implementer',
+      next_action: 'Dispatch a claimable Build ticket for {id}',
+    },
+    {
+      substatus: 'verify',
+      status: 'planning',
+      phase: 'planning',
+      when: all('all_tickets_shaped', 'approval_current'),
+      next_owner: 'verifier',
+      next_action: 'Verify every Build ticket for {id} against the approved set',
+    },
+    {
+      substatus: 'breakdown',
+      status: 'planning',
+      phase: 'planning',
+      when: 'approval_current',
+      next_owner: 'planner',
+      next_action: 'Write and shape Build tickets for {id}',
+    },
+    {
+      substatus: 'awaiting_approval',
+      status: 'planning',
+      phase: 'planning',
+      when: 'planning_set_submitted',
+      next_owner: 'owner',
+      next_action: 'Approve the current spec, plan and prototype for {id}',
+    },
+    {
+      substatus: 'shaping',
+      status: 'planning',
+      phase: 'planning',
+      when: 'owner_outcomes_confirmed',
+      next_owner: { if: 'owner_question_open', then: 'owner', else: 'planner' },
+      next_action: 'Resolve questions and prepare the spec, plan and prototype for {id}',
+    },
+    {
+      substatus: 'clarify',
+      status: 'planning',
+      phase: 'planning',
+      when: 'lead_claimed',
+      next_owner: { if: 'owner_question_open', then: 'owner', else: 'planner' },
+      next_action: 'Confirm outcomes, scope, red lines and risks with the owner for {id}',
+    },
+    {
+      substatus: 'requested',
+      status: 'planning',
+      phase: 'planning',
+      when: 'planning_requested',
+      next_owner: 'producer',
+      next_action: 'Claim {id} and begin planning',
+    },
+    {
+      substatus: 'idea',
+      status: 'inbox',
+      phase: 'inbox',
+      when: always,
+      next_owner: 'owner',
+      next_action: 'Start planning {id} when you want it shaped',
+    },
+  ],
+  ticket: [
+    {
+      substatus: 'canceled',
+      status: 'canceled',
+      phase: 'closed',
+      when: 'item_canceled',
+      next_owner: null,
+      next_action: null,
+    },
+    {
+      substatus: 'delivered',
+      status: 'done',
+      phase: 'closed',
+      when: all(
+        'reached_review_env',
+        any(not('checkpoint_named'), 'checkpoint_decided'),
+        any(
+          not('legacy_release_ticket'),
+          all(
+            'open_bugs_none',
+            'midflight_reasons_set',
+            'resources_cleared',
+            'postmortem_recorded',
+          ),
+        ),
+      ),
+      next_owner: null,
+      next_action: null,
+    },
+    {
+      substatus: 'checkpoint',
+      status: 'review',
+      phase: 'build',
+      when: all('reached_review_env', 'checkpoint_named', not('checkpoint_decided')),
+      next_owner: 'owner',
+      next_action: 'Review the planned checkpoint on {id}',
+    },
+    {
+      substatus: 'reaching_review_env',
+      status: 'progress',
+      phase: 'build',
+      when: 'pr_merged',
+      next_owner: 'implementer',
+      next_action: 'Confirm {id} reached the review environment with evidence',
+    },
+    {
+      substatus: 'in_merge',
+      status: 'progress',
+      phase: 'build',
+      when: all('pr_open', not('run_parked')),
+      next_owner: 'implementer',
+      next_action: 'Review and merge the PR for {id}',
+    },
+    {
+      substatus: 'parked',
+      status: 'progress',
+      phase: 'build',
+      when: 'run_parked',
+      next_owner: { from: 'park' },
+      next_action: 'Resolve the named wait on {id}',
+    },
+    {
+      substatus: 'working',
+      status: 'progress',
+      phase: 'build',
+      when: 'lead_active',
+      next_owner: 'implementer',
+      next_action: 'Build and verify {id}',
+    },
+    {
+      substatus: 'waiting_on_dependency',
+      status: 'ready',
+      phase: 'build',
+      when: all('epic_ready', 'blocker_open'),
+      next_owner: { from: 'blocker' },
+      next_action: 'Wait for {blocking} before claiming {id}',
+    },
+    {
+      substatus: 'claimable',
+      status: 'ready',
+      phase: 'build',
+      when: all('epic_ready', not('blocker_open')),
+      next_owner: 'implementer',
+      next_action: 'Claim and build {id}',
+    },
+    {
+      substatus: 'owner_scope_decision',
+      status: 'planning',
+      phase: 'planning',
+      when: all('added_mid_flight', 'scope_failed', not('owner_scope_answered')),
+      next_owner: 'owner',
+      next_action: 'Decide whether to add, defer or drop {id}',
+    },
+    {
+      substatus: 'scope_check',
+      status: 'planning',
+      phase: 'planning',
+      when: all('added_mid_flight', 'ticket_shaped', not('scope_passed')),
+      next_owner: 'verifier',
+      next_action: 'Check {id} against the approved scope',
+    },
+    {
+      substatus: 'triage',
+      status: 'inbox',
+      phase: 'inbox',
+      when: 'added_mid_flight',
+      next_owner: 'producer',
+      next_action: 'Write up and classify the mid-flight ticket {id}',
+    },
+    {
+      substatus: 'shaped',
+      status: 'planning',
+      phase: 'planning',
+      when: 'ticket_shaped',
+      next_owner: { from: 'epic' },
+      next_action: 'Wait for the epic verification and Ready move for {id}',
+    },
+    {
+      substatus: 'drafting',
+      status: 'planning',
+      phase: 'planning',
+      when: always,
+      next_owner: 'planner',
+      next_action: 'Write the outcome, acceptance and shared declaration for {id}',
+    },
+  ],
+  standalone: [
+    {
+      substatus: 'canceled',
+      status: 'canceled',
+      phase: 'closed',
+      when: 'item_canceled',
+      next_owner: null,
+      next_action: null,
+    },
+    {
+      substatus: 'delivered',
+      status: 'done',
+      phase: 'closed',
+      when: all('reached_review_env', any(not('checkpoint_named'), 'checkpoint_decided')),
+      next_owner: null,
+      next_action: null,
+    },
+    {
+      substatus: 'checkpoint',
+      status: 'review',
+      phase: 'build',
+      when: all('reached_review_env', 'checkpoint_named', not('checkpoint_decided')),
+      next_owner: 'owner',
+      next_action: 'Review the planned checkpoint on {id}',
+    },
+    {
+      substatus: 'reaching_review_env',
+      status: 'progress',
+      phase: 'build',
+      when: 'pr_merged',
+      next_owner: 'implementer',
+      next_action: 'Confirm {id} reached the review environment with evidence',
+    },
+    {
+      substatus: 'in_merge',
+      status: 'progress',
+      phase: 'build',
+      when: all('pr_open', not('run_parked')),
+      next_owner: 'implementer',
+      next_action: 'Review and merge the PR for {id}',
+    },
+    {
+      substatus: 'parked',
+      status: 'progress',
+      phase: 'build',
+      when: 'run_parked',
+      next_owner: { from: 'park' },
+      next_action: 'Resolve the named wait on {id}',
+    },
+    {
+      substatus: 'working',
+      status: 'progress',
+      phase: 'build',
+      when: 'lead_active',
+      next_owner: 'implementer',
+      next_action: 'Build and verify {id}',
+    },
+    {
+      substatus: 'waiting_on_dependency',
+      status: 'ready',
+      phase: 'build',
+      when: all('standalone_ready', 'blocker_open'),
+      next_owner: { from: 'blocker' },
+      next_action: 'Wait for {blocking} before claiming {id}',
+    },
+    {
+      substatus: 'claimable',
+      status: 'ready',
+      phase: 'build',
+      when: all('standalone_ready', not('blocker_open')),
+      next_owner: 'implementer',
+      next_action: 'Claim and build {id}',
+    },
+    {
+      substatus: 'triage',
+      status: 'inbox',
+      phase: 'inbox',
+      when: any('ticket_inbox', 'added_mid_flight'),
+      next_owner: 'producer',
+      next_action: 'Write up and classify {id}',
+    },
+    {
+      substatus: 'drafting',
+      status: 'planning',
+      phase: 'planning',
+      when: always,
+      next_owner: 'planner',
+      next_action: 'Write the outcome and acceptance for {id}',
+    },
+  ],
+};
