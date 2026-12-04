@@ -242,6 +242,7 @@ RCP-14 Generate shopping list from week plan
 **Search results** use one line per item: `RCP-17 Planner jumps back to the current week after reload · bug · P1 · ready · unblocks 2 · v4`.
 
 ### 3.2 Lean reads
+- **Workflow read contract (DKT-247; staged after DKT-255):** `get_context`, `get_item` and `get_digest` accept optional `known: string`, an opaque token previously returned for the same item and definition version. Unchanged state returns one line, `unchanged since <token>`. A changed item returns the changed workflow fields and epic ticket rows with a new token; other context sections remain full until a measured follow-up adds their deltas. A foreign item token, older definition version or cursor past the replay window (`cursor_gap`) returns the full bundle, never `unchanged`. The engine computes only the bounded item or already paginated/capped rows, without a full-table or per-read event-history scan. T8 wires these inputs and outputs; T1 only defines their contract.
 - `get_item` takes `view`:
   - `summary`: the ItemSummary, checklist counts, and whether a question or unread notes exist, without delivering them;
   - `standard` (the default): everything an agent needs to work: the 5 latest events, the 3 latest commits, documents by name and version;
@@ -298,10 +299,27 @@ Checks on every write, inspired by tersl-memory's lint rules:
 
 TypeScript notation. The zod source of truth lives in `shared/`.
 
+`workflow_state` is the computed field on every item read once the DKT-247 read tickets land. `Status` uses the stored API spellings (`progress` means In progress). `substatus` is never a client write. The definition ID and version identify which rules evaluated this state; the token also binds to the item and its latest relevant event cursor. The two template substitutions in `next_action` are `{id}` and `{blocking}`. When Done or Canceled is fully settled, `next_owner` and `next_action` are null; pending postmortem, clean-up or an owner decision retains a real actor and action. Owner waits, problems and manual owner pins are flags alongside the substatus, not replacement steps.
+
+```ts
+type WorkflowState = {
+  phase: 'inbox'|'planning'|'build'|'release'|'closed';
+  status: Status;
+  substatus: EpicSubstatus|TicketSubstatus;
+  next_owner: 'owner'|'producer'|'planner'|'verifier'|'implementer'|'coordinator'|'promote_runner'|null;
+  next_action: string|null;
+  blocking: FactName[];
+  flags: { owner_waits: number; problems: number; pinned: boolean; disagrees: boolean };
+  definition: { id: string; version: number };
+  token: string;
+};
+```
+
 ```ts
 type ItemSummary = {
   id: string; project: string; type: 'Epic'|'Exploration'|'Design'|'Implementation'|'Bug'|'Release'; title: string;
   status: Status; priority: 1|2|3; epic: string|null; epic_title: string|null; labels: string[];
+  workflow_state?: WorkflowState;                      // DKT-247 read cut-over; computed, never set by clients
   unblocks: number;                                  // items this would unblock when finished (B3 resolution 9)
   blocked: boolean; blocked_by: string[];            // unresolved blockers only
   lead: { client: string; label: string|null; run_id: string; run_state: RunState } | null;
@@ -701,6 +719,7 @@ The format for each tool below:
 
 #### `set_status`
 **Description:** "Move an item. Docket enforces allowed moves and gates (not_declared, design_review, release_gates, ready_owner_only, readiness_unchecked). Closing as done: pass changed_files and branch. Hand off for review with submit_packet. Details: docket-worker reference status-moves."
+- **Workflow-owned moves (DKT-247 target contract):** an agent request to set a status owned by the workflow engine is refused with `engine_owned`. The one-sentence message names the engine's current `next_action`, and `details.workflow_state` gives the computed state. An owner manual move remains possible and pins the stored status; a later event does not silently move it back. T5 cuts over writes and adds the refusal; this T1 contract does not change today's live tool behavior.
 - **Input:** `id`, `status`, `expected_version?`, `reason?` (required for canceled and reopen), `changed_files?: string[]` and `branch?` (decision 36: read only when moving to `done`; §5.15).
 - **Output:** `{ item: ItemSummary, warnings?: (string | { code, text, items })[] }`. Besides the write-check strings (§3.4), a coded warning names what to do and the tickets it concerns, and the text shows its `text` as a `! …` line: `merged_pr_missing` (DKT-111): the ticket closed as done while another waits on it `when merged` and no merged PR is known; link the PR with `link_artifact`. A warning never stops the move.
 - **Ready** (DKT-60 FR-303, FR-304; DKT-148; §5.18): an agent's move of an Epic from Planning to Ready always returns `ready_owner_only`, regardless of the Workflow switch. For tickets, an agent's move is refused with `ready_owner_only` when `Ready authority` is `owner` (or the project has no notes), and with `readiness_unchecked` when it is `producer` or `planners` and the newest readiness result isn't a current `pass` by someone other than its creator and the mover. New results must also come from a different MCP session than the creator's and mover's. The owner's moves are never checked.
