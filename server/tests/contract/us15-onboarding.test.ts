@@ -128,7 +128,7 @@ describe('onboard_project (MCP_SPEC §5.11)', () => {
     expect(lines[0]).toContain(out.session_id);
     expect(lines[0]).toContain('created');
     expect(lines[1]).toBe(
-      'kit: Docket default 1.0 · starter 1.1.0 · paragraph 1.0 · no notes · no own copies',
+      'kit: Docket default 1.1 · starter 1.1.0 · paragraph 1.0 · no notes · no own copies',
     );
     expect(lines.slice(2).join('\n')).toBe(guide);
 
@@ -623,7 +623,7 @@ describe('the workflow kit (DKT-60 FR-203, FR-204, FR-206)', () => {
     const r = expectOk(await h!.call('onboard_project', { key: 'GF', name: 'Gameflow' }));
     expect((r.structured as S).kit).toEqual({
       defaults: {
-        workflow: 'Docket default 1.0',
+        workflow: 'Docket default 1.1',
         constitution: 'starter 1.1.0',
         agents_paragraph: 'paragraph 1.0',
       },
@@ -634,7 +634,7 @@ describe('the workflow kit (DKT-60 FR-203, FR-204, FR-206)', () => {
     const guide = (r.structured as S).guide as string;
     expect(guide).toContain('## 2. Choose the mode');
     expect(guide).toContain('## 5. Fill in the kit');
-    expect(guide).toContain('# Workflow (Docket default 1.0)');
+    expect(guide).toContain('# Workflow (Docket default 1.1)');
     expect(guide).toContain('Docket starter constitution 1.1.0');
     expect(guide).not.toContain('Moving work to Ready:** only the owner does');
   });

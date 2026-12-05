@@ -32,13 +32,13 @@ const saveNotes = (content_md: string, expected_version: number) =>
   );
 
 describe('effective notes', () => {
-  it('a project without notes gets Docket default 1.0, labelled as the default', () => {
+  it('a project without notes gets Docket default 1.1, labelled as the default', () => {
     expect(notes()).toEqual({
       project: 'RCP',
       source: 'default',
       content_md: STARTER,
       version_no: 0,
-      default_version: 'Docket default 1.0',
+      default_version: 'Docket default 1.1',
     });
   });
 
@@ -47,7 +47,7 @@ describe('effective notes', () => {
     expect(notes()).toMatchObject({
       source: 'project',
       version_no: 1,
-      default_version: 'Docket default 1.0',
+      default_version: 'Docket default 1.1',
     });
     expect(notes()!.content_md).toContain('- Epic run cap: 2');
 
@@ -59,7 +59,7 @@ describe('effective notes', () => {
   });
 
   it("the default is the owner's edit of template:workflow, with that text's label", () => {
-    const edited = STARTER.replace('Docket default 1.0', 'Docket default 1.1');
+    const edited = STARTER.replace('Docket default 1.1', 'Docket default 1.2');
     d.write(OWNER_ACTOR, (w, s) =>
       s.agentFiles.put(w, {
         key: 'template:workflow',
@@ -71,7 +71,7 @@ describe('effective notes', () => {
     expect(notes()).toMatchObject({
       source: 'default',
       content_md: edited,
-      default_version: 'Docket default 1.1',
+      default_version: 'Docket default 1.2',
     });
   });
 

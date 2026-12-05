@@ -12,7 +12,7 @@
  * 3. pick Recipe App in the switcher: *Customize for Recipe App*, the
  *    project's copy, "Customized in" on All projects, *Use default* and Undo,
  *    and *Compare with* the default;
- * 4. Workflow notes: "Using Docket's default 1.0" (DKT-75), *Make it Recipe
+ * 4. Workflow notes: "Using Docket's default 1.1" (DKT-75), *Make it Recipe
  *    App's* loads the default unsaved; then the notes are saved, and
  *    `get_context` for an RCP item delivers them;
  * 5. an upgrade changes Docket's version of the file (the image's copy is
@@ -183,7 +183,7 @@ test.describe('Agent files (US13)', () => {
     const templates = page.getByRole('table', { name: 'Templates for new projects' });
     await expect(templates.getByRole('row')).toHaveCount(5);
     for (const [key, name, label] of [
-      ['template:workflow', 'Workflow notes', 'Docket default 1.0'],
+      ['template:workflow', 'Workflow notes', 'Docket default 1.1'],
       ['template:constitution', 'Constitution', 'starter 1.1.0'],
       ['template:agents-paragraph', 'AGENTS.md paragraph', 'paragraph 1.0'],
       ['template:reconciliation', 'Reconciliation ticket', 'reconciliation 1.0'],
@@ -368,17 +368,17 @@ test.describe('Agent files (US13)', () => {
     const wf = page.locator('[data-workflow="RCP"]');
     await expect(wf.getByText(/Rules agents get with every Recipe App item/)).toBeVisible();
     // DKT-60 FR-202 (DKT-75): no notes of its own, so agents get Docket's default.
-    await expect(wf.getByText('Using Docket’s default 1.0')).toBeVisible();
+    await expect(wf.getByText('Using Docket’s default 1.1')).toBeVisible();
     // DKT-60 FR-103: the rules line agents get; the default's switches don't apply.
     await expect(wf.locator('[data-workflow-rules]')).toHaveText(
-      'Rules: Docket default 1.0 (no notes of its own) · owner-only until the kit is approved · Ready by owner · solo off · epic run cap 4',
+      'Rules: Docket default 1.1 (no notes of its own) · owner-only until the kit is approved · Ready by owner · solo off · epic run cap 4',
     );
     await shoot(page, '4-workflow-default', wf);
     await expectAxeClean(page, 'Agent files: Using Docket’s default');
     await wf.getByRole('button', { name: 'Make it Recipe App’s' }).click();
     const editor = wf.getByLabel('Edit Workflow notes');
-    // DKT-60 FR-104: Docket's default notes 1.0, opening with the Switches block.
-    await expect(editor).toHaveValue(/^# Workflow \(Docket default 1\.0\)\n/);
+    // DKT-60 FR-104: Docket's default notes 1.1, opening with the Switches block.
+    await expect(editor).toHaveValue(/^# Workflow \(Docket default 1\.1\)\n/);
     await expect(editor).toHaveValue(
       /## Switches\n\n.*\n\n- Ready authority: producer\n- Solo mode: off\n- Epic run cap: 4\n/,
     );
@@ -390,7 +390,7 @@ test.describe('Agent files (US13)', () => {
     await wf.getByRole('button', { name: 'Cancel' }).click();
     const discard = page.getByRole('button', { name: 'Discard' });
     if (await discard.isVisible().catch(() => false)) await discard.click();
-    await expect(wf.getByText('Using Docket’s default 1.0')).toBeVisible();
+    await expect(wf.getByText('Using Docket’s default 1.1')).toBeVisible();
 
     await wf.getByRole('button', { name: 'Make it Recipe App’s' }).click();
     await wf.getByLabel('Edit Workflow notes').fill(NOTES);
@@ -426,7 +426,7 @@ test.describe('Agent files (US13)', () => {
     const doc = (await agent.call('get_context', { id: 'DOC-4' })).text;
     expect(doc).not.toContain('workflow: RCP');
     expect(doc).toContain(
-      'workflow: Docket default 1.0 (DOC has no notes of its own; owner-only switches until the kit is approved)',
+      'workflow: Docket default 1.1 (DOC has no notes of its own; owner-only switches until the kit is approved)',
     );
     // Agents can't write agent files or Workflow notes: since decision 30 (B26) they
     // can only read them and propose a change (FR-130).

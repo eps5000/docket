@@ -46,7 +46,7 @@ Order work by the graph, not by ticket number or what looks interesting.
 - **What's stuck upstream:** `bottlenecks` names unowned Inbox or Planning tickets holding up real work. Shape or assign those first.
 - **The longest chain:** `dependency_subgraph { id, depth: 3 }` on the epic. Move its first ticket.
 
-**Only the owner moves an epic to Ready, after Docket's four planning steps pass.** The Ready switch controls ticket Ready. No ticket type, including Design and Exploration, starts while its epic is Inbox or Planning. The producer plans on the epic run; the first ticket starts a Ready epic when its full start gate passes. The verifier reference covers the other gates.
+**Docket moves the epic and Build tickets to Ready together after the verified planning set.** Clarify always asks the owner, who confirms outcomes before approving the spec, plan and prototype set once. No ticket starts while its epic is Inbox or Planning. Read `workflow_state.next_action`; on `engine_owned`, satisfy its gate instead of moving status. The verifier reference covers readiness.
 
 Before Ready and again before the Release, start a read-only verifier who did not plan the epic. Read the verifier reference for its boundaries and report path.
 
@@ -89,7 +89,7 @@ Something better settled while building? Name it as a **known gap** (`update_ite
 
 ## 6. Keep work moving without spending tokens
 
-- **Wait on events.** Block on `docket-wait` as `docket-coordinator` describes. No polling, `sleep` loops or scheduled wake-ups to check in.
+- **Wait on events.** Block on `docket-wait` without tokens, then read `get_context` or `get_item` with the last `known` state token and act on the delta. No polling or sleep loops.
 - **Act on what wakes you:**
   - `run.wait_flagged`: a wait has no next step, or needs an owner decision nobody asked for. Fix that;
   - `run.resume_ready`: its blockers cleared. Tell that dispatch to continue;
@@ -105,11 +105,11 @@ Every implementer reports how it finished. A **partial** exit lists what's left,
 
 ## 8. Triage what joins mid-flight
 
-New tickets land in Inbox, even in a running epic: nothing joins it as Ready without triage, and the epic can't close until each is triaged. **For a bug report, do brief intake and delegate red-evidence collection to a separate QA investigator; do not investigate it in the producer turn.** Read the lessons reference for triage. **A story adds scope, so it's the owner's:** ask, never add it yourself.
+New tickets land in Inbox. Bugs skip the scope test: the producer writes them up and dispatches an implementer or fixer, never fixes them. For other mid-Build work, use the scope test in `references/verifier.md`; only a letter or spirit failure goes to the owner. Read the lessons reference for triage.
 
 ## 9. Decide what you can
 
-- **Yours:** choices within the approved design, recorded owner expectations and delegated bounds, including product details needed to deliver them. Decide and proceed. Use a narrowly scoped `publish_decision` when other tickets must follow; otherwise a ticket note suffices. Routine covered choices need no owner notification.
+- **Yours:** reversible Build choices within the approved plan and outcome. Decide and proceed. Use a narrowly scoped `publish_decision` when other tickets must follow; otherwise a ticket note suffices. Routine covered choices need no owner notification. Tag a mid-epic owner question `planning_gap` or `execution_miss`.
 - **The owner's:** a change to an approved outcome or constraint, conflicting owner decisions, a material risk or cost the owner did not accept, or a destructive or irreversible action without explicit authority. Ask with a recommendation and consequences. Product behavior or deployment needs no extra approval when the design settles it; project gates still apply.
 - **Check first:** decisions, the ticket, the plan and design docs, Workflow notes and the code.
 - **Relayed owner words stay unconfirmed.** Record provenance; do not treat them as verified or act until owner confirmation.
@@ -132,17 +132,16 @@ When `get_digest` shows `paused`, or a claim returns `project_paused`:
 ## 12. Close the epic
 
 1. **Account for every ticket and bug.** With `search_items { project, epic }`, confirm each is Done or deliberately moved out or canceled with a reason. Resolve known gaps, partial exits and classify every mid-flight ticket.
-2. **Write the epic postmortem before Release Review or Done.** Read earlier postmortems, answer each planning miss and record up to five lessons. Read the lessons reference for choices and proposals.
-3. **Run the epic release.** Use the epic itself unless it has an active legacy Release ticket. Record journeys, deploy and smoke evidence on that path; read the release reference for review, after-review checks and gates. Check cleanup receipts: `docket-sync` cleans safe resources; route holds to triage.
-4. **Record deferrals** in one final `add_note`. Close the epic through its release path after all gates and checks settle.
+2. **Run the integrated release checks.** Read the release reference for the exact review environment, packet and promotion gates.
+3. **After Done, write the epic postmortem.** Read earlier postmortems, answer each planning miss and record up to five lessons; read the lessons reference for choices and proposals. It blocks nothing. Check cleanup receipts, route holds to triage and record deferrals in one final `add_note`.
 
 ## References
 
-| File                                                                       | Read when                                                                                                 | Don't read when                                                                         |
-| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| [`references/partial-exits.md`](references/partial-exits.md)               | The digest shows `finished partly`, or an implementer reports a partial exit.                             | No partial exit is waiting.                                                             |
-| [`references/takeover.md`](references/takeover.md)                         | You take over an epic from another session, or find a ticket held under another `producer` name.          | You started producing this epic yourself in this session.                               |
-| [`references/release.md`](references/release.md)                           | You shape human review, prepare a packet, or prepare or close the epic release and its gates.             | No human review or release decision is in scope.                                        |
-| [`references/verifier.md`](references/verifier.md)                         | You prepare Ready, claim an epic, decide a soft dependency, check high-risk code, or prepare the Release. | No readiness, epic-start, soft-dependency, high-risk or integrated verification is due. |
-| [`references/lessons.md`](references/lessons.md)                           | A QA handoff, mid-flight ticket or epic close needs triage or postmortem.                                 | No new work joined and the epic is not closing.                                         |
-| [`references/blocker-verification.md`](references/blocker-verification.md) | You suspect another ticket blocks work, find a ticket held by a claim, or plan to escalate either.        | No blocker or held ticket is in question.                                               |
+| File                                                                       | Read when                                                                                                      | Don't read when                                                               |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| [`references/partial-exits.md`](references/partial-exits.md)               | The digest shows `finished partly`, or an implementer reports a partial exit.                                  | No partial exit is waiting.                                                   |
+| [`references/takeover.md`](references/takeover.md)                         | You take over an epic from another session, or find a ticket held under another `producer` name.               | You started producing this epic yourself in this session.                     |
+| [`references/release.md`](references/release.md)                           | You shape human review, prepare a packet, or prepare or close the epic release and its gates.                  | No human review or release decision is in scope.                              |
+| [`references/verifier.md`](references/verifier.md)                         | You prepare Ready, check mid-Build scope, decide a soft dependency, review high-risk code, or prepare Release. | No readiness, scope, dependency, high-risk or integrated verification is due. |
+| [`references/lessons.md`](references/lessons.md)                           | A QA handoff, mid-flight ticket or epic close needs triage or postmortem.                                      | No new work joined and the epic is not closing.                               |
+| [`references/blocker-verification.md`](references/blocker-verification.md) | You suspect another ticket blocks work, find a ticket held by a claim, or plan to escalate either.             | No blocker or held ticket is in question.                                     |

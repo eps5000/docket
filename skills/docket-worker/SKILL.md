@@ -68,7 +68,7 @@ Skip `whoami`: `claim_lead` returns your lease's expiry. Then, only if needed: `
 - **Stay live.** Any call with `run_id` renews your lease. In a long stretch with nothing to record, send `heartbeat { run_id, note }`, well inside `stale_after_s`. Pausing with uncommitted changes? `heartbeat { workspace: { dirty: true } }` first.
 - **Started something long-lived** (a dev server, session, container, temp directory or held port)? Declare it with `heartbeat { resources_started: [{ kind, label, locator }] }` and keep the `rsc_…` IDs.
 - **Something the owner should know?** `add_note`, in one or two sentences.
-- **Decisions.** Follow active `get_context` decisions; owner decisions rule. Publish shared conventions narrowly; name building tickets for temporary product decisions. Challenge owner decisions with `ask_owner`.
+- **Decisions.** Within the approved plan, decide reversible Build choices without asking and record them. Publish shared conventions narrowly. Ask the owner only for a plan-breaking or irreversible choice.
 
 ## 4. When you can't carry on
 
@@ -82,7 +82,7 @@ Skip `whoami`: `claim_lead` returns your lease's expiry. Then, only if needed: `
 | Something broke and you can't continue           | `finish_run { result: "failed", error }`                                                                          |
 | A write returns `conflict`                       | Read `current` in the error. Re-apply your change only if it still makes sense.                                   |
 
-**Another bug?** `create_item` it (a Bug in your epic, with repro steps); fix it only if it blocks you.
+**Another bug?** `create_item` it with repro steps. The producer writes it up and dispatches a separate implementer; bugs skip the scope test. Fix it yourself only when it blocks this ticket's acceptance.
 
 **Park only when the work itself stops.** CI or tests running is still work: stay live and log a note.
 
@@ -97,7 +97,7 @@ Skip `whoami`: `claim_lead` returns your lease's expiry. Then, only if needed: `
 1. **Push everything** and report every commit with `pushed: true`.
 2. **Release every resource** you declared: `heartbeat { resources_released: [{ resource_id }] }`.
 3. **Then hand off or close,** passing `changed_files` (`git diff --name-only <main>...HEAD`) and `branch` either way:
-   - **No human review items:** once the checks pass, `set_status { status: "done", changed_files, branch }`. That also finishes your run.
+   - **No human review items:** follow `workflow_state.next_action` to completion. If `set_status` returns `engine_owned`, read that next action and satisfy its gate.
    - **Human review declared:** `submit_packet` (see `docket-review-packet`), then `finish_run { result: "finished", summary }`.
    - `held_undeclared` or `not_declared`: leave the item as it is; the owner decides.
 4. **Report how you finished, on every exit** (`finish_run`, `release_lead`, or `park_run` when your session ends): `exit: { outcome: "complete" }`, or `outcome: "partial"` with what's left. The exit-reports reference has the shape.
@@ -110,10 +110,9 @@ Don't edit installed files (this skill, its references, the Docket section of `A
 
 ## Token habits
 
-- **Read once.** Call `get_context` once per item. Results carry the new version, so don't re-read after each write.
-- **Read small:** `get_item { view: "summary" }` or `fields: [...]`; `docket-wait` instead of polling.
-- **Start fresh.** Past about **100k tokens of context**, push, `heartbeat` where you are, and stop.
-- **Delegate fresh.** Subagents start as new agents, not forks, and return short results.
+- **Read deltas.** After `docket-wait`, call `get_context` or `get_item` with `known` from the prior read. Don't poll.
+- **Start fresh.** Past **100k tokens**, push, `heartbeat`, and stop.
+- **Delegate fresh.** Subagents return short results.
 - **Write small.** `set_plan`, `set_checks` and `update_item` patch, so send only what changed. Pass an `idempotency_key` on any write you might retry.
 - **Keep text short:** one-line steps, notes of a sentence or two, evidence as the command and its result.
 - **Never paste secrets.** The write is rejected and nothing is stored.
@@ -130,11 +129,11 @@ Don't edit installed files (this skill, its references, the Docket section of `A
 
 ## References
 
-| File                                                       | Read when                                                                                                                                                           | Don't read when                                                                                          |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| [`references/shared-parts.md`](references/shared-parts.md) | You declare shared changes, change a part you didn't declare, set design impact, take a lease, hit a text conflict, or act on `problems:` or a conflict-radar note. | Your item declared its parts and nothing about them has changed.                                         |
-| [`references/exit-reports.md`](references/exit-reports.md) | An acceptance item needs something outside this ticket, your context shows `known gaps`, `finished partly:` or `release held:`, or you leave with work undone.      | Every acceptance item is this ticket's own and you finish it all.                                        |
-| [`references/waiting.md`](references/waiting.md)           | You park, wait on another item, a person or the coordinator, were parked by your coordinator, or hit `project_paused`.                                              | You can keep working, including while CI or tests run.                                                   |
-| [`references/asking.md`](references/asking.md)             | A choice may exceed approved design or delegated bounds, carries new risk, or your open question is out of date.                                                    | The approved design or owner decision already covers the choice.                                         |
-| [`references/status-moves.md`](references/status-moves.md) | You move an item with `set_status` other than closing as done, or a move is refused.                                                                                | You close with `set_status { status: "done" }` after your checks pass, or hand off with `submit_packet`. |
-| [`references/ticket-types.md`](references/ticket-types.md) | Your item is Exploration, Design or Release, or an Implementation ticket marked as a rollout.                                                                       | Your item is an ordinary Implementation or Bug ticket.                                                   |
+| File                                                       | Read when                                                                                                                                                           | Don't read when                                                   |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| [`references/shared-parts.md`](references/shared-parts.md) | You declare shared changes, change a part you didn't declare, set design impact, take a lease, hit a text conflict, or act on `problems:` or a conflict-radar note. | Your item declared its parts and nothing about them has changed.  |
+| [`references/exit-reports.md`](references/exit-reports.md) | An acceptance item needs something outside this ticket, your context shows `known gaps`, `finished partly:` or `release held:`, or you leave with work undone.      | Every acceptance item is this ticket's own and you finish it all. |
+| [`references/waiting.md`](references/waiting.md)           | You park, wait on another item, a person or the coordinator, were parked by your coordinator, or hit `project_paused`.                                              | You can keep working, including while CI or tests run.            |
+| [`references/asking.md`](references/asking.md)             | A choice may exceed approved design or delegated bounds, carries new risk, or your open question is out of date.                                                    | The approved design or owner decision already covers the choice.  |
+| [`references/status-moves.md`](references/status-moves.md) | A manual `set_status` move is permitted or refused.                                                                                                                 | Docket's `next_action` owns the transition.                       |
+| [`references/ticket-types.md`](references/ticket-types.md) | Your item is Exploration, Design or Release, or an Implementation ticket marked as a rollout.                                                                       | Your item is an ordinary Implementation or Bug ticket.            |

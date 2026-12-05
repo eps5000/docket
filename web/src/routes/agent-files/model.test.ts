@@ -187,10 +187,10 @@ describe('Agent files model (B25)', () => {
   });
 });
 
-describe('the Workflow notes starter (DKT-53 default notes 1.0; DKT-60 FR-101, FR-104)', () => {
+describe('the Workflow notes starter (DKT-264 default notes 1.1; DKT-60 FR-101, FR-104)', () => {
   it('is the default notes, opening with the Switches block that reads producer, off, 4', () => {
     const lines = WORKFLOW_STARTER.split(/\r?\n/);
-    expect(lines[0]).toBe('# Workflow (Docket default 1.0)');
+    expect(lines[0]).toBe('# Workflow (Docket default 1.1)');
     const sections = lines.filter((l) => l.startsWith('## '));
     expect(sections[0]).toBe('## Switches');
     for (const heading of [
@@ -233,10 +233,8 @@ describe('the Workflow notes starter (DKT-53 default notes 1.0; DKT-60 FR-101, F
     expect(WORKFLOW_STARTER).toContain(
       "Docket's admission limit, else the Epic run cap (parked runs don't count)",
     );
-    expect(WORKFLOW_STARTER).toContain('only the owner moves an Epic to Ready');
-    expect(WORKFLOW_STARTER).toContain(
-      'no child ticket starts until the owner makes the epic Ready',
-    );
+    expect(WORKFLOW_STARTER).toContain('Docket moves the epic and Build tickets together');
+    expect(WORKFLOW_STARTER).toContain('No ticket starts before the epic is Ready');
     expect(WORKFLOW_STARTER).not.toContain('edit this line');
     expect(WORKFLOW_STARTER).not.toContain('Edit the cap here');
     expect(WORKFLOW_STARTER).toContain('sent as a packet naming the document versions to review');
@@ -247,9 +245,7 @@ describe('the Workflow notes starter (DKT-53 default notes 1.0; DKT-60 FR-101, F
       l.startsWith('- **Merge and deploy:**'),
     )!;
     expect(line).toContain('merge queue or none; batching; CI on draft PRs');
-    expect(line).toContain(
-      'with no queue, merge main in, rerun the required checks, merge while green',
-    );
+    expect(line).toContain('without a queue, merge main, rerun checks and merge green');
   });
 });
 
