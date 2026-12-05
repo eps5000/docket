@@ -122,12 +122,17 @@ const ticketCases: { step: string; status: string; owner: string | null; facts: 
     owner: 'owner',
     facts: ['added_mid_flight', 'scope_failed'],
   },
-  { step: 'claimable', status: 'ready', owner: 'implementer', facts: ['epic_build_open'] },
+  {
+    step: 'claimable',
+    status: 'ready',
+    owner: 'implementer',
+    facts: ['epic_build_open', 'known_gaps_cleared'],
+  },
   {
     step: 'waiting_on_dependency',
     status: 'ready',
     owner: 'producer',
-    facts: ['epic_build_open', 'blocker_open'],
+    facts: ['epic_build_open', 'known_gaps_cleared', 'blocker_open'],
   },
   { step: 'working', status: 'progress', owner: 'implementer', facts: ['lead_active'] },
   { step: 'parked', status: 'progress', owner: 'implementer', facts: ['run_parked'] },
@@ -181,6 +186,17 @@ describe('DKT-247 read-only workflow engine', () => {
       facts('approval_current', 'all_tickets_shaped', 'any_build_ticket_claimed'),
     );
     expect([state.status, state.substatus]).toEqual(['planning', 'verify']);
+  });
+
+  it('does not advance a shaped Build ticket with unapproved known gaps', () => {
+    const state = evaluateFacts(
+      'RCP-2',
+      'Implementation',
+      'planning',
+      facts('ticket_shaped', 'epic_build_open'),
+      { epic: true },
+    );
+    expect([state.status, state.substatus]).toEqual(['planning', 'shaped']);
   });
 
   it('keeps a legacy-cohort Planning epic in verification without inventing approval', () => {

@@ -73,12 +73,12 @@ const gapped = async (title: string, epic?: string) => {
     outcome_md: 'Show the retry setting and its state.',
     acceptance: ['The retry setting is visible.'],
   });
-  await ok('declare_shared_changes', { id, none: true });
   await ok('update_item', {
     id,
     expected_version: await versionOf(id),
     known_gaps: GAPS.map((gap) => ({ gap })),
   });
+  await ok('declare_shared_changes', { id, none: true });
   return id;
 };
 

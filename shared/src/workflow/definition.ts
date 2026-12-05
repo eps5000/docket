@@ -391,7 +391,12 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'waiting_on_dependency',
       status: 'ready',
       phase: 'build',
-      when: all('epic_build_open', any(not('added_mid_flight'), 'scope_passed'), 'blocker_open'),
+      when: all(
+        'epic_build_open',
+        'known_gaps_cleared',
+        any(not('added_mid_flight'), 'scope_passed'),
+        'blocker_open',
+      ),
       next_owner: { from: 'blocker' },
       blocking: { present: ['blocker_open'] },
       next_action: 'Wait for {blocking} before claiming {id}',
@@ -402,6 +407,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'build',
       when: all(
         'epic_build_open',
+        'known_gaps_cleared',
         any(not('added_mid_flight'), 'scope_passed'),
         not('blocker_open'),
       ),

@@ -8,6 +8,7 @@ import {
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { planningRequestOf, planningStepsOf } from '../epic-planning.js';
+import { gapsCleared, gapsOf, storedGaps } from '../epic-readiness.js';
 import { epicStartedAt, unclassifiedOf } from '../midflight.js';
 import { BlockIndex, OPEN_STORED_SQL, activeLead, requireItem, type ItemRow } from '../model.js';
 import { decisionsOf, latestPacketOf, roundOutcome } from '../packets.js';
@@ -48,7 +49,7 @@ export function pageTicketFacts(
       `
     SELECT i.id, i.type, i.status, i.epic_id, i.project_key, i.outcome_md,
       i.shared_none_at, i.archived_at, i.split_from, i.status_pin,
-      i.midflight_reason, i.from_review,
+      i.midflight_reason, i.from_review, i.known_gaps,
       s.last_join_at, s.last_join_epic_id, s.last_shape_change_seq,
       EXISTS (SELECT 1 FROM acceptance_criteria a WHERE a.item_id = i.id) AS has_acceptance,
       EXISTS (SELECT 1 FROM item_shared_changes c WHERE c.item_id = i.id) AS has_shared,
@@ -82,6 +83,7 @@ export function pageTicketFacts(
     last_shape_change_seq: number | null;
     midflight_reason: string | null;
     from_review: string | null;
+    known_gaps: string | null;
     has_acceptance: number;
     has_shared: number;
     lead_state: string | null;
@@ -249,6 +251,9 @@ export function pageTicketFacts(
       !!row.outcome_md.trim() &&
       !!row.has_acceptance &&
       (row.type === 'Exploration' || !!row.shared_none_at || !!row.has_shared);
+    facts.known_gaps_cleared =
+      ['ready', 'progress', 'review', 'done'].includes(row.status) ||
+      gapsCleared(storedGaps(row.known_gaps));
     facts.epic_build_open = !!row.epic_id && (buildOpen.get(row.epic_id) ?? false);
     facts.pr_open = row.pr_state === 'open';
     facts.pr_merged = row.pr_state === 'merged';
@@ -384,6 +389,9 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.ticket_inbox = item.status === 'inbox';
     facts.standalone_ready = !item.epic_id && item.status === 'ready';
     facts.ticket_shaped = shapingMissing(db, itemId).length === 0;
+    facts.known_gaps_cleared =
+      ['ready', 'progress', 'review', 'done'].includes(item.status) ||
+      gapsCleared(gapsOf(db, itemId));
     const join = db.sqlite
       .prepare(
         'SELECT last_join_at, last_join_epic_id FROM workflow_event_summary WHERE item_id = ?',
