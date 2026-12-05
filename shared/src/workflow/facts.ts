@@ -41,6 +41,8 @@ export const FACT_NAMES = [
   'owner_pin',
   // A stored cancellation and the standalone Ready authority need explicit facts.
   'item_canceled',
+  'item_done',
+  'terminal_cleanup_pending',
   'ticket_inbox',
   'standalone_ready',
 ] as const;
