@@ -145,6 +145,52 @@ describe('DKT-247 read-only workflow engine', () => {
     expect([state.status, state.substatus]).toEqual(['progress', 'building']);
   });
 
+  it('keeps a grandfathered Ready epic Ready until a Build ticket is claimed', () => {
+    const ready = evaluateFacts('RCP-1', 'Epic', 'ready', facts('grandfathered'));
+    expect([ready.status, ready.substatus]).toEqual(['ready', 'approved']);
+    const building = evaluateFacts(
+      'RCP-1',
+      'Epic',
+      'ready',
+      facts('grandfathered', 'any_build_ticket_claimed'),
+    );
+    expect([building.status, building.substatus]).toEqual(['progress', 'building']);
+  });
+
+  it('does not advance a real grandfathered Ready epic on a read alone', async () => {
+    const epic = (
+      expectOk(
+        await h.call('create_item', { project: 'RCP', type: 'Epic', title: 'Go-live Ready' }),
+      ).structured.item as { id: string }
+    ).id;
+    const db = h.server.runtime.db;
+    const now = h.server.runtime.clock().toISOString();
+    db.sqlite.prepare('INSERT INTO workflow_grandfathered (epic_id) VALUES (?)').run(epic);
+    db.sqlite.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);
+    const before = evaluate(db, epic, now, { config: h.server.runtime.config });
+    expect([before.status, before.substatus]).toEqual(['ready', 'approved']);
+    const ticket = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          epic,
+          type: 'Implementation',
+          title: 'Build work',
+          outcome_md: 'One bounded result.',
+          acceptance: ['The result works.'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    db.sqlite
+      .prepare(
+      "INSERT INTO runs (id, item_id, client, session_id, is_lead, state, last_signal_at, last_signal_kind, created_at, updated_at) VALUES ('run_golive_build', ?, 'codex', 'session_golive', 1, 'open', ?, 'report', ?, ?)",
+      )
+      .run(ticket, now, now, now);
+    const after = evaluate(db, epic, now, { config: h.server.runtime.config });
+    expect([after.status, after.substatus]).toEqual(['progress', 'building']);
+  });
+
   it('marks only epics recorded as Ready or later at go-live as grandfathered', async () => {
     const id = (
       expectOk(

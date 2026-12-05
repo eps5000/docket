@@ -11,7 +11,6 @@ import type { Db } from '../../db/client.js';
 import { activeLead, BlockIndex, requireItem } from '../model.js';
 import { definitionFor } from './definition-for.js';
 import { computeFacts, type FactSet } from './facts.js';
-import { recordShadowMismatch, shadowCompare } from './shadow.js';
 
 type Step = WorkflowDefinition['epic'][number] | WorkflowDefinition['ticket'][number];
 
@@ -169,8 +168,10 @@ export function evaluate(
       dynamic_owner,
     });
   }
-  const mismatch = shadowCompare(db, itemId, now, state, opts);
-  recordShadowMismatch(db, itemId, item.project_key, now, mismatch);
-  state.flags.problems = mismatch ? 1 : 0;
+  state.flags.problems = db.sqlite
+    .prepare('SELECT 1 FROM workflow_shadow_mismatches WHERE item_id = ?')
+    .get(itemId)
+    ? 1
+    : 0;
   return state;
 }

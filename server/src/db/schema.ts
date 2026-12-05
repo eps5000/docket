@@ -2032,6 +2032,10 @@ export const events = sqliteTable(
   (t) => [
     index('events_mutation').on(t.mutation_id),
     index('events_item').on(t.item_id, t.seq),
+    index('events_item_type_seq').on(t.item_id, t.type, t.seq),
+    index('events_ready_item_seq')
+      .on(t.item_id, t.seq)
+      .where(sql`type = 'item.status_changed' AND json_extract(data, '$.status.new') = 'ready'`),
     index('events_project').on(t.project_key, t.seq),
     check('events_actor_kind', oneOf('actor_kind', ACTOR_KINDS)),
   ],
@@ -2063,6 +2067,16 @@ export const workflow_shadow_mismatches = sqliteTable(
   },
   (t) => [index('workflow_shadow_project').on(t.project_key, t.item_id)],
 );
+
+/** Event-derived cursors maintained at append time; workflow reads never walk history. */
+export const workflow_event_summary = sqliteTable('workflow_event_summary', {
+  item_id: text('item_id').primaryKey(),
+  first_progress_at: text('first_progress_at'),
+  last_join_at: text('last_join_at'),
+  last_join_epic_id: text('last_join_epic_id'),
+  last_planning_change_seq: integer('last_planning_change_seq').notNull().default(0),
+  last_shape_change_seq: integer('last_shape_change_seq').notNull().default(0),
+});
 
 export const idempotency = sqliteTable(
   'idempotency',

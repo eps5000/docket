@@ -266,8 +266,10 @@ export const SHAPE_CHANGE_SQL = `SELECT max(e.seq) AS seq FROM events e WHERE e.
          OR (e.type = 'item.split' AND json_array_length(json_extract(e.data, '$.moved')) > 0))`;
 
 export function lastShapeChange(db: Db, itemId: string): number {
-  const row = db.sqlite.prepare(SHAPE_CHANGE_SQL).get(itemId) as { seq: number | null };
-  return row.seq ?? 0;
+  const row = db.sqlite
+    .prepare('SELECT last_shape_change_seq AS seq FROM workflow_event_summary WHERE item_id = ?')
+    .get(itemId) as { seq: number } | undefined;
+  return row?.seq ?? 0;
 }
 
 /**

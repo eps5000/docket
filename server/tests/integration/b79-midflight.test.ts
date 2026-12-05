@@ -120,6 +120,8 @@ describe('tickets added after the epic started', () => {
     const { epic } = startedEpic();
     const bug = create('Bug', { epic });
     d.sql.prepare("DELETE FROM events WHERE item_id = ? AND type = 'item.created'").run(bug);
+    // This direct fixture deletion bypasses the append-time summary maintained in production.
+    d.sql.prepare('DELETE FROM workflow_event_summary WHERE item_id = ?').run(bug);
     expect(detail(epic).epic_midflight).toBeUndefined();
   });
 

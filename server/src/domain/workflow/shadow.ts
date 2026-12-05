@@ -4,7 +4,8 @@ import type { Db } from '../../db/client.js';
 import { assertEpicReady } from '../epic-readiness.js';
 import { planningSubstatusOf } from '../epic-planning.js';
 import { requireItem } from '../model.js';
-import { releaseGates } from '../release.js';
+import { releaseGates, type FailedGate } from '../release.js';
+import { computeFacts, type FactSet } from './facts.js';
 
 export interface ShadowMismatch {
   field: 'planning_substatus' | 'epic_start' | 'release_gate';
@@ -20,11 +21,50 @@ const LEGACY_PLANNING_STEP = {
   awaiting_owner_ready: 'awaiting_approval',
 } as const;
 
+/** Compare only legacy release gates with equivalent engine facts. */
+export function compareReleaseGateFacts(
+  failed: readonly FailedGate[],
+  facts: FactSet,
+  hasBuildTickets = true,
+): ShadowMismatch | null {
+  // The engine's aggregate requires a ticket; an empty epic has no comparable
+  // T3 completion fact. It also includes Bugs, unlike the old open_tickets gate.
+  if (hasBuildTickets) {
+    const legacyClear = !failed.some(
+      (row) => row.gate === 'open_tickets' || row.gate === 'open_bugs',
+    );
+    if (legacyClear !== facts.all_build_tickets_done)
+      return {
+        field: 'release_gate',
+        legacy: `open_tickets_and_bugs:${legacyClear ? 'clear' : 'blocked'}`,
+        engine: `all_build_tickets_done:${facts.all_build_tickets_done ? 'clear' : 'blocked'}`,
+      };
+  }
+  const pairs = [
+    ['open_bugs', 'open_bugs_none'],
+    ['midflight_unclassified', 'midflight_reasons_set'],
+    ['resources_remaining', 'resources_cleared'],
+    ['postmortem_incomplete', 'postmortem_recorded'],
+  ] as const;
+  for (const [gate, fact] of pairs) {
+    const legacyClear = !failed.some((row) => row.gate === gate);
+    const engineClear = facts[fact];
+    if (legacyClear !== engineClear)
+      return {
+        field: 'release_gate',
+        legacy: `${gate}:${legacyClear ? 'clear' : 'blocked'}`,
+        engine: `${fact}:${engineClear ? 'clear' : 'blocked'}`,
+      };
+  }
+  // Unsettled gaps and checklist rows have no T3 engine fact to compare.
+  return null;
+}
+
 /** Compare only gates the old code actually decided for this item. */
 export function shadowCompare(
   db: Db,
   itemId: string,
-  _now: string,
+  now: string,
   state: WorkflowState,
   opts: { config?: Config } = {},
 ): ShadowMismatch | null {
@@ -59,9 +99,17 @@ export function shadowCompare(
     opts.config &&
     (item.type === 'Release' || (item.type === 'Epic' && ['review', 'done'].includes(item.status)))
   ) {
-    const legacy = releaseGates(db, opts.config, item).length === 0 ? 'clear' : 'blocked';
-    const engine = state.status === 'done' ? 'clear' : 'blocked';
-    if (legacy !== engine) return { field: 'release_gate', legacy, engine };
+    const epicId = item.type === 'Release' ? item.epic_id : item.id;
+    if (!epicId) return null;
+    return compareReleaseGateFacts(
+      releaseGates(db, opts.config, item),
+      computeFacts(db, epicId, now, { config: opts.config }),
+      !!db.sqlite
+        .prepare(
+          "SELECT 1 FROM items WHERE epic_id = ? AND archived_at IS NULL AND type NOT IN ('Epic', 'Release') LIMIT 1",
+        )
+        .get(epicId),
+    );
   }
   return null;
 }

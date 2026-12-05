@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FACT_NAMES, type FactName } from '@docket/shared';
 import { evaluate } from '../../src/domain/workflow/engine.js';
 import {
+  compareReleaseGateFacts,
   recordShadowMismatch,
   shadowCompare,
   shadowDiagnosticCount,
@@ -71,7 +73,7 @@ describe('DKT-247 shadow comparison', () => {
     ).toBeNull();
   });
 
-  it('compares the legacy epic-start and release gates when not grandfathered', async () => {
+  it('compares the legacy epic-start gate when not grandfathered', async () => {
     const epic = (
       expectOk(await h.call('create_item', { project: 'RCP', type: 'Epic', title: 'New workflow' }))
         .structured.item as { id: string }
@@ -89,15 +91,34 @@ describe('DKT-247 shadow comparison', () => {
         { config: h.server.runtime.config },
       )?.field,
     ).toBe('epic_start');
-    db.sqlite.prepare("UPDATE items SET status = 'review' WHERE id = ?").run(epic);
-    expect(
-      shadowCompare(
-        db,
-        epic,
-        now,
-        { ...state, status: 'done' },
-        { config: h.server.runtime.config },
-      )?.field,
-    ).toBe('release_gate');
+  });
+
+  it('compares matching release gates without treating owner acceptance as a gate', () => {
+    const facts = Object.fromEntries(FACT_NAMES.map((name) => [name, false])) as Record<
+      FactName,
+      boolean
+    >;
+    for (const name of [
+      'all_build_tickets_done',
+      'open_bugs_none',
+      'midflight_reasons_set',
+      'resources_cleared',
+      'postmortem_recorded',
+    ] as const)
+      facts[name] = true;
+    expect(facts.owner_accepted).toBe(false);
+    expect(compareReleaseGateFacts([], facts)).toBeNull();
+    expect(compareReleaseGateFacts([], facts, false)).toBeNull();
+    facts.all_build_tickets_done = false;
+    facts.open_bugs_none = false;
+    expect(compareReleaseGateFacts([{ gate: 'open_bugs', items: ['RCP-10'] }], facts)).toBeNull();
+    facts.all_build_tickets_done = true;
+    facts.open_bugs_none = true;
+    facts.resources_cleared = false;
+    expect(compareReleaseGateFacts([], facts)).toMatchObject({
+      field: 'release_gate',
+      legacy: 'resources_remaining:clear',
+      engine: 'resources_cleared:blocked',
+    });
   });
 });
