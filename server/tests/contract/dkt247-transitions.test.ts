@@ -345,6 +345,9 @@ describe('DKT-260 planning writer', () => {
           ).structured.item as { id: string }
         ).id,
       );
+    const early = await h.call('claim_lead', { id: tickets[0], agent_label: 'early' }, h.b);
+    expect(early.isError).toBe(true);
+    expect(early.structuredContent).toMatchObject({ code: 'epic_not_ready' });
     const verifier = expectOk(
       await h.call('start_run', { id: epic, parent_run_id: lead, agent_label: 'verifier' }, h.b),
     ).structured.run_id as string;

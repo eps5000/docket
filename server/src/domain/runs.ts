@@ -957,6 +957,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
 
       // Decision 39: an unapproved change to an approved design pauses this item, at any claim.
       assertDesignCleared(w.db, item, 'claim');
+      if (item.epic_id && deps.config.engineWrites.includes('planning'))
+        assertTicketStartAllowed(w.db, item, deps.config, w.now);
       const status = requireItem(w.db, item.id).status;
       const phaseBuild = ticketBuildPhaseOpen(w.db, item, deps.config, w.now);
       // Ticket work may begin while its epic remains unstarted. The first
@@ -989,7 +991,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       if (item.epic_id) {
         // Keep the existing epic readiness gate first: a claimed Planning epic
         // still cannot start a child ticket.
-        assertTicketStartAllowed(w.db, item, deps.config, w.now);
+        if (!deps.config.engineWrites.includes('planning'))
+          assertTicketStartAllowed(w.db, item, deps.config, w.now);
         const parent = requireItem(w.db, item.epic_id);
         if (unclaimedParentEpics(w.db, [item.id]).has(item.id)) {
           throw new ToolError(
