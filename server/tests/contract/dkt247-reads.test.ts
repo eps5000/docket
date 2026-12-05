@@ -12,6 +12,184 @@ beforeEach(async () => {
 afterEach(() => h.close());
 
 describe('DKT-247 workflow state reads', () => {
+  it('uses a bounded number of fact reads for a realistic 50-ticket page', async () => {
+    const db = h.server.runtime.db;
+    const sql = db.sqlite;
+    const now = h.server.runtime.clock().toISOString();
+    const page = expectOk(await h.call('search_items', { project: 'STR', limit: 50 })).structured
+      .items as { id: string }[];
+    const ids = page.map((item) => item.id);
+    const blockers = sql
+      .prepare(
+        "SELECT id FROM items WHERE project_key = 'STR' AND type NOT IN ('Epic', 'Release') AND id NOT IN (SELECT value FROM json_each(?)) LIMIT 50",
+      )
+      .all(JSON.stringify(ids)) as { id: string }[];
+    expect(blockers).toHaveLength(50);
+    sql.transaction(() => {
+      for (const [index, id] of ids.entries()) {
+        sql
+          .prepare(
+            "INSERT INTO runs (id, item_id, client, is_lead, state, last_signal_at, last_signal_kind, created_at, updated_at) VALUES (?, ?, 'test', 1, ?, ?, 'report', ?, ?)",
+          )
+          .run(`realistic-run-${index}`, id, index % 11 === 0 ? 'open' : 'finished', now, now, now);
+        if (index % 3 === 0)
+          sql
+            .prepare(
+              "INSERT INTO questions (id, item_id, text, asked_by, created_at, updated_at) VALUES (?, ?, 'Decision?', 'test', ?, ?)",
+            )
+            .run(`realistic-question-${index}`, id, now, now);
+        if (index % 3 === 1) {
+          const blockerId = blockers[index]!.id;
+          const rule = index % 9 === 1 ? 'merged' : index % 9 === 4 ? 'verified' : null;
+          if (rule) sql.prepare("UPDATE items SET status = 'done' WHERE id = ?").run(blockerId);
+          sql
+            .prepare(
+              "INSERT INTO links (id, from_id, to_id, type, satisfied_when, created_by, created_at, updated_at) VALUES (?, ?, ?, 'blocks', ?, 'test', ?, ?)",
+            )
+            .run(`realistic-link-${index}`, blockerId, id, rule, now, now);
+        }
+        if (index % 4 !== 3) {
+          const prId = `realistic/repo#${index + 1}`;
+          sql
+            .prepare(
+              "INSERT INTO github_prs (id, repo, number, title, head_branch, state, ci, opened_at, remote_updated_at, created_at, updated_at) VALUES (?, 'realistic/repo', ?, 'Fixture', 'fixture', 'merged', 'passed', ?, ?, ?, ?)",
+            )
+            .run(prId, index + 1, now, now, now, now);
+          sql
+            .prepare(
+              "INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at) VALUES (?, ?, ?, 'primary', ?, ?)",
+            )
+            .run(`realistic-pr-link-${index}`, prId, id, now, now);
+        }
+        if (index % 5 === 0) {
+          const reviewId = `realistic-review-${index}`;
+          const packetId = `realistic-packet-${index}`;
+          sql
+            .prepare(
+              "INSERT INTO hr_items (id, item_id, position, text, added_by, created_at, updated_at) VALUES (?, ?, 1, 'Owner review', 'test', ?, ?)",
+            )
+            .run(reviewId, id, now, now);
+          sql
+            .prepare(
+              "INSERT INTO packets (id, item_id, round, content_hash, created_by, state, created_at, updated_at) VALUES (?, ?, 1, ?, 'test', 'decided', ?, ?)",
+            )
+            .run(packetId, id, `realistic-hash-${index}`, now, now);
+          sql
+            .prepare(
+              "INSERT INTO review_decisions (id, packet_id, hr_item_id, kind, decided_at, created_at, updated_at) VALUES (?, ?, ?, 'approve', ?, ?, ?)",
+            )
+            .run(`realistic-decision-${index}`, packetId, reviewId, now, now, now);
+        }
+      }
+    })();
+    const definition = definitionFor(db, 'STR');
+    const measured = (subset: string[]) => {
+      let queries = 0;
+      const original = sql.prepare.bind(sql);
+      const plans: string[] = [];
+      const explained = new Set<string>();
+      const spy = vi.spyOn(sql, 'prepare').mockImplementation((query: string) => {
+        const statement = original(query);
+        return new Proxy(statement, {
+          get(target, property) {
+            if (property !== 'get' && property !== 'all') return Reflect.get(target, property);
+            return (...args: unknown[]) => {
+              queries++;
+              if (
+                !explained.has(query) &&
+                (query.includes('workflow_event_summary') ||
+                  query.includes('FROM links l INDEXED BY links_to'))
+              ) {
+                explained.add(query);
+                plans.push(
+                  ...(
+                    original(`EXPLAIN QUERY PLAN ${query}`).all(...args) as {
+                      detail: string;
+                    }[]
+                  ).map((row) => row.detail),
+                );
+              }
+              return Reflect.apply(target[property], target, args);
+            };
+          },
+        }) as typeof statement;
+      });
+      try {
+        const snapshots = pageTicketFacts(db, subset);
+        const ownerCache = new Map<string, ReturnType<typeof engine.evaluate>['next_owner']>();
+        for (const id of subset)
+          engine.evaluate(db, id, now, {
+            config: h.server.runtime.config,
+            snapshot: snapshots.get(id),
+            definition,
+            owner_cache: ownerCache,
+          });
+        return { queries, snapshots, plans };
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    const half = measured(ids.slice(0, 25));
+    const full = measured(ids);
+    expect(full.snapshots.size).toBe(50);
+    expect(full.queries).toBeLessThanOrEqual(half.queries + 8);
+    expect(full.plans.length).toBeGreaterThan(0);
+    expect(full.plans.filter((detail) => /\bSCAN (?:items|events|i|e)\b/i.test(detail))).toEqual(
+      [],
+    );
+    if (process.env.DOCKET_READ_COST === '1')
+      console.info(
+        `STR realistic page fact reads: 25 rows ${half.queries}; 50 rows ${full.queries}`,
+      );
+    for (const id of ids)
+      expect(
+        engine.evaluate(db, id, now, {
+          config: h.server.runtime.config,
+          snapshot: full.snapshots.get(id),
+          definition,
+        }),
+      ).toEqual(engine.evaluate(db, id, now, { config: h.server.runtime.config }));
+    if (process.env.DOCKET_READ_COST === '1') {
+      const median = (samples: number[]) =>
+        samples.sort((a, b) => a - b)[Math.floor(samples.length / 2)]!;
+      const baseline: number[] = [];
+      const workflow: number[] = [];
+      const state = engine.evaluate(db, ids[0]!, now, { config: h.server.runtime.config });
+      for (let n = 0; n < 7; n++) {
+        const stub = vi.spyOn(engine, 'evaluate').mockReturnValue(state);
+        let start = performance.now();
+        expectOk(await h.call('search_items', { project: 'STR', limit: 50 }));
+        baseline.push(performance.now() - start);
+        stub.mockRestore();
+        start = performance.now();
+        expectOk(await h.call('search_items', { project: 'STR', limit: 50 }));
+        workflow.push(performance.now() - start);
+      }
+      console.info(
+        `STR realistic 50-row search: baseline ${median(baseline).toFixed(1)} ms; workflow ${median(workflow).toFixed(1)} ms`,
+      );
+      const latencies: number[] = [];
+      const cpuStart = process.cpuUsage();
+      const wallStart = performance.now();
+      for (let tick = 0; tick < 20; tick++) {
+        await Promise.all(
+          Array.from({ length: 4 }, async () => {
+            const start = performance.now();
+            expectOk(await h.call('search_items', { project: 'STR', limit: 50 }));
+            latencies.push(performance.now() - start);
+          }),
+        );
+        const remaining = wallStart + (tick + 1) * 75 - performance.now();
+        if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+      }
+      const wallMs = performance.now() - wallStart;
+      const cpu = process.cpuUsage(cpuStart);
+      const sorted = latencies.sort((a, b) => a - b);
+      console.info(
+        `STR realistic paced 4x50/75ms: p50 ${sorted[39]!.toFixed(1)} ms, p95 ${sorted[75]!.toFixed(1)} ms, CPU ${(((cpu.user + cpu.system) / 1000 / wallMs) * 100).toFixed(0)}%`,
+      );
+    }
+  });
   it('matches full facts and state for every eligible STR ticket', () => {
     const db = h.server.runtime.db;
     const now = h.server.runtime.clock().toISOString();
@@ -59,6 +237,68 @@ describe('DKT-247 workflow state reads', () => {
       expect(
         engine.evaluate(db, id, now, { config: h.server.runtime.config, snapshot, definition }),
       ).toEqual(engine.evaluate(db, id, now, { config: h.server.runtime.config }));
+    }
+  });
+  it('reuses one epic owner evaluation for tickets sharing that epic', () => {
+    const db = h.server.runtime.db;
+    const now = h.server.runtime.clock().toISOString();
+    const epic = db.sqlite
+      .prepare(
+        "SELECT epic_id FROM items WHERE project_key = 'STR' AND epic_id IS NOT NULL GROUP BY epic_id HAVING count(*) >= 2 LIMIT 1",
+      )
+      .get() as { epic_id: string };
+    const ids = (
+      db.sqlite
+        .prepare(
+          "SELECT id FROM items WHERE epic_id = ? AND type NOT IN ('Epic', 'Release') LIMIT 2",
+        )
+        .all(epic.epic_id) as { id: string }[]
+    ).map((row) => row.id);
+    const snapshots = pageTicketFacts(db, ids);
+    const shaped = ids.map((id) => {
+      const original = snapshots.get(id)!;
+      return {
+        ...original,
+        item: { ...original.item, status: 'planning' as const },
+        facts: {
+          ...original.facts,
+          item_canceled: false,
+          lead_active: false,
+          run_parked: false,
+          owner_question_open: false,
+          blocker_open: false,
+          pr_open: false,
+          pr_merged: false,
+          reached_review_env: false,
+          epic_ready: false,
+          added_mid_flight: false,
+          ticket_shaped: true,
+        },
+      };
+    });
+    const ownerCache = new Map<string, ReturnType<typeof engine.evaluate>['next_owner']>();
+    const definition = definitionFor(db, 'STR');
+    const prepare = vi.spyOn(db.sqlite, 'prepare');
+    try {
+      const first = engine.evaluate(db, ids[0]!, now, {
+        config: h.server.runtime.config,
+        snapshot: shaped[0],
+        definition,
+        owner_cache: ownerCache,
+      });
+      expect(first.substatus).toBe('shaped');
+      expect(ownerCache.has(epic.epic_id)).toBe(true);
+      const readsAfterFirst = prepare.mock.calls.length;
+      const second = engine.evaluate(db, ids[1]!, now, {
+        config: h.server.runtime.config,
+        snapshot: shaped[1],
+        definition,
+        owner_cache: ownerCache,
+      });
+      expect(second.substatus).toBe('shaped');
+      expect(prepare.mock.calls.length).toBe(readsAfterFirst);
+    } finally {
+      prepare.mockRestore();
     }
   });
   it('includes one item workflow state in get_item and get_context', async () => {

@@ -40,6 +40,7 @@ export interface EvaluateOptions {
   owner_waits?: number;
   problems?: number;
   definition?: WorkflowDefinition;
+  owner_cache?: Map<string, WorkflowState['next_owner']>;
 }
 
 /** Pure definition evaluator. It never alters stored status. */
@@ -112,7 +113,7 @@ export function evaluate(
   db: Db,
   itemId: string,
   now: string,
-  opts: Pick<EvaluateOptions, 'config' | 'snapshot' | 'definition'> = {},
+  opts: Pick<EvaluateOptions, 'config' | 'snapshot' | 'definition' | 'owner_cache'> = {},
 ): WorkflowState {
   const item = opts.snapshot?.item ?? requireItem(db, itemId);
   const definition = opts.definition ?? definitionFor(db, item.project_key);
@@ -134,35 +135,50 @@ export function evaluate(
   if (['shaped', 'waiting_on_dependency', 'parked'].includes(state.substatus)) {
     let dynamic_owner: WorkflowState['next_owner'] = null;
     if (state.substatus === 'shaped' && item.epic_id) {
-      const epic = requireItem(db, item.epic_id);
-      dynamic_owner = evaluateFacts(
-        epic.id,
-        epic.type,
-        epic.status,
-        computeFacts(db, epic.id, now, { config: opts.config }),
-        { definition: definitionFor(db, epic.project_key) },
-      ).next_owner;
-    } else if (state.substatus === 'waiting_on_dependency') {
-      const blockerId = new BlockIndex(db, itemId).state(itemId).blocked_by[0];
-      if (blockerId) {
-        const blocker = requireItem(db, blockerId);
+      if (opts.owner_cache?.has(item.epic_id)) dynamic_owner = opts.owner_cache.get(item.epic_id)!;
+      else {
+        const epic = requireItem(db, item.epic_id);
         dynamic_owner = evaluateFacts(
-          blocker.id,
-          blocker.type,
-          blocker.status,
-          computeFacts(db, blocker.id, now, { config: opts.config }),
-          { definition: definitionFor(db, blocker.project_key), epic: !!blocker.epic_id },
+          epic.id,
+          epic.type,
+          epic.status,
+          computeFacts(db, epic.id, now, { config: opts.config }),
+          { definition: definitionFor(db, epic.project_key) },
         ).next_owner;
+        opts.owner_cache?.set(item.epic_id, dynamic_owner);
+      }
+    } else if (state.substatus === 'waiting_on_dependency') {
+      const blockerId =
+        opts.snapshot?.blocker_id ?? new BlockIndex(db, itemId).state(itemId).blocked_by[0];
+      if (blockerId) {
+        if (opts.owner_cache?.has(blockerId)) dynamic_owner = opts.owner_cache.get(blockerId)!;
+        else {
+          const blocker = opts.snapshot?.blocker_snapshot?.item ?? requireItem(db, blockerId);
+          const blockerFacts =
+            opts.snapshot?.blocker_snapshot?.facts ??
+            computeFacts(db, blockerId, now, { config: opts.config });
+          dynamic_owner = evaluateFacts(blocker.id, blocker.type, blocker.status, blockerFacts, {
+            definition:
+              blocker.project_key === item.project_key
+                ? definition
+                : definitionFor(db, blocker.project_key),
+            epic: !!blocker.epic_id,
+          }).next_owner;
+          opts.owner_cache?.set(blockerId, dynamic_owner);
+        }
       }
     } else if (state.substatus === 'parked') {
-      const waiting = activeLead(db, itemId)?.waiting_on;
-      let park: { person?: boolean; orchestrator?: boolean } | null = null;
-      try {
-        park = typeof waiting === 'string' ? JSON.parse(waiting) : (waiting ?? null);
-      } catch {
-        // An old malformed park record keeps the implementer as the actor.
+      if (opts.snapshot?.parked_owner) dynamic_owner = opts.snapshot.parked_owner;
+      else {
+        const waiting = activeLead(db, itemId)?.waiting_on;
+        let park: { person?: boolean; orchestrator?: boolean } | null = null;
+        try {
+          park = typeof waiting === 'string' ? JSON.parse(waiting) : (waiting ?? null);
+        } catch {
+          // An old malformed park record keeps the implementer as the actor.
+        }
+        dynamic_owner = park?.person ? 'owner' : park?.orchestrator ? 'coordinator' : 'implementer';
       }
-      dynamic_owner = park?.person ? 'owner' : park?.orchestrator ? 'coordinator' : 'implementer';
     }
     state = evaluateFacts(itemId, item.type, item.status, facts, {
       definition,

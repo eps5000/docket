@@ -315,6 +315,7 @@ export function createSearchService(deps: ServiceDeps): SearchService {
           )
         : new Map();
       const definitions = new Map<string, ReturnType<typeof definitionFor>>();
+      const ownerCache = new Map<string, ReturnType<typeof evaluate>['next_owner']>();
       const page = pageItems.map((item) => {
         const source = row.get(item.id)!;
         const planning_substatus =
@@ -327,6 +328,7 @@ export function createSearchService(deps: ServiceDeps): SearchService {
                 workflow_state: evaluate(workflowDb, item.id, r.now, {
                   config: deps.config,
                   snapshot: snapshots.get(item.id),
+                  owner_cache: ownerCache,
                   definition: (() => {
                     let definition = definitions.get(item.project);
                     if (!definition) {

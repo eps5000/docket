@@ -1,9 +1,9 @@
-import { FACT_NAMES, type FactName } from '@docket/shared';
+import { FACT_NAMES, OPEN_STATUSES, type FactName, type WorkflowState } from '@docket/shared';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { planningRequestOf, planningStepsOf, planningSubstatusOf } from '../epic-planning.js';
 import { midflightTicketOf, unclassifiedOf } from '../midflight.js';
-import { BlockIndex, activeLead, requireItem, type ItemRow } from '../model.js';
+import { BlockIndex, OPEN_STORED_SQL, activeLead, requireItem, type ItemRow } from '../model.js';
 import { decisionsOf, packetRows, roundOutcome } from '../packets.js';
 import { postmortemHold } from '../postmortem.js';
 import { releaseDetails, releaseTicketOf } from '../release.js';
@@ -19,13 +19,20 @@ export interface FactOptions {
 export interface TicketFactSnapshot {
   item: Pick<ItemRow, 'id' | 'type' | 'status' | 'epic_id' | 'project_key'>;
   facts: FactSet;
-  owner_waits: 0;
+  owner_waits: number;
   problems: number;
+  blocker_id?: string;
+  blocker_snapshot?: TicketFactSnapshot;
+  parked_owner?: WorkflowState['next_owner'];
 }
 
-/** Common tickets in a visible page share one indexed fact read. Complex tickets
- * use computeFacts unchanged, so the definition remains the only rule path. */
-export function pageTicketFacts(db: Db, ids: readonly string[]): Map<string, TicketFactSnapshot> {
+/** Batch all ticket inputs for one visible page; the shared definition still
+ * evaluates each resulting fact set. One extra batch covers outside blockers. */
+export function pageTicketFacts(
+  db: Db,
+  ids: readonly string[],
+  includeRelated = true,
+): Map<string, TicketFactSnapshot> {
   const out = new Map<string, TicketFactSnapshot>();
   if (ids.length === 0) return out;
   const rows = db.sqlite
@@ -36,11 +43,13 @@ export function pageTicketFacts(db: Db, ids: readonly string[]): Map<string, Tic
       s.last_join_at, s.last_join_epic_id,
       EXISTS (SELECT 1 FROM acceptance_criteria a WHERE a.item_id = i.id) AS has_acceptance,
       EXISTS (SELECT 1 FROM item_shared_changes c WHERE c.item_id = i.id) AS has_shared,
-      EXISTS (SELECT 1 FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1) AS has_run,
-      EXISTS (SELECT 1 FROM questions q WHERE q.item_id = i.id AND q.answered_at IS NULL AND q.withdrawn_at IS NULL) AS has_question,
+      (SELECT r.state FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_state,
+      (SELECT r.waiting_on FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_waiting_on,
+      (SELECT count(*) FROM questions q WHERE q.item_id = i.id AND q.answered_at IS NULL AND q.withdrawn_at IS NULL) AS owner_waits,
       EXISTS (SELECT 1 FROM links l WHERE l.to_id = i.id AND l.type = 'blocks') AS has_link,
-      EXISTS (SELECT 1 FROM github_pr_links l WHERE l.item_id = i.id) AS has_github,
-      EXISTS (SELECT 1 FROM packets p WHERE p.item_id = i.id) AS has_packet,
+      (SELECT p.state FROM github_pr_links l JOIN github_prs p ON p.id = l.pr_id
+       WHERE l.item_id = i.id AND l.kind = 'primary'
+       ORDER BY p.remote_updated_at DESC, p.number DESC LIMIT 1) AS pr_state,
       EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id) AS has_hr,
       EXISTS (SELECT 1 FROM workflow_shadow_mismatches m WHERE m.item_id = i.id) AS has_problem
     FROM items i
@@ -59,11 +68,11 @@ export function pageTicketFacts(db: Db, ids: readonly string[]): Map<string, Tic
     last_join_epic_id: string | null;
     has_acceptance: number;
     has_shared: number;
-    has_run: number;
-    has_question: number;
+    lead_state: string | null;
+    lead_waiting_on: string | null;
+    owner_waits: number;
     has_link: number;
-    has_github: number;
-    has_packet: number;
+    pr_state: string | null;
     has_hr: number;
     has_problem: number;
   })[];
@@ -91,18 +100,81 @@ export function pageTicketFacts(db: Db, ids: readonly string[]): Map<string, Tic
       if (['progress', 'review'].includes(row.status) && row.archived_at === null && row.ticket_at)
         starts.set(row.id, row.ticket_at > row.epic_at ? row.ticket_at : row.epic_at);
   }
-  for (const row of rows) {
-    if (
-      row.has_run ||
-      row.has_question ||
-      row.has_link ||
-      row.has_github ||
-      row.has_packet ||
-      row.has_hr
+  const blockerByItem = new Map<string, string>();
+  if (rows.some((row) => row.has_link)) {
+    const links = db.sqlite
+      .prepare(
+        `SELECT l.to_id, l.from_id, l.satisfied_when, target.status AS target_status,
+          blocker.status AS blocker_status, project.default_satisfied_when AS default_rule,
+          EXISTS (SELECT 1 FROM artifacts a WHERE a.item_id = l.from_id AND a.kind = 'pr' AND lower(a.state) = 'merged') AS artifact_merged,
+          EXISTS (SELECT 1 FROM github_pr_links pl JOIN github_prs pr ON pr.id = pl.pr_id
+            WHERE pl.item_id = l.from_id AND pl.kind = 'primary' AND pr.state = 'merged') AS github_merged,
+          (SELECT count(*) FROM hr_items h WHERE h.item_id = l.from_id) AS review_total,
+          (SELECT count(*) FROM hr_items h WHERE h.item_id = l.from_id AND h.state = 'approved') AS review_approved
+         FROM links l INDEXED BY links_to
+         JOIN items target ON target.id = l.to_id
+         LEFT JOIN items blocker ON blocker.id = l.from_id
+         LEFT JOIN projects project ON project.key = target.project_key
+         WHERE l.type = 'blocks' AND l.to_id IN (SELECT value FROM json_each(?))
+         ORDER BY l.to_id, l.from_id, l.id`,
+      )
+      .all(JSON.stringify(ids)) as {
+      to_id: string;
+      from_id: string;
+      satisfied_when: string | null;
+      target_status: string;
+      blocker_status: string | null;
+      default_rule: string | null;
+      artifact_merged: number;
+      github_merged: number;
+      review_total: number;
+      review_approved: number;
+    }[];
+    for (const link of links) {
+      if (!(OPEN_STATUSES as readonly string[]).includes(link.target_status)) continue;
+      const rule = link.satisfied_when ?? link.default_rule ?? 'done';
+      const unresolved =
+        link.blocker_status !== 'done' ||
+        (rule === 'merged' && !link.artifact_merged && !link.github_merged) ||
+        (rule === 'verified' &&
+          (link.review_total === 0 || link.review_approved < link.review_total));
+      if (unresolved && !blockerByItem.has(link.to_id)) blockerByItem.set(link.to_id, link.from_id);
+    }
+  }
+  const latestPackets = new Map<string, { id: string; state: 'open' | 'decided' | 'withdrawn' }>();
+  for (const packet of db.sqlite
+    .prepare(
+      'SELECT item_id, id, state FROM packets WHERE item_id IN (SELECT value FROM json_each(?)) ORDER BY item_id, round',
     )
-      continue;
+    .all(JSON.stringify(ids)) as {
+    item_id: string;
+    id: string;
+    state: 'open' | 'decided' | 'withdrawn';
+  }[])
+    latestPackets.set(packet.item_id, packet);
+  const packetIds = [...latestPackets.values()].map((packet) => packet.id);
+  const decisionKinds = new Map<string, { kind: 'approve' | 'changes' | 'defer' }[]>();
+  if (packetIds.length)
+    for (const decision of db.sqlite
+      .prepare(
+        'SELECT packet_id, kind FROM review_decisions WHERE packet_id IN (SELECT value FROM json_each(?))',
+      )
+      .all(JSON.stringify(packetIds)) as {
+      packet_id: string;
+      kind: 'approve' | 'changes' | 'defer';
+    }[]) {
+      const kinds = decisionKinds.get(decision.packet_id) ?? [];
+      kinds.push(decision);
+      decisionKinds.set(decision.packet_id, kinds);
+    }
+  for (const row of rows) {
     const facts = Object.fromEntries(FACT_NAMES.map((name) => [name, false])) as FactSet;
     facts.item_canceled = row.status === 'canceled';
+    facts.lead_active = row.lead_state !== null;
+    facts.run_parked = row.lead_state === 'parked';
+    facts.owner_question_open = row.owner_waits > 0;
+    const blockerId = blockerByItem.get(row.id);
+    facts.blocker_open = !!blockerId;
     facts.ticket_inbox = row.status === 'inbox';
     facts.standalone_ready = !row.epic_id && row.status === 'ready';
     facts.ticket_shaped =
@@ -110,6 +182,13 @@ export function pageTicketFacts(db: Db, ids: readonly string[]): Map<string, Tic
       !!row.has_acceptance &&
       (row.type === 'Exploration' || !!row.shared_none_at || !!row.has_shared);
     facts.epic_ready = row.epic_status === 'ready';
+    facts.pr_open = row.pr_state === 'open';
+    facts.pr_merged = row.pr_state === 'merged';
+    facts.reached_review_env = reviewEnvFor(db, row.project_key) === 'merge' && facts.pr_merged;
+    facts.checkpoint_named = !!row.has_hr;
+    const packet = latestPackets.get(row.id);
+    facts.checkpoint_decided =
+      !!packet && roundOutcome(packet.state, decisionKinds.get(packet.id) ?? []) === 'approved';
     const since = row.epic_id ? starts.get(row.epic_id) : undefined;
     facts.added_mid_flight =
       !!since &&
@@ -128,9 +207,35 @@ export function pageTicketFacts(db: Db, ids: readonly string[]): Map<string, Tic
         project_key: row.project_key,
       },
       facts,
-      owner_waits: 0,
+      owner_waits: row.owner_waits,
       problems: row.has_problem ? 1 : 0,
+      ...(blockerId ? { blocker_id: blockerId } : {}),
+      ...(row.lead_state === 'parked'
+        ? {
+            parked_owner: (() => {
+              let waiting: { person?: boolean; orchestrator?: boolean } | null = null;
+              try {
+                waiting = row.lead_waiting_on ? JSON.parse(row.lead_waiting_on) : null;
+              } catch {
+                // Old malformed park data leaves the implementer as the actor.
+              }
+              return waiting?.person
+                ? 'owner'
+                : waiting?.orchestrator
+                  ? 'coordinator'
+                  : 'implementer';
+            })(),
+          }
+        : {}),
     });
+  }
+  if (includeRelated) {
+    const outside = [...new Set(blockerByItem.values())].filter((id) => !out.has(id));
+    const related = pageTicketFacts(db, outside, false);
+    for (const snapshot of out.values())
+      if (snapshot.blocker_id)
+        snapshot.blocker_snapshot =
+          out.get(snapshot.blocker_id) ?? related.get(snapshot.blocker_id);
   }
   return out;
 }

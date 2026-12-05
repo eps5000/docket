@@ -714,6 +714,7 @@ export function createDigestService(deps: ServiceDeps): DigestService {
       const workflowDb = workflowPageDb(r.db);
       const workflowSnapshots = pageTicketFacts(r.db, uniqueVisible);
       const workflowDefinition = definitionFor(workflowDb, input.project);
+      const ownerCache = new Map<string, ReturnType<typeof evaluate>['next_owner']>();
       return {
         project: input.project,
         admission: admissionLine,
@@ -744,6 +745,7 @@ export function createDigestService(deps: ServiceDeps): DigestService {
             state: evaluate(workflowDb, id, r.now, {
               config: deps.config,
               snapshot: workflowSnapshots.get(id),
+              owner_cache: ownerCache,
               definition: workflowDefinition,
             }),
           })),
