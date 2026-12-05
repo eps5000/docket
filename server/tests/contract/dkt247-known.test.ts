@@ -51,6 +51,10 @@ describe('DKT-247 state tokens and known reads', () => {
       details.some((row) => /SEARCH events USING COVERING INDEX events_item/.test(row.detail)),
     ).toBe(true);
     expect(details.some((row) => /SCAN (events|items)\b/.test(row.detail))).toBe(false);
+    const digestPlan = h.server.runtime.db.sqlite
+      .prepare('EXPLAIN QUERY PLAN SELECT max(seq) FROM events WHERE project_key = ?')
+      .all('RCP') as { detail: string }[];
+    expect(digestPlan.some((row) => /SEARCH events USING COVERING INDEX events_project/.test(row.detail))).toBe(true);
   });
 
   it('does not treat a token from before a child closed as unchanged', async () => {
