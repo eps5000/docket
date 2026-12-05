@@ -2093,7 +2093,9 @@ export const planning_approvals = sqliteTable(
     question_id: text('question_id').references(() => questions.id, { onDelete: 'set null' }),
     /** `[{name, document_version_id}]`; empty for outcome confirmation. */
     documents_json: text('documents_json', { mode: 'json' }).notNull(),
-    decision_id: text('decision_id').references(() => decision_records.id, { onDelete: 'set null' }),
+    decision_id: text('decision_id').references(() => decision_records.id, {
+      onDelete: 'set null',
+    }),
     approved_at: text('approved_at'),
     invalidated_at: text('invalidated_at'),
     invalidated_reason: text('invalidated_reason'),
@@ -2103,7 +2105,10 @@ export const planning_approvals = sqliteTable(
     index('planning_approvals_epic_kind_current').on(t.epic_id, t.kind, t.invalidated_at),
     uniqueIndex('planning_approvals_question').on(t.question_id),
     check('planning_approvals_kind', oneOf('kind', ['outcomes', 'set'])),
-    check('planning_approvals_documents', sql.raw(`json_valid("documents_json") AND json_type("documents_json") = 'array'`)),
+    check(
+      'planning_approvals_documents',
+      sql.raw(`json_valid("documents_json") AND json_type("documents_json") = 'array'`),
+    ),
   ],
 );
 

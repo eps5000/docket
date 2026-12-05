@@ -33,6 +33,7 @@ import {
   checkQuestionForm,
   exactActionField,
   ownerGapSchema,
+  planningFormInputSchema,
   questionOptionInput,
 } from './question-form.js';
 import { branchInput, changedFilesInput, designHoldSchema } from './shared-changes.js';
@@ -263,6 +264,7 @@ export const askOwnerInput = mutationInput({
   recommendation_reason: text(QUESTION_FORM.recommendation_reason),
   details: text(QUESTION_FORM.details).optional(),
   gap: ownerGapSchema,
+  form: planningFormInputSchema.optional(),
 }).superRefine(checkQuestionForm);
 export const askOwnerOutput = mutationOutput({
   question_id: z.string().optional(),

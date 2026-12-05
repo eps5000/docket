@@ -120,6 +120,9 @@ export function inputJsonSchema(tool: Pick<AnyToolDef, 'input'>): JsonSchema {
   // Repeated on every tool: their limits are in MCP_SPEC §3, and validation enforces them.
   if (props?.run_id) props.run_id = { type: 'string' };
   if (props?.idempotency_key) props.idempotency_key = { type: 'string' };
+  // The optional planning form is fully validated by Zod on receipt. Its nested
+  // union would exceed ask_owner's definition budget on every tool-list read.
+  if (props?.form) props.form = { type: 'object' };
   return schema;
 }
 

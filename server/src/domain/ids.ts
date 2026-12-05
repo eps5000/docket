@@ -21,6 +21,7 @@ export const ID_PREFIXES = {
   document_version: 'dv',
   packet: 'pkt',
   decision: 'dec',
+  planning_approval: 'pap',
   owner_grant: 'grt',
   owner_grant_use: 'gru',
   question_relay: 'qrl',

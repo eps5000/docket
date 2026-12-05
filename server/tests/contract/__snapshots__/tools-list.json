@@ -4012,7 +4012,7 @@
   },
   {
     "name": "ask_owner",
-    "description": "Ask a typed owner question. Return settled sources or covered grants. Bind answers to its run, coordinator, or exact no-claim session.",
+    "description": "Ask the owner. Answer arrives in get_item. Planning form kinds: confirm_outcomes or approve_planning_set (MCP_SPEC §5.7).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4144,6 +4144,9 @@
               "additionalProperties": false
             }
           ]
+        },
+        "form": {
+          "type": "object"
         },
         "run_id": {
           "type": "string"

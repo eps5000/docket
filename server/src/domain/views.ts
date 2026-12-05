@@ -2464,7 +2464,7 @@ export function createViewsService(
 
       const question = sql
         .prepare(
-          'SELECT answered_at, read_by_agent_at, form FROM questions WHERE item_id = ? AND withdrawn_at IS NULL ORDER BY created_at DESC LIMIT 1',
+          'SELECT answered_at, read_by_agent_at, form FROM questions WHERE item_id = ? AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
         )
         .get(row.id) as
         | { answered_at: string | null; read_by_agent_at: string | null; form: string | null }
