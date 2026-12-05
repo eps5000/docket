@@ -19,6 +19,20 @@ beforeEach(async () => {
 afterEach(() => h.close());
 
 describe('DKT-247 workflow state reads', () => {
+  it('does not write while serving item, context, search or digest reads', async () => {
+    const db = h.server.runtime.db.sqlite;
+    const changes = () => (db.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
+    const before = changes();
+    for (const [name, args] of [
+      ['get_item', { id: 'STR-1' }],
+      ['get_context', { id: 'STR-1', budget: 'small' }],
+      ['search_items', { project: 'STR', limit: 50 }],
+      ['get_digest', { project: 'STR' }],
+    ] as const)
+      expectOk(await h.call(name, args));
+    expect(changes()).toBe(before);
+  });
+
   it('batches approval facts for 25 and 50 epic rows in a fixed five queries', () => {
     const db = h.server.runtime.db;
     const sql = db.sqlite;
@@ -119,6 +133,12 @@ describe('DKT-247 workflow state reads', () => {
               "INSERT INTO questions (id, item_id, text, asked_by, created_at, updated_at) VALUES (?, ?, 'Decision?', 'test', ?, ?)",
             )
             .run(`realistic-question-${index}`, id, now, now);
+        if (index % 2 === 0)
+          sql
+            .prepare(
+              "INSERT INTO agent_checks (id, item_id, position, text, state, evidence, added_by, created_at, updated_at) VALUES (?, ?, 0, 'Build proof', 'pass', ?, 'test', ?, ?)",
+            )
+            .run(`realistic-check-${index}`, id, index % 4 === 0 ? 'Verified' : null, now, now);
         if (index % 3 === 1) {
           const blockerId = blockers[index]!.id;
           const rule = index % 9 === 1 ? 'merged' : index % 9 === 4 ? 'verified' : null;
@@ -224,6 +244,8 @@ describe('DKT-247 workflow state reads', () => {
     expect(full.plans.filter((detail) => /\bSCAN (?:items|events|i|e)\b/i.test(detail))).toEqual(
       [],
     );
+    expect(full.plans.some((detail) => detail.includes('agent_checks_item'))).toBe(true);
+    expect(full.plans.some((detail) => detail.includes('hr_items_item'))).toBe(true);
     if (process.env.DOCKET_READ_COST === '1')
       console.info(
         `STR realistic page fact reads: 25 rows ${half.queries}; 50 rows ${full.queries}`,

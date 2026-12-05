@@ -1,6 +1,7 @@
 import { ToolError, type Status } from '@docket/shared';
 import type { Config } from '../../config.js';
 import { requireItem } from '../model.js';
+import { onItemClosed } from '../shared-changes.js';
 import type { WriteContext } from '../write.js';
 import { evaluate } from './engine.js';
 
@@ -33,15 +34,19 @@ export function assertEngineOwnedStatusMove(
   if (w.actor.kind !== 'agent' || (item.type !== 'Epic' && !item.epic_id)) return;
   const move = `${item.status}->${to}` as Move;
   const group: Group | null =
-    item.type === 'Epic' && move === 'inbox->planning'
-      ? 'planning'
-      : to === 'ready'
+    item.type === 'Release'
+      ? 'release'
+      : item.type === 'Epic' && move === 'inbox->planning'
         ? 'planning'
-        : to === 'progress'
-          ? 'build'
-          : to === 'review' || to === 'done'
-            ? 'release'
-            : null;
+        : to === 'ready'
+          ? 'planning'
+          : item.type !== 'Epic' && (to === 'progress' || to === 'review' || to === 'done')
+            ? 'build'
+            : to === 'progress' && item.status === 'ready'
+              ? 'build'
+              : to === 'review' || to === 'done'
+                ? 'release'
+                : null;
   if (!group || !engineWrites(config, group) || !ENGINE_OWNED.has(move)) return;
   const workflow_state = evaluate(w.db, itemId, w.now, { config });
   throw new ToolError(
@@ -64,13 +69,22 @@ export function applyTransitions(
   const moved: { id: string; from: Status; to: Status }[] = [];
   for (const id of new Set(itemIds)) {
     const item = requireItem(w.db, id);
+    if (item.type === 'Release' && !engineWrites(config, 'release')) continue;
     if (item.status_pin || item.status === 'canceled' || item.status === 'done') continue;
     const state = evaluate(w.db, id, now, { config });
     const to = state.status;
     const from = item.status;
     if (to === from) continue;
-    const group: Group | null =
-      to === 'ready' || to === 'planning' ? 'planning' : to === 'progress' ? 'build' : 'release';
+    const group: Group =
+      item.type === 'Release'
+        ? 'release'
+        : (to === 'ready' && from !== 'progress') || to === 'planning'
+          ? 'planning'
+          : item.type !== 'Epic'
+            ? 'build'
+            : to === 'progress' && from === 'ready'
+              ? 'build'
+              : 'release';
     if (!engineWrites(config, group)) continue;
     const inverse = w.update('items', id, { status: to });
     w.event({
@@ -81,6 +95,7 @@ export function applyTransitions(
       data: { status: { old: from, new: to }, engine: true, cause_event_seq: cause.event_seq },
       inverse: [inverse],
     });
+    if (to === 'done') onItemClosed(w, id, 'done');
     moved.push({ id, from, to });
   }
   return { moved };

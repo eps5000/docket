@@ -65,6 +65,7 @@ import {
 } from './model.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { siteOrigin } from '../import/jira/client.js';
+import { applyTransitions } from './workflow/transitions.js';
 
 const isOwner = (addedBy: string) => addedBy === 'owner';
 
@@ -332,7 +333,7 @@ function openItem(w: WriteContext, id: string, what: string): ItemRow {
   return item;
 }
 
-export function createChecklistService(_deps: ServiceDeps): ChecklistService {
+export function createChecklistService(deps: ServiceDeps): ChecklistService {
   return {
     setPlan(w, input: In<'set_plan'>): Out<'set_plan'> {
       assertCallerRun(w.db, w.actor, w.now);
@@ -756,13 +757,15 @@ export function createChecklistService(_deps: ServiceDeps): ChecklistService {
         }
       });
       const pass = checksOf(w.db, item.id).filter((c) => c.state === 'pass').length;
-      w.event({
+      const seq = w.event({
         type: 'checks.updated',
         summary: `${who} updated checks (${pass}/${order.length} pass)`,
         item_id: item.id,
         project_key: item.project_key,
         data: { added: [...created.keys()], removed, changed: Object.fromEntries(changes) },
       });
+      if (deps.config.engineWrites.includes('build'))
+        applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
       return { checks: checksOf(w.db, item.id) };
     },
 
@@ -784,7 +787,7 @@ export function createChecklistService(_deps: ServiceDeps): ChecklistService {
       if (input.provenance !== undefined) set.provenance = input.provenance;
       w.update('agent_checks', c.id, set);
       const who = callerName(w.db, w.actor);
-      w.event({
+      const seq = w.event({
         type: 'check.updated',
         summary: `${who}: ${c.text} → ${input.state}${input.evidence ? ` (${input.evidence})` : ''}`,
         item_id: item.id,
@@ -795,6 +798,8 @@ export function createChecklistService(_deps: ServiceDeps): ChecklistService {
           evidence: input.evidence ?? null,
         },
       });
+      if (deps.config.engineWrites.includes('build'))
+        applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
       return { check: checkView(checkRows(w.db, item.id).find((x) => x.id === c.id)!) };
     },
 

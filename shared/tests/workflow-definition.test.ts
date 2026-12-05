@@ -226,4 +226,17 @@ describe('Docket default workflow definition', () => {
     const first = DOCKET_DEFAULT.epic.find((step) => matches(step.when, facts));
     expect(first?.substatus).toBe('promote_failed');
   });
+
+  it('does not deliver a merged Build ticket with missing check evidence or undecided review', () => {
+    const selected = (facts: FactName[]) =>
+      DOCKET_DEFAULT.ticket.find((step) => matches(step.when, new Set(['pr_merged', ...facts])))
+        ?.substatus;
+    expect(selected(['reached_review_env', 'no_undecided_human_review'])).toBe(
+      'reaching_review_env',
+    );
+    expect(selected(['reached_review_env', 'agent_checks_evidenced'])).toBe('reaching_review_env');
+    expect(
+      selected(['reached_review_env', 'agent_checks_evidenced', 'no_undecided_human_review']),
+    ).toBe('delivered');
+  });
 });
