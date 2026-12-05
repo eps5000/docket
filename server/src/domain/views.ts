@@ -106,6 +106,7 @@ import {
   loadAcks,
   openResolutions,
   radarProblems,
+  promoteProblems,
   recoveryRoute,
   workflowProblemProject,
   workflowProblems,
@@ -1801,6 +1802,7 @@ export function createViewsService(
       ...radar,
       ...own,
       ...workflowProblems(r.db, s.inScope),
+      ...promoteProblems(r.db, s.inScope),
       ...(scope === 'all'
         ? [...new Set([...s.items.values()].map((item) => item.project_key))].flatMap((project) =>
             shadowProblems(r.db, project),

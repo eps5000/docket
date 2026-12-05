@@ -18,6 +18,7 @@ export const HELP_ANCHORS = {
   'needs-you.for-you': 'Needs you: For you now',
   'problems.stale_run': 'Problems row: stale run',
   'problems.failed_run': 'Problems row: failed run',
+  'problems.promote_failed': 'Problems row: release promotion failed',
   'problems.cycle': 'Problems row: dependency cycle',
   'problems.date_risk': 'Problems row: date risk',
   'problems.canceled_blocker': 'Problems row: canceled blocker',

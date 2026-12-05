@@ -27,6 +27,46 @@ const notes = (...block: string[]) =>
   ].join('\n');
 
 describe('parseSwitches: values', () => {
+  it('reads a named review environment and owner-supplied commands', () => {
+    const p = parseSwitches(
+      notes(
+        '## Switches',
+        '- Review environment: shared Dev',
+        '- Promote command: flagctl enable GF-40',
+        '- Smoke command: check-release GF-40',
+      ),
+    );
+    expect(p.review_env.value).toBe('shared Dev');
+    expect(p.promote_command.value).toBe('flagctl enable GF-40');
+    expect(p.smoke_command.value).toBe('check-release GF-40');
+  });
+
+  it('has an inert release default, including when the block omits release keys', () => {
+    for (const input of [null, '# Notes', notes('## Switches', '- Solo mode: off')]) {
+      const p = parseSwitches(input);
+      expect([p.review_env.value, p.promote_command.value, p.smoke_command.value]).toEqual([
+        'merge',
+        null,
+        null,
+      ]);
+    }
+  });
+
+  it('treats unreadable release settings as inert and reports their lines', () => {
+    const p = parseSwitches(
+      notes('## Switches', '- Review environment:', '- Promote command:   ', '- Smoke command:   '),
+    );
+    expect([p.review_env.value, p.promote_command.value, p.smoke_command.value]).toEqual([
+      'merge',
+      null,
+      null,
+    ]);
+    expect(p.unreadable.map((line) => line.key)).toEqual([
+      'review_env',
+      'promote_command',
+      'smoke_command',
+    ]);
+  });
   it.each(['owner', 'producer', 'planners'] as const)('reads Ready authority: %s', (v) => {
     const p = parseSwitches(notes('## Switches', `- Ready authority: ${v}`));
     expect(p.ready_authority).toEqual({
@@ -72,6 +112,9 @@ describe('parseSwitches: values', () => {
       ),
     );
     expect(switchValues(p)).toEqual({
+      review_env: 'merge',
+      promote_command: null,
+      smoke_command: null,
       ready_authority: 'planners',
       solo_mode: 'on',
       epic_run_cap: 7,
@@ -178,6 +221,9 @@ describe('parseSwitches: what counts', () => {
   it('reads Windows line endings', () => {
     const p = parseSwitches('## Switches\r\n- Solo mode: on\r\n- Epic run cap: 2\r\n');
     expect(switchValues(p)).toEqual({
+      review_env: 'merge',
+      promote_command: null,
+      smoke_command: null,
       ready_authority: 'producer',
       solo_mode: 'on',
       epic_run_cap: 2,
@@ -216,6 +262,11 @@ describe('switchesBlock', () => {
       '## Switches\n- Ready authority: producer\n- Solo mode: off\n- Epic run cap: 4',
     );
     const custom = { ready_authority: 'owner', solo_mode: 'on', epic_run_cap: 12 } as const;
-    expect(switchValues(parseSwitches(switchesBlock(custom)))).toEqual(custom);
+    expect(switchValues(parseSwitches(switchesBlock(custom)))).toEqual({
+      ...custom,
+      review_env: 'merge',
+      promote_command: null,
+      smoke_command: null,
+    });
   });
 });

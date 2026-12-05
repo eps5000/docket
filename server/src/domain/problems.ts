@@ -439,8 +439,28 @@ export const explain = {
   }): ProblemExplanation {
     return {
       what: `Line ${f.line_no} of ${f.project}'s Workflow notes, "${f.line}", can't be read, so ${f.strict}.`,
-      fix: 'Fix the line in Agent files: Ready authority is owner, producer or planners; Solo mode is off or on; Epic run cap is a whole number from 1 to 20.',
+      fix: 'Fix the line in Agent files: review environment needs a name, commands need a value or none, and the other switches use their documented values.',
       ...you('your Workflow notes'),
+    };
+  },
+
+  promote_failed(f: {
+    item: string;
+    step: string;
+    terminationUnconfirmed: boolean;
+  }): ProblemExplanation {
+    if (f.terminationUnconfirmed)
+      return {
+        what: `${f.item}'s ${f.step} step timed out and host process termination could not be confirmed. Docket will not retry it.`,
+        fix: 'Inspect the host process tree and recovery state before arranging a new owner-reviewed promotion attempt.',
+        who: 'agent',
+        who_text: 'An agent (the epic producer)',
+      };
+    return {
+      what: `${f.item}'s ${f.step} step failed after the owner's release acceptance. Docket will not retry it.`,
+      fix: 'Inspect the host runner and recovery state, then arrange a new owner-reviewed promotion attempt.',
+      who: 'agent',
+      who_text: 'An agent (the epic producer)',
     };
   },
 
@@ -1071,6 +1091,9 @@ const STRICT_WORDS: Record<SwitchKey, string> = {
   ready_authority: 'only you move work to Ready',
   solo_mode: 'solo mode stays off',
   epic_run_cap: `the epic run cap is ${STRICT_SWITCHES.epic_run_cap}`,
+  review_env: 'the review environment stays merge',
+  promote_command: 'no promotion command runs',
+  smoke_command: 'no smoke command runs',
 };
 
 /** `workflow_missing:RCP:v0`: the notes version the problem is about (0: never saved). */
@@ -1161,6 +1184,52 @@ export function workflowProblems(db: Db, inScope: (project: string | null) => bo
     }
   }
   return out;
+}
+
+/** Indexed failed promotion receipts. One current failed attempt makes one producer problem. */
+export function promoteProblems(db: Db, inScope: (project: string | null) => boolean): Problem[] {
+  const rows = db.sqlite
+    .prepare(
+      `SELECT r.epic_id, r.project_key, r.accept_decision_id, r.step, r.log_tail, r.updated_at, i.title
+     FROM release_promotions r JOIN items i ON i.id = r.epic_id
+     JOIN projects p ON p.key = r.project_key
+     WHERE r.state = 'failed' AND p.deleted_at IS NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM release_promotions newer
+         WHERE newer.epic_id = r.epic_id
+           AND (newer.created_at > r.created_at
+             OR (newer.created_at = r.created_at AND newer.id > r.id))
+       )`,
+    )
+    .all() as {
+    epic_id: string;
+    project_key: string;
+    accept_decision_id: string;
+    step: string;
+    log_tail: string | null;
+    updated_at: string;
+    title: string;
+  }[];
+  return rows
+    .filter((row) => inScope(row.project_key))
+    .map((row) => ({
+      kind: 'promote_failed',
+      id: `promote_failed:${row.epic_id}:${row.accept_decision_id}`,
+      item_id: row.epic_id,
+      title: row.title,
+      reason: `${row.epic_id} ${row.step} failed after release acceptance`,
+      related: [],
+      link_id: null,
+      run_id: null,
+      resource_ids: [],
+      explanation: explain.promote_failed({
+        item: row.epic_id,
+        step: row.step,
+        terminationUnconfirmed: row.log_tail === 'termination_unconfirmed',
+      }),
+      reached_you: null,
+      observed_at: row.updated_at,
+    }));
 }
 
 /** The Done reconciliation ticket the project's current notes still name in a Transition section. */

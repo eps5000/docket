@@ -1,0 +1,636 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
+import { reviewEnvFor, computeFacts } from '../../src/domain/workflow/facts.js';
+import { evaluate } from '../../src/domain/workflow/engine.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { readContext } from '../../src/domain/contracts.js';
+import { commitPlan } from '../../src/import/jira/commit.js';
+import { mapSnapshot } from '../../src/import/jira/mapper.js';
+import { buildReport } from '../../src/import/jira/report.js';
+import { expectOk, startHarness, type ContractHarness } from './harness.js';
+import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+
+const CAPABILITY = 'fake-host-capability-32-characters-only';
+let h: ContractHarness;
+beforeEach(async () => {
+  h = await startHarness({
+    env: { DOCKET_ENGINE_WRITES: 'release', DOCKET_HOST_RECEIPT_KEY: CAPABILITY },
+  });
+});
+afterEach(() => h.close());
+const sql = () => h.server.runtime.db.sqlite;
+const fact = (epic: string) =>
+  computeFacts(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
+    config: h.server.runtime.config,
+  });
+const state = (epic: string) =>
+  evaluate(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
+    config: h.server.runtime.config,
+  });
+
+async function ownerRequest(path: string, body: unknown, method = 'POST') {
+  const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
+  });
+  const cookies = parseSetCookies(unlock);
+  return h.server.app.request(`${ORIGIN}${path}`, {
+    method,
+    headers: {
+      'content-type': 'application/json',
+      cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`,
+      'x-docket-csrf': cookies.docket_csrf!.value,
+    },
+    body: JSON.stringify(body),
+  });
+}
+const ownerPost = (path: string, body: unknown) => ownerRequest(path, body);
+
+async function fixture() {
+  const epic = (
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Epic',
+        title: 'Promote fixture epic',
+        status: 'planning',
+        outcome_md: 'Release a completed build.',
+        acceptance: ['Owner reviews the build.'],
+      }),
+    ).structured.item as { id: string }
+  ).id;
+  const ticket = (
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Implementation',
+        title: 'Promote fixture ticket',
+        epic,
+        status: 'planning',
+        outcome_md: 'Complete the build.',
+        acceptance: ['Build is complete.'],
+        shared: 'none',
+      }),
+    ).structured.item as { id: string }
+  ).id;
+  const runId = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
+    .structured.run_id as string;
+  sql().prepare('INSERT INTO workflow_grandfathered (epic_id) VALUES (?)').run(epic);
+  sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
+  sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ticket);
+  const review = expectOk(
+    await h.call('declare_human_review', { id: epic, items: ['Walk the release'], run_id: runId }),
+  ).structured.human_review as { id: string }[];
+  expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    }),
+  );
+  return { epic, reviewId: review[0]!.id };
+}
+
+const acceptedEvent = (epic: string) =>
+  sql()
+    .prepare(
+      "SELECT seq, data, actor_kind FROM events WHERE item_id = ? AND type = 'epic.release_accepted'",
+    )
+    .all(epic) as { seq: number; data: string; actor_kind: string }[];
+const result = (body: unknown, headers: Record<string, string> = {}) =>
+  h.server.app.request(`${ORIGIN}/agent/promote-result`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  });
+
+describe('DKT-262 promotion', () => {
+  it('serves no command and rejects a receipt after the owner cancels an accepted epic', async () => {
+    h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test-notes', args: {} }, (w) =>
+      saveWorkflowEdit(w, {
+        project: 'RCP',
+        content_md: '## Switches\n- Promote command: fake-promote\n- Smoke command: fake-smoke',
+        note: null,
+        author: 'owner',
+        how: 'You saved',
+      }),
+    );
+    const { epic, reviewId } = await fixture();
+    expect(
+      (
+        await ownerPost(`/api/review/${epic}/decisions`, {
+          round: 1,
+          verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+        })
+      ).status,
+    ).toBe(200);
+    const event = acceptedEvent(epic)[0]!;
+    const decision = JSON.parse(event.data).accept_decision_id as string;
+    h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test-cancel', args: {} }, (w) =>
+      h.server.runtime.services.items.setStatus(w, {
+        id: epic,
+        status: 'canceled',
+        reason: 'Owner canceled the release',
+      }),
+    );
+    const config = await h.server.app.request(
+      `${ORIGIN}/agent/promote-config?epic=${epic}&event_cursor=${event.seq}`,
+      { headers: { 'x-docket-host-capability': CAPABILITY } },
+    );
+    expect(config.status).toBe(200);
+    expect(await config.json()).toMatchObject({
+      state: 'stale',
+      promote_command: null,
+      smoke_command: null,
+    });
+    expect(
+      (
+        await result(
+          { epic, accept_decision_id: decision, ok: true, step: 'promote', log_tail: 'exit_0' },
+          { 'x-docket-host-capability': CAPABILITY },
+        )
+      ).status,
+    ).toBe(409);
+  });
+
+  it('refuses an old decision after a newer packet supersedes it', async () => {
+    const { epic, reviewId } = await fixture();
+    expect(
+      (
+        await ownerPost(`/api/review/${epic}/decisions`, {
+          round: 1,
+          verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+        })
+      ).status,
+    ).toBe(200);
+    const event = acceptedEvent(epic)[0]!;
+    const decision = JSON.parse(event.data).accept_decision_id as string;
+    const when = '2026-11-06T12:00:00.000Z';
+    sql()
+      .prepare(
+        "INSERT INTO packets (id,item_id,round,content_hash,created_by,state,version,created_at,updated_at) VALUES (?,?,2,?,'producer','open',1,?,?)",
+      )
+      .run('pkt_01M935STALEPACKET0000000', epic, 'c'.repeat(64), when, when);
+    const config = await h.server.app.request(
+      `${ORIGIN}/agent/promote-config?epic=${epic}&event_cursor=${event.seq}`,
+      { headers: { 'x-docket-host-capability': CAPABILITY } },
+    );
+    expect(config.status).toBe(200);
+    expect(await config.json()).toMatchObject({
+      state: 'stale',
+      promote_command: null,
+      smoke_command: null,
+    });
+    expect(
+      (
+        await result(
+          { epic, accept_decision_id: decision, ok: true, step: 'promote', log_tail: 'exit_0' },
+          { 'x-docket-host-capability': CAPABILITY },
+        )
+      ).status,
+    ).toBe(409);
+  });
+
+  it('does not serve commands while the owner pins the epic status', async () => {
+    h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test-notes', args: {} }, (w) =>
+      saveWorkflowEdit(w, {
+        project: 'RCP',
+        content_md: '## Switches\n- Promote command: fake-promote\n- Smoke command: fake-smoke',
+        note: null,
+        author: 'owner',
+        how: 'You saved',
+      }),
+    );
+    const { epic, reviewId } = await fixture();
+    expect(
+      (
+        await ownerPost(`/api/review/${epic}/decisions`, {
+          round: 1,
+          verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+        })
+      ).status,
+    ).toBe(200);
+    const event = acceptedEvent(epic)[0]!;
+    const decision = JSON.parse(event.data).accept_decision_id as string;
+    sql()
+      .prepare(
+        "UPDATE items SET status_pin = 'review', status_pin_at = ?, status_pin_by = 'owner' WHERE id = ?",
+      )
+      .run('2026-11-06T11:00:01.000Z', epic);
+    const config = await h.server.app.request(
+      `${ORIGIN}/agent/promote-config?epic=${epic}&event_cursor=${event.seq}`,
+      { headers: { 'x-docket-host-capability': CAPABILITY } },
+    );
+    expect(config.status).toBe(200);
+    expect(await config.json()).toMatchObject({
+      state: 'stale',
+      promote_command: null,
+      smoke_command: null,
+    });
+    expect(
+      (
+        await result(
+          { epic, accept_decision_id: decision, ok: true, step: 'promote', log_tail: 'exit_0' },
+          { 'x-docket-host-capability': CAPABILITY },
+        )
+      ).status,
+    ).toBe(409);
+  });
+  it('uses the saved review-environment switch and keeps a missing switch on merge', () => {
+    expect(reviewEnvFor(h.server.runtime.db, 'RCP')).toBe('merge');
+    h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test-notes', args: {} }, (w) =>
+      saveWorkflowEdit(w, {
+        project: 'RCP',
+        content_md:
+          '## Switches\n- Review environment: shared Dev\n- Promote command: fake-promote\n- Smoke command: fake-smoke',
+        note: null,
+        author: 'owner',
+        how: 'You saved',
+      }),
+    );
+    expect(reviewEnvFor(h.server.runtime.db, 'RCP')).toBe('shared Dev');
+  });
+
+  it('emits one owner accept event with its decision id, never for findings or replay', async () => {
+    const { epic, reviewId } = await fixture();
+    const body = { round: 1, verdicts: [{ hr_item_id: reviewId, kind: 'approve' }] };
+    expect(acceptedEvent(epic)).toHaveLength(0);
+    expect((await ownerPost(`/api/review/${epic}/decisions`, body)).status).toBe(200);
+    const events = acceptedEvent(epic);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.actor_kind).toBe('owner');
+    expect(JSON.parse(events[0]!.data)).toMatchObject({
+      epic,
+      accept_decision_id: expect.stringMatching(/^rd_/),
+    });
+    expect((await ownerPost(`/api/review/${epic}/decisions`, body)).status).not.toBe(200);
+    expect(acceptedEvent(epic)).toHaveLength(1);
+  });
+
+  it.each([
+    [{ kind: 'changes', into: 'bug', note: 'Fix the release defect' }],
+    [{ kind: 'defer', follow: 'none' }],
+  ])('does not emit acceptance for a finding or defer', async (verdict) => {
+    const { epic, reviewId } = await fixture();
+    expect(
+      (
+        await ownerPost(`/api/review/${epic}/decisions`, {
+          round: 1,
+          verdicts: [{ hr_item_id: reviewId, ...verdict }],
+        })
+      ).status,
+    ).toBe(200);
+    expect(acceptedEvent(epic)).toHaveLength(0);
+    expect(
+      sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE epic_id = ?').get(epic),
+    ).toEqual({ n: 0 });
+  });
+
+  it('rejects agent credentials and records promote then smoke exactly once', async () => {
+    const { epic, reviewId } = await fixture();
+    expect(
+      (
+        await ownerPost(`/api/review/${epic}/decisions`, {
+          round: 1,
+          verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+        })
+      ).status,
+    ).toBe(200);
+    sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
+    const decision_id = JSON.parse(acceptedEvent(epic)[0]!.data).accept_decision_id as string;
+    const args = {
+      epic,
+      accept_decision_id: decision_id,
+      ok: true,
+      step: 'promote',
+      log_tail: 'fake command passed',
+    };
+    const configUrl = `${ORIGIN}/agent/promote-config?epic=${encodeURIComponent(epic)}&event_cursor=${acceptedEvent(epic)[0]!.seq}`;
+    expect((await h.server.app.request(configUrl)).status).toBe(403);
+    const config = await h.server.app.request(configUrl, {
+      headers: { 'x-docket-host-capability': CAPABILITY },
+    });
+    expect(config.status).toBe(200);
+    expect(await config.json()).toMatchObject({
+      accept_decision_id: decision_id,
+      state: 'running',
+      review_env: 'merge',
+      promote_command: null,
+      smoke_command: null,
+    });
+    expect(
+      (await result(args, { authorization: `Bearer ${h.server.runtime.secrets.agentToken()}` }))
+        .status,
+    ).toBe(403);
+    expect((await result(args)).status).toBe(403);
+    expect(fact(epic).promote_running).toBe(true);
+    expect((await result(args, { 'x-docket-host-capability': CAPABILITY })).status).toBe(200);
+    expect(
+      (await result({ ...args, step: 'smoke' }, { 'x-docket-host-capability': CAPABILITY })).status,
+    ).toBe(200);
+    expect(fact(epic).smoke_passed).toBe(true);
+    expect(state(epic)).toMatchObject({ status: 'done', substatus: 'postmortem_pending' });
+    expect(
+      (sql().prepare('SELECT status FROM items WHERE id = ?').get(epic) as { status: string })
+        .status,
+    ).toBe('done');
+    expect(
+      (await result({ ...args, step: 'smoke' }, { 'x-docket-host-capability': CAPABILITY })).status,
+    ).toBe(200);
+    expect(
+      sql()
+        .prepare(
+          "SELECT count(*) AS n FROM events WHERE item_id = ? AND type = 'item.updated' AND json_extract(data, '$.promotion.step') IS NOT NULL",
+        )
+        .get(epic),
+    ).toEqual({ n: 2 });
+  });
+
+  it('fails once at promote and refuses a later automatic success', async () => {
+    const { epic, reviewId } = await fixture();
+    expect(
+      (
+        await ownerPost(`/api/review/${epic}/decisions`, {
+          round: 1,
+          verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+        })
+      ).status,
+    ).toBe(200);
+    const decision_id = JSON.parse(acceptedEvent(epic)[0]!.data).accept_decision_id as string;
+    const headers = { 'x-docket-host-capability': CAPABILITY };
+    expect(
+      (
+        await result(
+          {
+            epic,
+            accept_decision_id: decision_id,
+            ok: false,
+            step: 'promote',
+            log_tail: 'fake command failed',
+          },
+          headers,
+        )
+      ).status,
+    ).toBe(200);
+    expect(fact(epic).promote_failed).toBe(true);
+    expect(state(epic)).toMatchObject({ status: 'review', substatus: 'promote_failed' });
+    const needs = h.server.runtime.services.views.needsYou(
+      readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()),
+      { scope: 'RCP' },
+    );
+    expect(
+      (needs.handled_by_others ?? []).filter((problem) => problem.kind === 'promote_failed'),
+    ).toMatchObject([{ item_id: epic, resolver: 'producer' }]);
+    expect(
+      (
+        await result(
+          { epic, accept_decision_id: decision_id, ok: true, step: 'smoke', log_tail: '' },
+          headers,
+        )
+      ).status,
+    ).toBe(409);
+  });
+
+  it('fails smoke after one successful promote, with one producer problem', async () => {
+    const { epic, reviewId } = await fixture();
+    expect(
+      (
+        await ownerPost(`/api/review/${epic}/decisions`, {
+          round: 1,
+          verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+        })
+      ).status,
+    ).toBe(200);
+    const accept_decision_id = JSON.parse(acceptedEvent(epic)[0]!.data)
+      .accept_decision_id as string;
+    const headers = { 'x-docket-host-capability': CAPABILITY };
+    expect(
+      (
+        await result(
+          { epic, accept_decision_id, ok: true, step: 'promote', log_tail: 'exit_0' },
+          headers,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await result(
+          { epic, accept_decision_id, ok: false, step: 'smoke', log_tail: 'exit_1' },
+          headers,
+        )
+      ).status,
+    ).toBe(200);
+    expect(fact(epic)).toMatchObject({ promote_failed: true, smoke_passed: false });
+    expect(state(epic)).toMatchObject({ status: 'review', substatus: 'promote_failed' });
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
+      status: 'review',
+    });
+  });
+
+  it('makes unconfirmed host process termination explicit to the producer', async () => {
+    const { epic, reviewId } = await fixture();
+    expect(
+      (
+        await ownerPost(`/api/review/${epic}/decisions`, {
+          round: 1,
+          verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+        })
+      ).status,
+    ).toBe(200);
+    const accept_decision_id = JSON.parse(acceptedEvent(epic)[0]!.data)
+      .accept_decision_id as string;
+    expect(
+      (
+        await result(
+          {
+            epic,
+            accept_decision_id,
+            ok: false,
+            step: 'promote',
+            log_tail: 'termination_unconfirmed',
+          },
+          { 'x-docket-host-capability': CAPABILITY },
+        )
+      ).status,
+    ).toBe(200);
+    const detail = h.server.runtime.services.views.itemDetail(
+      readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()),
+      { id: epic },
+    );
+    const problem = (detail.problems ?? []).find((row) => row.kind === 'promote_failed');
+    expect(problem?.explanation?.what).toContain('termination could not be confirmed');
+    expect(problem?.explanation?.fix).toContain('host process');
+  });
+
+  it('clears an older failure problem when a newer owner-reviewed attempt exists', async () => {
+    const { epic, reviewId } = await fixture();
+    expect(
+      (
+        await ownerPost(`/api/review/${epic}/decisions`, {
+          round: 1,
+          verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+        })
+      ).status,
+    ).toBe(200);
+    const oldDecision = JSON.parse(acceptedEvent(epic)[0]!.data).accept_decision_id as string;
+    expect(
+      (
+        await result(
+          { epic, accept_decision_id: oldDecision, ok: false, step: 'promote', log_tail: 'exit_1' },
+          { 'x-docket-host-capability': CAPABILITY },
+        )
+      ).status,
+    ).toBe(200);
+    const problems = () =>
+      (
+        h.server.runtime.services.views.needsYou(
+          readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()),
+          { scope: 'RCP' },
+        ).handled_by_others ?? []
+      ).filter((problem) => problem.kind === 'promote_failed');
+    expect(problems()).toHaveLength(1);
+    const newDecision = 'rd_01M935TESTNEWDECISION0000000';
+    const newPacket = 'pkt_01M935TESTNEWPACKET000000';
+    const when = '2026-11-06T12:00:00.000Z';
+    sql()
+      .prepare(
+        "INSERT INTO packets (id,item_id,round,content_hash,created_by,state,version,created_at,updated_at) VALUES (?,?,2,?,'producer','decided',1,?,?)",
+      )
+      .run(newPacket, epic, 'b'.repeat(64), when, when);
+    sql()
+      .prepare(
+        "INSERT INTO review_decisions (id,packet_id,hr_item_id,kind,decided_at,created_at,updated_at) VALUES (?,?,?,'approve',?,?,?)",
+      )
+      .run(newDecision, newPacket, reviewId, when, when, when);
+    sql()
+      .prepare(
+        "INSERT INTO release_promotions (id,epic_id,project_key,accept_decision_id,state,created_at,updated_at) VALUES (?,?,?,?,'running',?,?)",
+      )
+      .run('pro_01M935TESTNEWATTEMPT0000', epic, 'RCP', newDecision, when, when);
+    expect(problems()).toHaveLength(0);
+  });
+
+  it('undo and project deletion remove their promotion rows', async () => {
+    const { epic, reviewId } = await fixture();
+    const accepted = await ownerPost(`/api/review/${epic}/decisions`, {
+      round: 1,
+      verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+    });
+    const mutation = ((await accepted.json()) as { mutation_id: string }).mutation_id;
+    expect((await ownerPost(`/api/mutations/${mutation}/undo`, {})).status).toBe(200);
+    expect(
+      sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE epic_id = ?').get(epic),
+    ).toEqual({ n: 0 });
+    const deleted = await ownerRequest('/api/projects/RCP', { confirm_key: 'RCP' }, 'DELETE');
+    expect(deleted.status).toBe(200);
+    expect(
+      sql()
+        .prepare('SELECT count(*) AS n FROM release_promotions WHERE project_key = ?')
+        .get('RCP'),
+    ).toEqual({ n: 0 });
+  });
+
+  it('a Jira-imported epic has no promotion attempt or promotion problem', () => {
+    const plan = mapSnapshot({
+      site: 'https://jira.example.test',
+      project: { key: 'JX', name: 'Imported release fixture' },
+      fields: [],
+      issues: [
+        {
+          id: '1',
+          key: 'JX-1',
+          fields: {
+            summary: 'Imported epic',
+            issuetype: { name: 'Epic' },
+            status: { name: 'To Do', statusCategory: { key: 'new' } },
+          },
+        },
+      ],
+      comments: {},
+    });
+    h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'test.jira-import', args: {} },
+      (w) =>
+        commitPlan(w, {
+          import_id: 'imp_dkt262',
+          site: 'https://jira.example.test',
+          plan,
+          report: buildReport(plan),
+          target: { kind: 'new', key: 'JX', name: 'Imported release fixture' },
+          docsDir: h.server.runtime.config.paths.docs,
+          documents: h.server.runtime.services.documents,
+          known: [],
+        }),
+    );
+    expect(
+      sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE project_key = ?').get('JX'),
+    ).toEqual({ n: 0 });
+    expect(fact('JX-1')).toMatchObject({
+      promote_running: false,
+      promote_failed: false,
+      smoke_passed: false,
+    });
+    expect(
+      (
+        h.server.runtime.services.views.needsYou(
+          readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()),
+          { scope: 'JX' },
+        ).handled_by_others ?? []
+      ).filter((problem) => problem.kind === 'promote_failed'),
+    ).toEqual([]);
+  });
+
+  it('uses indexed receipt and fact reads without scanning items or events', async () => {
+    const { epic, reviewId } = await fixture();
+    expect(
+      (
+        await ownerPost(`/api/review/${epic}/decisions`, {
+          round: 1,
+          verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+        })
+      ).status,
+    ).toBe(200);
+    const accepted = sql()
+      .prepare("SELECT data FROM events WHERE item_id = ? AND type = 'epic.release_accepted'")
+      .get(epic) as { data: string };
+    const decision = JSON.parse(accepted.data).accept_decision_id;
+    for (const [query, args] of [
+      [
+        'SELECT * FROM release_promotions WHERE epic_id = ? AND accept_decision_id = ?',
+        [epic, decision],
+      ],
+      [
+        'SELECT r.state FROM release_promotions r JOIN review_decisions d ON d.id = r.accept_decision_id WHERE r.epic_id = ? AND d.packet_id = ? LIMIT 1',
+        [
+          epic,
+          (
+            sql().prepare('SELECT packet_id FROM review_decisions WHERE id = ?').get(decision) as {
+              packet_id: string;
+            }
+          ).packet_id,
+        ],
+      ],
+      ["SELECT r.epic_id FROM release_promotions r WHERE r.state = 'failed'", []],
+      [
+        "SELECT r.epic_id FROM release_promotions r WHERE r.state = 'failed' AND NOT EXISTS (SELECT 1 FROM release_promotions newer WHERE newer.epic_id = r.epic_id AND (newer.created_at > r.created_at OR (newer.created_at = r.created_at AND newer.id > r.id)))",
+        [],
+      ],
+    ] as const) {
+      const details = sql()
+        .prepare(`EXPLAIN QUERY PLAN ${query}`)
+        .all(...args) as { detail: string }[];
+      expect(details.filter((row) => /\bSCAN (?:items|events)\b/i.test(row.detail))).toEqual([]);
+      expect(
+        details.some((row) =>
+          /SEARCH.*(?:release_promotions_accept|release_promotions_state_project)/i.test(
+            row.detail,
+          ),
+        ),
+      ).toBe(true);
+    }
+  });
+});
