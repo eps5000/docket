@@ -671,6 +671,14 @@ export const itemDetailResponse = jsonResponse({
    * recorded on the epic and how many tickets are Ready.
    */
   epic_planning: epicPlanningSchema.optional(),
+  /** The latest submitted planning set, including exact pinned versions. */
+  planning_set: z
+    .object({
+      documents: z.array(z.object({ name: z.string(), document_version_id: z.string() })),
+      approved: z.boolean(),
+      current: z.boolean(),
+    })
+    .optional(),
   /** Decision 67 (on an epic): its Release, and the open tickets and bugs that hold it. */
   release: releaseDetailSchema.optional(),
   /**

@@ -15,6 +15,7 @@ import { ChecklistTab } from './ChecklistTab';
 import { DependenciesTab } from './DependenciesTab';
 import { DetailsTab } from './DetailsTab';
 import { EpicMapTab } from './EpicMapTab';
+import { EpicPlanning } from './EpicPlanning';
 import { EpicReleaseTab } from './EpicReleaseTab';
 import { ItemBanners } from './ItemBanners';
 import { ItemHeader } from './ItemHeader';
@@ -24,14 +25,21 @@ import '../screens.css';
 export type ItemKind = 'ticket' | 'epic';
 
 const TICKET_TABS: readonly ItemTab[] = ['details', 'checklist', 'deps', 'activity'];
-const EPIC_TABS: readonly ItemTab[] = ['details', 'checklist', 'map', 'release', 'activity'];
+const EPIC_TABS: readonly ItemTab[] = [
+  'details',
+  'planning',
+  'checklist',
+  'map',
+  'release',
+  'activity',
+];
 
 /**
  * The view tab to show: the URL's, else the tab you last used for this item,
- * else Details. `deps` and `map` swap between tickets and epics (UI_SPEC §6.3).
+ * else Map for an epic and Details for a ticket. `deps` and `map` swap.
  */
 export function resolveTab(kind: ItemKind, fromUrl: string | null, remembered?: ItemTab): ItemTab {
-  const wanted = (fromUrl ?? remembered ?? 'details') as ItemTab;
+  const wanted = (fromUrl ?? remembered ?? (kind === 'epic' ? 'map' : 'details')) as ItemTab;
   if (kind === 'epic' && wanted === 'deps') return 'map';
   if (kind === 'ticket' && wanted === 'map') return 'deps';
   return (kind === 'epic' ? EPIC_TABS : TICKET_TABS).includes(wanted) ? wanted : 'details';
@@ -57,6 +65,9 @@ export function itemTabs(
   const conflict = data ? claimConflict(data) : null;
   const tabs: ViewTab<ItemTab>[] = [
     { key: 'details', label: 'Details', hint: 'What this is: outcome, documents, dates' },
+    ...(kind === 'epic'
+      ? [{ key: 'planning' as const, label: 'Planning', hint: 'Planning loop and approved set' }]
+      : []),
     {
       key: 'checklist',
       label: 'Checklist',
@@ -200,6 +211,8 @@ function TabBody({ tab, kind, data }: { tab: ItemTab; kind: ItemKind; data: Item
   switch (tab) {
     case 'details':
       return <DetailsTab kind={kind} data={data} />;
+    case 'planning':
+      return kind === 'epic' ? <EpicPlanning data={data} /> : null;
     case 'checklist':
       return <ChecklistTab kind={kind} data={data} />;
     case 'deps':

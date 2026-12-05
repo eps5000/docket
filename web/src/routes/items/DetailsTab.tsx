@@ -4,7 +4,6 @@ import { BriefSection } from './details/BriefSection';
 import { DatesSection } from './details/DatesSection';
 import { DecisionsSection } from './details/DecisionsSection';
 import { DocumentsSection } from './details/DocumentsSection';
-import { EpicPlanning } from './EpicPlanning';
 import { EpicTicketsSection } from './details/EpicTicketsSection';
 import { EpicSharedChangesSection } from './details/EpicSharedChangesSection';
 import { GitHubSection } from './details/GitHubSection';
@@ -24,7 +23,6 @@ export function DetailsTab({ kind, data }: { kind: ItemKind; data: ItemDetailRes
   if (kind === 'epic') {
     return (
       <div className="stack1">
-        <EpicPlanning data={data} />
         <BriefSection data={data} />
         <DecisionsSection data={data} kind={kind} />
         <EpicSharedChangesSection data={data} />

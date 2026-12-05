@@ -35,6 +35,7 @@ import { readdirSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { shadowProblems } from './workflow/shadow.js';
 import { pageWorkflowStates } from './workflow/page-states.js';
+import { planningApprovalFacts } from './workflow/planning-approval.js';
 import {
   END_REASON_LABELS,
   activityRowSchema,
@@ -2578,9 +2579,19 @@ export function createViewsService(
       const releaseHold = releaseHoldOf(r.db, row);
       // DKT-153: the epic's Planning section.
       const planning = epicPlanningOf(r.db, row);
+      const planningSet = row.type === 'Epic' ? planningApprovalFacts(r.db, row.id) : null;
+      const pageStates = pageWorkflowStates(
+        r.db,
+        [...childIds, ...outside.map((other) => other.id)],
+        r.now,
+        deps.config,
+      );
       return {
         item,
-        children,
+        children: children.map((child) => ({
+          ...child,
+          workflow_state: pageStates.get(child.id),
+        })),
         decisions,
         plan_history,
         activity,
@@ -2592,7 +2603,10 @@ export function createViewsService(
         notes_unread: notes.n,
         label_briefs,
         links,
-        outside,
+        outside: outside.map((other) => ({
+          ...other,
+          workflow_state: pageStates.get(other.id),
+        })),
         run_instructions: runInstructions(r.db, row.id),
         // Decision 37: the item's open problems for its banner, and proposals about the item.
         problems: itemProblemsOf(problemSet(r, row.project_key).all, row.id),
@@ -2610,6 +2624,15 @@ export function createViewsService(
         ...(epicAdded ? { epic_midflight: epicAdded } : {}),
         ...(showPostmortem ? { epic_postmortem: postmortem } : {}),
         ...(planning ? { epic_planning: planning } : {}),
+        ...(planningSet?.documents.length
+          ? {
+              planning_set: {
+                documents: planningSet.documents,
+                approved: planningSet.planning_set_approved,
+                current: planningSet.approval_current,
+              },
+            }
+          : {}),
         ...(release ? { release } : {}),
         ...(epicRelease ? { epic_release: epicRelease } : {}),
         ...(releaseHold ? { release_hold: releaseHold } : {}),

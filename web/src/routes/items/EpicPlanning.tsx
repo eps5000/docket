@@ -9,6 +9,7 @@ import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { formatAge, isoTitle } from '../../lib/format';
 import { runOwnerMutation, showToast } from '../../lib/undo';
+import { useSteer } from '../shared/steer';
 import { DocumentList } from './details/DocumentsSection';
 
 const STEP_WORDS: Record<Planning['steps'][number]['state'], string> = {
@@ -199,15 +200,37 @@ function WithdrawButton({ data }: { data: ItemDetailResponse }) {
 function PlanningBody({ data, planning }: { data: ItemDetailResponse; planning: Planning }) {
   const docs = data.item.documents.filter((d) => d.kind === 'planning');
   const steps = planning.steps;
+  const approvalForm =
+    data.question_form?.form?.kind === 'approve_planning_set' ? data.question_form : null;
+  const approvalQuestion =
+    approvalForm && data.item.open_question?.answer == null ? data.item.open_question : null;
+  const pinned =
+    approvalForm?.form?.kind === 'approve_planning_set'
+      ? approvalForm.form.documents
+      : (data.planning_set?.documents ?? []);
+  const approveOption = approvalForm?.options.find(
+    (option) => option.label === 'Approve planning set',
+  );
+  const steer = useSteer(data.item.id);
+  const [approving, setApproving] = useState(false);
+  const approve = async () => {
+    if (!approvalQuestion || !approveOption || approving) return;
+    setApproving(true);
+    try {
+      await steer(
+        () =>
+          apiClient['items.answer']({
+            params: { id: data.item.id },
+            body: { question_id: approvalQuestion.id, option: approveOption.label },
+          }),
+        `Approved ${data.item.id}'s planning set.`,
+      );
+    } finally {
+      setApproving(false);
+    }
+  };
   return (
     <>
-      {planning.planning_substatus && (
-        <p className="src" data-planning-substatus="">
-          <b>Planning: {planning.planning_substatus.stage.replaceAll('_', ' ')}</b>
-          {' · '}Next: {planning.planning_substatus.next_owner} ·{' '}
-          {planning.planning_substatus.next_action}
-        </p>
-      )}
       <h4 className="epicplan-h">Planning documents</h4>
       {docs.length > 0 ? (
         <DocumentList docs={docs} />
@@ -217,15 +240,53 @@ function PlanningBody({ data, planning }: { data: ItemDetailResponse; planning: 
         </p>
       )}
       <h4 className="epicplan-h">Planning steps</h4>
+      <p className="src">Clarify ⇄ Explore / prototype ⇄ Spec + plan</p>
       <ol className="epicplan-steps" data-planning-steps="">
         {steps.map((s) => (
           <li key={s.key} data-planning-step={s.key} data-step-state={s.state}>
             <span className="src">{STEP_WORDS[s.state]}:</span> <b>{s.title}</b>
             <span className="src"> · {s.reason ?? s.evidence}</span>
             {s.by && <span className="src"> · {s.by} working</span>}
+            {s.key === 'clarified_spec' && (
+              <div className="src" data-planning-loop="">
+                Explore / prototype
+              </div>
+            )}
           </li>
         ))}
       </ol>
+      <h4 className="epicplan-h">Planning set</h4>
+      {pinned.length ? (
+        <>
+          <ul className="epicplan-pins" aria-label="Pinned planning versions">
+            {pinned.map((doc) => (
+              <li key={doc.name}>
+                <a
+                  href={`/api/documents/${encodeURIComponent(doc.document_version_id)}/content`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {doc.name} · {doc.document_version_id}
+                </a>
+              </li>
+            ))}
+          </ul>
+          {data.planning_set?.approved && (
+            <p className="src">
+              {data.planning_set.current
+                ? 'Approved set'
+                : 'Approved set changed; re-approval needed'}
+            </p>
+          )}
+          {approvalQuestion && approveOption && (
+            <Button size="sm" variant="primary" disabled={approving} onClick={() => void approve()}>
+              Approve set
+            </Button>
+          )}
+        </>
+      ) : (
+        <p className="src">No planning set submitted yet.</p>
+      )}
     </>
   );
 }

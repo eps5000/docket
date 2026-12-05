@@ -92,4 +92,28 @@ describe('DKT-247 owner surfaces', () => {
     expect(routed.length).toBeGreaterThan(0);
     expect(routed.every((row) => row.workflow_state?.substatus)).toBe(true);
   });
+
+  it('returns an epic planning set with its pinned document versions', () => {
+    const sql = h.server.runtime.db.sqlite;
+    const now = h.server.runtime.clock().toISOString();
+    sql
+      .prepare(
+        `INSERT INTO planning_approvals
+         (id, epic_id, kind, documents_json, created_at, updated_at)
+         VALUES ('pap_surface', 'RCP-1', 'set', ?, ?, ?)`,
+      )
+      .run(
+        JSON.stringify([
+          { name: 'spec.md', document_version_id: 'dv_spec1' },
+          { name: 'plan.md', document_version_id: 'dv_plan2' },
+        ]),
+        now,
+        now,
+      );
+    const detail = h.server.runtime.services.views.itemDetail(read(), { id: 'RCP-1' });
+    expect(detail.planning_set?.documents).toEqual([
+      { name: 'spec.md', document_version_id: 'dv_spec1' },
+      { name: 'plan.md', document_version_id: 'dv_plan2' },
+    ]);
+  });
 });
