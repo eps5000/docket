@@ -29,8 +29,8 @@ const owner = (id: string, status: 'ready') =>
   h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
     h.server.runtime.services.items.setStatus(w, { id, status }),
   );
-const create = async (type: string, extra: Record<string, unknown> = {}) =>
-  (
+const create = async (type: string, extra: Record<string, unknown> = {}) => {
+  const id = (
     expectOk(
       await h.call('create_item', {
         project: 'RCP',
@@ -44,6 +44,10 @@ const create = async (type: string, extra: Record<string, unknown> = {}) =>
       }),
     ).structured.item as { id: string }
   ).id;
+  if (type === 'Epic')
+    sql().prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)').run(id);
+  return id;
+};
 
 describe('DKT-188 fixed epic planning', () => {
   it('keeps one independent pass current while each ticket moves to Ready', async () => {

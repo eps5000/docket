@@ -2053,6 +2053,13 @@ export const workflow_grandfathered = sqliteTable('workflow_grandfathered', {
     .references(() => items.id, { onDelete: 'cascade' }),
 });
 
+/** Epics already in Planning or later at the DKT-258 cutover retain DKT-188 steps. */
+export const planning_approval_legacy_epics = sqliteTable('planning_approval_legacy_epics', {
+  epic_id: text('epic_id')
+    .primaryKey()
+    .references(() => items.id, { onDelete: 'cascade' }),
+});
+
 export const workflow_shadow_mismatches = sqliteTable(
   'workflow_shadow_mismatches',
   {
@@ -2079,6 +2086,42 @@ export const workflow_event_summary = sqliteTable('workflow_event_summary', {
   last_planning_change_seq: integer('last_planning_change_seq').notNull().default(0),
   last_shape_change_seq: integer('last_shape_change_seq').notNull().default(0),
 });
+
+/** Owner-confirmed outcomes and exact-version planning-set approvals (DKT-258). */
+export const planning_approvals = sqliteTable(
+  'planning_approvals',
+  {
+    id: id(),
+    epic_id: text('epic_id')
+      .notNull()
+      .references(() => items.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['outcomes', 'set'] }).notNull(),
+    /** The question that submitted the record; null only on imported history. */
+    question_id: text('question_id').references(() => questions.id, { onDelete: 'set null' }),
+    /** `[{name, document_version_id}]`; empty for outcome confirmation. */
+    documents_json: text('documents_json', { mode: 'json' }).notNull(),
+    decision_id: text('decision_id').references(() => decision_records.id, {
+      onDelete: 'set null',
+    }),
+    approved_at: text('approved_at'),
+    invalidated_at: text('invalidated_at'),
+    invalidated_reason: text('invalidated_reason'),
+    ...timestamps,
+  },
+  (t) => [
+    index('planning_approvals_epic_kind_current').on(t.epic_id, t.kind, t.invalidated_at),
+    index('planning_approvals_latest_kind').on(t.epic_id, t.kind, t.created_at, t.id),
+    index('planning_approvals_latest_approved_set')
+      .on(t.epic_id, t.created_at, t.id)
+      .where(sql`kind = 'set' AND approved_at IS NOT NULL`),
+    uniqueIndex('planning_approvals_question').on(t.question_id),
+    check('planning_approvals_kind', oneOf('kind', ['outcomes', 'set'])),
+    check(
+      'planning_approvals_documents',
+      sql.raw(`json_valid("documents_json") AND json_type("documents_json") = 'array'`),
+    ),
+  ],
+);
 
 export const idempotency = sqliteTable(
   'idempotency',

@@ -264,6 +264,7 @@ describe('DKT-247 read-only workflow engine', () => {
     const db = h.server.runtime.db;
     const now = h.server.runtime.clock().toISOString();
     db.sqlite.prepare("UPDATE items SET status = 'planning' WHERE id = ?").run(epic);
+    db.sqlite.prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)').run(epic);
     const shaped = (
       expectOk(
         await h.call('create_item', {

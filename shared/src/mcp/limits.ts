@@ -227,6 +227,7 @@ export const ID_PREFIXES = {
   document_version: 'dv_',
   packet: 'pkt_',
   decision: 'dec_',
+  planning_approval: 'pap_',
   resource: 'rsc_',
   agent_file_proposal: 'afp_',
   onboarding_session: 'onb_',

@@ -178,6 +178,45 @@ function QuestionDialog({
       <form id={formId} onSubmit={onSubmit}>
         <h3 className="q-head">Background</h3>
         <p className="q-text">{form.context}</p>
+        {form.form?.kind === 'confirm_outcomes' && (
+          <>
+            <h3 className="q-head">Outcomes to confirm</h3>
+            <p className="q-text">{form.form.outcomes}</p>
+          </>
+        )}
+        {form.form?.kind === 'approve_planning_set' && (
+          <>
+            <h3 className="q-head">Planning set</h3>
+            <ul className="q-text">
+              {form.form.documents.map((doc) => (
+                <li key={doc.name}>
+                  <a
+                    href={`/api/documents/${encodeURIComponent(doc.document_version_id)}/content`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {doc.name}
+                  </a>
+                </li>
+              ))}
+            </ul>
+            {form.form.diff && (
+              <>
+                <h3 className="q-head">Changed lines since your approval</h3>
+                <pre className="q-text q-diff">{form.form.diff}</pre>
+                <p className="q-text">
+                  {form.form.full_versions?.map((version) => (
+                    <span key={version.url}>
+                      <a href={version.url} target="_blank" rel="noreferrer">
+                        {version.name}
+                      </a>{' '}
+                    </span>
+                  ))}
+                </p>
+              </>
+            )}
+          </>
+        )}
         {/* Decision 58: the gaps Docket asks you to approve, one per line. */}
         {form.ready_with_gaps && (
           <>

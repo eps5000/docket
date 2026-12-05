@@ -1465,7 +1465,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
                 successor_session_id, successor_client, successor_reviewed_at,
                 text, created_at, answer, answered_at, answer_choice FROM questions
          WHERE item_id = ? AND withdrawn_at IS NULL AND (answered_at IS NULL OR read_by_agent_at IS NULL)
-         ORDER BY created_at DESC LIMIT 1`,
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
       )
       .get(row.id) as
       | {

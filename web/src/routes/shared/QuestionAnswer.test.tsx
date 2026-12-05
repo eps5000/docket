@@ -85,6 +85,31 @@ const open = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('the answer dialog', () => {
+  it('shows the re-approval changed lines and links both full versions', async () => {
+    const user = setup({
+      ...form,
+      form: {
+        kind: 'approve_planning_set',
+        documents: [
+          { name: 'spec.md', document_version_id: 'dv_current' },
+          { name: 'plan.md', document_version_id: 'dv_plan' },
+        ],
+        diff: 'spec.md:\n- Old rule\n+ New rule',
+        full_versions: [
+          { name: 'spec.md approved', url: '/api/documents/dv_approved/content' },
+          { name: 'spec.md current', url: '/api/documents/dv_current/content' },
+        ],
+      },
+    });
+    const dialog = within(await open(user));
+    expect(dialog.getByText(/Old rule/).textContent).toContain('New rule');
+    expect(dialog.getByRole('link', { name: 'spec.md approved' }).getAttribute('href')).toBe(
+      '/api/documents/dv_approved/content',
+    );
+    expect(dialog.getByRole('link', { name: 'spec.md current' }).getAttribute('href')).toBe(
+      '/api/documents/dv_current/content',
+    );
+  });
   it('shows the typed uncovered boundary before the owner sends an answer', async () => {
     const user = setup({
       ...form,

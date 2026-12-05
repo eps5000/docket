@@ -42,6 +42,35 @@ export const ownerGapSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
+export const planningFormInputSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('confirm_outcomes'),
+    outcomes: z.string().trim().min(1).max(4000),
+  }),
+  z.strictObject({
+    kind: z.literal('approve_planning_set'),
+    documents: z
+      .array(
+        z.strictObject({
+          name: z.string().trim().min(1).max(200),
+          document_version_id: z.string().regex(/^dv_[A-Za-z0-9]+$/),
+        }),
+      )
+      .min(2)
+      .max(50),
+  }),
+]);
+export type PlanningFormInput = z.infer<typeof planningFormInputSchema>;
+
+export const planningQuestionFormSchema = z.discriminatedUnion('kind', [
+  planningFormInputSchema.options[0],
+  planningFormInputSchema.options[1].extend({
+    diff: z.string().max(4000).optional(),
+    full_versions: z.array(z.object({ name: z.string(), url: z.string() })).optional(),
+  }),
+]);
+export type PlanningQuestionForm = z.infer<typeof planningQuestionFormSchema>;
+
 /** What the answer dialog shows. Absent on questions asked before decision 47. */
 export const questionFormSchema = z.object({
   context: z.string(),
@@ -62,6 +91,7 @@ export const questionFormSchema = z.object({
    */
   ready_with_gaps: z.object({ gaps: z.array(z.string()) }).optional(),
   gap: ownerGapSchema.optional(),
+  form: planningQuestionFormSchema.optional(),
 });
 export type QuestionForm = z.infer<typeof questionFormSchema>;
 

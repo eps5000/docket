@@ -40,6 +40,7 @@ import type {
 import { newId } from './ids.js';
 import { callerName, ms, requireItem } from './model.js';
 import type { WriteContext } from './write.js';
+import { invalidateOnDocumentChange } from './workflow/planning-approval.js';
 
 // ---- MIME types and previews (BUILD_SPEC §5.10) ----
 
@@ -268,6 +269,8 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
       path,
       created_by: who,
     });
+    if (t.item_id && (doc?.kind ?? input.kind) === 'planning')
+      invalidateOnDocumentChange(w, t.item_id, name, versionId);
     w.event({
       type: 'document.added',
       summary: `${who} added ${name} (v${versionNo}, ${input.size.toLocaleString('en-US')} bytes)`,

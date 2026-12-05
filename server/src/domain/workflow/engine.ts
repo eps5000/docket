@@ -11,6 +11,7 @@ import type { Db } from '../../db/client.js';
 import { activeLead, BlockIndex, requireItem } from '../model.js';
 import { definitionFor } from './definition-for.js';
 import { computeFacts, type FactSet, type TicketFactSnapshot } from './facts.js';
+import { planningOwnerWaits } from './planning-approval.js';
 import { stateSeqs, tokenFor } from './token.js';
 
 type Step = WorkflowDefinition['epic'][number] | WorkflowDefinition['ticket'][number];
@@ -123,7 +124,7 @@ export function evaluate(
   const item = opts.snapshot?.item ?? requireItem(db, itemId);
   const definition = opts.definition ?? definitionFor(db, item.project_key);
   const facts = opts.snapshot?.facts ?? computeFacts(db, itemId, now, { config: opts.config });
-  const owner_waits =
+  const question_waits =
     opts.snapshot?.owner_waits ??
     (
       db.sqlite
@@ -132,6 +133,10 @@ export function evaluate(
         )
         .get(itemId) as { n: number }
     ).n;
+  const owner_waits =
+    item.type === 'Epic'
+      ? Math.max(question_waits, planningOwnerWaits(db, itemId))
+      : question_waits;
   let state = evaluateFacts(itemId, item.type, item.status, facts, {
     definition,
     epic: !!item.epic_id,

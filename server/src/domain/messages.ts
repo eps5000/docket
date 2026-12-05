@@ -52,6 +52,11 @@ import type { Actor } from './write.js';
 import { choiceField, parseQuestionForm } from './question-form.js';
 import { onGapsAnswer } from './epic-readiness.js';
 import { settledQuestion } from './settled-question.js';
+import {
+  onPlanningAnswer,
+  preparePlanningForm,
+  recordPlanningQuestion,
+} from './workflow/planning-approval.js';
 
 interface QuestionRow {
   id: string;
@@ -459,6 +464,22 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       const askingRun = named ?? lead;
       const runId = askingRun?.id ?? null;
       const askingSessionId = w.actor.kind === 'agent' ? w.actor.session_id : null;
+      const planningForm = input.form
+        ? preparePlanningForm(w, deps.config.paths.docs, item.id, input.form)
+        : undefined;
+      if (planningForm) {
+        const accept =
+          planningForm.kind === 'confirm_outcomes' ? 'Confirm outcomes' : 'Approve planning set';
+        if (
+          input.options.length !== 2 ||
+          input.options[0]?.label !== accept ||
+          input.options[1]?.label !== 'Request changes'
+        )
+          throw new ToolError(
+            'validation',
+            `Use the ${accept} and Request changes options for this owner form.`,
+          );
+      }
       const grantVersions =
         input.gap.kind === 'action'
           ? applicableGrants({ db: w.db, actor: w.actor, now: w.now }, item.id)
@@ -505,7 +526,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       }
       const open = w.db.sqlite
         .prepare(
-          'SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC LIMIT 1',
+          'SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
         )
         .get(item.id) as QuestionRow | undefined;
       if (open) {
@@ -526,7 +547,9 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         const sameNonAction =
           input.gap.kind === 'non_action' &&
           open.text === input.question &&
-          JSON.stringify(oldGap) === JSON.stringify(input.gap);
+          JSON.stringify(oldGap) === JSON.stringify(input.gap) &&
+          JSON.stringify((oldForm as { form?: unknown } | null)?.form) ===
+            JSON.stringify(planningForm);
         if (
           open.run_id === runId &&
           (runId !== null ||
@@ -556,7 +579,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           { details: { question_id: unread.id } },
         );
       }
-      const settled = settledQuestion(w.db, deps, item, input.question);
+      const settled = planningForm ? null : settledQuestion(w.db, deps, item, input.question);
       if (settled) return { settled };
       // Reads and grant checks can resolve a call without storing a question.
       // A stored question needs either the authenticated run or the exact
@@ -589,8 +612,9 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         details: input.details ?? null,
         gap: input.gap,
         grant_versions: grantVersions,
+        ...(planningForm ? { form: planningForm } : {}),
       };
-      w.insert('questions', {
+      const questionInverse = w.insert('questions', {
         id,
         item_id: item.id,
         run_id: boundRunId,
@@ -604,6 +628,9 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         form: JSON.stringify(form),
         answer_choice: null,
       });
+      const planningInverse = planningForm
+        ? recordPlanningQuestion(w, item.id, id, planningForm)
+        : null;
       const run = boundRunId
         ? (w.get('runs', boundRunId) as { state: string } | undefined)
         : undefined;
@@ -615,6 +642,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         item_id: item.id,
         project_key: item.project_key,
         data: { question_id: id, run_id: boundRunId },
+        inverse: planningInverse ? [questionInverse, planningInverse] : undefined,
         objects: [
           { kind: 'question', id },
           ...(boundRunId ? [{ kind: 'run' as const, id: boundRunId }] : []),
@@ -652,6 +680,14 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         answer_choice: choice ? JSON.stringify(choice) : null,
         answered_at: w.now,
       });
+      const approvalInverses = onPlanningAnswer(
+        w,
+        deps,
+        item.id,
+        q.id,
+        parseQuestionForm(q.form)?.form,
+        choice,
+      );
       w.event({
         type: 'question.answered',
         summary: `You answered ${q.asked_by}'s question.`,
@@ -659,7 +695,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         project_key: item.project_key,
         data: { question_id: q.id, run_id: q.run_id },
         objects: [{ kind: 'question', id: q.id }],
-        inverse: [inverse],
+        inverse: [inverse, ...approvalInverses],
       });
       const askingRun = q.run_id ? getRun(w.db, q.run_id) : undefined;
       const coordinator = recordedCoordinator(askingRun);
