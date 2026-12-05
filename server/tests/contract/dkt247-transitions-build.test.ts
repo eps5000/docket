@@ -461,6 +461,31 @@ describe('DKT-266 Build writer', () => {
     });
   });
 
+  it('restores the prior pin when an owner return without a lead is undone', async () => {
+    const { ticket } = await readyBuild();
+    const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
+      .structured.run_id as string;
+    sql().prepare("UPDATE runs SET state = 'finished' WHERE id = ?").run(runId);
+    const owner = await ownerApi();
+    const version = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(ticket) as { version: number }
+    ).version;
+    const returned = await owner('POST', `/api/items/${ticket}/return-to-ready`, {
+      expected_version: version,
+    });
+    expect(returned.status).toBe(200);
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'ready',
+      status_pin: 'ready',
+    });
+    const undone = await owner('POST', `/api/mutations/${String(returned.body.mutation_id)}/undo`);
+    expect(undone.status, JSON.stringify(undone.body)).toBe(200);
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'progress',
+      status_pin: null,
+    });
+  });
+
   it('pins the owner choice when settling an idle Build ticket', async () => {
     const { ticket } = await readyBuild();
     const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
