@@ -2,6 +2,7 @@ import { RELEASE_DIRECT_CLEAR, ToolError } from '@docket/shared';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import type { ItemRow } from '../model.js';
+import { assertEpicTriaged } from '../midflight.js';
 import { releaseGates, releaseGatesError } from '../release.js';
 import { matches } from './engine.js';
 import { computeFacts } from './facts.js';
@@ -22,6 +23,9 @@ export function assertDefinitionReleaseClear(
     (to === 'review' || facts.release_checklist_complete)
   )
     return;
+  // Preserve the established triage refusal, including ticket types, while
+  // the definition remains the authority for whether Done is allowed.
+  if (to === 'done' && item.type === 'Epic') assertEpicTriaged(db, item);
   const failed = releaseGates(db, config, item, undefined, to);
   if (failed.length) throw releaseGatesError(item, failed, to);
   throw new ToolError(

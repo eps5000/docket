@@ -1,14 +1,52 @@
 /** DKT-265: evaluate a backup on a new, disposable Docker volume. */
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { isAbsolute, resolve } from 'node:path';
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:net';
 
 const PROTECTED = new Set(['docket', 'docket-dev', 'docket-data', 'docket-dev-data']);
 const REPORT = fileURLToPath(new URL('./report-workflow-copy.mjs', import.meta.url));
 const PROBE = fileURLToPath(new URL('./probe-cutover-events.mjs', import.meta.url));
+
+function canonicalOutputPath(output) {
+  let ancestor = resolve(output);
+  const missing = [];
+  while (!existsSync(ancestor)) {
+    // A dangling symlink may write into a different directory when opened.
+    try {
+      if (lstatSync(ancestor).isSymbolicLink())
+        throw new Error('Output path cannot contain a dangling symlink.');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    const parent = dirname(ancestor);
+    if (parent === ancestor) throw new Error('Output path has no existing parent.');
+    missing.unshift(basename(ancestor));
+    ancestor = parent;
+  }
+  return join(realpathSync(ancestor), ...missing);
+}
+
+function samePath(left, right) {
+  const normalize = (path) => (process.platform === 'win32' ? path.toLowerCase() : path);
+  return normalize(left) === normalize(right);
+}
+
+function withinPath(candidate, directory) {
+  const normalize = (path) => (process.platform === 'win32' ? path.toLowerCase() : path);
+  const path = normalize(candidate);
+  const parent = normalize(directory);
+  return path === parent || path.startsWith(`${parent}${sep}`);
+}
 
 function docker(args, timeout = 600_000) {
   return execFileSync('docker', args, {
@@ -52,16 +90,34 @@ function parseArgs(args) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_./:@-]*$/.test(image)) throw new Error('Invalid image reference.');
   const output = options['--output'];
   if (output && !isAbsolute(output)) throw new Error('Output path must be absolute.');
+  const realOutput = output && canonicalOutputPath(output);
   if (
     output &&
-    resolve(output)
-      .split(/[\\/]/)
-      .some((part) => PROTECTED.has(part.toLowerCase()))
+    [resolve(output), realOutput].some((path) =>
+      path.split(/[\\/]/).some((part) => PROTECTED.has(part.toLowerCase())),
+    )
   )
     throw new Error('Protected Docket output path refused.');
+  if (
+    realOutput &&
+    (samePath(realOutput, realBackup) || withinPath(realOutput, dirname(realBackup)))
+  )
+    throw new Error('Output path aliases or is inside the backup source directory.');
+  if (realOutput && existsSync(realOutput)) {
+    const outputStat = statSync(realOutput);
+    const backupStat = statSync(realBackup);
+    if (outputStat.dev === backupStat.dev && outputStat.ino === backupStat.ino)
+      throw new Error('Output path aliases the backup archive.');
+  }
   if (options['--probe'] && options['--probe'] !== 'true')
     throw new Error('--probe accepts only true.');
-  return { backup: realBackup, image, port, output, probe: options['--probe'] === 'true' };
+  return {
+    backup: realBackup,
+    image,
+    port,
+    output: realOutput,
+    probe: options['--probe'] === 'true',
+  };
 }
 
 async function portFree(port) {

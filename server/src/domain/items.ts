@@ -1033,13 +1033,18 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         status_pin_at: null,
         status_pin_by: null,
       });
+      // Clearing the pin explicitly hands a historical disagreement back to
+      // the engine. Keep the snapshot deletion in this event so Undo restores it.
+      const cutoverInverse = w.get('workflow_cutover_disagreements', item.id)
+        ? w.remove('workflow_cutover_disagreements', item.id)
+        : null;
       const seq = w.event({
         type: 'item.updated',
         summary: `You cleared the status pin on ${item.id}`,
         item_id: item.id,
         project_key: item.project_key,
         data: { fields: ['status_pin'] },
-        inverse: [inverse],
+        inverse: cutoverInverse ? [inverse, cutoverInverse] : [inverse],
       });
       applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
       return itemText(w, item.id);

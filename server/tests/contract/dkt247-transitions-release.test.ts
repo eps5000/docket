@@ -178,6 +178,66 @@ describe('DKT-267 Release writer', () => {
       sql().exec('ROLLBACK TO cutover_project_delete; RELEASE cutover_project_delete');
     }
   });
+  it('releases a pinned legacy disagreement to the engine and restores the pin and snapshot on undo', async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
+    const epic = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'Historical planning parent',
+          status: 'planning',
+          outcome_md: 'Plan the work.',
+          acceptance: ['Planning is recorded.'],
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const item = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Implementation',
+          title: 'Historical pinned ticket',
+          epic,
+          status: 'planning',
+          outcome_md: 'Keep the historical value until released.',
+          acceptance: ['Owner can hand it back to the engine.'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    sql()
+      .prepare(
+        "UPDATE items SET status = 'inbox', status_pin = 'inbox', status_pin_at = ?, status_pin_by = 'owner' WHERE id = ?",
+      )
+      .run(h.server.runtime.clock().toISOString(), item);
+    expect(state(item).status).toBe('planning');
+    sql().prepare("DELETE FROM workflow_meta WHERE key = 'cutover_disagreements_captured'").run();
+    captureCutoverDisagreements(
+      h.server.runtime.db,
+      h.server.runtime.config,
+      h.server.runtime.clock().toISOString(),
+    );
+    expect(keepsCutoverStatus(h.server.runtime.db, item, 'inbox')).toBe(true);
+    const owner = await ownerApi();
+    const cleared = await owner(`/api/items/${item}/status-pin`, undefined, 'DELETE');
+    expect(cleared.status).toBe(200);
+    expect(status(item)).toBe('planning');
+    expect(keepsCutoverStatus(h.server.runtime.db, item, 'inbox')).toBe(false);
+    expect(sql().prepare('SELECT status_pin FROM items WHERE id = ?').get(item)).toEqual({
+      status_pin: null,
+    });
+    const undone = await owner(`/api/mutations/${String(cleared.body.mutation_id)}/undo`, {});
+    expect(undone.status).toBe(200);
+    expect(status(item)).toBe('inbox');
+    expect(sql().prepare('SELECT status_pin FROM items WHERE id = ?').get(item)).toEqual({
+      status_pin: 'inbox',
+    });
+    expect(keepsCutoverStatus(h.server.runtime.db, item, 'inbox')).toBe(true);
+    trigger(item);
+    expect(status(item)).toBe('inbox');
+  });
   it('keeps a sent packet out of owner review while a new bug remains', async () => {
     const { epic, runId } = await releaseFixture();
     sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
@@ -225,6 +285,63 @@ describe('DKT-267 Release writer', () => {
       'done',
     );
     expect(gates.map((gate) => gate.gate)).not.toContain('postmortem_incomplete');
+  });
+  it('keeps the existing typed mid-flight epic-close refusal under definition writes', async () => {
+    const { epic, ticket, runId } = await releaseFixture();
+    const epicCreated = sql().prepare('SELECT created_at FROM items WHERE id = ?').get(epic) as {
+      created_at: string;
+    };
+    sql()
+      .prepare(
+        'INSERT INTO workflow_event_summary (item_id, first_progress_at) VALUES (?, ?) ON CONFLICT(item_id) DO UPDATE SET first_progress_at = excluded.first_progress_at',
+      )
+      .run(ticket, epicCreated.created_at);
+    const bug = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Bug',
+          title: 'Late crash',
+          epic,
+          status: 'planning',
+          outcome_md: 'Fix the crash.',
+          acceptance: ['Crash is fixed.'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const story = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Story',
+          title: 'Late behavior',
+          epic,
+          status: 'planning',
+          outcome_md: 'Build the behavior.',
+          acceptance: ['Behavior works.'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    expect([status(bug), status(story)]).toEqual(['inbox', 'inbox']);
+    const joinedAt = new Date(Date.parse(epicCreated.created_at) + 1000).toISOString();
+    sql()
+      .prepare(
+        'UPDATE workflow_event_summary SET last_join_at = ?, last_join_epic_id = ? WHERE item_id IN (?, ?)',
+      )
+      .run(joinedAt, epic, bug, story);
+    const refused = await h.call('set_status', {
+      id: epic,
+      status: 'done',
+      run_id: runId,
+    });
+    expect(refused.isError).toBe(true);
+    expect((refused.structuredContent as { code: string }).code).toBe('validation');
+    const refusalText = (refused.content[0] as { text: string }).text;
+    expect(refusalText).toContain(`Can't close epic ${epic}`);
+    expect(refusalText).toContain(`${bug} (bug)`);
+    expect(refusalText).toContain(`${story} (implementation)`);
   });
   it('keeps flag-off Release facts after a decided finding', async () => {
     await h.close();

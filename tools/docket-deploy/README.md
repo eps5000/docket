@@ -14,13 +14,15 @@ archive for independent review, then delete it when the ticket closes.
 
 ```powershell
 docker build -f docker/Dockerfile -t docket:dkt-copy-review .
-node tools/docket-deploy/restore-copy.mjs --backup C:\absolute\path\to\verified-backup.tar.gz --image docket:dkt-copy-review --port 7430 --output C:\absolute\path\to\workflow-report.json
-node tools/docket-deploy/restore-copy.mjs --backup C:\absolute\path\to\verified-backup.tar.gz --image docket:dkt-copy-review --port 7430 --output C:\absolute\path\to\workflow-probes.json --probe true
+node tools/docket-deploy/restore-copy.mjs --backup C:\backup-source\verified-backup.tar.gz --image docket:dkt-copy-review --port 7430 --output C:\report-output\workflow-report.json
+node tools/docket-deploy/restore-copy.mjs --backup C:\backup-source\verified-backup.tar.gz --image docket:dkt-copy-review --port 7430 --output C:\report-output\workflow-probes.json --probe true
 ```
 
 Choose a free port at or above 7430. The script refuses a relative or missing
 archive, a source path containing `docket`, `docket-dev` or their volume names,
-an occupied port, and any pre-existing disposable target identity. It creates
+an output path that aliases the archive or sits inside its source directory,
+an occupied port, and any pre-existing disposable target identity. Put the
+output in an existing directory separate from the backup. It creates
 one fresh `dkt-copy-*` volume; offline copy and restore run with `--network none`
 and the restore runs as uid 10001. The app binds only `127.0.0.1:<port>`.
 It reports every stored/computed status disagreement, evaluation error, and
@@ -33,7 +35,8 @@ historical disagreement category inside a rolled-back transaction on the
 disposable copy. It reports whether `applyTransitions` attempted a status move.
 The one-time cut-over snapshot captures disagreements at startup without
 changing their stored status; ordinary later events keep those statuses until
-an explicit manual status decision.
+an explicit manual status decision. Clearing an owner's pin explicitly releases
+the snapshot guard and lets the engine evaluate the item; Undo restores both.
 
 ```
 node tools/docket-deploy/docket-deploy.mjs deploy [--sha <commit>] [--own-run <run_id>] [--config <file>]
