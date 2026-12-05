@@ -8,6 +8,7 @@ import { createServer } from 'node:net';
 
 const PROTECTED = new Set(['docket', 'docket-dev', 'docket-data', 'docket-dev-data']);
 const REPORT = fileURLToPath(new URL('./report-workflow-copy.mjs', import.meta.url));
+const PROBE = fileURLToPath(new URL('./probe-cutover-events.mjs', import.meta.url));
 
 function docker(args, timeout = 600_000) {
   return execFileSync('docker', args, {
@@ -22,12 +23,12 @@ function parseArgs(args) {
   for (let i = 0; i < args.length; i += 2) {
     const key = args[i];
     if (
-      !['--backup', '--image', '--port', '--output'].includes(key) ||
+      !['--backup', '--image', '--port', '--output', '--probe'].includes(key) ||
       !args[i + 1] ||
       options[key]
     )
       throw new Error(
-        'Usage: node restore-copy.mjs --backup <absolute .tar.gz> --image <built image> --port <7430+> [--output <json file>]',
+        'Usage: node restore-copy.mjs --backup <absolute .tar.gz> --image <built image> --port <7430+> [--output <json file>] [--probe true]',
       );
     options[key] = args[i + 1];
   }
@@ -58,7 +59,9 @@ function parseArgs(args) {
       .some((part) => PROTECTED.has(part.toLowerCase()))
   )
     throw new Error('Protected Docket output path refused.');
-  return { backup: realBackup, image, port, output };
+  if (options['--probe'] && options['--probe'] !== 'true')
+    throw new Error('--probe accepts only true.');
+  return { backup: realBackup, image, port, output, probe: options['--probe'] === 'true' };
 }
 
 async function portFree(port) {
@@ -79,7 +82,7 @@ function verifyIdentity(name, volume) {
 }
 
 async function main() {
-  const { backup, image, port, output } = parseArgs(process.argv.slice(2));
+  const { backup, image, port, output, probe } = parseArgs(process.argv.slice(2));
   await portFree(port);
   docker(['image', 'inspect', image, '--format', '{{.Id}}']);
   const suffix = `${process.pid}-${randomBytes(4).toString('hex')}`;
@@ -174,8 +177,14 @@ async function main() {
     if (!ready) throw new Error('Disposable Docket did not become ready.');
     docker(['cp', REPORT, `${app}:/tmp/dkt-copy-report.mjs`]);
     const report = JSON.parse(docker(['exec', app, 'node', '/tmp/dkt-copy-report.mjs']));
+    let nextEventProbes;
+    if (probe) {
+      docker(['cp', PROBE, `${app}:/tmp/dkt-copy-probe.mjs`]);
+      nextEventProbes = JSON.parse(docker(['exec', app, 'node', '/tmp/dkt-copy-probe.mjs']));
+    }
     const result = {
       ...report,
+      ...(nextEventProbes ? { next_event_probes: nextEventProbes } : {}),
       backup_sha256: createHash('sha256').update(readFileSync(backup)).digest('hex'),
       image,
       port,

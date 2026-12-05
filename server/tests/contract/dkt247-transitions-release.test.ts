@@ -8,6 +8,10 @@ import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { legacyRelease } from '../release-helpers.js';
 import { releaseGates } from '../../src/domain/release.js';
 import * as transitions from '../../src/domain/workflow/transitions.js';
+import {
+  captureCutoverDisagreements,
+  keepsCutoverStatus,
+} from '../../src/domain/workflow/cutover.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -99,6 +103,81 @@ function trigger(id: string) {
 }
 
 describe('DKT-267 Release writer', () => {
+  it('keeps a pre-cutover status disagreement on an ordinary later event', async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
+    const epic = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'Historical parent',
+          status: 'planning',
+          outcome_md: 'Keep the earlier planning.',
+          acceptance: ['Planning stays visible.'],
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const item = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Implementation',
+          title: 'Historical draft',
+          epic,
+          status: 'planning',
+          outcome_md: 'Preserve the historical value.',
+          acceptance: ['Stored status remains visible.'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    sql().prepare("UPDATE items SET status = 'inbox' WHERE id = ?").run(item);
+    expect(state(item).status).toBe('planning');
+    sql().prepare("DELETE FROM workflow_meta WHERE key = 'cutover_disagreements_captured'").run();
+    expect(
+      captureCutoverDisagreements(
+        h.server.runtime.db,
+        h.server.runtime.config,
+        h.server.runtime.clock().toISOString(),
+      ),
+    ).toBeGreaterThan(0);
+    trigger(item);
+    expect(status(item)).toBe('inbox');
+    expect(state(item).flags.disagrees).toBe(true);
+    sql().prepare("UPDATE items SET status = 'planning' WHERE id = ?").run(item);
+    expect(keepsCutoverStatus(h.server.runtime.db, item, 'planning')).toBe(false);
+    sql().prepare("UPDATE items SET status = 'inbox' WHERE id = ?").run(item);
+    expect(keepsCutoverStatus(h.server.runtime.db, item, 'inbox')).toBe(true);
+    const importedLater = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Implementation',
+          epic,
+          title: 'Later imported work',
+          status: 'planning',
+          outcome_md: 'Added after cut-over.',
+          acceptance: ['Tracked.'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    expect(
+      sql()
+        .prepare('SELECT 1 FROM workflow_cutover_disagreements WHERE item_id = ?')
+        .get(importedLater),
+    ).toBeUndefined();
+    sql().exec('SAVEPOINT cutover_project_delete');
+    try {
+      sql().prepare("DELETE FROM projects WHERE key = 'RCP'").run();
+      expect(
+        sql().prepare('SELECT 1 FROM workflow_cutover_disagreements WHERE item_id = ?').get(item),
+      ).toBeUndefined();
+    } finally {
+      sql().exec('ROLLBACK TO cutover_project_delete; RELEASE cutover_project_delete');
+    }
+  });
   it('keeps a sent packet out of owner review while a new bug remains', async () => {
     const { epic, runId } = await releaseFixture();
     sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);

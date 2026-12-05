@@ -15,6 +15,7 @@ archive for independent review, then delete it when the ticket closes.
 ```powershell
 docker build -f docker/Dockerfile -t docket:dkt-copy-review .
 node tools/docket-deploy/restore-copy.mjs --backup C:\absolute\path\to\verified-backup.tar.gz --image docket:dkt-copy-review --port 7430 --output C:\absolute\path\to\workflow-report.json
+node tools/docket-deploy/restore-copy.mjs --backup C:\absolute\path\to\verified-backup.tar.gz --image docket:dkt-copy-review --port 7430 --output C:\absolute\path\to\workflow-probes.json --probe true
 ```
 
 Choose a free port at or above 7430. The script refuses a relative or missing
@@ -27,6 +28,12 @@ Ready-or-later epic check, then verifies the exact mounts and removes its
 container and volume even on failure. It never mounts or changes the `docket`
 or `docket-dev` containers or volumes. The output includes the archive SHA-256
 and image reference so an independent reviewer can reproduce it.
+The optional `--probe true` inserts one representative ordinary event for each
+historical disagreement category inside a rolled-back transaction on the
+disposable copy. It reports whether `applyTransitions` attempted a status move.
+The one-time cut-over snapshot captures disagreements at startup without
+changing their stored status; ordinary later events keep those statuses until
+an explicit manual status decision.
 
 ```
 node tools/docket-deploy/docket-deploy.mjs deploy [--sha <commit>] [--own-run <run_id>] [--config <file>]

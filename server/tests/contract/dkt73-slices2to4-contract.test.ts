@@ -68,7 +68,7 @@ describe('slices 2-4 codes, kinds, gates and events (MCP_SPEC §6)', () => {
   });
 
   it("the server instructions name the Workflow notes' Ready authority, not AGENTS.md", () => {
-    expect(SERVER_INSTRUCTIONS).toContain("the Workflow notes' Ready authority lets you");
+    expect(SERVER_INSTRUCTIONS).toContain("the Workflow notes' Ready authority permits it");
     expect(SERVER_INSTRUCTIONS).not.toContain('(AGENTS.md / CLAUDE.md) says you may');
   });
 

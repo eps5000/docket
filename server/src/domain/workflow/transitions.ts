@@ -7,6 +7,7 @@ import type { InverseOp } from '../write.js';
 import { evaluate } from './engine.js';
 import { withWorkflowStatusWrite } from './status-write-marker.js';
 import { midflightTicketOf } from '../midflight.js';
+import { keepsCutoverStatus } from './cutover.js';
 
 type Move = `${Status}->${Status}`;
 type Group = Config['engineWrites'][number];
@@ -110,6 +111,7 @@ export function applyTransitions(
     const item = requireItem(w.db, id);
     if (item.type === 'Release') continue;
     if (item.status_pin || item.status === 'canceled' || item.status === 'done') continue;
+    if (keepsCutoverStatus(w.db, id, item.status)) continue;
     const state = evaluate(w.db, id, now, {
       config,
       allow_release_reset:

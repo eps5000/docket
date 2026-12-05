@@ -43,13 +43,13 @@ const all = (...facts: FactExpr[]): FactExpr => ({ all: facts });
 const any = (...facts: FactExpr[]): FactExpr => ({ any: facts });
 const not = (fact: FactExpr): FactExpr => ({ not: fact });
 const always = all();
-export const RELEASE_ENTRY_CLEAR = all(
-  'all_build_tickets_done',
+export const RELEASE_DIRECT_CLEAR = all(
   'open_bugs_none',
   'midflight_reasons_set',
   'release_unsettled_none',
   'release_review_checklist_complete',
 );
+export const RELEASE_ENTRY_CLEAR = all('all_build_tickets_done', RELEASE_DIRECT_CLEAR);
 export const RELEASE_CLEAR = all(
   RELEASE_ENTRY_CLEAR,
   not('owner_scope_findings_open'),

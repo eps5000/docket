@@ -1,4 +1,4 @@
-import { RELEASE_ENTRY_CLEAR, ToolError } from '@docket/shared';
+import { RELEASE_DIRECT_CLEAR, ToolError } from '@docket/shared';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import type { ItemRow } from '../model.js';
@@ -16,7 +16,11 @@ export function assertDefinitionReleaseClear(
   to: 'review' | 'done',
 ): void {
   const facts = computeFacts(db, item.id, now, { config });
-  if (matches(RELEASE_ENTRY_CLEAR, facts) && (to === 'review' || facts.release_checklist_complete))
+  if (
+    matches(RELEASE_DIRECT_CLEAR, facts) &&
+    (to === 'done' || facts.all_build_tickets_done) &&
+    (to === 'review' || facts.release_checklist_complete)
+  )
     return;
   const failed = releaseGates(db, config, item, undefined, to);
   if (failed.length) throw releaseGatesError(item, failed, to);

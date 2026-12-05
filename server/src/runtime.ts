@@ -8,6 +8,7 @@ import { SERVER_INSTRUCTIONS } from '@docket/shared';
 import { OwnerSessions } from './api/session.js';
 import { SecretStore, loadConfig, type Config } from './config.js';
 import { migrateDb, openDb, type Db } from './db/client.js';
+import { captureCutoverDisagreements } from './domain/workflow/cutover.js';
 import { retireReleasePlaceholdersAtStart } from './domain/release-migration.js';
 import { ChangeWaiters } from './domain/change-wait.js';
 import type { Services } from './domain/contracts.js';
@@ -81,6 +82,7 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
   });
   // DKT-151 R7: untouched generated Release placeholders retire; their epics release on themselves.
   retireReleasePlaceholdersAtStart(write, log);
+  captureCutoverDisagreements(db, config, clock().toISOString());
 
   const callLog = new CallLog({ dir: config.paths.logs, clock });
   const services = createServices({ config, secrets, callLog, clock, log }, opts.services, () =>

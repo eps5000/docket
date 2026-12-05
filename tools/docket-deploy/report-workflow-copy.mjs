@@ -7,7 +7,11 @@ import { evaluate } from '/app/server/dist/domain/workflow/engine.js';
 const config = loadConfig();
 const db = openDb(config.paths.db);
 try {
-  const rows = db.sqlite.prepare('SELECT id, type, status FROM items ORDER BY id').all();
+  const rows = db.sqlite
+    .prepare(
+      'SELECT id, type, status, project_key, epic_id, status_pin, archived_at FROM items ORDER BY id',
+    )
+    .all();
   const now = new Date().toISOString();
   const failed = [];
   const diff = [];
@@ -22,6 +26,11 @@ try {
           stored: row.status,
           evaluated: state.status,
           step: state.substatus,
+          project: row.project_key,
+          epic_id: row.epic_id,
+          pinned: !!row.status_pin,
+          archived: !!row.archived_at,
+          grandfathered: state.flags.grandfathered,
         });
       if (row.type === 'Epic' && ['ready', 'progress', 'review', 'done'].includes(row.status))
         readyEpics.push({

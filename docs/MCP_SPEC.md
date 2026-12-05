@@ -37,7 +37,7 @@ Workflow: Inbox → Planning → Ready → In progress → Review → Done.
 - Claim a Planning item only when it has no parent epic; this hosts its planning work. Other work starts when Ready (search_items filter "ready_to_start") or sent back ("resumable"). Claim it first; if held, pick another.
 - Then call get_context: one call that gathers the item, the decisions you must follow, the epic and label briefs, blockers and planning docs. Start with budget "small" and widen only if needed.
 - Follow active decision records. Owner decisions are authoritative; to challenge one, use ask_owner. Record decisions other agents must follow with publish_decision.
-- Planning belongs to the owner. You may draft planning documents (put_document). For standalone tickets, move to Ready only when the Workflow notes' Ready authority lets you, after someone else's readiness check passes. Epic and child-ticket readiness follows their computed workflow.
+- Planning belongs to the owner. Draft planning documents (put_document). For standalone tickets, move to Ready only when the Workflow notes' Ready authority permits it and another agent's current check passes. Epic and child readiness is computed.
 - To change your instructions for a project, propose it with propose_agent_file_change; don't edit installed files directly.
 - To set up a new project or onboard a repo, call onboard_project and follow the guide it returns.
 - Your plan is the item's checklist, not new tickets: set_plan with one-line steps, update_step as you go. Split work into a new ticket only when a step needs its own blocker, owner or review.

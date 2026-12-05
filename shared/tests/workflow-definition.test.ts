@@ -214,6 +214,9 @@ describe('Docket default workflow definition', () => {
           'owner_bug_findings_since_packet',
           'epic_past_planning',
           'legacy_planning_cohort',
+          'release_unsettled_none',
+          'release_review_checklist_complete',
+          'release_checklist_complete',
         ].includes(name),
     );
     const winners = new Set<string>();
@@ -222,6 +225,9 @@ describe('Docket default workflow definition', () => {
     bitFor.set('owner_bug_findings_since_packet', bitFor.get('owner_bug_findings_open')!);
     bitFor.set('epic_past_planning', bitFor.get('grandfathered')!);
     bitFor.set('legacy_planning_cohort', bitFor.get('planning_set_submitted')!);
+    bitFor.set('release_unsettled_none', bitFor.get('open_bugs_none')!);
+    bitFor.set('release_review_checklist_complete', bitFor.get('open_bugs_none')!);
+    bitFor.set('release_checklist_complete', bitFor.get('open_bugs_none')!);
     const gates = DOCKET_DEFAULT.epic.map((step) => compile(step.when, bitFor));
     for (let mask = 0; mask < 2 ** names.length; mask++) {
       const index = gates.findIndex((gate) => gate(mask));
@@ -241,6 +247,10 @@ describe('Docket default workflow definition', () => {
       'postmortem_recorded',
       'resources_cleared',
       'grandfathered',
+      'all_build_tickets_done',
+      'release_unsettled_none',
+      'release_review_checklist_complete',
+      'release_checklist_complete',
     ]);
     const first = DOCKET_DEFAULT.epic.find((step) => matches(step.when, facts));
     expect(first?.substatus).toBe('promote_failed');

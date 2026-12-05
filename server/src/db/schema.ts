@@ -2107,6 +2107,16 @@ export const workflow_grandfathered = sqliteTable('workflow_grandfathered', {
     .references(() => items.id, { onDelete: 'cascade' }),
 });
 
+/** One-time cut-over snapshot. Historical disagreements stay visible but cannot
+ * be silently reconciled by an unrelated later event. */
+export const workflow_cutover_disagreements = sqliteTable('workflow_cutover_disagreements', {
+  item_id: text('item_id')
+    .primaryKey()
+    .references(() => items.id, { onDelete: 'cascade' }),
+  stored_status: text('stored_status').notNull(),
+  computed_status: text('computed_status').notNull(),
+});
+
 /** Epics already in Planning or later at the DKT-258 cutover retain DKT-188 steps. */
 export const planning_approval_legacy_epics = sqliteTable('planning_approval_legacy_epics', {
   epic_id: text('epic_id')
