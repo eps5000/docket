@@ -133,9 +133,6 @@ describe('DKT-247 workflow facts', () => {
   });
 
   it.each([
-    'scope_passed',
-    'scope_failed',
-    'owner_scope_answered',
     'promote_running',
     'promote_failed',
     'smoke_passed',
@@ -542,7 +539,7 @@ describe('DKT-247 workflow facts', () => {
     recordEvent(added, 'item.created', later);
     const after = facts(added);
     expect(after.added_mid_flight).toBe(true);
-    expect(flips(before, after)).toEqual(['added_mid_flight']);
+    expect(flips(before, after)).toEqual(['ticket_shaped', 'added_mid_flight']);
   });
 
   it('flips midflight_reasons_set when the new ticket gains its reason', async () => {

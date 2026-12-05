@@ -1,0 +1,214 @@
+import { ToolError, type ScopeReason } from '@docket/shared';
+import { newId } from '../ids.js';
+import { activeLead, ms, requireItem } from '../model.js';
+import type { WriteContext } from '../write.js';
+import type { ServiceDeps } from '../contracts.js';
+import { applyTransitions } from './transitions.js';
+import { onItemClosed } from '../shared-changes.js';
+
+/** A failed letter/spirit check has one current epic question, never one per retry. */
+export function openScopeQuestion(w: WriteContext, ticketId: string, reasons: ScopeReason[]): void {
+  const ticket = requireItem(w.db, ticketId);
+  if (!ticket.epic_id) throw new ToolError('conflict', 'The ticket is no longer in an epic.');
+  const epic = requireItem(w.db, ticket.epic_id);
+  const open = w.db.sqlite
+    .prepare(
+      `SELECT id, form FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL LIMIT 1`,
+    )
+    .get(epic.id) as { id: string; form: string | null } | undefined;
+  if (open) {
+    const current = open.form
+      ? (JSON.parse(open.form) as { scope_decision?: { ticket_id?: string } })
+      : {};
+    if (current.scope_decision?.ticket_id === ticketId) return;
+    return; // Keep the failed result; route its question when this one is answered.
+  }
+  const lead = activeLead(w.db, epic.id);
+  if (!lead)
+    throw new ToolError(
+      'conflict',
+      `${epic.id} needs its producer lead to route the scope answer.`,
+    );
+  const id = newId('q', ms(w.now));
+  const form = {
+    context: `${ticket.id} was added while ${epic.id} was being built and failed the approved scope test.`,
+    why_it_matters: 'Only the owner can change the approved deliverable.',
+    options: [
+      {
+        label: 'Add',
+        description: 'Include this ticket in the epic.',
+        consequences:
+          'The ticket becomes Ready and the next citing spec and plan versions are approved.',
+      },
+      {
+        label: 'Defer',
+        description: 'Move this ticket to later planning.',
+        consequences: 'The ticket leaves this epic and returns to Inbox.',
+      },
+      {
+        label: 'Drop',
+        description: 'Do not build this ticket.',
+        consequences: 'The ticket is canceled with your note as the reason.',
+      },
+    ],
+    recommendation_reason:
+      'The verifier found an approved scope boundary; the owner chooses whether to change it.',
+    details: null,
+    scope_decision: { ticket_id: ticketId, reasons },
+  };
+  const inverse = w.insert('questions', {
+    id,
+    item_id: epic.id,
+    run_id: lead.id,
+    asking_session_id: null,
+    asking_client: null,
+    text: `Should ${ticket.id} be added, deferred or dropped?`,
+    asked_by: 'Docket',
+    answer: null,
+    answered_at: null,
+    read_by_agent_at: null,
+    form: JSON.stringify(form),
+    answer_choice: null,
+    mid_epic_cause: 'planning_gap',
+  });
+  w.event({
+    type: 'question.asked',
+    summary: `Docket asks for a scope choice on ${ticket.id}`,
+    item_id: epic.id,
+    project_key: epic.project_key,
+    data: { question_id: id, ticket_id: ticket.id, mid_epic_cause: 'planning_gap' },
+    inverse: [inverse],
+    objects: [{ kind: 'question', id }],
+  });
+}
+
+/** One epic owner question is open at a time. Queue the oldest still-current scope failure. */
+export function openPendingScopeQuestion(w: WriteContext, epicId: string): void {
+  const open = w.db.sqlite
+    .prepare(
+      'SELECT 1 FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL LIMIT 1',
+    )
+    .get(epicId);
+  if (open) return;
+  const pending = w.db.sqlite
+    .prepare(
+      `SELECT s.item_id, s.reasons_json FROM scope_results s
+     JOIN items t ON t.id = s.item_id
+     LEFT JOIN workflow_event_summary f ON f.item_id = t.id
+     WHERE t.epic_id = ? AND s.id = (
+       SELECT latest.id FROM scope_results latest WHERE latest.item_id = t.id
+       ORDER BY latest.note_event_seq DESC LIMIT 1
+     ) AND s.result = 'fail' AND s.owner_choice IS NULL
+       AND s.note_event_seq > coalesce(f.last_shape_change_seq, 0)
+     ORDER BY s.note_event_seq LIMIT 1`,
+    )
+    .get(epicId) as { item_id: string; reasons_json: string } | undefined;
+  if (pending)
+    openScopeQuestion(w, pending.item_id, JSON.parse(pending.reasons_json) as ScopeReason[]);
+}
+
+/** Apply the owner's exact choice on the existing answer route. */
+export function onScopeAnswer(
+  w: WriteContext,
+  deps: ServiceDeps,
+  epicId: string,
+  questionId: string,
+  ticketId: string,
+  option: string | null,
+  note: string | null,
+  answerSeq: number,
+): void {
+  if (w.actor.kind !== 'owner')
+    throw new ToolError('forbidden', 'Only the owner can answer scope.');
+  const choice = option?.toLowerCase();
+  if (choice !== 'add' && choice !== 'defer' && choice !== 'drop')
+    throw new ToolError('validation', 'Pick Add, Defer or Drop for this scope question.');
+  if (choice === 'drop' && !note?.trim())
+    throw new ToolError('validation', 'Give a note explaining why the ticket is dropped.');
+  const ticket = requireItem(w.db, ticketId);
+  if (ticket.epic_id !== epicId)
+    throw new ToolError('conflict', 'The scope ticket moved to another epic. Reload the question.');
+  const result = w.db.sqlite
+    .prepare(
+      'SELECT id, result, owner_choice, note_event_seq FROM scope_results WHERE item_id = ? ORDER BY note_event_seq DESC LIMIT 1',
+    )
+    .get(ticketId) as
+    { id: string; result: string; owner_choice: string | null; note_event_seq: number } | undefined;
+  if (!result || result.result !== 'fail' || result.owner_choice)
+    throw new ToolError(
+      'conflict',
+      'The scope result changed. Verify this ticket again before answering.',
+    );
+  const shape = w.db.sqlite
+    .prepare('SELECT last_shape_change_seq AS seq FROM workflow_event_summary WHERE item_id = ?')
+    .get(ticketId) as { seq: number | null } | undefined;
+  if (result.note_event_seq <= (shape?.seq ?? 0))
+    throw new ToolError(
+      'conflict',
+      'The ticket changed after its scope check. Verify it again before answering.',
+    );
+  const decision = deps.services().decisions.publish(w, {
+    project: ticket.project_key,
+    scope: { kind: choice === 'add' ? 'epic' : 'item', id: choice === 'add' ? epicId : ticketId },
+    title: `Owner scope choice for ${ticketId}`,
+    decision: `Owner chose ${choice} for ${ticketId} after scope question ${questionId}.${note ? ` Reason: ${note}` : ''}`,
+  });
+  const inverse = w.update('scope_results', result.id, {
+    owner_choice: choice,
+    owner_decision_id: decision.id,
+  });
+  const approval =
+    choice === 'add'
+      ? (w.db.sqlite
+          .prepare(
+            `SELECT documents_json FROM planning_approvals WHERE epic_id = ? AND kind = 'set'
+     AND approved_at IS NOT NULL AND invalidated_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1`,
+          )
+          .get(epicId) as { documents_json: string } | undefined)
+      : undefined;
+  const approvalInverse = approval
+    ? w.insert('planning_approvals', {
+        id: newId('pap', ms(w.now)),
+        epic_id: epicId,
+        kind: 'set',
+        question_id: questionId,
+        documents_json: approval.documents_json,
+        decision_id: decision.id,
+        approved_at: w.now,
+        invalidated_at: null,
+        invalidated_reason: null,
+      })
+    : null;
+  w.event({
+    type: 'item.updated',
+    summary: `You chose ${choice} for ${ticketId}`,
+    item_id: ticketId,
+    project_key: ticket.project_key,
+    data: { scope_choice: choice, question_id: questionId, decision_id: decision.id },
+    inverse: approvalInverse ? [inverse, approvalInverse] : [inverse],
+  });
+  if (choice === 'add') {
+    applyTransitions(w, [ticketId], { event_seq: answerSeq }, w.now, deps.config);
+    return;
+  }
+  const set =
+    choice === 'defer'
+      ? { epic_id: null, status: 'inbox' }
+      : { status: 'canceled', closed_by: 'owner', closed_at: w.now };
+  const moved = w.update('items', ticketId, set);
+  w.event({
+    type: 'item.status_changed',
+    summary:
+      choice === 'defer' ? `You deferred ${ticketId} to Inbox` : `You dropped ${ticketId}: ${note}`,
+    item_id: ticketId,
+    project_key: ticket.project_key,
+    data: {
+      status: { old: ticket.status, new: set.status },
+      scope_choice: choice,
+      decision_id: decision.id,
+      reason: note,
+    },
+    inverse: [moved],
+  });
+  if (choice === 'drop') onItemClosed(w, ticketId, 'canceled');
+}

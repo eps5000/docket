@@ -5,6 +5,7 @@ import { onItemClosed } from '../shared-changes.js';
 import type { WriteContext } from '../write.js';
 import { evaluate } from './engine.js';
 import { withWorkflowStatusWrite } from './status-write-marker.js';
+import { midflightTicketOf } from '../midflight.js';
 
 type Move = `${Status}->${Status}`;
 type Group = Config['engineWrites'][number];
@@ -40,6 +41,21 @@ export function assertEngineOwnedStatusMove(
   )
     return;
   const move = `${item.status}->${to}` as Move;
+  if (
+    item.epic_id &&
+    midflightTicketOf(w.db, item) &&
+    (to === 'ready' || to === 'planning') &&
+    engineWrites(config, 'build')
+  ) {
+    const workflow_state = evaluate(w.db, itemId, w.now, { config });
+    throw new ToolError(
+      'engine_owned',
+      `The workflow engine owns ${itemId}'s move to ${to}. ${workflow_state.next_action ?? 'Read the current workflow state.'}`,
+      {
+        details: { next_action: workflow_state.next_action, workflow_state },
+      },
+    );
+  }
   const group: Group | null =
     item.type === 'Epic' && move === 'inbox->planning'
       ? 'planning'
@@ -85,13 +101,15 @@ export function applyTransitions(
     const from = item.status;
     if (to === from) continue;
     const group: Group =
-      (to === 'ready' && from !== 'progress') || to === 'planning'
-        ? 'planning'
-        : item.type !== 'Epic'
-          ? 'build'
-          : to === 'progress' && from === 'ready'
+      item.epic_id && midflightTicketOf(w.db, item) && (to === 'ready' || to === 'planning')
+        ? 'build'
+        : (to === 'ready' && from !== 'progress') || to === 'planning'
+          ? 'planning'
+          : item.type !== 'Epic'
             ? 'build'
-            : 'release';
+            : to === 'progress' && from === 'ready'
+              ? 'build'
+              : 'release';
     if (!engineWrites(config, group)) continue;
     const inverse = withWorkflowStatusWrite(w.db.sqlite, () =>
       w.update('items', id, { status: to }),

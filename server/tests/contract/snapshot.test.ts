@@ -322,7 +322,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
   ],
   add_note: [
     ['id', 'text'],
-    ['to', 'readiness', 'tickets'],
+    ['to', 'readiness', 'tickets', 'scope', 'scope_reasons'],
   ],
   put_document: [
     ['name', 'kind'],
@@ -351,7 +351,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
   get_review: [['id'], []],
   ask_owner: [
     ['id', 'question', 'context', 'why_it_matters', 'options', 'recommendation_reason', 'gap'],
-    ['details', 'form'],
+    ['details', 'form', 'mid_epic_cause'],
   ],
   ack_question_relay: [['question_id', 'coordinator', 'agent_label', 'dispatch_id'], []],
   record_question_relay_attempt: [['relay_id', 'attempt_key', 'dispatch_id'], []],

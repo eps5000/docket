@@ -92,6 +92,12 @@ export const questionFormSchema = z.object({
   ready_with_gaps: z.object({ gaps: z.array(z.string()) }).optional(),
   gap: ownerGapSchema.optional(),
   form: planningQuestionFormSchema.optional(),
+  scope_decision: z
+    .object({
+      ticket_id: z.string(),
+      reasons: z.array(z.enum(['letter', 'spirit', 'clarity', 'pain', 'liberties'])),
+    })
+    .optional(),
 });
 export type QuestionForm = z.infer<typeof questionFormSchema>;
 

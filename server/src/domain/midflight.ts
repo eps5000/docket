@@ -398,7 +398,7 @@ export function setMidflightReason(
   w: WriteContext,
   item: MidflightItemRow,
   input: { midflight_reason?: MidflightReason | undefined; midflight_note?: string | undefined },
-): void {
+): number | null {
   const owner = w.actor.kind === 'owner';
   const entry = midflightTicketOf(w.db, item);
   if (!entry) {
@@ -439,11 +439,11 @@ export function setMidflightReason(
     );
   }
   const was = entry!.reason ?? null;
-  if (item.midflight_reason === reason && item.midflight_note === note) return;
+  if (item.midflight_reason === reason && item.midflight_note === note) return null;
   const correction = owner && was !== null && was !== reason;
   const inverse = w.update('items', item.id, { midflight_reason: reason, midflight_note: note });
   const words = midflightReasonWords(reason!);
-  w.event({
+  return w.event({
     type: 'item.midflight_reason_set',
     summary: correction
       ? `You corrected ${item.id}'s mid-flight reason from ${midflightReasonWords(was!)} to ${words}: ${note}`

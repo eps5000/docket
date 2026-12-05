@@ -33,7 +33,8 @@ import type { Db } from '../db/client.js';
 import { normaliseLabel, sessionFingerprint } from './epic-producer.js';
 import { newId } from './ids.js';
 import { crossEpicTicketLinksForTicket } from './links.js';
-import { epicStartedAt } from './midflight.js';
+import { epicStartedAt, midflightTicketOf } from './midflight.js';
+import type { ScopeReason } from '@docket/shared';
 import { getRun, ms, requireItem, type ItemRow } from './model.js';
 import { resolveSwitches } from './workflow-switches.js';
 import { hasDeclared } from './shared-changes.js';
@@ -146,6 +147,78 @@ export function readinessTargets(
     assertDeclarations(w.db, tickets, item);
   }
   return { result: input.readiness, label: label.slice(0, 40), tickets };
+}
+
+/** Validate a T6 scope result independently of the ordinary readiness check. */
+export function scopeTarget(
+  w: WriteContext,
+  item: ItemRow,
+  input: { scope?: 'pass' | 'fail'; scope_reasons?: ScopeReason[] },
+): {
+  result: 'pass' | 'fail';
+  reasons: ScopeReason[];
+  label: string;
+  checkerSession: string;
+} | null {
+  if (!input.scope) {
+    if (input.scope_reasons !== undefined)
+      throw invalid('scope_reasons', 'scope_reasons needs scope: pass or fail.', 'scope missing');
+    return null;
+  }
+  if (!item.epic_id || !midflightTicketOf(w.db, item) || item.type === 'Bug')
+    throw invalid(
+      'scope',
+      'Scope results belong to non-Bug tickets added during Build.',
+      'not eligible',
+    );
+  const midflight = item as ItemRow & {
+    midflight_reason?: string | null;
+    midflight_note?: string | null;
+  };
+  if (!midflight.midflight_reason || !midflight.midflight_note)
+    throw invalid(
+      'scope',
+      'Record the mid-build triage reason and note before checking scope.',
+      'triage required',
+    );
+  const label = callerLabel(w.db, w.actor);
+  if (!label || !w.actor.session_id || w.actor.kind !== 'agent')
+    throw invalid(
+      'scope',
+      'An independent agent session and label are required for scope.',
+      'verifier required',
+    );
+  const creator = w.db.sqlite
+    .prepare(
+      `SELECT coalesce(e.label, (SELECT r.label FROM runs r WHERE r.id = e.run_id)) AS label,
+      json_extract(e.data, '$.creator_session') AS session
+     FROM events e WHERE e.item_id = ? AND e.type = 'item.created' ORDER BY e.seq LIMIT 1`,
+    )
+    .get(item.id) as { label: string | null; session: string | null } | undefined;
+  if (
+    creator &&
+    (normaliseLabel(creator.label ?? '') === normaliseLabel(label) ||
+      creator.session === sessionFingerprint(w.actor.session_id))
+  )
+    throw invalid('scope', 'The ticket creator cannot record its scope result.', 'same_actor');
+  const reasons = input.scope_reasons ?? [];
+  if (new Set(reasons).size !== reasons.length)
+    throw invalid('scope_reasons', 'Each scope reason appears once.', 'duplicate');
+  if (
+    input.scope === 'fail' &&
+    !reasons.some((reason) => reason === 'letter' || reason === 'spirit')
+  )
+    throw invalid(
+      'scope_reasons',
+      'A scope fail must identify a letter or spirit violation.',
+      'letter or spirit required',
+    );
+  return {
+    result: input.scope,
+    reasons,
+    label,
+    checkerSession: sessionFingerprint(w.actor.session_id),
+  };
 }
 
 /** Read only the named tickets (at most 100), never the events history. */
