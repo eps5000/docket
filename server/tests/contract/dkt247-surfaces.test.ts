@@ -70,10 +70,13 @@ describe('DKT-247 owner surfaces', () => {
     expect(full.plans.filter((detail) => /\bSCAN (?:items|events|i|e)\b/i.test(detail))).toEqual(
       [],
     );
-    if (process.env.DOCKET_READ_COST === '1')
+    if (process.env.DOCKET_READ_COST === '1') {
       console.info(
         `DKT-263 Work workflow page: 25 rows ${half.queries} queries; 50 rows ${full.queries} queries`,
       );
+      for (const detail of full.plans.filter((line) => /\b(items|events)\b/i.test(line)))
+        console.info(`DKT-263 EXPLAIN: ${detail}`);
+    }
   });
 
   it('supplies the engine state in batched Work rows', () => {
