@@ -6,6 +6,7 @@ import { computeFacts } from '../../src/domain/workflow/facts.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
+import { applyTransitions } from '../../src/domain/workflow/transitions.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -498,6 +499,51 @@ describe('DKT-266 Build writer', () => {
     expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
       status: 'progress',
       status_pin: 'progress',
+    });
+  });
+
+  it('leaves Release tickets for the Release writer when only Build is enabled', async () => {
+    const { ticket } = await readyBuild();
+    expectOk(
+      await h.call(
+        'set_checks',
+        {
+          id: ticket,
+          checks: [{ text: 'Merged proof', state: 'pass', evidence: 'Verified' }],
+        },
+        h.b,
+      ),
+    );
+    sql()
+      .prepare("UPDATE items SET type = 'Release', status = 'progress' WHERE id = ?")
+      .run(ticket);
+    const at = h.server.runtime.clock().toISOString();
+    sql()
+      .prepare(
+        `INSERT INTO github_prs
+      (id,repo,number,title,head_branch,state,ci,opened_at,remote_updated_at,created_at,updated_at)
+      VALUES ('example/repo#273','example/repo',273,'Release PR','dkt-266','merged','passed',?,?,?,?)`,
+      )
+      .run(at, at, at, at);
+    sql()
+      .prepare(
+        "INSERT INTO github_pr_links (id,pr_id,item_id,kind,created_at,updated_at) VALUES ('prlink273','example/repo#273',?,'primary',?,?)",
+      )
+      .run(ticket, at, at);
+    h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'release guard', args: {} },
+      (w) => {
+        const seq = w.event({
+          type: 'item.updated',
+          summary: 'Fact arrived',
+          item_id: ticket,
+          project_key: 'RCP',
+        });
+        applyTransitions(w, [ticket], { event_seq: seq }, w.now, h.server.runtime.config);
+      },
+    );
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'progress',
     });
   });
 
