@@ -17,9 +17,9 @@ afterEach(async () => {
 });
 
 const LABEL =
-  'workflow: Docket default 1.0 (RCP has no notes of its own; owner-only switches until the kit is approved)';
+  'workflow: Docket default 1.1 (RCP has no notes of its own; owner-only switches until the kit is approved)';
 const RULES =
-  'Docket default 1.0 (no notes of its own) · owner-only until the kit is approved · Ready by owner · solo off · epic run cap 4';
+  'Docket default 1.1 (no notes of its own) · owner-only until the kit is approved · Ready by owner · solo off · epic run cap 4';
 const LIMITS = { small: 1_000, medium: 3_000, large: 8_000 } as const;
 
 async function withDefaults() {
@@ -45,17 +45,17 @@ describe('get_context without notes (FR-202, FR-101)', () => {
       if (ctx.workflow) {
         expect(ctx.workflow).toMatchObject({
           source: 'default',
-          default_version: 'Docket default 1.0',
+          default_version: 'Docket default 1.1',
           version_no: 0,
         });
         expect(text).toContain(LABEL);
       } else {
         // Left out at this budget: the marker names the default, not a version 0.
-        expect(text).toContain('workflow notes Docket default 1.0');
+        expect(text).toContain('workflow notes Docket default 1.1');
       }
     }
     const { text } = expectOk(await harness.call('get_context', { id: 'RCP-12', budget: 'large' }));
-    expect(text).toContain(`${LABEL}\n  # Workflow (Docket default 1.0)`);
+    expect(text).toContain(`${LABEL}\n  # Workflow (Docket default 1.1)`);
   });
 
   it('the project’s own notes replace the default and its rules line', async () => {
@@ -77,7 +77,7 @@ describe('get_context without notes (FR-202, FR-101)', () => {
       /^Workflow notes v1 · Ready by producer/,
     );
     expect(text).toContain('workflow: RCP v1');
-    expect(text).not.toContain('Docket default 1.0 (RCP has no notes');
+    expect(text).not.toContain('Docket default 1.1 (RCP has no notes');
   });
 });
 
@@ -86,7 +86,7 @@ describe('get_digest (FR-202)', () => {
     const harness = await withDefaults();
     const { structured, text } = expectOk(await harness.call('get_digest', { project: 'RCP' }));
     const line =
-      "RCP has no Workflow notes; agents use Docket's default 1.0, with owner-only switches until the owner approves the kit (Problems)";
+      "RCP has no Workflow notes; agents use Docket's default 1.1, with owner-only switches until the owner approves the kit (Problems)";
     expect(structured.workflow).toBe(line);
     expect(text).toContain(`workflow: ${line}`);
   });

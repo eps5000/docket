@@ -18,8 +18,8 @@ import { WORKFLOW_STARTER, WorkflowNotes, workflowRules } from './WorkflowNotes'
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-const DEFAULT_10 = WORKFLOW_STARTER;
-const DEFAULT_11 = WORKFLOW_STARTER.replace('Docket default 1.0', 'Docket default 1.1').replace(
+const DEFAULT_10 = WORKFLOW_STARTER.replace('Docket default 1.1', 'Docket default 1.0');
+const DEFAULT_11 = WORKFLOW_STARTER.replace(
   '## Switches',
   '## Switches\n\nA line the default added in 1.1.',
 );

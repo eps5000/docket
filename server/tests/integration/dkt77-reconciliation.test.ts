@@ -98,7 +98,7 @@ describe('the ticket (FR-204)', () => {
       '- `.specify/memory/constitution.md` · constitution · 5.0.0\n- `docs/WORKFLOW.md` · workflow document',
     );
     expect(item.description_md).toContain(
-      '**Compared against:** Workflow notes Docket default 1.0, constitution starter 1.1.0.',
+      '**Compared against:** Workflow notes Docket default 1.1, constitution starter 1.1.0.',
     );
     expect(item.description_md).toContain('Source: onboarding onb_1');
     expect(item.description_md).not.toMatch(/<(Project|inventory|session id)>/);
