@@ -1579,7 +1579,9 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
         ...(r.changed_tickets ?? []).map((t) => `${t.id} ${t.title}: ${t.status}/${t.substatus}`),
       ].join('\n');
     const full = renderContext(r.context, { now });
-    return `${r.known_rejected ? `known_rejected: ${r.known_rejected}\n` : ''}${full}`;
+    if (!r.known_rejected) return full;
+    const [, ...body] = full.split('\n');
+    return `known_rejected: ${r.known_rejected}\n${r.context.item.id} ${r.context.item.title}\n${body.join('\n')}`;
   },
   dependency_subgraph: (r, a) => {
     const lines = [
