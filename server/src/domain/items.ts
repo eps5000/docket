@@ -24,6 +24,7 @@ import {
 } from '@docket/shared';
 import { evaluate } from './workflow/engine.js';
 import { applyTransitions, assertEngineOwnedStatusMove } from './workflow/transitions.js';
+import { legacyStatusWrite } from './workflow/legacy-status-write.js';
 import {
   type DeliveryReceipt,
   type In,
@@ -394,7 +395,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
   function cancelReleaseWith(w: WriteContext, epic: ItemRow, who: string): void {
     const release = releaseOf(w.db, epic.id);
     if (!release || release.status === 'done' || release.status === 'canceled') return;
-    w.update('items', release.id, { status: 'canceled' });
+    legacyStatusWrite(w, release.id, 'canceled');
     w.event({
       type: 'item.status_changed',
       summary: `${who} canceled ${release.id} with its epic ${epic.id}`,
@@ -872,7 +873,6 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         }
         // Decision 65: Ready ends any request to shape it.
         if (to === 'ready') Object.assign(set, clearShaping(w.db, before.id));
-        set.status = to;
         if (deps.config.engineWrites.length > 0) {
           set.status_pin = to;
           set.status_pin_at = w.now;
@@ -944,7 +944,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       if (input.postmortem !== undefined) setPostmortem(w, before, input.postmortem);
       // Nothing differs: no write and no event (the write path allows an explicit no-op).
       if (!edited && !move) return itemText(w, before.id);
-      inverse.push(w.update('items', before.id, set));
+      inverse.push(
+        move ? legacyStatusWrite(w, before.id, move.to, set) : w.update('items', before.id, set),
+      );
       if (edited) {
         const parts: string[] = [];
         if (texts.length > 0) parts.push(`edited the ${joinWords(texts)}`);
@@ -1254,7 +1256,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           });
         }
       }
-      const set: Record<string, unknown> = { status: to };
+      const set: Record<string, unknown> = {};
       // Decision 58: back in Planning, its known gaps need the owner's approval again.
       if (to === 'planning') Object.assign(set, clearApproval(w.db, item.id));
       // Decision 65: Ready ends any request to shape it.
@@ -1272,7 +1274,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         set.closed_at = null;
       }
       if (from === 'ready' && to === 'progress') startEpicForTicket(w, item, windows());
-      w.update('items', item.id, set);
+      legacyStatusWrite(w, item.id, to, set);
       w.event({
         type: 'item.status_changed',
         summary: `${who} moved ${item.id} from ${from} to ${to}${input.reason ? `: ${input.reason}` : ''}`,
@@ -1410,8 +1412,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         if (match.type === 'Epic') assertEpicPlanningReady(w, requireItem(w.db, match.id));
       }
       for (const id of ids) {
-        const inverse = w.update('items', id, {
-          status: 'ready',
+        const inverse = legacyStatusWrite(w, id, 'ready', {
           ...clearShaping(w.db, id),
           ...readySnapshot(w, id),
         });

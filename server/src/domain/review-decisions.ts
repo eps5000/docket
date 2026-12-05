@@ -56,7 +56,9 @@ import { linkedCodePacketAwaitsMerge } from './review-merge.js';
 import { designHold } from './design-review.js';
 import { openPartialExit } from './exit-reports.js';
 import { onItemClosed } from './shared-changes.js';
-import { closeEpicWithRelease, gatedEpicOf, releaseGates } from './release.js';
+import { closeEpicWithRelease, gatedEpicOf, releaseGates, releaseTicketOf } from './release.js';
+import { applyTransitions, engineWrites } from './workflow/transitions.js';
+import { legacyStatusWrite } from './workflow/legacy-status-write.js';
 import type { EventInput, InverseOp, WriteContext } from './write.js';
 
 const BUG_TITLE_MAX = 70;
@@ -99,10 +101,11 @@ class Journal {
   add(op: InverseOp): void {
     this.ops.push(op);
   }
-  event(input: Omit<EventInput, 'inverse'>): void {
+  event(input: Omit<EventInput, 'inverse'>): number {
     if (this.ops.length === 0) throw new Error(`event ${input.type} has no inverse to record`);
-    this.w.event({ ...input, inverse: this.ops });
+    const seq = this.w.event({ ...input, inverse: this.ops });
     this.ops = [];
+    return seq;
   }
 }
 
@@ -120,13 +123,21 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
       title: string;
       description: string;
       fromReview: { item_id: string; round: number; hr_item_id: string };
+      buildFinding?: boolean;
       /** The human review item the new Task carries (a deferred item's copy). */
       carry?: string;
       summary: (id: string) => string;
     },
   ): string {
     const id = allocateItemId(w.db.sqlite, parent.project_key);
-    const epic = parent.type === 'Epic' ? null : parent.epic_id;
+    const epic =
+      parent.type === 'Epic'
+        ? (opts.type === 'Bug' || opts.buildFinding) &&
+          engineWrites(deps.config, 'release') &&
+          !releaseTicketOf(w.db, parent.id)
+          ? parent.id
+          : null
+        : parent.epic_id;
     j.add(
       w.insert('items', {
         id,
@@ -306,7 +317,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
       const wasBlocked = new Set(dependents.filter((d) => blockedBefore.state(d).blocked));
 
       const j = new Journal(w);
-      const created: { id: string; kind: 'bug' | 'test_ticket' }[] = [];
+      const created: { id: string; kind: 'bug' | 'test_ticket' | 'implementation' }[] = [];
       const counts = { approve: 0, changes: 0, defer: 0 };
       let stepsAdded = 0;
       /** Notes on approvals (owner decision 35), posted once the verdicts are recorded. */
@@ -336,6 +347,21 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
                 `You created bug ${id} from your review of ${item.id}: ${bugTitle(note!)}`,
             });
             created.push({ id: resultRef, kind: 'bug' });
+          } else if (
+            item.type === 'Epic' &&
+            engineWrites(deps.config, 'release') &&
+            !releaseTicketOf(w.db, item.id)
+          ) {
+            resultRef = createFromReview(w, j, item, {
+              type: 'Implementation',
+              status: 'inbox',
+              buildFinding: true,
+              title: truncate(note!, VERIFY_TEXT_MAX),
+              description: `${note!}\n\nNew scope from your review of ${item.id}, round ${packet.round}:\n\n> ${h.text}`,
+              fromReview: { item_id: item.id, round: packet.round, hr_item_id: h.id },
+              summary: (id) => `You created Build finding ${id} from your review of ${item.id}`,
+            });
+            created.push({ id: resultRef, kind: 'implementation' });
           } else {
             const steps = currentSteps(w.db, item.id);
             resultRef = newId('wst', ms(w.now));
@@ -435,7 +461,12 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         packet.built_from_commit !== null,
         blockedBefore,
       );
+      const builtInRelease =
+        item.type === 'Epic' &&
+        !releaseTicketOf(w.db, item.id) &&
+        engineWrites(deps.config, 'release');
       const outcome: 'progress' | 'done' =
+        builtInRelease ||
         anyChanges ||
         stillDeclared.length > 0 ||
         openChildren.length > 0 ||
@@ -453,7 +484,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         counts.defer ? `${counts.defer} deferred, not verified` : null,
       ].filter(Boolean);
       const extraNote = stepsAdded ? ` (${plural(stepsAdded, 'checklist item')} added)` : '';
-      j.event({
+      const reviewSeq = j.event({
         type: 'review.decided',
         summary: `You reviewed round ${packet.round} of ${item.id}: ${parts.join(', ')}${extraNote}`,
         item_id: item.id,
@@ -538,7 +569,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
       }
 
       const from = item.status;
-      if (outcome === 'done') {
+      if (outcome === 'done' && !builtInRelease) {
         const lead = activeLead(w.db, item.id);
         if (lead) {
           j.add(
@@ -557,13 +588,13 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
             objects: [{ kind: 'run', id: lead.id }],
           });
         }
-        j.add(w.update('items', item.id, { status: 'done', closed_by: 'owner', closed_at: w.now }));
+        j.add(legacyStatusWrite(w, item.id, 'done', { closed_by: 'owner', closed_at: w.now }));
         // Decision 36: Done ends the item's leases and its overlaps (not part of the undo).
         onItemClosed(w, item.id, 'done');
-      } else if (from !== 'progress') {
-        j.add(w.update('items', item.id, { status: 'progress' }));
+      } else if (from !== 'progress' && !builtInRelease) {
+        j.add(legacyStatusWrite(w, item.id, 'progress'));
       }
-      if (from !== outcome) {
+      if (from !== outcome && !builtInRelease) {
         const why =
           outcome === 'done'
             ? counts.defer
@@ -588,7 +619,10 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
       }
 
       // Decision 67: the epic closes with its Release.
-      if (outcome === 'done') for (const op of closeEpicWithRelease(w, item)) j.add(op);
+      if (outcome === 'done' && !builtInRelease)
+        for (const op of closeEpicWithRelease(w, item)) j.add(op);
+      if (builtInRelease)
+        applyTransitions(w, [item.id], { event_seq: reviewSeq }, w.now, deps.config);
       const after = new BlockIndex(w.db);
       const unblocked = [...wasBlocked].filter((d) => !after.state(d).blocked);
       return {

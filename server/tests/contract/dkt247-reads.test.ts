@@ -278,6 +278,22 @@ describe('DKT-247 workflow state reads', () => {
       console.info(
         `STR realistic 50-row search: baseline ${median(baseline).toFixed(1)} ms; workflow ${median(workflow).toFixed(1)} ms`,
       );
+      const itemBaseline: number[] = [];
+      const itemWorkflow: number[] = [];
+      const itemState = engine.evaluate(db, 'STR-300', now, { config: h.server.runtime.config });
+      for (let n = 0; n < 7; n++) {
+        const stub = vi.spyOn(engine, 'evaluate').mockReturnValue(itemState);
+        let start = performance.now();
+        expectOk(await h.call('get_item', { id: 'STR-300', view: 'full' }));
+        itemBaseline.push(performance.now() - start);
+        stub.mockRestore();
+        start = performance.now();
+        expectOk(await h.call('get_item', { id: 'STR-300', view: 'full' }));
+        itemWorkflow.push(performance.now() - start);
+      }
+      console.info(
+        `STR-300 full item: baseline ${median(itemBaseline).toFixed(1)} ms; workflow ${median(itemWorkflow).toFixed(1)} ms`,
+      );
       const latencies: number[] = [];
       const cpuStart = process.cpuUsage();
       const wallStart = performance.now();

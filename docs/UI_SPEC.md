@@ -817,6 +817,7 @@ Not in the sidebar. It opens from *Open packet* (Needs you, the ticket banner, t
 
   - a callout below says exactly what will happen ("Approving records your decision on pkt-9c0e and closes RCP-12, which unblocks RCP-22, RCP-23.").
   - **Code packets (DKT-122):** the primary button says *Approve review* (or *Record review (N deferred)*), and the callout says a ticket with an unmerged linked PR stays open. The approval is recorded now; the agent closes that ticket after merge evidence arrives. Document-only packets retain the labels above.
+  - **Built-in Release with the `release` writer enabled (DKT-267):** *Needs changes* offers *New implementation ticket (new scope)* or *New bug ticket*. Past rounds link to the created Implementation ticket. With all items approved the button says *Accept release for promotion*; the callout says the epic stays in Review until promotion finishes. Bug fixes keep Review open; new scope returns the epic to In progress. With the writer disabled, the labels above remain in use.
   - After submitting: a toast with Undo, and the queue advances to the next packet.
 
 ### 6.5 Label page (`/labels/:project/:name`)

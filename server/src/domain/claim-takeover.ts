@@ -48,6 +48,7 @@ import { auditFreshAt, PARKED_AUDIT_FRESH_MS } from './orca-audit-freshness.js';
 import { openPacketOf } from './packets.js';
 import { parseJson, storedWorkspace, treeKey, workspaceFacts } from './recovery-model.js';
 import type { WriteContext } from './write.js';
+import { legacyStatusWrite } from './workflow/legacy-status-write.js';
 
 /** Each condition a takeover can fail, in the order a refusal names them (the tie-break). */
 export const TAKEOVER_FAILURES = [
@@ -352,7 +353,7 @@ export function takeOver(
     objects: [{ kind: 'run', id: holder.id }],
   });
   if (item.status === 'progress') {
-    w.update('items', item.id, { status: 'ready' });
+    legacyStatusWrite(w, item.id, 'ready');
     w.event({
       type: 'item.status_changed',
       summary: `${item.id} moved from progress to ready: taken over by ${who}`,

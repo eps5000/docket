@@ -26,6 +26,17 @@ const d = (kinds: (string | undefined)[], extra: Partial<typeof EMPTY_DRAFT> = {
   );
 
 describe('the primary button names the outcome (UI_SPEC §6.4)', () => {
+  it('names built-in Release acceptance as promotion', () => {
+    const complete = tally(items, d(['approve', 'approve']));
+    expect(submitLabel(complete, 'codex', true, true)).toBe('Accept release for promotion');
+    expect(
+      outcomeCallout(complete, {
+        ...data,
+        release_engine: true,
+        packet: { ...data.packet, built_from_commit: 'abc1234' },
+      }),
+    ).toContain('stays in Review until promotion finishes');
+  });
   it('does not promise to close a code packet before its merge', () => {
     expect(submitLabel(tally(items, d(['approve', 'approve'])), 'codex', true)).toBe(
       'Approve review',
@@ -59,6 +70,14 @@ describe('the primary button names the outcome (UI_SPEC §6.4)', () => {
 });
 
 describe('the callout says exactly what will happen', () => {
+  it('describes both built-in Release finding paths', () => {
+    expect(
+      outcomeCallout(tally(items, d(['changes', 'approve'])), {
+        ...data,
+        release_engine: true,
+      }),
+    ).toContain('Bug fixes keep Review open; new scope returns RCP-12 to In progress');
+  });
   it('approve all names the packet and what it unblocks', () => {
     expect(outcomeCallout(tally(items, d(['approve', 'approve'])), data)).toBe(
       'Approving records your decision on pkt-9c0e and closes RCP-12, which unblocks RCP-22, RCP-23.',
@@ -139,5 +158,13 @@ describe('toasts and names', () => {
         'codex',
       ),
     ).toBe('Sent RCP-12 back to codex; created RCP-30.');
+    expect(
+      decidedMessage(
+        { outcome: 'progress', unblocked: [], created: [{ id: 'RCP-31', kind: 'implementation' }] },
+        'RCP-12',
+        tally(items, d(['changes', 'approve'])),
+        'codex',
+      ),
+    ).toBe('Sent RCP-12 back to codex; created RCP-31.');
   });
 });

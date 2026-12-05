@@ -29,10 +29,13 @@ import {
   type Status,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import type { Config } from '../config.js';
 import { newId } from './ids.js';
 import { callerName, ms, requireItem } from './model.js';
 import { explain, listText } from './problems.js';
 import type { InverseOp, WriteContext } from './write.js';
+import { legacyStatusWrite } from './workflow/legacy-status-write.js';
+import { applyTransitions, engineWrites } from './workflow/transitions.js';
 
 export interface DesignEntry {
   part: string;
@@ -239,6 +242,7 @@ function clip(text: string): string {
  */
 export function decideDesignReview(
   w: WriteContext,
+  config: Config,
   input: {
     id: string;
     expected_version: number;
@@ -286,7 +290,7 @@ export function decideDesignReview(
   );
   const noteId = newId('note', ms(w.now));
   inverses.push(w.insert('owner_notes', { id: noteId, item_id: item.id, text }));
-  w.event({
+  const decisionSeq = w.event({
     type: 'design_review.decided',
     summary:
       input.decision === 'approve'
@@ -305,15 +309,18 @@ export function decideDesignReview(
     objects: [{ kind: 'design_review', id: row.id }],
     inverse: inverses,
   });
-  if (input.decision === 'send_back') returnToProgress(w, item);
+  if (input.decision === 'send_back') returnToProgress(w, item, decisionSeq, config);
   return designReviewRow(w.db, reviewRowFor(w.db, row.id));
 }
 
 /** Send back takes a held packet with it, undoably. */
 function returnToProgress(
   w: WriteContext,
-  item: { id: string; project_key: string; status: Status },
+  item: { id: string; project_key: string; status: Status; type: string; epic_id: string | null },
+  decisionSeq: number,
+  config: Config,
 ): void {
+  let causeSeq = decisionSeq;
   const packet = w.db.sqlite
     .prepare("SELECT id, round FROM packets WHERE item_id = ? AND state = 'open'")
     .get(item.id) as { id: string; round: number } | undefined;
@@ -324,7 +331,7 @@ function returnToProgress(
       .all(item.id) as { id: string }[]) {
       inverse.push(w.update('hr_items', hr.id, { state: 'declared' }));
     }
-    w.event({
+    causeSeq = w.event({
       type: 'packet.withdrawn',
       summary: `Packet round ${packet.round} withdrawn: its design change was sent back`,
       item_id: item.id,
@@ -335,7 +342,12 @@ function returnToProgress(
     });
   }
   if (item.status === 'review') {
-    const inverse = w.update('items', item.id, { status: 'progress' });
+    const group = item.type === 'Epic' ? 'release' : item.epic_id ? 'build' : null;
+    if (group && engineWrites(config, group)) {
+      applyTransitions(w, [item.id], { event_seq: causeSeq, release_reset: true }, w.now, config);
+      return;
+    }
+    const inverse = legacyStatusWrite(w, item.id, 'progress');
     w.event({
       type: 'item.status_changed',
       summary: `You sent ${item.id} back to progress: its design change was sent back`,

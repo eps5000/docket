@@ -314,6 +314,7 @@ function PacketBody({
                 noteMissing={noteError === it.hr_item_id}
                 setDraft={(patch) => setDraft(it.hr_item_id, patch)}
                 scope={scope}
+                releaseEngine={data.release_engine === true}
               />
             ) : (
               <PastItem key={it.hr_item_id} n={n} item={it} itemId={data.item.id} />
@@ -543,6 +544,7 @@ export function LiveItem({
   noteMissing,
   setDraft,
   scope,
+  releaseEngine = false,
 }: {
   n: number;
   item: PacketItem;
@@ -550,6 +552,7 @@ export function LiveItem({
   noteMissing: boolean;
   setDraft: (patch: Partial<Draft>) => void;
   scope: KeepScope;
+  releaseEngine?: boolean;
 }) {
   const noteId = `note-${item.hr_item_id}`;
   const errId = `${noteId}-err`;
@@ -632,7 +635,12 @@ export function LiveItem({
               value={draft.into}
               onChange={(into) => setDraft({ into })}
               options={[
-                { key: 'checklist', label: 'Checklist item on this ticket' },
+                {
+                  key: 'checklist',
+                  label: releaseEngine
+                    ? 'New implementation ticket (new scope)'
+                    : 'Checklist item on this ticket',
+                },
                 { key: 'bug', label: 'New bug ticket' },
               ]}
             />
@@ -822,7 +830,7 @@ function DecisionPanel({
           onClick={() => void submit()}
           data-action="submit-decision"
         >
-          {submitLabel(t, agent, !!data?.packet.built_from_commit)}
+          {submitLabel(t, agent, !!data?.packet.built_from_commit, data?.release_engine === true)}
         </Button>
         {callout && (
           <Callout tone="info" className="decide-callout">

@@ -50,6 +50,8 @@ export interface EvaluateOptions {
   definition?: WorkflowDefinition;
   owner_cache?: Map<string, WorkflowState['next_owner']>;
   token_seq?: number;
+  /** A packet withdrawal explicitly reopens Release checks for this write. */
+  allow_release_reset?: boolean;
 }
 
 /** Pure definition evaluator. It never alters stored status. */
@@ -78,7 +80,10 @@ export function evaluateFacts(
             : storedStatus === 'ready'
               ? 'approved'
               : null;
-    if (floor) {
+    if (
+      floor &&
+      !(storedStatus === 'review' && (facts.owner_scope_findings_open || opts.allow_release_reset))
+    ) {
       const floorIndex = steps.findIndex((step) => step.substatus === floor);
       if (index > floorIndex) index = floorIndex;
     }
@@ -120,7 +125,7 @@ export function evaluate(
   now: string,
   opts: Pick<
     EvaluateOptions,
-    'config' | 'snapshot' | 'definition' | 'owner_cache' | 'token_seq'
+    'config' | 'snapshot' | 'definition' | 'owner_cache' | 'token_seq' | 'allow_release_reset'
   > = {},
 ): WorkflowState {
   const item = opts.snapshot?.item ?? requireItem(db, itemId);
@@ -143,6 +148,7 @@ export function evaluate(
     definition,
     epic: !!item.epic_id,
     owner_waits,
+    allow_release_reset: opts.allow_release_reset,
   });
   state.token = tokenFor(
     itemId,

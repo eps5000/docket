@@ -38,6 +38,7 @@ import { workEventSql } from './activity.js';
 import { asDocket } from './overlap-policy.js';
 import { clearUncheckedFindings, reportedBranches } from './radar.js';
 import type { InverseOp, WriteContext } from './write.js';
+import { legacyStatusWrite } from './workflow/legacy-status-write.js';
 
 export interface IdleTicket {
   id: string;
@@ -257,8 +258,7 @@ export function settleIdle(
   }
   const to = input.action;
   const inverse: InverseOp[] = [
-    w.update('items', item.id, {
-      status: to,
+    legacyStatusWrite(w, item.id, to, {
       ...(config.engineWrites.includes('build')
         ? { status_pin: to, status_pin_at: w.now, status_pin_by: 'owner' }
         : {}),

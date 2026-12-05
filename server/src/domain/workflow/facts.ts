@@ -4,7 +4,7 @@ import type { Db } from '../../db/client.js';
 import { planningRequestOf, planningStepsOf, planningSubstatusOf } from '../epic-planning.js';
 import { midflightTicketOf, unclassifiedOf } from '../midflight.js';
 import { BlockIndex, OPEN_STORED_SQL, activeLead, requireItem, type ItemRow } from '../model.js';
-import { decisionsOf, packetRows, roundOutcome } from '../packets.js';
+import { decisionsOf, latestPacketOf, roundOutcome } from '../packets.js';
 import { postmortemHold } from '../postmortem.js';
 import { releaseDetails, releaseTicketOf } from '../release.js';
 import { remainingTicketResources } from '../resource-cleanup.js';
@@ -269,7 +269,6 @@ const DEFERRED_FACTS = {
   scope_passed: 'DKT-261 (T6)',
   scope_failed: 'DKT-261 (T6)',
   owner_scope_answered: 'DKT-261 (T6)',
-  owner_scope_findings_open: 'DKT-261 / DKT-267 (T6 / T5c)',
   promote_running: 'DKT-262 (T7)',
   promote_failed: 'DKT-262 (T7)',
   smoke_passed: 'DKT-262 (T7)',
@@ -324,7 +323,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.checkpoint_named = !!db.sqlite
       .prepare('SELECT 1 FROM hr_items WHERE item_id = ? LIMIT 1')
       .get(itemId);
-    const currentPacket = packetRows(db, itemId).at(-1);
+    const currentPacket = latestPacketOf(db, itemId);
     facts.checkpoint_decided =
       !!currentPacket &&
       roundOutcome(currentPacket.state, decisionsOf(db, currentPacket.id)) === 'approved';
@@ -396,12 +395,35 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
         WHERE i.epic_id = ? AND i.type NOT IN ('Epic', 'Release') AND r.is_lead = 1 LIMIT 1`,
       )
       .get(itemId);
-    const packets = packetRows(db, itemId);
-    facts.release_packet_sent = packets.some((packet) => packet.state !== 'withdrawn');
-    const currentPacket = packets.at(-1);
+    const releaseWriter = !!opts.config?.engineWrites.includes('release');
+    const currentPacket = latestPacketOf(db, itemId);
+    // A decided findings round is not a fresh review packet. A new open round
+    // is required after its Build tickets finish; withdrawn rounds do not count.
+    facts.release_packet_sent = releaseWriter
+      ? currentPacket?.state === 'open'
+      : !!db.sqlite
+          .prepare("SELECT 1 FROM packets WHERE item_id = ? AND state != 'withdrawn' LIMIT 1")
+          .get(itemId);
     if (currentPacket) {
       const decisions = decisionsOf(db, currentPacket.id);
       facts.owner_accepted = roundOutcome(currentPacket.state, decisions) === 'approved';
+      facts.owner_scope_findings_open =
+        releaseWriter &&
+        currentPacket.state === 'decided' &&
+        !!db.sqlite
+          .prepare(
+            `SELECT 1 FROM review_decisions d JOIN items i ON i.id = d.result_ref
+             WHERE d.packet_id = ? AND d.kind = 'changes' AND d."into" = 'checklist'
+               AND i.epic_id = ? AND i.type = 'Implementation'
+               AND i.status NOT IN ('done', 'canceled') LIMIT 1`,
+          )
+          .get(currentPacket.id, itemId);
+      // The decided Bug round still needs a fresh packet after every finding
+      // ticket is Done. Keep that history separate from the truth of open work.
+      facts.owner_bug_findings_since_packet =
+        releaseWriter &&
+        currentPacket.state === 'decided' &&
+        decisions.some((decision) => decision.kind === 'changes' && decision.into === 'bug');
       facts.owner_bug_findings_open = decisions.some((decision) => {
         if (decision.kind !== 'changes' || decision.into !== 'bug' || !decision.result_ref)
           return false;

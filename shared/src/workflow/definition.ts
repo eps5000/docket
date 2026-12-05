@@ -42,7 +42,11 @@ const all = (...facts: FactExpr[]): FactExpr => ({ all: facts });
 const any = (...facts: FactExpr[]): FactExpr => ({ any: facts });
 const not = (fact: FactExpr): FactExpr => ({ not: fact });
 const always = all();
-const releaseClear = all(not('owner_scope_findings_open'), not('owner_bug_findings_open'));
+const releaseClear = all(
+  not('owner_scope_findings_open'),
+  not('owner_bug_findings_open'),
+  not('owner_bug_findings_since_packet'),
+);
 
 /**
  * DKT-247 spec v4 §3.7. Progression wins over earlier steps; explicit
@@ -144,10 +148,17 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'fixing_findings',
       status: 'review',
       phase: 'release',
-      when: all(not('owner_scope_findings_open'), 'owner_bug_findings_open'),
-      next_owner: 'implementer',
+      when: all(
+        not('owner_scope_findings_open'),
+        any('owner_bug_findings_open', 'owner_bug_findings_since_packet'),
+      ),
+      next_owner: { if: 'owner_bug_findings_open', then: 'implementer', else: 'producer' },
       blocking: { present: ['owner_bug_findings_open'] },
-      next_action: 'Fix the owner review findings for {id}',
+      next_action: {
+        if: 'owner_bug_findings_open',
+        then: 'Fix the owner review findings for {id}',
+        else: 'Re-walk the integrated journeys and send a new packet for {id}',
+      },
     },
     {
       substatus: 'owner_review',
