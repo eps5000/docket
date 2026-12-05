@@ -394,19 +394,40 @@ export function invalidateOnDocumentChange(
   epicId: string,
   name: string,
   newVersion: string,
+  fullPath?: string,
 ): InverseOp | null {
   const row = w.db.sqlite
     .prepare(
-      `SELECT id, documents_json, invalidated_at FROM planning_approvals INDEXED BY planning_approvals_latest_approved_set WHERE epic_id = ? AND kind = 'set'
+      `SELECT id, documents_json, invalidated_at, decision_id FROM planning_approvals INDEXED BY planning_approvals_latest_approved_set WHERE epic_id = ? AND kind = 'set'
      AND approved_at IS NOT NULL
      ORDER BY created_at DESC, id DESC LIMIT 1`,
     )
     .get(epicId) as
-    { id: string; documents_json: string; invalidated_at: string | null } | undefined;
+    | {
+        id: string;
+        documents_json: string;
+        invalidated_at: string | null;
+        decision_id: string | null;
+      }
+    | undefined;
   if (!row || row.invalidated_at) return null;
   const old = pins(row.documents_json).find((doc) => doc.name === name);
   if (!old && !name.startsWith('prototype')) return null;
   if (old?.document_version_id === newVersion) return null;
+  if (fullPath && (name === 'spec.md' || name === 'plan.md') && row.decision_id) {
+    const scope = w.db.sqlite
+      .prepare(
+        `SELECT 1 FROM scope_results s JOIN items i ON i.id = s.item_id
+       WHERE i.epic_id = ? AND s.owner_choice = 'add' AND s.owner_decision_id = ? LIMIT 1`,
+      )
+      .get(epicId, row.decision_id);
+    if (scope && readFileSync(fullPath, 'utf8').includes(row.decision_id)) {
+      const next = pins(row.documents_json).map((pin) =>
+        pin.name === name ? { ...pin, document_version_id: newVersion } : pin,
+      );
+      return w.update('planning_approvals', row.id, { documents_json: JSON.stringify(next) });
+    }
+  }
   return w.update('planning_approvals', row.id, {
     invalidated_at: w.now,
     invalidated_reason: `${name} changed to ${newVersion}`,

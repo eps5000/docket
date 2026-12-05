@@ -30,8 +30,9 @@ import {
   type StoredEvent,
 } from './model.js';
 import { reportedBranches, warnBranchName } from './radar.js';
-import { readinessTargets, recordReadiness } from './readiness.js';
+import { readinessTargets, recordReadiness, scopeTarget } from './readiness.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
+import { openScopeQuestion, withdrawScopeQuestionAfterPass } from './workflow/scope.js';
 import { storedWorkspace, type StoredWorkspace } from './recovery-model.js';
 import type { WriteContext } from './write.js';
 
@@ -257,7 +258,9 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
       const receipt =
-        input.readiness || input.tickets !== undefined ? null : receiptLine(input.text);
+        input.readiness || input.tickets !== undefined || input.scope
+          ? null
+          : receiptLine(input.text);
       const key = receipt ? `${item.id}:${receipt.kind}:${receipt.identity}` : null;
       if (key) {
         const existing = w.db.sqlite
@@ -271,6 +274,19 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
       }
       // DKT-60 FR-305: a readiness result, one row per ticket checked (readiness.ts).
       const readiness = readinessTargets(w, item, input);
+      const scope = scopeTarget(w, item, input);
+      const scopeInverse = scope
+        ? w.insert('scope_results', {
+            id: newId('rdy', ms(w.now)),
+            item_id: item.id,
+            result: scope.result,
+            reasons_json: scope.reasons,
+            label: scope.label,
+            checker_session: scope.checkerSession,
+            item_version: item.version,
+            note_event_seq: null,
+          })
+        : null;
       const display = receipt ? `Receipt · ${receipt.kind}: ${receipt.label}` : input.text;
       const seq = w.event({
         type: input.to === 'producer' ? 'producer_note.added' : 'note.added',
@@ -302,10 +318,25 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
                   : {}),
               }
             : {}),
+          ...(scope ? { scope: scope.result, scope_reasons: scope.reasons } : {}),
         },
+        ...(scopeInverse ? { inverse: [scopeInverse] } : {}),
       });
+      if (scope && scopeInverse?.op === 'delete')
+        w.update('scope_results', scopeInverse.id, { note_event_seq: seq });
+      if (scope) applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
+      if (scope?.result === 'pass' && engineWrites(deps.config, 'build'))
+        withdrawScopeQuestionAfterPass(w, item.id);
+      if (scope?.result === 'fail' && engineWrites(deps.config, 'build'))
+        openScopeQuestion(w, item.id, scope.reasons);
       if (readiness) {
         recordReadiness(w, { item, seq }, readiness);
+        if (
+          readiness.result === 'pass' &&
+          item.type !== 'Epic' &&
+          engineWrites(deps.config, 'build')
+        )
+          applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
         if (
           readiness.result === 'pass' &&
           item.type === 'Epic' &&

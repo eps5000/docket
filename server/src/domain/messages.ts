@@ -57,6 +57,7 @@ import {
   preparePlanningForm,
   recordPlanningQuestion,
 } from './workflow/planning-approval.js';
+import { onScopeAnswer, openPendingScopeQuestion, scopeWithdrawalForm } from './workflow/scope.js';
 
 interface QuestionRow {
   id: string;
@@ -460,6 +461,15 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
     askOwner(w, input) {
       const named = assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
+      const epicId = item.type === 'Epic' ? item.id : item.epic_id;
+      const epic = epicId ? requireItem(w.db, epicId) : null;
+      const duringBuild = epic?.status === 'progress';
+      if (input.mid_epic_cause && !duringBuild)
+        throw new ToolError(
+          'validation',
+          'mid_epic_cause applies only while the epic is In progress.',
+        );
+      const midEpicCause = duringBuild ? (input.mid_epic_cause ?? 'planning_gap') : null;
       const lead = !named && w.actor.kind === 'agent' ? activeLead(w.db, item.id) : undefined;
       const askingRun = named ?? lead;
       const runId = askingRun?.id ?? null;
@@ -627,6 +637,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         read_by_agent_at: null,
         form: JSON.stringify(form),
         answer_choice: null,
+        mid_epic_cause: midEpicCause,
       });
       const planningInverse = planningForm
         ? recordPlanningQuestion(w, item.id, id, planningForm)
@@ -641,7 +652,11 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         summary: `${who} asks: ${quote(input.question, 200)}`,
         item_id: item.id,
         project_key: item.project_key,
-        data: { question_id: id, run_id: boundRunId },
+        data: {
+          question_id: id,
+          run_id: boundRunId,
+          ...(midEpicCause ? { mid_epic_cause: midEpicCause } : {}),
+        },
         inverse: planningInverse ? [questionInverse, planningInverse] : undefined,
         objects: [
           { kind: 'question', id },
@@ -688,7 +703,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         parseQuestionForm(q.form)?.form,
         choice,
       );
-      w.event({
+      const answerSeq = w.event({
         type: 'question.answered',
         summary: `You answered ${q.asked_by}'s question.`,
         item_id: item.id,
@@ -697,6 +712,18 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         objects: [{ kind: 'question', id: q.id }],
         inverse: [inverse, ...approvalInverses],
       });
+      const scopeDecision = parseQuestionForm(q.form)?.scope_decision;
+      if (scopeDecision)
+        onScopeAnswer(
+          w,
+          deps,
+          item.id,
+          q.id,
+          scopeDecision.ticket_id,
+          choice?.option ?? null,
+          choice?.note ?? null,
+          answerSeq,
+        );
       const askingRun = q.run_id ? getRun(w.db, q.run_id) : undefined;
       const coordinator = recordedCoordinator(askingRun);
       if (coordinator) {
@@ -726,6 +753,8 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       }
       // Decision 58: "Approve with these gaps" on Docket's question approves them.
       onGapsAnswer(w, deps, item.id, parseQuestionForm(q.form), choice);
+      if (item.type === 'Epic' && deps.config.engineWrites.includes('build'))
+        openPendingScopeQuestion(w, item.id);
       return questionView(w.require('questions', q.id) as unknown as QuestionRow);
     },
 
@@ -781,12 +810,14 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       }
       const who = asker ? callerName(w.db, w.actor) : `${name!} (coordinator)`;
       const reason = input.reason.trim();
-      w.update('questions', q.id, {
+      const questionInverse = w.update('questions', q.id, {
         withdrawn_at: w.now,
         withdrawn_by: who,
         withdrawn_reason: reason,
+        form: scopeWithdrawalForm(w, q.form),
       });
-      if (run?.state === 'needs_input') w.update('runs', run.id, { state: 'open' });
+      const runInverse =
+        run?.state === 'needs_input' ? w.update('runs', run.id, { state: 'open' }) : null;
       w.event({
         type: 'question.withdrawn',
         summary: `${who} withdrew a question: ${quote(q.text, 200)} Reason: ${reason}`,
@@ -797,7 +828,10 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           { kind: 'question', id: q.id },
           ...(run ? [{ kind: 'run' as const, id: run.id }] : []),
         ],
+        inverse: runInverse ? [questionInverse, runInverse] : [questionInverse],
       });
+      if (item.type === 'Epic' && deps.config.engineWrites.includes('build'))
+        openPendingScopeQuestion(w, item.id);
       return { id: q.id, text: q.text, withdrawn_at: w.now };
     },
 

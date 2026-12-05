@@ -559,7 +559,7 @@ describe('DKT-260 planning writer', () => {
       ).structured.item as { id: string }
     ).id;
     expect(evaluate(h.server.runtime.db, late, h.server.runtime.clock().toISOString()).phase).toBe(
-      'planning',
+      'inbox',
     );
     expect(
       (await h.call('claim_lead', { id: late, agent_label: 'too-early' }, h.b)).structuredContent,

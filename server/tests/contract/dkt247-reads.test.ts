@@ -199,7 +199,8 @@ describe('DKT-247 workflow state reads', () => {
               if (
                 !explained.has(query) &&
                 (query.includes('workflow_event_summary') ||
-                  query.includes('FROM links l INDEXED BY links_to'))
+                  query.includes('FROM links l INDEXED BY links_to') ||
+                  query.includes('FROM scope_results'))
               ) {
                 explained.add(query);
                 plans.push(
@@ -238,14 +239,15 @@ describe('DKT-247 workflow state reads', () => {
     const half = measured(ids.slice(0, 25));
     const full = measured(ids);
     expect(full.snapshots.size).toBe(50);
-    expect(half.queries).toBe(9);
-    expect(full.queries).toBe(9);
+    expect(half.queries).toBe(13);
+    expect(full.queries).toBe(13);
     expect(full.plans.length).toBeGreaterThan(0);
     expect(full.plans.filter((detail) => /\bSCAN (?:items|events|i|e)\b/i.test(detail))).toEqual(
       [],
     );
     expect(full.plans.some((detail) => detail.includes('agent_checks_item'))).toBe(true);
     expect(full.plans.some((detail) => detail.includes('hr_items_item'))).toBe(true);
+    expect(full.plans.some((detail) => detail.includes('scope_results_item_seq'))).toBe(true);
     if (process.env.DOCKET_READ_COST === '1')
       console.info(
         `STR realistic page fact reads: 25 rows ${half.queries}; 50 rows ${full.queries}`,

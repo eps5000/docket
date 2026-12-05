@@ -830,7 +830,7 @@
   },
   {
     "name": "create_item",
-    "description": "Create an item in Inbox or Planning. Pass outcome_md, acceptance and shared (part keys or 'none'), or it Needs shaping. To split: split_from with 1-based acceptance positions. An agent's ticket in a started epic lands in Inbox.",
+    "description": "Create an Inbox or Planning item. Pass outcome_md, acceptance and shared or it Needs shaping. split_from uses 1-based acceptance positions. A late epic ticket lands in Inbox.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1052,7 +1052,7 @@
   },
   {
     "name": "update_item",
-    "description": "Edit an item's fields; pass expected_version. Status: set_status; plan: set_plan. known_gaps: what implementation will settle. producer: record yourself on an Epic. move_acceptance: move lines set at Ready. midflight_reason, midflight_note: why it joined a started epic. postmortem: an Epic's, at its Release.",
+    "description": "Edit an item with expected_version. Use set_status or set_plan for those fields. known_gaps names work left; move_acceptance moves Ready lines. midflight_reason and midflight_note explain late work. postmortem belongs to an Epic.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1283,7 +1283,7 @@
   },
   {
     "name": "set_status",
-    "description": "Move an item. Docket enforces allowed moves and gates (not_declared, design_review, release_gates, ready_owner_only, readiness_unchecked). Closing as done: pass changed_files and branch. Hand off for review with submit_packet. Details: docket-worker reference status-moves.",
+    "description": "Move an item through its gates. For done, pass changed_files and branch; for owner review, use submit_packet. Details: docket-worker status-moves.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3433,7 +3433,7 @@
   },
   {
     "name": "add_note",
-    "description": "Add a sentence or two to the item's activity: decisions, surprises, anything the owner should know. to: producer delivers it to the producer's digest. readiness: your readiness check's result (on an epic, tickets: those it covered).",
+    "description": "Note an item. to: producer routes to digest. readiness: pass/gaps (tickets on an epic). scope: independent pass/fail with scope_reasons on a mid-build ticket.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3460,6 +3460,27 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "fail"
+          ]
+        },
+        "scope_reasons": {
+          "maxItems": 5,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "letter",
+              "spirit",
+              "clarity",
+              "pain",
+              "liberties"
+            ]
           }
         },
         "run_id": {
@@ -4012,7 +4033,7 @@
   },
   {
     "name": "ask_owner",
-    "description": "Ask the owner. Answer arrives in get_item. Planning form kinds: confirm_outcomes or approve_planning_set (MCP_SPEC §5.7).",
+    "description": "Ask owner. Read the answer in get_item.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4147,6 +4168,13 @@
         },
         "form": {
           "type": "object"
+        },
+        "mid_epic_cause": {
+          "type": "string",
+          "enum": [
+            "planning_gap",
+            "execution_miss"
+          ]
         },
         "run_id": {
           "type": "string"

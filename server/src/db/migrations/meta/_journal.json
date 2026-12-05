@@ -344,6 +344,13 @@
       "when": 1796451119456,
       "tag": "0048_status_pin",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1796465917641,
+      "tag": "0049_dkt261_scope",
+      "breakpoints": true
     }
   ]
 }

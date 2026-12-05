@@ -28,23 +28,23 @@ type PatchBody = Omit<RouteBodyInput<'items.patch'>, 'expected_version'>;
 /** The latest text and who changed it, as a `409` on `PATCH /api/items/:id` carries it. */
 export type EditConflict = ItemText & { changed_by: string | null; changed_at: string };
 
-export type SaveOutcome = { ok: true } | { ok: false; conflict: EditConflict | null };
+export type SaveOutcome =
+  | { ok: true; mutation_id: string; warnings?: string[] }
+  | { ok: false; conflict: EditConflict | null };
 
 /** `PATCH /api/items/:id` with the save toast; a conflict comes back for the callout. */
 export async function savePatch(
   queryClient: QueryClient,
   item: { id: string; version: number },
   body: PatchBody,
-  success: string = SAVED_MESSAGE,
 ): Promise<SaveOutcome> {
   try {
     const res = await apiClient['items.patch']({
       params: { id: item.id },
       body: { expected_version: item.version, ...body },
     });
-    toastSuccess(withWarnings(success, res.warnings), res.mutation_id);
     await queryClient.invalidateQueries({ queryKey: queryKeys.all });
-    return { ok: true };
+    return { ok: true, mutation_id: res.mutation_id, warnings: res.warnings };
   } catch (err) {
     if (isConflict(err)) {
       await queryClient.invalidateQueries({ queryKey: queryKeys.item(item.id) });
@@ -110,7 +110,8 @@ function useEditing() {
   useEffect(() => {
     if (!editing && reopen.current) {
       reopen.current = false;
-      button.current?.focus();
+      // A second editor may have opened while this save was finishing.
+      if (document.activeElement === document.body) button.current?.focus();
     }
   }, [editing]);
   return {
@@ -172,6 +173,7 @@ export function InlineTextEdit({
     if (out.ok) {
       setConflict(null);
       close();
+      toastSuccess(withWarnings(SAVED_MESSAGE, out.warnings), out.mutation_id);
       return true;
     }
     if (out.conflict) setConflict({ current: out.conflict, mine: text });
@@ -278,8 +280,10 @@ export function AcceptanceEdit({ item, children }: { item: ItemText; children: R
     setSaving(true);
     try {
       const out = await savePatch(queryClient, { id: item.id, version }, { acceptance: next });
-      if (out.ok) stop();
-      else if (out.conflict) setConflict({ current: out.conflict, mine: list });
+      if (out.ok) {
+        stop();
+        toastSuccess(withWarnings(SAVED_MESSAGE, out.warnings), out.mutation_id);
+      } else if (out.conflict) setConflict({ current: out.conflict, mine: list });
     } finally {
       setSaving(false);
     }
