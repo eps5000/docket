@@ -460,6 +460,47 @@ describe('DKT-266 Build writer', () => {
     });
   });
 
+  it('pins the owner choice when settling an idle Build ticket', async () => {
+    const { ticket } = await readyBuild();
+    const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
+      .structured.run_id as string;
+    sql().prepare("UPDATE runs SET state = 'finished' WHERE id = ?").run(runId);
+    const owner = await ownerApi();
+    expect((await owner('POST', `/api/items/${ticket}/idle`, { action: 'planning' })).status).toBe(
+      200,
+    );
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'planning',
+      status_pin: 'planning',
+    });
+  });
+
+  it('pins a shared-change sendback chosen by the owner', async () => {
+    const { ticket } = await readyBuild();
+    sql().prepare("UPDATE items SET status = 'review' WHERE id = ?").run(ticket);
+    const at = h.server.runtime.clock().toISOString();
+    sql()
+      .prepare(
+        `INSERT INTO undeclared_holds
+      (id,item_id,packet_id,via,parts,files,state,created_at,updated_at)
+      VALUES ('udh_build',?,NULL,'set_status','["file:build"]','[]','open',?,?)`,
+      )
+      .run(ticket, at, at);
+    const owner = await ownerApi();
+    expect(
+      (
+        await owner('POST', '/api/undeclared-holds/udh_build/decide', {
+          decision: 'send_back',
+          note: 'Declare the shared change first.',
+        })
+      ).status,
+    ).toBe(200);
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'progress',
+      status_pin: 'progress',
+    });
+  });
+
   it('moves into checkpoint review when declared and to Done when the undecided review is removed', async () => {
     const { ticket } = await readyBuild();
     const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
