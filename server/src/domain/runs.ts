@@ -294,9 +294,21 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       objects: [{ kind: 'run', id: run.id }],
     });
     if (item.status === 'progress' && !hold) {
-      if (deps.config.engineWrites.includes('build'))
-        applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
-      else moveItem(w, item.id, item.project_key, 'progress', 'ready', 'lease expired');
+      if (deps.config.engineWrites.includes('build')) {
+        const inverse = manualStatusMove(w, item.id, 'ready');
+        w.event({
+          type: 'item.status_changed',
+          summary: `Workflow moved ${item.id} from progress to ready after its lease expired`,
+          item_id: item.id,
+          project_key: item.project_key,
+          data: {
+            status: { old: 'progress', new: 'ready' },
+            engine: true,
+            cause_event_seq: releasedSeq,
+          },
+          inverse: [inverse],
+        });
+      } else moveItem(w, item.id, item.project_key, 'progress', 'ready', 'lease expired');
     }
   }
 

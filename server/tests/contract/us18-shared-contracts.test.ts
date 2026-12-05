@@ -709,7 +709,7 @@ describe('the Ready gate (FR-159)', () => {
       override_reason: 'Not needed',
     });
     expect(events('item.status_changed', 'RCP-27').at(-1)!.summary).toBe(
-      'You moved RCP-27 from planning to ready',
+      'Workflow moved RCP-27 from planning to ready',
     );
   });
 });

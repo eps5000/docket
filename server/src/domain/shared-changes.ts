@@ -135,6 +135,7 @@ import { applyTransitions, manualStatusMove } from './workflow/transitions.js';
 import { explain, graceText } from './problems.js';
 import { alsoMissing, shapingMissing } from './shaping.js';
 import { idleTickets } from './idle.js';
+import { midflightTicketOf } from './midflight.js';
 
 // ---- Rows ----
 
@@ -652,7 +653,8 @@ function declare(
   // Decision 39: a change to an approved design goes to the owner, overlap or not.
   syncDesignReview(w, item);
   const hold = designHold(db, item.id);
-  applyTransitions(w, [item.id], { event_seq: declarationSeq }, w.now, config);
+  if (item.status === 'planning' || (item.status === 'inbox' && midflightTicketOf(db, item)))
+    applyTransitions(w, [item.id], { event_seq: declarationSeq }, w.now, config);
 
   return {
     ...(hold ? { design_hold: hold } : {}),
