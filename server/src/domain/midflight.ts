@@ -55,14 +55,12 @@ import type { WriteContext } from './write.js';
 function startedEpics(db: Db, epicIds?: readonly string[]): Map<string, string> {
   const rows = db.sqlite
     .prepare(
-      `SELECT ep.id, coalesce(
-         (SELECT min(e.at) FROM events e WHERE e.item_id = ep.id AND e.type = 'item.status_changed'
-            AND json_extract(e.data, '$.status.new') = 'progress'),
-         ep.created_at) AS epic_at,
-         (SELECT min(e.at) FROM events e JOIN items t ON t.id = e.item_id
-          WHERE t.epic_id = ep.id AND e.type = 'item.status_changed'
-            AND json_extract(e.data, '$.status.new') = 'progress') AS ticket_at
+      `SELECT ep.id, coalesce(es.first_progress_at, ep.created_at) AS epic_at,
+         (SELECT min(ts.first_progress_at) FROM items t
+          JOIN workflow_event_summary ts ON ts.item_id = t.id
+          WHERE t.epic_id = ep.id) AS ticket_at
        FROM items ep
+       LEFT JOIN workflow_event_summary es ON es.item_id = ep.id
        WHERE ep.type = 'Epic' AND ep.status IN ('progress', 'review') AND ep.archived_at IS NULL
          ${epicIds ? 'AND ep.id IN (SELECT value FROM json_each(?))' : ''}`,
     )
@@ -95,10 +93,9 @@ export function midflightByEpic(db: Db, epicIds?: readonly string[]): Map<string
   const rows = db.sqlite
     .prepare(
       `SELECT i.id, i.title, i.type, i.status, i.epic_id,
-         (SELECT max(e.at) FROM events e WHERE e.item_id = i.id AND (e.type = 'item.created'
-            OR (e.type = 'item.updated' AND json_extract(e.data, '$.changed.epic_id.new') = i.epic_id))
-         ) AS added_at
+         CASE WHEN s.last_join_epic_id = i.epic_id THEN s.last_join_at ELSE NULL END AS added_at
        FROM items i
+       LEFT JOIN workflow_event_summary s ON s.item_id = i.id
        WHERE i.epic_id IN (SELECT value FROM json_each(?)) AND i.type NOT IN ('Epic', 'Release')
          AND i.archived_at IS NULL AND i.status <> 'canceled' AND i.split_from IS NULL`,
     )
@@ -166,13 +163,13 @@ function enrich(db: Db, out: Map<string, EpicMidflight>): void {
                  WHERE il.item_id = i.id AND l.name = ?) AS coverage_gap,
          (SELECT ${LABEL_OF} FROM events e WHERE e.item_id = i.id AND e.type = 'item.created'
             AND e.actor_kind = 'agent' ORDER BY e.seq LIMIT 1) AS created_by,
-         (SELECT json_object('seq', e.seq, 'at', e.at, 'by', ${LABEL_OF}) FROM events e
+         (SELECT json_object('seq', e.seq, 'at', e.at, 'by', ${LABEL_OF}) FROM events e INDEXED BY events_ready_item_seq
           WHERE e.item_id = i.id AND e.type = 'item.status_changed'
             AND json_extract(e.data, '$.status.new') = 'ready' ORDER BY e.seq DESC LIMIT 1
          ) AS readied,
          (SELECT json_extract(a.data, '$.undo_of') IS NULL FROM events a
           WHERE a.item_id = i.id AND a.type = 'item.self_ready_acknowledged'
-            AND a.seq > (SELECT max(e.seq) FROM events e WHERE e.item_id = i.id
+            AND a.seq > (SELECT max(e.seq) FROM events e INDEXED BY events_ready_item_seq WHERE e.item_id = i.id
               AND e.type = 'item.status_changed' AND json_extract(e.data, '$.status.new') = 'ready')
           ORDER BY a.seq DESC LIMIT 1) AS acked
        FROM items i WHERE i.id IN (SELECT value FROM json_each(?))`,

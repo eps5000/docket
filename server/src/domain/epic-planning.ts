@@ -31,7 +31,7 @@ import {
 import type { Db } from '../db/client.js';
 import type { EpicPlanningService, ServiceDeps } from './contracts.js';
 import { activeLead, requireItem, summaryOf, windowsOf, type ItemRow } from './model.js';
-import { lastShapeChange, READINESS_PLANNING_CHANGE_SQL } from './readiness.js';
+import { lastShapeChange } from './readiness.js';
 import { crossEpicTicketLinksForTicket } from './links.js';
 import { shapingMissing } from './shaping.js';
 import { typeInfoOf, type StoredPlanningRequest, type TypeInfo } from './ticket-types.js';
@@ -255,12 +255,13 @@ export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanning
   // questions and every withdrawal still require a fresh pass.
   const planningChange = db.sqlite
     .prepare(
-      `SELECT e.seq, e.type, d.name AS document_name FROM events e
-         LEFT JOIN documents d ON d.id = json_extract(e.data, '$.document_id')
-         WHERE e.item_id = ? AND ${READINESS_PLANNING_CHANGE_SQL}
-         ORDER BY e.seq DESC LIMIT 1`,
+      `SELECT s.last_planning_change_seq AS seq, e.type, d.name AS document_name
+       FROM workflow_event_summary s
+       LEFT JOIN events e ON e.seq = s.last_planning_change_seq
+       LEFT JOIN documents d ON d.id = json_extract(e.data, '$.document_id')
+       WHERE s.item_id = ?`,
     )
-    .get(epic.id) as { seq: number; type: string; document_name: string | null } | undefined;
+    .get(epic.id) as { seq: number; type: string | null; document_name: string | null } | undefined;
   const planningChangeSeq = planningChange?.seq ?? 0;
   const checker = db.sqlite
     .prepare(

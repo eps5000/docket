@@ -22,6 +22,7 @@ import {
   type StatusWarning,
   type Status,
 } from '@docket/shared';
+import { evaluate } from './workflow/engine.js';
 import {
   type DeliveryReceipt,
   type In,
@@ -1453,6 +1454,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
     const row = requireItem(db, input.id);
     const index = new BlockIndex(db);
     const base = summarize({ db, windows: windows(), now, index }, [row])[0]!;
+    const workflow_state = evaluate(db, row.id, now, { config: deps.config });
     const view = input.view ?? 'standard';
     const wanted = (key: string) =>
       !input.fields || input.fields.includes(key as never) || key === 'id' || key === 'version';
@@ -1515,6 +1517,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
     if (view === 'summary') {
       const out: ItemView = {
         ...base,
+        workflow_state,
         counts: {
           work_done: work.steps.filter((s) => s.state === 'done').length,
           work_total: work.steps.length,
@@ -1733,6 +1736,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
     const recovery = new RecoveryReader(db, windows(), now);
     const item: ItemView = {
       ...base,
+      workflow_state,
       description_md: row.description_md,
       outcome_md: row.outcome_md,
       acceptance: acceptanceOf(db, row.id),

@@ -5,6 +5,8 @@
  */
 import { EXIT_VIAS, exitLeftSchema, exitReportSchema } from '../exit-report.js';
 import { z } from 'zod';
+import { EPIC_SUBSTATUSES, TICKET_SUBSTATUSES } from '../workflow/state.js';
+import { FACT_NAMES } from '../workflow/facts.js';
 import { ALIAS_MARK } from './common.js';
 import { questionChoiceSchema } from './question-form.js';
 import { contextSharedSchema } from './shared-changes.js';
@@ -91,6 +93,33 @@ export const humanReviewCountsSchema = z.object({
   deferred: z.number().int(),
 });
 
+export const workflowStateSchema = z.object({
+  phase: z.enum(['inbox', 'planning', 'build', 'release', 'closed']),
+  status: statusSchema,
+  substatus: z.enum([...EPIC_SUBSTATUSES, ...TICKET_SUBSTATUSES]),
+  next_owner: z
+    .enum([
+      'owner',
+      'producer',
+      'planner',
+      'verifier',
+      'implementer',
+      'coordinator',
+      'promote_runner',
+    ])
+    .nullable(),
+  next_action: z.string().nullable(),
+  blocking: z.array(z.enum(FACT_NAMES)),
+  flags: z.object({
+    owner_waits: z.number().int(),
+    problems: z.number().int(),
+    pinned: z.boolean(),
+    disagrees: z.boolean(),
+  }),
+  definition: z.object({ id: z.string(), version: z.number().int() }),
+  token: z.string(),
+});
+
 export const itemSummarySchema = z.object({
   id: z.string(),
   project: z.string(),
@@ -116,6 +145,7 @@ export const itemSummarySchema = z.object({
   jira_key: z.string().nullable(),
   version: z.number().int(),
   updated_at: z.string(),
+  workflow_state: workflowStateSchema.optional(),
   /**
    * Decision 65: an agent created it unshaped, or the owner asked a planner to
    * shape it, and it still lacks an outcome, acceptance or its shared changes
@@ -893,6 +923,7 @@ export const contextBundleSchema = z.object({
   /** DKT-246: the epic's fixed planning steps, including incomplete reasons. */
   planning_steps: z.array(epicPlanningStepSchema).length(4).optional(),
   planning_substatus: planningSubstatusSchema.optional(),
+  workflow_state: workflowStateSchema.optional(),
   /**
    * Decision 61: the last lead's partial exit, while nobody has acted on it:
    * what it left, why, and what would finish each. Never cut.

@@ -33,6 +33,7 @@ import { workEventSql } from './activity.js';
 import { COMPAT_SURFACES, resultMode } from './compat.js';
 import { readdirSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { shadowProblems } from './workflow/shadow.js';
 import {
   END_REASON_LABELS,
   activityRowSchema,
@@ -1796,7 +1797,16 @@ export function createViewsService(
       deps.config.agentProblemGraceMs,
     );
     // DKT-60 FR-101, FR-105: projects without Workflow notes, and switches Docket can't read.
-    const all = [...radar, ...own, ...workflowProblems(r.db, s.inScope)];
+    const all = [
+      ...radar,
+      ...own,
+      ...workflowProblems(r.db, s.inScope),
+      ...(scope === 'all'
+        ? [...new Set([...s.items.values()].map((item) => item.project_key))].flatMap((project) =>
+            shadowProblems(r.db, project),
+          )
+        : shadowProblems(r.db, scope)),
+    ];
     const runIds = [...new Set(all.map((p) => p.run_id).filter((id): id is string => !!id))];
     const timedRuns = new Map(
       runIds.length

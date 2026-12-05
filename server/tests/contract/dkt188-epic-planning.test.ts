@@ -75,12 +75,20 @@ describe('DKT-188 fixed epic planning', () => {
     expect(planning(epic).readiness!.tickets.every((ticket) => ticket.current)).toBe(true);
     expect(planning(epic).steps[3]).toMatchObject({ state: 'done' });
     const context = expectOk(await h.call('get_context', { id: epic, budget: 'large' })).structured
-      .context as { planning_substatus: { stage: string; next_owner: string } };
+      .context as {
+      planning_substatus: { stage: string; next_owner: string };
+      workflow_state: { substatus: string };
+    };
     expect(context.planning_substatus).toMatchObject({
       stage: 'awaiting_owner_ready',
       next_owner: 'owner',
     });
+    expect(context.workflow_state.substatus).toBe('awaiting_approval');
     owner(epic, 'ready');
+    const ready = expectOk(await h.call('get_item', { id: epic })).structured.item as {
+      workflow_state: { substatus: string };
+    };
+    expect(ready.workflow_state.substatus).toBe('approved');
     const worker = expectOk(
       await h.call('claim_lead', { id: tickets[0], agent_label: 'implementer' }),
     ).structured.run_id as string;
@@ -264,8 +272,9 @@ describe('DKT-188 fixed epic planning', () => {
     expect(planning(epic).readiness!.tickets[0]!.current).toBe(true);
     expect(planning(epic).steps[3]!.state).toBe('done');
     const context = expectOk(await h.call('get_context', { id: epic, budget: 'large' })).structured
-      .context as { planning_substatus: { stage: string } };
+      .context as { planning_substatus: { stage: string }; workflow_state: { substatus: string } };
     expect(context.planning_substatus.stage).toBe('awaiting_owner_ready');
+    expect(context.workflow_state.substatus).toBe('awaiting_approval');
   });
 
   it('owner approval of a Ready-with-gaps question keeps completed verification current', async () => {

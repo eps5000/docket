@@ -131,10 +131,6 @@ describe('DKT-247 workflow facts', () => {
   });
 
   it.each([
-    'owner_outcomes_confirmed',
-    'planning_set_submitted',
-    'planning_set_approved',
-    'approval_current',
     'scope_passed',
     'scope_failed',
     'owner_scope_answered',
@@ -142,7 +138,6 @@ describe('DKT-247 workflow facts', () => {
     'promote_running',
     'promote_failed',
     'smoke_passed',
-    'grandfathered',
     'owner_pin',
   ] as const)('keeps deferred fact %s false until its ticket supplies storage', async (name) => {
     const epic = await create('Epic');
@@ -151,6 +146,15 @@ describe('DKT-247 workflow facts', () => {
       expect(facts(id)[name]).toBe(false);
       expect(factEvidence(h.server.runtime.db, id, name)).toMatch(/DKT-/);
     }
+  });
+
+  it('marks legacy-derived planning facts with their source step', async () => {
+    const epic = await create('Epic');
+    expect(facts(epic).owner_outcomes_confirmed).toBe(true);
+    expect(facts(epic).planning_set_submitted).toBe(false);
+    expect(factEvidence(h.server.runtime.db, epic, 'owner_outcomes_confirmed')).toContain(
+      'legacy planning step: spec',
+    );
   });
 
   it('flips ticket_inbox only when a standalone ticket is moved into Inbox', async () => {
@@ -575,7 +579,11 @@ describe('DKT-247 workflow facts', () => {
       .run(ticket, version, epic, seq, now(), now());
     const after = facts(epic);
     expect(after.verifier_pass_current).toBe(true);
-    expect(flips(before, after)).toEqual(['verifier_pass_current']);
+    expect(flips(before, after)).toEqual([
+      'planning_set_approved',
+      'approval_current',
+      'verifier_pass_current',
+    ]);
   });
 
   it('flips blocker_open for an unresolved blocking link', async () => {
@@ -731,6 +739,7 @@ describe('DKT-247 workflow facts', () => {
       spy.mockRestore();
     }
     expect(plans.length).toBeGreaterThan(0);
+    expect(plans.some((plan) => plan.detail.includes('events_ready_item_seq'))).toBe(true);
     if (process.env.DOCKET_FACT_PLAN === '1') {
       console.info(`computeFacts EXPLAIN QUERY PLAN: ${plans.length} plan rows`);
       for (const row of [...new Set(plans.map((p) => p.detail))]) console.info(row);

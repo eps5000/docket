@@ -26,6 +26,9 @@ import { APP_VERSION } from '../version.js';
 import { type In, type SearchService, type ServiceDeps } from './contracts.js';
 import { waitingOnDesign } from './design-review.js';
 import { planningSubstatusOf } from './epic-planning.js';
+import { evaluate, workflowPageDb } from './workflow/engine.js';
+import { pageTicketFacts } from './workflow/facts.js';
+import { definitionFor } from './workflow/definition-for.js';
 import { readyStates } from './next-work.js';
 import {
   BlockIndex,
@@ -302,11 +305,42 @@ export function createSearchService(deps: ServiceDeps): SearchService {
 
       const offset = input.cursor ? decodeCursor(input.cursor) : 0;
       const limit = Math.min(input.limit ?? LIMITS.page_default, LIMITS.page_max);
-      const page = items.slice(offset, offset + limit).map((item) => {
+      const workflowDb = workflowPageDb(r.db);
+      const pageItems = items.slice(offset, offset + limit);
+      const wantsWorkflow = !input.fields || input.fields.includes('workflow_state');
+      const snapshots = wantsWorkflow
+        ? pageTicketFacts(
+            r.db,
+            pageItems.map((item) => item.id),
+          )
+        : new Map();
+      const definitions = new Map<string, ReturnType<typeof definitionFor>>();
+      const ownerCache = new Map<string, ReturnType<typeof evaluate>['next_owner']>();
+      const page = pageItems.map((item) => {
         const source = row.get(item.id)!;
         const planning_substatus =
           source.type === 'Epic' ? planningSubstatusOf(r.db, source) : undefined;
-        return planning_substatus ? { ...item, planning_substatus } : item;
+        return {
+          ...item,
+          ...(planning_substatus ? { planning_substatus } : {}),
+          ...(wantsWorkflow
+            ? {
+                workflow_state: evaluate(workflowDb, item.id, r.now, {
+                  config: deps.config,
+                  snapshot: snapshots.get(item.id),
+                  owner_cache: ownerCache,
+                  definition: (() => {
+                    let definition = definitions.get(item.project);
+                    if (!definition) {
+                      definition = definitionFor(workflowDb, item.project);
+                      definitions.set(item.project, definition);
+                    }
+                    return definition;
+                  })(),
+                }),
+              }
+            : {}),
+        };
       });
       const fields = input.fields;
       return {

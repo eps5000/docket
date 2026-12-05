@@ -42,6 +42,7 @@ export const HELP_ANCHORS = {
   'problems.workflow_switch_unreadable': "Problems row: a Switches line Docket can't read",
   'problems.workflow_transition_stale':
     'Problems row: the Transition section outlived its reconciliation ticket',
+  'problems.workflow_shadow_mismatch': 'Problems row: computed workflow differs from a legacy gate',
   'needs-you.shared-questions': 'Needs you: overlap and undeclared-changes cards (decision 36)',
   'needs-you.agent-problems': 'Overview → Health: "Agents are handling N problems" (decision 37)',
   'needs-you.resolutions': 'Needs you: a proposed resolution card (decision 37)',
