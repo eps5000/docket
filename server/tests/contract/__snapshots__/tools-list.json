@@ -646,7 +646,7 @@
   },
   {
     "name": "get_digest",
-    "description": "Coordinator snapshot: next work, bottlenecks, runs, blockers, producer notes, owner waits, problems, leases and cursor. Pass cursor for changes only. Read-only.",
+    "description": "Digest: work, bottlenecks, runs, blockers, producer notes, owner waits, problems, leases. Cursor gets changes only.",
     "inputSchema": {
       "type": "object",
       "properties": {

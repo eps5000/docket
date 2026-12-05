@@ -53,7 +53,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   get_changes:
     'Read changes since a cursor; without one, returns the latest cursor. To wait, run the installed docket-wait script (no tokens), or pass wait_s (≤ 45). Never poll in a sleep loop.',
   get_digest:
-    'Coordinator snapshot: next work, bottlenecks, runs, blockers, producer notes, owner waits, problems, leases and cursor. Pass cursor for changes only. Read-only.',
+    'Digest: work, bottlenecks, runs, blockers, producer notes, owner waits, problems, leases. Cursor gets changes only.',
   create_item:
     "Create an item in Inbox or Planning. Pass outcome_md, acceptance and shared (part keys or 'none'), or it Needs shaping. To split: split_from with 1-based acceptance positions. An agent's ticket in a started epic lands in Inbox.",
   update_item:

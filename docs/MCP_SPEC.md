@@ -665,7 +665,7 @@ The format for each tool below:
 - **`docket-wait`** (`.sh` and `.ps1`, BUILD_SPEC §5.17): `--cursor N --project KEY --item ID --types a,b --timeout SECONDS --url URL`. It blocks, retries through a Docket restart, prints the text above, and exits 0 (changed), 2 (timed out) or 1 (error).
 
 #### `get_digest`
-**Description:** "Coordinator snapshot: next work, bottlenecks, runs, blockers, producer notes, owner waits, problems, leases and cursor. Pass cursor for changes only. Read-only."
+**Description:** "Digest: work, bottlenecks, runs, blockers, producer notes, owner waits, problems, leases. Cursor gets changes only."
 - **Input:** `project`, `cursor?`, plus `run_id?`.
 - **While the owner has the project paused (decision 53):** `paused` is one plain line, `next_work`, `bottlenecks` and `ready` are empty, and problems whose fix is to start or resume work are left out.
 - **`agent_files_update?`** (decision 56): on a full snapshot only, while the project's installed files are behind. A coordinator takes the update first, as one small PR.
