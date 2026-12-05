@@ -1569,7 +1569,7 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
             : [`…more; get_item document_name: ${d.name}, document_offset: ${d.next_offset}`]),
         ].join('\n')
       : item;
-    return `${r.known_rejected ? `known_rejected: ${r.known_rejected}\n` : ''}${full}${r.token ? `\ntoken ${r.token}` : ''}`;
+    return `${r.known_rejected ? `known_rejected: ${r.known_rejected}\n` : ''}${full}${r.token && !r.item.workflow_state ? `\ntoken ${r.token}` : ''}`;
   },
   get_context: (r, _a, now) => {
     if (r.unchanged) return `unchanged since ${r.token}`;
@@ -1579,7 +1579,7 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
         ...(r.changed_tickets ?? []).map((t) => `${t.id} ${t.title}: ${t.status}/${t.substatus}`),
       ].join('\n');
     const full = renderContext(r.context, { now });
-    return `${r.known_rejected ? `known_rejected: ${r.known_rejected}\n` : ''}${full}${r.token ? `\ntoken ${r.token}` : ''}`;
+    return `${r.known_rejected ? `known_rejected: ${r.known_rejected}\n` : ''}${full}`;
   },
   dependency_subgraph: (r, a) => {
     const lines = [

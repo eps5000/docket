@@ -81,8 +81,7 @@ planning_docs:
       # Brief
       Plan a week, get one list.
   - aggregation-rules.md v1
-      …truncated; read aggregation-rules.md v1 with get_item document_name
-token ws1.1.RCP-14.812"
+      …truncated; read aggregation-rules.md v1 with get_item document_name"
 `;
 
 exports[`every tool has a renderer > get_digest 1`] = `
