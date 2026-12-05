@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { computeFacts, factEvidence } from '../../src/domain/workflow/facts.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
+import { planningStepsOf } from '../../src/domain/epic-planning.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
@@ -300,6 +301,84 @@ describe('DKT-258 planning approval records', () => {
         .get(row.decision_id),
     ).toEqual({ authority: 'owner', scope_kind: 'epic', scope_id: id });
     expect(facts(id).approval_current).toBe(true);
+    const plan = h.server.runtime.db.sqlite
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT p.id FROM planning_approvals p
+       WHERE p.epic_id = ? ORDER BY p.created_at DESC, p.id DESC`,
+      )
+      .all(id) as { detail: string }[];
+    expect(plan.some((row) => row.detail.includes('planning_approvals_epic_kind_current'))).toBe(
+      true,
+    );
+    expect(plan.some((row) => /SCAN (?:p|events)/.test(row.detail))).toBe(false);
+    h.server.runtime.db.sqlite
+      .prepare('UPDATE decision_records SET scope_id = ? WHERE id = ?')
+      .run('RCP-999', row.decision_id);
+    expect(facts(id).planning_set_approved).toBe(false);
+  });
+
+  it('uses approval records in the old four-step planning display', async () => {
+    const id = await epic();
+    const runId = await lead(id);
+    const owner = await ownerApi();
+    const outcomesQuestion = await ask(
+      id,
+      runId,
+      { kind: 'confirm_outcomes', outcomes: 'Ship the board.' },
+      'Confirm outcomes',
+    );
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: outcomesQuestion,
+          option: 'Confirm outcomes',
+        })
+      ).status,
+    ).toBe(200);
+    expectOk(await h.call('get_item', { id, run_id: runId }));
+    const documents = [] as { name: string; document_version_id: string }[];
+    for (const name of ['spec.md', 'plan.md']) {
+      const result = expectOk(
+        await h.call('put_document', {
+          item_id: id,
+          name,
+          kind: 'planning',
+          content_text: `# ${name}`,
+          run_id: runId,
+        }),
+      );
+      documents.push({
+        name,
+        document_version_id: result.structured.document_version_id as string,
+      });
+    }
+    const steps = () => planningStepsOf(h.server.runtime.db, { id });
+    expect(steps().find((step) => step.key === 'technical_plan')?.state).not.toBe('done');
+    const setQuestion = await ask(
+      id,
+      runId,
+      { kind: 'approve_planning_set', documents },
+      'Approve planning set',
+    );
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: setQuestion,
+          option: 'Approve planning set',
+        })
+      ).status,
+    ).toBe(200);
+    expect(steps().find((step) => step.key === 'technical_plan')?.state).toBe('done');
+    expectOk(
+      await h.call('put_document', {
+        item_id: id,
+        name: 'spec.md',
+        kind: 'planning',
+        content_text: '# Revised spec',
+        run_id: runId,
+      }),
+    );
+    expect(steps().find((step) => step.key === 'technical_plan')?.state).not.toBe('done');
   });
 
   it('invalidates an approved spec and puts a capped changed-lines diff in the next owner form', async () => {

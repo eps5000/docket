@@ -301,8 +301,8 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.lead_claimed = !!db.sqlite
       .prepare('SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 LIMIT 1')
       .get(itemId);
-    const planning = planningStepsOf(db, item);
     const approval = planningApprovalFacts(db, itemId);
+    const planning = planningStepsOf(db, item, approval);
     if (approval.has_rows) {
       facts.owner_outcomes_confirmed = approval.owner_outcomes_confirmed;
       facts.planning_set_submitted = approval.planning_set_submitted;

@@ -27,6 +27,8 @@ interface ApprovalRow {
   invalidated_reason: string | null;
   authority: string | null;
   decision_status: string | null;
+  decision_scope_kind: string | null;
+  decision_scope_id: string | null;
   answered_question: number;
 }
 
@@ -76,6 +78,7 @@ export function planningApprovalFacts(db: Db, epicId: string): PlanningApprovalF
     .prepare(
       `SELECT p.id, p.kind, p.documents_json, p.decision_id, p.approved_at,
               p.invalidated_at, p.invalidated_reason, d.authority, d.status AS decision_status,
+              d.scope_kind AS decision_scope_kind, d.scope_id AS decision_scope_id,
               EXISTS (SELECT 1 FROM questions q WHERE q.id = p.question_id AND q.item_id = p.epic_id
                 AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL) AS answered_question
        FROM planning_approvals p
@@ -89,7 +92,9 @@ export function planningApprovalFacts(db: Db, epicId: string): PlanningApprovalF
     !!row?.approved_at &&
     row.answered_question === 1 &&
     row.authority === 'owner' &&
-    row.decision_status === 'active';
+    row.decision_status === 'active' &&
+    row.decision_scope_kind === 'epic' &&
+    row.decision_scope_id === epicId;
   const documents = set ? pins(set.documents_json) : [];
   const approved = ownerApproved(set);
   let current = false;

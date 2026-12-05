@@ -258,6 +258,13 @@ describe('DKT-247 workflow state reads', () => {
         )
         .all(epic.epic_id) as { id: string }[]
     ).map((row) => row.id);
+    db.sqlite
+      .prepare(
+        `INSERT INTO planning_approvals
+       (id, epic_id, kind, documents_json, created_at, updated_at)
+       VALUES ('pap_page_memo', ?, 'outcomes', '[]', ?, ?)`,
+      )
+      .run(epic.epic_id, now, now);
     const snapshots = pageTicketFacts(db, ids);
     const shaped = ids.map((id) => {
       const original = snapshots.get(id)!;

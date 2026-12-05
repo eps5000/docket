@@ -34,6 +34,7 @@ import { activeLead, requireItem, summaryOf, windowsOf, type ItemRow } from './m
 import { lastShapeChange } from './readiness.js';
 import { crossEpicTicketLinksForTicket } from './links.js';
 import { shapingMissing } from './shaping.js';
+import { planningApprovalFacts, type PlanningApprovalFacts } from './workflow/planning-approval.js';
 import { typeInfoOf, type StoredPlanningRequest, type TypeInfo } from './ticket-types.js';
 import type { InverseOp, WriteContext } from './write.js';
 
@@ -212,7 +213,11 @@ export function planningSubstatusOf(
 }
 
 /** Four fixed steps, derived afresh from the epic's documents, questions, tickets and check. */
-export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanningStep[] {
+export function planningStepsOf(
+  db: Db,
+  epic: Pick<ItemRow, 'id'>,
+  approval: PlanningApprovalFacts = planningApprovalFacts(db, epic.id),
+): EpicPlanningStep[] {
   const docs = db.sqlite
     .prepare(
       `SELECT d.name, v.version_no FROM documents d
@@ -242,7 +247,8 @@ export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanning
   const unshaped = missing.filter(({ ticket, parts }) => ticket.status === 'inbox' || parts.length);
   const undeclared = missing.filter(({ parts }) => parts.includes('shared_changes'));
   const notReady = tickets.filter((t) => t.status === 'inbox' || t.status === 'planning');
-  const breakdownDone = !!plan && tickets.length > 0 && unshaped.length === 0;
+  const approvedPlan = !approval.has_rows || approval.approval_current;
+  const breakdownDone = !!plan && approvedPlan && tickets.length > 0 && unshaped.length === 0;
   const readiness = latestReadiness(db, epic.id);
   const noteSeq =
     (
@@ -333,23 +339,32 @@ export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanning
   const facts = [
     {
       key: 'clarified_spec',
-      done: !!spec && openQuestions === 0,
+      done:
+        !!spec && openQuestions === 0 && (!approval.has_rows || approval.owner_outcomes_confirmed),
       blocked: openQuestions > 0,
       reason: !spec
         ? 'Write spec.md.'
         : openQuestions > 0
           ? `Resolve ${openQuestions} open owner question${openQuestions === 1 ? '' : 's'} before continuing.`
-          : null,
+          : approval.has_rows && !approval.owner_outcomes_confirmed
+            ? 'Ask the owner to confirm the outcomes.'
+            : null,
       evidence: spec
         ? `spec.md v${spec.version_no}; ${openQuestions === 0 ? 'no open owner questions' : `${openQuestions} open owner question${openQuestions === 1 ? '' : 's'}`}`
         : 'spec.md is missing',
     },
     {
       key: 'technical_plan',
-      done: !!plan,
+      done: !!plan && approvedPlan,
       blocked: false,
-      reason: plan ? null : 'Write plan.md.',
-      evidence: plan ? `plan.md v${plan.version_no}` : 'plan.md is missing',
+      reason: !plan
+        ? 'Write plan.md.'
+        : !approvedPlan
+          ? 'Ask the owner to approve the current planning set.'
+          : null,
+      evidence: plan
+        ? `plan.md v${plan.version_no}${approvedPlan ? '' : '; owner approval needed'}`
+        : 'plan.md is missing',
     },
     {
       key: 'ticket_breakdown',
@@ -359,9 +374,11 @@ export function planningStepsOf(db: Db, epic: Pick<ItemRow, 'id'>): EpicPlanning
         ? null
         : !plan
           ? 'Write plan.md first.'
-          : tickets.length === 0
-            ? 'Create and shape at least one ticket.'
-            : `Shape ${unshaped.map(({ ticket }) => ticket.id).join(', ')}${undeclared.length ? `; declare shared changes for ${undeclared.map(({ ticket }) => ticket.id).join(', ')}` : ''}.`,
+          : !approvedPlan
+            ? 'Get owner approval of the current planning set first.'
+            : tickets.length === 0
+              ? 'Create and shape at least one ticket.'
+              : `Shape ${unshaped.map(({ ticket }) => ticket.id).join(', ')}${undeclared.length ? `; declare shared changes for ${undeclared.map(({ ticket }) => ticket.id).join(', ')}` : ''}.`,
       evidence: !plan
         ? 'Waiting for plan.md'
         : tickets.length === 0
