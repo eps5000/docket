@@ -255,6 +255,7 @@ test.describe('archive', () => {
 
     // The epic folds its archived ticket away.
     await openItem(page, 'RCP-1');
+    await page.getByRole('tab', { name: 'Details' }).click();
     const fold = section(page, 'tickets').locator('[data-archived-fold]');
     await expect(fold).toContainText('+ 1 archived ·');
     await expect(section(page, 'tickets').getByRole('link', { name: 'RCP-11' })).toHaveCount(0);

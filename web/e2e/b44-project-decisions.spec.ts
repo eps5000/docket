@@ -100,7 +100,7 @@ test('a ticket and an epic list their own scopes, with one line for the project 
   });
 
   // The epic: its own record, chipped "This epic", and the same line.
-  await page.goto('/items/RCP-1');
+  await page.goto('/items/RCP-1?tab=details');
   await expect(row(page, 'Units are metric internally')).toContainText('This epic');
   await expect(section(page).locator('[data-also-apply]')).toHaveText(
     '2 project decisions also apply · View',

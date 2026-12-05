@@ -237,7 +237,7 @@ test.describe('the item page', () => {
   });
 
   test('an epic shows its tickets and its Map count', async ({ page }) => {
-    await page.goto('/items/RCP-1');
+    await page.goto('/items/RCP-1?tab=details');
     const views = page.getByRole('tablist', { name: 'Epic views' });
     // DKT-151: RCP-1 releases on itself, so no generated Release joins its 12 tickets.
     await expect(views.getByRole('tab', { name: /^Map/ })).toContainText(/\d+\/12/);
