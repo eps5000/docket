@@ -40,7 +40,7 @@ export function pageTicketFacts(
     .prepare(
       `
     SELECT i.id, i.type, i.status, i.epic_id, i.project_key, i.outcome_md,
-      i.shared_none_at, i.archived_at, i.split_from, p.status AS epic_status,
+      i.shared_none_at, i.archived_at, i.split_from, i.status_pin, p.status AS epic_status,
       s.last_join_at, s.last_join_epic_id,
       EXISTS (SELECT 1 FROM acceptance_criteria a WHERE a.item_id = i.id) AS has_acceptance,
       EXISTS (SELECT 1 FROM item_shared_changes c WHERE c.item_id = i.id) AS has_shared,
@@ -64,6 +64,7 @@ export function pageTicketFacts(
     shared_none_at: string | null;
     archived_at: string | null;
     split_from: string | null;
+    status_pin: string | null;
     epic_status: string | null;
     last_join_at: string | null;
     last_join_epic_id: string | null;
@@ -172,6 +173,7 @@ export function pageTicketFacts(
     const facts = Object.fromEntries(FACT_NAMES.map((name) => [name, false])) as FactSet;
     facts.item_canceled = row.status === 'canceled';
     facts.item_done = row.status === 'done';
+    facts.owner_pin = row.status_pin !== null;
     facts.lead_active = row.lead_state !== null;
     facts.run_parked = row.lead_state === 'parked';
     facts.owner_question_open = row.owner_waits > 0;
@@ -251,7 +253,6 @@ const DEFERRED_FACTS = {
   promote_running: 'DKT-262 (T7)',
   promote_failed: 'DKT-262 (T7)',
   smoke_passed: 'DKT-262 (T7)',
-  owner_pin: 'DKT-260 (T5a)',
 } as const satisfies Partial<Record<FactName, string>>;
 
 /** DKT-262 (T7) replaces this interim default with the Workflow-notes switch. */
@@ -265,6 +266,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
   const facts = Object.fromEntries(FACT_NAMES.map((name) => [name, false])) as FactSet;
   facts.item_canceled = item.status === 'canceled';
   facts.item_done = item.status === 'done';
+  facts.owner_pin = !!item.status_pin;
   const lead = activeLead(db, itemId);
   facts.lead_active = !!lead;
   facts.run_parked = lead?.state === 'parked';
@@ -305,7 +307,13 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       .get(itemId);
     const approval = planningApprovalFacts(db, itemId);
     const legacyBridge = !approval.has_rows && usesLegacyPlanningBridge(db, itemId);
-    const planning = planningStepsOf(db, item, approval, legacyBridge);
+    const planning = planningStepsOf(
+      db,
+      item,
+      approval,
+      legacyBridge,
+      !!opts.config?.engineWrites.includes('planning'),
+    );
     if (approval.has_rows) {
       facts.owner_outcomes_confirmed = approval.owner_outcomes_confirmed;
       facts.planning_set_submitted = approval.planning_set_submitted;

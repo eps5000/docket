@@ -827,6 +827,7 @@ describe('tools/list: output schemas (§4, §5, §6)', () => {
       'ready_owner_only',
       'readiness_unchecked',
       'clarify_incomplete',
+      'engine_owned',
       'takeover_risky',
       'takeover_needs_triage',
     ]);

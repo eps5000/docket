@@ -16,6 +16,8 @@ import { EPIC_RUN_CAP_RANGE, LEGACY_DB_FILE, withLegacyEnv } from '@docket/share
 
 export interface Config {
   dataDir: string;
+  /** Status transition groups enabled for the workflow engine; empty until cut-over. */
+  engineWrites: readonly ('planning' | 'build' | 'release')[];
   /** DOCKET_TOKEN, when set. Otherwise the token lives in `paths.agentToken`. */
   tokenFromEnv: string | null;
   /** Optional host helper capability. Without it exact HTTP receipts are refused. */
@@ -131,6 +133,7 @@ export interface Config {
 export const RUN_ADMISSION_RANGE = { min: 1, max: 100 } as const;
 
 export const DEFAULTS = {
+  DOCKET_ENGINE_WRITES: '',
   DOCKET_PORT: '7420',
   DOCKET_ALLOWED_HOSTS: '127.0.0.1:7420,localhost:7420',
   DOCKET_LIVE_WINDOW: '2m',
@@ -218,6 +221,16 @@ export function loadConfig(
 ): Config {
   const { env: source, warnings: deprecations } = withLegacyEnv(rawSource, SETTING_NAMES);
   const get = (name: keyof typeof DEFAULTS) => env(source, name) ?? DEFAULTS[name];
+  const engineWrites = [
+    ...new Set(
+      get('DOCKET_ENGINE_WRITES')
+        .split(',')
+        .map((v) => v.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (engineWrites.some((v) => !['planning', 'build', 'release'].includes(v)))
+    throw new ConfigError('DOCKET_ENGINE_WRITES must list planning, build or release');
   const dataDir = opts.dataDir ?? '/data';
 
   const port = Number(get('DOCKET_PORT'));
@@ -348,6 +361,7 @@ export function loadConfig(
   const secrets = join(dataDir, 'secrets');
   const db = databaseFile(dataDir);
   return {
+    engineWrites: engineWrites as Config['engineWrites'],
     dataDir,
     tokenFromEnv: env(source, 'DOCKET_TOKEN') ?? null,
     hostReceiptKey: env(source, 'DOCKET_HOST_RECEIPT_KEY') ?? null,

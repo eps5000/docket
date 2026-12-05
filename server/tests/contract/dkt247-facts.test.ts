@@ -140,7 +140,6 @@ describe('DKT-247 workflow facts', () => {
     'promote_running',
     'promote_failed',
     'smoke_passed',
-    'owner_pin',
   ] as const)('keeps deferred fact %s false until its ticket supplies storage', async (name) => {
     const epic = await create('Epic');
     const ticket = await buildTicket(epic);
