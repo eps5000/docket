@@ -178,6 +178,7 @@ test.describe('quick capture', () => {
     await dlg.getByRole('button', { name: 'Create' }).click();
     await expect(toast(page, /^RCP-\d+ added to Meal planning MVP/)).toBeVisible();
     await expect(page).toHaveURL(/\/items\/RCP-1(\?|$)/);
+    await page.getByRole('tab', { name: 'Details' }).click();
     await expect(section(page, 'tickets')).toContainText('Leftover-aware planner');
   });
 });
