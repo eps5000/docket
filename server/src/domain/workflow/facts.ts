@@ -418,14 +418,13 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
                AND i.status NOT IN ('done', 'canceled') LIMIT 1`,
           )
           .get(currentPacket.id, itemId);
-      // A finding stays unresolved until a fresh packet, even after its Bug
-      // tickets reach Done. This keeps Review/fixing_findings between those
-      // events instead of returning the epic to Build or owner review early.
-      facts.owner_bug_findings_open =
+      // The decided Bug round still needs a fresh packet after every finding
+      // ticket is Done. Keep that history separate from the truth of open work.
+      facts.owner_bug_findings_since_packet =
         releaseWriter &&
         currentPacket.state === 'decided' &&
         decisions.some((decision) => decision.kind === 'changes' && decision.into === 'bug');
-      facts.owner_bug_findings_open ||= decisions.some((decision) => {
+      facts.owner_bug_findings_open = decisions.some((decision) => {
         if (decision.kind !== 'changes' || decision.into !== 'bug' || !decision.result_ref)
           return false;
         const finding = db.sqlite

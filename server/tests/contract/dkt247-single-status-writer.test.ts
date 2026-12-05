@@ -7,6 +7,7 @@ import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { legacyStatusWrite } from '../../src/domain/workflow/legacy-status-write.js';
 import { outsideStatusUpdate } from '../fixtures/status-write-probe.js';
 import { createTestServer } from '../integration/harness.js';
+import { createTestDb } from '../helpers.js';
 
 const repo = resolve(import.meta.dirname, '../../..');
 const workflow = resolve(repo, 'server/src/domain/workflow');
@@ -14,7 +15,9 @@ const scanRoots = [
   'server/src',
   'server/tests',
   'shared/src',
+  'shared/tests',
   'web/src',
+  'web/e2e',
   'tools',
   'scripts',
   'docker',
@@ -173,6 +176,31 @@ function outsideStatusWrites(): string[] {
 }
 
 describe('DKT-267 single item status writer', () => {
+  it('installs the runtime status trigger in every app-backed test DB factory', async () => {
+    const factories = [
+      { source: 'server/tests/helpers.ts', open: () => createTestDb() },
+      { source: 'server/tests/integration/harness.ts', open: () => createTestServer() },
+    ];
+    const foundFactories = sources(resolve(repo, 'server/tests'))
+      .filter((path) => /\b(?:openDb|createRuntime)\(/.test(readFileSync(path, 'utf8')))
+      .map((path) => relative(repo, path).replaceAll('\\', '/'))
+      .sort();
+    expect(foundFactories).toEqual(factories.map((factory) => factory.source).sort());
+    for (const factory of factories) {
+      const instance = factory.open();
+      try {
+        const sqlite = 'db' in instance ? instance.db.sqlite : instance.runtime.db.sqlite;
+        expect(
+          sqlite
+            .prepare("SELECT name FROM sqlite_temp_master WHERE type = 'trigger' AND name = ?")
+            .get('docket_test_status_writer'),
+          factory.source,
+        ).toEqual({ name: 'docket_test_status_writer' });
+      } finally {
+        await instance.cleanup();
+      }
+    }
+  });
   it('has no item status update outside domain/workflow', () => {
     expect(outsideStatusWrites()).toEqual([]);
   });

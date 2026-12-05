@@ -351,7 +351,20 @@ describe('DKT-267 Release writer', () => {
     });
     sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(bug);
     trigger(epic);
-    expect(state(epic).substatus).toBe('fixing_findings');
+    expect(
+      computeFacts(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
+        config: h.server.runtime.config,
+      }),
+    ).toMatchObject({
+      owner_bug_findings_open: false,
+      owner_bug_findings_since_packet: true,
+    });
+    expect(state(epic)).toMatchObject({
+      status: 'review',
+      substatus: 'fixing_findings',
+      next_owner: 'producer',
+      next_action: expect.stringContaining('send a new packet'),
+    });
     expectOk(
       await h.call('submit_packet', {
         id: epic,
@@ -363,6 +376,11 @@ describe('DKT-267 Release writer', () => {
       }),
     );
     expect([status(epic), state(epic).substatus]).toEqual(['review', 'owner_review']);
+    expect(
+      computeFacts(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
+        config: h.server.runtime.config,
+      }).owner_bug_findings_since_packet,
+    ).toBe(false);
   });
 
   it('returns a new-scope finding to Build while its ticket is arranged', async () => {

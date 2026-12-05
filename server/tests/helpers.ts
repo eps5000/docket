@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { migrateDb, openDb, type Db } from '../src/db/client.js';
+import { installStatusWriteGuard } from './status-write-guard.js';
 
 /** A valid `ask_owner` question (decision 47), synthetic, with the given sentence. */
 export const askForm = (question: string) => ({
@@ -58,6 +59,7 @@ export function createTestDb(): TestDb {
   const tmp = tempDir('docket-db-');
   const db = openDb(join(tmp.dir, 'docket.db'));
   migrateDb(db);
+  installStatusWriteGuard(db.sqlite);
   return {
     db,
     dir: tmp.dir,
