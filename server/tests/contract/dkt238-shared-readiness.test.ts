@@ -18,8 +18,8 @@ beforeEach(async () => {
 });
 afterEach(() => h.close());
 
-const create = async (type: string, extra: Record<string, unknown> = {}) =>
-  (
+const create = async (type: string, extra: Record<string, unknown> = {}) => {
+  const id = (
     expectOk(
       await h.call('create_item', {
         project: 'RCP',
@@ -32,6 +32,12 @@ const create = async (type: string, extra: Record<string, unknown> = {}) =>
       }),
     ).structured.item as { id: string }
   ).id;
+  if (type === 'Epic')
+    h.server.runtime.db.sqlite
+      .prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)')
+      .run(id);
+  return id;
+};
 const verifierOn = async (epic: string) => {
   const lead = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
     .structured.run_id as string;

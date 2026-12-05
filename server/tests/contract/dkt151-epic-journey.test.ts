@@ -36,6 +36,61 @@ const ownerStatus = (id: string, to: 'ready') =>
   h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test.status', args: {} }, (w) =>
     h.server.runtime.services.items.setStatus(w, { id, status: to }),
   );
+const planningOptions = (yes: string) => [
+  {
+    label: yes,
+    description: 'Confirm this planning record.',
+    consequences: 'Planning can continue.',
+    recommended: true,
+  },
+  {
+    label: 'Request changes',
+    description: 'Send the planner back.',
+    consequences: 'Planning stays open.',
+  },
+];
+async function approvePlanningForm(
+  epic: string,
+  run_id: string,
+  form: Record<string, unknown>,
+  option: string,
+) {
+  const question = expectOk(
+    await h.call('ask_owner', {
+      id: epic,
+      run_id,
+      question: 'Does this planning record match your intent?',
+      context: 'The planner prepared the next planning record.',
+      why_it_matters: 'Build must follow the owner-approved plan.',
+      options: planningOptions(option),
+      recommendation_reason: 'The record matches the stated outcome.',
+      gap: {
+        kind: 'non_action',
+        category: 'work_scope',
+        choice: 'Approve planning.',
+        boundary: 'Only the owner decides.',
+      },
+      form,
+    }),
+  ).structured.question_id as string;
+  const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
+  });
+  const cookies = parseSetCookies(unlock);
+  const answer = await h.server.app.request(`${ORIGIN}/api/items/${epic}/answer`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`,
+      'x-docket-csrf': cookies.docket_csrf!.value,
+    },
+    body: JSON.stringify({ question_id: question, option }),
+  });
+  expect(answer.status).toBe(200);
+  expectOk(await h.call('get_item', { id: epic, run_id }));
+}
 
 function expectOnlyPlannerTickets(epic: string, ticketIds: string[]) {
   const found = children(epic);
@@ -95,8 +150,15 @@ describe('DKT-151 SC-002 epic journey', () => {
         agent_label: 'journey-planner',
       }),
     ).structured.run_id as string;
+    await approvePlanningForm(
+      epic,
+      planner,
+      { kind: 'confirm_outcomes', outcomes: 'Deliver the synthetic result.' },
+      'Confirm outcomes',
+    );
+    const documents: { name: string; document_version_id: string }[] = [];
     for (const name of ['spec.md', 'plan.md']) {
-      expectOk(
+      const result = expectOk(
         await h.call('put_document', {
           item_id: epic,
           name,
@@ -105,7 +167,17 @@ describe('DKT-151 SC-002 epic journey', () => {
           run_id: planner,
         }),
       );
+      documents.push({
+        name,
+        document_version_id: result.structured.document_version_id as string,
+      });
     }
+    await approvePlanningForm(
+      epic,
+      planner,
+      { kind: 'approve_planning_set', documents },
+      'Approve planning set',
+    );
     const ticketIds: string[] = [];
     for (const title of ['Build the first slice', 'Build the second slice']) {
       const ticket = expectOk(

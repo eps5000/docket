@@ -12,8 +12,8 @@ beforeEach(async () => {
 afterEach(() => h.close());
 
 const sql = () => h.server.runtime.db.sqlite;
-const create = async (type: string, extra: Record<string, unknown> = {}) =>
-  (
+const create = async (type: string, extra: Record<string, unknown> = {}) => {
+  const id = (
     expectOk(
       await h.call('create_item', {
         project: 'RCP',
@@ -27,6 +27,10 @@ const create = async (type: string, extra: Record<string, unknown> = {}) =>
       }),
     ).structured.item as { id: string }
   ).id;
+  if (type === 'Epic')
+    sql().prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)').run(id);
+  return id;
+};
 const needs = () =>
   h.server.runtime.services.views.needsYou(
     readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()),
