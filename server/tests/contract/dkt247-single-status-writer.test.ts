@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { loadSampleSeed } from '../../src/db/seed/loader.js';
@@ -10,7 +11,6 @@ import { createTestServer } from '../integration/harness.js';
 import { createTestDb } from '../helpers.js';
 
 const repo = resolve(import.meta.dirname, '../../..');
-const workflow = resolve(repo, 'server/src/domain/workflow');
 const generatedDirectories = new Set([
   '.git',
   'node_modules',
@@ -166,16 +166,41 @@ function statusWritesIn(path: string, text: string): string[] {
   return [...new Set(found)];
 }
 
-function outsideStatusWrites(): string[] {
+function outsideStatusWrites(sourceRoot = repo): string[] {
   const found: string[] = [];
-  for (const path of sources(repo)) {
+  const workflow = resolve(sourceRoot, 'server/src/domain/workflow');
+  for (const path of sources(sourceRoot)) {
     if (path.startsWith(workflow + '\\') || path.startsWith(workflow + '/')) continue;
-    found.push(...statusWritesIn(relative(repo, path), readFileSync(path, 'utf8')));
+    found.push(
+      ...statusWritesIn(
+        relative(sourceRoot, path).replaceAll('\\', '/'),
+        readFileSync(path, 'utf8'),
+      ),
+    );
   }
   return [...new Set(found)].sort();
 }
 
 describe('DKT-267 single item status writer', () => {
+  it('includes shared and browser test support helpers in the repository scan', () => {
+    const sample = mkdtempSync(join(tmpdir(), 'dkt267-scan-'));
+    try {
+      for (const path of ['shared/tests/fixtures.ts', 'web/e2e/support.ts']) {
+        const target = join(sample, path);
+        mkdirSync(resolve(target, '..'), { recursive: true });
+        writeFileSync(
+          target,
+          "db.prepare('UPDATE items SET status = ? WHERE id = ?').run('done', id)",
+        );
+      }
+      expect(outsideStatusWrites(sample)).toEqual([
+        'shared/tests/fixtures.ts:1',
+        'web/e2e/support.ts:1',
+      ]);
+    } finally {
+      rmSync(sample, { recursive: true, force: true });
+    }
+  });
   it('installs the runtime status trigger in every app-backed test DB factory', async () => {
     const factories = [
       { source: 'server/tests/helpers.ts', open: () => createTestDb() },
