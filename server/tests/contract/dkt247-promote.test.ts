@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
 import { reviewEnvFor, computeFacts } from '../../src/domain/workflow/facts.js';
+import { evaluate } from '../../src/domain/workflow/engine.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { readContext } from '../../src/domain/contracts.js';
 import { commitPlan } from '../../src/import/jira/commit.js';
@@ -20,6 +21,10 @@ afterEach(() => h.close());
 const sql = () => h.server.runtime.db.sqlite;
 const fact = (epic: string) =>
   computeFacts(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
+    config: h.server.runtime.config,
+  });
+const state = (epic: string) =>
+  evaluate(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
     config: h.server.runtime.config,
   });
 
@@ -164,6 +169,7 @@ describe('DKT-262 promotion', () => {
         })
       ).status,
     ).toBe(200);
+    sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
     const decision_id = JSON.parse(acceptedEvent(epic)[0]!.data).accept_decision_id as string;
     const args = {
       epic,
@@ -196,6 +202,7 @@ describe('DKT-262 promotion', () => {
       (await result({ ...args, step: 'smoke' }, { 'x-docket-host-capability': CAPABILITY })).status,
     ).toBe(200);
     expect(fact(epic).smoke_passed).toBe(true);
+    expect(state(epic)).toMatchObject({ status: 'done', substatus: 'postmortem_pending' });
     expect(
       (sql().prepare('SELECT status FROM items WHERE id = ?').get(epic) as { status: string })
         .status,
@@ -239,6 +246,7 @@ describe('DKT-262 promotion', () => {
       ).status,
     ).toBe(200);
     expect(fact(epic).promote_failed).toBe(true);
+    expect(state(epic)).toMatchObject({ status: 'review', substatus: 'promote_failed' });
     const needs = h.server.runtime.services.views.needsYou(
       readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()),
       { scope: 'RCP' },
@@ -286,6 +294,7 @@ describe('DKT-262 promotion', () => {
       ).status,
     ).toBe(200);
     expect(fact(epic)).toMatchObject({ promote_failed: true, smoke_passed: false });
+    expect(state(epic)).toMatchObject({ status: 'review', substatus: 'promote_failed' });
     expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
       status: 'review',
     });
