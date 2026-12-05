@@ -25,6 +25,7 @@ import {
   runActivitySchema,
   runStateSchema,
   statusSchema,
+  workflowStateSchema,
   waitCardSchema,
   waitingRunSchema,
 } from '../mcp/types.js';
@@ -266,6 +267,7 @@ export const ownerActionSchema = z.object({
   sources: z.array(z.string()),
   target: z.string(),
   item_id: z.string().nullable(),
+  workflow_state: workflowStateSchema.optional(),
   resource_decision: z.object({ resource_id: z.string(), triage_seq: z.number().int() }).optional(),
 });
 export type OwnerAction = z.infer<typeof ownerActionSchema>;
@@ -277,6 +279,7 @@ export const handledByOthersSchema = z.object({
   next_step: z.string(),
   target: z.string(),
   item_id: z.string().nullable(),
+  workflow_state: workflowStateSchema.optional(),
   escalated: z.boolean(),
 });
 export type HandledByOthers = z.infer<typeof handledByOthersSchema>;

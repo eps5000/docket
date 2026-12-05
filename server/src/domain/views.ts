@@ -34,6 +34,7 @@ import { COMPAT_SURFACES, resultMode } from './compat.js';
 import { readdirSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { shadowProblems } from './workflow/shadow.js';
+import { pageWorkflowStates } from './workflow/page-states.js';
 import {
   END_REASON_LABELS,
   activityRowSchema,
@@ -1938,16 +1939,36 @@ export function createViewsService(
       ...(selfReadied.length > 0 ? { self_readied: selfReadied } : {}),
     };
     const backup = backupTroubleOf(r);
+    const routed = routeNeedsYou(
+      view,
+      r.db,
+      scope,
+      r.now,
+      backup ? { last_success_at: backup.last_success_at, error: backup.error } : null,
+      liveSessions(),
+    );
+    const states = pageWorkflowStates(
+      r.db,
+      [...(routed.owner_actions ?? []), ...(routed.handled_by_others ?? [])]
+        .map((row) => row.item_id)
+        .filter((id): id is string => !!id),
+      r.now,
+      deps.config,
+    );
     return {
       ...view,
-      ...routeNeedsYou(
-        view,
-        r.db,
-        scope,
-        r.now,
-        backup ? { last_success_at: backup.last_success_at, error: backup.error } : null,
-        liveSessions(),
-      ),
+      owner_actions: routed.owner_actions?.map((row) => ({
+        ...row,
+        ...(row.item_id && states.has(row.item_id)
+          ? { workflow_state: states.get(row.item_id)! }
+          : {}),
+      })),
+      handled_by_others: routed.handled_by_others?.map((row) => ({
+        ...row,
+        ...(row.item_id && states.has(row.item_id)
+          ? { workflow_state: states.get(row.item_id)! }
+          : {}),
+      })),
     };
   }
 
@@ -2230,6 +2251,12 @@ export function createViewsService(
         }
       }
       const outside = summarize(ctx, rowsById(r.db, outsideIds));
+      const workflowStates = pageWorkflowStates(
+        r.db,
+        [...items.map((item) => item.id), ...outside.map((item) => item.id)],
+        r.now,
+        deps.config,
+      );
       const links = linkEdges(r.db, s.index, shown, 'touching').filter(
         (e) =>
           (shown.has(e.from) && shown.has(e.to)) ||
@@ -2301,11 +2328,14 @@ export function createViewsService(
 
       return {
         layout: input.layout,
-        items,
+        items: items.map((item) => ({ ...item, workflow_state: workflowStates.get(item.id) })),
         epics,
         filter_counts,
         links,
-        outside,
+        outside: outside.map((item) => ({
+          ...item,
+          workflow_state: workflowStates.get(item.id),
+        })),
         timeline: null,
       };
     },
