@@ -5,6 +5,7 @@
  */
 import type { In } from '../src/domain/contracts.js';
 import { OWNER_ACTOR, type Actor } from '../src/domain/write.js';
+import { fixtureStatusWrite } from '../src/domain/workflow/fixture-status-write.js';
 import { declareNone, readyRelease, type Domain } from './us1-helpers.js';
 
 export interface Ticket {
@@ -48,7 +49,7 @@ export function newTicket(
   // DKT-60 FR-303: with no Workflow notes, only the owner moves work to Ready.
   if (opts.type === 'Epic') {
     // These review/lifecycle fixtures begin after planning; DKT-188 tests the real gate separately.
-    d.sql.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(item.id);
+    fixtureStatusWrite(d.sql, item.id, 'ready');
   } else {
     d.write(OWNER_ACTOR, (w, s) =>
       s.items.setStatus(w, { id: item.id, status: 'ready' } as In<'set_status'>),

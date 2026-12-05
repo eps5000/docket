@@ -100,7 +100,7 @@ describe('Docket default workflow definition', () => {
       'implementer',
       'producer',
       'owner',
-      'implementer',
+      { if: 'owner_bug_findings_open', then: 'implementer', else: 'producer' },
       'promote_runner',
       'producer',
       { if: 'owner_question_open', then: 'owner', else: 'producer' },
@@ -197,13 +197,18 @@ describe('Docket default workflow definition', () => {
     }
   });
 
-  // Version 2 adds two terminal facts: this enumerates 2^24 masks, four times
-  // the version 1 count, while other suites may run concurrently on the host.
+  // The two Bug facts affect row selection only through their OR: either an
+  // open ticket or a decided round awaiting a new packet selects fixing_findings.
+  // Coalesce their bits here, then test their distinct owner/action paths above
+  // and in the Release contract suite; this keeps the exhaustive 2^24 bound.
   it('selects one first-match epic step for every combination of its gate facts', () => {
-    const names = [...new Set(DOCKET_DEFAULT.epic.flatMap((step) => references(step.when)))];
+    const names = [...new Set(DOCKET_DEFAULT.epic.flatMap((step) => references(step.when)))].filter(
+      (name) => name !== 'owner_bug_findings_since_packet',
+    );
     const winners = new Set<string>();
     expect(names.length).toBeLessThanOrEqual(24);
-    const bitFor = new Map(names.map((name, bit) => [name, bit]));
+    const bitFor = new Map<FactName, number>(names.map((name, bit) => [name, bit]));
+    bitFor.set('owner_bug_findings_since_packet', bitFor.get('owner_bug_findings_open')!);
     const gates = DOCKET_DEFAULT.epic.map((step) => compile(step.when, bitFor));
     for (let mask = 0; mask < 2 ** names.length; mask++) {
       const index = gates.findIndex((gate) => gate(mask));

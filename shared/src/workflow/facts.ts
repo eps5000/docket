@@ -14,6 +14,7 @@ export const FACT_NAMES = [
   'release_packet_sent',
   'owner_accepted',
   'owner_bug_findings_open',
+  'owner_bug_findings_since_packet',
   'owner_scope_findings_open',
   'promote_running',
   'promote_failed',

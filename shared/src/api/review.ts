@@ -117,6 +117,8 @@ export type PacketView = z.infer<typeof packetViewSchema>;
 
 export const reviewResponse = jsonResponse({
   item: itemSummarySchema,
+  /** This epic uses the opt-in built-in Release writer. */
+  release_engine: z.boolean().optional(),
   /** "Ready for you · N": other open packets. */
   queue: z.array(
     z.object({
@@ -185,11 +187,13 @@ export const decideBody = input({
   verdicts: z.array(verdictInputSchema).min(1).max(50),
 });
 export const decideResponse = ownerMutationOutput({
-  /** Any `changes` → `progress`; otherwise `done` with `closed_by=owner`. */
+  /** `progress` for changes or a built-in Release awaiting promotion; `done` only when closed. */
   outcome: z.enum(['progress', 'done']),
   item: itemSummarySchema,
-  /** Bugs and test tickets the decision created. */
-  created: z.array(z.object({ id: z.string(), kind: z.enum(['bug', 'test_ticket']) })),
+  /** Bugs, new-scope implementation tickets, and test tickets the decision created. */
+  created: z.array(
+    z.object({ id: z.string(), kind: z.enum(['bug', 'test_ticket', 'implementation']) }),
+  ),
   /** Items this close unblocked. */
   unblocked: z.array(z.string()),
 });

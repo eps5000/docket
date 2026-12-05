@@ -105,6 +105,7 @@ import {
 } from './exit-reports.js';
 import { addReportedBranch } from './radar.js';
 import { applyTransitions } from './workflow/transitions.js';
+import { legacyStatusWrite } from './workflow/legacy-status-write.js';
 import {
   producerHold,
   namesCoordinator,
@@ -256,7 +257,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     to: string,
     why: string,
   ) {
-    w.update('items', itemId, { status: to });
+    legacyStatusWrite(w, itemId, to);
     w.event({
       type: 'item.status_changed',
       summary: `${itemId} moved from ${from} to ${to}: ${why}`,
@@ -1217,8 +1218,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         );
       }
       if (item.status === 'progress') {
-        const inverse = w.update('items', item.id, {
-          status: 'ready',
+        const inverse = legacyStatusWrite(w, item.id, 'ready', {
           ...(deps.config.engineWrites.includes('build')
             ? { status_pin: 'ready', status_pin_at: w.now, status_pin_by: 'owner' }
             : {}),
@@ -1294,8 +1294,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         });
       if (lead) expire(w, lead, { toReady: true });
       if (!lead || buildWriter) {
-        const inverse = w.update('items', item.id, {
-          status: 'ready',
+        const inverse = legacyStatusWrite(w, item.id, 'ready', {
           ...(!lead && buildWriter
             ? { status_pin: 'ready', status_pin_at: w.now, status_pin_by: 'owner' }
             : {}),

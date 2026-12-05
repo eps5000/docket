@@ -33,6 +33,7 @@ import type { EpicPlanningService, ServiceDeps } from './contracts.js';
 import { activeLead, requireItem, summaryOf, windowsOf, type ItemRow } from './model.js';
 import { lastShapeChange } from './readiness.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
+import { legacyStatusWrite } from './workflow/legacy-status-write.js';
 import { crossEpicTicketLinksForTicket } from './links.js';
 import { shapingMissing } from './shaping.js';
 import {
@@ -558,7 +559,7 @@ export function createEpicPlanningService(deps: ServiceDeps): EpicPlanningServic
           item_id: item.id,
           project_key: item.project_key,
           data: { status: { old: 'inbox', new: 'planning' } },
-          inverse: [w.update('items', item.id, { status: 'planning' })],
+          inverse: [legacyStatusWrite(w, item.id, 'planning')],
         });
       }
       const inverse = writeRequest(w, item, {

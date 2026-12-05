@@ -37,6 +37,7 @@ import type { Db } from '../db/client.js';
 import type { Config } from '../config.js';
 import { evaluate } from './workflow/engine.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
+import { legacyStatusWrite } from './workflow/legacy-status-write.js';
 import type { ServiceDeps } from './contracts.js';
 import { assertDesignCleared } from './design-review.js';
 import { assertEpicPlanningReady } from './epic-planning.js';
@@ -367,14 +368,13 @@ export function approveGaps(
   const approved = { decision_id: record.id, at: w.now };
   const set: Record<string, unknown> = { known_gaps: { ...gaps, approved } };
   if (moved) {
-    Object.assign(
-      set,
-      engineMove ? {} : { status: 'ready' },
-      clearShaping(w.db, item.id),
-      readySnapshot(w, item.id),
-    );
+    Object.assign(set, clearShaping(w.db, item.id), readySnapshot(w, item.id));
   }
-  const inverse: InverseOp[] = [w.update('items', item.id, set)];
+  const inverse: InverseOp[] = [
+    moved && !engineMove
+      ? legacyStatusWrite(w, item.id, 'ready', set)
+      : w.update('items', item.id, set),
+  ];
   const how = opts.via === 'question' ? 'in your answer' : 'on the item page';
   const seq = w.event({
     type: moved && !engineMove ? 'item.status_changed' : 'item.updated',
@@ -676,7 +676,7 @@ export function startEpicForTicket(
   const epic = requireItem(w.db, ticket.epic_id);
   if (epic.status !== 'ready') return;
   if (epicStartRefusal(w, epic, windows, w.actor.kind === 'owner')) return;
-  w.update('items', epic.id, { status: 'progress' });
+  legacyStatusWrite(w, epic.id, 'progress');
   w.event({
     type: 'item.status_changed',
     summary: `${epic.id} moved from ready to progress: first ticket started`,

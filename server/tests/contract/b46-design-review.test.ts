@@ -46,8 +46,8 @@ async function owner() {
 }
 type Api = Awaited<ReturnType<typeof owner>>;
 
-async function start() {
-  h = await startHarness();
+async function start(engineWrites?: string) {
+  h = await startHarness(engineWrites ? { env: { DOCKET_ENGINE_WRITES: engineWrites } } : {});
   const api = await owner();
   for (const key of ['model:Token', 'table:decks', 'file:src/shared.ts']) {
     expect((await api('POST', '/api/projects/RCP/shared-parts', { key })).status).toBe(200);
@@ -240,6 +240,58 @@ describe('already claimed', () => {
     expect(statusOf(id)).toBe('review');
     expect(state()).toBe('open');
     expect(await cards(api)).toMatchObject([{ state: 'open' }]);
+  });
+
+  it('routes a Build finding sendback through the engine when Build writes are enabled', async () => {
+    const api = await start('build');
+    const epic = (
+      expectOk(
+        await h!.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'Design review parent',
+          status: 'planning',
+          outcome_md: 'Deliver the changed token behavior.',
+          acceptance: ['The design is reviewed.'],
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    sql().prepare('INSERT INTO workflow_grandfathered (epic_id) VALUES (?)').run(epic);
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
+    const id = (
+      expectOk(
+        await h!.call('create_item', {
+          project: 'RCP',
+          type: 'Implementation',
+          title: 'Change tokens',
+          epic,
+          status: 'planning',
+          outcome_md: 'Change token behavior.',
+          acceptance: ['Token behavior works.'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    expectOk(await declare(id, [plain('model:Token.expiresAt')]));
+    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(id);
+    expectOk(await claim(id, h!.a));
+    expectOk(await h!.call('declare_human_review', { id, items: ['Check expiry.'] }));
+    expectOk(await declare(id, [designed()]));
+    const [review] = await cards(api);
+    expectOk(await h!.call('submit_packet', packet(id), h!.a));
+    expect(statusOf(id)).toBe('review');
+    const response = await decide(api, review!, 'send_back', 'Keep tokens permanent');
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(statusOf(id)).toBe('progress');
+    const last = sql()
+      .prepare(
+        "SELECT data FROM events WHERE item_id = ? AND type = 'item.status_changed' ORDER BY seq DESC LIMIT 1",
+      )
+      .get(id) as { data: string };
+    expect(JSON.parse(last.data)).toMatchObject({
+      engine: true,
+      status: { old: 'review', new: 'progress' },
+    });
   });
 });
 
