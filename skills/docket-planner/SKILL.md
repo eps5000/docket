@@ -7,7 +7,7 @@ description: Turn a goal into well-shaped Docket work. Covers epics and items wi
 
 Planning makes `ready_to_start` trustworthy: workers pick up clear, checkable work.
 
-**Planning belongs to the owner.** You draft; the Workflow Ready switch says who may ready items. Never ready your tickets without an independent pass on their current versions.
+**Planning belongs to the owner.** Clarify always asks the owner about outcomes, scope, red lines and risks; the owner confirms outcomes. Shape the spec, plan and prototype as one set for one owner approval before breakdown and independent verification. Follow `workflow_state.next_action`; never move an engine-owned status.
 
 Rare paths live in reference files: read one only when the table at the end says so.
 
@@ -35,17 +35,6 @@ New epics release on themselves; existing epics with an active Release ticket us
 - `acceptance`: 2–6 lines, each checkable by an agent or a person, **and each one this ticket can finish on its own**. A check that needs another ticket's deploy, a feature flag it turns on, a cutover or an environment belongs on that ticket. If it must stay here, name it as a known gap (§7), so the implementer doesn't finish partly;
 - `priority`: 1 means it unblocks or matters most;
 - `effort` if you can estimate it (points or hours, whatever the project uses). It feeds the forecast. Leave dates to the owner unless asked.
-
-**Example:**
-
-```
-create_item { project: "RCP", type: "Epic", title: "Pantry", status: "planning",
-  outcome_md: "Users keep a pantry list and get recipe suggestions from what's at home." }
-create_item { project: "RCP", type: "Design", title: "Pantry inventory schema", epic: "RCP-2",
-  status: "planning", acceptance: ["Items have name, quantity, unit, expiry", "Migration is reversible"] }
-create_item { project: "RCP", type: "Implementation", title: "Pantry-aware recipe suggestions", epic: "RCP-2",
-  status: "planning", blocked_by: ["RCP-15"], acceptance: [...] }
-```
 
 ## 3. Dependencies
 
@@ -75,7 +64,7 @@ Use `../docket-producer/references/release.md` for every ticket, including a Rel
 
 ## 5. Planning documents and decisions
 
-- **Planning an epic:** after Start planning, the producer claims the epic and starts a planner child run. Read the four gated references in order, then hand readiness to a verifier who did not plan it. Docket computes four planning steps; the epic checklist holds work steps. Put `spec.md` and `plan.md` on the epic as planning documents.
+- **Planning an epic:** after Start planning, the producer claims the epic and starts a planner child run. Read the four gated references in order, then hand readiness to a verifier who did not plan it. Docket computes the steps and owns Ready; on `engine_owned`, read `next_action`. Put the spec, plan and prototype on the epic as planning documents.
 - **Conventions:** record conventions that the epic's workers must share (units, API shapes, naming) with `publish_decision`, scoped to the epic or label. That way every worker gets them through `get_context`.
 
 **Forecast decisions while shaping.** In the planning document, separate the owner's expected outcomes, constraints and review points from choices the agents may make to reach them. Read the owner-expectations reference when shaping a new goal or when the approved boundary is unclear. Ask about genuine gaps and record the answer; don't turn every predicted choice into a question.
@@ -86,9 +75,9 @@ Parallel items collide when they change the same table, model, endpoint or share
 
 ## 7. Known gaps and epic readiness
 
-**Work that joins a running epic lands in Inbox** and is marked added mid-flight. Its producer delegates bug investigation to a QA agent, then triages the evidence and recommendation into this epic or the epic it belongs in; a story goes to the owner (add, defer or drop). The epic can't close while one is untriaged. Don't create mid-flight tickets as Ready.
+**Work that joins during Build lands in Inbox.** Bugs skip the scope test: the producer writes them up and dispatches an implementer, never fixes them. For other tickets, a verifier checks the approved design's letter and spirit, then clarity, real pain and future options; only a letter or spirit failure goes to the owner (add, defer or drop). Build continues. Read the producer's `references/verifier.md` for the ordered tie-break when shaping mid-Build work.
 
-**No ticket starts while its epic is Inbox or Planning** (`epic_not_ready`), including Design and Exploration. Plan and run research under the producer's epic run. Before tickets start, the owner makes the epic Ready; shape its tickets, name known gaps, move them to the epic they belong in (`update_item { epic }`), or take them out (`update_item { epic: null }`).
+**No ticket starts while its epic is Inbox or Planning** (`epic_not_ready`). Plan research under the producer's epic run. After approval and verifier pass, Docket moves the epic and Build tickets to Ready together. Shape or move out unready tickets.
 
 **Known gaps** are the few things that are better settled during implementation, such as an exact limit or the wording of a message. A ticket can name up to 6:
 
@@ -113,7 +102,7 @@ When a breakdown or an onboarding runs to dozens of items, documents or links, s
 
 1. Add one `add_note` on the epic: how you broke it down, what's blocked on what, and any open questions.
 2. If a material choice remains outside the documented owner expectations or delegated bounds, `ask_owner` on the epic, with options and your recommendation. An approved design already settles choices within its stated bounds.
-3. Tell the producer the epic is ready for its readiness check. Move tickets to Ready (`set_status { status: "ready" }`) **only if the project allows it** through the Workflow notes' Ready authority switch and the independent check passed on their current versions. Open known gaps go to the owner (§7).
+3. Tell the producer the epic is ready for its independent readiness check. Docket moves the verified epic and Build tickets to Ready together; an `engine_owned` refusal points to `next_action`. The Ready authority switch applies to standalone tickets. Open known gaps go to the owner (§7).
 
 ## Don't
 
@@ -133,7 +122,7 @@ When a breakdown or an onboarding runs to dozens of items, documents or links, s
 | [`references/owner-expectations.md`](references/owner-expectations.md)   | You shape a new goal or cannot tell which choices the owner delegated.                                           | The approved design already states the outcome, constraints, review points and delegated bounds. |
 | [`references/reconciliation.md`](references/reconciliation.md)           | You hold a reconciliation ticket ("Reconcile <Project>'s existing workflow with Docket's default").              | You're shaping or planning any other ticket.                                                     |
 | [`references/planning-spec.md`](references/planning-spec.md)             | You start an epic or required ticket spec, or the owner changes its outcome.                                     | You only add, split or reshape tickets in an epic with a spec.                                   |
-| [`references/planning-clarify.md`](references/planning-clarify.md)       | Spec markers remain, or a material gap would change the plan.                                                    | Owner expectations settle the gaps, or it is a build choice.                                     |
+| [`references/planning-clarify.md`](references/planning-clarify.md)       | You start an epic's Clarify step or a material planning gap appears.                                             | You only shape a ticket from an already approved epic set.                                       |
 | [`references/planning-plan.md`](references/planning-plan.md)             | The spec is clarified and you write or revise the epic plan.                                                     | You only shape an added or split ticket; update the plan's map.                                  |
 | [`references/planning-breakdown.md`](references/planning-breakdown.md)   | You break down an epic or shape an added or split ticket.                                                        | You only edit an already shaped ticket's checklist.                                              |
 | [`references/readiness-check.md`](references/readiness-check.md)         | You independently verify readiness or pre-Release coverage.                                                      | You wrote the tickets being checked, or are implementing.                                        |

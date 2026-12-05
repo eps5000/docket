@@ -446,7 +446,8 @@ describe('skills lint (T148)', () => {
       'docket-planner': [
         '**Planning belongs to the owner.**',
         '**Never leave a ticket undeclared.**',
-        '**only if the project allows it**',
+        'Docket moves the epic and Build tickets to Ready together',
+        'on `engine_owned`, read `next_action`',
       ],
       'docket-review-packet': [],
       'docket-lead-subagents': ['Never mark relayed work as observed.'],

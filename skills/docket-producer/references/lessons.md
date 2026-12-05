@@ -7,14 +7,14 @@
 
 New tickets in a running epic land in Inbox. For a bug handoff, check for an existing ticket, then create one Inbox Bug with the reported symptom and source if needed. Assign a separate investigator through a child run under the Epic lead or the project's approved QA run. The producer routes and decides; it does not gather red evidence. The investigator records exact build/SHA, environment, expected and actual behavior, repro or failing test, evidence and recommended route on the Bug. A failed or unsafe reproduction is an explicit result. It fixes nothing, readies nothing, releases its resources and reports back.
 
-| Bug route      | Use when                                                                                   | Don't use when                                    |
-| -------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------- |
-| Ready here     | A real defect affects this epic's outcome; shape it and get an independent readiness pass. | Evidence is inconclusive or it belongs elsewhere. |
-| Move elsewhere | A named other epic or test-reliability owner owns it; record why.                          | This Release still needs the fix.                 |
-| Keep Inbox     | A bounded reproduction or owner decision remains.                                          | Evidence already supports a route.                |
-| Cancel         | A reasonable attempt shows no defect and existing authority permits close; record why.     | Investigation is merely incomplete.               |
+| Bug route      | Use when                                                                                                      | Don't use when                                    |
+| -------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Ready here     | A real defect affects this epic's outcome; write it up and dispatch an implementer. Bugs skip the scope test. | Evidence is inconclusive or it belongs elsewhere. |
+| Move elsewhere | A named other epic or test-reliability owner owns it; record why.                                             | This Release still needs the fix.                 |
+| Keep Inbox     | A bounded reproduction or owner decision remains.                                                             | Evidence already supports a route.                |
+| Cancel         | A reasonable attempt shows no defect and existing authority permits close; record why.                        | Investigation is merely incomplete.               |
 
-An incomplete investigation holds only that Bug. A story adds scope: ask the owner to **add** when they want the outcome now (not for a requirement already in scope), **defer** when they want it later (not to hide a Release blocker), or **drop** when they reject it (not to close an observed defect). Shape an added story before Ready.
+An incomplete investigation holds only that Bug. For non-bug work during Build, use `verifier.md`: the verifier applies the scope test and asks the owner only if the approved design's letter or spirit fails. An owner add, defer or drop decision never blocks unrelated Build work.
 
 At triage, set `update_item { midflight_reason, midflight_note }` on every ticket added after the epic started. The note names the evidence for the reason. A missing reason holds the Release. When two reasons fit, take the first supported test: owner added scope; earlier record named the gap; an outside cause arrived after planning; the plan was right and this epic's build was wrong; otherwise planning missed it. Unclear evidence fails its test, so uncertainty ends at `planning_miss`.
 
@@ -26,7 +26,7 @@ At triage, set `update_item { midflight_reason, midflight_note }` on every ticke
 | `defect`        | This epic's code fails correct acceptance criteria.                                                                    | Criteria were missing or wrong, or another epic caused the bug.   |
 | `planning_miss` | Planning should have found the requirement, seam, split, dependency or coverage gap.                                   | Evidence supports one of the earlier tests.                       |
 
-Before the Release moves to Review or Done, read the project's recent completed epic postmortems and this epic's mid-flight summary. Record `update_item { id: <epic>, postmortem: { lessons, answers } }`, even when both lists are empty. Answer every `planning_miss` with a lesson or a one-sentence reason. Consolidate a repeated lesson with its earlier epic in evidence. Record up to five lessons, each with text, evidence, earliest `cause_step`, up to three supported tags, route and a proposal for a project rule change. The server holds the Release on an absent or incomplete postmortem.
+After Done, read the project's recent completed epic postmortems and this epic's mid-flight summary. Record `update_item { id: <epic>, postmortem: { lessons, answers } }`, even when both lists are empty. Answer every `planning_miss` with a lesson or a one-sentence reason. Consolidate a repeated lesson with its earlier epic in evidence. Record up to five lessons, each with text, evidence, earliest `cause_step`, up to three supported tags, route and a proposal for a project rule change. The postmortem blocks nothing.
 
 Pick the earliest step that could reasonably have caught the problem, rather than where it surfaced:
 

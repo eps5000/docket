@@ -1,9 +1,11 @@
 # Status moves and their gates
 
-**Read when:** You move an item with `set_status` other than closing as done, or a move is refused.
-**Don't read when:** You close with `set_status { status: "done" }` after your checks pass, or hand off with `submit_packet`.
+**Read when:** A manual `set_status` move is permitted or refused.
+**Don't read when:** Docket's `next_action` owns the transition.
 
-## Allowed moves
+The engine owns Planning, Ready, In progress, Review and Done transitions for epic-member work. Follow `workflow_state.next_action` instead of moving those statuses. An `engine_owned` refusal states the needed action; read it and satisfy the gate. The table below applies to legacy or standalone manual moves only.
+
+## Allowed manual moves
 
 | From                  | To              | Notes                                                                                                     |
 | --------------------- | --------------- | --------------------------------------------------------------------------------------------------------- |

@@ -14,7 +14,7 @@ Read the spec, the constitution, the Workflow notes, `list_decisions { in_scope_
 5. **Research:** for each unknown, decision, rationale and alternatives. Research needed before Ready runs as a child of the producer's epic run; put findings on the epic. An Exploration ticket (question, time box, decision fed) or Design ticket for later work waits for the epic's Ready.
 6. **Seams:** the tables, fields, endpoints, types and modules this epic adds. Only what its tickets need now; add, don't change. A durable cross-epic contract goes to repo docs through the shared-changes ticket. For a multi-slice epic, put each slice's shared contracts in its contract ticket before behaviour; its governing documents change in that same PR.
 7. **File-ownership map:** one row per file or registered part to be touched, and the one ticket that owns it. Key a file part by its path (`file:<path>`); check other declarations for a path overlap under a different key. A row with two owners is a seam. Move it to the shared-changes ticket, or link the two tickets in order and give a one-line reason.
-8. **Gates:** approvals and unknowns, using child runs during planning and Design or Exploration tickets only for work after Ready. Never "approve the spec or plan".
+8. **Gates:** owner approval of the spec, plan and prototype as one versioned set after outcome confirmation; unknowns use child runs during planning. Re-approval is needed if that set changes during breakdown or verify.
 9. **Integrated journeys:** the end-to-end walkthroughs the epic release will check.
 10. **Breakdown table:** ticket, type, outcome, files owned, real blockers (with `satisfied_when`), size estimate and the requirement IDs it covers.
 

@@ -61,36 +61,36 @@ const shipDefault = (version: string) =>
     s.agentFiles.put(w, {
       key: 'template:workflow',
       layer: 'service',
-      content: STARTER.replace('Docket default 1.0', `Docket default ${version}`),
+      content: STARTER.replace('Docket default 1.1', `Docket default ${version}`),
       expected_version: cur.layers.service?.current_version_no ?? 0,
     });
   });
 
 describe('default_version is recorded on every save (FR-209)', () => {
-  it('Make it <Project>’s saves version 1 based on default 1.0; a rewrite is based on none', () => {
+  it('Make it <Project>’s saves version 1 based on default 1.1; a rewrite is based on none', () => {
     putNotes(STARTER, 0);
     putNotes(
       STARTER.replace(
-        '# Workflow (Docket default 1.0)',
-        '# Workflow (Docket default 1.0) · RCP edits',
+        '# Workflow (Docket default 1.1)',
+        '# Workflow (Docket default 1.1) · RCP edits',
       ),
       1,
     );
     putNotes('# Our rules\n\n- Squash on merge.\n', 2);
     putNotes('', 3);
     expect(recorded()).toEqual([
-      { version_no: 1, default_version: 'Docket default 1.0' },
-      { version_no: 2, default_version: 'Docket default 1.0' },
+      { version_no: 1, default_version: 'Docket default 1.1' },
+      { version_no: 2, default_version: 'Docket default 1.1' },
       { version_no: 3, default_version: null },
       { version_no: 4, default_version: null },
     ]);
     const wf = d.services.agentFiles.workflow(d.read(), { key: 'RCP' });
-    expect(wf).toMatchObject({ source: 'default', default_version: 'Docket default 1.0' });
+    expect(wf).toMatchObject({ source: 'default', default_version: 'Docket default 1.1' });
     expect(wf.versions.map((v) => v.default_version)).toEqual([
       null,
       null,
-      'Docket default 1.0',
-      'Docket default 1.0',
+      'Docket default 1.1',
+      'Docket default 1.1',
     ]);
   });
 
@@ -105,7 +105,7 @@ describe('default_version is recorded on every save (FR-209)', () => {
       }),
     );
     d.write(OWNER_ACTOR, (w, s) => s.agentProposals.approve(w, { id: proposal_id }));
-    expect(recorded()).toEqual([{ version_no: 1, default_version: 'Docket default 1.0' }]);
+    expect(recorded()).toEqual([{ version_no: 1, default_version: 'Docket default 1.1' }]);
   });
 });
 
@@ -115,14 +115,14 @@ describe('the default changed (FR-209)', () => {
     expect(d.services.agentFiles.workflow(d.read(), { key: 'RCP' }).default_changed).toBe(false);
     expect(digest().workflow_default_update).toBeUndefined();
 
-    shipDefault('1.1');
+    shipDefault('1.2');
     expect(d.services.agentFiles.workflow(d.read(), { key: 'RCP' })).toMatchObject({
       source: 'project',
-      default_version: 'Docket default 1.1',
+      default_version: 'Docket default 1.2',
       default_changed: true,
     });
     expect(digest().workflow_default_update).toBe(
-      "Docket default 1.1 is out; RCP's notes are based on 1.0: propose only its change (propose_agent_file_change file workflow)",
+      "Docket default 1.2 is out; RCP's notes are based on 1.1: propose only its change (propose_agent_file_change file workflow)",
     );
     // Only a full snapshot carries it.
     expect(
@@ -130,13 +130,13 @@ describe('the default changed (FR-209)', () => {
         .workflow_default_update,
     ).toBeUndefined();
 
-    putNotes(STARTER.replace('Docket default 1.0', 'Docket default 1.1'), 1);
+    putNotes(STARTER.replace('Docket default 1.1', 'Docket default 1.2'), 1);
     expect(d.services.agentFiles.workflow(d.read(), { key: 'RCP' }).default_changed).toBe(false);
     expect(digest().workflow_default_update).toBeUndefined();
   });
 
   it('compares versions part by part: 1.10 is newer than 1.9', () => {
-    putNotes(STARTER.replace('Docket default 1.0', 'Docket default 1.9'), 0);
+    putNotes(STARTER.replace('Docket default 1.1', 'Docket default 1.9'), 0);
     shipDefault('1.10');
     expect(d.services.agentFiles.workflow(d.read(), { key: 'RCP' }).default_changed).toBe(true);
   });
@@ -145,7 +145,7 @@ describe('the default changed (FR-209)', () => {
 describe('no notes, and notes not based on the default (FR-202, FR-209)', () => {
   it('the digest says agents use Docket’s default with owner-only switches', () => {
     expect(digest().workflow).toBe(
-      "RCP has no Workflow notes; agents use Docket's default 1.0, with owner-only switches until the owner approves the kit (Problems)",
+      "RCP has no Workflow notes; agents use Docket's default 1.1, with owner-only switches until the owner approves the kit (Problems)",
     );
   });
 
