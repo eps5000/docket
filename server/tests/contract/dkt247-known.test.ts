@@ -115,16 +115,29 @@ describe('DKT-247 state tokens and known reads', () => {
     const known = stateToken(h.server.runtime.db, epic);
     h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(child);
     event(child, 'item.status_changed');
+    for (const name of ['get_context', 'get_item'] as const) {
+      const reply = expectOk(await h.call(name, { id: epic, known }));
+      expect(Object.keys(reply.structured).sort()).toEqual([
+        'changed_tickets',
+        'token',
+        'workflow_state',
+      ]);
+      expect(reply.structured.changed_tickets as { id: string; status: string }[]).toMatchObject([
+        { id: child, status: 'ready' },
+      ]);
+      expect(reply.structured.token).not.toBe(known);
+    }
+  });
+
+  it('returns a workflow-only delta when the epic itself moves', async () => {
+    const epic = await create('Own status parent');
+    const known = stateToken(h.server.runtime.db, epic);
+    h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);
+    event(epic, 'item.status_changed');
     const reply = expectOk(await h.call('get_context', { id: epic, known }));
-    expect(Object.keys(reply.structured).sort()).toEqual([
-      'changed_tickets',
-      'token',
-      'workflow_state',
-    ]);
-    expect(reply.structured.changed_tickets as { id: string; status: string }[]).toMatchObject([
-      { id: child, status: 'ready' },
-    ]);
-    expect(reply.structured.token).not.toBe(known);
+    expect(reply.structured.changed_tickets).toEqual([]);
+    expect(reply.structured.workflow_state).toBeDefined();
+    expect(reply.structured.context).toBeUndefined();
   });
 
   it('returns the full bundle after another kind of change', async () => {
@@ -134,6 +147,17 @@ describe('DKT-247 state tokens and known reads', () => {
     const reply = expectOk(await h.call('get_context', { id: epic, known }));
     expect(reply.structured.context).toBeDefined();
     expect(reply.structured.unchanged).not.toBe(true);
+    expect(reply.structured.token).not.toBe(known);
+  });
+
+  it('reuses the digest cursor for a known project token', async () => {
+    const epic = await create('Digest delta parent');
+    const first = expectOk(await h.call('get_digest', { project: 'RCP' }));
+    const known = first.structured.token as string;
+    event(epic, 'note.added');
+    const reply = expectOk(await h.call('get_digest', { project: 'RCP', known }));
+    expect(reply.structured.unchanged).not.toBe(true);
+    expect(reply.structured.since).toBe(known.slice(known.lastIndexOf('.') + 1));
     expect(reply.structured.token).not.toBe(known);
   });
 
