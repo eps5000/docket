@@ -294,7 +294,9 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       objects: [{ kind: 'run', id: run.id }],
     });
     if (item.status === 'progress' && !hold) {
-      if (deps.config.engineWrites.includes('build')) {
+      if (item.type === 'Epic' && deps.config.engineWrites.length > 0)
+        applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
+      else if (deps.config.engineWrites.includes('build')) {
         const inverse = manualStatusMove(w, item.id, 'ready');
         w.event({
           type: 'item.status_changed',
@@ -1192,7 +1194,9 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       }
       if (handoff) w.update('items', item.id, {});
       else if (item.status === 'progress') {
-        if (deps.config.engineWrites.includes('build')) {
+        if (item.type === 'Epic' && deps.config.engineWrites.length > 0)
+          applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
+        else if (deps.config.engineWrites.includes('build')) {
           const inverse = manualStatusMove(w, item.id, 'ready');
           w.event({
             type: 'item.status_changed',
