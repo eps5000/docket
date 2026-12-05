@@ -207,7 +207,7 @@ describe('Docket default workflow definition', () => {
     );
     const winners = new Set<string>();
     expect(names.length).toBeLessThanOrEqual(24);
-    const bitFor = new Map(names.map((name, bit) => [name, bit]));
+    const bitFor = new Map<FactName, number>(names.map((name, bit) => [name, bit]));
     bitFor.set('owner_bug_findings_since_packet', bitFor.get('owner_bug_findings_open')!);
     const gates = DOCKET_DEFAULT.epic.map((step) => compile(step.when, bitFor));
     for (let mask = 0; mask < 2 ** names.length; mask++) {
