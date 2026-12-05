@@ -6,6 +6,7 @@ import type { ServiceDeps } from '../contracts.js';
 import { applyTransitions } from './transitions.js';
 import { onItemClosed } from '../shared-changes.js';
 import { parseQuestionForm } from '../question-form.js';
+import { legacyStatusWrite } from './legacy-status-write.js';
 
 /** A failed letter/spirit check has one current epic question, never one per retry. */
 export function openScopeQuestion(w: WriteContext, ticketId: string, reasons: ScopeReason[]): void {
@@ -293,7 +294,8 @@ export function onScopeAnswer(
     choice === 'defer'
       ? { epic_id: null, status: 'inbox' }
       : { status: 'canceled', closed_by: 'owner', closed_at: w.now };
-  const moved = w.update('items', ticketId, set);
+  const { status, ...otherFields } = set;
+  const moved = legacyStatusWrite(w, ticketId, status, otherFields);
   w.event({
     type: 'item.status_changed',
     summary:
@@ -301,7 +303,7 @@ export function onScopeAnswer(
     item_id: ticketId,
     project_key: ticket.project_key,
     data: {
-      status: { old: ticket.status, new: set.status },
+      status: { old: ticket.status, new: status },
       scope_choice: choice,
       decision_id: decision.id,
       reason: note,
