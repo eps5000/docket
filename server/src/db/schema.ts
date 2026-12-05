@@ -2044,13 +2044,17 @@ export const workflow_meta = sqliteTable('workflow_meta', {
 });
 
 export const workflow_grandfathered = sqliteTable('workflow_grandfathered', {
-  epic_id: text('epic_id').primaryKey(),
+  epic_id: text('epic_id')
+    .primaryKey()
+    .references(() => items.id, { onDelete: 'cascade' }),
 });
 
 export const workflow_shadow_mismatches = sqliteTable(
   'workflow_shadow_mismatches',
   {
-    item_id: text('item_id').primaryKey(),
+    item_id: text('item_id')
+      .primaryKey()
+      .references(() => items.id, { onDelete: 'cascade' }),
     project_key: text('project_key').notNull(),
     field: text('field').notNull(),
     legacy: text('legacy').notNull(),

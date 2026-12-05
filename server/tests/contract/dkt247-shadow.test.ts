@@ -44,6 +44,8 @@ describe('DKT-247 shadow comparison', () => {
         explanation: expect.objectContaining({ who: 'agent' }),
       }),
     ]);
+    db.sqlite.prepare('DELETE FROM items WHERE id = ?').run(id);
+    expect(shadowDiagnosticCount(db)).toBe(0);
   });
 
   it('skips start and release comparisons for an epic grandfathered at go-live', async () => {

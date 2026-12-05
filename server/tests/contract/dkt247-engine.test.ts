@@ -162,6 +162,10 @@ describe('DKT-247 read-only workflow engine', () => {
     expect(
       evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
     ).toBe('building');
+    sql.prepare('DELETE FROM items WHERE id = ?').run(id);
+    expect(
+      sql.prepare('SELECT 1 FROM workflow_grandfathered WHERE epic_id = ?').get(id),
+    ).toBeUndefined();
   });
 
   it('evaluates one real item and includes the definition identity', async () => {
