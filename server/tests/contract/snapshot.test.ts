@@ -179,13 +179,14 @@ const INPUTS: Record<string, [string[], string[]]> = {
       'document_offset',
       'agent_label',
       'coordinator_dispatch_id',
+      'known',
     ],
   ],
-  get_context: [['id'], ['budget']],
+  get_context: [['id'], ['budget', 'known']],
   dependency_subgraph: [['id'], ['depth', 'direction', 'delay_days']],
   deferred_reviews: [[], ['project', 'cursor', 'limit']],
   get_changes: [[], ['cursor', 'project', 'item_id', 'types', 'limit', 'wait_s']],
-  get_digest: [['project'], ['cursor']],
+  get_digest: [['project'], ['cursor', 'known']],
   create_item: [
     ['project', 'type', 'title'],
     [
@@ -405,26 +406,12 @@ const OUTPUTS: Record<string, string[]> = {
   ],
   list_projects: ['projects'],
   search_items: ['items', 'next_cursor'],
-  get_item: ['item'],
-  get_context: ['context'],
+  get_item: ['token'],
+  get_context: ['token'],
   dependency_subgraph: ['nodes', 'edges', 'cycles', 'at_risk'],
   deferred_reviews: ['items', 'next_cursor'],
   get_changes: ['events', 'next_cursor'],
-  get_digest: [
-    'project',
-    'cursor',
-    'since',
-    'next_work',
-    'bottlenecks',
-    'ready',
-    'runs',
-    'blocked',
-    'owner',
-    'problems',
-    'leases',
-    'conflicts',
-    'changed',
-  ],
+  get_digest: ['token'],
   create_item: ['item'],
   update_item: ['item'],
   set_status: ['item'],
@@ -492,8 +479,29 @@ const OUTPUTS: Record<string, string[]> = {
 
 /** Optional result fields, from the §5 Output lines (decisions 36 and 39: what's held). */
 const OPTIONAL_OUTPUTS: Record<string, string[]> = {
-  get_item: ['document_text'],
+  get_item: [
+    'item',
+    'document_text',
+    'known_rejected',
+    'unchanged',
+    'workflow_state',
+    'changed_tickets',
+  ],
+  get_context: ['context', 'known_rejected', 'unchanged', 'workflow_state', 'changed_tickets'],
   get_digest: [
+    'project',
+    'cursor',
+    'since',
+    'next_work',
+    'bottlenecks',
+    'ready',
+    'runs',
+    'blocked',
+    'owner',
+    'problems',
+    'leases',
+    'conflicts',
+    'changed',
     'paused',
     'agent_files_update',
     'unshaped_epics',
@@ -511,6 +519,8 @@ const OPTIONAL_OUTPUTS: Record<string, string[]> = {
     'planning_substatus',
     'workflow_state',
     'cross_epic_links',
+    'known_rejected',
+    'unchanged',
   ], // decisions 53, 56, 58, 61, 62, 64, 65; DKT-60, DKT-153: only while they apply
   ask_owner: ['question_id', 'covered', 'settled'],
   submit_packet: ['held_undeclared', 'held_design'],
@@ -824,9 +834,11 @@ describe('tools/list: output schemas (§4, §5, §6)', () => {
   it('a compact outputSchema names the top-level fields and their types only (decision 40)', () => {
     for (const t of tools) {
       const compact = (t.outputSchema as JsonObject).anyOf![0]!;
-      expect(Object.keys(compact.properties ?? {}).sort(), t.name).toEqual(
-        Object.keys(result(t.name).properties ?? {}).sort(),
-      );
+      const full = resultJsonSchema(getTool(t.name)!) as JsonObject;
+      const expected = full.anyOf
+        ? [...new Set(full.anyOf.flatMap((branch) => Object.keys(branch.properties ?? {})))]
+        : Object.keys(full.properties ?? {});
+      expect(Object.keys(compact.properties ?? {}).sort(), t.name).toEqual(expected.sort());
       for (const field of Object.values(compact.properties ?? {})) {
         expect(
           Object.keys(field).every((k) => k === 'type'),

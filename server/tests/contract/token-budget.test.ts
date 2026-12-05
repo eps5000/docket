@@ -105,6 +105,8 @@ export const BEFORE_TEXT = 12_990;
 const STRUCTURED_BUDGET = 17_038;
 const TEXT_BUDGET = 12_719;
 const PER_TOOL_CAP = 750;
+/** DKT-259: known inputs/outputs plus shorter copy: text 12,693 → 12,615;
+ * structured 17,024 → 17,020 against the previous main measurement. */
 
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));
 
@@ -119,6 +121,8 @@ beforeAll(async () => {
   codex = (await h.b.listTools()).tools;
   const other = await h.connect({ name: 'another-client', version: '1.0.0' });
   structured = (await other.listTools()).tools;
+  if (process.env.DOCKET_TOKEN_MEASURE === '1')
+    console.info(`tool catalog: text ${size(text)}, structured ${size(structured)}`);
 });
 afterAll(async () => {
   await h.close();

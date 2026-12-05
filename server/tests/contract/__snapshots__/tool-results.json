@@ -3146,10 +3146,311 @@
           "next_offset"
         ],
         "additionalProperties": false
+      },
+      "token": {
+        "type": "string"
+      },
+      "known_rejected": {
+        "type": "string"
+      },
+      "unchanged": {
+        "type": "boolean",
+        "const": true
+      },
+      "workflow_state": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": [
+              "inbox",
+              "planning",
+              "build",
+              "release",
+              "closed"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "inbox",
+              "planning",
+              "ready",
+              "progress",
+              "review",
+              "done",
+              "canceled"
+            ]
+          },
+          "substatus": {
+            "type": "string",
+            "enum": [
+              "idea",
+              "requested",
+              "clarify",
+              "shaping",
+              "awaiting_approval",
+              "breakdown",
+              "verify",
+              "approved",
+              "building",
+              "release_checks",
+              "owner_review",
+              "fixing_findings",
+              "promoting",
+              "promote_failed",
+              "postmortem_pending",
+              "released",
+              "canceled",
+              "drafting",
+              "shaped",
+              "triage",
+              "scope_check",
+              "owner_scope_decision",
+              "claimable",
+              "waiting_on_dependency",
+              "working",
+              "parked",
+              "in_merge",
+              "reaching_review_env",
+              "checkpoint",
+              "delivered"
+            ]
+          },
+          "next_owner": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "owner",
+                  "producer",
+                  "planner",
+                  "verifier",
+                  "implementer",
+                  "coordinator",
+                  "promote_runner"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blocking": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "planning_requested",
+                "lead_claimed",
+                "owner_question_open",
+                "owner_outcomes_confirmed",
+                "planning_set_submitted",
+                "planning_set_approved",
+                "approval_current",
+                "all_tickets_shaped",
+                "verifier_pass_current",
+                "any_build_ticket_claimed",
+                "all_build_tickets_done",
+                "release_packet_sent",
+                "owner_accepted",
+                "owner_bug_findings_open",
+                "owner_scope_findings_open",
+                "promote_running",
+                "promote_failed",
+                "smoke_passed",
+                "postmortem_recorded",
+                "open_bugs_none",
+                "midflight_reasons_set",
+                "resources_cleared",
+                "legacy_release_ticket",
+                "grandfathered",
+                "ticket_shaped",
+                "epic_ready",
+                "added_mid_flight",
+                "scope_passed",
+                "scope_failed",
+                "owner_scope_answered",
+                "blocker_open",
+                "lead_active",
+                "run_parked",
+                "pr_open",
+                "pr_merged",
+                "reached_review_env",
+                "checkpoint_named",
+                "checkpoint_decided",
+                "owner_pin",
+                "item_canceled",
+                "ticket_inbox",
+                "standalone_ready"
+              ]
+            }
+          },
+          "flags": {
+            "type": "object",
+            "properties": {
+              "owner_waits": {
+                "type": "integer"
+              },
+              "problems": {
+                "type": "integer"
+              },
+              "pinned": {
+                "type": "boolean"
+              },
+              "disagrees": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "owner_waits",
+              "problems",
+              "pinned",
+              "disagrees"
+            ],
+            "additionalProperties": false
+          },
+          "definition": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "version"
+            ],
+            "additionalProperties": false
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "phase",
+          "status",
+          "substatus",
+          "next_owner",
+          "next_action",
+          "blocking",
+          "flags",
+          "definition",
+          "token"
+        ],
+        "additionalProperties": false
+      },
+      "changed_tickets": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "inbox",
+                "planning",
+                "ready",
+                "progress",
+                "review",
+                "done",
+                "canceled"
+              ]
+            },
+            "substatus": {
+              "type": "string",
+              "enum": [
+                "idea",
+                "requested",
+                "clarify",
+                "shaping",
+                "awaiting_approval",
+                "breakdown",
+                "verify",
+                "approved",
+                "building",
+                "release_checks",
+                "owner_review",
+                "fixing_findings",
+                "promoting",
+                "promote_failed",
+                "postmortem_pending",
+                "released",
+                "canceled",
+                "drafting",
+                "shaped",
+                "triage",
+                "scope_check",
+                "owner_scope_decision",
+                "claimable",
+                "waiting_on_dependency",
+                "working",
+                "parked",
+                "in_merge",
+                "reaching_review_env",
+                "checkpoint",
+                "delivered"
+              ]
+            },
+            "next_owner": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "owner",
+                    "producer",
+                    "planner",
+                    "verifier",
+                    "implementer",
+                    "coordinator",
+                    "promote_runner"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "next_action": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "token": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "status",
+            "substatus",
+            "next_owner",
+            "next_action",
+            "token"
+          ],
+          "additionalProperties": false
+        }
       }
     },
     "required": [
-      "item"
+      "token"
     ],
     "additionalProperties": false
   },
@@ -5574,10 +5875,311 @@
           "truncated_sections"
         ],
         "additionalProperties": false
+      },
+      "token": {
+        "type": "string"
+      },
+      "known_rejected": {
+        "type": "string"
+      },
+      "unchanged": {
+        "type": "boolean",
+        "const": true
+      },
+      "workflow_state": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": [
+              "inbox",
+              "planning",
+              "build",
+              "release",
+              "closed"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "inbox",
+              "planning",
+              "ready",
+              "progress",
+              "review",
+              "done",
+              "canceled"
+            ]
+          },
+          "substatus": {
+            "type": "string",
+            "enum": [
+              "idea",
+              "requested",
+              "clarify",
+              "shaping",
+              "awaiting_approval",
+              "breakdown",
+              "verify",
+              "approved",
+              "building",
+              "release_checks",
+              "owner_review",
+              "fixing_findings",
+              "promoting",
+              "promote_failed",
+              "postmortem_pending",
+              "released",
+              "canceled",
+              "drafting",
+              "shaped",
+              "triage",
+              "scope_check",
+              "owner_scope_decision",
+              "claimable",
+              "waiting_on_dependency",
+              "working",
+              "parked",
+              "in_merge",
+              "reaching_review_env",
+              "checkpoint",
+              "delivered"
+            ]
+          },
+          "next_owner": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "owner",
+                  "producer",
+                  "planner",
+                  "verifier",
+                  "implementer",
+                  "coordinator",
+                  "promote_runner"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blocking": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "planning_requested",
+                "lead_claimed",
+                "owner_question_open",
+                "owner_outcomes_confirmed",
+                "planning_set_submitted",
+                "planning_set_approved",
+                "approval_current",
+                "all_tickets_shaped",
+                "verifier_pass_current",
+                "any_build_ticket_claimed",
+                "all_build_tickets_done",
+                "release_packet_sent",
+                "owner_accepted",
+                "owner_bug_findings_open",
+                "owner_scope_findings_open",
+                "promote_running",
+                "promote_failed",
+                "smoke_passed",
+                "postmortem_recorded",
+                "open_bugs_none",
+                "midflight_reasons_set",
+                "resources_cleared",
+                "legacy_release_ticket",
+                "grandfathered",
+                "ticket_shaped",
+                "epic_ready",
+                "added_mid_flight",
+                "scope_passed",
+                "scope_failed",
+                "owner_scope_answered",
+                "blocker_open",
+                "lead_active",
+                "run_parked",
+                "pr_open",
+                "pr_merged",
+                "reached_review_env",
+                "checkpoint_named",
+                "checkpoint_decided",
+                "owner_pin",
+                "item_canceled",
+                "ticket_inbox",
+                "standalone_ready"
+              ]
+            }
+          },
+          "flags": {
+            "type": "object",
+            "properties": {
+              "owner_waits": {
+                "type": "integer"
+              },
+              "problems": {
+                "type": "integer"
+              },
+              "pinned": {
+                "type": "boolean"
+              },
+              "disagrees": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "owner_waits",
+              "problems",
+              "pinned",
+              "disagrees"
+            ],
+            "additionalProperties": false
+          },
+          "definition": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "version"
+            ],
+            "additionalProperties": false
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "phase",
+          "status",
+          "substatus",
+          "next_owner",
+          "next_action",
+          "blocking",
+          "flags",
+          "definition",
+          "token"
+        ],
+        "additionalProperties": false
+      },
+      "changed_tickets": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "inbox",
+                "planning",
+                "ready",
+                "progress",
+                "review",
+                "done",
+                "canceled"
+              ]
+            },
+            "substatus": {
+              "type": "string",
+              "enum": [
+                "idea",
+                "requested",
+                "clarify",
+                "shaping",
+                "awaiting_approval",
+                "breakdown",
+                "verify",
+                "approved",
+                "building",
+                "release_checks",
+                "owner_review",
+                "fixing_findings",
+                "promoting",
+                "promote_failed",
+                "postmortem_pending",
+                "released",
+                "canceled",
+                "drafting",
+                "shaped",
+                "triage",
+                "scope_check",
+                "owner_scope_decision",
+                "claimable",
+                "waiting_on_dependency",
+                "working",
+                "parked",
+                "in_merge",
+                "reaching_review_env",
+                "checkpoint",
+                "delivered"
+              ]
+            },
+            "next_owner": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "owner",
+                    "producer",
+                    "planner",
+                    "verifier",
+                    "implementer",
+                    "coordinator",
+                    "promote_runner"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "next_action": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "token": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "status",
+            "substatus",
+            "next_owner",
+            "next_action",
+            "token"
+          ],
+          "additionalProperties": false
+        }
       }
     },
     "required": [
-      "context"
+      "token"
     ],
     "additionalProperties": false
   },
@@ -7368,22 +7970,20 @@
       },
       "inferred_types": {
         "type": "integer"
+      },
+      "token": {
+        "type": "string"
+      },
+      "known_rejected": {
+        "type": "string"
+      },
+      "unchanged": {
+        "type": "boolean",
+        "const": true
       }
     },
     "required": [
-      "project",
-      "cursor",
-      "since",
-      "next_work",
-      "bottlenecks",
-      "ready",
-      "runs",
-      "blocked",
-      "owner",
-      "problems",
-      "leases",
-      "conflicts",
-      "changed"
+      "token"
     ],
     "additionalProperties": false
   },

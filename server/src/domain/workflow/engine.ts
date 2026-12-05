@@ -11,6 +11,7 @@ import type { Db } from '../../db/client.js';
 import { activeLead, BlockIndex, requireItem } from '../model.js';
 import { definitionFor } from './definition-for.js';
 import { computeFacts, type FactSet, type TicketFactSnapshot } from './facts.js';
+import { stateSeqs, tokenFor } from './token.js';
 
 type Step = WorkflowDefinition['epic'][number] | WorkflowDefinition['ticket'][number];
 
@@ -41,6 +42,7 @@ export interface EvaluateOptions {
   problems?: number;
   definition?: WorkflowDefinition;
   owner_cache?: Map<string, WorkflowState['next_owner']>;
+  token_seq?: number;
 }
 
 /** Pure definition evaluator. It never alters stored status. */
@@ -113,7 +115,10 @@ export function evaluate(
   db: Db,
   itemId: string,
   now: string,
-  opts: Pick<EvaluateOptions, 'config' | 'snapshot' | 'definition' | 'owner_cache'> = {},
+  opts: Pick<
+    EvaluateOptions,
+    'config' | 'snapshot' | 'definition' | 'owner_cache' | 'token_seq'
+  > = {},
 ): WorkflowState {
   const item = opts.snapshot?.item ?? requireItem(db, itemId);
   const definition = opts.definition ?? definitionFor(db, item.project_key);
@@ -132,6 +137,11 @@ export function evaluate(
     epic: !!item.epic_id,
     owner_waits,
   });
+  state.token = tokenFor(
+    itemId,
+    definition.version,
+    opts.token_seq ?? stateSeqs(db, [itemId]).get(itemId) ?? 0,
+  );
   if (['shaped', 'waiting_on_dependency', 'parked'].includes(state.substatus)) {
     let dynamic_owner: WorkflowState['next_owner'] = null;
     if (state.substatus === 'shaped' && item.epic_id) {

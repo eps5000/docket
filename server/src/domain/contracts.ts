@@ -136,6 +136,7 @@ import {
 import type { Config, SecretStore } from '../config.js';
 import type { UsageService } from './usage.js';
 import type { createDeliveryService } from './delivery-metrics.js';
+import type { createKnownService } from './workflow/known.js';
 import type { Db } from '../db/client.js';
 import type { CallLog } from '../jobs/logs.js';
 import type { Actor, WriteContext, WritePath } from './write.js';
@@ -1295,6 +1296,7 @@ export interface EpicPlanningService {
 
 /** Every service. Adapters reach the domain only through this. */
 export interface Services {
+  known: ReturnType<typeof createKnownService>;
   items: ItemsService;
   runs: RunsService;
   checklist: ChecklistService;

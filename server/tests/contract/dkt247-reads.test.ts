@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as engine from '../../src/domain/workflow/engine.js';
 import { computeFacts, pageTicketFacts } from '../../src/domain/workflow/facts.js';
 import { definitionFor } from '../../src/domain/workflow/definition-for.js';
+import { stateSeqs } from '../../src/domain/workflow/token.js';
 import { reconcileWorkflowShadowBatch } from '../../src/jobs/workflow-shadow.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
@@ -116,11 +117,13 @@ describe('DKT-247 workflow state reads', () => {
       });
       try {
         const snapshots = pageTicketFacts(db, subset);
+        const tokenSeqs = stateSeqs(db, subset);
         const ownerCache = new Map<string, ReturnType<typeof engine.evaluate>['next_owner']>();
         for (const id of subset)
           engine.evaluate(db, id, now, {
             config: h.server.runtime.config,
             snapshot: snapshots.get(id),
+            token_seq: tokenSeqs.get(id),
             definition,
             owner_cache: ownerCache,
           });
@@ -146,6 +149,7 @@ describe('DKT-247 workflow state reads', () => {
         engine.evaluate(db, id, now, {
           config: h.server.runtime.config,
           snapshot: full.snapshots.get(id),
+          token_seq: stateSeqs(db, [id]).get(id),
           definition,
         }),
       ).toEqual(engine.evaluate(db, id, now, { config: h.server.runtime.config }));
@@ -278,6 +282,7 @@ describe('DKT-247 workflow state reads', () => {
     });
     const ownerCache = new Map<string, ReturnType<typeof engine.evaluate>['next_owner']>();
     const definition = definitionFor(db, 'STR');
+    const tokenSeqs = stateSeqs(db, ids);
     const prepare = vi.spyOn(db.sqlite, 'prepare');
     try {
       const first = engine.evaluate(db, ids[0]!, now, {
@@ -285,6 +290,7 @@ describe('DKT-247 workflow state reads', () => {
         snapshot: shaped[0],
         definition,
         owner_cache: ownerCache,
+        token_seq: tokenSeqs.get(ids[0]!),
       });
       expect(first.substatus).toBe('shaped');
       expect(ownerCache.has(epic.epic_id)).toBe(true);
@@ -294,6 +300,7 @@ describe('DKT-247 workflow state reads', () => {
         snapshot: shaped[1],
         definition,
         owner_cache: ownerCache,
+        token_seq: tokenSeqs.get(ids[1]!),
       });
       expect(second.substatus).toBe('shaped');
       expect(prepare.mock.calls.length).toBe(readsAfterFirst);
