@@ -210,6 +210,7 @@ class Context implements WriteContext {
     readonly now: string,
     readonly mutationId: string,
     readonly idempotencyKey: string | null,
+    private readonly onItemUpdate?: (w: WriteContext, before: Row, set: Row) => void,
   ) {}
 
   warn(text: string): void {
@@ -258,6 +259,8 @@ class Context implements WriteContext {
         .prepare(`UPDATE "${table}" SET ${assignments.join(', ')} WHERE "${meta.pk}" = ?`)
         .run(...params, id);
     }
+    if (table === 'items' && (keys.includes('status') || keys.includes('epic_id')))
+      this.onItemUpdate?.(this, before, set);
     return { op: 'update', table, id, set: Object.fromEntries(keys.map((k) => [k, before[k]])) };
   }
 
@@ -372,6 +375,8 @@ export interface WritePathOptions {
   knownSecrets?: () => readonly string[];
   /** Called after commit with the new events' seq numbers. */
   onCommit?: (seqs: number[]) => void;
+  /** Reconcile workflow-owned questions after any item status or epic move, including undo. */
+  onItemUpdate?: (w: WriteContext, before: Row, set: Row) => void;
 }
 
 /** The idempotency scope of an actor: its client, or `owner` / `system`. */
@@ -421,6 +426,7 @@ export class WritePath {
   private readonly clock: () => Date;
   private readonly knownSecrets: () => readonly string[];
   private readonly onCommit?: (seqs: number[]) => void;
+  private readonly onItemUpdate?: (w: WriteContext, before: Row, set: Row) => void;
 
   constructor(opts: WritePathOptions) {
     this.db = opts.db;
@@ -428,6 +434,7 @@ export class WritePath {
     this.knownSecrets = opts.knownSecrets ?? (() => []);
     if (opts.onCommit) commitListeners.set(opts.db, opts.onCommit);
     this.onCommit = opts.onCommit;
+    this.onItemUpdate = opts.onItemUpdate;
   }
 
   now(): Date {
@@ -493,7 +500,14 @@ export class WritePath {
             }
           }
 
-          const ctx = new Context(this.db, opts.actor, nowIso, newId('mut', now.getTime()), key);
+          const ctx = new Context(
+            this.db,
+            opts.actor,
+            nowIso,
+            newId('mut', now.getTime()),
+            key,
+            this.onItemUpdate,
+          );
           const changesBefore = this.totalChanges();
           const result = fn(ctx);
           // A mutation that changed nothing (an explicit no-op, such as reporting a commit

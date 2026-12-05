@@ -57,7 +57,7 @@ import {
   preparePlanningForm,
   recordPlanningQuestion,
 } from './workflow/planning-approval.js';
-import { onScopeAnswer, openPendingScopeQuestion } from './workflow/scope.js';
+import { onScopeAnswer, openPendingScopeQuestion, scopeWithdrawalForm } from './workflow/scope.js';
 
 interface QuestionRow {
   id: string;
@@ -810,29 +810,11 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       }
       const who = asker ? callerName(w.db, w.actor) : `${name!} (coordinator)`;
       const reason = input.reason.trim();
-      const scopeDecision = parseQuestionForm(q.form)?.scope_decision;
-      const latestScope = scopeDecision
-        ? (w.db.sqlite
-            .prepare(
-              'SELECT note_event_seq FROM scope_results WHERE item_id = ? ORDER BY note_event_seq DESC LIMIT 1',
-            )
-            .get(scopeDecision.ticket_id) as { note_event_seq: number | null } | undefined)
-        : undefined;
-      const form =
-        scopeDecision && latestScope?.note_event_seq && q.form
-          ? JSON.stringify({
-              ...JSON.parse(q.form),
-              scope_decision: {
-                ...scopeDecision,
-                withdrawn_through_seq: latestScope.note_event_seq,
-              },
-            })
-          : q.form;
       const questionInverse = w.update('questions', q.id, {
         withdrawn_at: w.now,
         withdrawn_by: who,
         withdrawn_reason: reason,
-        form,
+        form: scopeWithdrawalForm(w, q.form),
       });
       const runInverse =
         run?.state === 'needs_input' ? w.update('runs', run.id, { state: 'open' }) : null;

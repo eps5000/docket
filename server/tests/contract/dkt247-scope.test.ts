@@ -3,6 +3,7 @@ import { expectOk, expectToolError, startHarness, type ContractHarness } from '.
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { pageTicketFacts } from '../../src/domain/workflow/facts.js';
 import { SCOPE_REASONS, SCOPE_TIE_BREAK } from '@docket/shared';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -123,6 +124,28 @@ async function ownerUndo(mutationId: string) {
       'x-docket-csrf': cookies.docket_csrf!.value,
     },
   });
+}
+
+async function ownerCancel(id: string) {
+  const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
+  });
+  const cookies = parseSetCookies(unlock);
+  const version = (
+    sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+  ).version;
+  const response = await h.server.app.request(`${ORIGIN}/api/items/${id}/cancel`, {
+    method: 'POST',
+    headers: {
+      cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`,
+      'x-docket-csrf': cookies.docket_csrf!.value,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ expected_version: version, reason: 'Owner dropped this ticket.' }),
+  });
+  return { status: response.status, body: (await response.json()) as Record<string, unknown> };
 }
 
 async function ownerDeleteProject() {
@@ -466,6 +489,121 @@ describe('DKT-261 mid-build scope', () => {
       )
       .get() as { form: string };
     expect(JSON.parse(renewed.form).scope_decision.ticket_id).toBe(first);
+  });
+
+  it('skips a queued failed ticket canceled before its owner question opens', async () => {
+    const first = await addedTicket();
+    const firstQuestion = await failScope(first);
+    const queued = await addedTicket();
+    await failScope(queued);
+    expectOk(
+      await h.call('set_status', {
+        id: queued,
+        status: 'canceled',
+        reason: 'This ticket is no longer needed.',
+      }),
+    );
+    expect((await ownerAnswer(firstQuestion.id, 'Defer')).status).toBe(200);
+    expect(
+      sql()
+        .prepare(
+          "SELECT count(*) AS n FROM questions WHERE item_id = 'RCP-1' AND answered_at IS NULL AND withdrawn_at IS NULL",
+        )
+        .get(),
+    ).toMatchObject({ n: 0 });
+  });
+
+  it('withdraws the open scope question when its ticket is canceled', async () => {
+    const id = await addedTicket();
+    const question = await failScope(id);
+    expectOk(
+      await h.call('set_status', {
+        id,
+        status: 'canceled',
+        reason: 'This ticket is no longer needed.',
+      }),
+    );
+    expect(
+      sql().prepare('SELECT withdrawn_at FROM questions WHERE id = ?').get(question.id),
+    ).toMatchObject({ withdrawn_at: expect.any(String) });
+    expect((await ownerAnswer(question.id, 'Add')).status).toBe(409);
+  });
+
+  it('drains after owner cancellation and restores the prior question on undo', async () => {
+    const first = await addedTicket();
+    const firstQuestion = await failScope(first);
+    const second = await addedTicket();
+    await failScope(second);
+    const canceled = await ownerCancel(first);
+    expect(canceled.status).toBe(200);
+    const next = sql()
+      .prepare(
+        "SELECT id, form FROM questions WHERE item_id = 'RCP-1' AND answered_at IS NULL AND withdrawn_at IS NULL",
+      )
+      .get() as { id: string; form: string };
+    expect(JSON.parse(next.form).scope_decision.ticket_id).toBe(second);
+    expect((await ownerUndo(canceled.body.mutation_id as string)).status).toBe(200);
+    expect(status(first)).toBe('planning');
+    expect(
+      sql().prepare('SELECT withdrawn_at FROM questions WHERE id = ?').get(firstQuestion.id),
+    ).toMatchObject({ withdrawn_at: null });
+    expect(
+      sql()
+        .prepare(
+          'SELECT id FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
+        )
+        .get('RCP-1'),
+    ).toMatchObject({ id: firstQuestion.id });
+  });
+
+  it('withdraws the open scope question when its ticket leaves the epic', async () => {
+    const id = await addedTicket();
+    const question = await failScope(id);
+    const version = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    expectOk(await h.call('update_item', { id, expected_version: version, epic: null }));
+    expect(
+      sql().prepare('SELECT withdrawn_at FROM questions WHERE id = ?').get(question.id),
+    ).toMatchObject({ withdrawn_at: expect.any(String) });
+    expect((await ownerAnswer(question.id, 'Add')).status).toBe(409);
+  });
+
+  it('retires the open question and queue when the epic is canceled', async () => {
+    const first = await addedTicket();
+    const firstQuestion = await failScope(first);
+    const queued = await addedTicket();
+    await failScope(queued);
+    // Exercise the common write path: the normal status route refuses an epic
+    // cancellation while its children are open, but undo/import can restore it.
+    const canceled = h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'scope_epic_cancel_probe', args: {} },
+      (w) => {
+        const inverse = w.update('items', 'RCP-1', { status: 'canceled' });
+        w.event({
+          type: 'item.status_changed',
+          summary: 'Owner canceled this epic.',
+          item_id: 'RCP-1',
+          project_key: 'RCP',
+          inverse: [inverse],
+        });
+      },
+    );
+    expect(
+      sql().prepare('SELECT withdrawn_at FROM questions WHERE id = ?').get(firstQuestion.id),
+    ).toMatchObject({ withdrawn_at: expect.any(String) });
+    expect(
+      sql()
+        .prepare(
+          "SELECT count(*) AS n FROM questions WHERE item_id = 'RCP-1' AND answered_at IS NULL AND withdrawn_at IS NULL",
+        )
+        .get(),
+    ).toMatchObject({ n: 0 });
+    expect((await ownerUndo(canceled.mutation_id)).status).toBe(200);
+    expect(status('RCP-1')).toBe('progress');
+    expect(
+      sql().prepare('SELECT withdrawn_at FROM questions WHERE id = ?').get(firstQuestion.id),
+    ).toMatchObject({ withdrawn_at: null });
   });
 
   it('queues a scope failure behind an existing epic question without losing the failure', async () => {

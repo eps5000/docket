@@ -1,7 +1,7 @@
 import { ToolError, type ScopeReason } from '@docket/shared';
 import { newId } from '../ids.js';
 import { activeLead, ms, requireItem } from '../model.js';
-import type { WriteContext } from '../write.js';
+import type { Row, WriteContext } from '../write.js';
 import type { ServiceDeps } from '../contracts.js';
 import { applyTransitions } from './transitions.js';
 import { onItemClosed } from '../shared-changes.js';
@@ -12,6 +12,7 @@ export function openScopeQuestion(w: WriteContext, ticketId: string, reasons: Sc
   const ticket = requireItem(w.db, ticketId);
   if (!ticket.epic_id) throw new ToolError('conflict', 'The ticket is no longer in an epic.');
   const epic = requireItem(w.db, ticket.epic_id);
+  if (epic.status !== 'progress' && epic.status !== 'review') return;
   const open = w.db.sqlite
     .prepare(
       `SELECT id, form FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL LIMIT 1`,
@@ -83,6 +84,8 @@ export function openScopeQuestion(w: WriteContext, ticketId: string, reasons: Sc
 
 /** One epic owner question is open at a time. Queue the oldest still-current scope failure. */
 export function openPendingScopeQuestion(w: WriteContext, epicId: string): void {
+  const epic = requireItem(w.db, epicId);
+  if (epic.status !== 'progress' && epic.status !== 'review') return;
   const open = w.db.sqlite
     .prepare(
       'SELECT 1 FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL LIMIT 1',
@@ -94,7 +97,7 @@ export function openPendingScopeQuestion(w: WriteContext, epicId: string): void 
       `SELECT s.item_id, s.reasons_json FROM scope_results s
      JOIN items t ON t.id = s.item_id
      LEFT JOIN workflow_event_summary f ON f.item_id = t.id
-     WHERE t.epic_id = ? AND s.id = (
+     WHERE t.epic_id = ? AND t.status NOT IN ('done', 'canceled') AND s.id = (
        SELECT latest.id FROM scope_results latest WHERE latest.item_id = t.id
        ORDER BY latest.note_event_seq DESC LIMIT 1
      ) AND s.result = 'fail' AND s.owner_choice IS NULL
@@ -113,33 +116,93 @@ export function openPendingScopeQuestion(w: WriteContext, epicId: string): void 
     openScopeQuestion(w, pending.item_id, JSON.parse(pending.reasons_json) as ScopeReason[]);
 }
 
-/** A corrected pass retires the old owner choice before it can be answered. */
-export function withdrawScopeQuestionAfterPass(w: WriteContext, ticketId: string): void {
-  const ticket = requireItem(w.db, ticketId);
-  if (!ticket.epic_id) return;
+/** Keep a withdrawn failure out of the queue until a newer verifier result exists. */
+export function scopeWithdrawalForm(w: WriteContext, raw: string | null): string | null {
+  const scope = parseQuestionForm(raw)?.scope_decision;
+  if (!scope || !raw) return raw;
+  const latest = w.db.sqlite
+    .prepare(
+      'SELECT note_event_seq FROM scope_results WHERE item_id = ? ORDER BY note_event_seq DESC LIMIT 1',
+    )
+    .get(scope.ticket_id) as { note_event_seq: number | null } | undefined;
+  if (!latest?.note_event_seq) return raw;
+  return JSON.stringify({
+    ...JSON.parse(raw),
+    scope_decision: { ...scope, withdrawn_through_seq: latest.note_event_seq },
+  });
+}
+
+function withdrawOpenScopeQuestion(
+  w: WriteContext,
+  epicId: string,
+  ticketId: string | null,
+  reason: string,
+): boolean {
   const open = w.db.sqlite
     .prepare(
       'SELECT id, form FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL LIMIT 1',
     )
-    .get(ticket.epic_id) as { id: string; form: string | null } | undefined;
+    .get(epicId) as { id: string; form: string | null } | undefined;
   const scope = parseQuestionForm(open?.form)?.scope_decision;
-  if (!open || scope?.ticket_id !== ticketId) return;
-  const reason = 'A newer independent scope check passed for this ticket.';
+  if (!open || !scope || (ticketId && scope.ticket_id !== ticketId)) return false;
+  const epic = requireItem(w.db, epicId);
   const inverse = w.update('questions', open.id, {
     withdrawn_at: w.now,
     withdrawn_by: 'Docket',
     withdrawn_reason: reason,
+    form: scopeWithdrawalForm(w, open.form),
   });
   w.event({
     type: 'question.withdrawn',
-    summary: `Docket withdrew the stale scope question for ${ticketId}`,
-    item_id: ticket.epic_id,
-    project_key: ticket.project_key,
-    data: { question_id: open.id, ticket_id: ticketId, withdrawn_by: 'Docket', reason },
+    summary: `Docket withdrew the stale scope question for ${scope.ticket_id}: ${reason}`,
+    item_id: epicId,
+    project_key: epic.project_key,
+    data: { question_id: open.id, ticket_id: scope.ticket_id, withdrawn_by: 'Docket', reason },
     objects: [{ kind: 'question', id: open.id }],
     inverse: [inverse],
   });
-  openPendingScopeQuestion(w, ticket.epic_id);
+  return true;
+}
+
+/** A corrected pass retires the old owner choice before it can be answered. */
+export function withdrawScopeQuestionAfterPass(w: WriteContext, ticketId: string): void {
+  const ticket = requireItem(w.db, ticketId);
+  if (!ticket.epic_id) return;
+  if (
+    withdrawOpenScopeQuestion(
+      w,
+      ticket.epic_id,
+      ticketId,
+      'A newer independent scope check passed for this ticket.',
+    )
+  )
+    openPendingScopeQuestion(w, ticket.epic_id);
+}
+
+/** Shared write-path hook for cancellation, completion, epic moves and undo. */
+export function retireScopeQuestionOnItemExit(
+  w: WriteContext,
+  before: Row,
+  set: Row,
+  buildEnabled: boolean,
+): void {
+  const id = before.id;
+  const oldEpic = before.epic_id;
+  if (typeof id !== 'string') return;
+  const status = typeof set.status === 'string' ? set.status : before.status;
+  const epic = before.type === 'Epic';
+  const closed = status === 'canceled' || status === 'done';
+  const moved = !epic && typeof oldEpic === 'string' && 'epic_id' in set && set.epic_id !== oldEpic;
+  if (!closed && !moved) return;
+  const epicId = epic ? id : oldEpic;
+  if (typeof epicId !== 'string') return;
+  const reason = epic
+    ? 'The epic is no longer being built.'
+    : moved
+      ? 'The ticket left this epic.'
+      : 'The ticket was closed.';
+  if (withdrawOpenScopeQuestion(w, epicId, epic ? null : id, reason) && buildEnabled)
+    openPendingScopeQuestion(w, epicId);
 }
 
 /** Apply the owner's exact choice on the existing answer route. */
