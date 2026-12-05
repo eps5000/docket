@@ -223,6 +223,50 @@ describe('DKT-269 terminal and current-step state regressions', () => {
     const state = evaluateFacts('GF-10', 'Epic', 'progress', facts('grandfathered'));
     expect(state.substatus).toBe('building');
     expect(state.blocking).toEqual(['all_build_tickets_done']);
-    expect(state.next_action).toContain('all_build_tickets_done');
+    expect(state.next_action).toContain('Build tickets are unfinished');
+    expect(state.next_action).not.toContain('all_build_tickets_done');
+    expect(state.flags.planning_historical).toBe(true);
+    expect(state.flags.grandfathered).toBe(true);
+    expect(state.flags.planning_legacy).toBe(true);
+  });
+
+  it('treats Build epics without a submitted planning set as a legacy planning cohort', () => {
+    const state = evaluateFacts('RCP-1', 'Epic', 'progress', facts('any_build_ticket_claimed'));
+    expect(state.phase).toBe('build');
+    expect(state.flags.grandfathered).toBe(false);
+    expect(state.flags.planning_legacy).toBe(true);
+  });
+
+  it('does not call an epic canceled from Inbox historically planned', () => {
+    const state = evaluateFacts('GF-12', 'Epic', 'canceled', facts('item_canceled'));
+    expect(state.phase).toBe('closed');
+    expect(state.flags.planning_historical).toBe(false);
+    expect(state.flags.planning_legacy).toBe(false);
+  });
+
+  it('reopens the active Planning display after the owner moves a Build epic back to Planning', () => {
+    const state = evaluateFacts('GF-13', 'Epic', 'planning', facts('any_build_ticket_claimed'));
+    expect(state.phase).toBe('build');
+    expect(state.flags.disagrees).toBe(true);
+    expect(state.flags.planning_historical).toBe(false);
+  });
+
+  it('marks an approved epic historical after it leaves Planning', () => {
+    const state = evaluateFacts(
+      'GF-11',
+      'Epic',
+      'ready',
+      facts(
+        'planning_set_submitted',
+        'planning_set_approved',
+        'approval_current',
+        'all_tickets_shaped',
+        'verifier_pass_current',
+      ),
+    );
+    expect(state.phase).toBe('build');
+    expect(state.flags.planning_historical).toBe(true);
+    expect(state.flags.grandfathered).toBe(false);
+    expect(state.flags.planning_legacy).toBe(false);
   });
 });

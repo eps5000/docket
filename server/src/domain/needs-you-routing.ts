@@ -1,8 +1,7 @@
-import type { NeedsYouResponse, Problem } from '@docket/shared';
+import type { NeedsYouResponse, Problem, WorkflowState } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { currentTarget, sha256 } from './agent-files.js';
 import { targetName } from './agent-proposals.js';
-import { planningStepsOf } from './epic-planning.js';
 import { ownerActionForWait, personWaitNextStep } from './person-wait.js';
 import { cleanupDetail, currentCleanupRecord } from './resource-cleanup.js';
 import { heldResourceTriage } from './held-resource-triage.js';
@@ -285,6 +284,7 @@ export function routeNeedsYou(
     itemIds: readonly string[];
     planning: readonly { id: string; type: string; status: string; updated_at: string }[];
   },
+  workflowStates: ReadonlyMap<string, WorkflowState> = new Map(),
 ): Pick<NeedsYouResponse, 'owner_actions' | 'handled_by_others'> {
   const owner = new Map<string, OwnerAction>();
   const handled = new Map<string, HandledRow>();
@@ -553,7 +553,10 @@ export function routeNeedsYou(
               ? `Approve ${row.item_id} Epic Ready with gaps ${row.form.ready_with_gaps.gaps.join('; ')}, or send it back.`
               : `Decide ${row.item_id}: ${row.text} Choose ${options} so ${row.form.why_it_matters} can continue.`,
         sources: [row.question_id],
-        target: target(row.item_id),
+        target:
+          row.form.form?.kind === 'approve_planning_set'
+            ? `${target(row.item_id)}?tab=planning`
+            : target(row.item_id),
         item_id: triageReady ? triageProblem!.item_id : recoveryReady ? null : row.item_id,
       });
     } else {
@@ -858,14 +861,20 @@ export function routeNeedsYou(
     );
   }
   for (const row of focus?.planning ?? view.planning_queue) {
-    if (row.type === 'Epic' && planningStepsOf(db, row).every((step) => step.state === 'done')) {
+    const state = workflowStates.get(row.id);
+    if (!state) continue;
+    if (owner.has(`ticket:${row.id}`)) continue;
+    if (state.next_owner === 'owner') {
       addOwner({
         id: `ticket:${row.id}`,
         kind: 'review',
-        reason: 'All four epic planning steps are complete.',
-        action_text: `Review ${row.id}'s planning and move the epic to Ready.`,
-        sources: [`epic-planning:${row.id}`],
-        target: target(row.id),
+        reason: state.substatus,
+        action_text: state.next_action ?? '',
+        sources: [row.type === 'Epic' ? `epic-planning:${row.id}` : `workflow:${row.id}`],
+        target:
+          row.type === 'Epic' && state.substatus === 'awaiting_approval'
+            ? `${target(row.id)}?tab=planning`
+            : target(row.id),
         item_id: row.id,
       });
       continue;
@@ -874,9 +883,9 @@ export function routeNeedsYou(
       {
         id: `ticket:${row.id}`,
         kind: 'planning',
-        reason: 'Planning work',
-        resolver: 'producer',
-        next_step: 'Shape and triage the item.',
+        reason: state.substatus,
+        resolver: state.next_owner ?? 'docket',
+        next_step: state.next_action ?? '',
         target: target(row.id),
         item_id: row.id,
         escalated: false,

@@ -65,6 +65,7 @@ async function publish(
 async function openDetails(page: Page, id: string) {
   await page.goto(`/items/${id}`);
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.getByRole('tab', { name: /^Details/ }).click();
   await expect(section(page)).toBeVisible();
 }
 

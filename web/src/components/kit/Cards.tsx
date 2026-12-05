@@ -23,6 +23,7 @@ import { EpicReleaseNote } from './EpicRelease';
 import { FinishedPartlyNote } from './FinishedPartly';
 import { EpicMidflightNote } from './EpicMidflight';
 import { ActivityDetails, GithubCiLinks, WorkActivity } from './WorkActivity';
+import { WorkflowLine } from './WorkflowLine';
 import { QuietLeadClock } from './QuietLead';
 import { StatusChip } from './Chip';
 
@@ -125,6 +126,7 @@ export function TicketCard({
         <Priority p={item.priority} />
       </div>
       <div className="t">{item.title}</div>
+      <WorkflowLine state={item.workflow_state} />
       {item.activity?.quiet_lead && (
         <div className="meta">
           <StatusChip status={item.status} />

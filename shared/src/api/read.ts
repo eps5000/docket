@@ -25,6 +25,7 @@ import {
   runActivitySchema,
   runStateSchema,
   statusSchema,
+  workflowStateSchema,
   waitCardSchema,
   waitingRunSchema,
 } from '../mcp/types.js';
@@ -267,6 +268,7 @@ export const ownerActionSchema = z.object({
   sources: z.array(z.string()),
   target: z.string(),
   item_id: z.string().nullable(),
+  workflow_state: workflowStateSchema.optional(),
   resource_decision: z.object({ resource_id: z.string(), triage_seq: z.number().int() }).optional(),
 });
 export type OwnerAction = z.infer<typeof ownerActionSchema>;
@@ -274,10 +276,19 @@ export const handledByOthersSchema = z.object({
   id: z.string(),
   kind: z.string(),
   reason: z.string(),
-  resolver: z.enum(['docket', 'producer', 'coordinator']),
+  resolver: z.enum([
+    'docket',
+    'producer',
+    'planner',
+    'verifier',
+    'implementer',
+    'coordinator',
+    'promote_runner',
+  ]),
   next_step: z.string(),
   target: z.string(),
   item_id: z.string().nullable(),
+  workflow_state: workflowStateSchema.optional(),
   escalated: z.boolean(),
 });
 export type HandledByOthers = z.infer<typeof handledByOthersSchema>;
@@ -669,6 +680,14 @@ export const itemDetailResponse = jsonResponse({
    * recorded on the epic and how many tickets are Ready.
    */
   epic_planning: epicPlanningSchema.optional(),
+  /** The latest submitted planning set, including exact pinned versions. */
+  planning_set: z
+    .object({
+      documents: z.array(z.object({ name: z.string(), document_version_id: z.string() })),
+      approved: z.boolean(),
+      current: z.boolean(),
+    })
+    .optional(),
   /** Decision 67 (on an epic): its Release, and the open tickets and bugs that hold it. */
   release: releaseDetailSchema.optional(),
   /**

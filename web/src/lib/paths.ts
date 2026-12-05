@@ -5,9 +5,11 @@
 import type { OverviewMetric, OverviewWindow, WORK_LAYOUTS, WorkQuick } from '@docket/shared';
 
 export type WorkLayout = (typeof WORK_LAYOUTS)[number];
-export type ItemTab = 'details' | 'checklist' | 'deps' | 'map' | 'release' | 'activity';
+export type ItemTab =
+  'details' | 'planning' | 'checklist' | 'deps' | 'map' | 'release' | 'activity';
 export const ITEM_TABS: readonly ItemTab[] = [
   'details',
+  'planning',
   'checklist',
   'deps',
   'map',

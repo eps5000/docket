@@ -18,6 +18,7 @@ import {
   type WorkspaceRow,
 } from '@docket/shared';
 import { Button, Card, Skeleton } from '../../components/kit';
+import { WorkflowLine } from '../../components/kit/WorkflowLine';
 import { QueryState } from '../../app/QueryState';
 import { apiClient } from '../../app/queryClient';
 import { useShell } from '../../app/ShellState';
@@ -247,8 +248,15 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
           <ul>
             {actions.map((a) => (
               <li key={a.id}>
-                <Link to={a.target}>{a.action_text}</Link>
-                <p className="src">{a.reason}</p>
+                {a.workflow_state ? (
+                  <WorkflowLine
+                    state={a.workflow_state}
+                    ownerAction={{ text: a.action_text, target: a.target }}
+                  />
+                ) : (
+                  <Link to={a.target}>{a.action_text}</Link>
+                )}
+                {!a.workflow_state && <p className="src">{a.reason}</p>}
                 {a.resource_decision && <HeldResourceChoice action={a} />}
               </li>
             ))}
@@ -268,9 +276,7 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
       <ResolutionCards resolutions={(data.resolutions ?? []).filter((r) => sources.has(r.id))} />
       <section className="card pad" id="handled-by-others" aria-label="Handled by others">
         <h3>Handled by others · {handled.length}</h3>
-        <p className="src">
-          Docket, producers and coordinators own these findings. Each has a next step.
-        </p>
+        <p className="src">These findings have an assigned next step.</p>
         <details>
           <summary>Show assigned work</summary>
           <ul>
@@ -278,6 +284,7 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
               <li key={row.id}>
                 <Link to={row.target}>{row.item_id ?? row.kind}</Link>: {row.reason} ·{' '}
                 {row.resolver} — {row.next_step}
+                <WorkflowLine state={row.workflow_state} />
                 {row.escalated ? ' · Coordinator follow-up due' : ''}
               </li>
             ))}

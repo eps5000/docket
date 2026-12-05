@@ -19,6 +19,7 @@ import { formatAge, isoTitle } from '../../lib/format';
 import { paths } from '../../lib/paths';
 import { useRenderLimit } from '../../lib/progressive';
 import { Link } from 'react-router';
+import { WorkflowLine } from '../../components/kit/WorkflowLine';
 
 /**
  * List (UI_SPEC §6.2.2): ID, Type (decision 67: icon and name, inferred and rollout in
@@ -77,6 +78,7 @@ export function ListLayout({ items }: { items: readonly WorkItem[] }) {
                     <span className="ltitle">{i.title}</span>
                   </div>
                   {i.epic_title && <div className="ptag">◆ {i.epic_title}</div>}
+                  <WorkflowLine state={i.workflow_state} />
                 </td>
                 <td>
                   <div className="row wrap">

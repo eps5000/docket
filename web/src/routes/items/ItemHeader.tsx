@@ -81,6 +81,7 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
     );
   }
   const epic = item.type === 'Epic';
+  const workflow = item.workflow_state;
   const open = !['done', 'canceled'].includes(item.status);
   /** One owner action with the standard toasts (Undo, or the conflict toast); then refetch. */
   const act = async <T extends { mutation_id: string; warnings?: string[] }>(
@@ -187,6 +188,39 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
         </div>
         <div className="row wrap" style={{ marginTop: 6 }}>
           <StatusChip status={item.status} />
+          {workflow && (
+            <Chip kind="neutral" className="workflow-substatus">
+              {workflow.substatus.replaceAll('_', ' ')}
+            </Chip>
+          )}
+          {workflow && workflow.flags.owner_waits > 0 && (
+            <Chip kind="warn">
+              {workflow.flags.owner_waits} owner wait{workflow.flags.owner_waits === 1 ? '' : 's'}
+            </Chip>
+          )}
+          {workflow && workflow.flags.problems > 0 && (
+            <Chip kind="warn">
+              {workflow.flags.problems} problem{workflow.flags.problems === 1 ? '' : 's'}
+            </Chip>
+          )}
+          {workflow?.flags.pinned && (
+            <>
+              <Chip kind="info">Pinned</Chip>
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() =>
+                  void act(
+                    () => apiClient['items.clearStatusPin']({ params: { id: item.id } }),
+                    `Cleared ${item.id}'s status pin.`,
+                  )
+                }
+              >
+                Clear pin
+              </Button>
+            </>
+          )}
+          {workflow?.flags.disagrees && <Chip kind="warn">Disagrees</Chip>}
           <QuietLeadClock quiet={data?.card_activity?.quiet_lead} />
           {item.needs_shaping && (
             <Chip kind="info" className="shapechip">
@@ -263,6 +297,11 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
             ))}
           {open && data && <CancelMenu data={data} />}
         </div>
+        {workflow?.next_owner && workflow.next_action && (
+          <p className="src workflow-next">
+            next: {workflow.next_owner} · {workflow.next_action}
+          </p>
+        )}
         {refused && item.status === 'planning' && (
           <ReadyRefusal item={item} missing={refused} onClose={() => setRefused(null)} />
         )}

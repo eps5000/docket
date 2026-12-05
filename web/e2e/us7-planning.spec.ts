@@ -93,7 +93,9 @@ test.describe('Cancel item…', () => {
     await page.getByRole('button', { name: 'More actions' }).click();
     await page.getByRole('menuitem', { name: 'Cancel item…' }).click();
     await confirm.getByRole('button', { name: 'Cancel item' }).click();
-    await expect(page.locator('.tk-head .chip').filter({ hasText: 'Canceled' })).toBeVisible();
+    await expect(
+      page.locator('.tk-head .chip:not(.workflow-substatus)').filter({ hasText: 'Canceled' }),
+    ).toBeVisible();
     await expect(page.locator('h1.struck')).toBeVisible();
     await toast(page, 'Canceled RCP-20.').getByRole('button', { name: 'Undo' }).click();
     await expect(page.locator('.tk-head .chip').filter({ hasText: 'Inbox' })).toBeVisible();
@@ -104,7 +106,9 @@ test.describe('Cancel item…', () => {
     await confirm.getByLabel(/Optional reason/).fill('Offline is out of scope for V1.');
     await confirm.getByRole('button', { name: 'Cancel item' }).click();
     await expect(toast(page, 'Canceled RCP-20.')).toBeVisible();
-    await expect(page.locator('.tk-head .chip').filter({ hasText: 'Canceled' })).toBeVisible();
+    await expect(
+      page.locator('.tk-head .chip:not(.workflow-substatus)').filter({ hasText: 'Canceled' }),
+    ).toBeVisible();
     await page.goto('/work');
     await expect(page.locator('[data-layout="board"]')).toBeVisible();
     await expect(page.locator('[data-item="RCP-20"]')).toHaveCount(0);
@@ -178,6 +182,7 @@ test.describe('quick capture', () => {
     await dlg.getByRole('button', { name: 'Create' }).click();
     await expect(toast(page, /^RCP-\d+ added to Meal planning MVP/)).toBeVisible();
     await expect(page).toHaveURL(/\/items\/RCP-1(\?|$)/);
+    await page.getByRole('tab', { name: 'Details' }).click();
     await expect(section(page, 'tickets')).toContainText('Leftover-aware planner');
   });
 });
@@ -255,6 +260,7 @@ test.describe('archive', () => {
 
     // The epic folds its archived ticket away.
     await openItem(page, 'RCP-1');
+    await page.getByRole('tab', { name: 'Details' }).click();
     const fold = section(page, 'tickets').locator('[data-archived-fold]');
     await expect(fold).toContainText('+ 1 archived ·');
     await expect(section(page, 'tickets').getByRole('link', { name: 'RCP-11' })).toHaveCount(0);

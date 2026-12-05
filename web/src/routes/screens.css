@@ -478,6 +478,10 @@
      90-character path 38 px past the page at 1024 px). */
   overflow-wrap: anywhere;
 }
+.tl .tk-head .workflow-next {
+  margin: 5px 0 0;
+  overflow-wrap: anywhere;
+}
 .tl .banner {
   border: 1px solid var(--warn);
   background: var(--warn-soft);

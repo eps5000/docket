@@ -51,7 +51,15 @@ export interface WorkflowState {
   next_owner: NextOwner | null;
   next_action: string | null;
   blocking: FactName[];
-  flags: { owner_waits: number; problems: number; pinned: boolean; disagrees: boolean };
+  flags: {
+    owner_waits: number;
+    problems: number;
+    pinned: boolean;
+    disagrees: boolean;
+    grandfathered: boolean;
+    planning_historical: boolean;
+    planning_legacy: boolean;
+  };
   definition: { id: string; version: number };
   token: string;
 }

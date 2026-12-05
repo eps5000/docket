@@ -60,7 +60,11 @@ const ROUTES: { name: string; path: string; ready: (p: Page) => Locator }[] = [
     path: '/items/RCP-15?tab=activity',
     ready: (p) => p.getByRole('tabpanel'),
   },
-  { name: 'Epic: Details', path: '/items/RCP-1', ready: (p) => p.getByRole('tabpanel') },
+  {
+    name: 'Epic: Details',
+    path: '/items/RCP-1?tab=details',
+    ready: (p) => p.getByRole('tabpanel'),
+  },
   {
     name: 'Epic: Release',
     path: '/items/RCP-1?tab=release',

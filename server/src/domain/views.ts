@@ -34,6 +34,8 @@ import { COMPAT_SURFACES, resultMode } from './compat.js';
 import { readdirSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { shadowProblems } from './workflow/shadow.js';
+import { pageWorkflowStates } from './workflow/page-states.js';
+import { planningApprovalFacts } from './workflow/planning-approval.js';
 import {
   END_REASON_LABELS,
   activityRowSchema,
@@ -1940,16 +1942,45 @@ export function createViewsService(
       ...(selfReadied.length > 0 ? { self_readied: selfReadied } : {}),
     };
     const backup = backupTroubleOf(r);
+    const planningStates = pageWorkflowStates(
+      r.db,
+      view.planning_queue.map((row) => row.id),
+      r.now,
+      deps.config,
+    );
+    const routed = routeNeedsYou(
+      view,
+      r.db,
+      scope,
+      r.now,
+      backup ? { last_success_at: backup.last_success_at, error: backup.error } : null,
+      liveSessions(),
+      undefined,
+      planningStates,
+    );
+    const otherStates = pageWorkflowStates(
+      r.db,
+      [...(routed.owner_actions ?? []), ...(routed.handled_by_others ?? [])]
+        .map((row) => row.item_id)
+        .filter((id): id is string => !!id && !planningStates.has(id)),
+      r.now,
+      deps.config,
+    );
+    const states = new Map([...planningStates, ...otherStates]);
     return {
       ...view,
-      ...routeNeedsYou(
-        view,
-        r.db,
-        scope,
-        r.now,
-        backup ? { last_success_at: backup.last_success_at, error: backup.error } : null,
-        liveSessions(),
-      ),
+      owner_actions: routed.owner_actions?.map((row) => ({
+        ...row,
+        ...(row.item_id && states.has(row.item_id)
+          ? { workflow_state: states.get(row.item_id)! }
+          : {}),
+      })),
+      handled_by_others: routed.handled_by_others?.map((row) => ({
+        ...row,
+        ...(row.item_id && states.has(row.item_id)
+          ? { workflow_state: states.get(row.item_id)! }
+          : {}),
+      })),
     };
   }
 
@@ -1977,6 +2008,15 @@ export function createViewsService(
       resolutions: openResolutions(r.db, new Set(ids)),
     };
     const backup = backupTroubleOf(r);
+    const planningRows = rows.filter(
+      (row) => row.status === 'planning' && row.archived_at === null,
+    );
+    const planningStates = pageWorkflowStates(
+      r.db,
+      planningRows.map((row) => row.id),
+      r.now,
+      deps.config,
+    );
     return (
       routeNeedsYou(
         view,
@@ -1987,8 +2027,9 @@ export function createViewsService(
         liveSessions(),
         {
           itemIds: ids,
-          planning: rows.filter((row) => row.status === 'planning' && row.archived_at === null),
+          planning: planningRows,
         },
+        planningStates,
       ).owner_actions ?? []
     );
   }
@@ -2232,6 +2273,12 @@ export function createViewsService(
         }
       }
       const outside = summarize(ctx, rowsById(r.db, outsideIds));
+      const workflowStates = pageWorkflowStates(
+        r.db,
+        [...items.map((item) => item.id), ...outside.map((item) => item.id)],
+        r.now,
+        deps.config,
+      );
       const links = linkEdges(r.db, s.index, shown, 'touching').filter(
         (e) =>
           (shown.has(e.from) && shown.has(e.to)) ||
@@ -2303,11 +2350,14 @@ export function createViewsService(
 
       return {
         layout: input.layout,
-        items,
+        items: items.map((item) => ({ ...item, workflow_state: workflowStates.get(item.id) })),
         epics,
         filter_counts,
         links,
-        outside,
+        outside: outside.map((item) => ({
+          ...item,
+          workflow_state: workflowStates.get(item.id),
+        })),
         timeline: null,
       };
     },
@@ -2550,9 +2600,19 @@ export function createViewsService(
       const releaseHold = releaseHoldOf(r.db, row);
       // DKT-153: the epic's Planning section.
       const planning = epicPlanningOf(r.db, row);
+      const planningSet = row.type === 'Epic' ? planningApprovalFacts(r.db, row.id) : null;
+      const pageStates = pageWorkflowStates(
+        r.db,
+        [...childIds, ...outside.map((other) => other.id)],
+        r.now,
+        deps.config,
+      );
       return {
         item,
-        children,
+        children: children.map((child) => ({
+          ...child,
+          workflow_state: pageStates.get(child.id),
+        })),
         decisions,
         plan_history,
         activity,
@@ -2564,7 +2624,10 @@ export function createViewsService(
         notes_unread: notes.n,
         label_briefs,
         links,
-        outside,
+        outside: outside.map((other) => ({
+          ...other,
+          workflow_state: pageStates.get(other.id),
+        })),
         run_instructions: runInstructions(r.db, row.id),
         // Decision 37: the item's open problems for its banner, and proposals about the item.
         problems: itemProblemsOf(problemSet(r, row.project_key).all, row.id),
@@ -2582,6 +2645,15 @@ export function createViewsService(
         ...(epicAdded ? { epic_midflight: epicAdded } : {}),
         ...(showPostmortem ? { epic_postmortem: postmortem } : {}),
         ...(planning ? { epic_planning: planning } : {}),
+        ...(planningSet?.documents.length
+          ? {
+              planning_set: {
+                documents: planningSet.documents,
+                approved: planningSet.planning_set_approved,
+                current: planningSet.approval_current,
+              },
+            }
+          : {}),
         ...(release ? { release } : {}),
         ...(epicRelease ? { epic_release: epicRelease } : {}),
         ...(releaseHold ? { release_hold: releaseHold } : {}),
