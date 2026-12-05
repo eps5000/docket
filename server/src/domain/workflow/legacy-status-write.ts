@@ -1,4 +1,5 @@
 import type { InverseOp, WriteContext } from '../write.js';
+import { withWorkflowStatusWrite } from './status-write-marker.js';
 
 /** Temporary single writer for the existing event-driven status paths.
  * Keep each caller's event, inverse and transaction unchanged. DKT-265 removes
@@ -10,5 +11,7 @@ export function legacyStatusWrite(
   to: string,
   otherFields: Record<string, unknown> = {},
 ): InverseOp {
-  return w.update('items', id, { status: to, ...otherFields });
+  return withWorkflowStatusWrite(w.db.sqlite, () =>
+    w.update('items', id, { status: to, ...otherFields }),
+  );
 }

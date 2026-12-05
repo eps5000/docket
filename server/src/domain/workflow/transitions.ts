@@ -4,6 +4,7 @@ import { requireItem } from '../model.js';
 import { onItemClosed } from '../shared-changes.js';
 import type { WriteContext } from '../write.js';
 import { evaluate } from './engine.js';
+import { withWorkflowStatusWrite } from './status-write-marker.js';
 
 type Move = `${Status}->${Status}`;
 type Group = Config['engineWrites'][number];
@@ -92,7 +93,9 @@ export function applyTransitions(
             ? 'build'
             : 'release';
     if (!engineWrites(config, group)) continue;
-    const inverse = w.update('items', id, { status: to });
+    const inverse = withWorkflowStatusWrite(w.db.sqlite, () =>
+      w.update('items', id, { status: to }),
+    );
     w.event({
       type: 'item.status_changed',
       summary: `Workflow moved ${id} from ${from} to ${to}`,

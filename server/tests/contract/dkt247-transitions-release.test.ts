@@ -419,6 +419,7 @@ describe('DKT-267 Release writer', () => {
     expect(premature.isError).toBe(true);
     sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(scopeTicket);
     trigger(epic);
+    expect([status(epic), state(epic).substatus]).toEqual(['progress', 'release_checks']);
     expectOk(
       await h.call('submit_packet', {
         id: epic,

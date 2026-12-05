@@ -2,34 +2,86 @@ import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import ts from 'typescript';
+import { loadSampleSeed } from '../../src/db/seed/loader.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { legacyStatusWrite } from '../../src/domain/workflow/legacy-status-write.js';
+import { outsideStatusUpdate } from '../fixtures/status-write-probe.js';
+import { createTestServer } from '../integration/harness.js';
 
-const root = resolve(import.meta.dirname, '../../src');
-const workflow = resolve(root, 'domain/workflow');
+const repo = resolve(import.meta.dirname, '../../..');
+const workflow = resolve(repo, 'server/src/domain/workflow');
+const scanRoots = [
+  'server/src',
+  'server/tests',
+  'shared/src',
+  'web/src',
+  'tools',
+  'scripts',
+  'docker',
+];
+const updateSql = /\bUPDATE\s+["`]?items["`]?\s+SET\b[\s\S]*?\b["`]?status["`]?\s*=/i;
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
     return entry.isDirectory()
       ? sources(path)
-      : entry.name.endsWith('.ts') || entry.name.endsWith('.sql')
+      : /\.(?:[cm]?tsx?|[cm]?js|sql|ps1|sh|py)$/.test(entry.name) &&
+          !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(entry.name)
         ? [path]
         : [];
   });
 }
 
-/** Reports item status updates in production source, including a variable set
- * passed to the writer and raw SQL. Item creation is deliberately outside this
- * guard: it assigns the initial value rather than changing a stored status. */
+/** Reports item status updates in production code and test support code. Test
+ * cases deliberately seed arbitrary historical states and are not service
+ * writers; their helpers are scanned. Item creation assigns an initial value. */
 function statusWritesIn(path: string, text: string): string[] {
   const found: string[] = [];
-  if (path.endsWith('.sql'))
-    return /\bUPDATE\s+["`]?items["`]?\s+SET\b[^;]*?\b["`]?status["`]?\s*=/i.test(text)
-      ? [`${path}:1`]
-      : [];
+  if (/\.(?:sql|ps1|sh|py)$/.test(path)) return updateSql.test(text) ? [`${path}:1`] : [];
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
   const label = (node: ts.Node) =>
     `${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`;
   const itemSets = new Set<string>();
+  const strings = new Map<string, string>();
+  const staticString = (node: ts.Node | undefined): string | undefined => {
+    if (!node) return undefined;
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+    if (ts.isIdentifier(node)) return strings.get(node.text);
+    if (ts.isParenthesizedExpression(node)) return staticString(node.expression);
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      const left = staticString(node.left);
+      const right = staticString(node.right);
+      return left === undefined || right === undefined ? undefined : left + right;
+    }
+    if (ts.isTemplateExpression(node)) {
+      let value = node.head.text;
+      for (const span of node.templateSpans) {
+        const part = staticString(span.expression);
+        if (part === undefined) return undefined;
+        value += part + span.literal.text;
+      }
+      return value;
+    }
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const { expression, name } = node.expression;
+      if (name.text === 'join' && ts.isArrayLiteralExpression(expression)) {
+        const parts = expression.elements.map(staticString);
+        const separator = node.arguments.length ? staticString(node.arguments[0]) : ',';
+        return parts.every((part): part is string => part !== undefined) && separator !== undefined
+          ? parts.join(separator)
+          : undefined;
+      }
+      if (name.text === 'concat') {
+        const base = staticString(expression);
+        const parts = node.arguments.map(staticString);
+        return base !== undefined && parts.every((part): part is string => part !== undefined)
+          ? base + parts.join('')
+          : undefined;
+      }
+    }
+    return undefined;
+  };
   const hasStatus = (node: ts.Node): boolean =>
     ts.isObjectLiteralExpression(node) &&
     node.properties.some(
@@ -39,6 +91,10 @@ function statusWritesIn(path: string, text: string): string[] {
         property.name.text === 'status',
     );
   const collectSets = (node: ts.Node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      const value = staticString(node.initializer);
+      if (value !== undefined) strings.set(node.name.text, value);
+    }
     if (
       ts.isCallExpression(node) &&
       node.expression.getText(source).endsWith('.update') &&
@@ -53,6 +109,11 @@ function statusWritesIn(path: string, text: string): string[] {
   const visit = (node: ts.Node) => {
     if (ts.isCallExpression(node)) {
       const name = node.expression.getText(source);
+      if (
+        /\.(?:prepare|exec|run)$/.test(name) &&
+        updateSql.test(staticString(node.arguments[0]) ?? '')
+      )
+        found.push(label(node));
       if (
         name.endsWith('.update') &&
         /^['"]items['"]$/.test(node.arguments[0]?.getText(source) ?? '')
@@ -93,25 +154,21 @@ function statusWritesIn(path: string, text: string): string[] {
       ts.isNoSubstitutionTemplateLiteral(node) ||
       ts.isTemplateExpression(node)
     ) {
-      if (
-        /\bUPDATE\s+["`]?items["`]?\s+SET\b[\s\S]*?\b["`]?status["`]?\s*=/i.test(
-          node.getText(source),
-        )
-      )
-        found.push(label(node));
+      if (updateSql.test(node.getText(source))) found.push(label(node));
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return found;
+  return [...new Set(found)];
 }
 
 function outsideStatusWrites(): string[] {
   const found: string[] = [];
-  for (const path of sources(root)) {
-    if (path.startsWith(workflow + '\\') || path.startsWith(workflow + '/')) continue;
-    found.push(...statusWritesIn(relative(root, path), readFileSync(path, 'utf8')));
-  }
+  for (const root of scanRoots)
+    for (const path of sources(resolve(repo, root))) {
+      if (path.startsWith(workflow + '\\') || path.startsWith(workflow + '/')) continue;
+      found.push(...statusWritesIn(relative(repo, path), readFileSync(path, 'utf8')));
+    }
   return [...new Set(found)].sort();
 }
 
@@ -138,5 +195,53 @@ describe('DKT-267 single item status writer', () => {
     expect(statusWritesIn('fault.ts', 'w.update("items", id, { "status": "done" });')).toHaveLength(
       1,
     );
+  });
+
+  it('detects an item status update assembled from SQL fragments', () => {
+    const composed = `
+      const target = 'UPDATE items SET ';
+      const field = 'status = ? WHERE id = ?';
+      db.prepare(target + field);
+    `;
+    expect(statusWritesIn('composed.ts', composed)).toHaveLength(1);
+    const joined = `
+      const sql = ['UPDATE items SET', 'status = ? WHERE id = ?'].join(' ');
+      db.prepare(sql);
+    `;
+    expect(statusWritesIn('joined.ts', joined)).toHaveLength(1);
+  });
+
+  it('rejects assembled SQL from an outside helper at execution time', async () => {
+    const server = createTestServer();
+    try {
+      loadSampleSeed(server.runtime.db, {
+        now: server.clock.now(),
+        docsDir: server.runtime.config.paths.docs,
+      });
+      const row = server.runtime.db.sqlite.prepare('SELECT id FROM items LIMIT 1').get() as {
+        id: string;
+      };
+      const assembled = ['UPDATE items SET ', 'status = ? WHERE id = ?'].join('');
+      expect(() => outsideStatusUpdate(server.runtime.db.sqlite, assembled, row.id)).toThrow(
+        'item status update outside workflow writer',
+      );
+      server.runtime.write.run(
+        { actor: OWNER_ACTOR, operation: 'test workflow writer', args: {} },
+        (w) => {
+          const inverse = legacyStatusWrite(w, row.id, 'review');
+          w.event({
+            type: 'item.status_changed',
+            summary: 'Workflow writer test',
+            item_id: row.id,
+            inverse: [inverse],
+          });
+        },
+      );
+      expect(
+        server.runtime.db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(row.id),
+      ).toEqual({ status: 'review' });
+    } finally {
+      await server.cleanup();
+    }
   });
 });

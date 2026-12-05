@@ -8,6 +8,7 @@ import { OWNER_ACTOR } from '../../src/domain/write.js';
 import type { ToolHandlers } from '../../src/mcp/register.js';
 import { createRuntime, type Runtime } from '../../src/runtime.js';
 import { TestClock, tempDir } from '../helpers.js';
+import { installStatusWriteGuard } from '../status-write-guard.js';
 
 export const ORIGIN = 'http://127.0.0.1:7420';
 
@@ -65,6 +66,7 @@ export function createTestServer(
     services: opts.services,
     log: opts.log,
   });
+  installStatusWriteGuard(runtime.db.sqlite);
   const app = createApp(runtime, { webRoot });
   return {
     app,

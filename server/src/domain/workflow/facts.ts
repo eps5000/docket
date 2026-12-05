@@ -414,7 +414,8 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
           .prepare(
             `SELECT 1 FROM review_decisions d JOIN items i ON i.id = d.result_ref
              WHERE d.packet_id = ? AND d.kind = 'changes' AND d."into" = 'checklist'
-               AND i.epic_id = ? AND i.type = 'Implementation' LIMIT 1`,
+               AND i.epic_id = ? AND i.type = 'Implementation'
+               AND i.status NOT IN ('done', 'canceled') LIMIT 1`,
           )
           .get(currentPacket.id, itemId);
       // A finding stays unresolved until a fresh packet, even after its Bug

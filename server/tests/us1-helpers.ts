@@ -10,6 +10,7 @@ import { loadSampleSeed } from '../src/db/seed/loader.js';
 import { readContext, type ReadContext, type Services } from '../src/domain/contracts.js';
 import type { Actor, WriteContext } from '../src/domain/write.js';
 import { OWNER_ACTOR, SYSTEM_ACTOR } from '../src/domain/write.js';
+import { fixtureStatusWrite } from '../src/domain/workflow/fixture-status-write.js';
 import { TestClock } from './helpers.js';
 import {
   allowAgentReady as allowAgentReadyIn,
@@ -134,7 +135,7 @@ export function addProject(d: Domain, key: string, satisfiedWhen = 'done'): void
 
 /** Force an item's status directly (fixture only). */
 export function forceStatus(d: Domain, id: string, status: string): void {
-  d.sql.prepare('UPDATE items SET status = ? WHERE id = ?').run(status, id);
+  fixtureStatusWrite(d.sql, id, status);
 }
 
 export const minutes = (n: number) => n * 60_000;
@@ -202,9 +203,9 @@ export function readyRelease(d: Domain, epic: string): string | undefined {
     .get(epic) as { id: string } | undefined;
   if (!row) return undefined;
   declareNone(d, row.id);
-  d.sql
-    .prepare("UPDATE items SET status = 'ready' WHERE id = ? AND status IN ('inbox', 'planning')")
-    .run(row.id);
+  const current = d.row<{ status: string }>('SELECT status FROM items WHERE id = ?', row.id);
+  if (current.status === 'inbox' || current.status === 'planning')
+    fixtureStatusWrite(d.sql, row.id, 'ready');
   return row.id;
 }
 
