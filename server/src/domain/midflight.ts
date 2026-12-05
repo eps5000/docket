@@ -163,13 +163,13 @@ function enrich(db: Db, out: Map<string, EpicMidflight>): void {
                  WHERE il.item_id = i.id AND l.name = ?) AS coverage_gap,
          (SELECT ${LABEL_OF} FROM events e WHERE e.item_id = i.id AND e.type = 'item.created'
             AND e.actor_kind = 'agent' ORDER BY e.seq LIMIT 1) AS created_by,
-         (SELECT json_object('seq', e.seq, 'at', e.at, 'by', ${LABEL_OF}) FROM events e
+         (SELECT json_object('seq', e.seq, 'at', e.at, 'by', ${LABEL_OF}) FROM events e INDEXED BY events_ready_item_seq
           WHERE e.item_id = i.id AND e.type = 'item.status_changed'
             AND json_extract(e.data, '$.status.new') = 'ready' ORDER BY e.seq DESC LIMIT 1
          ) AS readied,
          (SELECT json_extract(a.data, '$.undo_of') IS NULL FROM events a
           WHERE a.item_id = i.id AND a.type = 'item.self_ready_acknowledged'
-            AND a.seq > (SELECT max(e.seq) FROM events e WHERE e.item_id = i.id
+            AND a.seq > (SELECT max(e.seq) FROM events e INDEXED BY events_ready_item_seq WHERE e.item_id = i.id
               AND e.type = 'item.status_changed' AND json_extract(e.data, '$.status.new') = 'ready')
           ORDER BY a.seq DESC LIMIT 1) AS acked
        FROM items i WHERE i.id IN (SELECT value FROM json_each(?))`,

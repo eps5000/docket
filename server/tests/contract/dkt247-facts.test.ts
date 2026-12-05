@@ -739,6 +739,7 @@ describe('DKT-247 workflow facts', () => {
       spy.mockRestore();
     }
     expect(plans.length).toBeGreaterThan(0);
+    expect(plans.some((plan) => plan.detail.includes('events_ready_item_seq'))).toBe(true);
     if (process.env.DOCKET_FACT_PLAN === '1') {
       console.info(`computeFacts EXPLAIN QUERY PLAN: ${plans.length} plan rows`);
       for (const row of [...new Set(plans.map((p) => p.detail))]) console.info(row);
