@@ -132,18 +132,6 @@ describe('DKT-247 workflow facts', () => {
     }
   });
 
-  it.each(['promote_running', 'promote_failed', 'smoke_passed'] as const)(
-    'keeps deferred fact %s false until its ticket supplies storage',
-    async (name) => {
-      const epic = await create('Epic');
-      const ticket = await buildTicket(epic);
-      for (const id of [epic, ticket]) {
-        expect(facts(id)[name]).toBe(false);
-        expect(factEvidence(h.server.runtime.db, id, name)).toMatch(/DKT-/);
-      }
-    },
-  );
-
   it('marks legacy-derived planning facts with their source step', async () => {
     const epic = await create('Epic');
     legacyEpic(epic);

@@ -6,6 +6,7 @@ order: 4
 anchors:
   - problems.stale_run
   - problems.failed_run
+  - problems.promote_failed
   - problems.cycle
   - problems.date_risk
   - problems.canceled_blocker
@@ -48,6 +49,8 @@ Every problem says three things, in plain words:
 - **Who acts**: **an agent** (the lead of the item, or your coordinator) or **you** (a decision, or a recovery step).
 
 Agents read the same words in `get_context`, so you and they agree on what to do.
+
+A **Release promotion failed** problem means the configured promote or smoke command failed after you accepted the release. The epic producer inspects the host runner and recovery state, then prepares a new owner-reviewed attempt. Docket does not retry the command automatically.
 
 ## Who sees a problem first
 

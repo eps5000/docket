@@ -1161,6 +1161,32 @@ export const review_decisions = sqliteTable(
   ],
 );
 
+/** One promotion attempt per owner accept decision; the decision FK makes undo remove it. */
+export const release_promotions = sqliteTable(
+  'release_promotions',
+  {
+    id: id(),
+    epic_id: text('epic_id')
+      .notNull()
+      .references(() => items.id, { onDelete: 'cascade' }),
+    project_key: text('project_key')
+      .notNull()
+      .references(() => projects.key, { onDelete: 'cascade' }),
+    accept_decision_id: text('accept_decision_id')
+      .notNull()
+      .references(() => review_decisions.id, { onDelete: 'cascade' }),
+    state: text('state', { enum: ['running', 'promoted', 'failed', 'passed'] }).notNull(),
+    step: text('step', { enum: ['promote', 'smoke'] }),
+    log_tail: text('log_tail'),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('release_promotions_accept').on(t.epic_id, t.accept_decision_id),
+    index('release_promotions_state_project').on(t.state, t.project_key, t.epic_id),
+    check('release_promotions_state', oneOf('state', ['running', 'promoted', 'failed', 'passed'])),
+  ],
+);
+
 export const questions = sqliteTable(
   'questions',
   {
