@@ -2080,6 +2080,33 @@ export const workflow_event_summary = sqliteTable('workflow_event_summary', {
   last_shape_change_seq: integer('last_shape_change_seq').notNull().default(0),
 });
 
+/** Owner-confirmed outcomes and exact-version planning-set approvals (DKT-258). */
+export const planning_approvals = sqliteTable(
+  'planning_approvals',
+  {
+    id: id(),
+    epic_id: text('epic_id')
+      .notNull()
+      .references(() => items.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['outcomes', 'set'] }).notNull(),
+    /** The question that submitted the record; null only on imported history. */
+    question_id: text('question_id').references(() => questions.id, { onDelete: 'set null' }),
+    /** `[{name, document_version_id}]`; empty for outcome confirmation. */
+    documents_json: text('documents_json', { mode: 'json' }).notNull(),
+    decision_id: text('decision_id').references(() => decision_records.id, { onDelete: 'set null' }),
+    approved_at: text('approved_at'),
+    invalidated_at: text('invalidated_at'),
+    invalidated_reason: text('invalidated_reason'),
+    ...timestamps,
+  },
+  (t) => [
+    index('planning_approvals_epic_kind_current').on(t.epic_id, t.kind, t.invalidated_at),
+    uniqueIndex('planning_approvals_question').on(t.question_id),
+    check('planning_approvals_kind', oneOf('kind', ['outcomes', 'set'])),
+    check('planning_approvals_documents', sql.raw(`json_valid("documents_json") AND json_type("documents_json") = 'array'`)),
+  ],
+);
+
 export const idempotency = sqliteTable(
   'idempotency',
   {

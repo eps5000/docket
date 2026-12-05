@@ -10,6 +10,7 @@ import { releaseDetails, releaseTicketOf } from '../release.js';
 import { remainingTicketResources } from '../resource-cleanup.js';
 import { shapingMissing } from '../shaping.js';
 import { cardGithubOf } from '../sync.js';
+import { planningApprovalFacts } from './planning-approval.js';
 
 export type FactSet = Record<FactName, boolean>;
 export interface FactOptions {
@@ -301,25 +302,31 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       .prepare('SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 LIMIT 1')
       .get(itemId);
     const planning = planningStepsOf(db, item);
-    // Temporary DKT-188 compatibility bridge. T4 uses planning_approvals for
-    // epics with approval rows; T11 removes this legacy derivation. Keeping it
-    // in facts (not the evaluator) preserves the definition's single path.
-    const legacyStage = planningSubstatusOf(db, { ...item, status: 'planning' }, planning)?.stage;
-    const legacyComplete = planning.every((step) => step.state === 'done');
-    facts.owner_outcomes_confirmed =
-      item.status !== 'inbox' && (legacyStage !== undefined || legacyComplete);
-    facts.planning_set_submitted =
-      item.status !== 'inbox' &&
-      (legacyStage === 'breakdown' ||
-        legacyStage === 'verification' ||
-        legacyStage === 'awaiting_owner_ready' ||
-        legacyComplete);
-    facts.planning_set_approved =
-      item.status !== 'inbox' &&
-      (legacyStage === 'breakdown' ||
-        legacyStage === 'verification' ||
-        (legacyComplete && item.status !== 'planning'));
-    facts.approval_current = facts.planning_set_approved;
+    const approval = planningApprovalFacts(db, itemId);
+    if (approval.has_rows) {
+      facts.owner_outcomes_confirmed = approval.owner_outcomes_confirmed;
+      facts.planning_set_submitted = approval.planning_set_submitted;
+      facts.planning_set_approved = approval.planning_set_approved;
+      facts.approval_current = approval.approval_current;
+    } else {
+      // Temporary DKT-188 bridge for epics without approval records. DKT-265 removes it.
+      const legacyStage = planningSubstatusOf(db, { ...item, status: 'planning' }, planning)?.stage;
+      const legacyComplete = planning.every((step) => step.state === 'done');
+      facts.owner_outcomes_confirmed =
+        item.status !== 'inbox' && (legacyStage !== undefined || legacyComplete);
+      facts.planning_set_submitted =
+        item.status !== 'inbox' &&
+        (legacyStage === 'breakdown' ||
+          legacyStage === 'verification' ||
+          legacyStage === 'awaiting_owner_ready' ||
+          legacyComplete);
+      facts.planning_set_approved =
+        item.status !== 'inbox' &&
+        (legacyStage === 'breakdown' ||
+          legacyStage === 'verification' ||
+          (legacyComplete && item.status !== 'planning'));
+      facts.approval_current = facts.planning_set_approved;
+    }
     facts.all_tickets_shaped = planning.some(
       (step) => step.key === 'ticket_breakdown' && step.state === 'done',
     );
@@ -393,6 +400,11 @@ export function factEvidence(
   ) {
     const item = requireItem(db, itemId);
     if (item.type === 'Epic') {
+      const approval = planningApprovalFacts(db, itemId);
+      if (approval.has_rows)
+        return approval.documents.length
+          ? `Owner planning decision ${approval.decision_id ?? 'pending'} pins ${approval.documents.map((doc) => `${doc.name}: ${doc.document_version_id}`).join(', ')}; current: ${approval.approval_current}.`
+          : `Owner planning approval record; outcomes confirmed: ${approval.owner_outcomes_confirmed}.`;
       const steps = planningStepsOf(db, item);
       const stage =
         planningSubstatusOf(db, { ...item, status: 'planning' }, steps)?.stage ??
