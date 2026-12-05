@@ -270,20 +270,23 @@ describe('DKT-203 held resource owner routing', () => {
     }
   });
 
-  it('clears the held row from both Release and epic-release resource gates after owner keep', async () => {
+  it('keeps held cleanup visible after Done and clears it after owner keep', async () => {
     const f = fixture();
     try {
       f.d.sql
         .prepare('UPDATE runs SET workspace = NULL, orchestrator = NULL WHERE id = ?')
         .run(f.run);
-      const gate = (type: 'Release' | 'Epic') =>
-        releaseGates(f.d.server.runtime.db, f.d.server.runtime.config, {
-          id: type === 'Epic' ? f.epic_id : 'RCP-999',
-          epic_id: type === 'Epic' ? null : f.epic_id,
-          type,
-        }).find((entry) => entry.gate === 'resources_remaining');
+      const remaining = () =>
+        remainingTicketResources(f.d.server.runtime.db, f.d.server.runtime.config, f.epic_id);
       for (const type of ['Release', 'Epic'] as const) {
-        expect(gate(type)?.items.join(' ')).toContain('rrg_held_owner');
+        expect(JSON.stringify(remaining())).toContain('rrg_held_owner');
+        expect(
+          releaseGates(f.d.server.runtime.db, f.d.server.runtime.config, {
+            id: type === 'Epic' ? f.epic_id : 'RCP-999',
+            epic_id: type === 'Epic' ? null : f.epic_id,
+            type,
+          }).map((entry) => entry.gate),
+        ).not.toContain('resources_remaining');
       }
       f.present();
       const seq = f.note();
@@ -293,9 +296,7 @@ describe('DKT-203 held resource owner routing', () => {
           triage_seq: seq,
         }),
       );
-      for (const type of ['Release', 'Epic'] as const) {
-        expect(gate(type)?.items.join(' ') ?? '').not.toContain('rrg_held_owner');
-      }
+      expect(JSON.stringify(remaining())).not.toContain('rrg_held_owner');
     } finally {
       await f.d.cleanup();
     }

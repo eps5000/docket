@@ -73,9 +73,9 @@ async function readyBuild() {
 }
 
 describe('DKT-266 Build writer', () => {
-  it('keeps the legacy claim status event when the flag is empty', async () => {
+  it('keeps a Ready claim without an engine transition when the flag is empty', async () => {
     await h.close();
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const { epic, ticket } = await readyBuild();
     expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'legacy-builder' }, h.b));
     const events = sql()
@@ -83,8 +83,10 @@ describe('DKT-266 Build writer', () => {
         "SELECT data FROM events WHERE type = 'item.status_changed' AND item_id IN (?, ?) ORDER BY seq",
       )
       .all(epic, ticket) as { data: string }[];
-    expect(events).toHaveLength(2);
-    expect(events.map((e) => JSON.parse(e.data).engine)).toEqual([undefined, undefined]);
+    expect(events).toHaveLength(0);
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toMatchObject({
+      status: 'ready',
+    });
   });
 
   it('uses one engine transition for the first ticket claim and its epic', async () => {

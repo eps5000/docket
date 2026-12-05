@@ -24,7 +24,7 @@ import {
 } from '@docket/shared';
 import { evaluate } from './workflow/engine.js';
 import { applyTransitions, assertEngineOwnedStatusMove } from './workflow/transitions.js';
-import { legacyStatusWrite } from './workflow/legacy-status-write.js';
+import { manualStatusMove } from './workflow/transitions.js';
 import {
   type DeliveryReceipt,
   type In,
@@ -93,9 +93,7 @@ import {
   gapsOf,
   knownGapsView,
   openGaps,
-  assertEpicStartAllowed,
   assertTicketStartAllowed,
-  startEpicForTicket,
   type StoredGaps,
 } from './epic-readiness.js';
 import {
@@ -395,7 +393,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
   function cancelReleaseWith(w: WriteContext, epic: ItemRow, who: string): void {
     const release = releaseOf(w.db, epic.id);
     if (!release || release.status === 'done' || release.status === 'canceled') return;
-    legacyStatusWrite(w, release.id, 'canceled');
+    manualStatusMove(w, release.id, 'canceled');
     w.event({
       type: 'item.status_changed',
       summary: `${who} canceled ${release.id} with its epic ${epic.id}`,
@@ -959,7 +957,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         return itemText(w, before.id);
       }
       inverse.push(
-        move ? legacyStatusWrite(w, before.id, move.to, set) : w.update('items', before.id, set),
+        move ? manualStatusMove(w, before.id, move.to, set) : w.update('items', before.id, set),
       );
       if (edited) {
         const parts: string[] = [];
@@ -1045,6 +1043,12 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       const item = w.checkVersion('items', input.id, input.expected_version) as unknown as ItemRow;
       requireItem(w.db, input.id);
       assertCallerRun(w.db, w.actor, w.now);
+      // Preserve the release refusal's named open-bug and mid-flight reasons
+      // before the engine ownership refusal on a direct epic close.
+      if (item.type === 'Epic' && input.status === 'done') {
+        assertEpicTriaged(w.db, item);
+        assertReleaseClear(w.db, deps.config, item, 'done');
+      }
       assertEngineOwnedStatusMove(w, item.id, input.status, deps.config);
       const from = item.status;
       const to = input.status;
@@ -1083,7 +1087,6 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // Giving up work (progress → ready) isn't gated: the item was Ready before.
       if (from === 'planning' && to === 'ready') {
         // DKT-148: the owner's epic Ready decision precedes ticket gap handling.
-        if (item.type === 'Epic') assertReadyAllowed(w, item);
         if (item.type === 'Epic') assertEpicPlanningReady(w, item);
         if (item.type !== 'Epic' && w.actor.kind === 'agent')
           assertNoCrossEpicTicketLinks(w.db, item);
@@ -1091,7 +1094,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         // Decision 58: open known gaps need the owner's approval; the refusal asks for it.
         if (w.actor.kind !== 'owner') assertGapsApproved(w, item);
         // DKT-60 FR-303, FR-304: the Ready switch, then a current pass by someone else.
-        if (item.type !== 'Epic') assertReadyAllowed(w, item);
+        assertReadyAllowed(w, item);
       }
       // Decision 39: an unapproved change to an approved design pauses this item.
       if (to === 'done') assertDesignCleared(w.db, item, 'close', !agent);
@@ -1104,10 +1107,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // Decision 61: not while a partial exit's items are left; the owner may close it anyway.
       if (to === 'done' && agent) assertNoItemsLeft(w.db, item, w.actor.run_id);
       if (from === 'ready' && to === 'progress') {
-        // Decision 58: an explicit epic start is gated. A ticket may start
-        // under an unstarted epic and only starts it when its gate passes.
-        if (item.type === 'Epic') assertEpicStartAllowed(w, item, windows(), !agent);
-        else {
+        // Child tickets start only in their computed Build or Release phase.
+        if (item.type !== 'Epic') {
           assertTicketStartAllowed(w.db, item, deps.config, w.now);
           assertDesignCleared(w.db, item, 'start', !agent);
           const s = summary(w, item.id);
@@ -1157,10 +1158,6 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           if (held.parts.length > 0) throw new HoldRefusal(item, held.parts, held.files);
         }
         if (item.type === 'Epic') {
-          // Decision 62: tickets added after the epic started are triaged before it closes.
-          assertEpicTriaged(w.db, item);
-          // DKT-151 FR-010: an epic without a Release ticket passes the release gates itself.
-          assertReleaseClear(w.db, deps.config, item, 'done');
           const open = openChildren(w.db, item.id);
           if (open.length > 0) {
             // Decision 67: an epic closes on its own when its Release is done.
@@ -1289,8 +1286,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         set.closed_by = null;
         set.closed_at = null;
       }
-      if (from === 'ready' && to === 'progress') startEpicForTicket(w, item, windows());
-      legacyStatusWrite(w, item.id, to, set);
+      manualStatusMove(w, item.id, to, set);
       w.event({
         type: 'item.status_changed',
         summary: `${who} moved ${item.id} from ${from} to ${to}${input.reason ? `: ${input.reason}` : ''}`,
@@ -1428,7 +1424,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         if (match.type === 'Epic') assertEpicPlanningReady(w, requireItem(w.db, match.id));
       }
       for (const id of ids) {
-        const inverse = legacyStatusWrite(w, id, 'ready', {
+        const inverse = manualStatusMove(w, id, 'ready', {
           ...clearShaping(w.db, id),
           ...readySnapshot(w, id),
         });

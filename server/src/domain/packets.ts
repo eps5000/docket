@@ -50,7 +50,7 @@ import { canonicalJson, type InverseOp } from './write.js';
 import { assertExplorationFinish, assertReleaseClear, gatedEpicOf } from './release.js';
 import { addReportedBranch } from './radar.js';
 import { evaluate } from './workflow/engine.js';
-import { legacyStatusWrite } from './workflow/legacy-status-write.js';
+import { manualStatusMove } from './workflow/transitions.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import { releaseTicketOf } from './release.js';
 
@@ -613,7 +613,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       if (builtInRelease)
         applyTransitions(w, [item.id], { event_seq: packetSeq }, w.now, deps.config);
       else {
-        legacyStatusWrite(w, item.id, 'review');
+        manualStatusMove(w, item.id, 'review');
         w.event({
           type: 'item.status_changed',
           summary: `${who} moved ${item.id} from progress to review`,
@@ -857,7 +857,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           deps.config,
         );
       else if (item.status === 'review') {
-        const inverse = legacyStatusWrite(w, item.id, 'progress');
+        const inverse = manualStatusMove(w, item.id, 'progress');
         w.event({
           type: 'item.status_changed',
           summary: `You moved ${item.id} from review to progress for a fresh packet`,

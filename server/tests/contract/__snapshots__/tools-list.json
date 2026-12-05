@@ -773,9 +773,6 @@
             "planning_requested": {
               "type": "object"
             },
-            "planning_substatus": {
-              "type": "object"
-            },
             "workflow_state": {
               "type": "object"
             },

@@ -340,7 +340,7 @@ describe('DKT-261 mid-build scope', () => {
 
   it('keeps legacy triage behavior when engine writes are disabled', async () => {
     await h.close();
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const id = await addedTicket('Bug');
     await triage(id);
     expect(status(id)).toBe('inbox');

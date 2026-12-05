@@ -7,7 +7,7 @@ import {
 } from '@docket/shared';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
-import { planningRequestOf, planningStepsOf, planningSubstatusOf } from '../epic-planning.js';
+import { planningRequestOf, planningStepsOf } from '../epic-planning.js';
 import { epicStartedAt, unclassifiedOf } from '../midflight.js';
 import { BlockIndex, OPEN_STORED_SQL, activeLead, requireItem, type ItemRow } from '../model.js';
 import { decisionsOf, latestPacketOf, roundOutcome } from '../packets.js';
@@ -65,8 +65,7 @@ export function pageTicketFacts(
       AND NOT EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id
         AND (c.state NOT IN ('pass', 'skipped') OR c.evidence IS NULL OR trim(c.evidence) = '')) AS checks_evidenced,
       NOT EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id
-        AND h.state IN ('declared', 'ready')) AS no_undecided_review,
-      EXISTS (SELECT 1 FROM workflow_shadow_mismatches m WHERE m.item_id = i.id) AS has_problem
+        AND h.state IN ('declared', 'ready')) AS no_undecided_review
     FROM items i
     LEFT JOIN workflow_event_summary s ON s.item_id = i.id
     WHERE i.id IN (SELECT value FROM json_each(?)) AND i.type NOT IN ('Epic', 'Release')
@@ -93,7 +92,6 @@ export function pageTicketFacts(
     has_hr: number;
     checks_evidenced: number;
     no_undecided_review: number;
-    has_problem: number;
   })[];
   const epics = [...new Set(rows.map((r) => r.epic_id).filter((id): id is string => !!id))];
   const starts = new Map<string, string>();
@@ -308,7 +306,7 @@ export function pageTicketFacts(
       },
       facts,
       owner_waits: row.owner_waits,
-      problems: row.has_problem ? 1 : 0,
+      problems: 0,
       ...(blockerId ? { blocker_id: blockerId } : {}),
       ...(row.lead_state === 'parked'
         ? {
@@ -365,6 +363,20 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       'SELECT 1 FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL LIMIT 1',
     )
     .get(itemId);
+  if (item.type === 'Release') {
+    const parent = item.epic_id ? computeFacts(db, item.epic_id, now, opts) : null;
+    facts.legacy_release_ticket = true;
+    facts.blocker_open = new BlockIndex(db, itemId).state(itemId).blocked;
+    facts.release_ticket_progress = item.status === 'progress';
+    facts.release_ticket_review = item.status === 'review';
+    if (parent) {
+      facts.postmortem_recorded = parent.postmortem_recorded;
+      facts.resources_cleared = parent.resources_cleared;
+      facts.open_bugs_none = parent.open_bugs_none;
+      facts.midflight_reasons_set = parent.midflight_reasons_set;
+    }
+    return facts;
+  }
   if (item.type !== 'Epic') {
     facts.blocker_open = new BlockIndex(db, itemId).state(itemId).blocked;
     facts.ticket_inbox = item.status === 'inbox';
@@ -472,6 +484,9 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.grandfathered = !!db.sqlite
       .prepare('SELECT 1 FROM workflow_grandfathered WHERE epic_id = ?')
       .get(itemId);
+    facts.epic_past_planning = ['ready', 'progress', 'review', 'done'].includes(item.status);
+    facts.legacy_planning_cohort =
+      item.status === 'planning' && usesLegacyPlanningBridge(db, itemId);
     facts.planning_requested = !!planningRequestOf(item);
     facts.lead_claimed = !!db.sqlite
       .prepare('SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 LIMIT 1')
@@ -490,24 +505,6 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       facts.planning_set_submitted = approval.planning_set_submitted;
       facts.planning_set_approved = approval.planning_set_approved;
       facts.approval_current = approval.approval_current;
-    } else if (legacyBridge) {
-      // Temporary DKT-188 bridge for epics without approval records. DKT-265 removes it.
-      const legacyStage = planningSubstatusOf(db, { ...item, status: 'planning' }, planning)?.stage;
-      const legacyComplete = planning.every((step) => step.state === 'done');
-      facts.owner_outcomes_confirmed =
-        item.status !== 'inbox' && (legacyStage !== undefined || legacyComplete);
-      facts.planning_set_submitted =
-        item.status !== 'inbox' &&
-        (legacyStage === 'breakdown' ||
-          legacyStage === 'verification' ||
-          legacyStage === 'awaiting_owner_ready' ||
-          legacyComplete);
-      facts.planning_set_approved =
-        item.status !== 'inbox' &&
-        (legacyStage === 'breakdown' ||
-          legacyStage === 'verification' ||
-          (legacyComplete && item.status !== 'planning'));
-      facts.approval_current = facts.planning_set_approved;
     }
     facts.all_tickets_shaped = planning.some(
       (step) => step.key === 'ticket_breakdown' && step.state === 'done',
@@ -640,13 +637,7 @@ export function factEvidence(
         return approval.documents.length
           ? `Owner planning decision ${approval.decision_id ?? 'pending'} pins ${approval.documents.map((doc) => `${doc.name}: ${doc.document_version_id}`).join(', ')}; current: ${approval.approval_current}.`
           : `Owner planning approval record; outcomes confirmed: ${approval.owner_outcomes_confirmed}.`;
-      if (!usesLegacyPlanningBridge(db, itemId))
-        return 'Owner planning approval is pending; no approval record exists for this epic.';
-      const steps = planningStepsOf(db, item, approval, true);
-      const stage =
-        planningSubstatusOf(db, { ...item, status: 'planning' }, steps)?.stage ??
-        'outside Planning';
-      return `Temporary DKT-188 legacy planning step: ${stage}; DKT-258 replaces this with planning approvals.`;
+      return 'Owner planning approval is pending; no approval record exists for this epic.';
     }
   }
   return null;

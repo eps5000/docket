@@ -3,6 +3,7 @@ import type { Config } from '../../config.js';
 import { requireItem } from '../model.js';
 import { onItemClosed } from '../shared-changes.js';
 import type { WriteContext } from '../write.js';
+import type { InverseOp } from '../write.js';
 import { evaluate } from './engine.js';
 import { withWorkflowStatusWrite } from './status-write-marker.js';
 import { midflightTicketOf } from '../midflight.js';
@@ -50,7 +51,10 @@ export function assertEngineOwnedStatusMove(
     const workflow_state = evaluate(w.db, itemId, w.now, { config });
     throw new ToolError(
       'engine_owned',
-      `The workflow engine owns ${itemId}'s move to ${to}. ${workflow_state.next_action ?? 'Read the current workflow state.'}`,
+      `The workflow engine owns ${itemId}'s move to ${to}. ${workflow_state.next_action ?? 'Read the current workflow state.'}.`.replace(
+        /\.\.$/,
+        '.',
+      ),
       {
         details: { next_action: workflow_state.next_action, workflow_state },
       },
@@ -72,7 +76,10 @@ export function assertEngineOwnedStatusMove(
   const workflow_state = evaluate(w.db, itemId, w.now, { config });
   throw new ToolError(
     'engine_owned',
-    `The workflow engine owns ${itemId}'s move to ${to}. ${workflow_state.next_action ?? 'Read the current workflow state.'}`,
+    `The workflow engine owns ${itemId}'s move to ${to}. ${workflow_state.next_action ?? 'Read the current workflow state.'}.`.replace(
+      /\.\.$/,
+      '.',
+    ),
     { details: { next_action: workflow_state.next_action, workflow_state } },
   );
 }
@@ -83,10 +90,21 @@ export function assertEngineOwnedStatusMove(
 export function applyTransitions(
   w: WriteContext,
   itemIds: readonly string[],
-  cause: { event_seq: number; release_reset?: boolean },
+  cause:
+    | { event_seq: number; release_reset?: boolean }
+    | { manual: { id: string; to: Status; otherFields: Record<string, unknown> } },
   now: string,
-  config: Config,
-): { moved: { id: string; from: Status; to: Status }[] } {
+  config?: Config,
+): { moved: { id: string; from: Status; to: Status }[]; inverse?: InverseOp } {
+  if ('manual' in cause) {
+    const { id, to, otherFields } = cause.manual;
+    const from = requireItem(w.db, id).status;
+    const inverse = withWorkflowStatusWrite(w.db.sqlite, () =>
+      w.update('items', id, { ...otherFields, status: to }),
+    );
+    return { moved: [{ id, from, to }], inverse };
+  }
+  if (!config) throw new Error('Engine transition requires config');
   const moved: { id: string; from: Status; to: Status }[] = [];
   for (const id of new Set(itemIds)) {
     const item = requireItem(w.db, id);
@@ -126,4 +144,15 @@ export function applyTransitions(
     moved.push({ id, from, to });
   }
   return { moved };
+}
+
+/** Explicit owner moves and cancellation retain their caller's event and inverse. */
+export function manualStatusMove(
+  w: WriteContext,
+  id: string,
+  to: string,
+  otherFields: Record<string, unknown> = {},
+): InverseOp {
+  return applyTransitions(w, [id], { manual: { id, to: to as Status, otherFields } }, w.now)
+    .inverse!;
 }

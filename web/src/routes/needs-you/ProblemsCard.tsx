@@ -243,12 +243,6 @@ export const PROBLEM_ROWS: Record<
       },
     ],
   },
-  workflow_shadow_mismatch: {
-    help: 'problems.workflow_shadow_mismatch',
-    icon: 'failed',
-    tone: 'warn',
-    actions: [{ label: 'Inspect', kind: 'link', to: onBanner('activity'), banner: true }],
-  },
   agent_files_drift: {
     help: 'problems.agent_files_drift',
     icon: 'doc',

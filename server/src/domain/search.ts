@@ -25,7 +25,6 @@ import { assertAuditCursor } from './audit-evidence-lifecycle.js';
 import { APP_VERSION } from '../version.js';
 import { type In, type SearchService, type ServiceDeps } from './contracts.js';
 import { waitingOnDesign } from './design-review.js';
-import { planningSubstatusOf } from './epic-planning.js';
 import { evaluate, workflowPageDb } from './workflow/engine.js';
 import { pageTicketFacts } from './workflow/facts.js';
 import { primePlanningApprovalPage } from './workflow/planning-approval.js';
@@ -329,12 +328,8 @@ export function createSearchService(deps: ServiceDeps): SearchService {
       const definitions = new Map<string, ReturnType<typeof definitionFor>>();
       const ownerCache = new Map<string, ReturnType<typeof evaluate>['next_owner']>();
       const page = pageItems.map((item) => {
-        const source = row.get(item.id)!;
-        const planning_substatus =
-          source.type === 'Epic' ? planningSubstatusOf(workflowDb, source) : undefined;
         return {
           ...item,
-          ...(planning_substatus ? { planning_substatus } : {}),
           ...(wantsWorkflow
             ? {
                 workflow_state: evaluate(workflowDb, item.id, r.now, {

@@ -76,10 +76,10 @@ describe('slices 2-4 codes, kinds, gates and events (MCP_SPEC §6)', () => {
     expect(TOOL_DESCRIPTIONS.create_item).toContain('A late epic ticket lands in Inbox.');
   });
 
-  it('the Problem kind, the two Release gates and the four events exist', () => {
+  it('the Problem kind, mid-flight Release gate and four events exist', () => {
     expect(PROBLEM_KINDS).toContain('workflow_transition_stale');
-    expect(RELEASE_GATES.slice(-2)).toEqual(['midflight_unclassified', 'postmortem_incomplete']);
-    expect(RELEASE_GATE_LABELS.postmortem_incomplete).toBeTruthy();
+    expect(RELEASE_GATES.at(-1)).toBe('midflight_unclassified');
+    expect(RELEASE_GATE_LABELS.midflight_unclassified).toBeTruthy();
     expect(EVENT_TYPES).toEqual(
       expect.arrayContaining([
         'item.self_ready_acknowledged',

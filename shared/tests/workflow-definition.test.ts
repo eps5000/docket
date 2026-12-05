@@ -10,6 +10,7 @@ const epicRows = [
   ['awaiting_approval', 'planning'],
   ['breakdown', 'planning'],
   ['verify', 'planning'],
+  ['awaiting_approval', 'planning'],
   ['approved', 'ready'],
   ['building', 'progress'],
   ['release_checks', 'progress'],
@@ -104,6 +105,7 @@ describe('Docket default workflow definition', () => {
       'owner',
       'planner',
       'verifier',
+      'owner',
       'implementer',
       'implementer',
       'producer',
@@ -162,16 +164,12 @@ describe('Docket default workflow definition', () => {
         'postmortem_recorded',
       ]),
     );
-    const legacyReleaseGate = DOCKET_DEFAULT.ticket.find((step) => step.substatus === 'delivered')!;
-    expect(references(legacyReleaseGate.when)).toEqual(
-      expect.arrayContaining([
-        'legacy_release_ticket',
-        'open_bugs_none',
-        'midflight_reasons_set',
-        'resources_cleared',
-        'postmortem_recorded',
-      ]),
-    );
+    const buildDelivery = DOCKET_DEFAULT.ticket.find((step) => step.substatus === 'delivered')!;
+    expect(references(buildDelivery.when)).not.toContain('legacy_release_ticket');
+    expect(references(buildDelivery.when)).not.toContain('postmortem_recorded');
+    expect(
+      DOCKET_DEFAULT.release.every((step) => step.phase === 'release' || step.phase === 'closed'),
+    ).toBe(true);
   });
 
   it('has an action for every live row and no placeholders beyond id and blocking', () => {
@@ -211,12 +209,19 @@ describe('Docket default workflow definition', () => {
   // and in the Release contract suite; this keeps the exhaustive 2^24 bound.
   it('selects one first-match epic step for every combination of its gate facts', () => {
     const names = [...new Set(DOCKET_DEFAULT.epic.flatMap((step) => references(step.when)))].filter(
-      (name) => name !== 'owner_bug_findings_since_packet',
+      (name) =>
+        ![
+          'owner_bug_findings_since_packet',
+          'epic_past_planning',
+          'legacy_planning_cohort',
+        ].includes(name),
     );
     const winners = new Set<string>();
     expect(names.length).toBeLessThanOrEqual(24);
     const bitFor = new Map<FactName, number>(names.map((name, bit) => [name, bit]));
     bitFor.set('owner_bug_findings_since_packet', bitFor.get('owner_bug_findings_open')!);
+    bitFor.set('epic_past_planning', bitFor.get('grandfathered')!);
+    bitFor.set('legacy_planning_cohort', bitFor.get('planning_set_submitted')!);
     const gates = DOCKET_DEFAULT.epic.map((step) => compile(step.when, bitFor));
     for (let mask = 0; mask < 2 ** names.length; mask++) {
       const index = gates.findIndex((gate) => gate(mask));
@@ -235,6 +240,7 @@ describe('Docket default workflow definition', () => {
       'midflight_reasons_set',
       'postmortem_recorded',
       'resources_cleared',
+      'grandfathered',
     ]);
     const first = DOCKET_DEFAULT.epic.find((step) => matches(step.when, facts));
     expect(first?.substatus).toBe('promote_failed');

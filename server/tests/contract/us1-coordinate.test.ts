@@ -83,10 +83,11 @@ describe('§7.1 start a session and pick up work', () => {
 
 describe('§7.2 plan, work, verify, close (no human review)', () => {
   it('runs end to end, and the plan patch changes nothing else', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const { run_id } = ok(await h.call('claim_lead', { id: 'RCP-17', agent_label: 'orca-w3' })) as {
       run_id: string;
     };
+    expectOk(await h.call('set_status', { id: 'RCP-17', run_id, status: 'progress' }));
     const v1 = ok(
       await h.call('set_plan', {
         id: 'RCP-17',
@@ -513,7 +514,7 @@ describe('the run_id signal over MCP', () => {
 
 describe('the US1 independent test (spec.md User Story 1)', () => {
   it('one client finds, claims, plans, checks, commits and closes; a second client is refused naming the first', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     expectOk(await h.call('claim_lead', { id: 'RCP-1', agent_label: 'epic-lead' }));
     const transcript: string[] = [];
     const step = async (name: string, args: Record<string, unknown>, client = h!.a) => {
@@ -528,6 +529,7 @@ describe('the US1 independent test (spec.md User Story 1)', () => {
     const { run_id } = (await step('claim_lead', { id: top, agent_label: 'orca-w3' })) as {
       run_id: string;
     };
+    await step('set_status', { id: top, run_id, status: 'progress' });
 
     const refused = await h.call('claim_lead', { id: top, agent_label: 'orca-w1' }, h.b);
     const err = expectConflict(refused);

@@ -19,13 +19,11 @@
  */
 import {
   ToolError,
-  planningSubstatusText,
   type EpicPlanning,
   type EpicPlanningStep,
   type EpicPlanningState,
   type EpicReadinessResult,
   type ItemSummary,
-  type PlanningSubstatus,
   type PlanningRequest,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
@@ -33,7 +31,7 @@ import type { EpicPlanningService, ServiceDeps } from './contracts.js';
 import { activeLead, requireItem, summaryOf, windowsOf, type ItemRow } from './model.js';
 import { lastShapeChange } from './readiness.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
-import { legacyStatusWrite } from './workflow/legacy-status-write.js';
+import { manualStatusMove } from './workflow/transitions.js';
 import { crossEpicTicketLinksForTicket } from './links.js';
 import { shapingMissing } from './shaping.js';
 import {
@@ -183,40 +181,6 @@ const PLANNING_TITLES = {
   ticket_breakdown: 'Ticket breakdown',
   verification: 'Verification',
 } as const;
-
-/** Reuse the four computed steps on reads and refusals; only Planning has this field. */
-export function planningSubstatusOf(
-  db: Db,
-  epic: Pick<ItemRow, 'id' | 'status'>,
-  steps?: EpicPlanningStep[],
-): PlanningSubstatus | undefined {
-  if (epic.status !== 'planning') return undefined;
-  const first = (steps ?? planningStepsOf(db, epic)).find((step) => step.state !== 'done');
-  if (!first)
-    return {
-      stage: 'awaiting_owner_ready',
-      next_owner: 'owner',
-      next_action: `Review ${epic.id}'s completed planning and move the epic to Ready.`,
-    };
-  const stage = (
-    {
-      clarified_spec: 'spec',
-      technical_plan: 'plan',
-      ticket_breakdown: 'breakdown',
-      verification: 'verification',
-    } as const
-  )[first.key];
-  const producerAction =
-    stage === 'verification' &&
-    /^(Resolve the gaps|Move these shaped tickets|Finish the ticket breakdown)/.test(
-      first.reason ?? '',
-    );
-  return {
-    stage,
-    next_owner: stage === 'verification' && !producerAction ? 'verifier' : 'producer',
-    next_action: first.reason ?? first.evidence,
-  };
-}
 
 /** Four fixed steps, derived afresh from the epic's documents, questions, tickets and check. */
 export function planningStepsOf(
@@ -434,7 +398,6 @@ export function assertEpicPlanningReady(w: WriteContext, epic: ItemRow): void {
   const steps = planningStepsOf(w.db, epic);
   const incomplete = steps.find((step) => step.state !== 'done');
   if (!incomplete) return;
-  const substatus = planningSubstatusOf(w.db, epic, steps);
   const unready = w.db.sqlite
     .prepare(
       `SELECT id, status FROM items WHERE epic_id = ? AND archived_at IS NULL
@@ -443,12 +406,11 @@ export function assertEpicPlanningReady(w: WriteContext, epic: ItemRow): void {
     .all(epic.id) as { id: string; status: string }[];
   throw new ToolError(
     'validation',
-    `${epic.id} cannot move to Ready: ${incomplete.title} is incomplete (${incomplete.evidence}).${substatus ? ` ${planningSubstatusText(substatus)}` : ''}${unready.length ? ` Tickets still in Inbox or Planning: ${unready.map((t) => `${t.id} (${t.status})`).join(', ')}.` : ''}`,
+    `${epic.id} cannot move to Ready: ${incomplete.title} is incomplete (${incomplete.evidence}).${unready.length ? ` Tickets still in Inbox or Planning: ${unready.map((t) => `${t.id} (${t.status})`).join(', ')}.` : ''}`,
     {
       details: {
         step: incomplete.key,
         evidence: incomplete.evidence,
-        planning_substatus: substatus,
         unready_tickets: unready,
       },
     },
@@ -482,14 +444,12 @@ export function epicPlanningOf(db: Db, row: ItemRow): EpicPlanning | undefined {
         ? 'planning'
         : 'unplanned';
   const steps = planningStepsOf(db, row);
-  const planning_substatus = planningSubstatusOf(db, row, steps);
   return {
     state,
     request,
     can_request: plannable && !lead && !waits,
     readiness: latestReadiness(db, row.id),
     steps,
-    ...(planning_substatus ? { planning_substatus } : {}),
     tickets: { ready: counts.ready, total: counts.total },
   };
 }
@@ -559,7 +519,7 @@ export function createEpicPlanningService(deps: ServiceDeps): EpicPlanningServic
           item_id: item.id,
           project_key: item.project_key,
           data: { status: { old: 'inbox', new: 'planning' } },
-          inverse: [legacyStatusWrite(w, item.id, 'planning')],
+          inverse: [manualStatusMove(w, item.id, 'planning')],
         });
       }
       const inverse = writeRequest(w, item, {

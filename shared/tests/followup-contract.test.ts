@@ -57,12 +57,8 @@ describe('DKT-119 additive follow-up contracts', () => {
     );
   });
 
-  it('adds an optional flag for an unstarted epic with active children', () => {
-    const flag = itemDetailResponse.shape.unstarted_active_epic;
-    expect(flag.safeParse(undefined).success).toBe(true);
-    expect(flag.safeParse({ active_children: 2, child_ids: ['DKT-2', 'DKT-3'] }).success).toBe(
-      true,
-    );
+  it('omits the retired unstarted epic flag', () => {
+    expect(itemDetailResponse.shape).not.toHaveProperty('unstarted_active_epic');
   });
 
   it('distinguishes current default from each workflow version basis', () => {

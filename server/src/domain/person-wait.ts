@@ -1,6 +1,6 @@
-import { planningSubstatusText, type NeedsYouResponse } from '@docket/shared';
+import { type NeedsYouResponse } from '@docket/shared';
 import type { Db } from '../db/client.js';
-import { planningStepsOf, planningSubstatusOf } from './epic-planning.js';
+import { planningStepsOf } from './epic-planning.js';
 
 type Actions = NonNullable<NeedsYouResponse['owner_actions']>;
 type Handled = NonNullable<NeedsYouResponse['handled_by_others']>;
@@ -29,11 +29,6 @@ export function personWaitNextStep(
       .get(epicId, 'Epic') as { id: string; status: string } | undefined;
     if (epic && ['inbox', 'planning'].includes(epic.status)) {
       const steps = planningStepsOf(db, epic);
-      const substatus =
-        epic.status === 'planning'
-          ? planningSubstatusOf(db, { id: epic.id, status: 'planning' }, steps)
-          : undefined;
-      if (substatus) return planningSubstatusText(substatus);
       const incomplete = steps.find((step) => step.state !== 'done');
       if (incomplete)
         return `Finish ${epic.id} ${incomplete.title.toLowerCase()}: ${incomplete.reason ?? incomplete.evidence}.`;

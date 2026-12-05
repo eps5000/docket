@@ -45,34 +45,57 @@ const epicCases: { step: string; status: string; owner: string | null; facts: Fa
     step: 'building',
     status: 'progress',
     owner: 'implementer',
-    facts: ['any_build_ticket_claimed'],
+    facts: ['approval_current', 'verifier_pass_current', 'any_build_ticket_claimed'],
   },
   {
     step: 'release_checks',
     status: 'progress',
     owner: 'producer',
-    facts: ['all_build_tickets_done'],
+    facts: ['approval_current', 'verifier_pass_current', 'all_build_tickets_done'],
   },
-  { step: 'owner_review', status: 'review', owner: 'owner', facts: ['release_packet_sent'] },
+  {
+    step: 'owner_review',
+    status: 'review',
+    owner: 'owner',
+    facts: ['approval_current', 'verifier_pass_current', 'release_packet_sent'],
+  },
   {
     step: 'fixing_findings',
     status: 'review',
     owner: 'implementer',
-    facts: ['owner_bug_findings_open'],
+    facts: ['approval_current', 'verifier_pass_current', 'owner_bug_findings_open'],
   },
-  { step: 'promoting', status: 'review', owner: 'promote_runner', facts: ['owner_accepted'] },
-  { step: 'promote_failed', status: 'review', owner: 'producer', facts: ['promote_failed'] },
+  {
+    step: 'promoting',
+    status: 'review',
+    owner: 'promote_runner',
+    facts: ['approval_current', 'verifier_pass_current', 'owner_accepted'],
+  },
+  {
+    step: 'promote_failed',
+    status: 'review',
+    owner: 'producer',
+    facts: ['approval_current', 'verifier_pass_current', 'promote_failed'],
+  },
   {
     step: 'postmortem_pending',
     status: 'done',
     owner: 'producer',
-    facts: ['smoke_passed', 'open_bugs_none', 'midflight_reasons_set'],
+    facts: [
+      'approval_current',
+      'verifier_pass_current',
+      'smoke_passed',
+      'open_bugs_none',
+      'midflight_reasons_set',
+    ],
   },
   {
     step: 'released',
     status: 'done',
     owner: null,
     facts: [
+      'approval_current',
+      'verifier_pass_current',
       'smoke_passed',
       'open_bugs_none',
       'midflight_reasons_set',
@@ -147,6 +170,46 @@ describe('DKT-247 read-only workflow engine', () => {
 
   it('keeps a grandfathered in-progress epic in Build despite missing new planning facts', () => {
     const state = evaluateFacts('RCP-1', 'Epic', 'progress', facts('grandfathered'));
+    expect([state.status, state.substatus]).toEqual(['progress', 'building']);
+  });
+
+  it('keeps a Planning epic in verification when a historical child claim predates the exit', () => {
+    const state = evaluateFacts(
+      'RCP-1',
+      'Epic',
+      'planning',
+      facts('approval_current', 'all_tickets_shaped', 'any_build_ticket_claimed'),
+    );
+    expect([state.status, state.substatus]).toEqual(['planning', 'verify']);
+  });
+
+  it('keeps a legacy-cohort Planning epic in verification without inventing approval', () => {
+    const state = evaluateFacts(
+      'GF-215',
+      'Epic',
+      'planning',
+      facts('legacy_planning_cohort', 'all_tickets_shaped', 'any_build_ticket_claimed'),
+    );
+    expect([state.status, state.substatus]).toEqual(['planning', 'verify']);
+  });
+
+  it('does not let a historical packet skip the Planning exit', () => {
+    const state = evaluateFacts(
+      'RCP-1',
+      'Epic',
+      'planning',
+      facts('approval_current', 'all_tickets_shaped', 'release_packet_sent'),
+    );
+    expect([state.status, state.substatus]).toEqual(['planning', 'verify']);
+  });
+
+  it('keeps an already started epic in Build while its planning approval is being refreshed', () => {
+    const state = evaluateFacts(
+      'RCP-1',
+      'Epic',
+      'progress',
+      facts('epic_past_planning', 'any_build_ticket_claimed'),
+    );
     expect([state.status, state.substatus]).toEqual(['progress', 'building']);
   });
 
@@ -228,8 +291,8 @@ describe('DKT-247 read-only workflow engine', () => {
     const state = evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString(), {
       config: h.server.runtime.config,
     });
-    expect(state.definition).toEqual({ id: 'docket-default', version: 2 });
-    expect(state.token).toMatch(new RegExp(`^ws1\\.2\\.${id}\\.\\d+$`));
+    expect(state.definition).toEqual({ id: 'docket-default', version: 4 });
+    expect(state.token).toMatch(new RegExp(`^ws1\\.4\\.${id}\\.\\d+$`));
     expect(state.substatus).toBe('idea');
   });
 

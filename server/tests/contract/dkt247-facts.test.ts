@@ -121,6 +121,13 @@ function planningDocument(epic: string, name: 'spec.md' | 'plan.md') {
 }
 
 describe('DKT-247 workflow facts', () => {
+  it('marks an epic as past Planning only from its stored phase', async () => {
+    const epic = await create('Epic');
+    expect(facts(epic).epic_past_planning).toBe(false);
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
+    expect(facts(epic).epic_past_planning).toBe(true);
+  });
+
   it('returns a boolean for every contract fact on an epic, Build ticket, and standalone ticket', async () => {
     const epic = await create('Epic');
     const ticket = await buildTicket(epic);
@@ -132,13 +139,14 @@ describe('DKT-247 workflow facts', () => {
     }
   });
 
-  it('marks legacy-derived planning facts with their source step', async () => {
+  it('does not invent approval facts from legacy planning steps', async () => {
     const epic = await create('Epic');
     legacyEpic(epic);
-    expect(facts(epic).owner_outcomes_confirmed).toBe(true);
+    expect(facts(epic).legacy_planning_cohort).toBe(true);
+    expect(facts(epic).owner_outcomes_confirmed).toBe(false);
     expect(facts(epic).planning_set_submitted).toBe(false);
     expect(factEvidence(h.server.runtime.db, epic, 'owner_outcomes_confirmed')).toContain(
-      'legacy planning step: spec',
+      'pending',
     );
   });
 
@@ -588,11 +596,7 @@ describe('DKT-247 workflow facts', () => {
       .run(ticket, version, epic, seq, now(), now());
     const after = facts(epic);
     expect(after.verifier_pass_current).toBe(true);
-    expect(flips(before, after)).toEqual([
-      'planning_set_approved',
-      'approval_current',
-      'verifier_pass_current',
-    ]);
+    expect(flips(before, after)).toEqual(['verifier_pass_current']);
   });
 
   it('flips blocker_open for an unresolved blocking link', async () => {

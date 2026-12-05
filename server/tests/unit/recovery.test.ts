@@ -265,8 +265,16 @@ describe('resume_ready and the parking Problems', () => {
          VALUES ('lnk_t', 'RCP-12', 'RCP-17', 'blocks', 'verified', 'owner', 1, ?, ?)`,
       )
       .run(t, t);
-    forceStatus(d, 'RCP-17', 'progress'); // claimable as unclaimed In progress despite the link
+    forceStatus(d, 'RCP-17', 'progress'); // linked ticket remains in progress
+    d.sql.prepare("DELETE FROM links WHERE id = 'lnk_t'").run();
+    // Claim first, then restore the historical blocking link for the parked run.
     const { run_id } = claim('RCP-17');
+    d.sql
+      .prepare(
+        `INSERT INTO links (id, from_id, to_id, type, satisfied_when, created_by, version, created_at, updated_at)
+         VALUES ('lnk_t', 'RCP-12', 'RCP-17', 'blocks', 'verified', 'owner', 1, ?, ?)`,
+      )
+      .run(t, t);
     park(run_id, { items: ['RCP-12'] });
     closeItem('RCP-12');
     // RCP-12 has undecided human review items: done, but not verified.

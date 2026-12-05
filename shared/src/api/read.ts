@@ -172,7 +172,6 @@ export const PROBLEM_KINDS = [
   'workflow_switch_unreadable',
   // DKT-60 FR-206: an existing project's Transition section outlived its Done reconciliation
   'workflow_transition_stale',
-  'workflow_shadow_mismatch',
   'promote_failed',
   // DKT-136: a declared check-in passed with no word from the run, and a handoff nobody picked up
   'check_in_overdue',
@@ -579,13 +578,6 @@ export const itemDetailResponse = jsonResponse({
   plan_history: z.array(planVersionSchema),
   /** The Activity tab, newest first. */
   activity: z.array(activityRowSchema),
-  /** DKT-114: warning only, when an unstarted epic already has active children. */
-  unstarted_active_epic: z
-    .object({
-      active_children: z.number().int().min(1),
-      child_ids: z.array(z.string()).max(5),
-    })
-    .optional(),
   open_packet: z
     .object({
       packet_id: z.string(),

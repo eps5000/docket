@@ -51,11 +51,9 @@ import type { Config } from '../config.js';
 import { openPartialExit } from './exit-reports.js';
 import { activeLead, currentSteps, checkRows, type ItemRow } from './model.js';
 import { unclassifiedOf } from './midflight.js';
-import { postmortemHold } from './postmortem.js';
-import { remainingTicketResources } from './resource-cleanup.js';
 import { onItemClosed } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
-import { legacyStatusWrite } from './workflow/legacy-status-write.js';
+import { manualStatusMove } from './workflow/transitions.js';
 
 const OPEN: ReadonlySet<Status> = new Set(OPEN_STATUSES);
 const inJson = (ids: readonly string[]) => JSON.stringify(ids);
@@ -224,7 +222,7 @@ export interface FailedGate {
 /** Each gate a Release, or an epic releasing on itself, fails, in order; empty when it may finish. */
 export function releaseGates(
   db: Db,
-  config: Config,
+  _config: Config,
   item: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
   settlingPartialRunId?: string,
   to: 'review' | 'done' = 'done',
@@ -259,20 +257,6 @@ export function releaseGates(
     failed.push({ gate: 'unsettled', items: [...unsettled].sort(compareKeys) });
   }
 
-  const resources = remainingTicketResources(db, config, epic);
-  if (resources.length > 0) {
-    failed.push({
-      gate: 'resources_remaining',
-      items: resources.map((resource) => {
-        const name =
-          resource.kind === 'process' && resource.pid
-            ? `PID ${resource.pid}${resource.started_at ? ` started ${resource.started_at}` : ''} at ${resource.name}`
-            : resource.name;
-        return `${resource.item_id} ${resource.run_id} ${resource.kind} ${name} (${resource.state}): ${resource.next}`;
-      }),
-    });
-  }
-
   const steps =
     to === 'review'
       ? []
@@ -293,20 +277,6 @@ export function releaseGates(
   if (unclassified.length > 0) {
     failed.push({ gate: 'midflight_unclassified', items: unclassified.sort(compareKeys) });
   }
-  // DKT-60 FR-404: the postmortem is set, and every planning miss is named or answered.
-  const pm = postmortemHold(db, epic);
-  // The built-in Release records its postmortem after promotion. Legacy
-  // Release tickets and flag-off epics keep the existing pre-review gate.
-  if (
-    pm &&
-    !(
-      to === 'review' &&
-      config.engineWrites.includes('release') &&
-      item.type === 'Epic' &&
-      !releaseTicketOf(db, epic)
-    )
-  )
-    failed.push({ gate: 'postmortem_incomplete', items: [...pm.items].sort(compareKeys) });
   return failed;
 }
 
@@ -340,16 +310,10 @@ export function releaseGatesError(
         return `${bugCount(f.items.length)} open: ${listed(f.items)}`;
       case 'unsettled':
         return `unsettled known gaps or partial exits on ${listed(f.items)} (record how each gap was settled with update_item known_gaps; settle each partial exit)`;
-      case 'resources_remaining':
-        return `ticket resources remain: ${f.items.join('; ')}`;
       case 'checklist':
         return `its own checklist isn't done: ${listed(f.items, 3)}`;
       case 'midflight_unclassified':
         return `${ticketCount(f.items.length)} added mid-flight without a reason: ${listed(f.items)} (set each with update_item midflight_reason and midflight_note)`;
-      case 'postmortem_incomplete':
-        return f.items.length === 0
-          ? `epic ${epic} has no postmortem yet (write it with update_item { id: ${epic}, postmortem }; send {} when there is nothing to report)`
-          : `the postmortem doesn't answer ${f.items.length === 1 ? 'a planning miss' : `${f.items.length} planning misses`}: ${listed(f.items)} (name each in a lesson's evidence, or answer it with a reason)`;
     }
   });
   const holds = failed.some((f) => f.gate === 'open_tickets' || f.gate === 'open_bugs');
@@ -541,7 +505,7 @@ export function closeEpicWithRelease(
     });
   }
   inverse.push(
-    legacyStatusWrite(w, epic.id, 'done', {
+    manualStatusMove(w, epic.id, 'done', {
       closed_by: w.actor.kind === 'owner' ? 'owner' : 'agent',
       closed_at: w.now,
     }),

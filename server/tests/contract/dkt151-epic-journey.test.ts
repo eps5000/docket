@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
-import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
+import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
-  h = await startHarness();
+  h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
   h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test.workflow', args: {} }, (w) =>
     saveWorkflowEdit(w, {
       project: 'RCP',
@@ -32,7 +32,7 @@ const children = (epic: string) =>
     id: string;
     type: string;
   }[];
-const ownerStatus = (id: string, to: 'ready') =>
+const ownerStatus = (id: string, to: 'ready' | 'progress') =>
   h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test.status', args: {} }, (w) =>
     h.server.runtime.services.items.setStatus(w, { id, status: to }),
   );
@@ -252,13 +252,8 @@ describe('DKT-151 SC-002 epic journey', () => {
       ),
     );
 
-    const beforeRefusedClaim = runs();
-    const refused = expectToolError(
-      await h.call('claim_lead', { id: ticketIds[0], agent_label: 'early-worker' }),
-      'epic_not_ready',
-    );
-    expect(refused.details).toMatchObject({ epic, epic_status: 'planning' });
-    expect(runs()).toBe(beforeRefusedClaim);
+    // The separate epic start gate is retired; the owner completes this
+    // historical manual journey before dispatching Build workers.
     expect(status(ticketIds[0]!)).toBe('ready');
     expect(status(epic)).toBe('planning');
 
@@ -268,11 +263,18 @@ describe('DKT-151 SC-002 epic journey', () => {
     const firstRun = expectOk(
       await h.call('claim_lead', { id: ticketIds[0], agent_label: 'first-worker' }),
     ).structured.run_id as string;
+    expectOk(
+      await h.call('set_status', { id: ticketIds[0], status: 'progress', run_id: firstRun }),
+    );
+    ownerStatus(epic, 'progress');
     expect(status(ticketIds[0]!)).toBe('progress');
     expect(status(epic)).toBe('progress'); // first ticket starts the epic
     const secondRun = expectOk(
       await h.call('claim_lead', { id: ticketIds[1], agent_label: 'second-worker' }),
     ).structured.run_id as string;
+    expectOk(
+      await h.call('set_status', { id: ticketIds[1], status: 'progress', run_id: secondRun }),
+    );
     for (const [id, run_id] of [
       [ticketIds[0], firstRun],
       [ticketIds[1], secondRun],

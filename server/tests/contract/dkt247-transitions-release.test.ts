@@ -6,7 +6,8 @@ import { computeFacts } from '../../src/domain/workflow/facts.js';
 import { applyTransitions } from '../../src/domain/workflow/transitions.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { legacyRelease } from '../release-helpers.js';
-import * as legacyStatus from '../../src/domain/workflow/legacy-status-write.js';
+import { releaseGates } from '../../src/domain/release.js';
+import * as transitions from '../../src/domain/workflow/transitions.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -98,9 +99,20 @@ function trigger(id: string) {
 }
 
 describe('DKT-267 Release writer', () => {
+  it('lets an epic reach Done while its postmortem remains pending', async () => {
+    const { epic } = await releaseFixture();
+    const gates = releaseGates(
+      h.server.runtime.db,
+      h.server.runtime.config,
+      { id: epic, epic_id: null, type: 'Epic' },
+      undefined,
+      'done',
+    );
+    expect(gates.map((gate) => gate.gate)).not.toContain('postmortem_incomplete');
+  });
   it('keeps flag-off Release facts after a decided finding', async () => {
     await h.close();
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const { epic, runId } = await releaseFixture();
     const review = expectOk(
       await h.call('declare_human_review', {
@@ -151,7 +163,7 @@ describe('DKT-267 Release writer', () => {
         run_id: enabled.runId,
       }),
     );
-    const writer = vi.spyOn(legacyStatus, 'legacyStatusWrite');
+    const writer = vi.spyOn(transitions, 'manualStatusMove');
     const packetArgs = (epic: string, runId: string) => ({
       id: epic,
       run_id: runId,
@@ -164,7 +176,7 @@ describe('DKT-267 Release writer', () => {
     expect(writer).not.toHaveBeenCalled();
 
     await h.close();
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const disabled = await releaseFixture();
     expectOk(
       await h.call('declare_human_review', {
@@ -187,9 +199,9 @@ describe('DKT-267 Release writer', () => {
     expect(writer).toHaveBeenCalledWith(expect.anything(), disabled.epic, 'review');
   });
 
-  it('preserves the existing postmortem gate and legacy status event with the flag empty', async () => {
+  it('keeps a legacy status event with the flag empty while cleanup remains pending', async () => {
     await h.close();
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const { epic, runId } = await releaseFixture();
     expectOk(
       await h.call('declare_human_review', {
@@ -206,14 +218,12 @@ describe('DKT-267 Release writer', () => {
       how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
       checked: [],
     };
-    const held = await h.call('submit_packet', args);
-    expect((held.structuredContent as { code: string }).code).toBe('release_gates');
+    expectOk(await h.call('submit_packet', args));
     sql()
       .prepare(
         "INSERT INTO epic_postmortems (epic_id, project_key, midflight_summary, signals, planning_miss_answers, set_by, created_at, updated_at) VALUES (?, 'RCP', '{\"counts\":{},\"planning_misses\":[]}', '{}', '[]', 'producer', ?, ?)",
       )
       .run(epic, h.server.runtime.clock().toISOString(), h.server.runtime.clock().toISOString());
-    expectOk(await h.call('submit_packet', args));
     const owner = await ownerApi();
     expect((await owner(`/api/review/${epic}`, undefined, 'GET')).body.release_engine).toBe(false);
     const event = sql()
@@ -228,6 +238,7 @@ describe('DKT-267 Release writer', () => {
   it('keeps a grandfathered Release ticket on its legacy completion path with release enabled', async () => {
     const { epic } = await releaseFixture();
     const release = legacyRelease(h.server.runtime.write, epic, { status: 'ready' });
+    expect(state(release).phase).toBe('release');
     sql()
       .prepare(
         "INSERT INTO epic_postmortems (epic_id, project_key, midflight_summary, signals, planning_miss_answers, set_by, created_at, updated_at) VALUES (?, 'RCP', '{\"counts\":{},\"planning_misses\":[]}', '{}', '[]', 'producer', ?, ?)",
@@ -237,6 +248,7 @@ describe('DKT-267 Release writer', () => {
     const releaseRun = expectOk(
       await h.call('claim_lead', { id: release, agent_label: 'release-producer' }),
     ).structured.run_id as string;
+    expectOk(await h.call('set_status', { id: release, status: 'progress', run_id: releaseRun }));
     const closed = expectOk(
       await h.call('set_status', {
         id: release,
@@ -563,6 +575,9 @@ describe('DKT-267 Release writer', () => {
       const ticketRun = expectOk(
         await other.call('claim_lead', { id: ticket, agent_label: 'builder' }),
       ).structured.run_id as string;
+      expectOk(
+        await other.call('set_status', { id: ticket, status: 'progress', run_id: ticketRun }),
+      );
       expectOk(
         await other.call('set_checks', {
           id: ticket,

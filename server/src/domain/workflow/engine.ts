@@ -16,7 +16,10 @@ import { computeFacts, type FactSet, type TicketFactSnapshot } from './facts.js'
 import { planningOwnerWaits } from './planning-approval.js';
 import { stateSeqs, tokenFor } from './token.js';
 
-type Step = WorkflowDefinition['epic'][number] | WorkflowDefinition['ticket'][number];
+type Step =
+  | WorkflowDefinition['epic'][number]
+  | WorkflowDefinition['ticket'][number]
+  | WorkflowDefinition['release'][number];
 
 function matches(expr: FactExpr, facts: FactSet): boolean {
   if (typeof expr === 'string') return facts[expr];
@@ -65,7 +68,13 @@ export function evaluateFacts(
 ): WorkflowState {
   const definition = opts.definition ?? DOCKET_DEFAULT;
   const steps =
-    type === 'Epic' ? definition.epic : opts.epic ? definition.ticket : definition.standalone;
+    type === 'Epic'
+      ? definition.epic
+      : type === 'Release'
+        ? definition.release
+        : opts.epic
+          ? definition.ticket
+          : definition.standalone;
   let index = steps.findIndex((step) => matches(step.when, facts));
   if (index < 0) index = steps.length - 1;
   // Existing work predates the planning approval model. Evaluate its present
@@ -227,12 +236,7 @@ export function evaluate(
       dynamic_owner,
     });
   }
-  state.flags.problems =
-    opts.snapshot?.problems ??
-    (facts.promote_failed ||
-    db.sqlite.prepare('SELECT 1 FROM workflow_shadow_mismatches WHERE item_id = ?').get(itemId)
-      ? 1
-      : 0);
+  state.flags.problems = opts.snapshot?.problems ?? (facts.promote_failed ? 1 : 0);
   return state;
 }
 

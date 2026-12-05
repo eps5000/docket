@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { legacyRelease } from '../release-helpers.js';
-import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
-import { packetArgs } from '../us3-helpers.js';
+import { expectOk, startHarness, type ContractHarness } from './harness.js';
 import { releaseGates } from '../../src/domain/release.js';
+import { remainingTicketResources } from '../../src/domain/resource-cleanup.js';
 const { settleHeld } = await import(
   /* @vite-ignore */ pathToFileURL(
     join(process.cwd(), '..', 'tools', 'docket-sync', 'sources', 'resource-cleanup.mjs'),
@@ -116,9 +116,20 @@ async function fixture(legacy: boolean) {
 }
 
 describe('release resource close contract', () => {
+  it('lets an epic reach Done with resource cleanup still pending', async () => {
+    const { epic } = await fixture(false);
+    const gates = releaseGates(
+      h!.server.runtime.db,
+      h!.server.runtime.config,
+      { id: epic, epic_id: null, type: 'Epic' },
+      undefined,
+      'done',
+    );
+    expect(gates.map((gate) => gate.gate)).not.toContain('resources_remaining');
+  });
   for (const legacy of [true, false]) {
     it.each(['absent', 'never_created'])(
-      `${legacy ? 'legacy Release' : 'epic release'} holds until host settlement by %s`,
+      `${legacy ? 'legacy Release' : 'epic release'} keeps cleanup visible after Done until host settlement by %s`,
       async (proofKind) => {
         const { epic, release, ticket, ticketRun } = await fixture(legacy);
         const db = h!.server.runtime.db.sqlite;
@@ -157,13 +168,11 @@ describe('release resource close contract', () => {
           type: legacy ? 'Release' : 'Epic',
         } as const;
         const gate = () => releaseGates(h!.server.runtime.db, h!.server.runtime.config, item);
-        const stillHeld = () =>
-          expect(
-            gate()
-              .find((g) => g.gate === 'resources_remaining')
-              ?.items.join(' '),
-          ).toContain('rrg_held');
+        const remaining = () =>
+          remainingTicketResources(h!.server.runtime.db, h!.server.runtime.config, epic);
+        const stillHeld = () => expect(JSON.stringify(remaining())).toContain('rrg_held');
         stillHeld();
+        expect(gate().map((g) => g.gate)).not.toContain('resources_remaining');
         const proof =
           proofKind === 'absent'
             ? { result: 'absent' as const, identity }
@@ -246,155 +255,9 @@ describe('release resource close contract', () => {
             }),
         ).result;
         expect(settled.state).toBe(proofKind === 'absent' ? 'released' : 'failed');
-        expect(gate().some((g) => g.gate === 'resources_remaining')).toBe(false);
+        expect(JSON.stringify(remaining())).not.toContain('rrg_held');
+        expect(gate().map((g) => g.gate)).not.toContain('resources_remaining');
       },
     );
-    it(`${legacy ? 'legacy Release' : 'epic release'} gates every registered kind and clears released rows`, async () => {
-      const { epic, release, releaseRun, ticket, ticketRun } = await fixture(legacy);
-      const db = h!.server.runtime.db.sqlite;
-      db.prepare('DELETE FROM sync_sources WHERE name = ?').run('resource-cleanup');
-      db.prepare('UPDATE runs SET workspace = NULL, orchestrator = NULL WHERE id = ?').run(
-        ticketRun,
-      );
-      const kinds = ['worktree', 'worker', 'process', 'port', 'container', 'temp_dir'];
-      for (const kind of kinds) {
-        db.prepare(
-          `INSERT INTO resource_register
-          (id, request_key, request_hash, kind, state, custody, item_id, run_id, host_id,
-           receipt_boundary, lease_holder, lease_expires_at, created_at, updated_at)
-          VALUES (?, ?, '', ?, 'active', 'exact', ?, ?, 'local', 'after_start', ?, ?, ?, ?)`,
-        ).run(
-          `rrg_${kind}`,
-          `request_${kind}`,
-          kind,
-          ticket,
-          ticketRun,
-          ticketRun,
-          '2026-12-03T00:00:00.000Z',
-          '2026-12-02T00:00:00.000Z',
-          '2026-12-02T00:00:00.000Z',
-        );
-      }
-      const item = {
-        id: release,
-        epic_id: legacy ? epic : null,
-        type: legacy ? 'Release' : 'Epic',
-      } as const;
-      const blocked = releaseGates(h!.server.runtime.db, h!.server.runtime.config, item).find(
-        (g) => g.gate === 'resources_remaining',
-      );
-      expect(blocked?.items).toHaveLength(kinds.length);
-      for (const kind of kinds) expect(blocked?.items.join(' ')).toContain(`rrg_${kind}`);
-      const agent = expectToolError(
-        await h!.call('set_status', {
-          id: release,
-          status: 'done',
-          run_id: releaseRun,
-        }),
-        'release_gates',
-      );
-      expect(agent.message).toContain('rrg_container');
-      const packet = expectToolError(
-        await h!.call(
-          'submit_packet',
-          packetArgs(release, {
-            run_id: releaseRun,
-            built_from_commit: 'abc1234',
-          }),
-        ),
-        'release_gates',
-      );
-      expect(packet.message).toContain('rrg_temp_dir');
-      expect(() =>
-        h!.server.runtime.write.run(
-          { actor: OWNER_ACTOR, operation: 'test.owner-close', args: {} },
-          (w) => h!.server.runtime.services.items.setStatus(w, { id: release, status: 'done' }),
-        ),
-      ).toThrow(/rrg_worktree/);
-      db.prepare("UPDATE resource_register SET state = 'released', released_at = ?").run(
-        '2026-12-02T12:00:00.000Z',
-      );
-      expect(
-        releaseGates(h!.server.runtime.db, h!.server.runtime.config, item).some(
-          (g) => g.gate === 'resources_remaining',
-        ),
-      ).toBe(false);
-      db.prepare(
-        `INSERT INTO run_resources (id, run_id, kind, label, locator, started_at, created_at, updated_at)
-        VALUES ('rsc_bound', ?, 'process', 'bound', '{}', ?, ?, ?)`,
-      ).run(
-        ticketRun,
-        '2026-12-02T00:00:00.000Z',
-        '2026-12-02T00:00:00.000Z',
-        '2026-12-02T00:00:00.000Z',
-      );
-      expect(
-        releaseGates(h!.server.runtime.db, h!.server.runtime.config, item)
-          .find((g) => g.gate === 'resources_remaining')
-          ?.items.join(' '),
-      ).toContain('rsc_bound');
-      db.prepare('UPDATE run_resources SET released_at = ? WHERE id = ?').run(
-        '2026-12-02T12:00:00.000Z',
-        'rsc_bound',
-      );
-      db.prepare(
-        `INSERT INTO settings (key, value, created_at, updated_at) VALUES (?, ?, ?, ?)`,
-      ).run(
-        'resource_register_coverage:process:process',
-        JSON.stringify({
-          kind: 'process',
-          source: 'process',
-          complete: false,
-          unmatched_count: 1,
-          next_actor: 'producer',
-        }),
-        '2026-12-02T00:00:00.000Z',
-        '2026-12-02T00:00:00.000Z',
-      );
-      expect(
-        releaseGates(h!.server.runtime.db, h!.server.runtime.config, item).some(
-          (g) => g.gate === 'resources_remaining',
-        ),
-      ).toBe(false);
-    });
-  }
-
-  for (const legacy of [true, false]) {
-    it(`${legacy ? 'legacy Release' : 'epic release'} refuses agent close and review with named resources`, async () => {
-      const { epic, release, ticket, releaseRun, ticketRun } = await fixture(legacy);
-      const close = expectToolError(
-        await h!.call('set_status', {
-          id: release,
-          status: 'done',
-          run_id: releaseRun,
-        }),
-        'release_gates',
-      );
-      expect(close.details).toMatchObject({
-        epic,
-        release: legacy ? release : null,
-        gates: [expect.objectContaining({ gate: 'resources_remaining' })],
-      });
-      for (const name of [
-        'worker ctx_synthetic',
-        'process PID 314',
-        'worktree C:/synthetic/tree',
-        'folder C:/synthetic/tree/coverage',
-      ]) {
-        expect(close.message).toContain(`${ticket} ${ticketRun} ${name}`);
-      }
-      expect(close.message).toContain('prove parentage through DKT-175');
-      const review = expectToolError(
-        await h!.call(
-          'submit_packet',
-          packetArgs(release, {
-            run_id: releaseRun,
-            built_from_commit: 'abc1234',
-          }),
-        ),
-        'release_gates',
-      );
-      expect(review.message).toContain('ticket resources remain');
-    });
   }
 });

@@ -9,14 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createItemInput, renderResult, type ToolInput } from '@docket/shared';
 import { undoMutation } from '../../src/domain/undo.js';
 import type { Actor } from '../../src/domain/write.js';
-import {
-  addProject,
-  allowAgentReady,
-  ownerReady,
-  readinessPass,
-  startDomain,
-  type Domain,
-} from '../us1-helpers.js';
+import { addProject, ownerReady, startDomain, type Domain } from '../us1-helpers.js';
 
 const OWNER: Actor = { kind: 'owner', client: null, label: null, session_id: null, run_id: null };
 const SHAPED = {
@@ -364,7 +357,7 @@ describe("the producer's digest", () => {
 });
 
 describe("the planner's path to Ready", () => {
-  it('shaping ends Needs shaping, and Ready moves with no owner step', () => {
+  it('shaping ends Needs shaping while the child waits for epic planning', () => {
     const e = epic();
     const { id } = create({ epic: e });
     expect(digest().needs_shaping?.total).toBe(1);
@@ -375,12 +368,8 @@ describe("the planner's path to Ready", () => {
     );
     expect(getItem(id).needs_shaping).toBeUndefined();
     expect(digest().needs_shaping).toBeUndefined();
-    // DKT-60 FR-304: with Ready authority producer, a verifier's pass and no owner step.
-    allowAgentReady(d, 'TST');
-    readinessPass(d, id);
-    d.write(planner, (w, s) => s.items.setStatus(w, { id, status: 'ready' }));
-    expect(status(id)).toBe('ready');
-    expect(shapingColumn(id)).toBeNull();
+    expect(status(id)).toBe('planning');
+    expect(shapingColumn(id)).not.toBeNull();
   });
 });
 

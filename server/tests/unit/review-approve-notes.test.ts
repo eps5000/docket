@@ -29,7 +29,7 @@ import {
 
 let d: Domain;
 beforeEach(() => {
-  d = startDomain();
+  d = startDomain({ env: { DOCKET_ENGINE_WRITES: '' } });
 });
 afterEach(() => d.cleanup());
 

@@ -35,7 +35,11 @@ let producer: Actor;
 let worker: Actor;
 
 beforeEach(() => {
-  d = startDomain({ seed: false, now: new Date('2026-11-24T08:00:00.000Z') });
+  d = startDomain({
+    env: { DOCKET_ENGINE_WRITES: '' },
+    seed: false,
+    now: new Date('2026-11-24T08:00:00.000Z'),
+  });
   addProject(d, 'TST');
   producer = d.agent('claude', { label: 'producer' });
   worker = d.agent('codex', { label: 'worker' });
@@ -66,10 +70,20 @@ const version = (id: string) =>
   d.row<{ version: number }>('SELECT version FROM items WHERE id = ?', id).version;
 const status = (id: string) =>
   d.row<{ status: Status }>('SELECT status FROM items WHERE id = ?', id).status;
-const claim = (id: string, actor = worker) =>
-  // Each claims under its own label: the epic's lead is its producer, which doesn't lead
-  // tickets (DKT-60 FR-113).
-  d.write(actor, (w, s) => s.runs.claim(w, { id, agent_label: actor.label ?? 'worker' })).run_id;
+const claim = (id: string, actor = worker) => {
+  // Each claims under its own label: the epic's lead is its producer, which doesn't lead tickets.
+  const runId = d.write(actor, (w, s) =>
+    s.runs.claim(w, { id, agent_label: actor.label ?? 'worker' }),
+  ).run_id;
+  if (
+    d.row<{ type: string }>('SELECT type FROM items WHERE id = ?', id).type !== 'Epic' &&
+    status(id) === 'ready'
+  )
+    d.write(d.agent('codex', { label: actor.label ?? 'worker', run_id: runId }), (w, s) =>
+      s.items.setStatus(w, { id, status: 'progress' }),
+    );
+  return runId;
+};
 const detail = (id: string) => d.services.views.itemDetail(d.read(), { id });
 const lastMutation = () =>
   d.row<{ mutation_id: string }>('SELECT mutation_id FROM events ORDER BY seq DESC LIMIT 1')
@@ -139,6 +153,7 @@ describe('tickets added after the epic started', () => {
     expect(detail(epic).epic_midflight).toBeUndefined();
     d.clock.advance(60_000);
     claim(breakdown);
+    d.write(producer, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
     d.clock.advance(60_000);
     const late = create('Bug', { epic });
     expect(detail(epic).epic_midflight!.added.map((t) => t.id)).toEqual([late]);

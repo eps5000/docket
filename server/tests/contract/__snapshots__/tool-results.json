@@ -416,7 +416,11 @@
                       "midflight_reasons_set",
                       "resources_cleared",
                       "legacy_release_ticket",
+                      "release_ticket_progress",
+                      "release_ticket_review",
                       "grandfathered",
+                      "epic_past_planning",
+                      "legacy_planning_cohort",
                       "ticket_shaped",
                       "epic_build_open",
                       "added_mid_flight",
@@ -564,39 +568,6 @@
             "rollout": {
               "type": "boolean",
               "const": true
-            },
-            "planning_substatus": {
-              "type": "object",
-              "properties": {
-                "stage": {
-                  "type": "string",
-                  "enum": [
-                    "spec",
-                    "plan",
-                    "breakdown",
-                    "verification",
-                    "awaiting_owner_ready"
-                  ]
-                },
-                "next_owner": {
-                  "type": "string",
-                  "enum": [
-                    "producer",
-                    "verifier",
-                    "coordinator",
-                    "owner"
-                  ]
-                },
-                "next_action": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "stage",
-                "next_owner",
-                "next_action"
-              ],
-              "additionalProperties": false
             }
           },
           "required": [
@@ -910,7 +881,11 @@
                     "midflight_reasons_set",
                     "resources_cleared",
                     "legacy_release_ticket",
+                    "release_ticket_progress",
+                    "release_ticket_review",
                     "grandfathered",
+                    "epic_past_planning",
+                    "legacy_planning_cohort",
                     "ticket_shaped",
                     "epic_build_open",
                     "added_mid_flight",
@@ -3306,7 +3281,11 @@
                 "midflight_reasons_set",
                 "resources_cleared",
                 "legacy_release_ticket",
+                "release_ticket_progress",
+                "release_ticket_review",
                 "grandfathered",
+                "epic_past_planning",
+                "legacy_planning_cohort",
                 "ticket_shaped",
                 "epic_build_open",
                 "added_mid_flight",
@@ -5389,39 +5368,6 @@
               "additionalProperties": false
             }
           },
-          "planning_substatus": {
-            "type": "object",
-            "properties": {
-              "stage": {
-                "type": "string",
-                "enum": [
-                  "spec",
-                  "plan",
-                  "breakdown",
-                  "verification",
-                  "awaiting_owner_ready"
-                ]
-              },
-              "next_owner": {
-                "type": "string",
-                "enum": [
-                  "producer",
-                  "verifier",
-                  "coordinator",
-                  "owner"
-                ]
-              },
-              "next_action": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "stage",
-              "next_owner",
-              "next_action"
-            ],
-            "additionalProperties": false
-          },
           "workflow_state": {
             "type": "object",
             "properties": {
@@ -5536,7 +5482,11 @@
                     "midflight_reasons_set",
                     "resources_cleared",
                     "legacy_release_ticket",
+                    "release_ticket_progress",
+                    "release_ticket_review",
                     "grandfathered",
+                    "epic_past_planning",
+                    "legacy_planning_cohort",
                     "ticket_shaped",
                     "epic_build_open",
                     "added_mid_flight",
@@ -6069,7 +6019,11 @@
                 "midflight_reasons_set",
                 "resources_cleared",
                 "legacy_release_ticket",
+                "release_ticket_progress",
+                "release_ticket_review",
                 "grandfathered",
+                "epic_past_planning",
+                "legacy_planning_cohort",
                 "ticket_shaped",
                 "epic_build_open",
                 "added_mid_flight",
@@ -7447,59 +7401,6 @@
         ],
         "additionalProperties": false
       },
-      "planning_substatus": {
-        "type": "object",
-        "properties": {
-          "total": {
-            "type": "integer"
-          },
-          "rows": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "stage": {
-                  "type": "string",
-                  "enum": [
-                    "spec",
-                    "plan",
-                    "breakdown",
-                    "verification",
-                    "awaiting_owner_ready"
-                  ]
-                },
-                "next_owner": {
-                  "type": "string",
-                  "enum": [
-                    "producer",
-                    "verifier",
-                    "coordinator",
-                    "owner"
-                  ]
-                },
-                "next_action": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "id",
-                "stage",
-                "next_owner",
-                "next_action"
-              ],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "total",
-          "rows"
-        ],
-        "additionalProperties": false
-      },
       "workflow_state": {
         "type": "object",
         "properties": {
@@ -7628,7 +7529,11 @@
                           "midflight_reasons_set",
                           "resources_cleared",
                           "legacy_release_ticket",
+                          "release_ticket_progress",
+                          "release_ticket_review",
                           "grandfathered",
+                          "epic_past_planning",
+                          "legacy_planning_cohort",
                           "ticket_shaped",
                           "epic_build_open",
                           "added_mid_flight",
@@ -8382,7 +8287,11 @@
                     "midflight_reasons_set",
                     "resources_cleared",
                     "legacy_release_ticket",
+                    "release_ticket_progress",
+                    "release_ticket_review",
                     "grandfathered",
+                    "epic_past_planning",
+                    "legacy_planning_cohort",
                     "ticket_shaped",
                     "epic_build_open",
                     "added_mid_flight",
@@ -8863,7 +8772,11 @@
                     "midflight_reasons_set",
                     "resources_cleared",
                     "legacy_release_ticket",
+                    "release_ticket_progress",
+                    "release_ticket_review",
                     "grandfathered",
+                    "epic_past_planning",
+                    "legacy_planning_cohort",
                     "ticket_shaped",
                     "epic_build_open",
                     "added_mid_flight",
@@ -9344,7 +9257,11 @@
                     "midflight_reasons_set",
                     "resources_cleared",
                     "legacy_release_ticket",
+                    "release_ticket_progress",
+                    "release_ticket_review",
                     "grandfathered",
+                    "epic_past_planning",
+                    "legacy_planning_cohort",
                     "ticket_shaped",
                     "epic_build_open",
                     "added_mid_flight",
@@ -9976,7 +9893,11 @@
                     "midflight_reasons_set",
                     "resources_cleared",
                     "legacy_release_ticket",
+                    "release_ticket_progress",
+                    "release_ticket_review",
                     "grandfathered",
+                    "epic_past_planning",
+                    "legacy_planning_cohort",
                     "ticket_shaped",
                     "epic_build_open",
                     "added_mid_flight",
@@ -10468,7 +10389,11 @@
                     "midflight_reasons_set",
                     "resources_cleared",
                     "legacy_release_ticket",
+                    "release_ticket_progress",
+                    "release_ticket_review",
                     "grandfathered",
+                    "epic_past_planning",
+                    "legacy_planning_cohort",
                     "ticket_shaped",
                     "epic_build_open",
                     "added_mid_flight",
@@ -12529,7 +12454,11 @@
                     "midflight_reasons_set",
                     "resources_cleared",
                     "legacy_release_ticket",
+                    "release_ticket_progress",
+                    "release_ticket_review",
                     "grandfathered",
+                    "epic_past_planning",
+                    "legacy_planning_cohort",
                     "ticket_shaped",
                     "epic_build_open",
                     "added_mid_flight",
@@ -14422,7 +14351,11 @@
                           "midflight_reasons_set",
                           "resources_cleared",
                           "legacy_release_ticket",
+                          "release_ticket_progress",
+                          "release_ticket_review",
                           "grandfathered",
+                          "epic_past_planning",
+                          "legacy_planning_cohort",
                           "ticket_shaped",
                           "epic_build_open",
                           "added_mid_flight",
@@ -15758,7 +15691,11 @@
                           "midflight_reasons_set",
                           "resources_cleared",
                           "legacy_release_ticket",
+                          "release_ticket_progress",
+                          "release_ticket_review",
                           "grandfathered",
+                          "epic_past_planning",
+                          "legacy_planning_cohort",
                           "ticket_shaped",
                           "epic_build_open",
                           "added_mid_flight",
@@ -16996,7 +16933,11 @@
                           "midflight_reasons_set",
                           "resources_cleared",
                           "legacy_release_ticket",
+                          "release_ticket_progress",
+                          "release_ticket_review",
                           "grandfathered",
+                          "epic_past_planning",
+                          "legacy_planning_cohort",
                           "ticket_shaped",
                           "epic_build_open",
                           "added_mid_flight",

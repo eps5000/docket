@@ -58,7 +58,7 @@ import { openPartialExit } from './exit-reports.js';
 import { onItemClosed } from './shared-changes.js';
 import { closeEpicWithRelease, gatedEpicOf, releaseGates, releaseTicketOf } from './release.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
-import { legacyStatusWrite } from './workflow/legacy-status-write.js';
+import { manualStatusMove } from './workflow/transitions.js';
 import type { EventInput, InverseOp, WriteContext } from './write.js';
 
 const BUG_TITLE_MAX = 70;
@@ -617,11 +617,11 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
             objects: [{ kind: 'run', id: lead.id }],
           });
         }
-        j.add(legacyStatusWrite(w, item.id, 'done', { closed_by: 'owner', closed_at: w.now }));
+        j.add(manualStatusMove(w, item.id, 'done', { closed_by: 'owner', closed_at: w.now }));
         // Decision 36: Done ends the item's leases and its overlaps (not part of the undo).
         onItemClosed(w, item.id, 'done');
       } else if (from !== 'progress' && !builtInRelease) {
-        j.add(legacyStatusWrite(w, item.id, 'progress'));
+        j.add(manualStatusMove(w, item.id, 'progress'));
       }
       if (from !== outcome && !builtInRelease) {
         const why =

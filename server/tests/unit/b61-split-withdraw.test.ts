@@ -18,7 +18,7 @@ let worker: Actor;
 let other: Actor;
 
 beforeEach(() => {
-  d = startDomain();
+  d = startDomain({ env: { DOCKET_ENGINE_WRITES: '' } });
   worker = d.agent('claude', { label: 'worker-1' });
   other = d.agent('codex', { label: 'worker-2' });
 });
@@ -449,7 +449,9 @@ describe('a split with a live lead', () => {
     d.sql
       .prepare("UPDATE items SET status = 'ready', shared_none_at = ? WHERE id = ?")
       .run(d.clock.now().toISOString(), id);
-    return { id, run: claim(id, { orchestrator: { name: CO } }) };
+    const run = claim(id, { orchestrator: { name: CO } });
+    d.write(as(run), (w, s) => s.items.setStatus(w, { id, status: 'progress' }));
+    return { id, run };
   };
 
   it('only the lead, its coordinator or the owner may split', () => {
