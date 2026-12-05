@@ -109,7 +109,7 @@
   },
   {
     "name": "search_items",
-    "description": "Find items. Filters: ready_to_start (what you may start), resumable (resume it), blocked, waiting_for_review, mine, deferred_review. Combine with project, status, type, label, epic or text.",
+    "description": "Find paginated items by project, text or filter. ready_to_start finds claimable work; resumable finds yours.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -258,11 +258,14 @@
   },
   {
     "name": "get_item",
-    "description": "Get an item; deliver notes and answers once. Read planning text with document_name and document_offset; view 'summary' for status only.",
+    "description": "Read an item. known returns changes; document_name reads planning text. Standard/full deliver notes and answers once.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "id": {
+          "type": "string"
+        },
+        "known": {
           "type": "string"
         },
         "view": {
@@ -365,10 +368,25 @@
             },
             "document_text": {
               "type": "object"
+            },
+            "token": {
+              "type": "string"
+            },
+            "known_rejected": {
+              "type": "string"
+            },
+            "unchanged": {
+              "type": "boolean"
+            },
+            "workflow_state": {
+              "type": "object"
+            },
+            "changed_tickets": {
+              "type": "array"
             }
           },
           "required": [
-            "item"
+            "token"
           ]
         },
         {
@@ -387,11 +405,14 @@
   },
   {
     "name": "get_context",
-    "description": "Everything needed to work on an item: outcome, acceptance, decisions to follow, briefs, blockers, workflow notes, planning documents, the last review's notes. Sized to a budget. Read-only.",
+    "description": "Read item context. known returns changes; budget controls size.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "id": {
+          "type": "string"
+        },
+        "known": {
           "type": "string"
         },
         "budget": {
@@ -420,10 +441,25 @@
           "properties": {
             "context": {
               "type": "object"
+            },
+            "token": {
+              "type": "string"
+            },
+            "known_rejected": {
+              "type": "string"
+            },
+            "unchanged": {
+              "type": "boolean"
+            },
+            "workflow_state": {
+              "type": "object"
+            },
+            "changed_tickets": {
+              "type": "array"
             }
           },
           "required": [
-            "context"
+            "token"
           ]
         },
         {
@@ -575,7 +611,7 @@
   },
   {
     "name": "get_changes",
-    "description": "Read changes since a cursor; without one, returns the latest cursor. To wait, run the installed docket-wait script (no tokens), or pass wait_s (≤ 45). Never poll in a sleep loop.",
+    "description": "Read changes since cursor; wait_s holds briefly. Use docket-wait for longer waits.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -646,13 +682,16 @@
   },
   {
     "name": "get_digest",
-    "description": "Digest: work, bottlenecks, runs, blockers, producer notes, owner waits, problems, leases. Cursor gets changes only.",
+    "description": "Project digest. known or cursor returns changes.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "project": {
           "type": "string",
           "pattern": "^[A-Z]{2,5}$"
+        },
+        "known": {
+          "type": "string"
         },
         "cursor": {
           "type": "string",
@@ -760,22 +799,19 @@
             },
             "inferred_types": {
               "type": "integer"
+            },
+            "token": {
+              "type": "string"
+            },
+            "known_rejected": {
+              "type": "string"
+            },
+            "unchanged": {
+              "type": "boolean"
             }
           },
           "required": [
-            "project",
-            "cursor",
-            "since",
-            "next_work",
-            "bottlenecks",
-            "ready",
-            "runs",
-            "blocked",
-            "owner",
-            "problems",
-            "leases",
-            "conflicts",
-            "changed"
+            "token"
           ]
         },
         {

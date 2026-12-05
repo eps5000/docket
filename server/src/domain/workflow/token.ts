@@ -1,0 +1,57 @@
+import type { Db } from '../../db/client.js';
+import { requireItem } from '../model.js';
+import { definitionFor } from './definition-for.js';
+
+/** A terminal transition must remain visible after its child leaves the open set. */
+export const STATE_SEQS_SQL = `WITH roots AS (SELECT value AS id FROM json_each(?))
+  SELECT roots.id,
+    max(
+      coalesce((SELECT max(seq) FROM events WHERE item_id = roots.id), 0),
+      coalesce((SELECT max(CASE WHEN child.status NOT IN ('done', 'canceled')
+        THEN coalesce((SELECT max(seq) FROM events WHERE item_id = child.id), 0)
+        ELSE max(
+          coalesce((SELECT max(seq) FROM events WHERE item_id = child.id AND type = 'item.created'), 0),
+          coalesce((SELECT max(seq) FROM events WHERE item_id = child.id AND type = 'item.status_changed'), 0),
+          coalesce((SELECT max(seq) FROM events WHERE item_id = child.id AND type = 'mutation.undone'), 0)
+        ) END) FROM items child INDEXED BY items_epic WHERE child.epic_id = roots.id), 0)
+    ) AS seq
+  FROM roots`;
+
+export function stateSeqs(db: Db, ids: readonly string[]): Map<string, number> {
+  if (ids.length === 0) return new Map();
+  const rows = db.sqlite.prepare(STATE_SEQS_SQL).all(JSON.stringify(ids)) as {
+    id: string;
+    seq: number;
+  }[];
+  return new Map(rows.map((row) => [row.id, row.seq]));
+}
+
+export function tokenFor(itemId: string, version: number, seq: number): string {
+  return `ws1.${version}.${itemId}.${seq}`;
+}
+
+export function stateToken(db: Db, itemId: string): string {
+  const item = requireItem(db, itemId);
+  const definition = definitionFor(db, item.project_key);
+  return tokenFor(itemId, definition.version, stateSeqs(db, [itemId]).get(itemId) ?? 0);
+}
+
+export type TokenRejection = 'malformed' | 'foreign' | 'old_definition' | 'pruned' | 'future';
+
+export function parseKnown(
+  known: string,
+  itemId: string,
+  definitionVersion: number,
+  currentSeq: number,
+  prunedThroughSeq: number,
+): { seq: number; rejected?: undefined } | { seq?: undefined; rejected: TokenRejection } {
+  const match = /^ws1\.(0|[1-9]\d*)\.([A-Za-z0-9_-]+)\.(0|[1-9]\d*)$/.exec(known);
+  if (!match || !Number.isSafeInteger(Number(match[1])) || !Number.isSafeInteger(Number(match[3])))
+    return { rejected: 'malformed' };
+  if (match[2] !== itemId) return { rejected: 'foreign' };
+  if (Number(match[1]) !== definitionVersion) return { rejected: 'old_definition' };
+  const seq = Number(match[3]);
+  if (seq <= prunedThroughSeq && prunedThroughSeq > 0) return { rejected: 'pruned' };
+  if (seq > currentSeq) return { rejected: 'future' };
+  return { seq };
+}

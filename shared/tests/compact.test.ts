@@ -532,8 +532,11 @@ const SAMPLES: Record<ToolName, { result: unknown; args?: Record<string, unknown
     },
   },
   search_items: { result: { items: [RCP17_SUMMARY, RCP14_SUMMARY], next_cursor: 'cur_2' } },
-  get_item: { result: { item: RCP14 }, args: { id: 'RCP-14' } },
-  get_context: { result: { context: RCP14_CONTEXT }, args: { id: 'RCP-14' } },
+  get_item: { result: { item: RCP14, token: 'ws1.1.RCP-14.812' }, args: { id: 'RCP-14' } },
+  get_context: {
+    result: { context: RCP14_CONTEXT, token: 'ws1.1.RCP-14.812' },
+    args: { id: 'RCP-14' },
+  },
   dependency_subgraph: {
     args: { id: 'RCP-14' },
     result: {
@@ -584,6 +587,7 @@ const SAMPLES: Record<ToolName, { result: unknown; args?: Record<string, unknown
   },
   get_digest: {
     result: {
+      token: 'ws1.1.RCP.812',
       project: 'RCP',
       cursor: '812',
       since: null,

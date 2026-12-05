@@ -224,7 +224,7 @@ describe('DKT-247 read-only workflow engine', () => {
       config: h.server.runtime.config,
     });
     expect(state.definition).toEqual({ id: 'docket-default', version: 1 });
-    expect(state.token).toBe('');
+    expect(state.token).toMatch(new RegExp(`^ws1\\.1\\.${id}\\.\\d+$`));
     expect(state.substatus).toBe('idea');
   });
 
