@@ -432,6 +432,8 @@
                       "checkpoint_decided",
                       "owner_pin",
                       "item_canceled",
+                      "item_done",
+                      "terminal_cleanup_pending",
                       "ticket_inbox",
                       "standalone_ready"
                     ]
@@ -909,6 +911,8 @@
                     "checkpoint_decided",
                     "owner_pin",
                     "item_canceled",
+                    "item_done",
+                    "terminal_cleanup_pending",
                     "ticket_inbox",
                     "standalone_ready"
                   ]
@@ -3287,6 +3291,8 @@
                 "checkpoint_decided",
                 "owner_pin",
                 "item_canceled",
+                "item_done",
+                "terminal_cleanup_pending",
                 "ticket_inbox",
                 "standalone_ready"
               ]
@@ -5500,6 +5506,8 @@
                     "checkpoint_decided",
                     "owner_pin",
                     "item_canceled",
+                    "item_done",
+                    "terminal_cleanup_pending",
                     "ticket_inbox",
                     "standalone_ready"
                   ]
@@ -6016,6 +6024,8 @@
                 "checkpoint_decided",
                 "owner_pin",
                 "item_canceled",
+                "item_done",
+                "terminal_cleanup_pending",
                 "ticket_inbox",
                 "standalone_ready"
               ]
@@ -7557,6 +7567,8 @@
                           "checkpoint_decided",
                           "owner_pin",
                           "item_canceled",
+                          "item_done",
+                          "terminal_cleanup_pending",
                           "ticket_inbox",
                           "standalone_ready"
                         ]
@@ -8294,6 +8306,8 @@
                     "checkpoint_decided",
                     "owner_pin",
                     "item_canceled",
+                    "item_done",
+                    "terminal_cleanup_pending",
                     "ticket_inbox",
                     "standalone_ready"
                   ]
@@ -8758,6 +8772,8 @@
                     "checkpoint_decided",
                     "owner_pin",
                     "item_canceled",
+                    "item_done",
+                    "terminal_cleanup_pending",
                     "ticket_inbox",
                     "standalone_ready"
                   ]
@@ -9222,6 +9238,8 @@
                     "checkpoint_decided",
                     "owner_pin",
                     "item_canceled",
+                    "item_done",
+                    "terminal_cleanup_pending",
                     "ticket_inbox",
                     "standalone_ready"
                   ]
@@ -9837,6 +9855,8 @@
                     "checkpoint_decided",
                     "owner_pin",
                     "item_canceled",
+                    "item_done",
+                    "terminal_cleanup_pending",
                     "ticket_inbox",
                     "standalone_ready"
                   ]
@@ -10312,6 +10332,8 @@
                     "checkpoint_decided",
                     "owner_pin",
                     "item_canceled",
+                    "item_done",
+                    "terminal_cleanup_pending",
                     "ticket_inbox",
                     "standalone_ready"
                   ]
@@ -12355,6 +12377,8 @@
                     "checkpoint_decided",
                     "owner_pin",
                     "item_canceled",
+                    "item_done",
+                    "terminal_cleanup_pending",
                     "ticket_inbox",
                     "standalone_ready"
                   ]
@@ -14231,6 +14255,8 @@
                           "checkpoint_decided",
                           "owner_pin",
                           "item_canceled",
+                          "item_done",
+                          "terminal_cleanup_pending",
                           "ticket_inbox",
                           "standalone_ready"
                         ]
@@ -15550,6 +15576,8 @@
                           "checkpoint_decided",
                           "owner_pin",
                           "item_canceled",
+                          "item_done",
+                          "terminal_cleanup_pending",
                           "ticket_inbox",
                           "standalone_ready"
                         ]
@@ -16771,6 +16799,8 @@
                           "checkpoint_decided",
                           "owner_pin",
                           "item_canceled",
+                          "item_done",
+                          "terminal_cleanup_pending",
                           "ticket_inbox",
                           "standalone_ready"
                         ]

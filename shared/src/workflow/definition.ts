@@ -6,8 +6,11 @@ import type { EpicSubstatus, NextOwner, Phase, TicketSubstatus } from './state.j
 export type NextOwnerRule =
   | NextOwner
   | null
-  | { if: FactName; then: NextOwner; else: NextOwner }
+  | { if: FactName; then: NextOwnerRule; else: NextOwnerRule }
   | { from: 'epic' | 'blocker' | 'park' };
+
+export type NextActionRule =
+  string | null | { if: FactName; then: NextActionRule; else: NextActionRule };
 
 export interface StepDef<S extends string> {
   substatus: S;
@@ -16,8 +19,10 @@ export interface StepDef<S extends string> {
   /** The first matching step wins. Rows are ordered from furthest to earliest. */
   when: FactExpr;
   next_owner: NextOwnerRule;
+  /** Facts actually holding this step; ordinary progress is not a blocker. */
+  blocking?: { present?: FactName[]; missing?: FactName[] };
   /** Only {id} and {blocking} may be substituted by the engine. */
-  next_action: string | null;
+  next_action: NextActionRule;
 }
 
 export interface WorkflowDefinition {
@@ -46,7 +51,7 @@ const releaseClear = all(not('owner_scope_findings_open'), not('owner_bug_findin
  */
 export const DOCKET_DEFAULT: WorkflowDefinition = {
   id: 'docket-default',
-  version: 1,
+  version: 2,
   switches: { review_env: 'docket-dev', promote_command: null, smoke_command: null },
   epic: [
     {
@@ -54,21 +59,45 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       status: 'canceled',
       phase: 'closed',
       when: 'item_canceled',
-      next_owner: null,
-      next_action: null,
+      next_owner: {
+        if: 'owner_question_open',
+        then: 'owner',
+        else: { if: 'terminal_cleanup_pending', then: 'producer', else: null },
+      },
+      blocking: { present: ['owner_question_open', 'terminal_cleanup_pending'] },
+      next_action: {
+        if: 'owner_question_open',
+        then: 'Answer the open owner question on {id}',
+        else: {
+          if: 'terminal_cleanup_pending',
+          then: 'Resolve pending cleanup or audit hold on {id}',
+          else: null,
+        },
+      },
     },
     {
       substatus: 'released',
       status: 'done',
       phase: 'closed',
-      when: all(
-        releaseClear,
-        not('promote_failed'),
-        'smoke_passed',
-        'postmortem_recorded',
-        'resources_cleared',
-        'open_bugs_none',
-        'midflight_reasons_set',
+      when: any(
+        all(
+          releaseClear,
+          not('promote_failed'),
+          not('owner_question_open'),
+          not('terminal_cleanup_pending'),
+          'smoke_passed',
+          'postmortem_recorded',
+          'resources_cleared',
+          'open_bugs_none',
+          'midflight_reasons_set',
+        ),
+        all(
+          'grandfathered',
+          'item_done',
+          not('owner_question_open'),
+          not('terminal_cleanup_pending'),
+          'open_bugs_none',
+        ),
       ),
       next_owner: null,
       next_action: null,
@@ -84,8 +113,15 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
         'open_bugs_none',
         'midflight_reasons_set',
       ),
-      next_owner: 'producer',
-      next_action: 'Record the postmortem and clear remaining resources for {id}',
+      next_owner: { if: 'owner_question_open', then: 'owner', else: 'producer' },
+      blocking: {
+        present: ['owner_question_open', 'terminal_cleanup_pending'],
+      },
+      next_action: {
+        if: 'owner_question_open',
+        then: 'Answer the open owner question on {id}',
+        else: 'Record the postmortem and clear remaining resources for {id}',
+      },
     },
     {
       substatus: 'promote_failed',
@@ -93,6 +129,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'release',
       when: all(releaseClear, 'promote_failed'),
       next_owner: 'producer',
+      blocking: { present: ['promote_failed'] },
       next_action: 'Resolve the promote failure for {id} and rerun promotion',
     },
     {
@@ -109,6 +146,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'release',
       when: all(not('owner_scope_findings_open'), 'owner_bug_findings_open'),
       next_owner: 'implementer',
+      blocking: { present: ['owner_bug_findings_open'] },
       next_action: 'Fix the owner review findings for {id}',
     },
     {
@@ -133,6 +171,10 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'build',
       when: any('any_build_ticket_claimed', 'owner_scope_findings_open'),
       next_owner: 'implementer',
+      blocking: {
+        present: ['owner_scope_findings_open'],
+        missing: ['all_build_tickets_done'],
+      },
       next_action: 'Complete the Build tickets for {id}; {blocking}',
     },
     {
@@ -251,6 +293,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'build',
       when: all('pr_open', not('run_parked')),
       next_owner: 'implementer',
+      blocking: { missing: ['pr_merged'] },
       next_action: 'Review and merge the PR for {id}',
     },
     {
@@ -259,6 +302,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'build',
       when: 'run_parked',
       next_owner: { from: 'park' },
+      blocking: { present: ['run_parked'] },
       next_action: 'Resolve the named wait on {id}',
     },
     {
@@ -267,6 +311,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'build',
       when: 'lead_active',
       next_owner: 'implementer',
+      blocking: { missing: ['pr_open'] },
       next_action: 'Build and verify {id}',
     },
     {
@@ -275,6 +320,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'build',
       when: all('epic_ready', 'blocker_open'),
       next_owner: { from: 'blocker' },
+      blocking: { present: ['blocker_open'] },
       next_action: 'Wait for {blocking} before claiming {id}',
     },
     {
@@ -291,6 +337,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'planning',
       when: all('added_mid_flight', 'scope_failed', not('owner_scope_answered')),
       next_owner: 'owner',
+      blocking: { present: ['scope_failed'] },
       next_action: 'Decide whether to add, defer or drop {id}',
     },
     {
@@ -365,6 +412,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'build',
       when: all('pr_open', not('run_parked')),
       next_owner: 'implementer',
+      blocking: { missing: ['pr_merged'] },
       next_action: 'Review and merge the PR for {id}',
     },
     {
@@ -373,6 +421,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'build',
       when: 'run_parked',
       next_owner: { from: 'park' },
+      blocking: { present: ['run_parked'] },
       next_action: 'Resolve the named wait on {id}',
     },
     {
@@ -381,6 +430,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'build',
       when: 'lead_active',
       next_owner: 'implementer',
+      blocking: { missing: ['pr_open'] },
       next_action: 'Build and verify {id}',
     },
     {
@@ -389,6 +439,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'build',
       when: all('standalone_ready', 'blocker_open'),
       next_owner: { from: 'blocker' },
+      blocking: { present: ['blocker_open'] },
       next_action: 'Wait for {blocking} before claiming {id}',
     },
     {

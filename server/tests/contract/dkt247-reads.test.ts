@@ -199,7 +199,9 @@ describe('DKT-247 workflow state reads', () => {
         const snapshots = pageTicketFacts(db, subset);
         const tokenSeqs = stateSeqs(db, subset);
         const ownerCache = new Map<string, ReturnType<typeof engine.evaluate>['next_owner']>();
-        for (const id of subset)
+        for (const id of subset) {
+          if (process.env.DOCKET_READ_COUNT_FAULT === '1')
+            db.sqlite.prepare('SELECT id FROM items WHERE id = ?').get(id);
           engine.evaluate(db, id, now, {
             config: h.server.runtime.config,
             snapshot: snapshots.get(id),
@@ -207,6 +209,7 @@ describe('DKT-247 workflow state reads', () => {
             definition,
             owner_cache: ownerCache,
           });
+        }
         return { queries, snapshots, plans };
       } finally {
         spy.mockRestore();
@@ -215,7 +218,8 @@ describe('DKT-247 workflow state reads', () => {
     const half = measured(ids.slice(0, 25));
     const full = measured(ids);
     expect(full.snapshots.size).toBe(50);
-    expect(full.queries).toBeLessThanOrEqual(half.queries + 8);
+    expect(half.queries).toBe(9);
+    expect(full.queries).toBe(9);
     expect(full.plans.length).toBeGreaterThan(0);
     expect(full.plans.filter((detail) => /\bSCAN (?:items|events|i|e)\b/i.test(detail))).toEqual(
       [],
@@ -407,9 +411,9 @@ describe('DKT-247 workflow state reads', () => {
       .context as Record<string, unknown>;
     expect(spy).toHaveBeenCalledTimes(1);
     spy.mockRestore();
-    expect(item.workflow_state).toMatchObject({ definition: { id: 'docket-default', version: 1 } });
+    expect(item.workflow_state).toMatchObject({ definition: { id: 'docket-default', version: 2 } });
     expect(context.workflow_state).toMatchObject({
-      definition: { id: 'docket-default', version: 1 },
+      definition: { id: 'docket-default', version: 2 },
     });
   });
 
