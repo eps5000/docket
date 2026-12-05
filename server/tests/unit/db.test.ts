@@ -32,9 +32,9 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
-    expect(migrationStatus(t.db)).toEqual({ current: true, applied: 47, expected: 47 });
+    expect(migrationStatus(t.db)).toEqual({ current: true, applied: 48, expected: 48 });
     migrateDb(t.db);
-    expect(migrationStatus(t.db).applied).toBe(47);
+    expect(migrationStatus(t.db).applied).toBe(48);
   });
 
   it('creates every BUILD_SPEC §4 table', () => {
