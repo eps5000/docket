@@ -1,6 +1,6 @@
 /**
  * Workflow switches (DKT-60 FR-101, FR-102, FR-103; DKT-57 guardrails,
- * Foundation; BUILD_SPEC §5.48): the three owner settings the server reads
+ * Foundation; BUILD_SPEC §5.48): the six owner settings the server reads
  * from a project's saved Workflow notes. Prose isn't read: only a fixed block
  *
  * ```
@@ -8,6 +8,9 @@
  * - Ready authority: producer
  * - Solo mode: off
  * - Epic run cap: 4
+ * - Review environment: merge
+ * - Promote command: none
+ * - Smoke command: none
  * ```
  *
  * Only the owner saves Workflow notes (agents propose), so a value read here
@@ -23,11 +26,18 @@
  *   the configured epic run cap).
  * - Notes without the block: Docket's default (producer, off, 4).
  * - A block without a key: that key takes Docket's default.
- * - A value that can't be read: the strict default (owner, off, 4), and the
+ * - A value that can't be read: the strict default for that key, and the
  *   line is listed in `unreadable` (Problem `workflow_switch_unreadable`).
  */
 
-export const SWITCH_KEYS = ['ready_authority', 'solo_mode', 'epic_run_cap'] as const;
+export const SWITCH_KEYS = [
+  'ready_authority',
+  'solo_mode',
+  'epic_run_cap',
+  'review_env',
+  'promote_command',
+  'smoke_command',
+] as const;
 export type SwitchKey = (typeof SWITCH_KEYS)[number];
 
 /** Who may move work to Ready: only the owner, or also the producer, or also planners. */
@@ -48,6 +58,9 @@ export const SWITCH_LABELS: Record<SwitchKey, string> = {
   ready_authority: 'Ready authority',
   solo_mode: 'Solo mode',
   epic_run_cap: 'Epic run cap',
+  review_env: 'Review environment',
+  promote_command: 'Promote command',
+  smoke_command: 'Smoke command',
 };
 
 export const SWITCHES_HEADING = '## Switches';
@@ -56,6 +69,9 @@ export interface WorkflowSwitches {
   ready_authority: ReadyAuthority;
   solo_mode: SoloMode;
   epic_run_cap: number;
+  review_env: string;
+  promote_command: string | null;
+  smoke_command: string | null;
 }
 
 /** The strict default: no notes, or a value the parser can't read. */
@@ -63,6 +79,9 @@ export const STRICT_SWITCHES: Readonly<WorkflowSwitches> = {
   ready_authority: 'owner',
   solo_mode: 'off',
   epic_run_cap: DEFAULT_EPIC_RUN_CAP,
+  review_env: 'merge',
+  promote_command: null,
+  smoke_command: null,
 };
 
 /** Docket's default notes (DKT-53): notes without a block, or a key missing from it. */
@@ -70,6 +89,9 @@ export const DOCKET_DEFAULT_SWITCHES: Readonly<WorkflowSwitches> = {
   ready_authority: 'producer',
   solo_mode: 'off',
   epic_run_cap: DEFAULT_EPIC_RUN_CAP,
+  review_env: 'merge',
+  promote_command: null,
+  smoke_command: null,
 };
 
 /**
@@ -99,6 +121,9 @@ export interface ParsedSwitches {
   ready_authority: SwitchReading<ReadyAuthority>;
   solo_mode: SwitchReading<SoloMode>;
   epic_run_cap: SwitchReading<number>;
+  review_env: SwitchReading<string>;
+  promote_command: SwitchReading<string | null>;
+  smoke_command: SwitchReading<string | null>;
   /** Lines whose value couldn't be read, in note order. */
   unreadable: { key: SwitchKey; line_no: number; line: string }[];
 }
@@ -119,7 +144,23 @@ const KEY_BY_TEXT = new Map<string, SwitchKey>(
   SWITCH_KEYS.map((k) => [SWITCH_LABELS[k].toLowerCase(), k]),
 );
 
+const hasControlChar = (value: string) =>
+  [...value].some((character) => character.charCodeAt(0) < 32);
+
 function readValue(key: SwitchKey, raw: string): WorkflowSwitches[SwitchKey] | undefined {
+  if (key === 'review_env') {
+    const value = raw.trim();
+    return value && value.length <= 100 && !hasControlChar(value)
+      ? value.toLowerCase() === 'merge'
+        ? 'merge'
+        : value
+      : undefined;
+  }
+  if (key === 'promote_command' || key === 'smoke_command') {
+    const value = raw.trim();
+    if (value.toLowerCase() === 'none') return null;
+    return value && value.length <= 1000 && !hasControlChar(value) ? value : undefined;
+  }
   const v = plain(raw).replace(/[.;,]+$/, '');
   if (key === 'ready_authority')
     return (READY_AUTHORITIES as readonly string[]).includes(v) ? (v as ReadyAuthority) : undefined;
@@ -142,6 +183,9 @@ export function parseSwitches(
       ready_authority: { value: STRICT_SWITCHES.ready_authority, source: 'no_notes' },
       solo_mode: { value: STRICT_SWITCHES.solo_mode, source: 'no_notes' },
       epic_run_cap: { value: opts.epicRunCap ?? DEFAULT_EPIC_RUN_CAP, source: 'no_notes' },
+      review_env: { value: 'merge', source: 'no_notes' },
+      promote_command: { value: null, source: 'no_notes' },
+      smoke_command: { value: null, source: 'no_notes' },
       unreadable: [],
     };
   }
@@ -154,6 +198,9 @@ export function parseSwitches(
       ready_authority: { value: DOCKET_DEFAULT_SWITCHES.ready_authority, source: 'no_block' },
       solo_mode: { value: DOCKET_DEFAULT_SWITCHES.solo_mode, source: 'no_block' },
       epic_run_cap: { value: DOCKET_DEFAULT_SWITCHES.epic_run_cap, source: 'no_block' },
+      review_env: { value: 'merge', source: 'no_block' },
+      promote_command: { value: null, source: 'no_block' },
+      smoke_command: { value: null, source: 'no_block' },
       unreadable: [],
     };
   }
@@ -188,6 +235,9 @@ export function parseSwitches(
     ready_authority: pick('ready_authority'),
     solo_mode: pick('solo_mode'),
     epic_run_cap: pick('epic_run_cap'),
+    review_env: pick('review_env'),
+    promote_command: pick('promote_command'),
+    smoke_command: pick('smoke_command'),
     unreadable,
   };
 }
@@ -198,11 +248,19 @@ export function switchValues(p: ParsedSwitches): WorkflowSwitches {
     ready_authority: p.ready_authority.value,
     solo_mode: p.solo_mode.value,
     epic_run_cap: p.epic_run_cap.value,
+    review_env: p.review_env.value,
+    promote_command: p.promote_command.value,
+    smoke_command: p.smoke_command.value,
   };
 }
 
 /** The block as the notes carry it, for a proposal that adds it (FR-102). */
-export function switchesBlock(s: WorkflowSwitches = DOCKET_DEFAULT_SWITCHES): string {
+export function switchesBlock(
+  s: Pick<
+    WorkflowSwitches,
+    'ready_authority' | 'solo_mode' | 'epic_run_cap'
+  > = DOCKET_DEFAULT_SWITCHES,
+): string {
   return [
     SWITCHES_HEADING,
     `- ${SWITCH_LABELS.ready_authority}: ${s.ready_authority}`,

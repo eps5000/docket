@@ -216,6 +216,9 @@ describe('the Workflow notes starter (DKT-53 default notes 1.0; DKT-60 FR-101, F
       ready_authority: 'producer',
       solo_mode: 'off',
       epic_run_cap: 4,
+      review_env: 'merge',
+      promote_command: null,
+      smoke_command: null,
     });
     for (const k of ['ready_authority', 'solo_mode', 'epic_run_cap'] as const) {
       expect(parsed[k].source).toBe('notes');

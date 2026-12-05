@@ -1,4 +1,10 @@
-import { FACT_NAMES, OPEN_STATUSES, type FactName, type WorkflowState } from '@docket/shared';
+import {
+  FACT_NAMES,
+  OPEN_STATUSES,
+  parseSwitches,
+  type FactName,
+  type WorkflowState,
+} from '@docket/shared';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { planningRequestOf, planningStepsOf, planningSubstatusOf } from '../epic-planning.js';
@@ -33,6 +39,7 @@ export function pageTicketFacts(
   db: Db,
   ids: readonly string[],
   includeRelated = true,
+  reviewEnvs = new Map<string, string>(),
 ): Map<string, TicketFactSnapshot> {
   const out = new Map<string, TicketFactSnapshot>();
   if (ids.length === 0) return out;
@@ -90,6 +97,14 @@ export function pageTicketFacts(
   })[];
   const epics = [...new Set(rows.map((r) => r.epic_id).filter((id): id is string => !!id))];
   const starts = new Map<string, string>();
+  const pageReviewEnv = (project: string) => {
+    let value = reviewEnvs.get(project);
+    if (value === undefined) {
+      value = reviewEnvFor(db, project);
+      reviewEnvs.set(project, value);
+    }
+    return value;
+  };
   const buildOpen = new Map<string, boolean>();
   if (epics.length > 0) {
     const startRows = db.sqlite
@@ -238,7 +253,7 @@ export function pageTicketFacts(
     facts.epic_build_open = !!row.epic_id && (buildOpen.get(row.epic_id) ?? false);
     facts.pr_open = row.pr_state === 'open';
     facts.pr_merged = row.pr_state === 'merged';
-    facts.reached_review_env = reviewEnvFor(db, row.project_key) === 'merge' && facts.pr_merged;
+    facts.reached_review_env = pageReviewEnv(row.project_key) === 'merge' && facts.pr_merged;
     facts.agent_checks_evidenced = !!row.checks_evidenced;
     facts.no_undecided_human_review = !!row.no_undecided_review;
     facts.checkpoint_named = !!row.has_hr;
@@ -316,7 +331,7 @@ export function pageTicketFacts(
   }
   if (includeRelated) {
     const outside = [...new Set(blockerByItem.values())].filter((id) => !out.has(id));
-    const related = pageTicketFacts(db, outside, false);
+    const related = pageTicketFacts(db, outside, false, reviewEnvs);
     for (const snapshot of out.values())
       if (snapshot.blocker_id)
         snapshot.blocker_snapshot =
@@ -325,16 +340,14 @@ export function pageTicketFacts(
   return out;
 }
 
-/** These inputs have no authoritative storage yet; the named ticket fills each one. */
-const DEFERRED_FACTS = {
-  promote_running: 'DKT-262 (T7)',
-  promote_failed: 'DKT-262 (T7)',
-  smoke_passed: 'DKT-262 (T7)',
-} as const satisfies Partial<Record<FactName, string>>;
-
 /** DKT-262 (T7) replaces this interim default with the Workflow-notes switch. */
-export function reviewEnvFor(_db: Db, _project: string): string {
-  return 'merge';
+export function reviewEnvFor(db: Db, project: string): string {
+  const row = db.sqlite
+    .prepare(
+      'SELECT content_md FROM project_workflows WHERE project_key = ? ORDER BY version_no DESC LIMIT 1',
+    )
+    .get(project) as { content_md: string } | undefined;
+  return parseSwitches(row?.content_md ?? null).review_env.value;
 }
 
 /** Indexed, per-item inputs for the workflow definition. */
@@ -520,6 +533,17 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     if (currentPacket) {
       const decisions = decisionsOf(db, currentPacket.id);
       facts.owner_accepted = roundOutcome(currentPacket.state, decisions) === 'approved';
+      if (facts.owner_accepted) {
+        const promotion = db.sqlite
+          .prepare(
+            `SELECT r.state FROM release_promotions r JOIN review_decisions d ON d.id = r.accept_decision_id
+           WHERE r.epic_id = ? AND d.packet_id = ? LIMIT 1`,
+          )
+          .get(itemId, currentPacket.id) as { state: string } | undefined;
+        facts.promote_running = promotion?.state === 'running' || promotion?.state === 'promoted';
+        facts.promote_failed = promotion?.state === 'failed';
+        facts.smoke_passed = promotion?.state === 'passed';
+      }
       facts.owner_scope_findings_open =
         releaseWriter &&
         currentPacket.state === 'decided' &&
@@ -625,7 +649,5 @@ export function factEvidence(
       return `Temporary DKT-188 legacy planning step: ${stage}; DKT-258 replaces this with planning approvals.`;
     }
   }
-  if (fact in DEFERRED_FACTS)
-    return `Fact not yet available; ${DEFERRED_FACTS[fact as keyof typeof DEFERRED_FACTS]} supplies it.`;
   return null;
 }

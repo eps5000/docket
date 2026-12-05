@@ -212,7 +212,8 @@ export function evaluate(
   }
   state.flags.problems =
     opts.snapshot?.problems ??
-    (db.sqlite.prepare('SELECT 1 FROM workflow_shadow_mismatches WHERE item_id = ?').get(itemId)
+    (facts.promote_failed ||
+    db.sqlite.prepare('SELECT 1 FROM workflow_shadow_mismatches WHERE item_id = ?').get(itemId)
       ? 1
       : 0);
   return state;

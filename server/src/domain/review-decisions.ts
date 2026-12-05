@@ -319,6 +319,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
       const j = new Journal(w);
       const created: { id: string; kind: 'bug' | 'test_ticket' | 'implementation' }[] = [];
       const counts = { approve: 0, changes: 0, defer: 0 };
+      let acceptDecisionId: string | null = null;
       let stepsAdded = 0;
       /** Notes on approvals (owner decision 35), posted once the verdicts are recorded. */
       const notes: {
@@ -391,9 +392,11 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           resultRef = decisionId;
           notes.push({ h, note, keep, decisionId });
         }
+        const reviewDecisionId = newId('rd', ms(w.now));
+        if (v.kind === 'approve' && acceptDecisionId === null) acceptDecisionId = reviewDecisionId;
         j.add(
           w.insert('review_decisions', {
-            id: newId('rd', ms(w.now)),
+            id: reviewDecisionId,
             packet_id: packet.id,
             hr_item_id: h.id,
             kind: v.kind,
@@ -568,6 +571,32 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         });
       }
 
+      let transitionSeq = reviewSeq;
+      if (
+        builtInRelease &&
+        counts.approve === ready.length &&
+        ready.length > 0 &&
+        acceptDecisionId
+      ) {
+        j.add(
+          w.insert('release_promotions', {
+            id: newId('pro', ms(w.now)),
+            epic_id: item.id,
+            project_key: item.project_key,
+            accept_decision_id: acceptDecisionId,
+            state: 'running',
+            step: null,
+            log_tail: null,
+          }),
+        );
+        transitionSeq = j.event({
+          type: 'epic.release_accepted',
+          summary: `You accepted the release of ${item.id}`,
+          item_id: item.id,
+          project_key: item.project_key,
+          data: { epic: item.id, accept_decision_id: acceptDecisionId },
+        });
+      }
       const from = item.status;
       if (outcome === 'done' && !builtInRelease) {
         const lead = activeLead(w.db, item.id);
@@ -622,7 +651,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
       if (outcome === 'done' && !builtInRelease)
         for (const op of closeEpicWithRelease(w, item)) j.add(op);
       if (builtInRelease)
-        applyTransitions(w, [item.id], { event_seq: reviewSeq }, w.now, deps.config);
+        applyTransitions(w, [item.id], { event_seq: transitionSeq }, w.now, deps.config);
       const after = new BlockIndex(w.db);
       const unblocked = [...wasBlocked].filter((d) => !after.state(d).blocked);
       return {

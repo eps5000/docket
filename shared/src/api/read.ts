@@ -172,6 +172,7 @@ export const PROBLEM_KINDS = [
   // DKT-60 FR-206: an existing project's Transition section outlived its Done reconciliation
   'workflow_transition_stale',
   'workflow_shadow_mismatch',
+  'promote_failed',
   // DKT-136: a declared check-in passed with no word from the run, and a handoff nobody picked up
   'check_in_overdue',
   'missed_pickup',
