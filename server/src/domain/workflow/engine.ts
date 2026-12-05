@@ -1,7 +1,8 @@
 import {
   DOCKET_DEFAULT,
   type FactExpr,
-  type FactName,
+  type NextActionRule,
+  type NextOwnerRule,
   type WorkflowDefinition,
   type WorkflowState,
 } from '@docket/shared';
@@ -23,14 +24,19 @@ function matches(expr: FactExpr, facts: FactSet): boolean {
   return !matches(expr.not, facts);
 }
 
-function missing(expr: FactExpr, facts: FactSet): FactName[] {
-  if (typeof expr === 'string') return facts[expr] ? [] : [expr];
-  if ('all' in expr) return [...new Set(expr.all.flatMap((part) => missing(part, facts)))];
-  if ('any' in expr) {
-    if (expr.any.some((part) => matches(part, facts))) return [];
-    return expr.any.flatMap((part) => missing(part, facts)).slice(0, 1);
-  }
-  return [];
+function ownerFor(
+  rule: NextOwnerRule,
+  facts: FactSet,
+  dynamicOwner: WorkflowState['next_owner'],
+): WorkflowState['next_owner'] {
+  if (rule === null || typeof rule === 'string') return rule;
+  if ('if' in rule) return ownerFor(facts[rule.if] ? rule.then : rule.else, facts, dynamicOwner);
+  return dynamicOwner ?? (rule.from === 'epic' ? 'planner' : 'implementer');
+}
+
+function actionFor(rule: NextActionRule, facts: FactSet): string | null {
+  if (rule === null || typeof rule === 'string') return rule;
+  return actionFor(facts[rule.if] ? rule.then : rule.else, facts);
 }
 
 export interface EvaluateOptions {
@@ -78,18 +84,14 @@ export function evaluateFacts(
     }
   }
   const step = steps[index]! as Step;
-  const rule = step.next_owner;
-  const next_owner =
-    rule === null || typeof rule === 'string'
-      ? rule
-      : 'if' in rule
-        ? facts[rule.if]
-          ? rule.then
-          : rule.else
-        : (opts.dynamic_owner ?? (rule.from === 'epic' ? 'planner' : 'implementer'));
-  const blocking = index > 0 ? missing(steps[index - 1]!.when, facts) : [];
+  const next_owner = ownerFor(step.next_owner, facts, opts.dynamic_owner ?? null);
+  const blocking = [
+    ...(step.blocking?.present ?? []).filter((fact) => facts[fact]),
+    ...(step.blocking?.missing ?? []).filter((fact) => !facts[fact]),
+  ];
+  const action = actionFor(step.next_action, facts);
   const next_action =
-    step.next_action
+    action
       ?.replaceAll('{id}', id)
       .replaceAll('{blocking}', blocking.length ? blocking.join(', ') : 'no blocking facts') ??
     null;

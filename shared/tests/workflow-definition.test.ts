@@ -103,9 +103,13 @@ describe('Docket default workflow definition', () => {
       'implementer',
       'promote_runner',
       'producer',
-      'producer',
+      { if: 'owner_question_open', then: 'owner', else: 'producer' },
       null,
-      null,
+      {
+        if: 'owner_question_open',
+        then: 'owner',
+        else: { if: 'terminal_cleanup_pending', then: 'producer', else: null },
+      },
     ];
     const ticketOwners = [
       'planner',
@@ -163,35 +167,42 @@ describe('Docket default workflow definition', () => {
   });
 
   it('has an action for every live row and no placeholders beyond id and blocking', () => {
+    const actions = (
+      rule: (typeof DOCKET_DEFAULT.epic)[number]['next_action'],
+    ): (string | null)[] =>
+      rule === null || typeof rule === 'string'
+        ? [rule]
+        : [...actions(rule.then), ...actions(rule.else)];
     for (const step of [
       ...DOCKET_DEFAULT.epic,
       ...DOCKET_DEFAULT.ticket,
       ...DOCKET_DEFAULT.standalone,
     ]) {
-      if (
-        step.substatus === 'released' ||
-        step.substatus === 'delivered' ||
-        step.substatus === 'canceled'
-      ) {
+      if (step.substatus === 'released' || step.substatus === 'delivered') {
         expect(step.next_action).toBeNull();
         expect(step.next_owner).toBeNull();
       } else {
-        expect(step.next_action).toEqual(expect.any(String));
-        expect(step.next_action!.trim().length).toBeGreaterThan(0);
-        expect(
-          [...step.next_action!.matchAll(/\{([^{}]+)\}/g)]
-            .map((match) => match[1])
-            .every((name) => name === 'id' || name === 'blocking'),
-        ).toBe(true);
-        expect(step.next_action!.replace(/\{(?:id|blocking)\}/g, '')).not.toMatch(/[{}]/);
+        for (const action of actions(step.next_action)) {
+          if (step.substatus === 'canceled' && action === null) continue;
+          expect(action).toEqual(expect.any(String));
+          expect(action!.trim().length).toBeGreaterThan(0);
+          expect(
+            [...action!.matchAll(/\{([^{}]+)\}/g)]
+              .map((match) => match[1])
+              .every((name) => name === 'id' || name === 'blocking'),
+          ).toBe(true);
+          expect(action!.replace(/\{(?:id|blocking)\}/g, '')).not.toMatch(/[{}]/);
+        }
       }
     }
   });
 
+  // Version 2 adds two terminal facts: this enumerates 2^24 masks, four times
+  // the version 1 count, while other suites may run concurrently on the host.
   it('selects one first-match epic step for every combination of its gate facts', () => {
     const names = [...new Set(DOCKET_DEFAULT.epic.flatMap((step) => references(step.when)))];
     const winners = new Set<string>();
-    expect(names.length).toBeLessThanOrEqual(22);
+    expect(names.length).toBeLessThanOrEqual(24);
     const bitFor = new Map(names.map((name, bit) => [name, bit]));
     const gates = DOCKET_DEFAULT.epic.map((step) => compile(step.when, bitFor));
     for (let mask = 0; mask < 2 ** names.length; mask++) {
@@ -200,7 +211,7 @@ describe('Docket default workflow definition', () => {
       winners.add(DOCKET_DEFAULT.epic[index]!.substatus);
     }
     expect(winners).toEqual(new Set(epicRows.map(([substatus]) => substatus)));
-  });
+  }, 20_000);
 
   it('keeps a promotion failure in Review even if a prior smoke pass remains recorded', () => {
     const facts = new Set<FactName>([

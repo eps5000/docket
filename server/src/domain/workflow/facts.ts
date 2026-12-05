@@ -171,6 +171,7 @@ export function pageTicketFacts(
   for (const row of rows) {
     const facts = Object.fromEntries(FACT_NAMES.map((name) => [name, false])) as FactSet;
     facts.item_canceled = row.status === 'canceled';
+    facts.item_done = row.status === 'done';
     facts.lead_active = row.lead_state !== null;
     facts.run_parked = row.lead_state === 'parked';
     facts.owner_question_open = row.owner_waits > 0;
@@ -263,6 +264,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
   const item = requireItem(db, itemId);
   const facts = Object.fromEntries(FACT_NAMES.map((name) => [name, false])) as FactSet;
   facts.item_canceled = item.status === 'canceled';
+  facts.item_done = item.status === 'done';
   const lead = activeLead(db, itemId);
   facts.lead_active = !!lead;
   facts.run_parked = lead?.state === 'parked';
@@ -374,10 +376,29 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
           "SELECT 1 FROM items WHERE epic_id = ? AND archived_at IS NULL AND type NOT IN ('Epic', 'Release') LIMIT 1",
         )
         .get(itemId);
-    facts.postmortem_recorded = postmortemHold(db, itemId) === null;
+    const postmortem = postmortemHold(db, itemId);
+    facts.postmortem_recorded = postmortem === null;
     facts.midflight_reasons_set = unclassifiedOf(db, itemId).length === 0;
-    facts.resources_cleared =
-      !!opts.config && remainingTicketResources(db, opts.config, itemId).length === 0;
+    const resources = opts.config ? remainingTicketResources(db, opts.config, itemId) : null;
+    facts.resources_cleared = resources?.length === 0;
+    if (item.status === 'done' || item.status === 'canceled') {
+      // An absent legacy postmortem is not an outstanding action. An explicit
+      // incomplete record, unreleased resource, or open audit gap still is.
+      facts.terminal_cleanup_pending =
+        (item.status === 'done' && !facts.grandfathered && postmortem !== null) ||
+        postmortem?.set === true ||
+        (resources !== null && resources.length > 0) ||
+        !!db.sqlite
+          .prepare(
+            `SELECT 1 FROM items WHERE (id = ? OR epic_id = ?) AND known_gaps IS NOT NULL
+             AND EXISTS (SELECT 1 FROM json_each(
+               CASE WHEN json_valid(items.known_gaps) THEN items.known_gaps ELSE '{"gaps":[]}' END,
+               '$.gaps')
+               WHERE CASE WHEN json_valid(value) THEN json_extract(value, '$.settled') ELSE NULL END IS NULL)
+             LIMIT 1`,
+          )
+          .get(itemId, itemId);
+    }
   }
   return facts;
 }

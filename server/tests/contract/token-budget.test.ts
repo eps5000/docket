@@ -107,6 +107,8 @@ const TEXT_BUDGET = 12_719;
 const PER_TOOL_CAP = 750;
 /** DKT-259: known inputs/outputs plus shorter copy: text 12,693 → 12,615;
  * structured 17,024 → 17,020 against the previous main measurement. */
+/** DKT-269: two named terminal facts add 3 catalog tokens: text 12,615 →
+ * 12,618, structured 17,020 → 17,023; both existing caps still hold. */
 
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));
 
