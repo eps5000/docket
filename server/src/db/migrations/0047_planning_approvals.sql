@@ -1,3 +1,9 @@
+INSERT INTO `workflow_meta` (`key`, `value`) SELECT 'planning_approval_cutover_seq', CAST(coalesce(max(`seq`), 0) AS text) FROM `events`;
+--> statement-breakpoint
+CREATE TABLE `planning_approval_legacy_epics` (`epic_id` text PRIMARY KEY NOT NULL REFERENCES `items`(`id`) ON DELETE CASCADE);
+--> statement-breakpoint
+INSERT INTO `planning_approval_legacy_epics` (`epic_id`) SELECT `id` FROM `items` WHERE `type` = 'Epic' AND `status` <> 'inbox';
+--> statement-breakpoint
 CREATE TABLE `planning_approvals` (
 	`id` text PRIMARY KEY NOT NULL,
 	`epic_id` text NOT NULL,
@@ -18,4 +24,6 @@ CREATE TABLE `planning_approvals` (
 );
 --> statement-breakpoint
 CREATE INDEX `planning_approvals_epic_kind_current` ON `planning_approvals` (`epic_id`,`kind`,`invalidated_at`);--> statement-breakpoint
+CREATE INDEX `planning_approvals_latest_kind` ON `planning_approvals` (`epic_id`,`kind`,`created_at`,`id`);--> statement-breakpoint
+CREATE INDEX `planning_approvals_latest_approved_set` ON `planning_approvals` (`epic_id`,`created_at`,`id`) WHERE kind = 'set' AND approved_at IS NOT NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX `planning_approvals_question` ON `planning_approvals` (`question_id`);

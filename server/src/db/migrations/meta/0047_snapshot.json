@@ -4982,6 +4982,33 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "planning_approval_legacy_epics": {
+      "name": "planning_approval_legacy_epics",
+      "columns": {
+        "epic_id": {
+          "name": "epic_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "planning_approval_legacy_epics_epic_id_items_id_fk": {
+          "name": "planning_approval_legacy_epics_epic_id_items_id_fk",
+          "tableFrom": "planning_approval_legacy_epics",
+          "tableTo": "items",
+          "columnsFrom": ["epic_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "planning_approvals": {
       "name": "planning_approvals",
       "columns": {
@@ -5068,6 +5095,17 @@
           "name": "planning_approvals_epic_kind_current",
           "columns": ["epic_id", "kind", "invalidated_at"],
           "isUnique": false
+        },
+        "planning_approvals_latest_kind": {
+          "name": "planning_approvals_latest_kind",
+          "columns": ["epic_id", "kind", "created_at", "id"],
+          "isUnique": false
+        },
+        "planning_approvals_latest_approved_set": {
+          "name": "planning_approvals_latest_approved_set",
+          "columns": ["epic_id", "created_at", "id"],
+          "isUnique": false,
+          "where": "kind = 'set' AND approved_at IS NOT NULL"
         },
         "planning_approvals_question": {
           "name": "planning_approvals_question",

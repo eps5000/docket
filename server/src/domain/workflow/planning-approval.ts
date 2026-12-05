@@ -42,10 +42,30 @@ export interface PlanningApprovalFacts {
   decision_id: string | null;
 }
 
+interface PageApproval {
+  facts: PlanningApprovalFacts;
+  legacy: boolean;
+  owner_waits: number;
+}
+
+/** A page wrapper is per read, so no cached approval survives a write. */
+const pageApprovals = new WeakMap<Db, Map<string, PageApproval>>();
+
+/** One-time migration cohort. Newly planned epics never inherit DKT-188 approval. */
+export function usesLegacyPlanningBridge(db: Db, epicId: string): boolean {
+  const cached = pageApprovals.get(db)?.get(epicId);
+  if (cached) return cached.legacy;
+  return !!db.sqlite
+    .prepare('SELECT 1 FROM planning_approval_legacy_epics WHERE epic_id = ?')
+    .get(epicId);
+}
+
 export function planningOwnerWaits(db: Db, epicId: string): number {
+  const cached = pageApprovals.get(db)?.get(epicId);
+  if (cached) return cached.owner_waits;
   const latest = db.sqlite
     .prepare(
-      `SELECT invalidated_at FROM planning_approvals WHERE epic_id = ? AND kind = 'set'
+      `SELECT invalidated_at FROM planning_approvals INDEXED BY planning_approvals_latest_approved_set WHERE epic_id = ? AND kind = 'set'
      AND approved_at IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1`,
     )
     .get(epicId) as { invalidated_at: string | null } | undefined;
@@ -72,22 +92,31 @@ function pins(raw: string): PinnedDocument[] {
   return [];
 }
 
-/** Indexed, read-only projection. Absence of rows is the only legacy bridge case. */
-export function planningApprovalFacts(db: Db, epicId: string): PlanningApprovalFacts {
-  const rows = db.sqlite
+function latestApprovalRow(
+  db: Db,
+  epicId: string,
+  kind: ApprovalRow['kind'],
+): ApprovalRow | undefined {
+  return db.sqlite
     .prepare(
       `SELECT p.id, p.kind, p.documents_json, p.decision_id, p.approved_at,
               p.invalidated_at, p.invalidated_reason, d.authority, d.status AS decision_status,
               d.scope_kind AS decision_scope_kind, d.scope_id AS decision_scope_id,
               EXISTS (SELECT 1 FROM questions q WHERE q.id = p.question_id AND q.item_id = p.epic_id
                 AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL) AS answered_question
-       FROM planning_approvals p
+       FROM planning_approvals p INDEXED BY planning_approvals_latest_kind
        LEFT JOIN decision_records d ON d.id = p.decision_id
-       WHERE p.epic_id = ? ORDER BY p.created_at DESC, p.id DESC`,
+       WHERE p.epic_id = ? AND p.kind = ? ORDER BY p.created_at DESC, p.id DESC LIMIT 1`,
     )
-    .all(epicId) as ApprovalRow[];
-  const outcome = rows.find((row) => row.kind === 'outcomes');
-  const set = rows.find((row) => row.kind === 'set');
+    .get(epicId, kind) as ApprovalRow | undefined;
+}
+
+function approvalFactsFromRows(
+  epicId: string,
+  outcome: ApprovalRow | undefined,
+  set: ApprovalRow | undefined,
+  latest: PinnedDocument[],
+): PlanningApprovalFacts {
   const ownerApproved = (row: ApprovalRow | undefined) =>
     !!row?.approved_at &&
     row.answered_question === 1 &&
@@ -99,14 +128,6 @@ export function planningApprovalFacts(db: Db, epicId: string): PlanningApprovalF
   const approved = ownerApproved(set);
   let current = false;
   if (approved && !set?.invalidated_at && documents.length > 0) {
-    const latest = db.sqlite
-      .prepare(
-        `SELECT d.name, v.id AS document_version_id
-         FROM documents d JOIN document_versions v ON v.document_id = d.id
-         WHERE d.item_id = ? AND d.kind = 'planning'
-           AND v.version_no = (SELECT max(x.version_no) FROM document_versions x WHERE x.document_id = d.id)`,
-      )
-      .all(epicId) as PinnedDocument[];
     const currentByName = new Map(latest.map((doc) => [doc.name, doc.document_version_id]));
     current =
       documents.some((doc) => doc.name === 'spec.md') &&
@@ -117,7 +138,7 @@ export function planningApprovalFacts(db: Db, epicId: string): PlanningApprovalF
         .every((doc) => documents.some((pin) => pin.name === doc.name));
   }
   return {
-    has_rows: rows.length > 0,
+    has_rows: !!outcome || !!set,
     owner_outcomes_confirmed: ownerApproved(outcome),
     planning_set_submitted: !!set && set.invalidated_reason !== 'changes_requested',
     planning_set_approved: approved,
@@ -125,6 +146,116 @@ export function planningApprovalFacts(db: Db, epicId: string): PlanningApprovalF
     documents,
     decision_id: set?.decision_id ?? null,
   };
+}
+
+/** Indexed, read-only projection of only the latest outcome and set rows. */
+export function planningApprovalFacts(db: Db, epicId: string): PlanningApprovalFacts {
+  const cached = pageApprovals.get(db)?.get(epicId);
+  if (cached) return cached.facts;
+  const outcome = latestApprovalRow(db, epicId, 'outcomes');
+  const set = latestApprovalRow(db, epicId, 'set');
+  const latest =
+    set?.approved_at && !set.invalidated_at
+      ? (db.sqlite
+          .prepare(
+            `SELECT d.name, v.id AS document_version_id
+         FROM documents d JOIN document_versions v ON v.document_id = d.id
+         WHERE d.item_id = ? AND d.kind = 'planning'
+           AND (d.name IN ('spec.md', 'plan.md') OR d.name LIKE 'prototype%')
+           AND v.version_no = (SELECT max(x.version_no) FROM document_versions x WHERE x.document_id = d.id)`,
+          )
+          .all(epicId) as PinnedDocument[])
+      : [];
+  return approvalFactsFromRows(epicId, outcome, set, latest);
+}
+
+/** Five fixed indexed queries for all approval inputs on a bounded page. */
+export function primePlanningApprovalPage(db: Db, visibleIds: readonly string[]): void {
+  const cache = new Map<string, PageApproval>();
+  pageApprovals.set(db, cache);
+  if (visibleIds.length === 0) return;
+  const epicIds = (
+    db.sqlite
+      .prepare(
+        `SELECT DISTINCT CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id
+     FROM items i WHERE i.id IN (SELECT value FROM json_each(?))
+       AND (i.type = 'Epic' OR i.epic_id IS NOT NULL)`,
+      )
+      .all(JSON.stringify(visibleIds)) as { epic_id: string }[]
+  ).map((row) => row.epic_id);
+  if (epicIds.length === 0) return;
+  const ids = JSON.stringify(epicIds);
+  const legacy = new Set(
+    (
+      db.sqlite
+        .prepare(
+          `SELECT epic_id FROM planning_approval_legacy_epics
+     WHERE epic_id IN (SELECT value FROM json_each(?))`,
+        )
+        .all(ids) as { epic_id: string }[]
+    ).map((row) => row.epic_id),
+  );
+  const rows = db.sqlite
+    .prepare(
+      `WITH wanted AS (SELECT value AS epic_id FROM json_each(?)),
+          kinds(kind) AS (VALUES ('outcomes'), ('set'))
+     SELECT w.epic_id, k.kind AS requested_kind, p.id, p.kind, p.documents_json,
+            p.decision_id, p.approved_at, p.invalidated_at, p.invalidated_reason,
+            d.authority, d.status AS decision_status, d.scope_kind AS decision_scope_kind,
+            d.scope_id AS decision_scope_id,
+            EXISTS (SELECT 1 FROM questions q WHERE q.id = p.question_id AND q.item_id = p.epic_id
+              AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL) AS answered_question
+     FROM wanted w CROSS JOIN kinds k
+     LEFT JOIN planning_approvals p ON p.id = (
+       SELECT x.id FROM planning_approvals x INDEXED BY planning_approvals_latest_kind WHERE x.epic_id = w.epic_id AND x.kind = k.kind
+       ORDER BY x.created_at DESC, x.id DESC LIMIT 1)
+     LEFT JOIN decision_records d ON d.id = p.decision_id`,
+    )
+    .all(ids) as (ApprovalRow & { epic_id: string; requested_kind: ApprovalRow['kind'] })[];
+  const byEpic = new Map<string, { outcome?: ApprovalRow; set?: ApprovalRow }>();
+  for (const row of rows) {
+    const group = byEpic.get(row.epic_id) ?? {};
+    if (row.id) group[row.requested_kind === 'outcomes' ? 'outcome' : 'set'] = row;
+    byEpic.set(row.epic_id, group);
+  }
+  const approved = db.sqlite
+    .prepare(
+      `SELECT w.value AS epic_id, p.invalidated_at FROM json_each(?) w
+     LEFT JOIN planning_approvals p ON p.id = (
+       SELECT x.id FROM planning_approvals x INDEXED BY planning_approvals_latest_approved_set
+       WHERE x.epic_id = w.value AND x.kind = 'set' AND x.approved_at IS NOT NULL
+       ORDER BY x.created_at DESC, x.id DESC LIMIT 1)`,
+    )
+    .all(ids) as { epic_id: string; invalidated_at: string | null }[];
+  const waits = new Map(approved.map((row) => [row.epic_id, row.invalidated_at ? 1 : 0]));
+  const docs = db.sqlite
+    .prepare(
+      `SELECT d.item_id AS epic_id, d.name, v.id AS document_version_id
+     FROM documents d JOIN document_versions v ON v.document_id = d.id
+     WHERE d.item_id IN (SELECT value FROM json_each(?)) AND d.kind = 'planning'
+       AND (d.name IN ('spec.md', 'plan.md') OR d.name LIKE 'prototype%')
+       AND v.version_no = (SELECT max(x.version_no) FROM document_versions x WHERE x.document_id = d.id)`,
+    )
+    .all(ids) as (PinnedDocument & { epic_id: string })[];
+  const docsByEpic = new Map<string, PinnedDocument[]>();
+  for (const doc of docs) {
+    const list = docsByEpic.get(doc.epic_id) ?? [];
+    list.push(doc);
+    docsByEpic.set(doc.epic_id, list);
+  }
+  for (const epicId of epicIds) {
+    const group = byEpic.get(epicId);
+    cache.set(epicId, {
+      facts: approvalFactsFromRows(
+        epicId,
+        group?.outcome,
+        group?.set,
+        docsByEpic.get(epicId) ?? [],
+      ),
+      legacy: legacy.has(epicId),
+      owner_waits: waits.get(epicId) ?? 0,
+    });
+  }
 }
 
 function currentPlanningDocuments(db: Db, epicId: string): PinnedDocument[] {
@@ -181,7 +312,7 @@ function previewText(docsRoot: string, path: string | undefined): string {
 function reapprovalDiff(db: Db, docsRoot: string, epicId: string, current: PinnedDocument[]) {
   const approved = db.sqlite
     .prepare(
-      `SELECT documents_json FROM planning_approvals WHERE epic_id = ? AND kind = 'set'
+      `SELECT documents_json FROM planning_approvals INDEXED BY planning_approvals_latest_approved_set WHERE epic_id = ? AND kind = 'set'
      AND approved_at IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1`,
     )
     .get(epicId) as { documents_json: string } | undefined;
@@ -266,12 +397,13 @@ export function invalidateOnDocumentChange(
 ): InverseOp | null {
   const row = w.db.sqlite
     .prepare(
-      `SELECT id, documents_json FROM planning_approvals WHERE epic_id = ? AND kind = 'set'
-     AND approved_at IS NOT NULL AND invalidated_at IS NULL
+      `SELECT id, documents_json, invalidated_at FROM planning_approvals INDEXED BY planning_approvals_latest_approved_set WHERE epic_id = ? AND kind = 'set'
+     AND approved_at IS NOT NULL
      ORDER BY created_at DESC, id DESC LIMIT 1`,
     )
-    .get(epicId) as { id: string; documents_json: string } | undefined;
-  if (!row) return null;
+    .get(epicId) as
+    { id: string; documents_json: string; invalidated_at: string | null } | undefined;
+  if (!row || row.invalidated_at) return null;
   const old = pins(row.documents_json).find((doc) => doc.name === name);
   if (!old && !name.startsWith('prototype')) return null;
   if (old?.document_version_id === newVersion) return null;

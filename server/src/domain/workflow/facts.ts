@@ -10,7 +10,7 @@ import { releaseDetails, releaseTicketOf } from '../release.js';
 import { remainingTicketResources } from '../resource-cleanup.js';
 import { shapingMissing } from '../shaping.js';
 import { cardGithubOf } from '../sync.js';
-import { planningApprovalFacts } from './planning-approval.js';
+import { planningApprovalFacts, usesLegacyPlanningBridge } from './planning-approval.js';
 
 export type FactSet = Record<FactName, boolean>;
 export interface FactOptions {
@@ -302,13 +302,14 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       .prepare('SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 LIMIT 1')
       .get(itemId);
     const approval = planningApprovalFacts(db, itemId);
-    const planning = planningStepsOf(db, item, approval);
+    const legacyBridge = !approval.has_rows && usesLegacyPlanningBridge(db, itemId);
+    const planning = planningStepsOf(db, item, approval, legacyBridge);
     if (approval.has_rows) {
       facts.owner_outcomes_confirmed = approval.owner_outcomes_confirmed;
       facts.planning_set_submitted = approval.planning_set_submitted;
       facts.planning_set_approved = approval.planning_set_approved;
       facts.approval_current = approval.approval_current;
-    } else {
+    } else if (legacyBridge) {
       // Temporary DKT-188 bridge for epics without approval records. DKT-265 removes it.
       const legacyStage = planningSubstatusOf(db, { ...item, status: 'planning' }, planning)?.stage;
       const legacyComplete = planning.every((step) => step.state === 'done');
@@ -405,7 +406,9 @@ export function factEvidence(
         return approval.documents.length
           ? `Owner planning decision ${approval.decision_id ?? 'pending'} pins ${approval.documents.map((doc) => `${doc.name}: ${doc.document_version_id}`).join(', ')}; current: ${approval.approval_current}.`
           : `Owner planning approval record; outcomes confirmed: ${approval.owner_outcomes_confirmed}.`;
-      const steps = planningStepsOf(db, item);
+      if (!usesLegacyPlanningBridge(db, itemId))
+        return 'Owner planning approval is pending; no approval record exists for this epic.';
+      const steps = planningStepsOf(db, item, approval, true);
       const stage =
         planningSubstatusOf(db, { ...item, status: 'planning' }, steps)?.stage ??
         'outside Planning';

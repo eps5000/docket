@@ -2,6 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as engine from '../../src/domain/workflow/engine.js';
 import { computeFacts, pageTicketFacts } from '../../src/domain/workflow/facts.js';
 import { definitionFor } from '../../src/domain/workflow/definition-for.js';
+import {
+  planningApprovalFacts,
+  planningOwnerWaits,
+  primePlanningApprovalPage,
+  usesLegacyPlanningBridge,
+} from '../../src/domain/workflow/planning-approval.js';
 import { stateSeqs } from '../../src/domain/workflow/token.js';
 import { reconcileWorkflowShadowBatch } from '../../src/jobs/workflow-shadow.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
@@ -13,6 +19,80 @@ beforeEach(async () => {
 afterEach(() => h.close());
 
 describe('DKT-247 workflow state reads', () => {
+  it('batches approval facts for 25 and 50 epic rows in a fixed five queries', () => {
+    const db = h.server.runtime.db;
+    const sql = db.sqlite;
+    const now = h.server.runtime.clock().toISOString();
+    const insertEpic = sql.prepare(
+      `INSERT INTO items (id, project_key, type, title, description_md, outcome_md,
+        status, priority, imported, version, created_at, updated_at)
+       VALUES (?, 'STR', 'Epic', 'Approval page fixture', '', '', 'planning', 2, 0, 1, ?, ?)`,
+    );
+    const insertApproval = sql.prepare(
+      `INSERT INTO planning_approvals (id, epic_id, kind, documents_json, created_at, updated_at)
+       VALUES (?, ?, 'outcomes', '[]', ?, ?)`,
+    );
+    const ids = Array.from({ length: 50 }, (_, n) => `STR-${1000 + n}`);
+    sql.transaction(() => {
+      for (const [n, id] of ids.entries()) {
+        insertEpic.run(id, now, now);
+        insertApproval.run(`pap_page_${n}`, id, now, now);
+      }
+    })();
+    const original = sql.prepare.bind(sql);
+    const measured = (subset: string[]) => {
+      let queries = 0;
+      const plans: string[] = [];
+      const explained = new Set<string>();
+      const proxySql = new Proxy(sql, {
+        get(target, property) {
+          if (property !== 'prepare') return Reflect.get(target, property);
+          return (query: string) =>
+            new Proxy(original(query), {
+              get(statement, action) {
+                if (action === 'get' || action === 'all')
+                  return (...args: unknown[]) => {
+                    queries++;
+                    if (!explained.has(query)) {
+                      explained.add(query);
+                      plans.push(
+                        ...(
+                          original(`EXPLAIN QUERY PLAN ${query}`).all(...args) as {
+                            detail: string;
+                          }[]
+                        ).map((row) => row.detail),
+                      );
+                    }
+                    return Reflect.apply(statement[action], statement, args);
+                  };
+                return Reflect.get(statement, action);
+              },
+            });
+        },
+      });
+      const pageDb = { ...db, sqlite: proxySql };
+      primePlanningApprovalPage(pageDb, subset);
+      for (const id of subset) {
+        expect(planningApprovalFacts(pageDb, id).has_rows).toBe(true);
+        expect(planningOwnerWaits(pageDb, id)).toBe(0);
+        expect(usesLegacyPlanningBridge(pageDb, id)).toBe(false);
+      }
+      return { queries, plans };
+    };
+    const half = measured(ids.slice(0, 25));
+    const full = measured(ids);
+    expect(half.queries).toBe(5);
+    expect(full.queries).toBe(5);
+    expect(full.plans.some((detail) => detail.includes('planning_approvals_latest_kind'))).toBe(
+      true,
+    );
+    expect(
+      full.plans.some((detail) => detail.includes('planning_approvals_latest_approved_set')),
+    ).toBe(true);
+    expect(full.plans.filter((detail) => /\bSCAN (?:items|events|i|e)\b/i.test(detail))).toEqual(
+      [],
+    );
+  });
   it('uses a bounded number of fact reads for a realistic 50-ticket page', async () => {
     const db = h.server.runtime.db;
     const sql = db.sqlite;

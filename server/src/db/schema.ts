@@ -2053,6 +2053,13 @@ export const workflow_grandfathered = sqliteTable('workflow_grandfathered', {
     .references(() => items.id, { onDelete: 'cascade' }),
 });
 
+/** Epics already in Planning or later at the DKT-258 cutover retain DKT-188 steps. */
+export const planning_approval_legacy_epics = sqliteTable('planning_approval_legacy_epics', {
+  epic_id: text('epic_id')
+    .primaryKey()
+    .references(() => items.id, { onDelete: 'cascade' }),
+});
+
 export const workflow_shadow_mismatches = sqliteTable(
   'workflow_shadow_mismatches',
   {
@@ -2103,6 +2110,10 @@ export const planning_approvals = sqliteTable(
   },
   (t) => [
     index('planning_approvals_epic_kind_current').on(t.epic_id, t.kind, t.invalidated_at),
+    index('planning_approvals_latest_kind').on(t.epic_id, t.kind, t.created_at, t.id),
+    index('planning_approvals_latest_approved_set')
+      .on(t.epic_id, t.created_at, t.id)
+      .where(sql`kind = 'set' AND approved_at IS NOT NULL`),
     uniqueIndex('planning_approvals_question').on(t.question_id),
     check('planning_approvals_kind', oneOf('kind', ['outcomes', 'set'])),
     check(

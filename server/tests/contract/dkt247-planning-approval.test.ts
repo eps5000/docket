@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { computeFacts, factEvidence } from '../../src/domain/workflow/facts.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
 import { planningStepsOf } from '../../src/domain/epic-planning.js';
@@ -149,6 +149,7 @@ describe('DKT-258 planning approval records', () => {
     const older = await epic();
     const planned = await epic();
     const db = h.server.runtime.db.sqlite;
+    db.prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)').run(older);
     const before = facts(older);
     expect(before.owner_outcomes_confirmed).toBe(true);
     expect(before.planning_set_submitted).toBe(false);
@@ -215,6 +216,26 @@ describe('DKT-258 planning approval records', () => {
       'dv_plan_v2',
     );
     expect(facts(older).owner_outcomes_confirmed).toBe(before.owner_outcomes_confirmed);
+  });
+
+  it('keeps newly planned epics in clarify until the owner confirms outcomes', async () => {
+    const id = await epic();
+    await lead(id);
+    expect(facts(id).owner_outcomes_confirmed).toBe(false);
+    expect(facts(id).planning_set_submitted).toBe(false);
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
+    ).toBe('clarify');
+    expect(
+      h.server.runtime.db.sqlite
+        .prepare('SELECT value FROM workflow_meta WHERE key = ?')
+        .get('planning_approval_cutover_seq'),
+    ).toBeDefined();
+    expect(
+      h.server.runtime.db.sqlite
+        .prepare('SELECT 1 FROM planning_approval_legacy_epics WHERE epic_id = ?')
+        .get(id),
+    ).toBeUndefined();
   });
 
   it('refuses planning-set submission until the owner has confirmed outcomes', async () => {
@@ -303,18 +324,75 @@ describe('DKT-258 planning approval records', () => {
     expect(facts(id).approval_current).toBe(true);
     const plan = h.server.runtime.db.sqlite
       .prepare(
-        `EXPLAIN QUERY PLAN SELECT p.id FROM planning_approvals p
-       WHERE p.epic_id = ? ORDER BY p.created_at DESC, p.id DESC`,
+        `EXPLAIN QUERY PLAN SELECT p.id FROM planning_approvals p INDEXED BY planning_approvals_latest_kind
+       WHERE p.epic_id = ? AND p.kind = 'set' ORDER BY p.created_at DESC, p.id DESC LIMIT 1`,
       )
       .all(id) as { detail: string }[];
-    expect(plan.some((row) => row.detail.includes('planning_approvals_epic_kind_current'))).toBe(
-      true,
-    );
+    expect(plan.some((row) => row.detail.includes('planning_approvals_latest_kind'))).toBe(true);
     expect(plan.some((row) => /SCAN (?:p|events)/.test(row.detail))).toBe(false);
     h.server.runtime.db.sqlite
       .prepare('UPDATE decision_records SET scope_id = ? WHERE id = ?')
       .run('RCP-999', row.decision_id);
     expect(facts(id).planning_set_approved).toBe(false);
+  });
+
+  it('reads only the latest approval per kind after many older rounds', async () => {
+    const { id } = await approvedPlanningEpic();
+    const db = h.server.runtime.db.sqlite;
+    const insert = db.prepare(
+      `INSERT INTO planning_approvals
+       (id, epic_id, kind, documents_json, created_at, updated_at)
+       VALUES (?, ?, ?, '[]', '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z')`,
+    );
+    db.transaction(() => {
+      for (let n = 0; n < 500; n++) {
+        insert.run(`pap_old_outcome_${n}`, id, 'outcomes');
+        insert.run(`pap_old_set_${n}`, id, 'set');
+      }
+    })();
+    const plan = db
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT id FROM planning_approvals INDEXED BY planning_approvals_latest_kind
+       WHERE epic_id = ? AND kind = ? ORDER BY created_at DESC, id DESC LIMIT 1`,
+      )
+      .all(id, 'set') as { detail: string }[];
+    expect(plan.some((row) => row.detail.includes('planning_approvals_latest_kind'))).toBe(true);
+    const approvedPlan = db
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT id FROM planning_approvals INDEXED BY planning_approvals_latest_approved_set
+       WHERE epic_id = ? AND kind = 'set' AND approved_at IS NOT NULL
+       ORDER BY created_at DESC, id DESC LIMIT 1`,
+      )
+      .all(id) as { detail: string }[];
+    expect(
+      approvedPlan.some((row) => row.detail.includes('planning_approvals_latest_approved_set')),
+    ).toBe(true);
+    const original = db.prepare.bind(db);
+    let latestGets = 0;
+    const spy = vi.spyOn(db, 'prepare').mockImplementation((query: string) => {
+      const statement = original(query);
+      if (!query.includes('FROM planning_approvals p')) return statement;
+      return new Proxy(statement, {
+        get(target, property) {
+          if (property === 'all')
+            return () => {
+              throw new Error('Approval fact read loaded history');
+            };
+          if (property === 'get')
+            return (...args: unknown[]) => {
+              latestGets++;
+              return Reflect.apply(target.get, target, args);
+            };
+          return Reflect.get(target, property);
+        },
+      }) as typeof statement;
+    });
+    try {
+      expect(facts(id).approval_current).toBe(true);
+      expect(latestGets).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('uses approval records in the old four-step planning display', async () => {
@@ -507,6 +585,7 @@ describe('DKT-258 planning approval records', () => {
   it('does not inherit approvals from an import and removes approvals on project delete', async () => {
     const { id, owner } = await approvedPlanningEpic();
     const sql = h.server.runtime.db.sqlite;
+    sql.prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)').run(id);
     // An imported row with no linked, answered owner question cannot approve an epic.
     sql.prepare('UPDATE planning_approvals SET question_id = NULL WHERE epic_id = ?').run(id);
     expect(facts(id).owner_outcomes_confirmed).toBe(false);
@@ -515,6 +594,11 @@ describe('DKT-258 planning approval records', () => {
     expect(deleted.status).toBe(200);
     expect(
       sql.prepare('SELECT count(*) AS n FROM planning_approvals WHERE epic_id = ?').get(id),
+    ).toEqual({ n: 0 });
+    expect(
+      sql
+        .prepare('SELECT count(*) AS n FROM planning_approval_legacy_epics WHERE epic_id = ?')
+        .get(id),
     ).toEqual({ n: 0 });
   });
 
