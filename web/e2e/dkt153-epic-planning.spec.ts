@@ -18,7 +18,7 @@ import {
   test,
   useSeededContainer,
 } from './fixtures/index';
-import { ownerReady } from './fixtures/owner';
+import { ownerApprovePlanning, ownerReady } from './fixtures/owner';
 import type { McpAgent } from './fixtures/mcp';
 
 useSeededContainer();
@@ -120,15 +120,31 @@ test('Start planning on an unplanned epic, then follow it to Ready tickets on th
   const planner = (
     await ok(producer, 'start_run', { id: epic, parent_run_id: run, agent_label: 'rcp-planner' })
   ).structured.run_id as string;
+  await ownerApprovePlanning(
+    producer,
+    epic,
+    planner,
+    { kind: 'confirm_outcomes', outcomes: 'Ship the synthetic planning epic.' },
+    'Confirm outcomes',
+  );
+  const documents: { name: string; document_version_id: string }[] = [];
   for (const name of ['spec.md', 'plan.md']) {
-    await ok(producer, 'put_document', {
+    const result = await ok(producer, 'put_document', {
       item_id: epic,
       name,
       kind: 'planning',
       content_text: `# ${name}\n\nSynthetic planning text.`,
       run_id: planner,
     });
+    documents.push({ name, document_version_id: result.structured.document_version_id as string });
   }
+  await ownerApprovePlanning(
+    producer,
+    epic,
+    planner,
+    { kind: 'approve_planning_set', documents },
+    'Approve planning set',
+  );
   const tickets: string[] = [];
   for (const title of ['Synthetic slice one', 'Synthetic slice two']) {
     const item = (

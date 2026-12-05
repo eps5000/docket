@@ -11,6 +11,7 @@ import { expect, request } from '@playwright/test';
 import { baseURL } from '../container';
 import { ownerKey } from './container';
 import { PROTECTED } from './unlock';
+import type { McpAgent } from './mcp';
 
 /** Move each item from Planning to Ready as the owner. */
 export async function ownerReady(...ids: string[]): Promise<void> {
@@ -37,4 +38,71 @@ export async function ownerReady(...ids: string[]): Promise<void> {
   } finally {
     await api.dispose();
   }
+}
+
+/** Answer an agent's question through the real owner route. */
+export async function ownerAnswer(
+  itemId: string,
+  questionId: string,
+  option: string,
+): Promise<void> {
+  const api = await request.newContext({ baseURL });
+  try {
+    if (PROTECTED) {
+      const unlock = await api.post('/api/session/unlock', { data: { key: ownerKey() } });
+      expect(unlock.status(), await unlock.text()).toBe(200);
+    }
+    const boot = await api.get('/api/bootstrap');
+    const name = boot.headers()['x-docket-csrf-cookie'] ?? 'docket_csrf';
+    const csrf = (await api.storageState()).cookies.find((cookie) => cookie.name === name)?.value;
+    const answer = await api.post(`/api/items/${itemId}/answer`, {
+      data: { question_id: questionId, option },
+      headers: { 'x-docket-csrf': csrf ?? '', origin: baseURL },
+    });
+    expect(answer.status(), `the owner answers ${questionId}: ${await answer.text()}`).toBe(200);
+  } finally {
+    await api.dispose();
+  }
+}
+
+/** A synthetic new epic completes the real owner planning decision. */
+export async function ownerApprovePlanning(
+  agent: McpAgent,
+  epic: string,
+  runId: string,
+  form: Record<string, unknown>,
+  option: string,
+): Promise<void> {
+  const asked = await agent.call('ask_owner', {
+    id: epic,
+    run_id: runId,
+    question: 'Does this planning record match your intent?',
+    context: 'The planner prepared the next planning record.',
+    why_it_matters: 'Build must follow the owner-approved plan.',
+    options: [
+      {
+        label: option,
+        description: 'Confirm this planning record.',
+        consequences: 'Planning can continue.',
+        recommended: true,
+      },
+      {
+        label: 'Request changes',
+        description: 'Send the planner back.',
+        consequences: 'Planning stays open.',
+      },
+    ],
+    recommendation_reason: 'The record matches the stated outcome.',
+    gap: {
+      kind: 'non_action',
+      category: 'work_scope',
+      choice: 'Approve planning.',
+      boundary: 'Only the owner decides.',
+    },
+    form,
+  });
+  expect(asked.isError, asked.text).toBe(false);
+  await ownerAnswer(epic, asked.structured.question_id as string, option);
+  const read = await agent.call('get_item', { id: epic, run_id: runId });
+  expect(read.isError, read.text).toBe(false);
 }
