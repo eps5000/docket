@@ -128,6 +128,7 @@ describe('the service stubs', () => {
       'get',
       // US7 (B14, T125).
       'ownerPatch',
+      'clearStatusPin',
       'upsertLabel',
       'moveLabelToReady',
       // Decision 48 (B61).
