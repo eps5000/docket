@@ -319,6 +319,7 @@ test('an acknowledged problem folds on the item page, collapsed and not counted'
   ownerPage: page,
 }) => {
   const id = await ready('Task', 'Synthetic recipe import retry');
+  await ownerClearStatusPin(id);
   const claim = await ok(worker, 'claim_lead', { id, agent_label: 'e2e-worker' });
   await ok(worker, 'finish_run', {
     run_id: claim.run_id,
