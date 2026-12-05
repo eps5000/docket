@@ -41,7 +41,9 @@ import { parseJson } from './recovery-model.js';
 import { digestWorkflowLines } from './default-notices.js';
 import { workflowProblemProject } from './problems.js';
 import { runAdmission } from './run-admission.js';
-import { evaluate } from './workflow/engine.js';
+import { evaluate, workflowPageDb } from './workflow/engine.js';
+import { pageTicketFacts } from './workflow/facts.js';
+import { definitionFor } from './workflow/definition-for.js';
 import {
   auditFreshAt,
   ENDED_RESOURCE_AUDIT_FRESH_MS,
@@ -709,6 +711,9 @@ export function createDigestService(deps: ServiceDeps): DigestService {
         ...planningStages.slice(0, DIGEST_CAPS.planning_substatus).map((x) => x.id),
       ];
       const uniqueVisible = [...new Set(visibleIds)];
+      const workflowDb = workflowPageDb(r.db);
+      const workflowSnapshots = pageTicketFacts(r.db, uniqueVisible);
+      const workflowDefinition = definitionFor(workflowDb, input.project);
       return {
         project: input.project,
         admission: admissionLine,
@@ -736,7 +741,11 @@ export function createDigestService(deps: ServiceDeps): DigestService {
           total: uniqueVisible.length,
           rows: uniqueVisible.map((id) => ({
             id,
-            state: evaluate(r.db, id, r.now, { config: deps.config }),
+            state: evaluate(workflowDb, id, r.now, {
+              config: deps.config,
+              snapshot: workflowSnapshots.get(id),
+              definition: workflowDefinition,
+            }),
           })),
         },
         ...(crossEpic.length > 0

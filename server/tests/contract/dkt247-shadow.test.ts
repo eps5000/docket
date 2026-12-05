@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FACT_NAMES, type FactName } from '@docket/shared';
 import { evaluate } from '../../src/domain/workflow/engine.js';
+import { releaseGates } from '../../src/domain/release.js';
+import type { ItemRow } from '../../src/domain/model.js';
 import {
   compareReleaseGateFacts,
   recordShadowMismatch,
@@ -120,5 +122,32 @@ describe('DKT-247 shadow comparison', () => {
       legacy: 'resources_remaining:clear',
       engine: 'resources_cleared:blocked',
     });
+  });
+
+  it('does not call a clear Review gate blocked while owner acceptance is pending', async () => {
+    const epic = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'Review awaiting owner',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const db = h.server.runtime.db;
+    const now = h.server.runtime.clock().toISOString();
+    db.sqlite.prepare("UPDATE items SET status = 'review' WHERE id = ?").run(epic);
+    db.sqlite
+      .prepare(
+        "INSERT INTO epic_postmortems (epic_id, project_key, midflight_summary, signals, planning_miss_answers, set_by, created_at, updated_at) VALUES (?, 'RCP', '{\"counts\":{},\"planning_misses\":[]}', '{}', '[]', 'producer', ?, ?)",
+      )
+      .run(epic, now, now);
+    const item = db.sqlite
+      .prepare('SELECT id, epic_id, type FROM items WHERE id = ?')
+      .get(epic) as Pick<ItemRow, 'id' | 'epic_id' | 'type'>;
+    expect(releaseGates(db, h.server.runtime.config, item)).toEqual([]);
+    const state = evaluate(db, epic, now, { config: h.server.runtime.config });
+    expect(state.status).not.toBe('done');
+    expect(shadowCompare(db, epic, now, state, { config: h.server.runtime.config })).toBeNull();
   });
 });

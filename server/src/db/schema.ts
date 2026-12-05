@@ -2070,7 +2070,9 @@ export const workflow_shadow_mismatches = sqliteTable(
 
 /** Event-derived cursors maintained at append time; workflow reads never walk history. */
 export const workflow_event_summary = sqliteTable('workflow_event_summary', {
-  item_id: text('item_id').primaryKey(),
+  item_id: text('item_id')
+    .primaryKey()
+    .references(() => items.id, { onDelete: 'cascade' }),
   first_progress_at: text('first_progress_at'),
   last_join_at: text('last_join_at'),
   last_join_epic_id: text('last_join_epic_id'),

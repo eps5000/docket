@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as engine from '../../src/domain/workflow/engine.js';
+import { computeFacts, pageTicketFacts } from '../../src/domain/workflow/facts.js';
+import { definitionFor } from '../../src/domain/workflow/definition-for.js';
 import { reconcileWorkflowShadowBatch } from '../../src/jobs/workflow-shadow.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
@@ -10,6 +12,55 @@ beforeEach(async () => {
 afterEach(() => h.close());
 
 describe('DKT-247 workflow state reads', () => {
+  it('matches full facts and state for every eligible STR ticket', () => {
+    const db = h.server.runtime.db;
+    const now = h.server.runtime.clock().toISOString();
+    const ids = (
+      db.sqlite
+        .prepare(
+          "SELECT id FROM items WHERE project_key = 'STR' AND type NOT IN ('Epic', 'Release')",
+        )
+        .all() as { id: string }[]
+    ).map((row) => row.id);
+    const originalPrepare = db.sqlite.prepare.bind(db.sqlite);
+    const plans: string[] = [];
+    const spy = vi.spyOn(db.sqlite, 'prepare').mockImplementation((query: string) => {
+      const statement = originalPrepare(query);
+      if (!query.includes('workflow_event_summary')) return statement;
+      return new Proxy(statement, {
+        get(target, property) {
+          if (property !== 'all') return Reflect.get(target, property);
+          return (...args: unknown[]) => {
+            const explain = originalPrepare(`EXPLAIN QUERY PLAN ${query}`);
+            plans.push(
+              ...(Reflect.apply(explain.all, explain, args) as { detail: string }[]).map(
+                (row) => row.detail,
+              ),
+            );
+            return Reflect.apply(target.all, target, args);
+          };
+        },
+      }) as typeof statement;
+    });
+    let snapshots: ReturnType<typeof pageTicketFacts>;
+    try {
+      snapshots = pageTicketFacts(db, ids);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(plans.length).toBeGreaterThan(0);
+    expect(plans.filter((detail) => /\bSCAN (?:items|events|i|e)\b/i.test(detail))).toEqual([]);
+    const definition = definitionFor(db, 'STR');
+    expect(snapshots.size).toBeGreaterThan(200);
+    for (const [id, snapshot] of snapshots) {
+      expect(snapshot.facts).toEqual(
+        computeFacts(db, id, now, { config: h.server.runtime.config }),
+      );
+      expect(
+        engine.evaluate(db, id, now, { config: h.server.runtime.config, snapshot, definition }),
+      ).toEqual(engine.evaluate(db, id, now, { config: h.server.runtime.config }));
+    }
+  });
   it('includes one item workflow state in get_item and get_context', async () => {
     const spy = vi.spyOn(engine, 'evaluate');
     const item = expectOk(await h.call('get_item', { id: 'RCP-1' })).structured.item as Record<
@@ -103,11 +154,19 @@ describe('DKT-247 workflow state reads', () => {
     const originalPrepare = db.prepare.bind(db);
     const seen = new Set<string>();
     const details: string[] = [];
+    const historyWalks: string[] = [];
     const evaluateSpy = vi
       .spyOn(engine, 'evaluate')
       .mockImplementation((workflowDb, id, at, opts) => {
         const prepareSpy = vi.spyOn(db, 'prepare').mockImplementation((query: string) => {
           const statement = originalPrepare(query);
+          if (
+            /SELECT (?:min|max)\(e\.(?:at|seq)\).*FROM events e/i.test(query) &&
+            !query.includes('e.item_id = i.id')
+          )
+            historyWalks.push(query);
+          if (/WHERE e\.item_id = \? AND[\s\S]*question\.withdrawn/i.test(query))
+            historyWalks.push(query);
           if (!/^\s*(SELECT|WITH)\b/i.test(query) || seen.has(query)) return statement;
           return new Proxy(statement, {
             get(target, property) {
@@ -131,6 +190,8 @@ describe('DKT-247 workflow state reads', () => {
           }) as typeof statement;
         });
         try {
+          if (process.env.DOCKET_HISTORY_WALK_FAULT === '1')
+            db.prepare('SELECT max(e.at) FROM events e WHERE e.item_id = ?').get(id);
           return originalEvaluate(workflowDb, id, at, opts);
         } finally {
           prepareSpy.mockRestore();
@@ -148,6 +209,7 @@ describe('DKT-247 workflow state reads', () => {
       evaluateSpy.mockRestore();
     }
     expect(details.length).toBeGreaterThan(0);
+    expect(historyWalks).toEqual([]);
     if (process.env.DOCKET_ENGINE_PLAN === '1')
       for (const detail of [...new Set(details)]) console.info(`capped read EXPLAIN: ${detail}`);
     expect(details.filter((detail) => /\bSCAN (?:items|events|i|e)\b/i.test(detail))).toEqual([]);

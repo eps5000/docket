@@ -568,6 +568,9 @@ describe('project delete (BUILD_SPEC §5.12; O10; FR-104)', () => {
     expect(count(s, "SELECT count(*) AS n FROM items WHERE project_key = 'RCP'")).toBeGreaterThan(
       0,
     );
+    expect(
+      count(s, "SELECT count(*) AS n FROM workflow_event_summary WHERE item_id LIKE 'RCP-%'"),
+    ).toBeGreaterThan(0);
 
     // Agents can't delete a project: the bearer token isn't an owner session.
     const asAgent = await s.request('/api/projects/RCP', {
@@ -589,6 +592,9 @@ describe('project delete (BUILD_SPEC §5.12; O10; FR-104)', () => {
         0,
       );
     }
+    expect(
+      count(s, "SELECT count(*) AS n FROM workflow_event_summary WHERE item_id LIKE 'RCP-%'"),
+    ).toBe(0);
     for (const table of ['runs', 'work_steps', 'packets', 'questions', 'hr_items', 'commits']) {
       expect(count(s, `SELECT count(*) AS n FROM ${table} WHERE item_id LIKE 'RCP-%'`), table).toBe(
         0,

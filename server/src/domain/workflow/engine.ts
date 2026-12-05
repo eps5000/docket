@@ -10,7 +10,7 @@ import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { activeLead, BlockIndex, requireItem } from '../model.js';
 import { definitionFor } from './definition-for.js';
-import { computeFacts, type FactSet } from './facts.js';
+import { computeFacts, type FactSet, type TicketFactSnapshot } from './facts.js';
 
 type Step = WorkflowDefinition['epic'][number] | WorkflowDefinition['ticket'][number];
 
@@ -33,6 +33,7 @@ function missing(expr: FactExpr, facts: FactSet): FactName[] {
 
 export interface EvaluateOptions {
   config?: Config;
+  snapshot?: TicketFactSnapshot;
   /** The first actor who can clear a blocker, named park, or parent hold. */
   dynamic_owner?: WorkflowState['next_owner'];
   epic?: boolean;
@@ -111,18 +112,20 @@ export function evaluate(
   db: Db,
   itemId: string,
   now: string,
-  opts: Pick<EvaluateOptions, 'config'> = {},
+  opts: Pick<EvaluateOptions, 'config' | 'snapshot' | 'definition'> = {},
 ): WorkflowState {
-  const item = requireItem(db, itemId);
-  const definition = definitionFor(db, item.project_key);
-  const facts = computeFacts(db, itemId, now, { config: opts.config });
-  const owner_waits = (
-    db.sqlite
-      .prepare(
-        'SELECT count(*) AS n FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
-      )
-      .get(itemId) as { n: number }
-  ).n;
+  const item = opts.snapshot?.item ?? requireItem(db, itemId);
+  const definition = opts.definition ?? definitionFor(db, item.project_key);
+  const facts = opts.snapshot?.facts ?? computeFacts(db, itemId, now, { config: opts.config });
+  const owner_waits =
+    opts.snapshot?.owner_waits ??
+    (
+      db.sqlite
+        .prepare(
+          'SELECT count(*) AS n FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
+        )
+        .get(itemId) as { n: number }
+    ).n;
   let state = evaluateFacts(itemId, item.type, item.status, facts, {
     definition,
     epic: !!item.epic_id,
@@ -168,10 +171,40 @@ export function evaluate(
       dynamic_owner,
     });
   }
-  state.flags.problems = db.sqlite
-    .prepare('SELECT 1 FROM workflow_shadow_mismatches WHERE item_id = ?')
-    .get(itemId)
-    ? 1
-    : 0;
+  state.flags.problems =
+    opts.snapshot?.problems ??
+    (db.sqlite.prepare('SELECT 1 FROM workflow_shadow_mismatches WHERE item_id = ?').get(itemId)
+      ? 1
+      : 0);
   return state;
+}
+
+const PAGE_STATEMENT_LIMIT = 256;
+const pageStatements = new WeakMap<Db, Map<string, ReturnType<Db['sqlite']['prepare']>>>();
+
+/** Reuse prepared statements while evaluating bounded pages on one database. */
+export function workflowPageDb(db: Db): Db {
+  let prepared = pageStatements.get(db);
+  if (!prepared) {
+    prepared = new Map();
+    pageStatements.set(db, prepared);
+  }
+  const sqlite = new Proxy(db.sqlite, {
+    get(target, property) {
+      if (property === 'prepare')
+        return (query: string) => {
+          let statement = prepared.get(query);
+          if (!statement) {
+            statement = target.prepare(query);
+            if (prepared.size >= PAGE_STATEMENT_LIMIT)
+              prepared.delete(prepared.keys().next().value!);
+            prepared.set(query, statement);
+          }
+          return statement;
+        };
+      const value = Reflect.get(target, property);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  return { ...db, sqlite };
 }

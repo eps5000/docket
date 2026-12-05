@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "081df17e-500e-4931-be34-0e9f3cd9e695",
-  "prevId": "545e3c8a-346b-48e4-8231-dfc767b63504",
+  "id": "a7bca183-d59f-4bdd-bdf7-b66ba3a49a11",
+  "prevId": "081df17e-500e-4931-be34-0e9f3cd9e695",
   "tables": {
     "acceptance_criteria": {
       "name": "acceptance_criteria",
@@ -8395,7 +8395,17 @@
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "workflow_event_summary_item_id_items_id_fk": {
+          "name": "workflow_event_summary_item_id_items_id_fk",
+          "tableFrom": "workflow_event_summary",
+          "tableTo": "items",
+          "columnsFrom": ["item_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}

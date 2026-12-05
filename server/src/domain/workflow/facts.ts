@@ -3,7 +3,7 @@ import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { planningRequestOf, planningStepsOf, planningSubstatusOf } from '../epic-planning.js';
 import { midflightTicketOf, unclassifiedOf } from '../midflight.js';
-import { BlockIndex, activeLead, requireItem } from '../model.js';
+import { BlockIndex, activeLead, requireItem, type ItemRow } from '../model.js';
 import { decisionsOf, packetRows, roundOutcome } from '../packets.js';
 import { postmortemHold } from '../postmortem.js';
 import { releaseDetails, releaseTicketOf } from '../release.js';
@@ -14,6 +14,125 @@ import { cardGithubOf } from '../sync.js';
 export type FactSet = Record<FactName, boolean>;
 export interface FactOptions {
   config?: Config;
+}
+
+export interface TicketFactSnapshot {
+  item: Pick<ItemRow, 'id' | 'type' | 'status' | 'epic_id' | 'project_key'>;
+  facts: FactSet;
+  owner_waits: 0;
+  problems: number;
+}
+
+/** Common tickets in a visible page share one indexed fact read. Complex tickets
+ * use computeFacts unchanged, so the definition remains the only rule path. */
+export function pageTicketFacts(db: Db, ids: readonly string[]): Map<string, TicketFactSnapshot> {
+  const out = new Map<string, TicketFactSnapshot>();
+  if (ids.length === 0) return out;
+  const rows = db.sqlite
+    .prepare(
+      `
+    SELECT i.id, i.type, i.status, i.epic_id, i.project_key, i.outcome_md,
+      i.shared_none_at, i.archived_at, i.split_from, p.status AS epic_status,
+      s.last_join_at, s.last_join_epic_id,
+      EXISTS (SELECT 1 FROM acceptance_criteria a WHERE a.item_id = i.id) AS has_acceptance,
+      EXISTS (SELECT 1 FROM item_shared_changes c WHERE c.item_id = i.id) AS has_shared,
+      EXISTS (SELECT 1 FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1) AS has_run,
+      EXISTS (SELECT 1 FROM questions q WHERE q.item_id = i.id AND q.answered_at IS NULL AND q.withdrawn_at IS NULL) AS has_question,
+      EXISTS (SELECT 1 FROM links l WHERE l.to_id = i.id AND l.type = 'blocks') AS has_link,
+      EXISTS (SELECT 1 FROM github_pr_links l WHERE l.item_id = i.id) AS has_github,
+      EXISTS (SELECT 1 FROM packets p WHERE p.item_id = i.id) AS has_packet,
+      EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id) AS has_hr,
+      EXISTS (SELECT 1 FROM workflow_shadow_mismatches m WHERE m.item_id = i.id) AS has_problem
+    FROM items i
+    LEFT JOIN items p ON p.id = i.epic_id
+    LEFT JOIN workflow_event_summary s ON s.item_id = i.id
+    WHERE i.id IN (SELECT value FROM json_each(?)) AND i.type NOT IN ('Epic', 'Release')
+  `,
+    )
+    .all(JSON.stringify(ids)) as (TicketFactSnapshot['item'] & {
+    outcome_md: string;
+    shared_none_at: string | null;
+    archived_at: string | null;
+    split_from: string | null;
+    epic_status: string | null;
+    last_join_at: string | null;
+    last_join_epic_id: string | null;
+    has_acceptance: number;
+    has_shared: number;
+    has_run: number;
+    has_question: number;
+    has_link: number;
+    has_github: number;
+    has_packet: number;
+    has_hr: number;
+    has_problem: number;
+  })[];
+  const epics = [...new Set(rows.map((r) => r.epic_id).filter((id): id is string => !!id))];
+  const starts = new Map<string, string>();
+  if (epics.length > 0) {
+    const startRows = db.sqlite
+      .prepare(
+        `
+      SELECT ep.id, ep.status, ep.archived_at, coalesce(es.first_progress_at, ep.created_at) AS epic_at,
+        (SELECT min(ts.first_progress_at) FROM items t
+         JOIN workflow_event_summary ts ON ts.item_id = t.id WHERE t.epic_id = ep.id) AS ticket_at
+      FROM items ep LEFT JOIN workflow_event_summary es ON es.item_id = ep.id
+      WHERE ep.id IN (SELECT value FROM json_each(?))
+    `,
+      )
+      .all(JSON.stringify(epics)) as {
+      id: string;
+      status: string;
+      archived_at: string | null;
+      epic_at: string;
+      ticket_at: string | null;
+    }[];
+    for (const row of startRows)
+      if (['progress', 'review'].includes(row.status) && row.archived_at === null && row.ticket_at)
+        starts.set(row.id, row.ticket_at > row.epic_at ? row.ticket_at : row.epic_at);
+  }
+  for (const row of rows) {
+    if (
+      row.has_run ||
+      row.has_question ||
+      row.has_link ||
+      row.has_github ||
+      row.has_packet ||
+      row.has_hr
+    )
+      continue;
+    const facts = Object.fromEntries(FACT_NAMES.map((name) => [name, false])) as FactSet;
+    facts.item_canceled = row.status === 'canceled';
+    facts.ticket_inbox = row.status === 'inbox';
+    facts.standalone_ready = !row.epic_id && row.status === 'ready';
+    facts.ticket_shaped =
+      !!row.outcome_md.trim() &&
+      !!row.has_acceptance &&
+      (row.type === 'Exploration' || !!row.shared_none_at || !!row.has_shared);
+    facts.epic_ready = row.epic_status === 'ready';
+    const since = row.epic_id ? starts.get(row.epic_id) : undefined;
+    facts.added_mid_flight =
+      !!since &&
+      row.archived_at === null &&
+      row.status !== 'canceled' &&
+      row.split_from === null &&
+      row.last_join_epic_id === row.epic_id &&
+      !!row.last_join_at &&
+      row.last_join_at > since;
+    out.set(row.id, {
+      item: {
+        id: row.id,
+        type: row.type,
+        status: row.status,
+        epic_id: row.epic_id,
+        project_key: row.project_key,
+      },
+      facts,
+      owner_waits: 0,
+      problems: row.has_problem ? 1 : 0,
+    });
+  }
+  return out;
 }
 
 /** These inputs have no authoritative storage yet; the named ticket fills each one. */
