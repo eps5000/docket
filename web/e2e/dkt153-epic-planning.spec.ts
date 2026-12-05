@@ -199,4 +199,22 @@ test('Start planning on an unplanned epic, then follow it to Ready tickets on th
       await expectAxeClean(page, `planning section ${vp.name} ${theme}`, { include: SECTION });
     }
   }
+
+  await ownerReady(epic);
+  for (const vp of SIZES) {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    await page.goto(`/items/${epic}?tab=planning`);
+    await expect(section).toContainText('Planning complete');
+    await expect(section).toContainText('Your planning request was picked up by rcp-producer');
+    await expect(section.locator('[data-planning-steps] li')).toHaveCount(4);
+    await expect(section).not.toContainText('Current:');
+    await expect(section.getByRole('button', { name: 'Approve set' })).toHaveCount(0);
+    await shots(page, `post-approved-${vp.name}`);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await expectAxeClean(page, `post-approved planning ${vp.name} ${theme}`, {
+        include: SECTION,
+      });
+    }
+  }
 });

@@ -81,6 +81,16 @@ function HistoricalPlanning({ data, planning }: { data: ItemDetailResponse; plan
       ) : (
         <p className="src">The approved planning is recorded below.</p>
       )}
+      {planning.request?.picked_up_by && (
+        <p className="src" data-planning-request="picked-up">
+          Your planning request was picked up by <b>{planning.request.picked_up_by}</b>.
+        </p>
+      )}
+      {data.item.lead && (
+        <p className="src" data-planning-lead="">
+          {data.item.lead.label ?? data.item.lead.client} leads this epic’s planning.
+        </p>
+      )}
       {docs.length > 0 && (
         <>
           <h4 className="epicplan-h">Planning documents</h4>
@@ -90,7 +100,7 @@ function HistoricalPlanning({ data, planning }: { data: ItemDetailResponse; plan
       {recordedSteps.length > 0 && (
         <>
           <h4 className="epicplan-h">Recorded planning steps</h4>
-          <ol className="epicplan-steps">
+          <ol className="epicplan-steps" data-planning-steps="">
             {recordedSteps.map((step) => (
               <li key={step.key} data-planning-step={step.key} data-step-state="done">
                 <span className="src">Done:</span> <b>{step.title}</b>

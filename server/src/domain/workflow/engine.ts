@@ -126,7 +126,8 @@ export function evaluateFacts(
       pinned: facts.owner_pin,
       disagrees,
       grandfathered: type === 'Epic' && facts.grandfathered,
-      planning_historical: type === 'Epic' && (facts.grandfathered || pastPlanning),
+      planning_historical:
+        type === 'Epic' && storedStatus !== 'planning' && (facts.grandfathered || pastPlanning),
       planning_legacy:
         type === 'Epic' && (facts.grandfathered || (pastPlanning && !facts.planning_set_submitted)),
     },
