@@ -10,12 +10,17 @@ afterEach(() => h.close());
 
 describe('DKT-247 workflow state reads', () => {
   it('includes one item workflow state in get_item and get_context', async () => {
+    const spy = vi.spyOn(engine, 'evaluate');
     const item = expectOk(await h.call('get_item', { id: 'RCP-1' })).structured.item as Record<
       string,
       unknown
     >;
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockClear();
     const context = expectOk(await h.call('get_context', { id: 'RCP-1' })).structured
       .context as Record<string, unknown>;
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
     expect(item.workflow_state).toMatchObject({ definition: { id: 'docket-default', version: 1 } });
     expect(context.workflow_state).toMatchObject({
       definition: { id: 'docket-default', version: 1 },
