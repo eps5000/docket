@@ -7,10 +7,66 @@ import { pathToFileURL } from 'node:url';
 
 const commandResult = (ok, log_tail) => ({ ok, log_tail });
 
+const pidAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === 'ESRCH') return false;
+    return true;
+  }
+};
+
+async function waitGone(pid, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (pidAlive(pid) && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  return !pidAlive(pid);
+}
+
+async function taskkillTree(pid) {
+  let killer;
+  try {
+    killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+  } catch {
+    return false;
+  }
+  const code = await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      killer.kill('SIGKILL');
+      resolve(null);
+    }, 5000);
+    killer.once('error', () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
+    killer.once('exit', (exitCode) => {
+      clearTimeout(timer);
+      resolve(exitCode);
+    });
+  });
+  return code === 0 && (await waitGone(pid));
+}
+
+async function stopTree(child) {
+  if (!child.pid) return false;
+  if (process.platform === 'win32') return taskkillTree(child.pid);
+  try {
+    process.kill(-child.pid, 'SIGKILL');
+  } catch {
+    child.kill('SIGKILL');
+  }
+  return (await waitGone(child.pid)) && (await waitGone(-child.pid));
+}
+
 /** Output is deliberately not captured: commands and logs may contain secrets. */
 export async function runShell(command, signal, cwd = process.cwd()) {
   return new Promise((resolve) => {
     let settled = false;
+    let aborting = false;
     const child = spawn(command, {
       cwd,
       shell: true,
@@ -25,32 +81,26 @@ export async function runShell(command, signal, cwd = process.cwd()) {
         resolve(result);
       }
     };
-    const abort = () => {
-      if (process.platform === 'win32' && child.pid)
-        spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
-          windowsHide: true,
-          stdio: 'ignore',
-        });
-      else if (child.pid) {
-        try {
-          process.kill(-child.pid, 'SIGKILL');
-        } catch {
-          child.kill('SIGKILL');
-        }
-      }
-      finish(commandResult(false, 'timeout'));
+    const abort = async () => {
+      if (settled || aborting) return;
+      aborting = true;
+      const stopped = await stopTree(child);
+      finish(commandResult(false, stopped ? 'timeout' : 'termination_unconfirmed'));
     };
     signal.addEventListener('abort', abort, { once: true });
     if (signal.aborted) abort();
-    child.once('error', () => finish(commandResult(false, 'start_failed')));
-    child.once('exit', (code) =>
-      finish(
-        commandResult(
-          code === 0,
-          code === 0 ? 'exit_0' : `exit_${Number.isInteger(code) ? code : 'signal'}`,
-        ),
-      ),
-    );
+    child.once('error', () => {
+      if (!aborting) finish(commandResult(false, 'start_failed'));
+    });
+    child.once('exit', (code) => {
+      if (!aborting)
+        finish(
+          commandResult(
+            code === 0,
+            code === 0 ? 'exit_0' : `exit_${Number.isInteger(code) ? code : 'signal'}`,
+          ),
+        );
+    });
   });
 }
 
@@ -97,11 +147,20 @@ export function createPromoteRunner({
       clearTimeout(timer);
     }
   };
-  const promote = async (epic) => {
-    const config = await json(`/agent/promote-config?epic=${encodeURIComponent(epic)}`);
+  const promote = async (epic, eventCursor) => {
+    const configPath = `/agent/promote-config?epic=${encodeURIComponent(epic)}&event_cursor=${encodeURIComponent(eventCursor)}`;
+    const config = await json(configPath);
     if (!config.smoke_command || !['running', 'promoted'].includes(config.state)) return;
     if (config.state === 'running' && !config.promote_command) return;
-    const runStep = async (step, command) => {
+    const runStep = async (step) => {
+      const current = await json(configPath);
+      if (
+        current.accept_decision_id !== config.accept_decision_id ||
+        current.state !== (step === 'promote' ? 'running' : 'promoted')
+      )
+        return false;
+      const command = step === 'promote' ? current.promote_command : current.smoke_command;
+      if (!command) return false;
       const key = `${config.epic}:${config.accept_decision_id}:${step}`;
       if (await ledger.has(key)) return false;
       if ((await ledger.mark(key)) === false) return false;
@@ -114,9 +173,9 @@ export function createPromoteRunner({
       });
       return result.ok;
     };
-    if (config.state === 'running' && !(await runStep('promote', config.promote_command))) return;
+    if (config.state === 'running' && !(await runStep('promote'))) return;
     if (config.state === 'promoted' || config.state === 'running') {
-      await runStep('smoke', config.smoke_command);
+      await runStep('smoke');
     }
   };
   return {
@@ -125,7 +184,8 @@ export function createPromoteRunner({
         `/agent/changes/wait?cursor=${encodeURIComponent(cursor)}&types=epic.release_accepted&timeout_s=30&limit=20`,
       );
       for (const event of wait.events ?? [])
-        if (event.type === 'epic.release_accepted' && event.item_id) await promote(event.item_id);
+        if (event.type === 'epic.release_accepted' && event.item_id && event.cursor)
+          await promote(event.item_id, event.cursor);
       return wait.next_cursor;
     },
   };

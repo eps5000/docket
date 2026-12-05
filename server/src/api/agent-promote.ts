@@ -4,8 +4,11 @@ import type { Context } from 'hono';
 import { ToolError, parseSwitches } from '@docket/shared';
 import { hostCapabilityConfigured } from '../domain/resource-cleanup.js';
 import { requireItem } from '../domain/model.js';
+import { latestPacketOf } from '../domain/packets.js';
 import { SYSTEM_ACTOR, type WriteContext } from '../domain/write.js';
+import { evaluate } from '../domain/workflow/engine.js';
 import { applyTransitions } from '../domain/workflow/transitions.js';
+import type { Db } from '../db/client.js';
 import type { Runtime } from '../runtime.js';
 import { errorResponse } from './app.js';
 import { errorBody, safeEqual } from './guards.js';
@@ -14,7 +17,10 @@ const request = z.strictObject({
   epic: z.string().min(1).max(80),
   accept_decision_id: z.string().startsWith('rd_').max(80),
 });
-const configRequest = z.strictObject({ epic: z.string().min(1).max(80) });
+const configRequest = z.strictObject({
+  epic: z.string().min(1).max(80),
+  event_cursor: z.string().regex(/^\d{1,15}$/),
+});
 const receipt = request.extend({
   ok: z.boolean(),
   step: z.enum(['promote', 'smoke']),
@@ -31,6 +37,29 @@ type Promotion = {
   log_tail: string | null;
 };
 
+/** The owner decision must still be the latest packet's live release acceptance. */
+function currentAcceptance(
+  db: Db,
+  runtime: Runtime,
+  epic: string,
+  decisionId: string,
+  now: string,
+): boolean {
+  const item = db.sqlite
+    .prepare('SELECT type, status, status_pin FROM items WHERE id = ?')
+    .get(epic) as { type: string; status: string; status_pin: string | null } | undefined;
+  if (!item || item.type !== 'Epic' || item.status !== 'review' || item.status_pin !== null)
+    return false;
+  const packet = latestPacketOf(db, epic);
+  if (!packet || packet.state !== 'decided') return false;
+  const decision = db.sqlite
+    .prepare("SELECT 1 FROM review_decisions WHERE id = ? AND packet_id = ? AND kind = 'approve'")
+    .get(decisionId, packet.id);
+  if (!decision) return false;
+  const state = evaluate(db, epic, now, { config: runtime.config });
+  return state.status === 'review' && state.substatus === 'promoting' && !state.flags.pinned;
+}
+
 export function hostPromoteAuthorized(runtime: Runtime, c: Context): boolean {
   if (c.req.header('authorization') || c.req.header('mcp-session-id')) return false;
   const supplied = c.req.header('x-docket-host-capability');
@@ -43,13 +72,49 @@ export function promoteConfig(runtime: Runtime, c: Context): Response {
   if (!hostPromoteAuthorized(runtime, c))
     return c.json(errorBody('forbidden', 'Host capability is unavailable or invalid.'), 403);
   const parsed = configRequest.safeParse(c.req.query());
-  if (!parsed.success) return c.json(errorBody('validation', 'Supply epic.'), 400);
+  if (!parsed.success) return c.json(errorBody('validation', 'Supply epic and event cursor.'), 400);
+  const event = runtime.db.sqlite
+    .prepare('SELECT item_id, type, actor_kind, data FROM events WHERE seq = ?')
+    .get(Number(parsed.data.event_cursor)) as
+    { item_id: string | null; type: string; actor_kind: string; data: string } | undefined;
+  if (
+    !event ||
+    event.item_id !== parsed.data.epic ||
+    event.type !== 'epic.release_accepted' ||
+    event.actor_kind !== 'owner'
+  )
+    return c.json(errorBody('not_found', 'No owner acceptance matches this event.'), 404);
+  let eventDecisionId: string;
+  try {
+    const data = z
+      .object({ epic: z.string(), accept_decision_id: z.string() })
+      .parse(JSON.parse(event.data));
+    if (data.epic !== parsed.data.epic) throw new Error('Mismatched epic');
+    eventDecisionId = data.accept_decision_id;
+  } catch {
+    return c.json(errorBody('not_found', 'No owner acceptance matches this event.'), 404);
+  }
   const row = runtime.db.sqlite
-    .prepare(
-      'SELECT * FROM release_promotions WHERE epic_id = ? ORDER BY created_at DESC, id DESC LIMIT 1',
+    .prepare('SELECT * FROM release_promotions WHERE epic_id = ? AND accept_decision_id = ?')
+    .get(parsed.data.epic, eventDecisionId) as Promotion | undefined;
+  if (!row) return c.json(errorBody('not_found', 'No owner acceptance matches this event.'), 404);
+  if (
+    !currentAcceptance(
+      runtime.db,
+      runtime,
+      row.epic_id,
+      row.accept_decision_id,
+      runtime.clock().toISOString(),
     )
-    .get(parsed.data.epic) as Promotion | undefined;
-  if (!row) return c.json(errorBody('not_found', 'No owner acceptance for this epic.'), 404);
+  )
+    return c.json({
+      epic: row.epic_id,
+      accept_decision_id: row.accept_decision_id,
+      state: 'stale',
+      review_env: 'merge',
+      promote_command: null,
+      smoke_command: null,
+    });
   const notes = runtime.db.sqlite
     .prepare(
       'SELECT content_md FROM project_workflows WHERE project_key = ? ORDER BY version_no DESC LIMIT 1',
@@ -78,6 +143,11 @@ function record(w: WriteContext, runtime: Runtime, input: Receipt) {
   const next = input.ok ? (input.step === 'promote' ? 'promoted' : 'passed') : 'failed';
   if (row.state === next && row.step === input.step && row.log_tail === input.log_tail)
     return { state: row.state, replayed: true };
+  if (!currentAcceptance(w.db, runtime, input.epic, input.accept_decision_id, w.now))
+    throw new ToolError(
+      'conflict',
+      'This owner acceptance is no longer the current Review promotion.',
+    );
   if (
     (input.step === 'promote' && row.state !== 'running') ||
     (input.step === 'smoke' && row.state !== 'promoted')

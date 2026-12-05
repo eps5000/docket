@@ -1,14 +1,38 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createPromoteRunner, fileLedger } from './docket-promote.mjs';
+import { createPromoteRunner, fileLedger, runShell } from './docket-promote.mjs';
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === 'ESRCH') return false;
+    throw error;
+  }
+};
+
+async function waitForFile(path) {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try {
+      return JSON.parse(await readFile(path, 'utf8'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      if (Date.now() > deadline) throw new Error('Fake process did not start.');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+}
 
 function fakeServer(
   config = { state: 'running', promote_command: 'fake promote', smoke_command: 'fake smoke' },
 ) {
   const calls = [];
+  let currentState = config.state;
   const request = async (url, init = {}) => {
     const parsed = new URL(url);
     calls.push({
@@ -21,11 +45,23 @@ function fakeServer(
       return Response.json({
         status: 'changed',
         next_cursor: '43',
-        events: [{ item_id: 'TST-1', type: 'epic.release_accepted' }],
+        events: [{ cursor: '43', item_id: 'TST-1', type: 'epic.release_accepted' }],
       });
     if (parsed.pathname === '/agent/promote-config')
-      return Response.json({ epic: 'TST-1', accept_decision_id: 'rd_fake', ...config });
-    if (parsed.pathname === '/agent/promote-result') return Response.json({ state: 'recorded' });
+      return Response.json({
+        epic: 'TST-1',
+        accept_decision_id: 'rd_fake',
+        ...config,
+        state: currentState,
+      });
+    if (parsed.pathname === '/agent/promote-result') {
+      currentState = !JSON.parse(init.body).ok
+        ? 'failed'
+        : JSON.parse(init.body).step === 'promote'
+          ? 'promoted'
+          : 'passed';
+      return Response.json({ state: currentState });
+    }
     throw new Error('unexpected route');
   };
   return { calls, request };
@@ -42,6 +78,38 @@ const ledger = () => {
 };
 
 describe('host promotion runner, with fake commands only', () => {
+  it('stops a fake child and grandchild before reporting a timeout', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'docket-promote-tree-'));
+    const script = join(dir, 'fake-command.mjs');
+    const pidFile = join(dir, 'pids.json');
+    await writeFile(
+      script,
+      `import { spawn } from 'node:child_process';\nimport { writeFileSync } from 'node:fs';\nconst child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });\nwriteFileSync(process.argv[2], JSON.stringify({ parent: process.pid, grandchild: child.pid }));\nsetInterval(() => {}, 1000);\n`,
+    );
+    const controller = new AbortController();
+    let pids;
+    try {
+      const running = runShell(
+        `"${process.execPath}" "${script}" "${pidFile}"`,
+        controller.signal,
+        dir,
+      );
+      pids = await waitForFile(pidFile);
+      assert.equal(alive(pids.parent), true);
+      assert.equal(alive(pids.grandchild), true);
+      controller.abort();
+      const result = await running;
+      assert.deepEqual(result, { ok: false, log_tail: 'timeout' });
+      assert.equal(alive(pids.parent), false);
+      assert.equal(alive(pids.grandchild), false);
+    } finally {
+      controller.abort();
+      for (const pid of [pids?.parent, pids?.grandchild])
+        if (pid && alive(pid)) process.kill(pid, 'SIGKILL');
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    }
+  });
+
   it('persists a before-command marker across runner instances', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'docket-promote-fake-'));
     try {
@@ -70,6 +138,10 @@ describe('host promotion runner, with fake commands only', () => {
     assert.deepEqual(commands, ['fake promote', 'fake smoke']);
     assert.match(server.calls[0].search, /types=epic.release_accepted/);
     assert.match(server.calls[0].search, /timeout_s=30/);
+    assert.match(
+      server.calls.find((call) => call.path === '/agent/promote-config').search,
+      /event_cursor=43/,
+    );
     assert.deepEqual(
       server.calls
         .filter((call) => call.path === '/agent/promote-result')
@@ -151,6 +223,51 @@ describe('host promotion runner, with fake commands only', () => {
     });
     await runner.poll('42');
     assert.equal(server.calls.filter((call) => call.path === '/agent/promote-result').length, 0);
+  });
+
+  it('never executes commands for a stale owner acceptance', async () => {
+    const server = fakeServer({ state: 'stale', promote_command: null, smoke_command: null });
+    const runner = createPromoteRunner({
+      baseUrl: 'http://127.0.0.1:1',
+      capability: 'fake-capability',
+      request: server.request,
+      ledger: ledger(),
+      runCommand: () => {
+        throw new Error('stale decision must remain idle');
+      },
+    });
+    await runner.poll('42');
+    assert.equal(server.calls.filter((call) => call.path === '/agent/promote-result').length, 0);
+  });
+
+  it('rechecks acceptance immediately before dispatching a command', async () => {
+    const server = fakeServer();
+    let configReads = 0;
+    const request = async (url, init) => {
+      if (new URL(url).pathname === '/agent/promote-config' && ++configReads === 2)
+        return Response.json({
+          epic: 'TST-1',
+          accept_decision_id: 'rd_fake',
+          state: 'stale',
+          promote_command: null,
+          smoke_command: null,
+        });
+      return server.request(url, init);
+    };
+    const commands = [];
+    const runner = createPromoteRunner({
+      baseUrl: 'http://127.0.0.1:1',
+      capability: 'fake-capability',
+      request,
+      ledger: ledger(),
+      runCommand: async (command) => {
+        commands.push(command);
+        return { ok: true, log_tail: 'exit_0' };
+      },
+    });
+    await runner.poll('42');
+    assert.equal(configReads, 2);
+    assert.deepEqual(commands, []);
   });
 
   it('turns a bounded command timeout into one failure receipt', async () => {
