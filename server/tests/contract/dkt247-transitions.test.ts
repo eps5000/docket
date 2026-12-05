@@ -492,10 +492,10 @@ describe('DKT-260 planning writer', () => {
       db().prepare('SELECT version FROM items WHERE id = ?').get(epic) as { version: number }
     ).version;
     const owner = await ownerApi();
-    expect(
-      (await owner('POST', `/api/items/${epic}/planning-request`, { expected_version: version }))
-        .status,
-    ).toBe(200);
+    const request = await owner('POST', `/api/items/${epic}/planning-request`, {
+      expected_version: version,
+    });
+    expect(request.status).toBe(200);
     expect(db().prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
       status: 'planning',
     });
@@ -507,6 +507,12 @@ describe('DKT-260 planning writer', () => {
     expect(JSON.parse(event.data)).toMatchObject({
       engine: true,
       status: { old: 'inbox', new: 'planning' },
+    });
+    expect(
+      (await owner('POST', `/api/mutations/${String(request.body.mutation_id)}/undo`)).status,
+    ).toBe(200);
+    expect(db().prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
+      status: 'inbox',
     });
   });
 });
