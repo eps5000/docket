@@ -197,6 +197,34 @@ describe('DKT-261 mid-build scope', () => {
     ).toMatchObject({ n: 0 });
   });
 
+  it('moves a Bug to Ready when the owner records its triage reason', async () => {
+    const id = await addedTicket('Bug');
+    const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
+    });
+    const cookies = parseSetCookies(unlock);
+    const version = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    const response = await h.server.app.request(`${ORIGIN}/api/items/${id}`, {
+      method: 'PATCH',
+      headers: {
+        cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`,
+        'x-docket-csrf': cookies.docket_csrf!.value,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        expected_version: version,
+        midflight_reason: 'planning_miss',
+        midflight_note: 'Owner confirmed the Bug was missed in planning.',
+      }),
+    });
+    expect(response.status).toBe(200);
+    expect(status(id)).toBe('ready');
+  });
+
   it('moves a release-review Bug to Ready without scope or readiness', async () => {
     const id = await addedTicket('Bug');
     sql()
