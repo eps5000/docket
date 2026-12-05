@@ -50,6 +50,76 @@ async function readyPair() {
   return { epic, tickets };
 }
 
+async function releaseMergePair() {
+  const { tickets } = await readyPair();
+  const ticket = tickets[0]!;
+  const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
+    .structured.run_id as string;
+  expectOk(
+    await h.call(
+      'set_checks',
+      {
+        id: ticket,
+        checks: [{ text: 'Exact build', state: 'pass', evidence: 'Verified on merged head' }],
+      },
+      h.b,
+    ),
+  );
+  h.server.runtime.write.run(
+    { actor: OWNER_ACTOR, operation: 'connect test GitHub', args: {} },
+    (w) => {
+      h.server.runtime.services.sync.setGithub(w, { enabled: true });
+      h.server.runtime.services.sync.setGithubProject(w, {
+        key: 'RCP',
+        github_repo: 'example/repo',
+        branch_rule: 'off',
+        branch_exempt: [],
+      });
+    },
+  );
+  const other = await startHarness({
+    seed: false,
+    dataDir: h.server.dataDir,
+    autoClaimParent: false,
+    env: { DOCKET_ENGINE_WRITES: 'build' },
+  });
+  return { ticket, runId, other };
+}
+
+function ingestMerged(other: ContractHarness, ticket: string, number: number) {
+  const at = h.server.runtime.clock().toISOString();
+  return other.server.runtime.services.sync.ingest(other.server.runtime.write, 'github', {
+    records: [
+      {
+        key: `example/repo#${number}`,
+        kind: 'pr',
+        repo: 'example/repo',
+        number,
+        title: 'Concurrent Build',
+        head_branch: `feature/${ticket.toLowerCase()}-build`,
+        state: 'merged',
+        draft: false,
+        head_sha: 'a'.repeat(40),
+        merged_at: at,
+        ci: 'passed',
+        opened_at: at,
+        remote_updated_at: at,
+        related_keys: [],
+      },
+    ],
+    run: { ok: true, interval_ms: 300_000 },
+  });
+}
+
+function ticketStatuses(ticket: string): string[] {
+  const rows = h.server.runtime.db.sqlite
+    .prepare(
+      "SELECT json_extract(data, '$.status.new') AS status FROM events WHERE item_id = ? AND type = 'item.status_changed' ORDER BY seq",
+    )
+    .all(ticket) as { status: string }[];
+  return rows.map((row) => row.status);
+}
+
 describe('DKT-266 Build transaction races', () => {
   it('serializes two implementer claims through distinct SQLite connections', async () => {
     const { epic, tickets } = await readyPair();
@@ -189,6 +259,48 @@ describe('DKT-266 Build transaction races', () => {
         )
         .get(ticket) as { n: number };
       expect(count.n).toBe(1);
+    } finally {
+      await other.close();
+    }
+  });
+
+  it('serializes release_lead against a Done-producing merge on separate connections', async () => {
+    const { ticket, runId, other } = await releaseMergePair();
+    try {
+      expect(other.server.runtime.db.sqlite).not.toBe(h.server.runtime.db.sqlite);
+      const [released] = await Promise.all([
+        h.call('release_lead', { id: ticket, run_id: runId, reason: 'Handing over' }, h.b),
+        Promise.resolve().then(() => ingestMerged(other, ticket, 276)),
+      ]);
+      expectOk(released);
+      expect(
+        h.server.runtime.db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(ticket),
+      ).toEqual({ status: 'done' });
+      const statuses = ticketStatuses(ticket);
+      expect(statuses.filter((status) => status === 'done')).toHaveLength(1);
+      expect(statuses.slice(statuses.indexOf('done'))).toEqual(['done']);
+      expect(
+        h.server.runtime.db.sqlite.prepare('SELECT state FROM runs WHERE id = ?').get(runId),
+      ).toEqual({ state: 'interrupted' });
+    } finally {
+      await other.close();
+    }
+  });
+
+  it('advances Ready to Done when the merge arrives after release_lead', async () => {
+    const { ticket, runId, other } = await releaseMergePair();
+    try {
+      expectOk(
+        await h.call('release_lead', { id: ticket, run_id: runId, reason: 'Handing over' }, h.b),
+      );
+      expect(
+        h.server.runtime.db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(ticket),
+      ).toEqual({ status: 'ready' });
+      ingestMerged(other, ticket, 277);
+      expect(
+        h.server.runtime.db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(ticket),
+      ).toEqual({ status: 'done' });
+      expect(ticketStatuses(ticket)).toEqual(['progress', 'ready', 'done']);
     } finally {
       await other.close();
     }

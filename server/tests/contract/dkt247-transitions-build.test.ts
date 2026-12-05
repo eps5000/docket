@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 import { FACT_NAMES, type FactName } from '@docket/shared';
 import { evaluateFacts } from '../../src/domain/workflow/engine.js';
-import { computeFacts } from '../../src/domain/workflow/facts.js';
+import { computeFacts, pageTicketFacts } from '../../src/domain/workflow/facts.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
@@ -168,6 +168,83 @@ describe('DKT-266 Build writer', () => {
     expect((fact() as Record<string, boolean>).no_undecided_human_review).toBe(false);
     sql().prepare("UPDATE hr_items SET state = 'approved' WHERE id = 'hr_build'").run();
     expect((fact() as Record<string, boolean>).no_undecided_human_review).toBe(true);
+  });
+
+  it.each([
+    { name: 'zero checks', checks: [], evidenced: false },
+    { name: 'a todo check', checks: [{ state: 'todo', evidence: null }], evidenced: false },
+    {
+      name: 'only a reasoned skipped check',
+      checks: [{ state: 'skipped', evidence: 'Not applicable to this build' }],
+      evidenced: false,
+    },
+    {
+      name: 'a pass and a reasoned skip',
+      checks: [
+        { state: 'pass', evidence: 'Exact merged head verified' },
+        { state: 'skipped', evidence: 'Not applicable to this build' },
+      ],
+      evidenced: true,
+    },
+    {
+      name: 'a pass and an unreasoned skip',
+      checks: [
+        { state: 'pass', evidence: 'Exact merged head verified' },
+        { state: 'skipped', evidence: null },
+      ],
+      evidenced: false,
+    },
+  ])('requires acceptance evidence with $name before Done', async ({ checks, evidenced }) => {
+    const { ticket } = await readyBuild();
+    expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b));
+    const at = h.server.runtime.clock().toISOString();
+    for (const [position, check] of checks.entries())
+      sql()
+        .prepare(
+          `INSERT INTO agent_checks
+        (id,item_id,position,text,state,evidence,added_by,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,'builder',?,?)`,
+        )
+        .run(
+          `chk_build_${position}`,
+          ticket,
+          position,
+          `Check ${position}`,
+          check.state,
+          check.evidence,
+          at,
+          at,
+        );
+    sql()
+      .prepare(
+        `INSERT INTO github_prs
+      (id,repo,number,title,head_branch,state,ci,opened_at,remote_updated_at,created_at,updated_at)
+      VALUES ('example/repo#275','example/repo',275,'Build PR','dkt-266','merged','passed',?,?,?,?)`,
+      )
+      .run(at, at, at, at);
+    sql()
+      .prepare(
+        "INSERT INTO github_pr_links (id,pr_id,item_id,kind,created_at,updated_at) VALUES ('prlink275','example/repo#275',?,'primary',?,?)",
+      )
+      .run(ticket, at, at);
+    const db = h.server.runtime.db;
+    expect(computeFacts(db, ticket, at).agent_checks_evidenced).toBe(evidenced);
+    expect(pageTicketFacts(db, [ticket]).get(ticket)?.facts.agent_checks_evidenced).toBe(evidenced);
+    h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'merged check gate', args: {} },
+      (w) => {
+        const seq = w.event({
+          type: 'item.updated',
+          summary: 'Merge arrived',
+          item_id: ticket,
+          project_key: 'RCP',
+        });
+        applyTransitions(w, [ticket], { event_seq: seq }, w.now, h.server.runtime.config);
+      },
+    );
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: evidenced ? 'done' : 'progress',
+    });
   });
 
   it('moves to Done in the check write after observed merge and evidenced checks', async () => {

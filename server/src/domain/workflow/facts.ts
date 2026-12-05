@@ -52,8 +52,10 @@ export function pageTicketFacts(
        WHERE l.item_id = i.id AND l.kind = 'primary'
        ORDER BY p.remote_updated_at DESC, p.number DESC LIMIT 1) AS pr_state,
       EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id) AS has_hr,
-      NOT EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id
-        AND (c.state != 'pass' OR c.evidence IS NULL OR trim(c.evidence) = '')) AS checks_evidenced,
+      EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id
+        AND c.state = 'pass' AND c.evidence IS NOT NULL AND trim(c.evidence) <> '')
+      AND NOT EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id
+        AND (c.state NOT IN ('pass', 'skipped') OR c.evidence IS NULL OR trim(c.evidence) = '')) AS checks_evidenced,
       NOT EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id
         AND h.state IN ('declared', 'ready')) AS no_undecided_review,
       EXISTS (SELECT 1 FROM workflow_shadow_mismatches m WHERE m.item_id = i.id) AS has_problem
@@ -303,11 +305,17 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.pr_open = pr?.state === 'open';
     facts.pr_merged = pr?.state === 'merged';
     facts.reached_review_env = reviewEnvFor(db, item.project_key) === 'merge' && facts.pr_merged;
-    facts.agent_checks_evidenced = !db.sqlite
-      .prepare(
-        "SELECT 1 FROM agent_checks WHERE item_id = ? AND (state != 'pass' OR evidence IS NULL OR trim(evidence) = '') LIMIT 1",
-      )
-      .get(itemId);
+    facts.agent_checks_evidenced =
+      !!db.sqlite
+        .prepare(
+          "SELECT 1 FROM agent_checks WHERE item_id = ? AND state = 'pass' AND evidence IS NOT NULL AND trim(evidence) <> '' LIMIT 1",
+        )
+        .get(itemId) &&
+      !db.sqlite
+        .prepare(
+          "SELECT 1 FROM agent_checks WHERE item_id = ? AND (state NOT IN ('pass', 'skipped') OR evidence IS NULL OR trim(evidence) = '') LIMIT 1",
+        )
+        .get(itemId);
     facts.no_undecided_human_review = !db.sqlite
       .prepare(
         "SELECT 1 FROM hr_items WHERE item_id = ? AND state IN ('declared', 'ready') LIMIT 1",
