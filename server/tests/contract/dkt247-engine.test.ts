@@ -205,6 +205,49 @@ describe('DKT-247 read-only workflow engine', () => {
     );
   });
 
+  it('follows the epic owner and the first open blocker owner', async () => {
+    const epic = (
+      expectOk(
+        await h.call('create_item', { project: 'RCP', type: 'Epic', title: 'Parent workflow' }),
+      ).structured.item as { id: string }
+    ).id;
+    const db = h.server.runtime.db;
+    const now = h.server.runtime.clock().toISOString();
+    db.sqlite.prepare("UPDATE items SET status = 'planning' WHERE id = ?").run(epic);
+    const shaped = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          epic,
+          type: 'Implementation',
+          title: 'Shaped child',
+          outcome_md: 'One result.',
+          acceptance: ['It works.'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const before = evaluate(db, shaped, now, { config: h.server.runtime.config });
+    expect([before.substatus, before.next_owner]).toEqual(['shaped', 'planner']);
+    const blocker = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Implementation',
+          title: 'Unshaped blocker',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    db.sqlite.prepare("UPDATE items SET status = 'ready' WHERE id IN (?, ?)").run(epic, shaped);
+    db.sqlite
+      .prepare(
+        "INSERT INTO links (id, from_id, to_id, type, created_by, created_at, updated_at) VALUES ('lnk_dyn_block', ?, ?, 'blocks', 'test', ?, ?)",
+      )
+      .run(blocker, shaped, now, now);
+    const waiting = evaluate(db, shaped, now, { config: h.server.runtime.config });
+    expect([waiting.substatus, waiting.next_owner]).toEqual(['waiting_on_dependency', 'producer']);
+  });
+
   it('uses indexed item and event reads while evaluating an item', async () => {
     const db = h.server.runtime.db.sqlite;
     const original = db.prepare.bind(db);

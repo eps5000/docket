@@ -57,6 +57,16 @@ describe('DKT-247 shadow comparison', () => {
     const now = h.server.runtime.clock().toISOString();
     const state = evaluate(db, id, now, { config: h.server.runtime.config });
     expect(shadowCompare(db, id, now, state, { config: h.server.runtime.config })).toBeNull();
+    db.sqlite.prepare("UPDATE items SET status = 'planning' WHERE id = ?").run(id);
+    expect(
+      shadowCompare(
+        db,
+        id,
+        now,
+        { ...state, substatus: 'clarify' },
+        { config: h.server.runtime.config },
+      ),
+    ).toBeNull();
   });
 
   it('compares the legacy epic-start and release gates when not grandfathered', async () => {

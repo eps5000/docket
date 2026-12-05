@@ -36,6 +36,7 @@ export function shadowCompare(
         !!db.sqlite
           .prepare('SELECT 1 FROM workflow_grandfathered WHERE epic_id = ?')
           .get(item.epic_id);
+  if (grandfathered) return null;
   if (item.type === 'Epic' && item.status === 'planning') {
     const planning = planningSubstatusOf(db, item);
     if (planning) {
@@ -44,7 +45,6 @@ export function shadowCompare(
         return { field: 'planning_substatus', legacy: mapped, engine: state.substatus };
     }
   }
-  if (grandfathered) return null;
   if (item.type === 'Epic' && item.status === 'ready') {
     let legacy = 'claimable';
     try {
