@@ -456,13 +456,25 @@
                     },
                     "disagrees": {
                       "type": "boolean"
+                    },
+                    "grandfathered": {
+                      "type": "boolean"
+                    },
+                    "planning_historical": {
+                      "type": "boolean"
+                    },
+                    "planning_legacy": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "owner_waits",
                     "problems",
                     "pinned",
-                    "disagrees"
+                    "disagrees",
+                    "grandfathered",
+                    "planning_historical",
+                    "planning_legacy"
                   ],
                   "additionalProperties": false
                 },
@@ -938,13 +950,25 @@
                   },
                   "disagrees": {
                     "type": "boolean"
+                  },
+                  "grandfathered": {
+                    "type": "boolean"
+                  },
+                  "planning_historical": {
+                    "type": "boolean"
+                  },
+                  "planning_legacy": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "owner_waits",
                   "problems",
                   "pinned",
-                  "disagrees"
+                  "disagrees",
+                  "grandfathered",
+                  "planning_historical",
+                  "planning_legacy"
                 ],
                 "additionalProperties": false
               },
@@ -3321,13 +3345,25 @@
               },
               "disagrees": {
                 "type": "boolean"
+              },
+              "grandfathered": {
+                "type": "boolean"
+              },
+              "planning_historical": {
+                "type": "boolean"
+              },
+              "planning_legacy": {
+                "type": "boolean"
               }
             },
             "required": [
               "owner_waits",
               "problems",
               "pinned",
-              "disagrees"
+              "disagrees",
+              "grandfathered",
+              "planning_historical",
+              "planning_legacy"
             ],
             "additionalProperties": false
           },
@@ -5539,13 +5575,25 @@
                   },
                   "disagrees": {
                     "type": "boolean"
+                  },
+                  "grandfathered": {
+                    "type": "boolean"
+                  },
+                  "planning_historical": {
+                    "type": "boolean"
+                  },
+                  "planning_legacy": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "owner_waits",
                   "problems",
                   "pinned",
-                  "disagrees"
+                  "disagrees",
+                  "grandfathered",
+                  "planning_historical",
+                  "planning_legacy"
                 ],
                 "additionalProperties": false
               },
@@ -6060,13 +6108,25 @@
               },
               "disagrees": {
                 "type": "boolean"
+              },
+              "grandfathered": {
+                "type": "boolean"
+              },
+              "planning_historical": {
+                "type": "boolean"
+              },
+              "planning_legacy": {
+                "type": "boolean"
               }
             },
             "required": [
               "owner_waits",
               "problems",
               "pinned",
-              "disagrees"
+              "disagrees",
+              "grandfathered",
+              "planning_historical",
+              "planning_legacy"
             ],
             "additionalProperties": false
           },
@@ -7606,13 +7666,25 @@
                         },
                         "disagrees": {
                           "type": "boolean"
+                        },
+                        "grandfathered": {
+                          "type": "boolean"
+                        },
+                        "planning_historical": {
+                          "type": "boolean"
+                        },
+                        "planning_legacy": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "owner_waits",
                         "problems",
                         "pinned",
-                        "disagrees"
+                        "disagrees",
+                        "grandfathered",
+                        "planning_historical",
+                        "planning_legacy"
                       ],
                       "additionalProperties": false
                     },
@@ -8348,13 +8420,25 @@
                   },
                   "disagrees": {
                     "type": "boolean"
+                  },
+                  "grandfathered": {
+                    "type": "boolean"
+                  },
+                  "planning_historical": {
+                    "type": "boolean"
+                  },
+                  "planning_legacy": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "owner_waits",
                   "problems",
                   "pinned",
-                  "disagrees"
+                  "disagrees",
+                  "grandfathered",
+                  "planning_historical",
+                  "planning_legacy"
                 ],
                 "additionalProperties": false
               },
@@ -8817,13 +8901,25 @@
                   },
                   "disagrees": {
                     "type": "boolean"
+                  },
+                  "grandfathered": {
+                    "type": "boolean"
+                  },
+                  "planning_historical": {
+                    "type": "boolean"
+                  },
+                  "planning_legacy": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "owner_waits",
                   "problems",
                   "pinned",
-                  "disagrees"
+                  "disagrees",
+                  "grandfathered",
+                  "planning_historical",
+                  "planning_legacy"
                 ],
                 "additionalProperties": false
               },
@@ -9286,13 +9382,25 @@
                   },
                   "disagrees": {
                     "type": "boolean"
+                  },
+                  "grandfathered": {
+                    "type": "boolean"
+                  },
+                  "planning_historical": {
+                    "type": "boolean"
+                  },
+                  "planning_legacy": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "owner_waits",
                   "problems",
                   "pinned",
-                  "disagrees"
+                  "disagrees",
+                  "grandfathered",
+                  "planning_historical",
+                  "planning_legacy"
                 ],
                 "additionalProperties": false
               },
@@ -9906,13 +10014,25 @@
                   },
                   "disagrees": {
                     "type": "boolean"
+                  },
+                  "grandfathered": {
+                    "type": "boolean"
+                  },
+                  "planning_historical": {
+                    "type": "boolean"
+                  },
+                  "planning_legacy": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "owner_waits",
                   "problems",
                   "pinned",
-                  "disagrees"
+                  "disagrees",
+                  "grandfathered",
+                  "planning_historical",
+                  "planning_legacy"
                 ],
                 "additionalProperties": false
               },
@@ -10386,13 +10506,25 @@
                   },
                   "disagrees": {
                     "type": "boolean"
+                  },
+                  "grandfathered": {
+                    "type": "boolean"
+                  },
+                  "planning_historical": {
+                    "type": "boolean"
+                  },
+                  "planning_legacy": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "owner_waits",
                   "problems",
                   "pinned",
-                  "disagrees"
+                  "disagrees",
+                  "grandfathered",
+                  "planning_historical",
+                  "planning_legacy"
                 ],
                 "additionalProperties": false
               },
@@ -12434,13 +12566,25 @@
                   },
                   "disagrees": {
                     "type": "boolean"
+                  },
+                  "grandfathered": {
+                    "type": "boolean"
+                  },
+                  "planning_historical": {
+                    "type": "boolean"
+                  },
+                  "planning_legacy": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "owner_waits",
                   "problems",
                   "pinned",
-                  "disagrees"
+                  "disagrees",
+                  "grandfathered",
+                  "planning_historical",
+                  "planning_legacy"
                 ],
                 "additionalProperties": false
               },
@@ -14315,13 +14459,25 @@
                         },
                         "disagrees": {
                           "type": "boolean"
+                        },
+                        "grandfathered": {
+                          "type": "boolean"
+                        },
+                        "planning_historical": {
+                          "type": "boolean"
+                        },
+                        "planning_legacy": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "owner_waits",
                         "problems",
                         "pinned",
-                        "disagrees"
+                        "disagrees",
+                        "grandfathered",
+                        "planning_historical",
+                        "planning_legacy"
                       ],
                       "additionalProperties": false
                     },
@@ -15639,13 +15795,25 @@
                         },
                         "disagrees": {
                           "type": "boolean"
+                        },
+                        "grandfathered": {
+                          "type": "boolean"
+                        },
+                        "planning_historical": {
+                          "type": "boolean"
+                        },
+                        "planning_legacy": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "owner_waits",
                         "problems",
                         "pinned",
-                        "disagrees"
+                        "disagrees",
+                        "grandfathered",
+                        "planning_historical",
+                        "planning_legacy"
                       ],
                       "additionalProperties": false
                     },
@@ -16865,13 +17033,25 @@
                         },
                         "disagrees": {
                           "type": "boolean"
+                        },
+                        "grandfathered": {
+                          "type": "boolean"
+                        },
+                        "planning_historical": {
+                          "type": "boolean"
+                        },
+                        "planning_legacy": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "owner_waits",
                         "problems",
                         "pinned",
-                        "disagrees"
+                        "disagrees",
+                        "grandfathered",
+                        "planning_historical",
+                        "planning_legacy"
                       ],
                       "additionalProperties": false
                     },

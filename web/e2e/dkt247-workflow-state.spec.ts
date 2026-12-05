@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { expectAxeClean, unlock, useSeededContainer } from './fixtures';
 import { setTheme, type ThemeName } from './fixtures/axe';
-import { FACT_NAMES } from '@docket/shared';
+import { FACT_NAMES } from '../../shared/src/workflow/facts';
 
 useSeededContainer();
 
