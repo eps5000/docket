@@ -201,7 +201,7 @@ for (const size of SIZES) {
     await noOverflow();
     await shots(page, `queued-item-${size.name}`);
 
-    await page.goto('/items/RCP-1');
+    await page.goto('/items/RCP-1?tab=details');
     await expect(page.locator('[data-ticket="RCP-16"] [data-wait]')).toBeVisible();
     await expectAxeClean(page, `Epic tickets at ${size.name}`);
     await shots(page, `queued-epic-${size.name}`);

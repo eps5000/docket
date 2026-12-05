@@ -349,7 +349,7 @@ test.describe.serial('US11 recovery', () => {
     );
 
     // The epic's Tickets list uses the same pieces.
-    await page.goto('/items/RCP-1');
+    await page.goto('/items/RCP-1?tab=details');
     await expect(page.locator('[data-ticket="RCP-17"] .runline .rl')).toHaveText(
       /^parked\s· waiting on the coordinator\s· claude · orca-w3$/,
     );

@@ -1,4 +1,5 @@
 import {
+  BLOCKING_FACT_LABELS,
   DOCKET_DEFAULT,
   type FactExpr,
   type NextActionRule,
@@ -98,9 +99,20 @@ export function evaluateFacts(
   const next_action =
     action
       ?.replaceAll('{id}', id)
-      .replaceAll('{blocking}', blocking.length ? blocking.join(', ') : 'no blocking facts') ??
-    null;
+      .replaceAll(
+        '{blocking}',
+        blocking.length
+          ? blocking.map((fact) => BLOCKING_FACT_LABELS[fact]).join(', ')
+          : 'no blocking facts',
+      ) ?? null;
   const disagrees = step.status !== storedStatus;
+  const pastPlanning =
+    step.phase === 'build' ||
+    step.phase === 'release' ||
+    (step.phase === 'closed' &&
+      (facts.planning_set_submitted ||
+        facts.any_build_ticket_claimed ||
+        facts.release_packet_sent));
   return {
     phase: step.phase,
     status: step.status,
@@ -113,6 +125,11 @@ export function evaluateFacts(
       problems: opts.problems ?? 0,
       pinned: facts.owner_pin,
       disagrees,
+      grandfathered: type === 'Epic' && facts.grandfathered,
+      planning_historical:
+        type === 'Epic' && storedStatus !== 'planning' && (facts.grandfathered || pastPlanning),
+      planning_legacy:
+        type === 'Epic' && (facts.grandfathered || (pastPlanning && !facts.planning_set_submitted)),
     },
     definition: { id: definition.id, version: definition.version },
     token: '',

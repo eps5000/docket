@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DOCKET_DEFAULT, FACT_NAMES } from '../src/workflow/index.js';
+import { BLOCKING_FACT_LABELS, DOCKET_DEFAULT, FACT_NAMES } from '../src/workflow/index.js';
 import type { FactExpr, FactName } from '../src/workflow/index.js';
 
 const epicRows = [
@@ -71,6 +71,14 @@ function matches(expr: FactExpr, facts: ReadonlySet<FactName>): boolean {
 }
 
 describe('Docket default workflow definition', () => {
+  it('has plain-language blocker labels for every workflow fact', () => {
+    expect(Object.keys(BLOCKING_FACT_LABELS).sort()).toEqual([...FACT_NAMES].sort());
+    for (const name of FACT_NAMES) {
+      const label = BLOCKING_FACT_LABELS[name];
+      expect(label).toBeTruthy();
+      for (const raw of FACT_NAMES) expect(label).not.toContain(raw);
+    }
+  });
   it('lists the exact epic, Build ticket and standalone rows with their stored statuses', () => {
     expect(
       DOCKET_DEFAULT.epic.map(({ substatus, status }) => [substatus, status]).reverse(),
