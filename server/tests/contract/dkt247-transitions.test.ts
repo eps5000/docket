@@ -261,6 +261,41 @@ describe('DKT-260 planning writer', () => {
     });
   });
 
+  it('keeps an in-flight epic at its existing phase floor', async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning' } });
+    const epic = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'Grandfathered epic',
+          status: 'planning',
+          outcome_md: 'Already building.',
+          acceptance: ['Build remains open.'],
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    db().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
+    h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'test in-flight event', args: {} },
+      (w) => {
+        const seq = w.event({
+          type: 'note.added',
+          summary: 'Existing build activity',
+          item_id: epic,
+          project_key: 'RCP',
+        });
+        expect(
+          applyTransitions(w, [epic], { event_seq: seq }, w.now, h.server.runtime.config).moved,
+        ).toEqual([]);
+      },
+    );
+    expect(db().prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
+      status: 'progress',
+    });
+  });
+
   it('moves a verified epic and all Build tickets to Ready in the readiness transaction', async () => {
     await h.close();
     h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning' } });
