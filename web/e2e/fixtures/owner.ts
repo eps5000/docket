@@ -40,6 +40,28 @@ export async function ownerReady(...ids: string[]): Promise<void> {
   }
 }
 
+/** Release an explicit owner status override so the workflow engine can advance it. */
+export async function ownerClearStatusPin(...ids: string[]): Promise<void> {
+  const api = await request.newContext({ baseURL });
+  try {
+    if (PROTECTED) {
+      const res = await api.post('/api/session/unlock', { data: { key: ownerKey() } });
+      expect(res.status(), await res.text()).toBe(200);
+    }
+    const boot = await api.get('/api/bootstrap');
+    const name = boot.headers()['x-docket-csrf-cookie'] ?? 'docket_csrf';
+    const csrf = (await api.storageState()).cookies.find((c) => c.name === name)?.value;
+    for (const id of ids) {
+      const res = await api.delete(`/api/items/${id}/status-pin`, {
+        headers: { 'x-docket-csrf': csrf ?? '', origin: baseURL },
+      });
+      expect(res.status(), `clear ${id}'s status pin: ${await res.text()}`).toBe(200);
+    }
+  } finally {
+    await api.dispose();
+  }
+}
+
 /** Answer an agent's question through the real owner route. */
 export async function ownerAnswer(
   itemId: string,

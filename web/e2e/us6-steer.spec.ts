@@ -30,6 +30,7 @@ import {
   useSeededContainer,
 } from './fixtures/index';
 import type { McpAgent } from './fixtures/mcp';
+import { ownerClearStatusPin, ownerReady } from './fixtures/owner';
 
 useSeededContainer();
 
@@ -270,29 +271,38 @@ test.describe('Lead and runs', () => {
   test('after a failed run: its error output, then Return to Ready', async ({
     ownerPage: page,
   }) => {
-    const claim = await ok(codex, 'claim_lead', { id: 'DOC-5', agent_label: 'e2e-w2' });
+    const created = await ok(codex, 'create_item', {
+      project: 'DOC',
+      type: 'Task',
+      title: 'Synthetic docs search recovery',
+      status: 'planning',
+      outcome_md: 'Return complete search results.',
+      acceptance: ['The docs search returns every expected row.'],
+      shared: 'none',
+    });
+    const id = (created.structured.item as { id: string }).id;
+    await ownerReady(id);
+    await ownerClearStatusPin(id);
+    const claim = await ok(codex, 'claim_lead', { id, agent_label: 'e2e-w2' });
     await ok(codex, 'finish_run', {
       run_id: claim.structured.run_id,
       result: 'failed',
       summary: 'The docs search test fails.',
       error: 'AssertionError: expected 3 rows, got 2\n    at search.test.ts:41',
     });
-    await openTab(page, 'DOC-5', 'Activity');
+    await openTab(page, id, 'Activity');
     const runs = section(page, 'runs');
     await expect(runs.locator('pre.err')).toContainText('AssertionError: expected 3 rows, got 2');
-    await expect(runs).toContainText(
-      'This service never launches agents. A connected agent picks it up next.',
-    );
     await expectAxeClean(page, 'failed run', { include: 'section[data-section="runs"]' });
     await runs.getByRole('button', { name: 'Return to Ready' }).click();
     await expect(
-      toast(page, 'DOC-5 is back in Ready. A connected agent picks it up next.'),
+      toast(page, `${id} is back in Ready. A connected agent picks it up next.`),
     ).toBeVisible();
     await expect(page.locator('.tk-head .st-ready')).toBeVisible();
     await expect(runs.getByRole('button', { name: 'Return to Ready' })).toHaveCount(0);
     // Startable again.
     const ready = await ok(codex, 'search_items', { project: 'DOC', filter: 'ready_to_start' });
-    expect((ready.structured.items as { id: string }[]).map((i) => i.id)).toContain('DOC-5');
+    expect((ready.structured.items as { id: string }[]).map((i) => i.id)).toContain(id);
   });
 });
 

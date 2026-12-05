@@ -73,6 +73,49 @@ async function readyBuild() {
 }
 
 describe('DKT-266 Build writer', () => {
+  it('keeps failed standalone work in progress for owner recovery, and releases a lead to Ready', async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
+    const makeReady = async (title: string) => {
+      const item = expectOk(
+        await h.call('create_item', {
+          project: 'DOC',
+          type: 'Task',
+          title,
+          status: 'planning',
+          outcome_md: 'Search the index.',
+          acceptance: ['Results are complete.'],
+        }),
+      );
+      return item;
+    };
+    const failed = await makeReady('Failed index search');
+    const failedId = (failed.structured.item as { id: string }).id;
+    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(failedId);
+    const failedRun = expectOk(await h.call('claim_lead', { id: failedId })).structured.run_id;
+    expectOk(
+      await h.call('finish_run', {
+        run_id: failedRun,
+        result: 'failed',
+        summary: 'Index test failed.',
+        error: 'Expected three results.',
+      }),
+    );
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(failedId)).toMatchObject({
+      status: 'progress',
+    });
+
+    const released = await makeReady('Released index search');
+    const releasedId = (released.structured.item as { id: string }).id;
+    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(releasedId);
+    const releasedRun = expectOk(await h.call('claim_lead', { id: releasedId })).structured.run_id;
+    expectOk(
+      await h.call('release_lead', { id: releasedId, run_id: releasedRun, reason: 'Hand back.' }),
+    );
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(releasedId)).toMatchObject({
+      status: 'ready',
+    });
+  });
   it('keeps a Ready claim without an engine transition when the flag is empty', async () => {
     await h.close();
     h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });

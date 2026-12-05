@@ -238,6 +238,7 @@ export function pageTicketFacts(
     facts.item_done = row.status === 'done';
     facts.owner_pin = row.status_pin !== null;
     facts.lead_active = row.lead_state !== null;
+    facts.work_in_progress = row.status === 'progress';
     facts.run_parked = row.lead_state === 'parked';
     facts.owner_question_open = row.owner_waits > 0;
     const blockerId = blockerByItem.get(row.id);
@@ -357,6 +358,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
   facts.owner_pin = !!item.status_pin;
   const lead = activeLead(db, itemId);
   facts.lead_active = !!lead;
+  facts.work_in_progress = item.status === 'progress';
   facts.run_parked = lead?.state === 'parked';
   facts.owner_question_open = !!db.sqlite
     .prepare(

@@ -100,8 +100,7 @@ import {
   recordExit,
 } from './exit-reports.js';
 import { addReportedBranch } from './radar.js';
-import { applyTransitions } from './workflow/transitions.js';
-import { manualStatusMove } from './workflow/transitions.js';
+import { applyTransitions, manualStatusMove } from './workflow/transitions.js';
 import {
   producerHold,
   namesCoordinator,
@@ -1181,9 +1180,17 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       }
       if (handoff) w.update('items', item.id, {});
       else if (item.status === 'progress') {
-        if (deps.config.engineWrites.includes('build'))
-          applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
-        else moveItem(w, item.id, item.project_key, 'progress', 'ready', 'lead released');
+        if (deps.config.engineWrites.includes('build')) {
+          const inverse = manualStatusMove(w, item.id, 'ready');
+          w.event({
+            type: 'item.status_changed',
+            summary: `${item.id} moved from progress to ready: lead released`,
+            item_id: item.id,
+            project_key: item.project_key,
+            data: { status: { old: 'progress', new: 'ready' }, run_id: run.id },
+            inverse: [inverse],
+          });
+        } else moveItem(w, item.id, item.project_key, 'progress', 'ready', 'lead released');
       } else w.update('items', item.id, {});
       return summary(w, item.id);
     },
@@ -1860,8 +1867,20 @@ export function createRunsService(deps: ServiceDeps): RunsService {
             data: { run_id: run.id, end_reason: 'producer_hold_expired' },
             objects: [{ kind: 'run', id: run.id }],
           });
-          const { moved } = applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
-          if (moved.some((move) => move.to === 'ready')) returned.push(item.id);
+          const inverse = manualStatusMove(w, item.id, 'ready');
+          w.event({
+            type: 'item.status_changed',
+            summary: `Workflow moved ${item.id} from progress to ready after its producer hold expired`,
+            item_id: item.id,
+            project_key: item.project_key,
+            data: {
+              status: { old: 'progress', new: 'ready' },
+              engine: true,
+              cause_event_seq: seq,
+            },
+            inverse: [inverse],
+          });
+          returned.push(item.id);
         } else {
           moveItem(
             w,

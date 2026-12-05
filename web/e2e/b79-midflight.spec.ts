@@ -27,7 +27,7 @@ import {
   test,
   useSeededContainer,
 } from './fixtures/index';
-import { ownerApprovePlanning, ownerReady } from './fixtures/owner';
+import { ownerApprovePlanning, ownerClearStatusPin, ownerReady } from './fixtures/owner';
 import type { McpAgent } from './fixtures/mcp';
 
 useSeededContainer();
@@ -128,6 +128,7 @@ test('a bug and a story added mid-flight are untriaged in the digest, marked eve
     outcome_md: 'Queue offline changes for later sync.',
     acceptance: ['An offline change enters the sync queue.'],
   });
+  await ownerClearStatusPin(first);
   const verifier = await ok(worker, 'start_run', {
     id: epic,
     parent_run_id: lead.run_id,
@@ -146,6 +147,7 @@ test('a bug and a story added mid-flight are untriaged in the digest, marked eve
     summary: 'Synthetic planning verification complete.',
   });
   await ownerReady(epic);
+  await ownerClearStatusPin(epic);
   await ok(worker, 'claim_lead', { id: first, agent_label: 'e2e-worker' });
   await new Promise((resolve) => setTimeout(resolve, 50));
   const bug = await create('Bug', 'Synthetic crash when the queue is empty', { epic });
@@ -201,9 +203,17 @@ test('a bug and a story added mid-flight are untriaged in the digest, marked eve
   }
 
   // Triaged: the bug to Ready here, the story out of the epic. The digest lets go.
-  await ok(producer, 'set_status', { id: bug, status: 'planning' });
+  await ok(producer, 'update_item', {
+    id: bug,
+    expected_version: (
+      (await ok(producer, 'get_item', { id: bug, view: 'summary' })).item as { version: number }
+    ).version,
+    outcome_md: 'Fix the empty queue crash.',
+    acceptance: ['An empty queue does not crash.'],
+    midflight_reason: 'defect',
+    midflight_note: 'The new queue implementation crashes on an empty input.',
+  });
   await ok(producer, 'declare_shared_changes', { id: bug, none: true });
-  await ownerReady(bug); // with no notes, the owner readies the triaged bug
   const v = (
     (await ok(producer, 'get_item', { id: story, view: 'summary' })).item as {
       version: number;

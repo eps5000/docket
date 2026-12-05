@@ -181,7 +181,7 @@ test("a story added mid-epic is Needs shaping everywhere; the owner's Move to Re
   await ok(planner, 'declare_shared_changes', { id, none: true });
   // DKT-60 FR-303: with no Workflow notes the planner's move is refused, and the owner readies it.
   const refused = await planner.call('set_status', { id, status: 'ready' });
-  expect(refused.structured).toMatchObject({ code: 'ready_owner_only' });
+  expect(refused.structured).toMatchObject({ code: 'engine_owned' });
   await ownerReady(id);
   await page.reload();
   await expect(page.locator('[data-section="header"] .chip.st-ready')).toBeVisible();

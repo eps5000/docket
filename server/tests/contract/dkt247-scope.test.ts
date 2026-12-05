@@ -167,6 +167,25 @@ async function ownerDeleteProject() {
 }
 
 describe('DKT-261 mid-build scope', () => {
+  it('reconciles a mid-flight Bug when its final shared declaration completes shaping', async () => {
+    const id = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Bug',
+          title: 'Queue crashes when empty',
+          epic: 'RCP-1',
+          outcome_md: 'Keep the queue running.',
+          acceptance: ['An empty queue does not crash.'],
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    expect(status(id)).toBe('inbox');
+    await triage(id);
+    expect(status(id)).toBe('inbox');
+    expectOk(await h.call('declare_shared_changes', { id, none: true }));
+    expect(status(id)).toBe('ready');
+  });
   it('ships guidance for each reason and the ordered owner tie-break', () => {
     expect(Object.keys(SCOPE_REASONS)).toEqual([
       'letter',

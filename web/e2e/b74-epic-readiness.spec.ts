@@ -17,7 +17,7 @@ import {
   test,
   useSeededContainer,
 } from './fixtures/index';
-import { ownerApprovePlanning, ownerReady } from './fixtures/owner';
+import { ownerApprovePlanning, ownerClearStatusPin, ownerReady } from './fixtures/owner';
 import type { McpAgent } from './fixtures/mcp';
 
 useSeededContainer();
@@ -67,9 +67,9 @@ const create = async (type: string, title: string, extra: Record<string, unknown
 };
 const versionOf = async (id: string) =>
   ((await ok('get_item', { id, view: 'summary' })).item as { version: number }).version;
-const gapped = async (title: string, epic: string) => {
+const gapped = async (title: string, epic?: string) => {
   const id = await create('Task', title, {
-    epic,
+    ...(epic ? { epic } : {}),
     outcome_md: 'Show the retry setting and its state.',
     acceptance: ['The retry setting is visible.'],
   });
@@ -133,6 +133,7 @@ async function readyEpic(epic: string, tickets: string[]) {
     reason: 'Synthetic planning complete.',
   });
   await ownerReady(epic);
+  await ownerClearStatusPin(epic);
 }
 
 /** A Ready epic gains a Planning ticket with known gaps and two Inbox ideas. */
@@ -145,34 +146,32 @@ async function seedEpic() {
   });
   await ok('declare_shared_changes', { id: foundation, none: true });
   await ownerReady(foundation);
+  await ownerClearStatusPin(foundation);
   await readyEpic(epic, [foundation]);
   const later = await create('Task', 'Synthetic polish pass', { epic, status: 'inbox' });
   const shaped = await gapped('Synthetic retry settings', epic);
   const idea = await create('Task', 'Synthetic later idea', { epic, status: 'inbox' });
-  return { epic, later, shaped, idea };
+  return { epic, foundation, later, shaped, idea };
 }
 
 test('the sample refuses Design work under its Planning pantry epic', async () => {
   // RCP-25 is a Ready Design ticket in the shipped sample; its parent RCP-2 is Planning.
-  for (const [tool, args] of [
-    ['claim_lead', { id: 'RCP-25', agent_label: 'e2e-worker' }],
-    ['set_status', { id: 'RCP-25', status: 'progress' }],
-  ] as const) {
-    const refused = await agent.call(tool, args);
-    expect(refused.isError).toBe(true);
-    expect(refused.structured).toMatchObject({
-      code: 'epic_not_ready',
-      details: { epic: 'RCP-2', epic_status: 'planning', ticket_type: 'Design' },
-    });
-    expect(refused.text).toContain('Start planning');
-    expect(refused.text).toContain('epic run');
-  }
+  const claim = await agent.call('claim_lead', { id: 'RCP-25', agent_label: 'e2e-worker' });
+  expect(claim.isError).toBe(true);
+  expect(claim.structured).toMatchObject({
+    code: 'epic_not_ready',
+    details: { epic: 'RCP-2', epic_status: 'planning', ticket_type: 'Design' },
+  });
+  const move = await agent.call('set_status', { id: 'RCP-25', status: 'progress' });
+  expect(move.isError).toBe(true);
+  expect(move.structured).toMatchObject({ code: 'engine_owned' });
+  expect(move.text).toContain('Write the outcome, acceptance and shared declaration');
 });
 
 test('an epic with unshaped tickets is Not ready to start everywhere, while its producer may claim it', async ({
   ownerPage: page,
 }) => {
-  const { epic, later, shaped, idea } = await seedEpic();
+  const { epic, foundation, later, shaped, idea } = await seedEpic();
 
   for (const vp of SIZES) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
@@ -221,43 +220,29 @@ test('an epic with unshaped tickets is Not ready to start everywhere, while its 
     run_id: lead.run_id,
   });
   expect(refused.isError).toBe(true);
-  expect(refused.structured).toMatchObject({ code: 'epic_not_ready' });
-  expect(refused.text).toContain(`${shaped} (Planning)`);
-  expect(refused.text).toContain(`${idea} (Inbox)`);
-  expect(refused.text).toContain(`${later} (Inbox)`);
+  expect(refused.structured).toMatchObject({ code: 'engine_owned' });
 
   // Shaping the way forward: the idea leaves the epic, the gaps are approved.
   await ok('update_item', { id: idea, expected_version: await versionOf(idea), epic: null });
-  const asked = await agent.call('set_status', { id: shaped, status: 'ready' });
-  expect(asked.isError).toBe(true);
-  expect(asked.text).toContain(`Approve moving ${shaped} to Ready with these gaps?`);
   await page.goto(`/items/${shaped}`);
-  await page
-    .locator('[data-banner="question"]')
-    .getByRole('button', { name: /^Answer/ })
-    .click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.locator('[data-q-gaps]')).toContainText(GAPS[0]!);
-  await page.keyboard.press('Enter');
-  await expect(
-    page.locator('.toast').filter({ hasText: `Answer posted to ${shaped}. Delivery is pending.` }),
-  ).toBeVisible();
-  await expect
-    .poll(async () => (await agent.call('get_item', { id: shaped, view: 'summary' })).text)
-    .toContain('ready');
+  await page.getByRole('button', { name: 'Approve gaps and move to Ready' }).click();
 
   await ok('set_status', { id: later, status: 'planning' });
   await ok('declare_shared_changes', { id: later, none: true });
   await ownerReady(later);
   // Now every ticket is at least Ready: the epic starts.
-  await ok('set_status', { id: epic, status: 'progress', run_id: lead.run_id });
+  await ownerClearStatusPin(shaped, later);
+  await ok('claim_lead', { id: foundation, agent_label: 'e2e-worker' });
+  await expect
+    .poll(async () => (await agent.call('get_item', { id: epic, view: 'summary' })).text)
+    .toContain('progress');
 });
 
 test('known gaps on the item page: the question dialog, approval in the header, and the implementer’s view', async ({
   ownerPage: page,
 }) => {
   const epic = await create('Epic', 'Synthetic sync epic');
-  const viaPage = await gapped('Synthetic conflict banner', epic);
+  const viaPage = await gapped('Synthetic conflict banner');
   // Docket asks the owner when the agent proposes Ready.
   const asked = await agent.call('set_status', { id: viaPage, status: 'ready' });
   expect(asked.isError).toBe(true);
@@ -297,6 +282,11 @@ test('known gaps on the item page: the question dialog, approval in the header, 
   await expect(page.locator('[data-section="known-gaps"]')).toContainText('approved by you');
 
   // The implementer sees Known gaps to shape, and records how each was settled.
+  await ok('update_item', {
+    id: viaPage,
+    expected_version: await versionOf(viaPage),
+    epic,
+  });
   await readyEpic(epic, [viaPage]);
   await ok('claim_lead', { id: epic, agent_label: 'e2e-producer' });
   const claim = await ok('claim_lead', { id: viaPage, agent_label: 'e2e-worker' });
