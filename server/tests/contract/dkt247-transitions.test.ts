@@ -122,6 +122,29 @@ describe('DKT-260 planning writer', () => {
     });
   });
 
+  it('keeps an epic Inbox to Planning move with the owner request when enabled', async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning' } });
+    const epic = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'Owner request epic',
+          status: 'inbox',
+          outcome_md: 'An owner-requested outcome.',
+          acceptance: ['Planning starts on request.'],
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const result = await h.call('set_status', { id: epic, status: 'planning' });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      code: 'engine_owned',
+      details: { next_action: expect.any(String) },
+    });
+  });
+
   it('holds an owner status pin through a later transition and shows disagreement', async () => {
     await h.close();
     h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning' } });

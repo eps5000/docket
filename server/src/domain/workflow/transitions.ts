@@ -10,6 +10,7 @@ type Group = Config['engineWrites'][number];
 /** Moves the definition owns when their group is enabled. Manual cancellation,
  * a return to Planning, and standalone Ready remain available to agents. */
 export const ENGINE_OWNED: ReadonlySet<Move> = new Set<Move>([
+  'inbox->planning',
   'planning->ready',
   'ready->progress',
   'progress->review',
@@ -32,13 +33,15 @@ export function assertEngineOwnedStatusMove(
   if (w.actor.kind !== 'agent' || (item.type !== 'Epic' && !item.epic_id)) return;
   const move = `${item.status}->${to}` as Move;
   const group: Group | null =
-    to === 'ready'
+    item.type === 'Epic' && move === 'inbox->planning'
       ? 'planning'
-      : to === 'progress'
-        ? 'build'
-        : to === 'review' || to === 'done'
-          ? 'release'
-          : null;
+      : to === 'ready'
+        ? 'planning'
+        : to === 'progress'
+          ? 'build'
+          : to === 'review' || to === 'done'
+            ? 'release'
+            : null;
   if (!group || !engineWrites(config, group) || !ENGINE_OWNED.has(move)) return;
   const workflow_state = evaluate(w.db, itemId, w.now, { config });
   throw new ToolError(
