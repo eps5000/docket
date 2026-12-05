@@ -184,7 +184,7 @@ describe('DKT-247 read-only workflow engine', () => {
     ).id;
     db.sqlite
       .prepare(
-      "INSERT INTO runs (id, item_id, client, session_id, is_lead, state, last_signal_at, last_signal_kind, created_at, updated_at) VALUES ('run_golive_build', ?, 'codex', 'session_golive', 1, 'open', ?, 'report', ?, ?)",
+        "INSERT INTO runs (id, item_id, client, session_id, is_lead, state, last_signal_at, last_signal_kind, created_at, updated_at) VALUES ('run_golive_build', ?, 'codex', 'session_golive', 1, 'open', ?, 'report', ?, ?)",
       )
       .run(ticket, now, now, now);
     const after = evaluate(db, epic, now, { config: h.server.runtime.config });
