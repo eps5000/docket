@@ -1940,6 +1940,12 @@ export function createViewsService(
       ...(selfReadied.length > 0 ? { self_readied: selfReadied } : {}),
     };
     const backup = backupTroubleOf(r);
+    const planningStates = pageWorkflowStates(
+      r.db,
+      view.planning_queue.map((row) => row.id),
+      r.now,
+      deps.config,
+    );
     const routed = routeNeedsYou(
       view,
       r.db,
@@ -1947,6 +1953,8 @@ export function createViewsService(
       r.now,
       backup ? { last_success_at: backup.last_success_at, error: backup.error } : null,
       liveSessions(),
+      undefined,
+      planningStates,
     );
     const states = pageWorkflowStates(
       r.db,
@@ -1997,6 +2005,15 @@ export function createViewsService(
       resolutions: openResolutions(r.db, new Set(ids)),
     };
     const backup = backupTroubleOf(r);
+    const planningRows = rows.filter(
+      (row) => row.status === 'planning' && row.archived_at === null,
+    );
+    const planningStates = pageWorkflowStates(
+      r.db,
+      planningRows.map((row) => row.id),
+      r.now,
+      deps.config,
+    );
     return (
       routeNeedsYou(
         view,
@@ -2007,8 +2024,9 @@ export function createViewsService(
         liveSessions(),
         {
           itemIds: ids,
-          planning: rows.filter((row) => row.status === 'planning' && row.archived_at === null),
+          planning: planningRows,
         },
+        planningStates,
       ).owner_actions ?? []
     );
   }

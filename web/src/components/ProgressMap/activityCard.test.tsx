@@ -10,7 +10,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { CardActivity } from '@docket/shared';
+import type { CardActivity, WorkflowState } from '@docket/shared';
 import { MapCard } from './MapCard';
 import type { MapItem } from './layout';
 
@@ -61,6 +61,23 @@ const show = (i: MapItem) =>
   );
 
 describe('map card activity lines', () => {
+  it('names the engine substatus on hover', () => {
+    const workflow: WorkflowState = {
+      phase: 'build',
+      status: 'progress',
+      substatus: 'working',
+      next_owner: 'implementer',
+      next_action: 'Finish RCP-17',
+      blocking: [],
+      flags: { owner_waits: 0, problems: 0, pinned: false, disagrees: false },
+      definition: { id: 'docket-default', version: 2 },
+      token: 'ws1.2.RCP-17.1',
+    };
+    show(item(null, { workflow_state: workflow }));
+    expect(screen.getByRole('button', { name: /RCP-17/ }).getAttribute('title')).toContain(
+      'working',
+    );
+  });
   it('shows two lines under the status, with the live mark, and no lone run-state label', () => {
     const { container } = show(item(reading()));
     const lines = container.querySelectorAll('[data-activity-line]');

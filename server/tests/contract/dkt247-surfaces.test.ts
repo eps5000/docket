@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readContext } from '../../src/domain/contracts.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { pageWorkflowStates } from '../../src/domain/workflow/page-states.js';
-import { startHarness, type ContractHarness } from './harness.js';
+import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -115,5 +115,33 @@ describe('DKT-247 owner surfaces', () => {
       { name: 'spec.md', document_version_id: 'dv_spec1' },
       { name: 'plan.md', document_version_id: 'dv_plan2' },
     ]);
+  });
+
+  it('routes a planning epic by the engine next owner and action', async () => {
+    const id = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'Planning route fixture',
+          status: 'planning',
+          outcome_md: 'Plan the fixture.',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const needs = h.server.runtime.services.views.needsYou(read(), { scope: 'RCP' });
+    const row = [...(needs.owner_actions ?? []), ...(needs.handled_by_others ?? [])].find(
+      (item) => item.item_id === id,
+    );
+    expect(row).toBeDefined();
+    const state = row!.workflow_state!;
+    expect(state).toBeDefined();
+    if (state.next_owner === 'owner') {
+      expect(needs.owner_actions).toContainEqual(row);
+      expect((row as { action_text: string }).action_text).toBe(state.next_action);
+    } else {
+      expect(needs.handled_by_others).toContainEqual(row);
+      expect((row as { next_step: string }).next_step).toBe(state.next_action);
+    }
   });
 });

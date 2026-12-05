@@ -3,7 +3,12 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { CardActivity, EpicCard as EpicCardData, WorkItem } from '@docket/shared';
+import type {
+  CardActivity,
+  EpicCard as EpicCardData,
+  WorkItem,
+  WorkflowState,
+} from '@docket/shared';
 import { EpicCard, TicketCard } from '../../components/kit';
 import { safeGithubPrUrl, safeGithubRunUrl } from '../../components/kit/WorkActivity';
 import { ListLayout } from './ListLayout';
@@ -96,6 +101,17 @@ const epic = (over: Partial<EpicCardData> = {}): EpicCardData =>
   }) as EpicCardData;
 
 const show = (node: React.ReactNode) => render(<MemoryRouter>{node}</MemoryRouter>);
+const workflow: WorkflowState = {
+  phase: 'build',
+  status: 'progress',
+  substatus: 'working',
+  next_owner: 'implementer',
+  next_action: 'Finish DKT-41 and open a PR',
+  blocking: [],
+  flags: { owner_waits: 0, problems: 0, pinned: false, disagrees: false },
+  definition: { id: 'docket-default', version: 2 },
+  token: 'ws1.2.DKT-41.1',
+};
 
 function LocationProbe() {
   const location = useLocation();
@@ -103,6 +119,15 @@ function LocationProbe() {
 }
 
 describe('live Work and Epic cards', () => {
+  it('shows the batched engine state on cards and list rows', () => {
+    show(<TicketCard item={ticket({ workflow_state: workflow })} />);
+    expect(screen.getByText('working')).toBeTruthy();
+    expect(screen.getByText('next: implementer · Finish DKT-41 and open a PR')).toBeTruthy();
+    cleanup();
+    show(<ListLayout items={[ticket({ workflow_state: workflow })]} />);
+    expect(screen.getByText('working')).toBeTruthy();
+    expect(screen.getByText('next: implementer · Finish DKT-41 and open a PR')).toBeTruthy();
+  });
   it('labels retained CI jobs with their own read time beside the newer run observation', () => {
     const base = ticket();
     const github = base.github!;

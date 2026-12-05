@@ -1234,6 +1234,35 @@ describe('text equivalents', () => {
 });
 
 describe('computed owner actions', () => {
+  it('shows the engine substatus and next owner in compact owner rows', async () => {
+    needs = quiet({
+      owner_actions: [
+        {
+          id: 'ticket:RCP-1',
+          kind: 'review',
+          reason: 'awaiting_approval',
+          action_text: 'Approve the pinned planning set',
+          sources: ['workflow:RCP-1'],
+          target: '/items/RCP-1?tab=planning',
+          item_id: 'RCP-1',
+          workflow_state: {
+            phase: 'planning',
+            status: 'planning',
+            substatus: 'awaiting_approval',
+            next_owner: 'owner',
+            next_action: 'Approve the pinned planning set',
+            blocking: [],
+            flags: { owner_waits: 1, problems: 0, pinned: false, disagrees: false },
+            definition: { id: 'docket-default', version: 2 },
+            token: 'ws1.2.RCP-1.1',
+          },
+        },
+      ],
+    });
+    renderAt();
+    expect(await screen.findByText('awaiting_approval')).toBeTruthy();
+    expect(screen.getByText('next: owner · Approve the pinned planning set')).toBeTruthy();
+  });
   it('shows the pending review move card from its routed owner action', async () => {
     needs = quiet({
       review_moves: [

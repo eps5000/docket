@@ -111,7 +111,15 @@ export function MapCard({
       data-pid={item.id}
       style={top === undefined || activity ? undefined : { top }}
       aria-current={current ? 'page' : undefined}
-      title={item.title}
+      title={[
+        item.title,
+        item.workflow_state?.substatus,
+        item.workflow_state?.next_owner && item.workflow_state.next_action
+          ? `next: ${item.workflow_state.next_owner} · ${item.workflow_state.next_action}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')}
       onClick={() => navigate(paths.item(item.id))}
       onMouseEnter={trace(true)}
       onMouseLeave={trace(false)}
