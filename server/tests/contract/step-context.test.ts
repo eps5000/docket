@@ -168,6 +168,11 @@ describe('get_context includes the current step (decision 33; MCP_SPEC §5.12)',
       expect(n, `get_context RCP-14 ${budget}: ${n} tokens`).toBeLessThanOrEqual(
         CONTEXT_BUDGETS[budget],
       );
+      const rejected = expectOk(
+        await h.call('get_context', { id: 'RCP-14', budget, known: 'bad' }),
+      );
+      expect(rejected.structured.known_rejected).toBe('malformed');
+      expect(tokens(rejected.text)).toBeLessThanOrEqual(CONTEXT_BUDGETS[budget]);
       if (step) {
         const whole = step.details_md === LONG;
         expect(step.truncated).toBe(!whole);

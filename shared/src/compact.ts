@@ -868,7 +868,7 @@ export function renderItemRow(item: ItemSummaryView, _opts: RenderOptions = {}):
 }
 
 function workflowStateText(state: NonNullable<ItemSummaryView['workflow_state']>): string {
-  return `workflow ${state.phase}/${state.substatus}; next ${state.next_owner ?? 'none'}${state.next_action ? `: ${state.next_action}` : ''}${state.flags.disagrees ? '; disagrees' : ''}`;
+  return `workflow ${state.phase}/${state.substatus}; next ${state.next_owner ?? 'none'}${state.next_action ? `: ${state.next_action}` : ''}${state.flags.disagrees ? '; disagrees' : ''}${state.token ? `; token ${state.token}` : ''}`;
 }
 
 // ---- Decisions, context, events ----
@@ -1515,7 +1515,10 @@ function renderDigest(d: Digest, now: Date): string {
 }
 
 const RENDERERS: { [N in ToolName]: Renderer<N> } = {
-  get_digest: (r, _a, now) => renderDigest(r, now),
+  get_digest: (r, a, now) =>
+    r.unchanged === true
+      ? `unchanged since ${r.token}`
+      : `${r.known_rejected ? `known_rejected: ${r.known_rejected}\n` : ''}${renderDigest(r as Digest, now)}${r.token && (!a.cursor || a.known) ? `\ntoken ${r.token}` : ''}`,
   whoami: (r, _a, now) =>
     [
       s('whoami', { ...r, server_time: formatTime(r.server_time, now) }),
@@ -1545,12 +1548,18 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
       ...r.items.map((i) => renderItemRow(i, { now })),
     ].join('\n'),
   get_item: (r, a, now) => {
+    if (r.unchanged) return `unchanged since ${r.token}`;
+    if (!r.item)
+      return [
+        `workflow ${r.workflow_state!.substatus}; token ${r.token}`,
+        ...(r.changed_tickets ?? []).map((t) => `${t.id} ${t.title}: ${t.status}/${t.substatus}`),
+      ].join('\n');
     const item = renderItem(r.item, {
       now,
       view: a.view === 'summary' || a.view === 'full' ? a.view : 'standard',
     });
     const d = r.document_text;
-    return d
+    const full = d
       ? [
           item,
           `document ${d.name} v${d.version_no} · offset ${d.offset}`,
@@ -1560,8 +1569,20 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
             : [`…more; get_item document_name: ${d.name}, document_offset: ${d.next_offset}`]),
         ].join('\n')
       : item;
+    return `${r.known_rejected ? `known_rejected: ${r.known_rejected}\n` : ''}${full}${r.token && !r.item.workflow_state ? `\ntoken ${r.token}` : ''}`;
   },
-  get_context: (r, _a, now) => renderContext(r.context, { now }),
+  get_context: (r, _a, now) => {
+    if (r.unchanged) return `unchanged since ${r.token}`;
+    if (!r.context)
+      return [
+        `workflow ${r.workflow_state!.substatus}; token ${r.token}`,
+        ...(r.changed_tickets ?? []).map((t) => `${t.id} ${t.title}: ${t.status}/${t.substatus}`),
+      ].join('\n');
+    const full = renderContext(r.context, { now });
+    if (!r.known_rejected) return full;
+    const [, ...body] = full.split('\n');
+    return `known_rejected: ${r.known_rejected}\n${r.context.item.id} ${r.context.item.title}\n${body.join('\n')}`;
+  },
   dependency_subgraph: (r, a) => {
     const lines = [
       s('dependency_subgraph', {

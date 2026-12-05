@@ -105,7 +105,8 @@ problems 1:
 leases 1:
 - table:recipes RCP-14 until 12:00Z
 conflicts 1:
-- RCP-14+RCP-19 sequence on model:Recipe"
+- RCP-14+RCP-19 sequence on model:Recipe
+token ws1.1.RCP.812"
 `;
 
 exports[`every tool has a renderer > get_item 1`] = `
@@ -133,7 +134,8 @@ exports[`every tool has a renderer > get_item 1`] = `
   - [declared] hr_a Export one week's list and check it reads well in your notes app. · by claude
   decisions: dec_1 Units are metric internally; convert on display (owner)
   question: none · notes_unread: none
-  docs: aggregation-rules.md v1"
+  docs: aggregation-rules.md v1
+token ws1.1.RCP-14.812"
 `;
 
 exports[`every tool has a renderer > get_review 1`] = `

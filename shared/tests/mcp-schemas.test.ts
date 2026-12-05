@@ -28,6 +28,18 @@ const fails = (name: string, args: unknown) => {
   return r.success ? [] : r.error.issues;
 };
 
+it('requires one coherent known-read response branch', () => {
+  for (const name of ['get_item', 'get_context', 'get_digest']) {
+    const output = getTool(name)!.output;
+    expect(output.safeParse({ token: 'ws1.1.RCP-1.1' }).success).toBe(false);
+    expect(output.safeParse({ unchanged: true, token: 'ws1.1.RCP-1.1' }).success).toBe(true);
+    expect(
+      output.safeParse({ unchanged: true, known_rejected: 'foreign', token: 'ws1.1.RCP-1.1' })
+        .success,
+    ).toBe(false);
+  }
+});
+
 describe('the registry', () => {
   it('has 59 tools with unique names: 15 read, 1 delivering (get_item), 43 mutating', () => {
     expect(TOOLS).toHaveLength(59);
@@ -901,7 +913,7 @@ describe('shared changes (MCP_SPEC §5.15; decision 36; B38)', () => {
         item: undefined,
       }).success,
     ).toBe(false);
-    const ctx = getTool('get_context').output.shape.context.shape;
+    const ctx = getTool('get_context').output.shape.context.unwrap().shape;
     expect(ctx.shared.safeParse(undefined).success).toBe(true);
   });
 });

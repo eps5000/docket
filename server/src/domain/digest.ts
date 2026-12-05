@@ -44,6 +44,7 @@ import { runAdmission } from './run-admission.js';
 import { evaluate, workflowPageDb } from './workflow/engine.js';
 import { pageTicketFacts } from './workflow/facts.js';
 import { definitionFor } from './workflow/definition-for.js';
+import { stateSeqs } from './workflow/token.js';
 import {
   auditFreshAt,
   ENDED_RESOURCE_AUDIT_FRESH_MS,
@@ -713,6 +714,7 @@ export function createDigestService(deps: ServiceDeps): DigestService {
       const uniqueVisible = [...new Set(visibleIds)];
       const workflowDb = workflowPageDb(r.db);
       const workflowSnapshots = pageTicketFacts(r.db, uniqueVisible);
+      const tokenSeqs = stateSeqs(r.db, uniqueVisible);
       const workflowDefinition = definitionFor(workflowDb, input.project);
       const ownerCache = new Map<string, ReturnType<typeof evaluate>['next_owner']>();
       return {
@@ -745,6 +747,7 @@ export function createDigestService(deps: ServiceDeps): DigestService {
             state: evaluate(workflowDb, id, r.now, {
               config: deps.config,
               snapshot: workflowSnapshots.get(id),
+              token_seq: tokenSeqs.get(id),
               owner_cache: ownerCache,
               definition: workflowDefinition,
             }),

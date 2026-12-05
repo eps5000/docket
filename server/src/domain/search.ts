@@ -29,6 +29,7 @@ import { planningSubstatusOf } from './epic-planning.js';
 import { evaluate, workflowPageDb } from './workflow/engine.js';
 import { pageTicketFacts } from './workflow/facts.js';
 import { definitionFor } from './workflow/definition-for.js';
+import { stateSeqs } from './workflow/token.js';
 import { readyStates } from './next-work.js';
 import {
   BlockIndex,
@@ -314,6 +315,12 @@ export function createSearchService(deps: ServiceDeps): SearchService {
             pageItems.map((item) => item.id),
           )
         : new Map();
+      const tokenSeqs = wantsWorkflow
+        ? stateSeqs(
+            r.db,
+            pageItems.map((item) => item.id),
+          )
+        : new Map();
       const definitions = new Map<string, ReturnType<typeof definitionFor>>();
       const ownerCache = new Map<string, ReturnType<typeof evaluate>['next_owner']>();
       const page = pageItems.map((item) => {
@@ -328,6 +335,7 @@ export function createSearchService(deps: ServiceDeps): SearchService {
                 workflow_state: evaluate(workflowDb, item.id, r.now, {
                   config: deps.config,
                   snapshot: snapshots.get(item.id),
+                  token_seq: tokenSeqs.get(item.id),
                   owner_cache: ownerCache,
                   definition: (() => {
                     let definition = definitions.get(item.project);

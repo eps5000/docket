@@ -39,6 +39,7 @@ import { createEpicPlanningService } from './epic-planning.js';
 import { createUsageService } from './usage.js';
 import { createDeliveryService } from './delivery-metrics.js';
 import { createUndoService } from './undo.js';
+import { createKnownService } from './workflow/known.js';
 import { createViewsService } from './views.js';
 import type { LiveQuestionSession } from './contracts.js';
 import { cardGithubOf } from './sync.js';
@@ -61,6 +62,7 @@ export function createServices(
   const full: ServiceDeps = { ...deps, services: () => services };
   const baseViews = createViewsService(full, liveSessions);
   const services: Services = {
+    known: createKnownService(full),
     items: createItemsService(full),
     runs: createRunsService(full),
     checklist: createChecklistService(full),

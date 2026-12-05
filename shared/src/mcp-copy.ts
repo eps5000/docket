@@ -41,19 +41,16 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Check your connection: how the server identifies you, limits and server time. Call once at session start.',
   list_projects: 'List projects with item counts and keys.',
   search_items:
-    'Find items. Filters: ready_to_start (what you may start), resumable (resume it), blocked, waiting_for_review, mine, deferred_review. Combine with project, status, type, label, epic or text.',
+    'Find paginated items by project, text or filter. ready_to_start finds claimable work; resumable finds yours.',
   get_item:
-    "Get an item; deliver notes and answers once. Read planning text with document_name and document_offset; view 'summary' for status only.",
-  get_context:
-    "Everything needed to work on an item: outcome, acceptance, decisions to follow, briefs, blockers, workflow notes, planning documents, the last review's notes. Sized to a budget. Read-only.",
+    'Read an item. known returns changes; document_name reads planning text. Standard/full deliver notes and answers once.',
+  get_context: 'Read item context. known returns changes; budget controls size.',
   dependency_subgraph:
     'Show what blocks an item and what it blocks, with status and planned dates. delay_days shows what a slip would push.',
   deferred_reviews:
     'List human review checks the owner deferred, with any follow-up ticket. For cleanup.',
-  get_changes:
-    'Read changes since a cursor; without one, returns the latest cursor. To wait, run the installed docket-wait script (no tokens), or pass wait_s (≤ 45). Never poll in a sleep loop.',
-  get_digest:
-    'Digest: work, bottlenecks, runs, blockers, producer notes, owner waits, problems, leases. Cursor gets changes only.',
+  get_changes: 'Read changes since cursor; wait_s holds briefly. Use docket-wait for longer waits.',
+  get_digest: 'Project digest. known or cursor returns changes.',
   create_item:
     "Create an item in Inbox or Planning. Pass outcome_md, acceptance and shared (part keys or 'none'), or it Needs shaping. To split: split_from with 1-based acceptance positions. An agent's ticket in a started epic lands in Inbox.",
   update_item:
