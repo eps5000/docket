@@ -32,7 +32,7 @@ import {
 import { reportedBranches, warnBranchName } from './radar.js';
 import { readinessTargets, recordReadiness, scopeTarget } from './readiness.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
-import { openScopeQuestion } from './workflow/scope.js';
+import { openScopeQuestion, withdrawScopeQuestionAfterPass } from './workflow/scope.js';
 import { storedWorkspace, type StoredWorkspace } from './recovery-model.js';
 import type { WriteContext } from './write.js';
 
@@ -325,6 +325,8 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
       if (scope && scopeInverse?.op === 'delete')
         w.update('scope_results', scopeInverse.id, { note_event_seq: seq });
       if (scope) applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
+      if (scope?.result === 'pass' && engineWrites(deps.config, 'build'))
+        withdrawScopeQuestionAfterPass(w, item.id);
       if (scope?.result === 'fail' && engineWrites(deps.config, 'build'))
         openScopeQuestion(w, item.id, scope.reasons);
       if (readiness) {

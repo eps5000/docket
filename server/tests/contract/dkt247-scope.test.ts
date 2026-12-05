@@ -381,6 +381,93 @@ describe('DKT-261 mid-build scope', () => {
     ).toMatchObject({ n: 1, id: question.id });
   });
 
+  it('withdraws a stale owner question when a newer independent scope check passes', async () => {
+    const id = await addedTicket();
+    const question = await failScope(id);
+    const run_id = await verifierRun();
+    expectOk(
+      await h.call(
+        'add_note',
+        {
+          id,
+          run_id,
+          text: 'The corrected ticket now fits the approved deliverable.',
+          scope: 'pass',
+          scope_reasons: ['spirit'],
+        },
+        h.b,
+      ),
+    );
+    expect(status(id)).toBe('ready');
+    expect(
+      sql()
+        .prepare('SELECT withdrawn_at, withdrawn_reason FROM questions WHERE id = ?')
+        .get(question.id),
+    ).toMatchObject({ withdrawn_at: expect.any(String), withdrawn_reason: expect.any(String) });
+    expect((await ownerAnswer(question.id, 'Add')).status).toBe(409);
+    expect(status(id)).toBe('ready');
+  });
+
+  it('releases queued scope failures after withdrawal and after an owner answer', async () => {
+    const first = await addedTicket();
+    const firstQuestion = await failScope(first);
+    const second = await addedTicket();
+    await failScope(second);
+    const third = await addedTicket();
+    await failScope(third);
+    const lead = sql()
+      .prepare('SELECT run_id FROM questions WHERE id = ?')
+      .get(firstQuestion.id) as { run_id: string };
+    expectOk(
+      await h.call('withdraw_decision', {
+        question_id: firstQuestion.id,
+        run_id: lead.run_id,
+        reason: 'The first scope question is out of date.',
+      }),
+    );
+    const secondQuestion = sql()
+      .prepare(
+        "SELECT id, form FROM questions WHERE item_id = 'RCP-1' AND answered_at IS NULL AND withdrawn_at IS NULL",
+      )
+      .get() as { id: string; form: string };
+    expect(JSON.parse(secondQuestion.form).scope_decision.ticket_id).toBe(second);
+    expect((await ownerAnswer(secondQuestion.id, 'Defer')).status).toBe(200);
+    const thirdQuestion = sql()
+      .prepare(
+        "SELECT id, form FROM questions WHERE item_id = 'RCP-1' AND answered_at IS NULL AND withdrawn_at IS NULL",
+      )
+      .get() as { id: string; form: string };
+    expect(JSON.parse(thirdQuestion.form).scope_decision.ticket_id).toBe(third);
+    expect((await ownerAnswer(thirdQuestion.id, 'Defer')).status).toBe(200);
+    expect(
+      sql()
+        .prepare(
+          "SELECT count(*) AS n FROM questions WHERE item_id = 'RCP-1' AND answered_at IS NULL AND withdrawn_at IS NULL",
+        )
+        .get(),
+    ).toMatchObject({ n: 0 });
+    const run_id = await verifierRun();
+    expectOk(
+      await h.call(
+        'add_note',
+        {
+          id: first,
+          run_id,
+          text: 'A new independent check still finds a scope failure.',
+          scope: 'fail',
+          scope_reasons: ['letter'],
+        },
+        h.b,
+      ),
+    );
+    const renewed = sql()
+      .prepare(
+        "SELECT form FROM questions WHERE item_id = 'RCP-1' AND answered_at IS NULL AND withdrawn_at IS NULL",
+      )
+      .get() as { form: string };
+    expect(JSON.parse(renewed.form).scope_decision.ticket_id).toBe(first);
+  });
+
   it('queues a scope failure behind an existing epic question without losing the failure', async () => {
     const id = await addedTicket();
     await triage(id);

@@ -810,12 +810,32 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       }
       const who = asker ? callerName(w.db, w.actor) : `${name!} (coordinator)`;
       const reason = input.reason.trim();
-      w.update('questions', q.id, {
+      const scopeDecision = parseQuestionForm(q.form)?.scope_decision;
+      const latestScope = scopeDecision
+        ? (w.db.sqlite
+            .prepare(
+              'SELECT note_event_seq FROM scope_results WHERE item_id = ? ORDER BY note_event_seq DESC LIMIT 1',
+            )
+            .get(scopeDecision.ticket_id) as { note_event_seq: number | null } | undefined)
+        : undefined;
+      const form =
+        scopeDecision && latestScope?.note_event_seq && q.form
+          ? JSON.stringify({
+              ...JSON.parse(q.form),
+              scope_decision: {
+                ...scopeDecision,
+                withdrawn_through_seq: latestScope.note_event_seq,
+              },
+            })
+          : q.form;
+      const questionInverse = w.update('questions', q.id, {
         withdrawn_at: w.now,
         withdrawn_by: who,
         withdrawn_reason: reason,
+        form,
       });
-      if (run?.state === 'needs_input') w.update('runs', run.id, { state: 'open' });
+      const runInverse =
+        run?.state === 'needs_input' ? w.update('runs', run.id, { state: 'open' }) : null;
       w.event({
         type: 'question.withdrawn',
         summary: `${who} withdrew a question: ${quote(q.text, 200)} Reason: ${reason}`,
@@ -826,7 +846,10 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           { kind: 'question', id: q.id },
           ...(run ? [{ kind: 'run' as const, id: run.id }] : []),
         ],
+        inverse: runInverse ? [questionInverse, runInverse] : [questionInverse],
       });
+      if (item.type === 'Epic' && deps.config.engineWrites.includes('build'))
+        openPendingScopeQuestion(w, item.id);
       return { id: q.id, text: q.text, withdrawn_at: w.now };
     },
 

@@ -5,6 +5,7 @@ import type { WriteContext } from '../write.js';
 import type { ServiceDeps } from '../contracts.js';
 import { applyTransitions } from './transitions.js';
 import { onItemClosed } from '../shared-changes.js';
+import { parseQuestionForm } from '../question-form.js';
 
 /** A failed letter/spirit check has one current epic question, never one per retry. */
 export function openScopeQuestion(w: WriteContext, ticketId: string, reasons: ScopeReason[]): void {
@@ -17,10 +18,8 @@ export function openScopeQuestion(w: WriteContext, ticketId: string, reasons: Sc
     )
     .get(epic.id) as { id: string; form: string | null } | undefined;
   if (open) {
-    const current = open.form
-      ? (JSON.parse(open.form) as { scope_decision?: { ticket_id?: string } })
-      : {};
-    if (current.scope_decision?.ticket_id === ticketId) return;
+    const current = parseQuestionForm(open.form);
+    if (current?.scope_decision?.ticket_id === ticketId) return;
     return; // Keep the failed result; route its question when this one is answered.
   }
   const lead = activeLead(w.db, epic.id);
@@ -100,11 +99,47 @@ export function openPendingScopeQuestion(w: WriteContext, epicId: string): void 
        ORDER BY latest.note_event_seq DESC LIMIT 1
      ) AND s.result = 'fail' AND s.owner_choice IS NULL
        AND s.note_event_seq > coalesce(f.last_shape_change_seq, 0)
+       AND NOT EXISTS (
+         SELECT 1 FROM questions q WHERE q.item_id = ? AND q.withdrawn_at IS NOT NULL
+           AND CASE WHEN json_valid(q.form)
+             THEN json_extract(q.form, '$.scope_decision.ticket_id') END = t.id
+           AND CASE WHEN json_valid(q.form)
+             THEN json_extract(q.form, '$.scope_decision.withdrawn_through_seq') END >= s.note_event_seq
+       )
      ORDER BY s.note_event_seq LIMIT 1`,
     )
-    .get(epicId) as { item_id: string; reasons_json: string } | undefined;
+    .get(epicId, epicId) as { item_id: string; reasons_json: string } | undefined;
   if (pending)
     openScopeQuestion(w, pending.item_id, JSON.parse(pending.reasons_json) as ScopeReason[]);
+}
+
+/** A corrected pass retires the old owner choice before it can be answered. */
+export function withdrawScopeQuestionAfterPass(w: WriteContext, ticketId: string): void {
+  const ticket = requireItem(w.db, ticketId);
+  if (!ticket.epic_id) return;
+  const open = w.db.sqlite
+    .prepare(
+      'SELECT id, form FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL LIMIT 1',
+    )
+    .get(ticket.epic_id) as { id: string; form: string | null } | undefined;
+  const scope = parseQuestionForm(open?.form)?.scope_decision;
+  if (!open || scope?.ticket_id !== ticketId) return;
+  const reason = 'A newer independent scope check passed for this ticket.';
+  const inverse = w.update('questions', open.id, {
+    withdrawn_at: w.now,
+    withdrawn_by: 'Docket',
+    withdrawn_reason: reason,
+  });
+  w.event({
+    type: 'question.withdrawn',
+    summary: `Docket withdrew the stale scope question for ${ticketId}`,
+    item_id: ticket.epic_id,
+    project_key: ticket.project_key,
+    data: { question_id: open.id, ticket_id: ticketId, withdrawn_by: 'Docket', reason },
+    objects: [{ kind: 'question', id: open.id }],
+    inverse: [inverse],
+  });
+  openPendingScopeQuestion(w, ticket.epic_id);
 }
 
 /** Apply the owner's exact choice on the existing answer route. */
