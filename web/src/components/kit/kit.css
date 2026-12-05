@@ -1169,6 +1169,8 @@
 }
 .tl .workflow-substatus {
   font-weight: 600;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .tl .workflow-next {
   overflow-wrap: anywhere;
