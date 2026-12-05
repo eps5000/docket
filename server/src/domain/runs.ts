@@ -79,7 +79,11 @@ import {
   projectPause,
   projectPausedError,
 } from './project-pause.js';
-import { assertTicketStartAllowed, startEpicForTicket } from './epic-readiness.js';
+import {
+  assertTicketStartAllowed,
+  startEpicForTicket,
+  ticketBuildPhaseOpen,
+} from './epic-readiness.js';
 import { assertNoCrossEpicTicketLinks } from './readiness.js';
 import { unclaimedParentEpics } from './parent-claims.js';
 import { pickUpPlanningRequest } from './epic-planning.js';
@@ -467,7 +471,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
    */
   function resumeRun(w: WriteContext, run: RunRow, by?: RunStatusUpdate): void {
     const item = requireItem(w.db, run.item_id);
-    if (item.type !== 'Epic') assertTicketStartAllowed(w.db, item);
+    if (item.type !== 'Epic') assertTicketStartAllowed(w.db, item, deps.config, w.now);
     const asked = w.db.sqlite
       .prepare(
         'SELECT 1 FROM questions WHERE run_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
@@ -953,10 +957,13 @@ export function createRunsService(deps: ServiceDeps): RunsService {
 
       // Decision 39: an unapproved change to an approved design pauses this item, at any claim.
       assertDesignCleared(w.db, item, 'claim');
+      if (item.epic_id && deps.config.engineWrites.includes('planning'))
+        assertTicketStartAllowed(w.db, item, deps.config, w.now);
       const status = requireItem(w.db, item.id).status;
+      const phaseBuild = ticketBuildPhaseOpen(w.db, item, deps.config, w.now);
       // Ticket work may begin while its epic remains unstarted. The first
       // ticket starts the parent only when its full start gate passes below.
-      if (status === 'ready') {
+      if (status === 'ready' || phaseBuild) {
         const deps2 = summary(w, item.id);
         if (deps2.blocked) {
           throw new ToolError(
@@ -984,7 +991,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       if (item.epic_id) {
         // Keep the existing epic readiness gate first: a claimed Planning epic
         // still cannot start a child ticket.
-        assertTicketStartAllowed(w.db, item);
+        if (!deps.config.engineWrites.includes('planning'))
+          assertTicketStartAllowed(w.db, item, deps.config, w.now);
         const parent = requireItem(w.db, item.epic_id);
         if (unclaimedParentEpics(w.db, [item.id]).has(item.id)) {
           throw new ToolError(
@@ -1273,7 +1281,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     startRun(w, input) {
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
-      if (item.type !== 'Epic') assertTicketStartAllowed(w.db, item);
+      if (item.type !== 'Epic') assertTicketStartAllowed(w.db, item, deps.config, w.now);
       const parent = getRun(w.db, input.parent_run_id);
       if (
         !parent ||

@@ -9,7 +9,7 @@
  */
 import { serviceArgs, type ToolHandlers } from '../register.js';
 import { recordRejection } from './runs.js';
-import type { ItemSummary, StatusWarning } from '@docket/shared';
+import { ToolError, type ItemSummary, type StatusWarning } from '@docket/shared';
 
 export const itemsHandlers: Pick<
   ToolHandlers,
@@ -28,6 +28,8 @@ export const itemsHandlers: Pick<
       ) as ItemSummary & { status_warning?: StatusWarning };
       return { item, ...(status_warning ? { warnings: [status_warning] } : {}) };
     } catch (err) {
+      // The engine's 409 is a read-only direction to the current next action.
+      if (err instanceof ToolError && err.code === 'engine_owned') throw err;
       // Decision 36: a close refused for undeclared shared parts raises the owner question.
       recordRejection(ctx, 'set_status', args, err);
       throw err;

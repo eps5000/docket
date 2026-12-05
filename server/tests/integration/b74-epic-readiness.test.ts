@@ -13,7 +13,8 @@ import {
   renderResult,
   type Status,
 } from '@docket/shared';
-import { GapsRefusal } from '../../src/domain/epic-readiness.js';
+import { approveGaps, GapsRefusal } from '../../src/domain/epic-readiness.js';
+import { requireItem } from '../../src/domain/model.js';
 import { undoMutation } from '../../src/domain/undo.js';
 import type { Actor } from '../../src/domain/write.js';
 import {
@@ -521,6 +522,40 @@ describe('visible before choosing', () => {
 });
 
 describe('known gaps', () => {
+  it('routes an approved known-gaps Ready move through the enabled planning writer', () => {
+    d.cleanup();
+    d = startDomain({ seed: false, env: { DOCKET_ENGINE_WRITES: 'planning' } });
+    addProject(d, 'TST');
+    planner = d.agent('claude', { label: 'planner' });
+    const epic = create('Epic', { status: 'ready' });
+    const id = create('Task', { epic });
+    setGaps(id, [{ gap: GAPS[0]! }]);
+    d.write(OWNER, (w) =>
+      approveGaps(
+        w,
+        {
+          config: d.server.runtime.config,
+          secrets: d.server.runtime.secrets,
+          callLog: d.server.runtime.callLog,
+          clock: d.server.runtime.clock,
+          log: d.server.runtime.log,
+          services: () => d.services,
+        },
+        requireItem(w.db, id),
+        { via: 'question', move: true },
+      ),
+    );
+    expect(status(id)).toBe('ready');
+    const events = d.rows<{ data: string }>(
+      "SELECT data FROM events WHERE item_id = ? AND type = 'item.status_changed' ORDER BY seq DESC LIMIT 1",
+      id,
+    );
+    expect(JSON.parse(events[0]!.data)).toMatchObject({
+      engine: true,
+      status: { old: 'planning', new: 'ready' },
+    });
+  });
+
   it('a fully shaped ticket moves to Ready with no owner step, and settled gaps count as shaped', () => {
     const a = create('Task');
     toReady(a);

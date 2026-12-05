@@ -632,6 +632,9 @@ export interface ItemRow {
   description_md: string;
   outcome_md: string;
   status: Status;
+  status_pin: Status | null;
+  status_pin_at: string | null;
+  status_pin_by: string | null;
   priority: 1 | 2 | 3;
   epic_id: string | null;
   planned_start: string | null;

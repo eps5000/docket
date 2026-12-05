@@ -365,7 +365,7 @@ describe('DKT-247 workflow state reads', () => {
           pr_open: false,
           pr_merged: false,
           reached_review_env: false,
-          epic_ready: false,
+          epic_build_open: false,
           added_mid_flight: false,
           ticket_shaped: true,
         },

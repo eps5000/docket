@@ -43,16 +43,17 @@ export const GRACE_MS = WAIT_FLAGS.grace_minutes * 60_000;
 const REPARK_MS = WAIT_FLAGS.repark_minutes * 60_000;
 
 /** Item events that show someone is really on it. Docket's own wait bookkeeping isn't one. */
-const REAL_ACTIVITY = [
-  ...ACTIVITY_EVENTS,
-  'item.created',
-  'item.updated',
-  'item.status_changed',
-  'claim.granted',
-  'question.asked',
-  'resolution.proposed',
-  'design_review.raised',
-] as const;
+const realActivity = () =>
+  [
+    ...ACTIVITY_EVENTS,
+    'item.created',
+    'item.updated',
+    'item.status_changed',
+    'claim.granted',
+    'question.asked',
+    'resolution.proposed',
+    'design_review.raised',
+  ] as const;
 
 // ---- Does this text say an owner decision is still pending? ----
 
@@ -241,7 +242,7 @@ export class WaitReader {
       .prepare(
         `SELECT max(at) AS at FROM events WHERE item_id = ? AND type IN (SELECT value FROM json_each(?)) AND ${workEventSql('events')}`,
       )
-      .get(id, JSON.stringify(REAL_ACTIVITY)) as { at: string | null };
+      .get(id, JSON.stringify(realActivity())) as { at: string | null };
     const created = sql.prepare('SELECT created_at FROM items WHERE id = ?').get(id) as
       { created_at: string } | undefined;
     const at = [event.at, created?.created_at]

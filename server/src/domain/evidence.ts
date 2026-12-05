@@ -31,6 +31,7 @@ import {
 } from './model.js';
 import { reportedBranches, warnBranchName } from './radar.js';
 import { readinessTargets, recordReadiness } from './readiness.js';
+import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import { storedWorkspace, type StoredWorkspace } from './recovery-model.js';
 import type { WriteContext } from './write.js';
 
@@ -303,7 +304,27 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
             : {}),
         },
       });
-      if (readiness) recordReadiness(w, { item, seq }, readiness);
+      if (readiness) {
+        recordReadiness(w, { item, seq }, readiness);
+        if (
+          readiness.result === 'pass' &&
+          item.type === 'Epic' &&
+          engineWrites(deps.config, 'planning')
+        ) {
+          const buildTickets = w.db.sqlite
+            .prepare(
+              "SELECT id FROM items WHERE epic_id = ? AND type <> 'Release' AND archived_at IS NULL ORDER BY id",
+            )
+            .all(item.id) as { id: string }[];
+          applyTransitions(
+            w,
+            [item.id, ...buildTickets.map((ticket) => ticket.id)],
+            { event_seq: seq },
+            w.now,
+            deps.config,
+          );
+        }
+      }
       const row = w.db.sqlite
         .prepare(`SELECT ${EVENT_COLUMNS} FROM ${EVENT_FROM} WHERE e.seq = ?`)
         .get(seq) as StoredEvent;

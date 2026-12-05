@@ -317,6 +317,7 @@ export interface ItemsService {
   update(w: WriteContext, input: In<'update_item'>): ItemSummary;
   /** `PATCH /api/items/:id`: priority, planning/ready moves, and inline text edits. */
   ownerPatch(w: WriteContext, input: { id: string } & RouteBody<'items.patch'>): ItemText;
+  clearStatusPin(w: WriteContext, input: { id: string }): ItemText;
   /** Transitions with their guards; an invalid one is `validation` listing the allowed ones. */
   setStatus(w: WriteContext, input: In<'set_status'>): ItemSummary;
   /** `get_item`: the view, trimmed by `view` and `fields`, plus what it delivered. */

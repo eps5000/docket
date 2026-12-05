@@ -282,6 +282,9 @@ export const items = sqliteTable(
     description_md: text('description_md').notNull().default(''),
     outcome_md: text('outcome_md').notNull().default(''),
     status: text('status', { enum: STATUSES }).notNull(),
+    status_pin: text('status_pin', { enum: STATUSES }),
+    status_pin_at: text('status_pin_at'),
+    status_pin_by: text('status_pin_by'),
     priority: integer('priority').notNull().default(2),
     epic_id: text('epic_id').references((): AnySQLiteColumn => items.id, {
       onDelete: 'set null',

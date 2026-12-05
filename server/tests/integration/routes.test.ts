@@ -144,6 +144,7 @@ const B2_ROUTES: readonly RouteId[] = [
   // US7 (B14, T124–T125): planning, archive, cancel, the label page and documents
   // (content in us7-planning.test.ts and us7-documents.test.ts).
   'items.patch',
+  'items.clearStatusPin',
   'items.archive',
   'items.unarchive',
   'archive.many',
@@ -397,6 +398,7 @@ const VALID: Record<RouteId, Req> = {
     params: { id: 'RCP-14' },
     body: { expected_version: 7, title: 'Generate the shopping list', acceptance: ['One list'] },
   },
+  'items.clearStatusPin': { params: { id: 'RCP-14' }, body: {} },
   'items.archive': { params: { id: 'RCP-3' }, body: {} },
   'items.unarchive': { params: { id: 'RCP-3' }, body: {} },
   'archive.many': { body: { ids: ['RCP-3', 'RCP-4'] } },
