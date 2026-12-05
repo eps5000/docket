@@ -11,24 +11,25 @@ import { createTestDb } from '../helpers.js';
 
 const repo = resolve(import.meta.dirname, '../../..');
 const workflow = resolve(repo, 'server/src/domain/workflow');
-const scanRoots = [
-  'server/src',
-  'server/tests',
-  'shared/src',
-  'shared/tests',
-  'web/src',
-  'web/e2e',
-  'tools',
-  'scripts',
-  'docker',
-];
+const generatedDirectories = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'build',
+  'coverage',
+  '.next',
+  'playwright-report',
+  'test-results',
+]);
 const updateSql = /\bUPDATE\s+["`]?items["`]?\s+SET\b[\s\S]*?\b["`]?status["`]?\s*=/i;
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
     return entry.isDirectory()
-      ? sources(path)
+      ? generatedDirectories.has(entry.name)
+        ? []
+        : sources(path)
       : /\.(?:[cm]?tsx?|[cm]?js|sql|ps1|sh|py)$/.test(entry.name) &&
           !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(entry.name)
         ? [path]
@@ -167,11 +168,10 @@ function statusWritesIn(path: string, text: string): string[] {
 
 function outsideStatusWrites(): string[] {
   const found: string[] = [];
-  for (const root of scanRoots)
-    for (const path of sources(resolve(repo, root))) {
-      if (path.startsWith(workflow + '\\') || path.startsWith(workflow + '/')) continue;
-      found.push(...statusWritesIn(relative(repo, path), readFileSync(path, 'utf8')));
-    }
+  for (const path of sources(repo)) {
+    if (path.startsWith(workflow + '\\') || path.startsWith(workflow + '/')) continue;
+    found.push(...statusWritesIn(relative(repo, path), readFileSync(path, 'utf8')));
+  }
   return [...new Set(found)].sort();
 }
 
