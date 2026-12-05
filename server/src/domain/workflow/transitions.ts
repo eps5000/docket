@@ -37,11 +37,13 @@ export function assertEngineOwnedStatusMove(
       ? 'planning'
       : to === 'ready'
         ? 'planning'
-        : to === 'progress'
+        : item.type !== 'Epic' && (to === 'progress' || to === 'review' || to === 'done')
           ? 'build'
-          : to === 'review' || to === 'done'
-            ? 'release'
-            : null;
+          : to === 'progress' && item.status === 'ready'
+            ? 'build'
+            : to === 'review' || to === 'done'
+              ? 'release'
+              : null;
   if (!group || !engineWrites(config, group) || !ENGINE_OWNED.has(move)) return;
   const workflow_state = evaluate(w.db, itemId, w.now, { config });
   throw new ToolError(
@@ -69,8 +71,14 @@ export function applyTransitions(
     const to = state.status;
     const from = item.status;
     if (to === from) continue;
-    const group: Group | null =
-      to === 'ready' || to === 'planning' ? 'planning' : to === 'progress' ? 'build' : 'release';
+    const group: Group =
+      to === 'ready' || to === 'planning'
+        ? 'planning'
+        : item.type !== 'Epic'
+          ? 'build'
+          : to === 'progress' && from === 'ready'
+            ? 'build'
+            : 'release';
     if (!engineWrites(config, group)) continue;
     const inverse = w.update('items', id, { status: to });
     w.event({

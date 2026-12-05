@@ -52,6 +52,10 @@ export function pageTicketFacts(
        WHERE l.item_id = i.id AND l.kind = 'primary'
        ORDER BY p.remote_updated_at DESC, p.number DESC LIMIT 1) AS pr_state,
       EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id) AS has_hr,
+      NOT EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id
+        AND (c.state != 'pass' OR c.evidence IS NULL OR trim(c.evidence) = '')) AS checks_evidenced,
+      NOT EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id
+        AND h.state IN ('declared', 'ready')) AS no_undecided_review,
       EXISTS (SELECT 1 FROM workflow_shadow_mismatches m WHERE m.item_id = i.id) AS has_problem
     FROM items i
     LEFT JOIN workflow_event_summary s ON s.item_id = i.id
@@ -74,6 +78,8 @@ export function pageTicketFacts(
     has_link: number;
     pr_state: string | null;
     has_hr: number;
+    checks_evidenced: number;
+    no_undecided_review: number;
     has_problem: number;
   })[];
   const epics = [...new Set(rows.map((r) => r.epic_id).filter((id): id is string => !!id))];
@@ -199,6 +205,8 @@ export function pageTicketFacts(
     facts.pr_open = row.pr_state === 'open';
     facts.pr_merged = row.pr_state === 'merged';
     facts.reached_review_env = reviewEnvFor(db, row.project_key) === 'merge' && facts.pr_merged;
+    facts.agent_checks_evidenced = !!row.checks_evidenced;
+    facts.no_undecided_human_review = !!row.no_undecided_review;
     facts.checkpoint_named = !!row.has_hr;
     const packet = latestPackets.get(row.id);
     facts.checkpoint_decided =
@@ -295,6 +303,16 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.pr_open = pr?.state === 'open';
     facts.pr_merged = pr?.state === 'merged';
     facts.reached_review_env = reviewEnvFor(db, item.project_key) === 'merge' && facts.pr_merged;
+    facts.agent_checks_evidenced = !db.sqlite
+      .prepare(
+        "SELECT 1 FROM agent_checks WHERE item_id = ? AND (state != 'pass' OR evidence IS NULL OR trim(evidence) = '') LIMIT 1",
+      )
+      .get(itemId);
+    facts.no_undecided_human_review = !db.sqlite
+      .prepare(
+        "SELECT 1 FROM hr_items WHERE item_id = ? AND state IN ('declared', 'ready') LIMIT 1",
+      )
+      .get(itemId);
     facts.checkpoint_named = !!db.sqlite
       .prepare('SELECT 1 FROM hr_items WHERE item_id = ? LIMIT 1')
       .get(itemId);

@@ -104,6 +104,7 @@ import {
   recordExit,
 } from './exit-reports.js';
 import { addReportedBranch } from './radar.js';
+import { applyTransitions } from './workflow/transitions.js';
 import {
   producerHold,
   namesCoordinator,
@@ -1069,7 +1070,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
             ? `${who} claimed lead (${minutes} min lease)`
             : `${who} claimed lead to resume (${minutes} min lease)`
       }${pickedUp ? ', picking up your planning request' : ''}`;
-      w.event({
+      const claimSeq = w.event({
         type: 'claim.granted',
         summary: producerSession
           ? `${granted}, from ${producerSession.epic}'s producer session (${producerSession.producer})`
@@ -1093,8 +1094,18 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       // B41: the claim's branch (or its workspace's) joins the item's reported branches.
       addReportedBranch(w, item.id, input.branch ?? input.workspace?.branch);
       if (status === 'ready' && item.type !== 'Epic') {
-        startEpicForTicket(w, item, windows());
-        moveItem(w, item.id, item.project_key, 'ready', 'progress', `claimed by ${who}`);
+        if (deps.config.engineWrites.includes('build'))
+          applyTransitions(
+            w,
+            item.epic_id ? [item.epic_id, item.id] : [item.id],
+            { event_seq: claimSeq },
+            w.now,
+            deps.config,
+          );
+        else {
+          startEpicForTicket(w, item, windows());
+          moveItem(w, item.id, item.project_key, 'ready', 'progress', `claimed by ${who}`);
+        }
       } else w.update('items', item.id, {});
       // Decision 30: the installed docket-check report, stored on the run in this
       // write; it raises or updates drift against its install's manifest.

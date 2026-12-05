@@ -36,6 +36,8 @@ export const FACT_NAMES = [
   'pr_open',
   'pr_merged',
   'reached_review_env',
+  'agent_checks_evidenced',
+  'no_undecided_human_review',
   'checkpoint_named',
   'checkpoint_decided',
   'owner_pin',
