@@ -1956,14 +1956,15 @@ export function createViewsService(
       undefined,
       planningStates,
     );
-    const states = pageWorkflowStates(
+    const otherStates = pageWorkflowStates(
       r.db,
       [...(routed.owner_actions ?? []), ...(routed.handled_by_others ?? [])]
         .map((row) => row.item_id)
-        .filter((id): id is string => !!id),
+        .filter((id): id is string => !!id && !planningStates.has(id)),
       r.now,
       deps.config,
     );
+    const states = new Map([...planningStates, ...otherStates]);
     return {
       ...view,
       owner_actions: routed.owner_actions?.map((row) => ({
