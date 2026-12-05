@@ -53,6 +53,7 @@ import { evaluate } from './workflow/engine.js';
 import { manualStatusMove } from './workflow/transitions.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import { releaseTicketOf } from './release.js';
+import { assertDefinitionReleaseClear } from './workflow/release-refusal.js';
 
 export interface PacketRow {
   id: string;
@@ -448,8 +449,11 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           { details: { reason: 'status', status: item.status } },
         );
       }
-      // Decision 67: a Release goes to review only once its gates pass; this says which fail.
-      assertReleaseClear(w.db, deps.config, item, 'review');
+      // The definition owns an epic's release; legacy Release tickets keep
+      // their original refusal while completing that phase.
+      if (item.type === 'Epic' && engineWrites(deps.config, 'release'))
+        assertDefinitionReleaseClear(w.db, deps.config, item, w.now, 'review');
+      else assertReleaseClear(w.db, deps.config, item, 'review');
       // Decision 67: an Exploration's packet is its findings, linked to the tickets using them.
       assertExplorationFinish(w.db, item, input.how.join('\n'));
       const block = new BlockIndex(w.db).state(item.id);

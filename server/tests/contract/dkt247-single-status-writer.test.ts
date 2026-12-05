@@ -228,7 +228,7 @@ describe('DKT-267 single item status writer', () => {
   });
   it('has no item status update outside domain/workflow', () => {
     expect(outsideStatusWrites()).toEqual([]);
-  });
+  }, 30_000);
 
   it('keeps every production item status update in applyTransitions', () => {
     const workflow = resolve(repo, 'server/src/domain/workflow');

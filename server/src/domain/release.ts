@@ -222,7 +222,7 @@ export interface FailedGate {
 /** Each gate a Release, or an epic releasing on itself, fails, in order; empty when it may finish. */
 export function releaseGates(
   db: Db,
-  _config: Config,
+  _config: Config | undefined,
   item: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
   settlingPartialRunId?: string,
   to: 'review' | 'done' = 'done',

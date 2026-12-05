@@ -21,7 +21,7 @@ type Step =
   | WorkflowDefinition['ticket'][number]
   | WorkflowDefinition['release'][number];
 
-function matches(expr: FactExpr, facts: FactSet): boolean {
+export function matches(expr: FactExpr, facts: FactSet): boolean {
   if (typeof expr === 'string') return facts[expr];
   if ('all' in expr) return expr.all.every((part) => matches(part, facts));
   if ('any' in expr) return expr.any.some((part) => matches(part, facts));

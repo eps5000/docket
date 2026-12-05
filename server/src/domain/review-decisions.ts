@@ -452,9 +452,15 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         partial?.exit.left.length === 1 && partial.exit.left[0]?.item === item.id
           ? partial.run.id
           : undefined;
-      // Decision 67: a Release, or an epic releasing on itself (DKT-151), isn't closed while one
-      // of its gates fails (64's open bugs among them).
-      const gates = releaseGates(w.db, deps.config, item, settlingPartialRunId);
+      const builtInRelease =
+        item.type === 'Epic' &&
+        !releaseTicketOf(w.db, item.id) &&
+        engineWrites(deps.config, 'release');
+      // The engine evaluates Epic facts after this event. Legacy Release
+      // tickets still complete with their original gate contract.
+      const gates = builtInRelease
+        ? []
+        : releaseGates(w.db, deps.config, item, settlingPartialRunId);
       const releaseHold = gates.length > 0 ? gates : null;
       // A code packet with a linked PR stays open until the same merged-PR evidence
       // used by dependency links is recorded. Document-only packets keep their path.
@@ -464,10 +470,6 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         packet.built_from_commit !== null,
         blockedBefore,
       );
-      const builtInRelease =
-        item.type === 'Epic' &&
-        !releaseTicketOf(w.db, item.id) &&
-        engineWrites(deps.config, 'release');
       const outcome: 'progress' | 'done' =
         builtInRelease ||
         anyChanges ||

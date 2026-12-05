@@ -99,6 +99,43 @@ function trigger(id: string) {
 }
 
 describe('DKT-267 Release writer', () => {
+  it('keeps a sent packet out of owner review while a new bug remains', async () => {
+    const { epic, runId } = await releaseFixture();
+    sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
+    expectOk(
+      await h.call('declare_human_review', {
+        id: epic,
+        items: ['Walk release'],
+        run_id: runId,
+      }),
+    );
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'a'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+        checked: [],
+      }),
+    );
+    const bug = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Bug',
+          title: 'Late release bug',
+          epic,
+          status: 'planning',
+          outcome_md: 'Fix the bug.',
+          acceptance: ['Fixed.'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(bug);
+    expect(state(epic).substatus).not.toBe('owner_review');
+  });
   it('lets an epic reach Done while its postmortem remains pending', async () => {
     const { epic } = await releaseFixture();
     const gates = releaseGates(

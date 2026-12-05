@@ -13,7 +13,7 @@ import { epicStartedAt, unclassifiedOf } from '../midflight.js';
 import { BlockIndex, OPEN_STORED_SQL, activeLead, requireItem, type ItemRow } from '../model.js';
 import { decisionsOf, latestPacketOf, roundOutcome } from '../packets.js';
 import { postmortemHold } from '../postmortem.js';
-import { releaseDetails, releaseTicketOf } from '../release.js';
+import { releaseDetails, releaseGates, releaseTicketOf } from '../release.js';
 import { remainingTicketResources } from '../resource-cleanup.js';
 import { shapingMissing } from '../shaping.js';
 import { cardGithubOf } from '../sync.js';
@@ -599,6 +599,26 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     const postmortem = postmortemHold(db, itemId);
     facts.postmortem_recorded = postmortem === null;
     facts.midflight_reasons_set = unclassifiedOf(db, itemId).length === 0;
+    const releaseHolds = releaseGates(db, opts.config, {
+      id: itemId,
+      epic_id: null,
+      type: 'Epic',
+    });
+    facts.release_unsettled_none = !releaseHolds.some((gate) => gate.gate === 'unsettled');
+    facts.release_checklist_complete = !releaseHolds.some((gate) => gate.gate === 'checklist');
+    facts.release_review_checklist_complete =
+      facts.release_checklist_complete ||
+      !releaseGates(
+        db,
+        opts.config,
+        {
+          id: itemId,
+          epic_id: null,
+          type: 'Epic',
+        },
+        undefined,
+        'review',
+      ).some((gate) => gate.gate === 'checklist');
     const resources = opts.config ? remainingTicketResources(db, opts.config, itemId) : null;
     facts.resources_cleared = resources?.length === 0;
     if (item.status === 'done' || item.status === 'canceled') {

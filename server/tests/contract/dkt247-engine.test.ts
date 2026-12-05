@@ -17,6 +17,15 @@ function facts(...trueFacts: FactName[]) {
   >;
 }
 
+const releaseReady: FactName[] = [
+  'all_build_tickets_done',
+  'open_bugs_none',
+  'midflight_reasons_set',
+  'release_unsettled_none',
+  'release_review_checklist_complete',
+  'release_checklist_complete',
+];
+
 const epicCases: { step: string; status: string; owner: string | null; facts: FactName[] }[] = [
   { step: 'idea', status: 'inbox', owner: 'owner', facts: [] },
   { step: 'requested', status: 'planning', owner: 'producer', facts: ['planning_requested'] },
@@ -51,13 +60,13 @@ const epicCases: { step: string; status: string; owner: string | null; facts: Fa
     step: 'release_checks',
     status: 'progress',
     owner: 'producer',
-    facts: ['approval_current', 'verifier_pass_current', 'all_build_tickets_done'],
+    facts: ['approval_current', 'verifier_pass_current', ...releaseReady],
   },
   {
     step: 'owner_review',
     status: 'review',
     owner: 'owner',
-    facts: ['approval_current', 'verifier_pass_current', 'release_packet_sent'],
+    facts: ['approval_current', 'verifier_pass_current', 'release_packet_sent', ...releaseReady],
   },
   {
     step: 'fixing_findings',
@@ -69,13 +78,13 @@ const epicCases: { step: string; status: string; owner: string | null; facts: Fa
     step: 'promoting',
     status: 'review',
     owner: 'promote_runner',
-    facts: ['approval_current', 'verifier_pass_current', 'owner_accepted'],
+    facts: ['approval_current', 'verifier_pass_current', 'owner_accepted', ...releaseReady],
   },
   {
     step: 'promote_failed',
     status: 'review',
     owner: 'producer',
-    facts: ['approval_current', 'verifier_pass_current', 'promote_failed'],
+    facts: ['approval_current', 'verifier_pass_current', 'promote_failed', ...releaseReady],
   },
   {
     step: 'postmortem_pending',
@@ -87,6 +96,7 @@ const epicCases: { step: string; status: string; owner: string | null; facts: Fa
       'smoke_passed',
       'open_bugs_none',
       'midflight_reasons_set',
+      ...releaseReady,
     ],
   },
   {
@@ -101,6 +111,7 @@ const epicCases: { step: string; status: string; owner: string | null; facts: Fa
       'midflight_reasons_set',
       'postmortem_recorded',
       'resources_cleared',
+      ...releaseReady,
     ],
   },
   { step: 'canceled', status: 'canceled', owner: null, facts: ['item_canceled'] },

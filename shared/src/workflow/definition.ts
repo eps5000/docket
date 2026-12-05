@@ -43,7 +43,15 @@ const all = (...facts: FactExpr[]): FactExpr => ({ all: facts });
 const any = (...facts: FactExpr[]): FactExpr => ({ any: facts });
 const not = (fact: FactExpr): FactExpr => ({ not: fact });
 const always = all();
-const releaseClear = all(
+export const RELEASE_ENTRY_CLEAR = all(
+  'all_build_tickets_done',
+  'open_bugs_none',
+  'midflight_reasons_set',
+  'release_unsettled_none',
+  'release_review_checklist_complete',
+);
+export const RELEASE_CLEAR = all(
+  RELEASE_ENTRY_CLEAR,
   not('owner_scope_findings_open'),
   not('owner_bug_findings_open'),
   not('owner_bug_findings_since_packet'),
@@ -93,13 +101,14 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
         planningExited,
         any(
           all(
-            releaseClear,
+            RELEASE_CLEAR,
             not('promote_failed'),
             not('owner_question_open'),
             not('terminal_cleanup_pending'),
             'smoke_passed',
             'postmortem_recorded',
             'resources_cleared',
+            'release_checklist_complete',
             'open_bugs_none',
             'midflight_reasons_set',
           ),
@@ -121,11 +130,12 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'closed',
       when: all(
         planningExited,
-        releaseClear,
+        RELEASE_CLEAR,
         not('promote_failed'),
         'smoke_passed',
         'open_bugs_none',
         'midflight_reasons_set',
+        'release_checklist_complete',
       ),
       next_owner: { if: 'owner_question_open', then: 'owner', else: 'producer' },
       blocking: {
@@ -141,7 +151,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'promote_failed',
       status: 'review',
       phase: 'release',
-      when: all(planningExited, releaseClear, 'promote_failed'),
+      when: all(planningExited, RELEASE_CLEAR, 'promote_failed'),
       next_owner: 'producer',
       blocking: { present: ['promote_failed'] },
       next_action: 'Resolve the promote failure for {id} and rerun promotion',
@@ -150,7 +160,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'promoting',
       status: 'review',
       phase: 'release',
-      when: all(planningExited, releaseClear, 'owner_accepted'),
+      when: all(planningExited, RELEASE_CLEAR, 'owner_accepted'),
       next_owner: 'promote_runner',
       next_action: 'Promote {id} and run smoke checks',
     },
@@ -175,7 +185,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'owner_review',
       status: 'review',
       phase: 'release',
-      when: all(planningExited, releaseClear, 'release_packet_sent'),
+      when: all(planningExited, RELEASE_CLEAR, 'release_packet_sent'),
       next_owner: 'owner',
       next_action: 'Test and accept or return findings on {id}',
     },
@@ -183,7 +193,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'release_checks',
       status: 'progress',
       phase: 'release',
-      when: all(planningExited, releaseClear, 'all_build_tickets_done'),
+      when: all(planningExited, RELEASE_CLEAR, 'all_build_tickets_done'),
       next_owner: 'producer',
       next_action: 'Check integrated journeys and send the release packet for {id}',
     },

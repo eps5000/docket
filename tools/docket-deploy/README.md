@@ -4,6 +4,30 @@ The staged deploy of Docket on its host (DKT-100, US1). One command backs up pro
 
 Node 22, no dependencies, Windows and Linux. It runs on the host, never in the container (`tools/` is in `.dockerignore`). It needs `docker` (with Compose v2 and buildx) and an authenticated `gh` on the PATH.
 
+## Read-only production-backup workflow report
+
+`restore-copy.mjs` takes an **existing backup file path** and a locally built
+candidate image. Obtain the newest verified archive by the host backup procedure;
+copying it out of the running production container with `docker cp` is read-only.
+Do not use `stage` for this report: it replaces `docket-dev`. Keep the copied
+archive for independent review, then delete it when the ticket closes.
+
+```powershell
+docker build -f docker/Dockerfile -t docket:dkt-copy-review .
+node tools/docket-deploy/restore-copy.mjs --backup C:\absolute\path\to\verified-backup.tar.gz --image docket:dkt-copy-review --port 7430 --output C:\absolute\path\to\workflow-report.json
+```
+
+Choose a free port at or above 7430. The script refuses a relative or missing
+archive, a source path containing `docket`, `docket-dev` or their volume names,
+an occupied port, and any pre-existing disposable target identity. It creates
+one fresh `dkt-copy-*` volume; offline copy and restore run with `--network none`
+and the restore runs as uid 10001. The app binds only `127.0.0.1:<port>`.
+It reports every stored/computed status disagreement, evaluation error, and
+Ready-or-later epic check, then verifies the exact mounts and removes its
+container and volume even on failure. It never mounts or changes the `docket`
+or `docket-dev` containers or volumes. The output includes the archive SHA-256
+and image reference so an independent reviewer can reproduce it.
+
 ```
 node tools/docket-deploy/docket-deploy.mjs deploy [--sha <commit>] [--own-run <run_id>] [--config <file>]
 node tools/docket-deploy/docket-deploy.mjs stage  [--sha <commit>] [--own-run <run_id>] [--config <file>]

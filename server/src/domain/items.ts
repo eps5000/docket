@@ -23,8 +23,13 @@ import {
   type Status,
 } from '@docket/shared';
 import { evaluate } from './workflow/engine.js';
-import { applyTransitions, assertEngineOwnedStatusMove } from './workflow/transitions.js';
+import {
+  applyTransitions,
+  assertEngineOwnedStatusMove,
+  engineWrites,
+} from './workflow/transitions.js';
 import { manualStatusMove } from './workflow/transitions.js';
+import { assertDefinitionReleaseClear } from './workflow/release-refusal.js';
 import {
   type DeliveryReceipt,
   type In,
@@ -104,6 +109,7 @@ import {
   closeEpicWithRelease,
   refuseNewRelease,
   releaseOf,
+  releaseTicketOf,
 } from './release.js';
 import { typeInfoOf } from './ticket-types.js';
 import { clearShaping, markIfUnshaped, ownerShapingRequest } from './shaping.js';
@@ -1043,11 +1049,13 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       const item = w.checkVersion('items', input.id, input.expected_version) as unknown as ItemRow;
       requireItem(w.db, input.id);
       assertCallerRun(w.db, w.actor, w.now);
-      // Preserve the release refusal's named open-bug and mid-flight reasons
-      // before the engine ownership refusal on a direct epic close.
       if (item.type === 'Epic' && input.status === 'done') {
-        assertEpicTriaged(w.db, item);
-        assertReleaseClear(w.db, deps.config, item, 'done');
+        if (engineWrites(deps.config, 'release') && !releaseTicketOf(w.db, item.id))
+          assertDefinitionReleaseClear(w.db, deps.config, item, w.now, 'done');
+        else {
+          assertEpicTriaged(w.db, item);
+          assertReleaseClear(w.db, deps.config, item, 'done');
+        }
       }
       assertEngineOwnedStatusMove(w, item.id, input.status, deps.config);
       const from = item.status;
