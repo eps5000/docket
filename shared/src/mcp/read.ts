@@ -27,7 +27,19 @@ import {
   itemTypeInputSchema,
   itemViewSchema,
   statusSchema,
+  workflowStateSchema,
 } from './types.js';
+
+const known = z.string();
+const changedTicket = z.object({
+  id: z.string(),
+  title: z.string(),
+  status: statusSchema,
+  substatus: workflowStateSchema.shape.substatus,
+  next_owner: workflowStateSchema.shape.next_owner,
+  next_action: z.string().nullable(),
+  token: z.string(),
+});
 
 const labelName = z.string().trim().max(LIMITS.label_name).regex(LABEL_NAME_RE, {
   error: 'Expected a label name: lowercase a-z, 0-9 and -.',
@@ -133,6 +145,7 @@ export const itemViewNameSchema = z.enum(['summary', 'standard', 'full']);
 
 export const getItemInput = readInput({
   id: itemId,
+  known: known.optional(),
   view: itemViewNameSchema.default('standard'),
   fields: z.array(z.enum(ITEM_FIELDS)).min(1).optional(),
   /** Read one textual planning document in bounded byte chunks. */
@@ -146,7 +159,7 @@ export const getItemInput = readInput({
     .regex(/^ctx_[A-Za-z0-9_-]{1,96}$/)
     .optional(),
 });
-export const getItemOutput = readOutput({
+const itemBundleOutput = readOutput({
   item: itemViewSchema,
   document_text: z
     .object({
@@ -159,15 +172,47 @@ export const getItemOutput = readOutput({
     })
     .optional(),
 });
+export const getItemOutput = itemBundleOutput
+  .partial()
+  .extend({
+    token: z.string(),
+    known_rejected: z.string().optional(),
+    unchanged: z.literal(true).optional(),
+    workflow_state: workflowStateSchema.optional(),
+    changed_tickets: z.array(changedTicket).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (
+      Number(!!value.unchanged) + Number(!!value.item) + Number(!!value.workflow_state) !== 1 ||
+      !!value.workflow_state !== !!value.changed_tickets ||
+      (value.known_rejected !== undefined && !value.item)
+    )
+      ctx.addIssue({ code: 'custom', message: 'Expected exactly one known-read branch.' });
+  });
 
 // ---- get_context ----
 
 export const getContextInput = readInput({
   id: itemId,
+  known: known.optional(),
   /** About 1k, 3k and 8k tokens. */
   budget: contextBudgetSchema.default('medium'),
 });
-export const getContextOutput = readOutput({ context: contextBundleSchema });
+export const getContextOutput = readOutput({
+  context: contextBundleSchema.optional(),
+  token: z.string(),
+  known_rejected: z.string().optional(),
+  unchanged: z.literal(true).optional(),
+  workflow_state: workflowStateSchema.optional(),
+  changed_tickets: z.array(changedTicket).optional(),
+}).superRefine((value, ctx) => {
+  if (
+    Number(!!value.unchanged) + Number(!!value.context) + Number(!!value.workflow_state) !== 1 ||
+    !!value.workflow_state !== !!value.changed_tickets ||
+    (value.known_rejected !== undefined && !value.context)
+  )
+    ctx.addIssue({ code: 'custom', message: 'Expected exactly one known-read branch.' });
+});
 
 // ---- dependency_subgraph ----
 

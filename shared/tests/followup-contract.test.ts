@@ -88,8 +88,10 @@ describe('DKT-119 additive follow-up contracts', () => {
       true,
     );
     expect(
-      getDigestOutput.shape.producer_notes.safeParse({ total: 5, rows: Array(5).fill(row) })
-        .success,
+      getDigestOutput.shape.producer_notes.safeParse({
+        total: 5,
+        rows: Array(5).fill(row),
+      }).success,
     ).toBe(false);
   });
 });

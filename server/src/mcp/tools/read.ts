@@ -97,15 +97,49 @@ export const readHandlers: Pick<
   list_projects: (_args, ctx) => ctx.services.search.listProjects(ctx.read),
   search_items: (args, ctx) => ctx.services.search.searchItems(ctx.read, args),
   get_item: (args, ctx) => {
+    const inspected = ctx.services.known.inspectItem(ctx.read, args.id, args.known);
+    const pendingDelivery =
+      args.known !== undefined &&
+      args.view !== 'summary' &&
+      (ctx.read.db.sqlite
+        .prepare('SELECT 1 FROM owner_notes WHERE item_id = ? AND read_by_agent_at IS NULL LIMIT 1')
+        .get(args.id) !== undefined ||
+        ctx.read.db.sqlite
+          .prepare(
+            `SELECT 1 FROM questions WHERE item_id = ? AND answered_at IS NOT NULL
+          AND read_by_agent_at IS NULL AND withdrawn_at IS NULL LIMIT 1`,
+          )
+          .get(args.id) !== undefined);
+    const known =
+      (args.document_name || pendingDelivery) && inspected.kind !== 'full'
+        ? { kind: 'full' as const, token: inspected.token }
+        : inspected;
+    if (known.kind === 'unchanged') return { unchanged: true as const, token: known.token };
+    if (known.kind === 'delta' && !args.document_name)
+      return ctx.services.known.delta(ctx.read, args.id, known);
     const { item, delivery } = ctx.services.items.get(ctx.read, args);
     const document_text = args.document_name
       ? planningDocumentText(ctx, item.id, args.document_name, args.document_offset ?? 0)
       : undefined;
     // Owner notes and an answer are returned once, then marked read (BUILD_SPEC §5.7).
     if (delivery) ctx.services.messages.markDelivered(ctx.read, delivery);
-    return { item, ...(document_text ? { document_text } : {}) };
+    return {
+      item,
+      ...(document_text ? { document_text } : {}),
+      token: known.token,
+      ...(known.kind === 'full' && known.rejected ? { known_rejected: known.rejected } : {}),
+    };
   },
-  get_context: (args, ctx) => ({ context: ctx.services.context.getContext(ctx.read, args) }),
+  get_context: (args, ctx) => {
+    const known = ctx.services.known.inspectItem(ctx.read, args.id, args.known);
+    if (known.kind === 'unchanged') return { unchanged: true as const, token: known.token };
+    if (known.kind === 'delta') return ctx.services.known.delta(ctx.read, args.id, known);
+    return {
+      context: ctx.services.context.getContext(ctx.read, args),
+      token: known.token,
+      ...(known.rejected ? { known_rejected: known.rejected } : {}),
+    };
+  },
   dependency_subgraph: (args, ctx) => ctx.services.subgraph.dependencySubgraph(ctx.read, args),
   deferred_reviews: (args, ctx) => ctx.services.packets.deferredReviews(ctx.read, args),
   get_changes: async ({ wait_s, ...args }, ctx) => {
@@ -124,5 +158,17 @@ export const readHandlers: Pick<
     ctx.services.search.getChanges(ctx.read, { ...args, limit: 1 });
     return ctx.services.search.getChanges(ctx.read, { ...args, cursor: String(waited.cursor) });
   },
-  get_digest: (args, ctx) => ctx.services.digest.get(ctx.read, args),
+  get_digest: (args, ctx) => {
+    const known = ctx.services.known.inspectDigest(ctx.read, args.project, args.known);
+    if (known.kind === 'unchanged') return { unchanged: true as const, token: known.token };
+    const digest = ctx.services.digest.get(
+      ctx.read,
+      known.kind === 'delta' ? { ...args, cursor: String(known.since) } : args,
+    );
+    return {
+      ...digest,
+      token: known.token,
+      ...(known.kind === 'full' && known.rejected ? { known_rejected: known.rejected } : {}),
+    };
+  },
 };

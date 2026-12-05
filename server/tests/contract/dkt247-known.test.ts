@@ -1,0 +1,175 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { STATE_SEQS_SQL, stateToken } from '../../src/domain/workflow/token.js';
+import { expectOk, startHarness, tokens, type ContractHarness } from './harness.js';
+
+let h: ContractHarness;
+let nextMutation = 0;
+beforeEach(async () => {
+  h = await startHarness();
+});
+afterEach(() => h.close());
+
+const itemId = (value: ReturnType<typeof expectOk>) => (value.structured.item as { id: string }).id;
+
+async function create(title: string, epic?: string) {
+  return itemId(
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: epic ? 'Implementation' : 'Epic',
+        title,
+        ...(epic ? { epic } : {}),
+      }),
+    ),
+  );
+}
+
+function event(id: string, type = 'note.added') {
+  const sql = h.server.runtime.db.sqlite;
+  sql
+    .prepare(
+      `INSERT INTO events
+    (at, actor_kind, project_key, item_id, type, summary, mutation_id)
+    VALUES (?, 'agent', 'RCP', ?, ?, 'test event', ?)`,
+    )
+    .run(h.server.runtime.clock().toISOString(), id, type, `mut_test_${++nextMutation}`);
+  return (sql.prepare('SELECT max(seq) AS seq FROM events').get() as { seq: number }).seq;
+}
+
+describe('DKT-247 state tokens and known reads', () => {
+  it('uses the definition, item, and indexed newest event over an epic and its open children', async () => {
+    const epic = await create('Token parent');
+    const child = await create('Token child', epic);
+    const before = stateToken(h.server.runtime.db, epic);
+    expect(before).toMatch(new RegExp(`^ws1\\.1\\.${epic}\\.\\d+$`));
+    const seq = event(child);
+    expect(stateToken(h.server.runtime.db, epic)).toBe(`ws1.1.${epic}.${seq}`);
+    const details = h.server.runtime.db.sqlite
+      .prepare(`EXPLAIN QUERY PLAN ${STATE_SEQS_SQL}`)
+      .all(JSON.stringify([epic])) as { detail: string }[];
+    expect(
+      details.some((row) => /SEARCH events USING COVERING INDEX events_item/.test(row.detail)),
+    ).toBe(true);
+    expect(details.some((row) => /SCAN (events|items)\b/.test(row.detail))).toBe(false);
+  });
+
+  it('does not treat a token from before a child closed as unchanged', async () => {
+    const epic = await create('Closure parent');
+    const old = stateToken(h.server.runtime.db, epic);
+    const child = await create('Closure child', epic);
+    h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'done' WHERE id = ?").run(child);
+    event(child, 'item.status_changed');
+    const reply = expectOk(await h.call('get_context', { id: epic, known: old }));
+    expect(reply.structured.unchanged).not.toBe(true);
+  });
+
+  it('returns a compact unchanged response for all three read tools', async () => {
+    const epic = await create('Unchanged parent');
+    const known = stateToken(h.server.runtime.db, epic);
+    for (const [name, args] of [
+      ['get_context', { id: epic }],
+      ['get_item', { id: epic }],
+    ] as const) {
+      const reply = expectOk(await h.call(name, { ...args, known }));
+      expect(reply.structured.unchanged).toBe(true);
+      expect(reply.text).toBe(`unchanged since ${known}`);
+      expect(tokens(reply.text)).toBeLessThan(20);
+    }
+    const digest = expectOk(await h.call('get_digest', { project: 'RCP' }));
+    const digestToken = digest.structured.token as string;
+    const repeated = expectOk(await h.call('get_digest', { project: 'RCP', known: digestToken }));
+    expect(repeated.structured.unchanged).toBe(true);
+    expect(repeated.text).toBe(`unchanged since ${digestToken}`);
+    expect(tokens(repeated.text)).toBeLessThan(20);
+  });
+
+  it.each([
+    ['malformed', 'garbage'],
+    ['malformed', ''],
+    ['malformed', 'x'.repeat(300)],
+    ['foreign', 'ws1.1.RCP-999.1'],
+    ['old_definition', 'ws1.0.$id.1'],
+    ['future', 'ws1.1.$id.999999999'],
+  ])('returns a full bundle and a %s rejection for %s', async (reason, supplied) => {
+    const epic = await create('Rejected parent');
+    const known = supplied.replace('$id', epic);
+    for (const [name, args, fullKey] of [
+      ['get_context', { id: epic }, 'context'],
+      ['get_item', { id: epic }, 'item'],
+    ] as const) {
+      const reply = expectOk(await h.call(name, { ...args, known }));
+      expect(reply.structured.unchanged).not.toBe(true);
+      expect(reply.structured.known_rejected).toBe(reason);
+      expect(reply.structured[fullKey]).toBeDefined();
+      expect(reply.text).toContain(`token ${reply.structured.token}`);
+    }
+    const digestKnown = supplied.replace('$id', 'RCP');
+    const digest = expectOk(await h.call('get_digest', { project: 'RCP', known: digestKnown }));
+    expect(digest.structured.known_rejected).toBe(reason);
+    expect(digest.structured.project).toBe('RCP');
+  });
+
+  it('returns only workflow state and changed ticket rows for a status transition', async () => {
+    const epic = await create('Delta parent');
+    const child = await create('Delta child', epic);
+    const known = stateToken(h.server.runtime.db, epic);
+    h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(child);
+    event(child, 'item.status_changed');
+    const reply = expectOk(await h.call('get_context', { id: epic, known }));
+    expect(Object.keys(reply.structured).sort()).toEqual([
+      'changed_tickets',
+      'token',
+      'workflow_state',
+    ]);
+    expect(reply.structured.changed_tickets as { id: string; status: string }[]).toMatchObject([
+      { id: child, status: 'ready' },
+    ]);
+    expect(reply.structured.token).not.toBe(known);
+  });
+
+  it('returns the full bundle after another kind of change', async () => {
+    const epic = await create('Other change parent');
+    const known = stateToken(h.server.runtime.db, epic);
+    event(epic, 'note.added');
+    const reply = expectOk(await h.call('get_context', { id: epic, known }));
+    expect(reply.structured.context).toBeDefined();
+    expect(reply.structured.unchanged).not.toBe(true);
+    expect(reply.structured.token).not.toBe(known);
+  });
+
+  it('rejects a pruned token and does not mutate the database on a known read', async () => {
+    const epic = await create('Pruned parent');
+    const known = stateToken(h.server.runtime.db, epic);
+    const seq = Number(known.slice(known.lastIndexOf('.') + 1));
+    const sql = h.server.runtime.db.sqlite;
+    const now = h.server.runtime.clock().toISOString();
+    sql
+      .prepare('INSERT INTO settings (key, value, created_at, updated_at) VALUES (?, ?, ?, ?)')
+      .run('orca_audit_lifecycle_v1', JSON.stringify({ pruned_through_seq: seq }), now, now);
+    const changes = () => (sql.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
+    const before = changes();
+    const reply = expectOk(await h.call('get_item', { id: epic, known }));
+    expect(reply.structured.known_rejected).toBe('pruned');
+    expect(reply.structured.item).toBeDefined();
+    expect(changes()).toBe(before);
+  });
+
+  it('batches token queries once per populated search page', async () => {
+    await h.close();
+    h = await startHarness({ stress: true });
+    const sql = h.server.runtime.db.sqlite;
+    const original = sql.prepare.bind(sql);
+    let calls = 0;
+    const spy = vi.spyOn(sql, 'prepare').mockImplementation((query: string) => {
+      if (query === STATE_SEQS_SQL) calls++;
+      return original(query);
+    });
+    try {
+      const page = expectOk(await h.call('search_items', { project: 'STR', limit: 50 }));
+      expect((page.structured.items as unknown[]).length).toBe(50);
+      expect(calls).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

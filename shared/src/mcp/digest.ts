@@ -244,11 +244,12 @@ export const digestProducerNoteSchema = z.object({
 
 export const getDigestInput = readInput({
   project: projectKey,
+  known: z.string().optional(),
   /** Only what changed after this change cursor (`cursor` from an earlier digest or get_changes). */
   cursor: cursor.optional(),
 });
 
-export const getDigestOutput = readOutput({
+const digestBundleOutput = readOutput({
   project: z.string(),
   /** Decision 53: one plain line, only while the owner has this project paused. */
   paused: z.string().optional(),
@@ -327,4 +328,18 @@ export const getDigestOutput = readOutput({
   /** Decision 67: how many tickets' types are still inferred, on full snapshots; absent at 0. */
   inferred_types: z.number().int().optional(),
 });
-export type Digest = z.infer<typeof getDigestOutput>;
+export const getDigestOutput = digestBundleOutput
+  .partial()
+  .extend({
+    token: z.string(),
+    known_rejected: z.string().optional(),
+    unchanged: z.literal(true).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (
+      !!value.unchanged === !!value.project ||
+      (value.known_rejected !== undefined && !value.project)
+    )
+      ctx.addIssue({ code: 'custom', message: 'Expected one digest branch.' });
+  });
+export type Digest = z.infer<typeof digestBundleOutput>;
