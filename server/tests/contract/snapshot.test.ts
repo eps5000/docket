@@ -351,7 +351,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
   get_review: [['id'], []],
   ask_owner: [
     ['id', 'question', 'context', 'why_it_matters', 'options', 'recommendation_reason', 'gap'],
-    ['details'],
+    ['details', 'form'],
   ],
   ack_question_relay: [['question_id', 'coordinator', 'agent_label', 'dispatch_id'], []],
   record_question_relay_attempt: [['relay_id', 'attempt_key', 'dispatch_id'], []],
@@ -826,6 +826,7 @@ describe('tools/list: output schemas (§4, §5, §6)', () => {
       'acceptance_protected',
       'ready_owner_only',
       'readiness_unchecked',
+      'clarify_incomplete',
       'takeover_risky',
       'takeover_needs_triage',
     ]);

@@ -103,7 +103,7 @@ describe('0014_project_decision_review', () => {
     const migrated = openDb(copy);
     try {
       migrateDb(migrated);
-      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 47, expected: 47 });
+      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 48, expected: 48 });
       const after = records(migrated);
       expect(after).toEqual(
         before.map((row) => ({
@@ -140,7 +140,7 @@ describe('0014_project_decision_review', () => {
 
       // Migrating again is a no-op.
       migrateDb(migrated);
-      expect(migrationStatus(migrated).applied).toBe(47);
+      expect(migrationStatus(migrated).applied).toBe(48);
     } finally {
       migrated.sqlite.close();
     }

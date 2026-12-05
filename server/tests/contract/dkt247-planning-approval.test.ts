@@ -1,0 +1,666 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { computeFacts, factEvidence } from '../../src/domain/workflow/facts.js';
+import { evaluate } from '../../src/domain/workflow/engine.js';
+import { planningStepsOf } from '../../src/domain/epic-planning.js';
+import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import { expectOk, startHarness, type ContractHarness } from './harness.js';
+
+let h: ContractHarness;
+beforeEach(async () => {
+  h = await startHarness();
+});
+afterEach(() => h.close());
+
+async function epic(): Promise<string> {
+  return (
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Epic',
+        title: 'Planning approval fixture',
+        status: 'planning',
+        outcome_md: 'Ship the approved outcome.',
+        acceptance: ['The plan is approved.'],
+      }),
+    ).structured.item as { id: string }
+  ).id;
+}
+
+function facts(id: string) {
+  return computeFacts(h.server.runtime.db, id, h.server.runtime.clock().toISOString());
+}
+
+async function ownerApi() {
+  const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
+  });
+  const cookies = parseSetCookies(unlock);
+  const cookie = `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`;
+  return async (method: string, path: string, body?: unknown) => {
+    const response = await h.server.app.request(`${ORIGIN}${path}`, {
+      method,
+      headers: {
+        cookie,
+        ...(method === 'GET' ? {} : { 'x-docket-csrf': cookies.docket_csrf!.value }),
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  };
+}
+
+const options = (yes: string) => [
+  {
+    label: yes,
+    description: 'Confirm this planning record.',
+    consequences: 'Planning can continue.',
+    recommended: true,
+  },
+  {
+    label: 'Request changes',
+    description: 'Send the planner back.',
+    consequences: 'Planning stays open.',
+  },
+];
+
+async function lead(id: string): Promise<string> {
+  return expectOk(await h.call('claim_lead', { id, agent_label: 'planner' })).structured
+    .run_id as string;
+}
+
+async function ask(id: string, run_id: string, form: Record<string, unknown>, yes: string) {
+  const result = await h.call('ask_owner', {
+    id,
+    run_id,
+    question: 'Do you approve this planning record?',
+    context: 'The planner has prepared the next planning record.',
+    why_it_matters: 'The work must follow your chosen outcome and approved plan.',
+    options: options(yes),
+    recommendation_reason: 'The record follows the questions you already answered.',
+    gap: {
+      kind: 'non_action',
+      category: 'work_scope',
+      choice: 'Approve the planning record.',
+      boundary: 'Only the owner decides.',
+    },
+    form,
+  });
+  return expectOk(result).structured.question_id as string;
+}
+
+async function approvedPlanningEpic() {
+  const id = await epic();
+  const runId = await lead(id);
+  const owner = await ownerApi();
+  const outcomesQuestion = await ask(
+    id,
+    runId,
+    { kind: 'confirm_outcomes', outcomes: 'Ship the board.' },
+    'Confirm outcomes',
+  );
+  expect(
+    (
+      await owner('POST', `/api/items/${id}/answer`, {
+        question_id: outcomesQuestion,
+        option: 'Confirm outcomes',
+      })
+    ).status,
+  ).toBe(200);
+  expectOk(await h.call('get_item', { id, run_id: runId }));
+  const documents: { name: string; document_version_id: string }[] = [];
+  for (const name of ['spec.md', 'plan.md', 'prototype.html']) {
+    const result = expectOk(
+      await h.call('put_document', {
+        item_id: id,
+        name,
+        kind: 'planning',
+        content_text: `# ${name}\nOriginal line`,
+        run_id: runId,
+      }),
+    );
+    documents.push({ name, document_version_id: result.structured.document_version_id as string });
+  }
+  const setQuestion = await ask(
+    id,
+    runId,
+    { kind: 'approve_planning_set', documents },
+    'Approve planning set',
+  );
+  const approval = await owner('POST', `/api/items/${id}/answer`, {
+    question_id: setQuestion,
+    option: 'Approve planning set',
+  });
+  expect(approval.status).toBe(200);
+  return {
+    id,
+    runId,
+    owner,
+    documents,
+    setQuestion,
+    approvalMutation: approval.body.mutation_id as string,
+  };
+}
+
+describe('DKT-258 planning approval records', () => {
+  it('uses exact approved version pins when approval rows exist, while older epics keep their bridge', async () => {
+    const older = await epic();
+    const planned = await epic();
+    const db = h.server.runtime.db.sqlite;
+    db.prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)').run(older);
+    const before = facts(older);
+    expect(before.owner_outcomes_confirmed).toBe(true);
+    expect(before.planning_set_submitted).toBe(false);
+
+    for (const decision of ['dec_outcomes', 'dec_set']) {
+      db.prepare(
+        `INSERT INTO decision_records
+          (id, project_key, scope_kind, scope_id, title, decision_md, authority, author, created_at, updated_at)
+         VALUES (?, 'RCP', 'epic', ?, 'Planning approval', 'Approved by the owner', 'owner', 'owner', ?, ?)`,
+      ).run(decision, planned, '2026-12-04T00:00:00.000Z', '2026-12-04T00:00:00.000Z');
+    }
+    db.prepare(
+      `INSERT INTO questions (id, item_id, text, asked_by, answer, answered_at, created_at, updated_at)
+      VALUES (?, ?, 'Planning approval?', 'planner', 'Yes', ?, ?, ?)`,
+    ).run(
+      'q_planning_outcomes',
+      planned,
+      '2026-12-04T00:00:00.000Z',
+      '2026-12-04T00:00:00.000Z',
+      '2026-12-04T00:00:00.000Z',
+    );
+    db.prepare(
+      `INSERT INTO questions (id, item_id, text, asked_by, answer, answered_at, created_at, updated_at)
+      VALUES (?, ?, 'Planning approval?', 'planner', 'Yes', ?, ?, ?)`,
+    ).run(
+      'q_planning_set',
+      planned,
+      '2026-12-04T00:00:00.000Z',
+      '2026-12-04T00:00:00.000Z',
+      '2026-12-04T00:00:00.000Z',
+    );
+
+    db.prepare(
+      `INSERT INTO planning_approvals
+        (id, epic_id, kind, question_id, documents_json, decision_id, approved_at, created_at, updated_at)
+       VALUES (?, ?, 'outcomes', 'q_planning_outcomes', '[]', ?, ?, ?, ?),
+              (?, ?, 'set', 'q_planning_set', ?, ?, ?, ?, ?)`,
+    ).run(
+      'pap_outcomes',
+      planned,
+      'dec_outcomes',
+      '2026-12-04T00:00:00.000Z',
+      '2026-12-04T00:00:00.000Z',
+      '2026-12-04T00:00:00.000Z',
+      'pap_set',
+      planned,
+      JSON.stringify([
+        { name: 'spec.md', document_version_id: 'dv_spec_v1' },
+        { name: 'plan.md', document_version_id: 'dv_plan_v2' },
+        { name: 'prototype.html', document_version_id: 'dv_proto_v3' },
+      ]),
+      'dec_set',
+      '2026-12-04T00:01:00.000Z',
+      '2026-12-04T00:01:00.000Z',
+      '2026-12-04T00:01:00.000Z',
+    );
+
+    const approved = facts(planned);
+    expect(approved.owner_outcomes_confirmed).toBe(true);
+    expect(approved.planning_set_submitted).toBe(true);
+    expect(approved.planning_set_approved).toBe(true);
+    expect(approved.approval_current).toBe(false);
+    expect(factEvidence(h.server.runtime.db, planned, 'planning_set_approved')).toContain(
+      'dv_plan_v2',
+    );
+    expect(facts(older).owner_outcomes_confirmed).toBe(before.owner_outcomes_confirmed);
+  });
+
+  it('keeps newly planned epics in clarify until the owner confirms outcomes', async () => {
+    const id = await epic();
+    await lead(id);
+    expect(facts(id).owner_outcomes_confirmed).toBe(false);
+    expect(facts(id).planning_set_submitted).toBe(false);
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
+    ).toBe('clarify');
+    expect(
+      h.server.runtime.db.sqlite
+        .prepare('SELECT value FROM workflow_meta WHERE key = ?')
+        .get('planning_approval_cutover_seq'),
+    ).toBeDefined();
+    expect(
+      h.server.runtime.db.sqlite
+        .prepare('SELECT 1 FROM planning_approval_legacy_epics WHERE epic_id = ?')
+        .get(id),
+    ).toBeUndefined();
+  });
+
+  it('refuses planning-set submission until the owner has confirmed outcomes', async () => {
+    const id = await epic();
+    const runId = await lead(id);
+    const docs = [
+      { name: 'spec.md', document_version_id: 'dv_fakeSpec' },
+      { name: 'plan.md', document_version_id: 'dv_fakePlan' },
+    ];
+    const result = await h.call('ask_owner', {
+      id,
+      run_id: runId,
+      question: 'Do you approve this planning set?',
+      context: 'The planner has prepared a spec and plan.',
+      why_it_matters: 'Build must follow your approved versions.',
+      options: options('Approve planning set'),
+      recommendation_reason: 'The documents match the expected outcome.',
+      gap: {
+        kind: 'non_action',
+        category: 'work_scope',
+        choice: 'Approve planning.',
+        boundary: 'Owner decision.',
+      },
+      form: { kind: 'approve_planning_set', documents: docs },
+    });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain('clarify_incomplete');
+    expect(
+      h.server.runtime.db.sqlite
+        .prepare('SELECT count(*) AS n FROM planning_approvals WHERE epic_id = ?')
+        .get(id),
+    ).toEqual({ n: 0 });
+  });
+
+  it('does not deduplicate an open question with different outcomes', async () => {
+    const id = await epic();
+    const runId = await lead(id);
+    const first = await ask(
+      id,
+      runId,
+      { kind: 'confirm_outcomes', outcomes: 'Ship the board.' },
+      'Confirm outcomes',
+    );
+    const changed = await h.call('ask_owner', {
+      id,
+      run_id: runId,
+      question: 'Do you approve this planning record?',
+      context: 'The planner has prepared the next planning record.',
+      why_it_matters: 'The work must follow your chosen outcome and approved plan.',
+      options: options('Confirm outcomes'),
+      recommendation_reason: 'The record follows the questions you already answered.',
+      gap: {
+        kind: 'non_action',
+        category: 'work_scope',
+        choice: 'Approve the planning record.',
+        boundary: 'Only the owner decides.',
+      },
+      form: { kind: 'confirm_outcomes', outcomes: 'Ship a different board.' },
+    });
+    expect(changed.isError).toBe(true);
+    expect(JSON.stringify(changed)).toContain('already has an open question');
+    expect(
+      h.server.runtime.db.sqlite
+        .prepare('SELECT question_id FROM planning_approvals WHERE epic_id = ?')
+        .get(id),
+    ).toEqual({ question_id: first });
+  });
+
+  it('records owner-confirmed outcomes and a decision pinning spec, plan and prototype versions', async () => {
+    const { id, documents } = await approvedPlanningEpic();
+    expect(facts(id).owner_outcomes_confirmed).toBe(true);
+    expect(facts(id).planning_set_submitted).toBe(true);
+    const row = h.server.runtime.db.sqlite
+      .prepare(
+        "SELECT documents_json, decision_id FROM planning_approvals WHERE epic_id = ? AND kind = 'set'",
+      )
+      .get(id) as { documents_json: string; decision_id: string };
+    expect(JSON.parse(row.documents_json)).toEqual(
+      [...documents].sort((a, b) => a.name.localeCompare(b.name)),
+    );
+    expect(
+      h.server.runtime.db.sqlite
+        .prepare('SELECT authority, scope_kind, scope_id FROM decision_records WHERE id = ?')
+        .get(row.decision_id),
+    ).toEqual({ authority: 'owner', scope_kind: 'epic', scope_id: id });
+    expect(facts(id).approval_current).toBe(true);
+    const plan = h.server.runtime.db.sqlite
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT p.id FROM planning_approvals p INDEXED BY planning_approvals_latest_kind
+       WHERE p.epic_id = ? AND p.kind = 'set' ORDER BY p.created_at DESC, p.id DESC LIMIT 1`,
+      )
+      .all(id) as { detail: string }[];
+    expect(plan.some((row) => row.detail.includes('planning_approvals_latest_kind'))).toBe(true);
+    expect(plan.some((row) => /SCAN (?:p|events)/.test(row.detail))).toBe(false);
+    h.server.runtime.db.sqlite
+      .prepare('UPDATE decision_records SET scope_id = ? WHERE id = ?')
+      .run('RCP-999', row.decision_id);
+    expect(facts(id).planning_set_approved).toBe(false);
+  });
+
+  it('reads only the latest approval per kind after many older rounds', async () => {
+    const { id } = await approvedPlanningEpic();
+    const db = h.server.runtime.db.sqlite;
+    const insert = db.prepare(
+      `INSERT INTO planning_approvals
+       (id, epic_id, kind, documents_json, created_at, updated_at)
+       VALUES (?, ?, ?, '[]', '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z')`,
+    );
+    db.transaction(() => {
+      for (let n = 0; n < 500; n++) {
+        insert.run(`pap_old_outcome_${n}`, id, 'outcomes');
+        insert.run(`pap_old_set_${n}`, id, 'set');
+      }
+    })();
+    const plan = db
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT id FROM planning_approvals INDEXED BY planning_approvals_latest_kind
+       WHERE epic_id = ? AND kind = ? ORDER BY created_at DESC, id DESC LIMIT 1`,
+      )
+      .all(id, 'set') as { detail: string }[];
+    expect(plan.some((row) => row.detail.includes('planning_approvals_latest_kind'))).toBe(true);
+    const approvedPlan = db
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT id FROM planning_approvals INDEXED BY planning_approvals_latest_approved_set
+       WHERE epic_id = ? AND kind = 'set' AND approved_at IS NOT NULL
+       ORDER BY created_at DESC, id DESC LIMIT 1`,
+      )
+      .all(id) as { detail: string }[];
+    expect(
+      approvedPlan.some((row) => row.detail.includes('planning_approvals_latest_approved_set')),
+    ).toBe(true);
+    const original = db.prepare.bind(db);
+    let latestGets = 0;
+    const spy = vi.spyOn(db, 'prepare').mockImplementation((query: string) => {
+      const statement = original(query);
+      if (!query.includes('FROM planning_approvals p')) return statement;
+      return new Proxy(statement, {
+        get(target, property) {
+          if (property === 'all')
+            return () => {
+              throw new Error('Approval fact read loaded history');
+            };
+          if (property === 'get')
+            return (...args: unknown[]) => {
+              latestGets++;
+              return Reflect.apply(target.get, target, args);
+            };
+          return Reflect.get(target, property);
+        },
+      }) as typeof statement;
+    });
+    try {
+      expect(facts(id).approval_current).toBe(true);
+      expect(latestGets).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('uses approval records in the old four-step planning display', async () => {
+    const id = await epic();
+    const runId = await lead(id);
+    const owner = await ownerApi();
+    const outcomesQuestion = await ask(
+      id,
+      runId,
+      { kind: 'confirm_outcomes', outcomes: 'Ship the board.' },
+      'Confirm outcomes',
+    );
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: outcomesQuestion,
+          option: 'Confirm outcomes',
+        })
+      ).status,
+    ).toBe(200);
+    expectOk(await h.call('get_item', { id, run_id: runId }));
+    const documents = [] as { name: string; document_version_id: string }[];
+    for (const name of ['spec.md', 'plan.md']) {
+      const result = expectOk(
+        await h.call('put_document', {
+          item_id: id,
+          name,
+          kind: 'planning',
+          content_text: `# ${name}`,
+          run_id: runId,
+        }),
+      );
+      documents.push({
+        name,
+        document_version_id: result.structured.document_version_id as string,
+      });
+    }
+    const steps = () => planningStepsOf(h.server.runtime.db, { id });
+    expect(steps().find((step) => step.key === 'technical_plan')?.state).not.toBe('done');
+    const setQuestion = await ask(
+      id,
+      runId,
+      { kind: 'approve_planning_set', documents },
+      'Approve planning set',
+    );
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: setQuestion,
+          option: 'Approve planning set',
+        })
+      ).status,
+    ).toBe(200);
+    expect(steps().find((step) => step.key === 'technical_plan')?.state).toBe('done');
+    expectOk(
+      await h.call('put_document', {
+        item_id: id,
+        name: 'spec.md',
+        kind: 'planning',
+        content_text: '# Revised spec',
+        run_id: runId,
+      }),
+    );
+    expect(steps().find((step) => step.key === 'technical_plan')?.state).not.toBe('done');
+  });
+
+  it('invalidates an approved spec and puts a capped changed-lines diff in the next owner form', async () => {
+    const { id, runId, owner, documents } = await approvedPlanningEpic();
+    expectOk(await h.call('get_item', { id, run_id: runId }));
+    const changed = expectOk(
+      await h.call('put_document', {
+        item_id: id,
+        name: 'spec.md',
+        kind: 'planning',
+        content_text: `# spec.md\n${'Changed line\n'.repeat(800)}`,
+        run_id: runId,
+      }),
+    ).structured.document_version_id as string;
+    expect(facts(id).planning_set_approved).toBe(true);
+    expect(facts(id).approval_current).toBe(false);
+    const invalidated = h.server.runtime.db.sqlite
+      .prepare("SELECT invalidated_at FROM planning_approvals WHERE epic_id = ? AND kind = 'set'")
+      .get(id) as { invalidated_at: string | null };
+    expect(invalidated.invalidated_at).not.toBeNull();
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
+    ).toBe('awaiting_approval');
+    const next = documents.map((doc) =>
+      doc.name === 'spec.md' ? { ...doc, document_version_id: changed } : doc,
+    );
+    const question = await ask(
+      id,
+      runId,
+      { kind: 'approve_planning_set', documents: next },
+      'Approve planning set',
+    );
+    const item = (await owner('GET', `/api/items/${id}`)).body;
+    const form = item.question_form as { form: { diff: string; full_versions: { url: string }[] } };
+    expect(form.form.diff).toContain('Changed line');
+    expect(form.form.diff.length).toBeLessThanOrEqual(4000);
+    expect(
+      form.form.full_versions.some((link) => link.url.includes(documents[0]!.document_version_id)),
+    ).toBe(true);
+    expect(question).toMatch(/^q_/);
+  });
+
+  it('keeps a Build epic building and shows one owner wait after its approved plan changes', async () => {
+    const { id, runId } = await approvedPlanningEpic();
+    const db = h.server.runtime.db.sqlite;
+    db.prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(id);
+    db.prepare('INSERT INTO workflow_grandfathered (epic_id) VALUES (?)').run(id);
+    const before = evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString());
+    expect(before.substatus).toBe('building');
+    expect(before.flags.owner_waits).toBe(0);
+    expectOk(
+      await h.call('put_document', {
+        item_id: id,
+        name: 'plan.md',
+        kind: 'planning',
+        content_text: '# Revised plan',
+        run_id: runId,
+      }),
+    );
+    const after = evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString());
+    expect(after.substatus).toBe('building');
+    expect(after.flags.owner_waits).toBe(1);
+  });
+
+  it('re-approval of current versions clears the owner wait and restores current approval', async () => {
+    const { id, runId, owner, documents } = await approvedPlanningEpic();
+    expectOk(await h.call('get_item', { id, run_id: runId }));
+    const version = expectOk(
+      await h.call('put_document', {
+        item_id: id,
+        name: 'prototype.html',
+        kind: 'planning',
+        content_text: '<h1>New prototype</h1>',
+        run_id: runId,
+      }),
+    ).structured.document_version_id as string;
+    expect(facts(id).approval_current).toBe(false);
+    const next = documents.map((doc) =>
+      doc.name === 'prototype.html' ? { ...doc, document_version_id: version } : doc,
+    );
+    const question = await ask(
+      id,
+      runId,
+      { kind: 'approve_planning_set', documents: next },
+      'Approve planning set',
+    );
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: question,
+          option: 'Approve planning set',
+        })
+      ).status,
+    ).toBe(200);
+    expect(facts(id).approval_current).toBe(true);
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).flags.owner_waits,
+    ).toBe(0);
+  });
+
+  it('an owner undo removes the approval decision and makes its set unapproved', async () => {
+    const { id, owner, approvalMutation } = await approvedPlanningEpic();
+    expect(facts(id).approval_current).toBe(true);
+    const undone = await owner('POST', `/api/mutations/${approvalMutation}/undo`);
+    expect(undone.status).toBe(200);
+    expect(facts(id).planning_set_approved).toBe(false);
+    expect(facts(id).approval_current).toBe(false);
+  });
+
+  it('keeps approval reads pure across item, context, search and digest', async () => {
+    const { id } = await approvedPlanningEpic();
+    const sql = h.server.runtime.db.sqlite;
+    const changes = () => (sql.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
+    const before = changes();
+    for (const [tool, args] of [
+      ['get_item', { id }],
+      ['get_context', { id, budget: 'small' }],
+      ['search_items', { project: 'RCP', limit: 50 }],
+      ['get_digest', { project: 'RCP' }],
+    ] as const)
+      expectOk(await h.call(tool, args));
+    expect(changes()).toBe(before);
+    expect(facts(id).approval_current).toBe(true);
+  });
+
+  it('does not inherit approvals from an import and removes approvals on project delete', async () => {
+    const { id, owner } = await approvedPlanningEpic();
+    const sql = h.server.runtime.db.sqlite;
+    sql.prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)').run(id);
+    // An imported row with no linked, answered owner question cannot approve an epic.
+    sql.prepare('UPDATE planning_approvals SET question_id = NULL WHERE epic_id = ?').run(id);
+    expect(facts(id).owner_outcomes_confirmed).toBe(false);
+    expect(facts(id).planning_set_approved).toBe(false);
+    const deleted = await owner('DELETE', '/api/projects/RCP', { confirm_key: 'RCP' });
+    expect(deleted.status).toBe(200);
+    expect(
+      sql.prepare('SELECT count(*) AS n FROM planning_approvals WHERE epic_id = ?').get(id),
+    ).toEqual({ n: 0 });
+    expect(
+      sql
+        .prepare('SELECT count(*) AS n FROM planning_approval_legacy_epics WHERE epic_id = ?')
+        .get(id),
+    ).toEqual({ n: 0 });
+  });
+
+  it('an agent API request cannot answer its own approval question', async () => {
+    const id = await epic();
+    const runId = await lead(id);
+    const question = await ask(
+      id,
+      runId,
+      { kind: 'confirm_outcomes', outcomes: 'Ship the board.' },
+      'Confirm outcomes',
+    );
+    const response = await h.server.app.request(`${ORIGIN}/api/items/${id}/answer`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${h.server.runtime.secrets.agentToken()}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ question_id: question, option: 'Confirm outcomes' }),
+    });
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(facts(id).owner_outcomes_confirmed).toBe(false);
+  });
+
+  it('a changes-requested answer returns the planning loop to shaping', async () => {
+    const { id, runId, owner, documents } = await approvedPlanningEpic();
+    expectOk(await h.call('get_item', { id, run_id: runId }));
+    const changed = expectOk(
+      await h.call('put_document', {
+        item_id: id,
+        name: 'spec.md',
+        kind: 'planning',
+        content_text: '# Different scope',
+        run_id: runId,
+      }),
+    ).structured.document_version_id as string;
+    const next = documents.map((doc) =>
+      doc.name === 'spec.md' ? { ...doc, document_version_id: changed } : doc,
+    );
+    const question = await ask(
+      id,
+      runId,
+      { kind: 'approve_planning_set', documents: next },
+      'Approve planning set',
+    );
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: question,
+          option: 'Request changes',
+        })
+      ).status,
+    ).toBe(200);
+    expect(facts(id).planning_set_submitted).toBe(false);
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
+    ).toBe('shaping');
+  });
+
+  it('cannot confirm outcomes without an answered owner question on the epic', async () => {
+    const { id } = await approvedPlanningEpic();
+    h.server.runtime.db.sqlite.prepare('DELETE FROM questions WHERE item_id = ?').run(id);
+    expect(facts(id).owner_outcomes_confirmed).toBe(false);
+  });
+});

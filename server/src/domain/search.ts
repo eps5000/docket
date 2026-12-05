@@ -28,6 +28,7 @@ import { waitingOnDesign } from './design-review.js';
 import { planningSubstatusOf } from './epic-planning.js';
 import { evaluate, workflowPageDb } from './workflow/engine.js';
 import { pageTicketFacts } from './workflow/facts.js';
+import { primePlanningApprovalPage } from './workflow/planning-approval.js';
 import { definitionFor } from './workflow/definition-for.js';
 import { stateSeqs } from './workflow/token.js';
 import { readyStates } from './next-work.js';
@@ -308,6 +309,10 @@ export function createSearchService(deps: ServiceDeps): SearchService {
       const limit = Math.min(input.limit ?? LIMITS.page_default, LIMITS.page_max);
       const workflowDb = workflowPageDb(r.db);
       const pageItems = items.slice(offset, offset + limit);
+      primePlanningApprovalPage(
+        workflowDb,
+        pageItems.map((item) => item.id),
+      );
       const wantsWorkflow = !input.fields || input.fields.includes('workflow_state');
       const snapshots = wantsWorkflow
         ? pageTicketFacts(
@@ -326,7 +331,7 @@ export function createSearchService(deps: ServiceDeps): SearchService {
       const page = pageItems.map((item) => {
         const source = row.get(item.id)!;
         const planning_substatus =
-          source.type === 'Epic' ? planningSubstatusOf(r.db, source) : undefined;
+          source.type === 'Epic' ? planningSubstatusOf(workflowDb, source) : undefined;
         return {
           ...item,
           ...(planning_substatus ? { planning_substatus } : {}),

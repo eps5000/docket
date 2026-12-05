@@ -27,7 +27,7 @@ import {
   test,
   useSeededContainer,
 } from './fixtures/index';
-import { ownerReady } from './fixtures/owner';
+import { ownerApprovePlanning, ownerReady } from './fixtures/owner';
 import type { McpAgent } from './fixtures/mcp';
 
 useSeededContainer();
@@ -98,15 +98,31 @@ test('a bug and a story added mid-flight are untriaged in the digest, marked eve
 }) => {
   const epic = await create('Epic', 'Synthetic offline sync', { status: 'planning' });
   const lead = await ok(producer, 'claim_lead', { id: epic, agent_label: 'e2e-producer' });
+  await ownerApprovePlanning(
+    producer,
+    epic,
+    lead.run_id as string,
+    { kind: 'confirm_outcomes', outcomes: 'Ship synthetic offline sync.' },
+    'Confirm outcomes',
+  );
+  const documents: { name: string; document_version_id: string }[] = [];
   for (const name of ['spec.md', 'plan.md']) {
-    await ok(producer, 'put_document', {
+    const result = await ok(producer, 'put_document', {
       item_id: epic,
       kind: 'planning',
       name,
       content_text: `# Synthetic offline sync ${name}`,
       run_id: lead.run_id,
     });
+    documents.push({ name, document_version_id: result.document_version_id as string });
   }
+  await ownerApprovePlanning(
+    producer,
+    epic,
+    lead.run_id as string,
+    { kind: 'approve_planning_set', documents },
+    'Approve planning set',
+  );
   const first = await ready('Task', 'Synthetic sync queue', {
     epic,
     outcome_md: 'Queue offline changes for later sync.',

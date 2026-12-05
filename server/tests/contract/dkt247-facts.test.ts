@@ -27,6 +27,8 @@ const create = async (type: 'Epic' | 'Implementation') =>
 const sql = () => h.server.runtime.db.sqlite;
 const now = () => h.server.runtime.clock().toISOString();
 const facts = (id: string) => computeFacts(h.server.runtime.db, id, now());
+const legacyEpic = (id: string) =>
+  sql().prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)').run(id);
 const flips = (before: ReturnType<typeof facts>, after: ReturnType<typeof facts>) =>
   FACT_NAMES.filter((name) => before[name] !== after[name]);
 
@@ -150,6 +152,7 @@ describe('DKT-247 workflow facts', () => {
 
   it('marks legacy-derived planning facts with their source step', async () => {
     const epic = await create('Epic');
+    legacyEpic(epic);
     expect(facts(epic).owner_outcomes_confirmed).toBe(true);
     expect(facts(epic).planning_set_submitted).toBe(false);
     expect(factEvidence(h.server.runtime.db, epic, 'owner_outcomes_confirmed')).toContain(
@@ -368,6 +371,7 @@ describe('DKT-247 workflow facts', () => {
 
   it('flips all_tickets_shaped when the existing planning step has a plan and shaped ticket', async () => {
     const epic = await create('Epic');
+    legacyEpic(epic);
     await buildTicket(epic);
     const before = facts(epic);
     sql()
@@ -548,6 +552,7 @@ describe('DKT-247 workflow facts', () => {
 
   it('flips verifier_pass_current only for the independent current pass', async () => {
     const epic = await create('Epic');
+    legacyEpic(epic);
     const ticket = await buildTicket(epic);
     planningDocument(epic, 'spec.md');
     planningDocument(epic, 'plan.md');

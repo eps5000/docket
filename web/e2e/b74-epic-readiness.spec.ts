@@ -17,7 +17,7 @@ import {
   test,
   useSeededContainer,
 } from './fixtures/index';
-import { ownerReady } from './fixtures/owner';
+import { ownerApprovePlanning, ownerReady } from './fixtures/owner';
 import type { McpAgent } from './fixtures/mcp';
 
 useSeededContainer();
@@ -85,15 +85,31 @@ const gapped = async (title: string, epic: string) => {
 /** Complete the four planning steps before the owner readies a synthetic epic. */
 async function readyEpic(epic: string, tickets: string[]) {
   const lead = await ok('claim_lead', { id: epic, agent_label: 'e2e-producer' });
+  await ownerApprovePlanning(
+    agent,
+    epic,
+    lead.run_id as string,
+    { kind: 'confirm_outcomes', outcomes: 'Ship the synthetic epic outcome.' },
+    'Confirm outcomes',
+  );
+  const documents: { name: string; document_version_id: string }[] = [];
   for (const name of ['spec.md', 'plan.md']) {
-    await ok('put_document', {
+    const result = await ok('put_document', {
       item_id: epic,
       kind: 'planning',
       name,
       content_text: `# Synthetic ${name}`,
       run_id: lead.run_id,
     });
+    documents.push({ name, document_version_id: result.document_version_id as string });
   }
+  await ownerApprovePlanning(
+    agent,
+    epic,
+    lead.run_id as string,
+    { kind: 'approve_planning_set', documents },
+    'Approve planning set',
+  );
   const check = await okAs(verifier, 'start_run', {
     id: epic,
     parent_run_id: lead.run_id,

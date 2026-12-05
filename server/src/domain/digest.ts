@@ -43,6 +43,7 @@ import { workflowProblemProject } from './problems.js';
 import { runAdmission } from './run-admission.js';
 import { evaluate, workflowPageDb } from './workflow/engine.js';
 import { pageTicketFacts } from './workflow/facts.js';
+import { primePlanningApprovalPage } from './workflow/planning-approval.js';
 import { definitionFor } from './workflow/definition-for.js';
 import { stateSeqs } from './workflow/token.js';
 import {
@@ -677,12 +678,6 @@ export function createDigestService(deps: ServiceDeps): DigestService {
         )
         .all(input.project) as { id: string }[];
       const planningStages = planningEpicIds.filter((epic) => keep(epic.id));
-      const planningSubstatusRows = planningStages
-        .slice(0, DIGEST_CAPS.planning_substatus)
-        .flatMap((epic) => {
-          const status = planningSubstatusOf(r.db, { id: epic.id, status: 'planning' });
-          return status ? [{ id: epic.id, ...status }] : [];
-        });
       const crossEpic = crossEpicTicketLinks(r.db, { project: input.project }).filter(
         (x) => since === null || keep(x.from) || keep(x.to) || keep(x.from_epic) || keep(x.to_epic),
       );
@@ -713,6 +708,13 @@ export function createDigestService(deps: ServiceDeps): DigestService {
       ];
       const uniqueVisible = [...new Set(visibleIds)];
       const workflowDb = workflowPageDb(r.db);
+      primePlanningApprovalPage(workflowDb, uniqueVisible);
+      const planningSubstatusRows = planningStages
+        .slice(0, DIGEST_CAPS.planning_substatus)
+        .flatMap((epic) => {
+          const status = planningSubstatusOf(workflowDb, { id: epic.id, status: 'planning' });
+          return status ? [{ id: epic.id, ...status }] : [];
+        });
       const workflowSnapshots = pageTicketFacts(r.db, uniqueVisible);
       const tokenSeqs = stateSeqs(r.db, uniqueVisible);
       const workflowDefinition = definitionFor(workflowDb, input.project);
