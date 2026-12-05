@@ -116,7 +116,12 @@ const ticketCases: { step: string; status: string; owner: string | null; facts: 
     owner: 'owner',
     facts: ['reached_review_env', 'checkpoint_named'],
   },
-  { step: 'delivered', status: 'done', owner: null, facts: ['reached_review_env'] },
+  {
+    step: 'delivered',
+    status: 'done',
+    owner: null,
+    facts: ['reached_review_env', 'agent_checks_evidenced', 'no_undecided_human_review'],
+  },
   { step: 'canceled', status: 'canceled', owner: null, facts: ['item_canceled'] },
 ];
 

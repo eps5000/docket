@@ -156,9 +156,15 @@ describe('DKT-269 terminal and current-step state regressions', () => {
   });
 
   it('clears invented blocking on a settled Done ticket', () => {
-    const state = evaluateFacts('DKT-246', 'Implementation', 'done', facts('reached_review_env'), {
-      epic: true,
-    });
+    const state = evaluateFacts(
+      'DKT-246',
+      'Implementation',
+      'done',
+      facts('reached_review_env', 'agent_checks_evidenced', 'no_undecided_human_review'),
+      {
+        epic: true,
+      },
+    );
     expect([state.substatus, state.next_owner, state.blocking]).toEqual(['delivered', null, []]);
   });
 
