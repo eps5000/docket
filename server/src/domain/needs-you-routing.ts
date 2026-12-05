@@ -84,6 +84,7 @@ export const PROBLEM_RESOLVERS = {
     'docket',
     'Remove a proven obsolete transition or ask the producer to correct it.',
   ],
+  workflow_shadow_mismatch: ['producer', 'Reconcile the legacy gate and computed workflow state.'],
   check_in_overdue: ['producer', 'Investigate the exact overdue check-in.'],
   missed_pickup: ['producer', 'Pick up, recover or reassign the handoff.'],
 } as const satisfies Record<
@@ -124,6 +125,7 @@ export const HANDLING_LIMIT_MS: Record<Problem['kind'], number> = {
   workflow_missing: 24 * HOUR,
   workflow_switch_unreadable: 4 * HOUR,
   workflow_transition_stale: 24 * HOUR,
+  workflow_shadow_mismatch: 24 * HOUR,
   check_in_overdue: 2 * HOUR,
   missed_pickup: 2 * HOUR,
 };

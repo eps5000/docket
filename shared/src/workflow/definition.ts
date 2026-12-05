@@ -131,7 +131,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'building',
       status: 'progress',
       phase: 'build',
-      when: any('any_build_ticket_claimed', 'owner_scope_findings_open', 'grandfathered'),
+      when: any('any_build_ticket_claimed', 'owner_scope_findings_open'),
       next_owner: 'implementer',
       next_action: 'Complete the Build tickets for {id}; {blocking}',
     },

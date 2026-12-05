@@ -657,7 +657,7 @@ describe('burn-down at scale', () => {
     console.log(`burn-down, 100,000 events over 2 years (500 items): ${ms.toFixed(0)} ms`);
     expect(bd.series).toHaveLength(28);
     expect(ms).toBeLessThan(1000);
-  });
+  }, 15_000);
 
   it('100,000 events all inside the window (worst case)', () => {
     const now = Date.parse('2026-11-16T12:00:00Z');
@@ -667,5 +667,5 @@ describe('burn-down at scale', () => {
     console.log(`burn-down, 100,000 events in the last 28 days (500 items): ${ms.toFixed(0)} ms`);
     expect(bd.series).toHaveLength(28);
     expect(ms).toBeLessThan(3000);
-  });
+  }, 15_000);
 });

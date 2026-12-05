@@ -29,6 +29,7 @@ anchors:
   - problems.workflow_missing
   - problems.workflow_switch_unreadable
   - problems.workflow_transition_stale
+  - problems.workflow_shadow_mismatch
   - needs-you.shared-questions
   - needs-you.agent-problems
   - needs-you.resolutions
@@ -58,6 +59,7 @@ Agents read the same words in `get_context`, so you and they agree on what to do
 - **work left in a worktree** after a run ended, which goes to the item's lead or the run's coordinator.
 - a **check-in overdue**, or a **handoff nobody picked up**, which goes to the epic's producer while it's active, else the run's coordinator. If neither is there it comes to you at once; otherwise only if it's still open after the producer grace (30 minutes, `DOCKET_PRODUCER_GRACE`);
 - a **completed Docket run with Orca resources still present**: inspect the exact dispatch, terminals, process parentage and worktree. Orca releases its own settled agent after retention. A possible child or unknown process is for review, not an automatic stop; keep private artifacts and changes.
+- a **workflow shadow mismatch**: the computed workflow and an existing planning, start or release gate disagree. The producer or lead checks the item evidence and reports a rule defect if the old gate is right. Docket records one open problem per item until the mismatch clears.
 
 An agent problem reaches your **Problems** only when:
 
