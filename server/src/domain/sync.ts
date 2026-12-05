@@ -56,6 +56,7 @@ import {
 import { keysInBranch, suggestedBranch } from './git-naming.js';
 import { applyHostGitRecords } from './host-git.js';
 import { applyHostRecords, hostProjects, hostRepoPath } from './host-worktrees.js';
+import { applyTransitions } from './workflow/transitions.js';
 import { constitutionRequest, manifestRequest } from './install-main.js';
 import { activityRequest } from './run-activity.js';
 import { headRequest } from './worktree-check.js';
@@ -654,7 +655,7 @@ const githubHandler: SyncHandler<GithubRecord> = {
     return { records, dropped };
   },
 
-  ingest(w, records) {
+  ingest(w, records, config) {
     const counts: IngestCounts = { accepted: 0, changed: 0, ignored: 0 };
     const prs = records.filter((r): r is GithubPrRecord => r.kind === 'pr');
     if (!githubEnabled(w.db)) return { ...counts, ignored: prs.length };
@@ -687,7 +688,7 @@ const githubHandler: SyncHandler<GithubRecord> = {
       }
     }
     if (counts.changed > 0) {
-      w.event({
+      const seq = w.event({
         type: 'sync.ingested',
         summary: `GitHub sync: ${counts.changed} pull request${counts.changed === 1 ? '' : 's'} changed`,
         data: { source: 'github', changed: counts.changed, ignored: counts.ignored },
@@ -697,6 +698,8 @@ const githubHandler: SyncHandler<GithubRecord> = {
             ? [...touched].map((id) => ({ kind: 'item' as const, id }))
             : [],
       });
+      if (config.engineWrites.includes('build'))
+        applyTransitions(w, [...touched], { event_seq: seq }, w.now, config);
     }
     return counts;
   },

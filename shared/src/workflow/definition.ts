@@ -257,6 +257,8 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'closed',
       when: all(
         'reached_review_env',
+        'agent_checks_evidenced',
+        'no_undecided_human_review',
         any(not('checkpoint_named'), 'checkpoint_decided'),
         any(
           not('legacy_release_ticket'),
@@ -390,7 +392,12 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'delivered',
       status: 'done',
       phase: 'closed',
-      when: all('reached_review_env', any(not('checkpoint_named'), 'checkpoint_decided')),
+      when: all(
+        'reached_review_env',
+        'agent_checks_evidenced',
+        'no_undecided_human_review',
+        any(not('checkpoint_named'), 'checkpoint_decided'),
+      ),
       next_owner: null,
       next_action: null,
     },

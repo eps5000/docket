@@ -30,6 +30,7 @@ import {
   type ProblemExplanation,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import type { Config } from '../config.js';
 import type { Services } from './contracts.js';
 import { ms, requireItem, type ItemRow } from './model.js';
 import { clearApproval } from './epic-readiness.js';
@@ -205,6 +206,7 @@ export function clearIdleConflicts(w: WriteContext): { findings: string[]; overl
 export function settleIdle(
   w: WriteContext,
   services: Pick<Services, 'archive'>,
+  config: Config,
   summary: (id: string) => ItemSummary,
   input: { id: string; action: IdleAction; reason?: string | undefined },
 ): ItemSummary {
@@ -257,6 +259,9 @@ export function settleIdle(
   const inverse: InverseOp[] = [
     w.update('items', item.id, {
       status: to,
+      ...(config.engineWrites.includes('build')
+        ? { status_pin: to, status_pin_at: w.now, status_pin_by: 'owner' }
+        : {}),
       ...(to === 'planning' ? clearApproval(w.db, item.id) : {}),
     }),
   ];

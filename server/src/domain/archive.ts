@@ -194,7 +194,7 @@ export function createArchiveService(deps: ServiceDeps): ArchiveService {
     },
 
     settleIdle(w, input) {
-      return idleSettle(w, { archive: service }, (id) => summary(w, id), input);
+      return idleSettle(w, { archive: service }, deps.config, (id) => summary(w, id), input);
     },
 
     // DKT-60 FR-306: the owner acknowledges a self-readied mid-flight ticket (undoable).
