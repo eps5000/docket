@@ -248,8 +248,14 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
           <ul>
             {actions.map((a) => (
               <li key={a.id}>
-                <Link to={a.target}>{a.action_text}</Link>
-                <WorkflowLine state={a.workflow_state} />
+                {a.workflow_state ? (
+                  <WorkflowLine
+                    state={a.workflow_state}
+                    ownerAction={{ text: a.action_text, target: a.target }}
+                  />
+                ) : (
+                  <Link to={a.target}>{a.action_text}</Link>
+                )}
                 {!a.workflow_state && <p className="src">{a.reason}</p>}
                 {a.resource_decision && <HeldResourceChoice action={a} />}
               </li>

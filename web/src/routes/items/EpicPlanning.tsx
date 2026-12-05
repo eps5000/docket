@@ -32,17 +32,29 @@ const STEP_WORDS: Record<Planning['steps'][number]['state'], string> = {
 export function EpicPlanning({ data }: { data: ItemDetailResponse }) {
   const planning = data.epic_planning;
   if (!planning) return null;
+  const historical = data.item.workflow_state?.flags.planning_historical ?? false;
   return (
     <Section sectionKey="epic-planning" title="Planning" summary={summaryText(data, planning)}>
       <div className="epicplan" data-epic-planning={planning.state}>
-        <RequestBlock data={data} planning={planning} />
-        <PlanningBody data={data} planning={planning} />
+        {historical ? (
+          <HistoricalPlanning data={data} planning={planning} />
+        ) : (
+          <>
+            <RequestBlock data={data} planning={planning} />
+            <PlanningBody data={data} planning={planning} />
+          </>
+        )}
       </div>
     </Section>
   );
 }
 
 function summaryText(data: ItemDetailResponse, p: Planning): string {
+  if (data.item.workflow_state?.flags.planning_historical) {
+    return data.item.workflow_state.flags.planning_legacy
+      ? 'Historical planning'
+      : 'Planning complete';
+  }
   const ready = `${p.steps.filter((step) => step.state === 'done').length} of 4 planning steps complete`;
   switch (p.state) {
     case 'unplanned':
@@ -56,6 +68,58 @@ function summaryText(data: ItemDetailResponse, p: Planning): string {
     case 'planned':
       return ready;
   }
+}
+
+function HistoricalPlanning({ data, planning }: { data: ItemDetailResponse; planning: Planning }) {
+  const docs = data.item.documents.filter((doc) => doc.kind === 'planning');
+  const recordedSteps = planning.steps.filter((step) => step.state === 'done');
+  const pinned = data.planning_set?.documents ?? [];
+  return (
+    <div data-planning-history="">
+      {data.item.workflow_state?.flags.planning_legacy ? (
+        <p className="src">Planned before the workflow model</p>
+      ) : (
+        <p className="src">The approved planning is recorded below.</p>
+      )}
+      {docs.length > 0 && (
+        <>
+          <h4 className="epicplan-h">Planning documents</h4>
+          <DocumentList docs={docs} />
+        </>
+      )}
+      {recordedSteps.length > 0 && (
+        <>
+          <h4 className="epicplan-h">Recorded planning steps</h4>
+          <ol className="epicplan-steps">
+            {recordedSteps.map((step) => (
+              <li key={step.key} data-planning-step={step.key} data-step-state="done">
+                <span className="src">Done:</span> <b>{step.title}</b>
+                <span className="src"> · {step.reason ?? step.evidence}</span>
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+      {pinned.length > 0 && (
+        <>
+          <h4 className="epicplan-h">Approved planning set</h4>
+          <ul className="epicplan-pins" aria-label="Pinned planning versions">
+            {pinned.map((doc) => (
+              <li key={doc.name}>
+                <a
+                  href={`/api/documents/${encodeURIComponent(doc.document_version_id)}/content`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {doc.name} · {doc.document_version_id}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
 }
 
 /** The request: Start planning (with a note), or the waiting request with Withdraw, or the pickup. */

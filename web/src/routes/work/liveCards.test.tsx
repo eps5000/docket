@@ -108,7 +108,15 @@ const workflow: WorkflowState = {
   next_owner: 'implementer',
   next_action: 'Finish DKT-41 and open a PR',
   blocking: [],
-  flags: { owner_waits: 0, problems: 0, pinned: false, disagrees: false },
+  flags: {
+    owner_waits: 0,
+    problems: 0,
+    pinned: false,
+    disagrees: false,
+    grandfathered: false,
+    planning_historical: false,
+    planning_legacy: false,
+  },
   definition: { id: 'docket-default', version: 2 },
   token: 'ws1.2.DKT-41.1',
 };

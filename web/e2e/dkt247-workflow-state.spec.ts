@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { expectAxeClean, unlock, useSeededContainer } from './fixtures';
 import { setTheme, type ThemeName } from './fixtures/axe';
+import { FACT_NAMES } from '@docket/shared';
 
 useSeededContainer();
 
@@ -27,6 +28,7 @@ test('shows workflow state across item, planning, Work, Needs You and maps', asy
   const header = page.locator('[data-section="header"]');
   await expect(header.locator('.workflow-substatus')).toBeVisible();
   await expect(header).toContainText('next:');
+  for (const fact of FACT_NAMES) await expect(header).not.toContainText(fact);
   await capture(page, 'item');
   await expectAxeClean(page, 'workflow item');
 
@@ -35,9 +37,16 @@ test('shows workflow state across item, planning, Work, Needs You and maps', asy
   await capture(page, 'epic-map');
   await expectAxeClean(page, 'workflow epic map');
   await page.getByRole('tab', { name: /^Planning/ }).click();
-  await expect(page.getByRole('tabpanel')).toContainText('Explore');
+  await expect(page.getByRole('tabpanel')).toContainText('Planned before the workflow model');
+  await expect(page.getByRole('tabpanel')).not.toContainText('Current:');
+  await expect(page.getByRole('tabpanel')).not.toContainText('No planning set submitted yet');
   await capture(page, 'epic-planning');
   await expectAxeClean(page, 'workflow epic planning');
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await capture(page, 'epic-planning-narrow');
+  await expectAxeClean(page, 'workflow epic planning narrow');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1024);
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   await page.goto('/work');
   await expect(page.locator('[data-layout="board"] .workflow-line').first()).toBeVisible();
@@ -56,9 +65,19 @@ test('shows workflow state across item, planning, Work, Needs You and maps', asy
   await page.goto('/');
   await expect(page.locator('#needs-you')).toBeVisible();
   await expect(page.locator('#needs-you .workflow-line').first()).toBeVisible();
+  await expect(
+    page.locator('#needs-you [data-owner-actions] .workflow-next').first(),
+  ).toContainText('next: you');
+  await expect(page.locator('#needs-you [data-owner-actions]')).not.toContainText(
+    'next: implementer',
+  );
   const needsBounds = await page.locator('#needs-you').boundingBox();
   expect(needsBounds).not.toBeNull();
   expect(needsBounds!.y + needsBounds!.height).toBeLessThanOrEqual(900);
   await capture(page, 'needs-you');
   await expectAxeClean(page, 'workflow Needs You');
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await capture(page, 'needs-you-narrow');
+  await expectAxeClean(page, 'workflow Needs You narrow');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1024);
 });

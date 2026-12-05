@@ -25,7 +25,7 @@ const steps = [
   { key: 'verification', title: 'Verify', state: 'todo', evidence: '', by: null },
 ];
 
-function show(approval = true) {
+function show(approval = true, change?: (data: ItemDetailResponse) => void) {
   const data = {
     item: {
       id: 'TST-5',
@@ -41,6 +41,15 @@ function show(approval = true) {
         substatus: 'awaiting_approval',
         next_owner: 'owner',
         next_action: 'Approve the planning set',
+        flags: {
+          owner_waits: 1,
+          problems: 0,
+          pinned: false,
+          disagrees: false,
+          grandfathered: false,
+          planning_historical: false,
+          planning_legacy: false,
+        },
       },
     },
     epic_planning: {
@@ -75,6 +84,7 @@ function show(approval = true) {
         }
       : null,
   } as unknown as ItemDetailResponse;
+  change?.(data);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -104,5 +114,59 @@ describe('epic Planning workflow', () => {
   it('does not offer approval without a current approval question', () => {
     show(false);
     expect(screen.queryByRole('button', { name: 'Approve set' })).toBeNull();
+  });
+
+  it('shows a grandfathered epic as historical without invented current work', () => {
+    show(false, (data) => {
+      data.item.workflow_state = {
+        ...data.item.workflow_state!,
+        phase: 'build',
+        substatus: 'building',
+        flags: {
+          ...data.item.workflow_state!.flags,
+          grandfathered: true,
+          planning_historical: true,
+          planning_legacy: true,
+        },
+      };
+      data.epic_planning!.steps = [
+        { ...steps[0]!, state: 'current' },
+        ...steps.slice(1),
+      ] as NonNullable<ItemDetailResponse['epic_planning']>['steps'];
+    });
+    expect(screen.getByText('Planned before the workflow model')).toBeTruthy();
+    expect(screen.queryByText(/0 of 4 planning steps complete/)).toBeNull();
+    expect(screen.queryByText(/Current:/)).toBeNull();
+    expect(screen.queryByText('No planning set submitted yet.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Approve set' })).toBeNull();
+  });
+
+  it('shows a post-approval epic as completed planning without approval controls', () => {
+    show(true, (data) => {
+      data.item.workflow_state = {
+        ...data.item.workflow_state!,
+        phase: 'build',
+        substatus: 'approved',
+        flags: {
+          ...data.item.workflow_state!.flags,
+          grandfathered: false,
+          planning_historical: true,
+          planning_legacy: false,
+        },
+      };
+      data.epic_planning!.state = 'planned';
+      data.planning_set = {
+        documents: [
+          { name: 'spec.md', document_version_id: 'dv_spec1' },
+          { name: 'plan.md', document_version_id: 'dv_plan2' },
+        ],
+        approved: true,
+        current: true,
+      };
+    });
+    expect(screen.getByText(/Planning complete/)).toBeTruthy();
+    expect(screen.queryByText(/Current:/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Approve set' })).toBeNull();
+    expect(screen.getByText(/spec\.md.*dv_spec1/)).toBeTruthy();
   });
 });

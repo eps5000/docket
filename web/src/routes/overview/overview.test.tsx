@@ -1252,7 +1252,15 @@ describe('computed owner actions', () => {
             next_owner: 'owner',
             next_action: 'Approve the pinned planning set',
             blocking: [],
-            flags: { owner_waits: 1, problems: 0, pinned: false, disagrees: false },
+            flags: {
+              owner_waits: 1,
+              problems: 0,
+              pinned: false,
+              disagrees: false,
+              grandfathered: false,
+              planning_historical: false,
+              planning_legacy: false,
+            },
             definition: { id: 'docket-default', version: 2 },
             token: 'ws1.2.RCP-1.1',
           },
@@ -1260,8 +1268,74 @@ describe('computed owner actions', () => {
       ],
     });
     renderAt();
-    expect(await screen.findByText('awaiting_approval')).toBeTruthy();
-    expect(screen.getByText('next: owner · Approve the pinned planning set')).toBeTruthy();
+    expect(await screen.findByText('Item: awaiting_approval')).toBeTruthy();
+    expect(screen.getByText('next: you · Approve the pinned planning set')).toBeTruthy();
+  });
+
+  it('shows each owner wait action ahead of the item action for packets, questions and scope decisions', async () => {
+    const workflow = {
+      phase: 'build' as const,
+      status: 'ready' as const,
+      substatus: 'claimable' as const,
+      next_owner: 'implementer' as const,
+      next_action: 'Claim and build RCP-12',
+      blocking: [],
+      flags: {
+        owner_waits: 1,
+        problems: 0,
+        pinned: false,
+        disagrees: false,
+        grandfathered: false,
+        planning_historical: false,
+        planning_legacy: false,
+      },
+      definition: { id: 'docket-default', version: 2 },
+      token: 'ws1.2.RCP-12.1',
+    };
+    needs = quiet({
+      owner_actions: [
+        {
+          id: 'packet:RCP-12',
+          kind: 'review',
+          reason: 'packet',
+          action_text: 'Review the packet for RCP-12',
+          sources: ['pkt_12'],
+          target: '/items/RCP-12',
+          item_id: 'RCP-12',
+          workflow_state: workflow,
+        },
+        {
+          id: 'question:RCP-13',
+          kind: 'question',
+          reason: 'question',
+          action_text: 'Answer the owner question on RCP-13',
+          sources: ['q_13'],
+          target: '/items/RCP-13',
+          item_id: 'RCP-13',
+          workflow_state: workflow,
+        },
+        {
+          id: 'scope:RCP-14',
+          kind: 'scope',
+          reason: 'scope',
+          action_text: 'Decide the scope for RCP-14',
+          sources: ['scope_14'],
+          target: '/items/RCP-14',
+          item_id: 'RCP-14',
+          workflow_state: workflow,
+        },
+      ],
+    });
+    renderAt();
+    for (const action of [
+      'Review the packet for RCP-12',
+      'Answer the owner question on RCP-13',
+      'Decide the scope for RCP-14',
+    ]) {
+      expect(await screen.findByText(`next: you · ${action}`)).toBeTruthy();
+    }
+    expect(screen.getAllByText('Item: claimable')).toHaveLength(3);
+    expect(screen.queryByText(/next: implementer/)).toBeNull();
   });
   it('shows the pending review move card from its routed owner action', async () => {
     needs = quiet({

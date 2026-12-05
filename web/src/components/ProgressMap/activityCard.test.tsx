@@ -69,7 +69,15 @@ describe('map card activity lines', () => {
       next_owner: 'implementer',
       next_action: 'Finish RCP-17',
       blocking: [],
-      flags: { owner_waits: 0, problems: 0, pinned: false, disagrees: false },
+      flags: {
+        owner_waits: 0,
+        problems: 0,
+        pinned: false,
+        disagrees: false,
+        grandfathered: false,
+        planning_historical: false,
+        planning_legacy: false,
+      },
       definition: { id: 'docket-default', version: 2 },
       token: 'ws1.2.RCP-17.1',
     };
