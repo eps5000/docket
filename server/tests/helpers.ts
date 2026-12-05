@@ -200,7 +200,8 @@ export const COLUMNS_0010 = [
 /**
  * An item row as it was before 0032 (decision 67): Story and Task, which 0032
  * made Implementation marked inferred, get their old type back, and the new
- * `type_info`, `rollout` and `findings_md` columns are dropped. Other rows
+ * `type_info`, `rollout` and `findings_md` columns are dropped. The nullable
+ * 0048 owner pin columns are also absent from historical fixture rows. Other rows
  * pass through unchanged.
  */
 export function before0032<T>(row: T): T {
@@ -208,6 +209,9 @@ export function before0032<T>(row: T): T {
   const { type_info, ...rest } = row as Record<string, unknown>;
   delete rest.rollout;
   delete rest.findings_md;
+  delete rest.status_pin;
+  delete rest.status_pin_at;
+  delete rest.status_pin_by;
   const info =
     typeof type_info === 'string'
       ? (JSON.parse(type_info) as { inferred?: boolean; original?: string })

@@ -25,7 +25,7 @@ export const FACT_NAMES = [
   'legacy_release_ticket',
   'grandfathered',
   'ticket_shaped',
-  'epic_ready',
+  'epic_build_open',
   'added_mid_flight',
   'scope_passed',
   'scope_failed',

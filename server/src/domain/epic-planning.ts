@@ -32,6 +32,7 @@ import type { Db } from '../db/client.js';
 import type { EpicPlanningService, ServiceDeps } from './contracts.js';
 import { activeLead, requireItem, summaryOf, windowsOf, type ItemRow } from './model.js';
 import { lastShapeChange } from './readiness.js';
+import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import { crossEpicTicketLinksForTicket } from './links.js';
 import { shapingMissing } from './shaping.js';
 import {
@@ -222,6 +223,7 @@ export function planningStepsOf(
   epic: Pick<ItemRow, 'id'>,
   approval: PlanningApprovalFacts = planningApprovalFacts(db, epic.id),
   legacyBridge = !approval.has_rows && usesLegacyPlanningBridge(db, epic.id),
+  enginePlanning = false,
 ): EpicPlanningStep[] {
   const docs = db.sqlite
     .prepare(
@@ -311,7 +313,7 @@ export function planningStepsOf(
     coversAll &&
     independent &&
     noteSeq > planningChangeSeq &&
-    notReady.length === 0;
+    (enginePlanning || notReady.length === 0);
   const verificationReason = !spec
     ? 'Write spec.md before verification.'
     : openQuestions > 0
@@ -547,8 +549,9 @@ export function createEpicPlanningService(deps: ServiceDeps): EpicPlanningServic
       }
       const note = input.note?.trim() ? input.note.trim() : null;
       const move = item.status === 'inbox';
+      const enginePlanning = engineWrites(deps.config, 'planning');
       // Each event carries the inverse of its own change, so undo reverses both.
-      if (move) {
+      if (move && !enginePlanning) {
         w.event({
           type: 'item.status_changed',
           summary: `${item.id} moved from inbox to planning: you started planning`,
@@ -566,14 +569,19 @@ export function createEpicPlanningService(deps: ServiceDeps): EpicPlanningServic
         picked_up_at: null,
         withdrawn_at: null,
       });
-      w.event({
+      const seq = w.event({
         type: 'epic.planning_requested',
         summary: `You started planning ${item.id}: waiting for a producer${note ? ` (note: ${note})` : ''}`,
         item_id: item.id,
         project_key: item.project_key,
-        data: { note, ...(move ? { status: { old: 'inbox', new: 'planning' } } : {}) },
+        data: {
+          note,
+          ...(move && !enginePlanning ? { status: { old: 'inbox', new: 'planning' } } : {}),
+        },
         inverse: [inverse],
       });
+      if (move && enginePlanning)
+        applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
       return summary(w, item.id);
     },
 

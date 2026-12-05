@@ -35,6 +35,11 @@ export function planningRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): vo
     return { mutation_id, item: result };
   });
 
+  defineRoute(api, 'items.clearStatusPin', deps, ({ services, mutate, params }) => {
+    const { result, mutation_id } = mutate((w) => services.items.clearStatusPin(w, params));
+    return { mutation_id, item: result };
+  });
+
   defineRoute(api, 'items.archive', deps, ({ services, mutate, params }) => {
     const { result, mutation_id } = mutate((w) => services.archive.archive(w, params));
     return { mutation_id, item: result };

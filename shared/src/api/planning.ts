@@ -210,6 +210,16 @@ export const planningRoutes = {
     response: json(patchItemResponse),
     undoable: true,
   }),
+  'items.clearStatusPin': route({
+    method: 'DELETE',
+    path: '/api/items/:id/status-pin',
+    group: 'planning',
+    params: itemParams,
+    query: noInput,
+    body: noInput,
+    response: json(patchItemResponse),
+    undoable: true,
+  }),
   'items.archive': route({
     method: 'POST',
     path: '/api/items/:id/archive',

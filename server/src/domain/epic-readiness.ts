@@ -34,6 +34,9 @@ import {
   type UnshapedTicket,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import type { Config } from '../config.js';
+import { evaluate } from './workflow/engine.js';
+import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import type { ServiceDeps } from './contracts.js';
 import { assertDesignCleared } from './design-review.js';
 import { assertEpicPlanningReady } from './epic-planning.js';
@@ -348,6 +351,8 @@ export function approveGaps(
     );
   }
   const moved = opts.move && hasDeclared(w.db, item.id);
+  const engineMove =
+    moved && (item.type === 'Epic' || !!item.epic_id) && engineWrites(deps.config, 'planning');
   if (moved && item.type === 'Epic') assertEpicPlanningReady(w, item);
   const record = deps.services().decisions.publish(w, {
     project: item.project_key,
@@ -362,24 +367,33 @@ export function approveGaps(
   const approved = { decision_id: record.id, at: w.now };
   const set: Record<string, unknown> = { known_gaps: { ...gaps, approved } };
   if (moved) {
-    Object.assign(set, { status: 'ready' }, clearShaping(w.db, item.id), readySnapshot(w, item.id));
+    Object.assign(
+      set,
+      engineMove ? {} : { status: 'ready' },
+      clearShaping(w.db, item.id),
+      readySnapshot(w, item.id),
+    );
   }
   const inverse: InverseOp[] = [w.update('items', item.id, set)];
   const how = opts.via === 'question' ? 'in your answer' : 'on the item page';
-  w.event({
-    type: moved ? 'item.status_changed' : 'item.updated',
-    summary: moved
-      ? `You approved ${item.id}'s ${open.length} known gap${open.length === 1 ? '' : 's'} ${how} and moved it from planning to ready`
-      : `You approved ${item.id}'s ${open.length} known gap${open.length === 1 ? '' : 's'} ${how}`,
+  const seq = w.event({
+    type: moved && !engineMove ? 'item.status_changed' : 'item.updated',
+    summary:
+      moved && !engineMove
+        ? `You approved ${item.id}'s ${open.length} known gap${open.length === 1 ? '' : 's'} ${how} and moved it from planning to ready`
+        : `You approved ${item.id}'s ${open.length} known gap${open.length === 1 ? '' : 's'} ${how}`,
     item_id: item.id,
     project_key: item.project_key,
     data: {
-      ...(moved ? { status: { old: 'planning', new: 'ready' } } : { fields: ['known_gaps'] }),
+      ...(moved && !engineMove
+        ? { status: { old: 'planning', new: 'ready' } }
+        : { fields: ['known_gaps'] }),
       known_gaps: { approved: record.id, gaps: open.map((g) => g.gap) },
     },
     inverse,
     objects: [{ kind: 'decision', id: record.id }],
   });
+  if (engineMove) applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
   if (opts.via === 'item_page') answerGapsQuestion(w, item);
   return { decision_id: record.id, moved };
 }
@@ -605,13 +619,45 @@ export function assertEpicStartAllowed(
 }
 
 /** No ticket starts or resumes while its epic is Inbox or Planning. */
+export function ticketBuildPhaseOpen(
+  db: Db,
+  ticket: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
+  config: Config,
+  now: string,
+): boolean {
+  return (
+    !!ticket.epic_id &&
+    config.engineWrites.includes('planning') &&
+    evaluate(db, ticket.id, now, { config }).phase === 'build'
+  );
+}
+
 export function assertTicketStartAllowed(
   db: Db,
   ticket: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
+  config?: Config,
+  now?: string,
 ): void {
   if (!ticket.epic_id) return;
   assertNoCrossEpicTicketLinks(db, ticket, 'work');
   const epic = requireItem(db, ticket.epic_id);
+  if (config?.engineWrites.includes('planning')) {
+    const state = evaluate(db, ticket.id, now ?? new Date().toISOString(), { config });
+    if (state.phase === 'build') return;
+    throw new ToolError(
+      'epic_not_ready',
+      `${ticket.id} cannot start while its workflow phase is ${state.phase}. ${state.next_action ?? 'Read the epic workflow state.'}`,
+      {
+        details: {
+          epic: epic.id,
+          epic_status: epic.status,
+          ticket_type: ticket.type,
+          phase: state.phase,
+          next_action: state.next_action,
+        },
+      },
+    );
+  }
   if (epic.status !== 'inbox' && epic.status !== 'planning') return;
   throw new ToolError(
     'epic_not_ready',

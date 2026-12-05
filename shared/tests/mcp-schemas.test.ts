@@ -885,7 +885,7 @@ describe('shared changes (MCP_SPEC §5.15; decision 36; B38)', () => {
   it('the output schemas carry the new error codes and the optional fields', () => {
     const err = (TOOL_ERROR_JSON_SCHEMA as { properties: { code: { enum: string[] } } }).properties
       .code.enum;
-    expect(err.slice(-15)).toEqual([
+    expect(err.slice(-16)).toEqual([
       'seam_conflict',
       'not_declared',
       'lease_held',
@@ -902,6 +902,8 @@ describe('shared changes (MCP_SPEC §5.15; decision 36; B38)', () => {
       'readiness_unchecked',
       // DKT-258: owner outcomes must be confirmed before submitting a planning set.
       'clarify_incomplete',
+      // DKT-260: the enabled workflow writer owns this move.
+      'engine_owned',
       // DKT-158 (MCP_SPEC §5.4).
       'takeover_risky',
       'takeover_needs_triage',

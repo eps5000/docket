@@ -1,0 +1,87 @@
+import { ToolError, type Status } from '@docket/shared';
+import type { Config } from '../../config.js';
+import { requireItem } from '../model.js';
+import type { WriteContext } from '../write.js';
+import { evaluate } from './engine.js';
+
+type Move = `${Status}->${Status}`;
+type Group = Config['engineWrites'][number];
+
+/** Moves the definition owns when their group is enabled. Manual cancellation,
+ * a return to Planning, and standalone Ready remain available to agents. */
+export const ENGINE_OWNED: ReadonlySet<Move> = new Set<Move>([
+  'inbox->planning',
+  'planning->ready',
+  'ready->progress',
+  'progress->review',
+  'progress->done',
+  'review->progress',
+  'review->done',
+]);
+
+export function engineWrites(config: Config, group: Group): boolean {
+  return config.engineWrites.includes(group);
+}
+
+export function assertEngineOwnedStatusMove(
+  w: WriteContext,
+  itemId: string,
+  to: Status,
+  config: Config,
+): void {
+  const item = requireItem(w.db, itemId);
+  if (w.actor.kind !== 'agent' || (item.type !== 'Epic' && !item.epic_id)) return;
+  const move = `${item.status}->${to}` as Move;
+  const group: Group | null =
+    item.type === 'Epic' && move === 'inbox->planning'
+      ? 'planning'
+      : to === 'ready'
+        ? 'planning'
+        : to === 'progress'
+          ? 'build'
+          : to === 'review' || to === 'done'
+            ? 'release'
+            : null;
+  if (!group || !engineWrites(config, group) || !ENGINE_OWNED.has(move)) return;
+  const workflow_state = evaluate(w.db, itemId, w.now, { config });
+  throw new ToolError(
+    'engine_owned',
+    `The workflow engine owns ${itemId}'s move to ${to}. ${workflow_state.next_action ?? 'Read the current workflow state.'}`,
+    { details: { next_action: workflow_state.next_action, workflow_state } },
+  );
+}
+
+/** Reconcile a bounded set of items after the causal event in the caller's
+ * BEGIN IMMEDIATE transaction. The epic must precede its Build tickets so the
+ * ticket facts see the committed-in-transaction Ready status. */
+export function applyTransitions(
+  w: WriteContext,
+  itemIds: readonly string[],
+  cause: { event_seq: number },
+  now: string,
+  config: Config,
+): { moved: { id: string; from: Status; to: Status }[] } {
+  const moved: { id: string; from: Status; to: Status }[] = [];
+  for (const id of new Set(itemIds)) {
+    const item = requireItem(w.db, id);
+    if (item.status_pin || item.status === 'canceled' || item.status === 'done') continue;
+    const state = evaluate(w.db, id, now, { config });
+    const to = state.status;
+    const from = item.status;
+    if (to === from) continue;
+    const group: Group | null =
+      to === 'ready' || to === 'planning' ? 'planning' : to === 'progress' ? 'build' : 'release';
+    if (!engineWrites(config, group)) continue;
+    const inverse = w.update('items', id, { status: to });
+    w.event({
+      type: 'item.status_changed',
+      summary: `Workflow moved ${id} from ${from} to ${to}`,
+      item_id: id,
+      project_key: item.project_key,
+      data: { status: { old: from, new: to }, engine: true, cause_event_seq: cause.event_seq },
+      inverse: [inverse],
+    });
+    moved.push({ id, from, to });
+  }
+  return { moved };
+}

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FACT_NAMES } from '@docket/shared';
-import { computeFacts, factEvidence } from '../../src/domain/workflow/facts.js';
+import { computeFacts, factEvidence, pageTicketFacts } from '../../src/domain/workflow/facts.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
@@ -140,7 +140,6 @@ describe('DKT-247 workflow facts', () => {
     'promote_running',
     'promote_failed',
     'smoke_passed',
-    'owner_pin',
   ] as const)('keeps deferred fact %s false until its ticket supplies storage', async (name) => {
     const epic = await create('Epic');
     const ticket = await buildTicket(epic);
@@ -178,14 +177,36 @@ describe('DKT-247 workflow facts', () => {
     expect(flips(before, after)).toEqual(['standalone_ready']);
   });
 
-  it('flips epic_ready only when the Build ticket’s epic becomes Ready', async () => {
+  it('opens the Build phase when the epic becomes Ready and keeps it open in progress', async () => {
     const epic = await create('Epic');
     const ticket = await buildTicket(epic);
     const before = facts(ticket);
     sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);
     const after = facts(ticket);
-    expect(after.epic_ready).toBe(true);
-    expect(flips(before, after)).toEqual(['epic_ready']);
+    expect(after.epic_build_open).toBe(true);
+    expect(flips(before, after)).toEqual(['epic_build_open']);
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
+    expect(facts(ticket).epic_build_open).toBe(true);
+  });
+
+  it('opens the Build phase in Review only while a review bug finding is open', async () => {
+    const epic = await create('Epic');
+    const ticket = await buildTicket(epic);
+    const finding = await buildTicket(epic);
+    sql().prepare("UPDATE items SET status = 'review' WHERE id = ?").run(epic);
+    expect(facts(ticket).epic_build_open).toBe(false);
+    sql()
+      .prepare("UPDATE items SET type = 'Bug', from_review = ? WHERE id = ?")
+      .run(JSON.stringify({ item_id: epic }), finding);
+    expect(facts(ticket).epic_build_open).toBe(true);
+    expect(pageTicketFacts(h.server.runtime.db, [ticket]).get(ticket)?.facts.epic_build_open).toBe(
+      true,
+    );
+    sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(finding);
+    expect(facts(ticket).epic_build_open).toBe(false);
+    expect(pageTicketFacts(h.server.runtime.db, [ticket]).get(ticket)?.facts.epic_build_open).toBe(
+      false,
+    );
   });
 
   it('flips item_canceled only when an otherwise idle epic is canceled', async () => {

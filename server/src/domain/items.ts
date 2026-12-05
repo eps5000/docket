@@ -23,6 +23,7 @@ import {
   type Status,
 } from '@docket/shared';
 import { evaluate } from './workflow/engine.js';
+import { applyTransitions, assertEngineOwnedStatusMove } from './workflow/transitions.js';
 import {
   type DeliveryReceipt,
   type In,
@@ -810,6 +811,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         });
       }
       let move: { from: Status; to: Status } | null = null;
+      let pinOnly = false;
       if (input.status !== undefined && input.status !== before.status) {
         const from = before.status;
         const to = input.status;
@@ -871,7 +873,24 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         // Decision 65: Ready ends any request to shape it.
         if (to === 'ready') Object.assign(set, clearShaping(w.db, before.id));
         set.status = to;
+        if (deps.config.engineWrites.length > 0) {
+          set.status_pin = to;
+          set.status_pin_at = w.now;
+          set.status_pin_by = 'owner';
+        }
         move = { from, to };
+      }
+      if (
+        input.status !== undefined &&
+        input.status === before.status &&
+        deps.config.engineWrites.length > 0 &&
+        before.status_pin !== input.status
+      ) {
+        set.status_pin = input.status;
+        set.status_pin_at = w.now;
+        set.status_pin_by = 'owner';
+        changed.status_pin = { old: before.status_pin, new: input.status };
+        pinOnly = true;
       }
       // Decision 65: *Ask a planner to shape this*, from a refused Move to Ready.
       let asked: ReturnType<typeof ownerShapingRequest> | null = null;
@@ -916,6 +935,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         changed.priority !== undefined ||
         changed.type !== undefined ||
         changed.rollout !== undefined ||
+        pinOnly ||
         asked !== null;
       // DKT-60 FR-401: the owner's reason, a correction when it changes one; its own event.
       if (input.midflight_reason !== undefined || input.midflight_note !== undefined)
@@ -949,6 +969,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
             `asked a planner to shape ${before.id} (${missingText(asked.missing)})${note ? `: ${note}` : ''}`,
           );
         }
+        if (pinOnly) parts.push(`pinned ${before.id} at ${before.status}`);
         w.event({
           type: 'item.updated',
           summary: `You ${parts.join(' and ')}`,
@@ -980,10 +1001,33 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       return itemText(w, before.id);
     },
 
+    clearStatusPin(w, input) {
+      const item = requireItem(w.db, input.id);
+      if (w.actor.kind !== 'owner')
+        throw new ToolError('forbidden', 'Only the owner can clear a status pin.');
+      if (!item.status_pin) return itemText(w, item.id);
+      const inverse = w.update('items', item.id, {
+        status_pin: null,
+        status_pin_at: null,
+        status_pin_by: null,
+      });
+      const seq = w.event({
+        type: 'item.updated',
+        summary: `You cleared the status pin on ${item.id}`,
+        item_id: item.id,
+        project_key: item.project_key,
+        data: { fields: ['status_pin'] },
+        inverse: [inverse],
+      });
+      applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
+      return itemText(w, item.id);
+    },
+
     setStatus(w, input) {
       const item = w.checkVersion('items', input.id, input.expected_version) as unknown as ItemRow;
       requireItem(w.db, input.id);
       assertCallerRun(w.db, w.actor, w.now);
+      assertEngineOwnedStatusMove(w, item.id, input.status, deps.config);
       const from = item.status;
       const to = input.status;
       const agent = w.actor.kind === 'agent';
@@ -1046,7 +1090,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         // under an unstarted epic and only starts it when its gate passes.
         if (item.type === 'Epic') assertEpicStartAllowed(w, item, windows(), !agent);
         else {
-          assertTicketStartAllowed(w.db, item);
+          assertTicketStartAllowed(w.db, item, deps.config, w.now);
           assertDesignCleared(w.db, item, 'start', !agent);
           const s = summary(w, item.id);
           if (s.blocked) {
