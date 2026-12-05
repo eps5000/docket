@@ -551,7 +551,10 @@ export function routeNeedsYou(
               ? `Approve ${row.item_id} Epic Ready with gaps ${row.form.ready_with_gaps.gaps.join('; ')}, or send it back.`
               : `Decide ${row.item_id}: ${row.text} Choose ${options} so ${row.form.why_it_matters} can continue.`,
         sources: [row.question_id],
-        target: target(row.item_id),
+        target:
+          row.form.form?.kind === 'approve_planning_set'
+            ? `${target(row.item_id)}?tab=planning`
+            : target(row.item_id),
         item_id: triageReady ? triageProblem!.item_id : recoveryReady ? null : row.item_id,
       });
     } else {
@@ -858,6 +861,7 @@ export function routeNeedsYou(
   for (const row of focus?.planning ?? view.planning_queue) {
     const state = workflowStates.get(row.id);
     if (!state) continue;
+    if (owner.has(`ticket:${row.id}`)) continue;
     if (state.next_owner === 'owner') {
       addOwner({
         id: `ticket:${row.id}`,

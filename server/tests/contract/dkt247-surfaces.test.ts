@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readContext } from '../../src/domain/contracts.js';
+import { routeNeedsYou } from '../../src/domain/needs-you-routing.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { pageWorkflowStates } from '../../src/domain/workflow/page-states.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
@@ -146,5 +147,80 @@ describe('DKT-247 owner surfaces', () => {
       expect(needs.handled_by_others).toContainEqual(row);
       expect((row as { next_step: string }).next_step).toBe(state.next_action);
     }
+  });
+
+  it('routes a planning-set question to Planning without duplicating its owner action', async () => {
+    const id = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'Approval route fixture',
+          status: 'planning',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const needs = h.server.runtime.services.views.needsYou(read(), { scope: 'RCP' });
+    const state = pageWorkflowStates(
+      h.server.runtime.db,
+      [id],
+      h.server.runtime.clock().toISOString(),
+      h.server.runtime.config,
+    ).get(id)!;
+    const routed = routeNeedsYou(
+      {
+        ...needs,
+        for_you_now: [
+          {
+            kind: 'question',
+            item_id: id,
+            title: 'Approval route fixture',
+            project: 'RCP',
+            item_type: 'Epic',
+            question_id: 'q_route',
+            run_id: 'run_route',
+            asked_by: 'producer',
+            text: 'Approve this planning set?',
+            asked_at: h.server.runtime.clock().toISOString(),
+            form: {
+              context: 'A pinned spec and plan are ready.',
+              options: [
+                {
+                  label: 'Approve planning set',
+                  description: 'Approve.',
+                  consequences: 'Build may start.',
+                },
+              ],
+              why_it_matters: 'Build may start.',
+              recommendation_reason: 'The set is ready.',
+              details: null,
+              form: { kind: 'approve_planning_set', documents: [] },
+            },
+          },
+        ],
+        planning_queue: needs.planning_queue.filter((row) => row.id === id),
+      },
+      h.server.runtime.db,
+      'RCP',
+      h.server.runtime.clock().toISOString(),
+      null,
+      [],
+      undefined,
+      new Map([
+        [
+          id,
+          {
+            ...state,
+            substatus: 'awaiting_approval',
+            next_owner: 'owner',
+            next_action: 'Approve the planning set',
+          },
+        ],
+      ]),
+    );
+    const row = routed.owner_actions?.find((action) => action.item_id === id);
+    expect(row?.target).toBe(`/items/${id}?tab=planning`);
+    expect(row?.sources).toEqual(['q_route']);
+    expect(row?.action_text).not.toContain('Approve the planning set');
   });
 });
