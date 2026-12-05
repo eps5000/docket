@@ -916,6 +916,29 @@ export const readiness_results = sqliteTable(
   ],
 );
 
+/** Independent, version-pinned T6 scope results; notes carry the readable reasoning. */
+export const scope_results = sqliteTable(
+  'scope_results',
+  {
+    id: id(),
+    item_id: itemRef('item_id'),
+    result: text('result', { enum: ['pass', 'fail'] }).notNull(),
+    reasons_json: text('reasons_json', { mode: 'json' }).notNull(),
+    label: text('label').notNull(),
+    checker_session: text('checker_session'),
+    item_version: integer('item_version').notNull(),
+    note_event_seq: integer('note_event_seq'),
+    owner_choice: text('owner_choice', { enum: ['add', 'defer', 'drop'] }),
+    owner_decision_id: text('owner_decision_id'),
+    ...timestamps,
+  },
+  (t) => [
+    index('scope_results_item_seq').on(t.item_id, t.note_event_seq),
+    check('scope_results_result', oneOf('result', ['pass', 'fail'])),
+    check('scope_results_item_version', sql.raw('"item_version" >= 1')),
+  ],
+);
+
 /**
  * DKT-60 FR-403: an epic's postmortem, one row per epic, written during its
  * Release run (`update_item { postmortem }`). The mid-flight summary is
@@ -1160,6 +1183,8 @@ export const questions = sqliteTable(
     form: text('form'),
     /** Decision 47: the option the owner picked, as JSON. Null for a free-text answer. */
     answer_choice: text('answer_choice'),
+    /** T6: cause of an owner question raised during Build. */
+    mid_epic_cause: text('mid_epic_cause', { enum: ['planning_gap', 'execution_miss'] }),
     /** Decision 48 (B61): set when the asker or a coordinator retracted it, unanswered. */
     withdrawn_at: text('withdrawn_at'),
     withdrawn_by: text('withdrawn_by'),

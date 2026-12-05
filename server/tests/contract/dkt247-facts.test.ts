@@ -132,21 +132,17 @@ describe('DKT-247 workflow facts', () => {
     }
   });
 
-  it.each([
-    'scope_passed',
-    'scope_failed',
-    'owner_scope_answered',
-    'promote_running',
-    'promote_failed',
-    'smoke_passed',
-  ] as const)('keeps deferred fact %s false until its ticket supplies storage', async (name) => {
-    const epic = await create('Epic');
-    const ticket = await buildTicket(epic);
-    for (const id of [epic, ticket]) {
-      expect(facts(id)[name]).toBe(false);
-      expect(factEvidence(h.server.runtime.db, id, name)).toMatch(/DKT-/);
-    }
-  });
+  it.each(['promote_running', 'promote_failed', 'smoke_passed'] as const)(
+    'keeps deferred fact %s false until its ticket supplies storage',
+    async (name) => {
+      const epic = await create('Epic');
+      const ticket = await buildTicket(epic);
+      for (const id of [epic, ticket]) {
+        expect(facts(id)[name]).toBe(false);
+        expect(factEvidence(h.server.runtime.db, id, name)).toMatch(/DKT-/);
+      }
+    },
+  );
 
   it('marks legacy-derived planning facts with their source step', async () => {
     const epic = await create('Epic');
@@ -542,7 +538,7 @@ describe('DKT-247 workflow facts', () => {
     recordEvent(added, 'item.created', later);
     const after = facts(added);
     expect(after.added_mid_flight).toBe(true);
-    expect(flips(before, after)).toEqual(['added_mid_flight']);
+    expect(flips(before, after)).toEqual(['ticket_shaped', 'added_mid_flight']);
   });
 
   it('flips midflight_reasons_set when the new ticket gains its reason', async () => {

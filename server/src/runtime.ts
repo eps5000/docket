@@ -13,6 +13,7 @@ import { ChangeWaiters } from './domain/change-wait.js';
 import type { Services } from './domain/contracts.js';
 import { createServices, type ServiceOverrides } from './domain/services.js';
 import { WritePath } from './domain/write.js';
+import { retireScopeQuestionOnItemExit } from './domain/workflow/scope.js';
 import { CallLog } from './jobs/logs.js';
 import { registerPrompts } from './mcp/prompts.js';
 import { registerTools, type ToolHandlers } from './mcp/register.js';
@@ -75,6 +76,8 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
     clock,
     knownSecrets: () => secrets.known(),
     onCommit: (seqs) => bus.emit('change', seqs),
+    onItemUpdate: (w, before, set) =>
+      retireScopeQuestionOnItemExit(w, before, set, config.engineWrites.includes('build')),
   });
   // DKT-151 R7: untouched generated Release placeholders retire; their epics release on themselves.
   retireReleasePlaceholdersAtStart(write, log);

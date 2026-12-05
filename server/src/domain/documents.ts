@@ -269,8 +269,10 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
       path,
       created_by: who,
     });
-    if (t.item_id && (doc?.kind ?? input.kind) === 'planning')
-      invalidateOnDocumentChange(w, t.item_id, name, versionId);
+    const approvalInverse =
+      t.item_id && (doc?.kind ?? input.kind) === 'planning'
+        ? invalidateOnDocumentChange(w, t.item_id, name, versionId, full)
+        : null;
     w.event({
       type: 'document.added',
       summary: `${who} added ${name} (v${versionNo}, ${input.size.toLocaleString('en-US')} bytes)`,
@@ -285,6 +287,7 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
         sha256: input.sha256,
       },
       objects: [{ kind: 'document', id: documentId }],
+      ...(approvalInverse ? { inverse: [approvalInverse] } : {}),
     });
     return {
       document_id: documentId,

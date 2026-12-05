@@ -755,11 +755,17 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         });
       }
       // DKT-60 FR-401: why it joined a started epic, with its own event.
-      if (input.midflight_reason !== undefined || input.midflight_note !== undefined)
-        setMidflightReason(w, before, input);
+      const midflightSeq =
+        input.midflight_reason !== undefined || input.midflight_note !== undefined
+          ? setMidflightReason(w, before, input)
+          : null;
       // DKT-60 FR-403: an epic's postmortem, as rows with its own event.
       if (input.postmortem !== undefined) setPostmortem(w, before, input.postmortem);
-      if (sent.every((k) => OWN_EVENT_FIELDS.has(k))) return summary(w, before.id);
+      if (sent.every((k) => OWN_EVENT_FIELDS.has(k))) {
+        if (midflightSeq)
+          applyTransitions(w, [before.id], { event_seq: midflightSeq }, w.now, deps.config);
+        return summary(w, before.id);
+      }
       w.update('items', before.id, set);
       const names = Object.keys(changed).map((k) => (k === 'epic_id' ? 'epic' : k));
       // Decision 64: an open bug leaving its epic no longer holds that epic's release; say so.
@@ -767,7 +773,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         before.type === 'Bug' && before.epic_id && changed.epic_id && OPEN_SET.has(before.status)
           ? ` (bug left ${before.epic_id}${input.epic ? ` for ${input.epic}` : ''}, so it no longer holds ${before.epic_id}'s release)`
           : '';
-      w.event({
+      const updatedSeq = w.event({
         type: 'item.updated',
         summary: `${callerName(w.db, w.actor)} updated ${before.id}: ${names.length > 0 ? names.join(', ') : 'no changes'}${bugLeft}${moved ? ` (${moved.data.lines.length} moved to ${moved.data.to})` : ''}`,
         item_id: before.id,
@@ -778,6 +784,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           ...(moved ? { moved_acceptance: moved.data } : {}),
         },
       });
+      if (midflightSeq)
+        applyTransitions(w, [before.id], { event_seq: updatedSeq }, w.now, deps.config);
       return summary(w, before.id);
     },
 
@@ -938,12 +946,18 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         pinOnly ||
         asked !== null;
       // DKT-60 FR-401: the owner's reason, a correction when it changes one; its own event.
-      if (input.midflight_reason !== undefined || input.midflight_note !== undefined)
-        setMidflightReason(w, before, input);
+      const midflightSeq =
+        input.midflight_reason !== undefined || input.midflight_note !== undefined
+          ? setMidflightReason(w, before, input)
+          : null;
       // DKT-60 FR-403: the owner edits the postmortem, also after the epic closed.
       if (input.postmortem !== undefined) setPostmortem(w, before, input.postmortem);
       // Nothing differs: no write and no event (the write path allows an explicit no-op).
-      if (!edited && !move) return itemText(w, before.id);
+      if (!edited && !move) {
+        if (midflightSeq)
+          applyTransitions(w, [before.id], { event_seq: midflightSeq }, w.now, deps.config);
+        return itemText(w, before.id);
+      }
       inverse.push(
         move ? legacyStatusWrite(w, before.id, move.to, set) : w.update('items', before.id, set),
       );
@@ -1000,6 +1014,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           inverse: edited ? [touch] : inverse,
         });
       }
+      if (midflightSeq)
+        applyTransitions(w, [before.id], { event_seq: midflightSeq }, w.now, deps.config);
       return itemText(w, before.id);
     },
 

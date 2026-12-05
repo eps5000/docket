@@ -164,6 +164,14 @@ function signalsOf(db: Db, epicId: string, now: string): Record<string, number> 
     )
     .get(inJson(ids)) as { n: number };
   add('readiness_reruns', rr.n);
+  for (const row of db.sqlite
+    .prepare(
+      `SELECT mid_epic_cause AS cause, count(*) AS n FROM questions
+     WHERE item_id IN (SELECT value FROM json_each(?)) AND mid_epic_cause IS NOT NULL
+     GROUP BY mid_epic_cause`,
+    )
+    .all(inJson(ids)) as { cause: string; n: number }[])
+    add(`owner_questions.${row.cause}`, row.n);
   add(
     'send_backs',
     events(['review.decided']).filter((e) =>
