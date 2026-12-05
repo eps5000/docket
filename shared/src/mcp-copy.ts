@@ -52,11 +52,11 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   get_changes: 'Read changes since cursor; wait_s holds briefly. Use docket-wait for longer waits.',
   get_digest: 'Project digest. known or cursor returns changes.',
   create_item:
-    "Create an item in Inbox or Planning. Pass outcome_md, acceptance and shared (part keys or 'none'), or it Needs shaping. To split: split_from with 1-based acceptance positions. An agent's ticket in a started epic lands in Inbox.",
+    'Create an Inbox or Planning item. Pass outcome_md, acceptance and shared or it Needs shaping. split_from uses 1-based acceptance positions. A late epic ticket lands in Inbox.',
   update_item:
-    "Edit an item's fields; pass expected_version. Status: set_status; plan: set_plan. known_gaps: what implementation will settle. producer: record yourself on an Epic. move_acceptance: move lines set at Ready. midflight_reason, midflight_note: why it joined a started epic. postmortem: an Epic's, at its Release.",
+    'Edit an item with expected_version. Use set_status or set_plan for those fields. known_gaps names work left; move_acceptance moves Ready lines. midflight_reason and midflight_note explain late work. postmortem belongs to an Epic.',
   set_status:
-    'Move an item. Docket enforces allowed moves and gates (not_declared, design_review, release_gates, ready_owner_only, readiness_unchecked). Closing as done: pass changed_files and branch. Hand off for review with submit_packet. Details: docket-worker reference status-moves.',
+    'Move an item through its gates. For done, pass changed_files and branch; for owner review, use submit_packet. Details: docket-worker status-moves.',
   link_items:
     "Link items: 'blocks' or 'relates'. Give a reason for relates; optional for blocks. satisfied_when: done, merged or verified. Calling again updates; cycles fail.",
   unlink_items: 'Remove a link between two items.',
@@ -92,7 +92,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   update_human_review:
     "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added and set-at-Ready items are the owner's: use move_to_check.",
   add_note:
-    "Add a sentence or two to the item's activity: decisions, surprises, anything the owner should know. to: producer delivers it to the producer's digest. readiness: your readiness check's result (on an epic, tickets: those it covered).",
+    'Note an item. to: producer routes to digest. readiness: pass/gaps (tickets on an epic). scope: independent pass/fail with scope_reasons on a mid-build ticket.',
   put_document:
     'Store a document on an item or project; the same name makes a new version. content_text, or content_base64 up to 25 MB (larger: POST to /agent-upload, then pass document_version_id).',
   link_artifact:
@@ -103,8 +103,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must verify without asking you. No code: built_from_documents. Details: docket-review-packet.',
   get_review:
     "Read the owner's review decisions, round by round. 'changes' notes became steps or Bugs (result_ref); approved items stay approved; deferred items aren't verified.",
-  ask_owner:
-    'Ask the owner. Answer arrives in get_item. Planning form kinds: confirm_outcomes or approve_planning_set (MCP_SPEC §5.7).',
+  ask_owner: 'Ask owner. Read the answer in get_item.',
   ack_question_relay: 'Acknowledge a recorded coordinator relay without reading its answer.',
   record_question_relay_attempt:
     'Relay client: record an idempotent attempt before sending an answer pointer.',

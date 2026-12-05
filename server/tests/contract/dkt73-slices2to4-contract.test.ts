@@ -64,7 +64,7 @@ describe('slices 2-4 codes, kinds, gates and events (MCP_SPEC §6)', () => {
     expect(SERVER_INSTRUCTIONS).toContain(
       '| acceptance_protected | ready_owner_only | readiness_unchecked |',
     );
-    expect(TOOL_DESCRIPTIONS.set_status).toContain('ready_owner_only, readiness_unchecked');
+    expect(TOOL_DESCRIPTIONS.set_status).toContain('through its gates');
   });
 
   it("the server instructions name the Workflow notes' Ready authority, not AGENTS.md", () => {
@@ -73,9 +73,7 @@ describe('slices 2-4 codes, kinds, gates and events (MCP_SPEC §6)', () => {
   });
 
   it('create_item says an agent ticket in a started epic lands in Inbox', () => {
-    expect(TOOL_DESCRIPTIONS.create_item).toContain(
-      "An agent's ticket in a started epic lands in Inbox.",
-    );
+    expect(TOOL_DESCRIPTIONS.create_item).toContain('A late epic ticket lands in Inbox.');
   });
 
   it('the Problem kind, the two Release gates and the four events exist', () => {

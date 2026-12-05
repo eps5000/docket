@@ -2,7 +2,7 @@ import { FACT_NAMES, OPEN_STATUSES, type FactName, type WorkflowState } from '@d
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { planningRequestOf, planningStepsOf, planningSubstatusOf } from '../epic-planning.js';
-import { midflightTicketOf, unclassifiedOf } from '../midflight.js';
+import { epicStartedAt, unclassifiedOf } from '../midflight.js';
 import { BlockIndex, OPEN_STORED_SQL, activeLead, requireItem, type ItemRow } from '../model.js';
 import { decisionsOf, latestPacketOf, roundOutcome } from '../packets.js';
 import { postmortemHold } from '../postmortem.js';
@@ -41,7 +41,8 @@ export function pageTicketFacts(
       `
     SELECT i.id, i.type, i.status, i.epic_id, i.project_key, i.outcome_md,
       i.shared_none_at, i.archived_at, i.split_from, i.status_pin,
-      s.last_join_at, s.last_join_epic_id,
+      i.midflight_reason, i.from_review,
+      s.last_join_at, s.last_join_epic_id, s.last_shape_change_seq,
       EXISTS (SELECT 1 FROM acceptance_criteria a WHERE a.item_id = i.id) AS has_acceptance,
       EXISTS (SELECT 1 FROM item_shared_changes c WHERE c.item_id = i.id) AS has_shared,
       (SELECT r.state FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_state,
@@ -72,6 +73,9 @@ export function pageTicketFacts(
     status_pin: string | null;
     last_join_at: string | null;
     last_join_epic_id: string | null;
+    last_shape_change_seq: number | null;
+    midflight_reason: string | null;
+    from_review: string | null;
     has_acceptance: number;
     has_shared: number;
     lead_state: string | null;
@@ -162,6 +166,34 @@ export function pageTicketFacts(
     }
   }
   const latestPackets = new Map<string, { id: string; state: 'open' | 'decided' | 'withdrawn' }>();
+  const scopeResults = new Map<
+    string,
+    { result: string; note_event_seq: number; owner_choice: string | null }
+  >();
+  for (const result of db.sqlite
+    .prepare(
+      `SELECT s.item_id, s.result, s.note_event_seq, s.owner_choice FROM json_each(?) wanted
+       JOIN scope_results s ON s.id = (
+         SELECT latest.id FROM scope_results latest INDEXED BY scope_results_item_seq
+         WHERE latest.item_id = wanted.value ORDER BY latest.note_event_seq DESC LIMIT 1)`,
+    )
+    .all(JSON.stringify(ids)) as {
+    item_id: string;
+    result: string;
+    note_event_seq: number;
+    owner_choice: string | null;
+  }[])
+    scopeResults.set(result.item_id, result);
+  const readinessResults = new Map<string, { result: string; note_event_seq: number }>();
+  for (const result of db.sqlite
+    .prepare(
+      `SELECT r.item_id, r.result, r.note_event_seq FROM json_each(?) wanted
+       JOIN readiness_results r ON r.id = (
+         SELECT latest.id FROM readiness_results latest INDEXED BY readiness_results_item
+         WHERE latest.item_id = wanted.value ORDER BY latest.note_event_seq DESC LIMIT 1)`,
+    )
+    .all(JSON.stringify(ids)) as { item_id: string; result: string; note_event_seq: number }[])
+    readinessResults.set(result.item_id, result);
   for (const packet of db.sqlite
     .prepare(
       'SELECT item_id, id, state FROM packets WHERE item_id IN (SELECT value FROM json_each(?)) ORDER BY item_id, round',
@@ -222,6 +254,35 @@ export function pageTicketFacts(
       row.last_join_epic_id === row.epic_id &&
       !!row.last_join_at &&
       row.last_join_at > since;
+    const shaped = facts.ticket_shaped;
+    if (facts.added_mid_flight && !row.midflight_reason) facts.ticket_shaped = false;
+    const needsReadiness =
+      row.type === 'Design' ||
+      row.type === 'Exploration' ||
+      (row.type !== 'Bug' && !!row.from_review);
+    const readiness = readinessResults.get(row.id);
+    const readinessCurrent =
+      !needsReadiness ||
+      !!(
+        readiness?.result === 'pass' && readiness.note_event_seq > (row.last_shape_change_seq ?? 0)
+      );
+    const scope = scopeResults.get(row.id);
+    facts.scope_passed =
+      facts.added_mid_flight &&
+      !!row.midflight_reason &&
+      shaped &&
+      readinessCurrent &&
+      (row.type === 'Bug' ||
+        !!(
+          (scope?.result === 'pass' || scope?.owner_choice === 'add') &&
+          scope.note_event_seq > (row.last_shape_change_seq ?? 0)
+        ));
+    facts.scope_failed =
+      facts.added_mid_flight &&
+      scope?.result === 'fail' &&
+      !scope.owner_choice &&
+      scope.note_event_seq > (row.last_shape_change_seq ?? 0);
+    facts.owner_scope_answered = !!scope?.owner_choice;
     out.set(row.id, {
       item: {
         id: row.id,
@@ -266,9 +327,6 @@ export function pageTicketFacts(
 
 /** These inputs have no authoritative storage yet; the named ticket fills each one. */
 const DEFERRED_FACTS = {
-  scope_passed: 'DKT-261 (T6)',
-  scope_failed: 'DKT-261 (T6)',
-  owner_scope_answered: 'DKT-261 (T6)',
   promote_running: 'DKT-262 (T7)',
   promote_failed: 'DKT-262 (T7)',
   smoke_passed: 'DKT-262 (T7)',
@@ -299,7 +357,62 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.ticket_inbox = item.status === 'inbox';
     facts.standalone_ready = !item.epic_id && item.status === 'ready';
     facts.ticket_shaped = shapingMissing(db, itemId).length === 0;
-    facts.added_mid_flight = !!midflightTicketOf(db, item);
+    const join = db.sqlite
+      .prepare(
+        'SELECT last_join_at, last_join_epic_id FROM workflow_event_summary WHERE item_id = ?',
+      )
+      .get(itemId) as { last_join_at: string | null; last_join_epic_id: string | null } | undefined;
+    const since = item.epic_id ? epicStartedAt(db, item.epic_id) : null;
+    facts.added_mid_flight =
+      !!since &&
+      item.archived_at === null &&
+      item.status !== 'canceled' &&
+      item.split_from === null &&
+      join?.last_join_epic_id === item.epic_id &&
+      !!join.last_join_at &&
+      join.last_join_at > since;
+    const reason = (item as ItemRow & { midflight_reason?: string | null }).midflight_reason;
+    const shaped = facts.ticket_shaped;
+    if (facts.added_mid_flight && !reason) facts.ticket_shaped = false;
+    const scope = db.sqlite
+      .prepare(
+        'SELECT result, note_event_seq, owner_choice FROM scope_results WHERE item_id = ? ORDER BY note_event_seq DESC LIMIT 1',
+      )
+      .get(itemId) as
+      { result: string; note_event_seq: number; owner_choice: string | null } | undefined;
+    const shape = db.sqlite
+      .prepare('SELECT last_shape_change_seq AS seq FROM workflow_event_summary WHERE item_id = ?')
+      .get(itemId) as { seq: number } | undefined;
+    const needsReadiness =
+      item.type === 'Design' ||
+      item.type === 'Exploration' ||
+      (item.type !== 'Bug' && !!(item as ItemRow & { from_review?: string | null }).from_review);
+    const readiness = needsReadiness
+      ? (db.sqlite
+          .prepare(
+            'SELECT result, note_event_seq FROM readiness_results WHERE item_id = ? ORDER BY note_event_seq DESC LIMIT 1',
+          )
+          .get(itemId) as { result: string; note_event_seq: number } | undefined)
+      : null;
+    const readinessCurrent =
+      !needsReadiness ||
+      !!(readiness?.result === 'pass' && readiness.note_event_seq > (shape?.seq ?? 0));
+    facts.scope_passed =
+      facts.added_mid_flight &&
+      !!reason &&
+      shaped &&
+      readinessCurrent &&
+      (item.type === 'Bug' ||
+        !!(
+          (scope?.result === 'pass' || scope?.owner_choice === 'add') &&
+          scope.note_event_seq > (shape?.seq ?? 0)
+        ));
+    facts.scope_failed =
+      facts.added_mid_flight &&
+      scope?.result === 'fail' &&
+      !scope.owner_choice &&
+      scope.note_event_seq > (shape?.seq ?? 0);
+    facts.owner_scope_answered = !!scope?.owner_choice;
     const pr = cardGithubOf(db, now, [itemId], []).tickets.get(itemId);
     facts.pr_open = pr?.state === 'open';
     facts.pr_merged = pr?.state === 'merged';

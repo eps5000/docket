@@ -69,6 +69,11 @@ export const addNoteInput = mutationInput({
    * readable summary.
    */
   tickets: z.array(itemId).max(LIMITS.readiness_tickets_max).optional(),
+  scope: z.enum(['pass', 'fail']).optional(),
+  scope_reasons: z
+    .array(z.enum(['letter', 'spirit', 'clarity', 'pain', 'liberties']))
+    .max(5)
+    .optional(),
 });
 export const addNoteOutput = mutationOutput({ event: eventRowSchema });
 
@@ -265,6 +270,7 @@ export const askOwnerInput = mutationInput({
   details: text(QUESTION_FORM.details).optional(),
   gap: ownerGapSchema,
   form: planningFormInputSchema.optional(),
+  mid_epic_cause: z.enum(['planning_gap', 'execution_miss']).optional(),
 }).superRefine(checkQuestionForm);
 export const askOwnerOutput = mutationOutput({
   question_id: z.string().optional(),
