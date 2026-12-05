@@ -6,7 +6,13 @@
  */
 import { z } from 'zod';
 import { cursor, projectKey, readInput, readOutput } from './common.js';
-import { WAIT_FLAG_KINDS, coordinatorParkSchema, prioritySchema, runStateSchema } from './types.js';
+import {
+  WAIT_FLAG_KINDS,
+  coordinatorParkSchema,
+  prioritySchema,
+  runStateSchema,
+  workflowStateSchema,
+} from './types.js';
 import { WAIT_KINDS } from '../wait-kind.js';
 import { EXIT_VIAS, exitLeftSchema } from '../exit-report.js';
 import { SHAPING_ASKERS, SHAPING_PARTS } from '../shaping.js';
@@ -305,6 +311,7 @@ export const getDigestOutput = readOutput({
   planning_substatus: section(
     z.object({ id: z.string(), ...planningSubstatusSchema.shape }),
   ).optional(),
+  workflow_state: section(z.object({ id: z.string(), state: workflowStateSchema })).optional(),
   /** Existing cross-epic ticket blockers; producers resolve these at the epic boundary. */
   cross_epic_links: section(crossEpicTicketLinkSchema).optional(),
   /** Decision 58: "Started with N unshaped tickets", on full snapshots only; absent when none. */

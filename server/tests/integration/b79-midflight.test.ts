@@ -120,6 +120,8 @@ describe('tickets added after the epic started', () => {
     const { epic } = startedEpic();
     const bug = create('Bug', { epic });
     d.sql.prepare("DELETE FROM events WHERE item_id = ? AND type = 'item.created'").run(bug);
+    // This direct fixture deletion bypasses the append-time summary maintained in production.
+    d.sql.prepare('DELETE FROM workflow_event_summary WHERE item_id = ?').run(bug);
     expect(detail(epic).epic_midflight).toBeUndefined();
   });
 
@@ -234,6 +236,30 @@ describe('tickets added after the epic started', () => {
     );
     expect(detail(epic).epic_midflight).toBeUndefined();
     expect(detail(reliability).epic_midflight!.added.map((t) => t.id)).toEqual([flaky]);
+  });
+
+  it('restores the original epic join summary when an owner move is undone', () => {
+    const { epic: first } = startedEpic();
+    const { epic: second } = startedEpic();
+    if (process.env.DOCKET_JOIN_UNDO_FAULT === '1')
+      d.sql.exec('DROP TRIGGER workflow_join_on_item_update');
+    const bug = create('Bug', { epic: first });
+    expect(detail(first).epic_midflight!.added.map((t) => t.id)).toContain(bug);
+    d.write(OWNER, (w) => {
+      const inverse = w.update('items', bug, { epic_id: second });
+      w.event({
+        type: 'item.updated',
+        summary: 'Owner moved the bug',
+        item_id: bug,
+        project_key: 'TST',
+        data: { changed: { epic_id: { old: first, new: second } } },
+        inverse: [inverse],
+      });
+    });
+    expect(detail(second).epic_midflight!.added.map((t) => t.id)).toContain(bug);
+    undoMutation(d.server.runtime.write, lastMutation());
+    expect(detail(first).epic_midflight!.added.map((t) => t.id)).toContain(bug);
+    expect(detail(second).epic_midflight?.added.map((t) => t.id) ?? []).not.toContain(bug);
   });
 });
 

@@ -11,6 +11,7 @@
  */
 import {
   DIGEST_CAPS,
+  ITEM_SUMMARY_FIELDS,
   LIMITS,
   ToolError,
   type Digest,
@@ -40,6 +41,9 @@ import { parseJson } from './recovery-model.js';
 import { digestWorkflowLines } from './default-notices.js';
 import { workflowProblemProject } from './problems.js';
 import { runAdmission } from './run-admission.js';
+import { evaluate, workflowPageDb } from './workflow/engine.js';
+import { pageTicketFacts } from './workflow/facts.js';
+import { definitionFor } from './workflow/definition-for.js';
 import {
   auditFreshAt,
   ENDED_RESOURCE_AUDIT_FRESH_MS,
@@ -86,6 +90,7 @@ function allOf(
       project,
       filter,
       include_archived: false,
+      fields: ITEM_SUMMARY_FIELDS.filter((field) => field !== 'workflow_state'),
       limit: LIMITS.page_max,
       ...(cursor ? { cursor } : {}),
     });
@@ -689,6 +694,27 @@ export function createDigestService(deps: ServiceDeps): DigestService {
       const workflowLines = since === null ? digestWorkflowLines(r.db, input.project, r.now) : {};
       // Decision 67: Story and Task tickets whose type nobody has checked, on full snapshots.
       const inferred = since === null ? inferredTypeCount(r.db, input.project) : 0;
+      // Use only the rows already selected for bounded digest sections. A row
+      // appearing in several sections is evaluated once.
+      const visibleIds = [
+        ...ranked.next_work
+          .filter((x) => keep(x.id))
+          .slice(0, DIGEST_CAPS.next_work)
+          .map((x) => x.id),
+        ...ranked.bottlenecks
+          .filter((x) => keep(x.id))
+          .slice(0, DIGEST_CAPS.bottlenecks)
+          .map((x) => x.id),
+        ...ready.slice(0, DIGEST_CAPS.ready).map((x) => x.id),
+        ...blocked.slice(0, DIGEST_CAPS.blocked).map(({ x }) => x.id),
+        ...runs.slice(0, DIGEST_CAPS.runs).map((x) => x.item_id),
+        ...planningStages.slice(0, DIGEST_CAPS.planning_substatus).map((x) => x.id),
+      ];
+      const uniqueVisible = [...new Set(visibleIds)];
+      const workflowDb = workflowPageDb(r.db);
+      const workflowSnapshots = pageTicketFacts(r.db, uniqueVisible);
+      const workflowDefinition = definitionFor(workflowDb, input.project);
+      const ownerCache = new Map<string, ReturnType<typeof evaluate>['next_owner']>();
       return {
         project: input.project,
         admission: admissionLine,
@@ -712,6 +738,18 @@ export function createDigestService(deps: ServiceDeps): DigestService {
         ...(planningStages.length > 0
           ? { planning_substatus: { total: planningStages.length, rows: planningSubstatusRows } }
           : {}),
+        workflow_state: {
+          total: uniqueVisible.length,
+          rows: uniqueVisible.map((id) => ({
+            id,
+            state: evaluate(workflowDb, id, r.now, {
+              config: deps.config,
+              snapshot: workflowSnapshots.get(id),
+              owner_cache: ownerCache,
+              definition: workflowDefinition,
+            }),
+          })),
+        },
         ...(crossEpic.length > 0
           ? { cross_epic_links: section(crossEpic, DIGEST_CAPS.cross_epic_links) }
           : {}),

@@ -201,7 +201,8 @@
               "archived",
               "jira_key",
               "version",
-              "updated_at"
+              "updated_at",
+              "workflow_state"
             ]
           }
         },
@@ -300,6 +301,7 @@
               "jira_key",
               "version",
               "updated_at",
+              "workflow_state",
               "type_inferred",
               "type_original",
               "rollout",
@@ -644,7 +646,7 @@
   },
   {
     "name": "get_digest",
-    "description": "One compact snapshot for coordinators: what to start next, bottlenecks, runs, blockers, producer notes, what waits on the owner, problems, leases and the change cursor. Pass cursor for changes only. Read-only.",
+    "description": "Digest: work, bottlenecks, runs, blockers, producer notes, owner waits, problems, leases. Cursor gets changes only.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -733,6 +735,9 @@
               "type": "object"
             },
             "planning_substatus": {
+              "type": "object"
+            },
+            "workflow_state": {
               "type": "object"
             },
             "cross_epic_links": {

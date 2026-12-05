@@ -48,6 +48,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { evaluate } from './workflow/engine.js';
 import {
   WAIT_FLAG_KINDS,
   activityText,
@@ -145,6 +146,7 @@ export function createContextService(deps: ServiceDeps): ContextService {
 
 /** Everything the bundle could hold, before the budget is applied. */
 interface Full {
+  workflow_state: NonNullable<Bundle['workflow_state']>;
   item: Bundle['item'];
   decisions: Decision[];
   grants: NonNullable<Bundle['grants']>;
@@ -322,6 +324,7 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
     : null;
 
   return {
+    workflow_state: evaluate(db, row.id, r.now, { config: deps.config }),
     item: {
       id: row.id,
       title: row.title,
@@ -570,6 +573,7 @@ export function assemble(
   const unresolved = full.blockers.filter((x) => !x.cleared);
   const cleared = full.blockers.filter((x) => x.cleared);
   const b: Bundle = {
+    workflow_state: full.workflow_state,
     item: full.item,
     decisions: [],
     grants: [],
