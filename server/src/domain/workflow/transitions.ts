@@ -31,22 +31,26 @@ export function assertEngineOwnedStatusMove(
   config: Config,
 ): void {
   const item = requireItem(w.db, itemId);
-  if (w.actor.kind !== 'agent' || (item.type !== 'Epic' && !item.epic_id)) return;
+  // Preexisting Release tickets complete under their original gates (§4.7.8).
+  if (
+    w.actor.kind !== 'agent' ||
+    item.type === 'Release' ||
+    (item.type !== 'Epic' && !item.epic_id)
+  )
+    return;
   const move = `${item.status}->${to}` as Move;
   const group: Group | null =
-    item.type === 'Release'
-      ? 'release'
-      : item.type === 'Epic' && move === 'inbox->planning'
+    item.type === 'Epic' && move === 'inbox->planning'
+      ? 'planning'
+      : to === 'ready'
         ? 'planning'
-        : to === 'ready'
-          ? 'planning'
-          : item.type !== 'Epic' && (to === 'progress' || to === 'review' || to === 'done')
+        : item.type !== 'Epic' && (to === 'progress' || to === 'review' || to === 'done')
+          ? 'build'
+          : to === 'progress' && item.status === 'ready'
             ? 'build'
-            : to === 'progress' && item.status === 'ready'
-              ? 'build'
-              : to === 'review' || to === 'done'
-                ? 'release'
-                : null;
+            : to === 'review' || to === 'done' || (to === 'progress' && item.status === 'review')
+              ? 'release'
+              : null;
   if (!group || !engineWrites(config, group) || !ENGINE_OWNED.has(move)) return;
   const workflow_state = evaluate(w.db, itemId, w.now, { config });
   throw new ToolError(
@@ -62,29 +66,31 @@ export function assertEngineOwnedStatusMove(
 export function applyTransitions(
   w: WriteContext,
   itemIds: readonly string[],
-  cause: { event_seq: number },
+  cause: { event_seq: number; release_reset?: boolean },
   now: string,
   config: Config,
 ): { moved: { id: string; from: Status; to: Status }[] } {
   const moved: { id: string; from: Status; to: Status }[] = [];
   for (const id of new Set(itemIds)) {
     const item = requireItem(w.db, id);
-    if (item.type === 'Release' && !engineWrites(config, 'release')) continue;
+    if (item.type === 'Release') continue;
     if (item.status_pin || item.status === 'canceled' || item.status === 'done') continue;
-    const state = evaluate(w.db, id, now, { config });
+    const state = evaluate(w.db, id, now, {
+      config,
+      allow_release_reset:
+        cause.release_reset && item.type === 'Epic' && engineWrites(config, 'release'),
+    });
     const to = state.status;
     const from = item.status;
     if (to === from) continue;
     const group: Group =
-      item.type === 'Release'
-        ? 'release'
-        : (to === 'ready' && from !== 'progress') || to === 'planning'
-          ? 'planning'
-          : item.type !== 'Epic'
+      (to === 'ready' && from !== 'progress') || to === 'planning'
+        ? 'planning'
+        : item.type !== 'Epic'
+          ? 'build'
+          : to === 'progress' && from === 'ready'
             ? 'build'
-            : to === 'progress' && from === 'ready'
-              ? 'build'
-              : 'release';
+            : 'release';
     if (!engineWrites(config, group)) continue;
     const inverse = w.update('items', id, { status: to });
     w.event({

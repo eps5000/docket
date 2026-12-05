@@ -131,6 +131,7 @@ import {
 import { coordinatorOf } from './recovery-model.js';
 import { hostGitFactsFor, hostGitState } from './host-git.js';
 import type { InverseOp, WriteContext } from './write.js';
+import { legacyStatusWrite } from './workflow/legacy-status-write.js';
 import { explain, graceText } from './problems.js';
 import { alsoMissing, shapingMissing } from './shaping.js';
 import { idleTickets } from './idle.js';
@@ -2351,7 +2352,7 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
     },
 
     // Decision 39: the owner approves or sends back a change to an approved design.
-    decideDesignReview: (w, input) => decideDesignReview(w, input),
+    decideDesignReview: (w, input) => decideDesignReview(w, deps.config, input),
 
     overlapHandling(r) {
       return overlapHandlingView(r.db);
@@ -2450,8 +2451,7 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
           });
         }
         if (item.status === 'review') {
-          w.update('items', item.id, {
-            status: 'progress',
+          legacyStatusWrite(w, item.id, 'progress', {
             ...(deps.config.engineWrites.includes('build')
               ? { status_pin: 'progress', status_pin_at: w.now, status_pin_by: 'owner' }
               : {}),

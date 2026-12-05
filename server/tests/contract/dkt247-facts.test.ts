@@ -136,7 +136,6 @@ describe('DKT-247 workflow facts', () => {
     'scope_passed',
     'scope_failed',
     'owner_scope_answered',
-    'owner_scope_findings_open',
     'promote_running',
     'promote_failed',
     'smoke_passed',

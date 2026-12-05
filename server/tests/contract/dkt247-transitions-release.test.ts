@@ -1,0 +1,761 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { expectOk, startHarness, type ContractHarness } from './harness.js';
+import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import { evaluate } from '../../src/domain/workflow/engine.js';
+import { computeFacts } from '../../src/domain/workflow/facts.js';
+import { applyTransitions } from '../../src/domain/workflow/transitions.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { legacyRelease } from '../release-helpers.js';
+import * as legacyStatus from '../../src/domain/workflow/legacy-status-write.js';
+
+let h: ContractHarness;
+beforeEach(async () => {
+  h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'release' } });
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await h.close();
+});
+
+const sql = () => h.server.runtime.db.sqlite;
+const status = (id: string) =>
+  (sql().prepare('SELECT status FROM items WHERE id = ?').get(id) as { status: string }).status;
+const state = (id: string) =>
+  evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString(), {
+    config: h.server.runtime.config,
+  });
+
+async function ownerApi() {
+  const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
+  });
+  const cookies = parseSetCookies(unlock);
+  const cookie = `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`;
+  return async (path: string, body?: unknown, method = 'POST') => {
+    const response = await h.server.app.request(`${ORIGIN}${path}`, {
+      method,
+      headers: {
+        cookie,
+        'x-docket-csrf': cookies.docket_csrf!.value,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  };
+}
+
+async function releaseFixture() {
+  const epic = (
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Epic',
+        title: 'Release writer epic',
+        status: 'planning',
+        outcome_md: 'Release the completed build.',
+        acceptance: ['The release is reviewed.'],
+      }),
+    ).structured.item as { id: string }
+  ).id;
+  const ticket = (
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Implementation',
+        title: 'Release writer build',
+        epic,
+        status: 'planning',
+        outcome_md: 'Build the feature.',
+        acceptance: ['Feature works.'],
+        shared: 'none',
+      }),
+    ).structured.item as { id: string }
+  ).id;
+  const runId = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
+    .structured.run_id as string;
+  sql().prepare('INSERT INTO workflow_grandfathered (epic_id) VALUES (?)').run(epic);
+  sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
+  sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ticket);
+  return { epic, ticket, runId };
+}
+
+function trigger(id: string) {
+  h.server.runtime.write.run(
+    { actor: OWNER_ACTOR, operation: 'release fact arrived', args: {} },
+    (w) => {
+      const seq = w.event({
+        type: 'note.added',
+        summary: 'Release fact arrived',
+        item_id: id,
+        project_key: 'RCP',
+      });
+      return applyTransitions(w, [id], { event_seq: seq }, w.now, h.server.runtime.config);
+    },
+  );
+}
+
+describe('DKT-267 Release writer', () => {
+  it('keeps flag-off Release facts after a decided finding', async () => {
+    await h.close();
+    h = await startHarness();
+    const { epic, runId } = await releaseFixture();
+    const review = expectOk(
+      await h.call('declare_human_review', {
+        id: epic,
+        items: ['Walk the release'],
+        run_id: runId,
+      }),
+    ).structured.human_review as { id: string }[];
+    sql()
+      .prepare(
+        "INSERT INTO epic_postmortems (epic_id, project_key, midflight_summary, signals, planning_miss_answers, set_by, created_at, updated_at) VALUES (?, 'RCP', '{\"counts\":{},\"planning_misses\":[]}', '{}', '[]', 'producer', ?, ?)",
+      )
+      .run(epic, h.server.runtime.clock().toISOString(), h.server.runtime.clock().toISOString());
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'a'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+        checked: [],
+      }),
+    );
+    const owner = await ownerApi();
+    const finding = await owner(`/api/review/${epic}/decisions`, {
+      round: 1,
+      verdicts: [
+        { hr_item_id: review[0]!.id, kind: 'changes', into: 'bug', note: 'Fix review defect' },
+      ],
+    });
+    expect(finding.status).toBe(200);
+    const bug = (finding.body.created as { id: string }[])[0]!.id;
+    sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(bug);
+    const facts = computeFacts(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
+      config: h.server.runtime.config,
+    });
+    expect(facts.release_packet_sent).toBe(true);
+    expect(facts.owner_bug_findings_open).toBe(false);
+    expect(facts.owner_scope_findings_open).toBe(false);
+  });
+
+  it('reaches the legacy status writer only with Release writes disabled', async () => {
+    const enabled = await releaseFixture();
+    expectOk(
+      await h.call('declare_human_review', {
+        id: enabled.epic,
+        items: ['Walk the release'],
+        run_id: enabled.runId,
+      }),
+    );
+    const writer = vi.spyOn(legacyStatus, 'legacyStatusWrite');
+    const packetArgs = (epic: string, runId: string) => ({
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    });
+    expectOk(await h.call('submit_packet', packetArgs(enabled.epic, enabled.runId)));
+    expect(writer).not.toHaveBeenCalled();
+
+    await h.close();
+    h = await startHarness();
+    const disabled = await releaseFixture();
+    expectOk(
+      await h.call('declare_human_review', {
+        id: disabled.epic,
+        items: ['Walk the release'],
+        run_id: disabled.runId,
+      }),
+    );
+    sql()
+      .prepare(
+        "INSERT INTO epic_postmortems (epic_id, project_key, midflight_summary, signals, planning_miss_answers, set_by, created_at, updated_at) VALUES (?, 'RCP', '{\"counts\":{},\"planning_misses\":[]}', '{}', '[]', 'producer', ?, ?)",
+      )
+      .run(
+        disabled.epic,
+        h.server.runtime.clock().toISOString(),
+        h.server.runtime.clock().toISOString(),
+      );
+    writer.mockClear();
+    expectOk(await h.call('submit_packet', packetArgs(disabled.epic, disabled.runId)));
+    expect(writer).toHaveBeenCalledWith(expect.anything(), disabled.epic, 'review');
+  });
+
+  it('preserves the existing postmortem gate and legacy status event with the flag empty', async () => {
+    await h.close();
+    h = await startHarness();
+    const { epic, runId } = await releaseFixture();
+    expectOk(
+      await h.call('declare_human_review', {
+        id: epic,
+        items: ['Walk the release'],
+        run_id: runId,
+      }),
+    );
+    const args = {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    };
+    const held = await h.call('submit_packet', args);
+    expect((held.structuredContent as { code: string }).code).toBe('release_gates');
+    sql()
+      .prepare(
+        "INSERT INTO epic_postmortems (epic_id, project_key, midflight_summary, signals, planning_miss_answers, set_by, created_at, updated_at) VALUES (?, 'RCP', '{\"counts\":{},\"planning_misses\":[]}', '{}', '[]', 'producer', ?, ?)",
+      )
+      .run(epic, h.server.runtime.clock().toISOString(), h.server.runtime.clock().toISOString());
+    expectOk(await h.call('submit_packet', args));
+    const owner = await ownerApi();
+    expect((await owner(`/api/review/${epic}`, undefined, 'GET')).body.release_engine).toBe(false);
+    const event = sql()
+      .prepare(
+        "SELECT data FROM events WHERE item_id = ? AND type = 'item.status_changed' ORDER BY seq DESC LIMIT 1",
+      )
+      .get(epic) as { data: string };
+    expect(JSON.parse(event.data)).toMatchObject({ status: { old: 'progress', new: 'review' } });
+    expect(JSON.parse(event.data)).not.toHaveProperty('engine');
+  });
+
+  it('keeps a grandfathered Release ticket on its legacy completion path with release enabled', async () => {
+    const { epic } = await releaseFixture();
+    const release = legacyRelease(h.server.runtime.write, epic, { status: 'ready' });
+    sql()
+      .prepare(
+        "INSERT INTO epic_postmortems (epic_id, project_key, midflight_summary, signals, planning_miss_answers, set_by, created_at, updated_at) VALUES (?, 'RCP', '{\"counts\":{},\"planning_misses\":[]}', '{}', '[]', 'producer', ?, ?)",
+      )
+      .run(epic, h.server.runtime.clock().toISOString(), h.server.runtime.clock().toISOString());
+    expectOk(await h.call('declare_shared_changes', { id: release, none: true }));
+    const releaseRun = expectOk(
+      await h.call('claim_lead', { id: release, agent_label: 'release-producer' }),
+    ).structured.run_id as string;
+    const closed = expectOk(
+      await h.call('set_status', {
+        id: release,
+        status: 'done',
+        run_id: releaseRun,
+        changed_files: [],
+        branch: 'feature/release',
+      }),
+    ).structured.item as { status: string };
+    expect(closed.status).toBe('done');
+    expect(status(epic)).toBe('done');
+    const event = sql()
+      .prepare(
+        "SELECT data FROM events WHERE item_id = ? AND type = 'item.status_changed' ORDER BY seq DESC LIMIT 1",
+      )
+      .get(release) as { data: string };
+    expect(JSON.parse(event.data)).not.toHaveProperty('engine');
+  });
+
+  it('enters release_checks only with a nonempty completed Build graph', async () => {
+    const { epic, ticket } = await releaseFixture();
+    expect(status(epic)).toBe('progress');
+    expect(state(epic).substatus).toBe('release_checks');
+    sql().prepare('DELETE FROM items WHERE id = ?').run(ticket);
+    expect(state(epic).substatus).not.toBe('release_checks');
+  });
+
+  it('moves a packet to Review, and acceptance waits in promoting', async () => {
+    const { epic, runId } = await releaseFixture();
+    const review = expectOk(
+      await h.call('declare_human_review', {
+        id: epic,
+        items: ['Walk the release'],
+        run_id: runId,
+      }),
+    ).structured.human_review as { id: string }[];
+    const packet = expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'a'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+        checked: [],
+      }),
+    ).structured;
+    expect(packet.packet_id).toEqual(expect.any(String));
+    expect([status(epic), state(epic).substatus]).toEqual(['review', 'owner_review']);
+    const owner = await ownerApi();
+    expect((await owner(`/api/review/${epic}`, undefined, 'GET')).body.release_engine).toBe(true);
+    const manual = await h.call('set_status', { id: epic, status: 'progress', run_id: runId });
+    expect((manual.structuredContent as { code: string }).code).toBe('engine_owned');
+    sql()
+      .prepare(
+        "INSERT INTO epic_postmortems (epic_id, project_key, midflight_summary, signals, planning_miss_answers, set_by, created_at, updated_at) VALUES (?, 'RCP', '{\"counts\":{},\"planning_misses\":[]}', '{}', '[]', 'producer', ?, ?)",
+      )
+      .run(epic, h.server.runtime.clock().toISOString(), h.server.runtime.clock().toISOString());
+    const accepted = await owner(`/api/review/${epic}/decisions`, {
+      round: 1,
+      verdicts: [{ hr_item_id: review[0]!.id, kind: 'approve' }],
+    });
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.outcome).toBe('progress');
+    expect([status(epic), state(epic).substatus]).toEqual(['review', 'promoting']);
+    const events = sql()
+      .prepare(
+        "SELECT data FROM events WHERE item_id = ? AND type = 'item.status_changed' ORDER BY seq DESC",
+      )
+      .all(epic) as { data: string }[];
+    expect(JSON.parse(events[0]!.data)).toMatchObject({
+      engine: true,
+      status: { old: 'progress', new: 'review' },
+    });
+  });
+
+  it('keeps bug findings in Review and requires a new packet after the bug is Done', async () => {
+    const { epic, runId } = await releaseFixture();
+    const review = expectOk(
+      await h.call('declare_human_review', {
+        id: epic,
+        items: ['Walk the release'],
+        run_id: runId,
+      }),
+    ).structured.human_review as { id: string }[];
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'a'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+        checked: [],
+      }),
+    );
+    const owner = await ownerApi();
+    const findings = await owner(`/api/review/${epic}/decisions`, {
+      round: 1,
+      verdicts: [
+        {
+          hr_item_id: review[0]!.id,
+          kind: 'changes',
+          into: 'bug',
+          note: 'Fix a broken release journey',
+        },
+      ],
+    });
+    expect(findings.status).toBe(200);
+    expect([status(epic), state(epic).substatus]).toEqual(['review', 'fixing_findings']);
+    const bug = (findings.body.created as { id: string }[])[0]!.id;
+    expect(sql().prepare('SELECT epic_id FROM items WHERE id = ?').get(bug)).toEqual({
+      epic_id: epic,
+    });
+    sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(bug);
+    trigger(epic);
+    expect(state(epic).substatus).toBe('fixing_findings');
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'b'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version retest.'],
+        checked: [],
+      }),
+    );
+    expect([status(epic), state(epic).substatus]).toEqual(['review', 'owner_review']);
+  });
+
+  it('returns a new-scope finding to Build while its ticket is arranged', async () => {
+    const { epic, runId } = await releaseFixture();
+    const review = expectOk(
+      await h.call('declare_human_review', {
+        id: epic,
+        items: ['Walk the release'],
+        run_id: runId,
+      }),
+    ).structured.human_review as { id: string }[];
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'a'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+        checked: [],
+      }),
+    );
+    const owner = await ownerApi();
+    const findings = await owner(`/api/review/${epic}/decisions`, {
+      round: 1,
+      verdicts: [
+        {
+          hr_item_id: review[0]!.id,
+          kind: 'changes',
+          into: 'checklist',
+          note: 'Add the missing export journey',
+        },
+      ],
+    });
+    expect(findings.status).toBe(200);
+    expect([status(epic), state(epic).substatus]).toEqual(['progress', 'building']);
+    expect(findings.body.created).toMatchObject([{ kind: 'implementation' }]);
+    const scopeTicket = (findings.body.created as { id: string }[])[0]!.id;
+    const decided = await owner(`/api/review/${epic}`, undefined, 'GET');
+    expect(
+      (decided.body.packet as { items: { decision: { result_ref: string } }[] }).items[0]!.decision
+        .result_ref,
+    ).toBe(`→ implementation ticket ${scopeTicket}`);
+    expect(
+      sql().prepare('SELECT type, epic_id, status FROM items WHERE id = ?').get(scopeTicket),
+    ).toEqual({ type: 'Implementation', epic_id: epic, status: 'inbox' });
+    const premature = await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'b'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version retest.'],
+      checked: [],
+    });
+    expect(premature.isError).toBe(true);
+    sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(scopeTicket);
+    trigger(epic);
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'b'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version retest.'],
+        checked: [],
+      }),
+    );
+    expect([status(epic), state(epic).substatus]).toEqual(['review', 'owner_review']);
+  });
+
+  it('keeps an owner status pin through a Release finding and resumes on clear', async () => {
+    const { epic, runId } = await releaseFixture();
+    const review = expectOk(
+      await h.call('declare_human_review', {
+        id: epic,
+        items: ['Walk the release'],
+        run_id: runId,
+      }),
+    ).structured.human_review as { id: string }[];
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'a'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+        checked: [],
+      }),
+    );
+    sql()
+      .prepare(
+        "UPDATE items SET status_pin = 'review', status_pin_at = ?, status_pin_by = 'owner' WHERE id = ?",
+      )
+      .run(h.server.runtime.clock().toISOString(), epic);
+    const owner = await ownerApi();
+    expect(
+      (
+        await owner(`/api/review/${epic}/decisions`, {
+          round: 1,
+          verdicts: [
+            {
+              hr_item_id: review[0]!.id,
+              kind: 'changes',
+              into: 'checklist',
+              note: 'Build the missing export',
+            },
+          ],
+        })
+      ).status,
+    ).toBe(200);
+    expect(status(epic)).toBe('review');
+    expect(state(epic)).toMatchObject({
+      substatus: 'building',
+      flags: { pinned: true, disagrees: true },
+    });
+    const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
+    });
+    const cookies = parseSetCookies(unlock);
+    const cleared = await h.server.app.request(`${ORIGIN}/api/items/${epic}/status-pin`, {
+      method: 'DELETE',
+      headers: {
+        cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`,
+        'x-docket-csrf': cookies.docket_csrf!.value,
+      },
+    });
+    expect(cleared.status).toBe(200);
+    expect([status(epic), state(epic).substatus]).toEqual(['progress', 'building']);
+  });
+
+  it('reads only the latest indexed packet and indexed scope ticket', async () => {
+    const plans = [
+      'SELECT * FROM packets WHERE item_id = ? ORDER BY round DESC LIMIT 1',
+      `SELECT 1 FROM review_decisions d JOIN items i ON i.id = d.result_ref
+       WHERE d.packet_id = ? AND d.kind = 'changes' AND d."into" = 'checklist'
+         AND i.epic_id = ? AND i.type = 'Implementation' LIMIT 1`,
+      `SELECT i.id FROM review_decisions d JOIN items i ON i.id = d.result_ref
+       WHERE d.packet_id = ? AND d.kind = 'changes' AND d."into" = 'checklist'
+         AND i.type = 'Implementation'`,
+    ].flatMap(
+      (query) =>
+        sql()
+          .prepare(`EXPLAIN QUERY PLAN ${query}`)
+          .all(
+            ...(query.includes('i.epic_id')
+              ? ['pkt-test', 'RCP-1']
+              : query.includes('review_decisions')
+                ? ['pkt-test']
+                : ['RCP-1']),
+          ) as {
+          detail: string;
+        }[],
+    );
+    expect(
+      plans.some((plan) => /USING (?:COVERING )?INDEX packets_item_round/.test(plan.detail)),
+    ).toBe(true);
+    expect(plans.filter((plan) => /\bSCAN (?:items|events|i|e)\b/i.test(plan.detail))).toEqual([]);
+  });
+
+  it('serializes packet send against the last Build ticket Done on distinct connections', async () => {
+    const { epic, ticket, runId } = await releaseFixture();
+    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(ticket);
+    expectOk(
+      await h.call('declare_human_review', {
+        id: epic,
+        items: ['Walk the release'],
+        run_id: runId,
+      }),
+    );
+    const other = await startHarness({
+      seed: false,
+      dataDir: h.server.dataDir,
+      autoClaimParent: false,
+      env: { DOCKET_ENGINE_WRITES: 'release' },
+    });
+    try {
+      expect(other.server.runtime.db.sqlite).not.toBe(sql());
+      const ticketRun = expectOk(
+        await other.call('claim_lead', { id: ticket, agent_label: 'builder' }),
+      ).structured.run_id as string;
+      expectOk(
+        await other.call('set_checks', {
+          id: ticket,
+          checks: [{ text: 'Build verified', state: 'pass', evidence: 'Exact head checked' }],
+          run_id: ticketRun,
+        }),
+      );
+      expectOk(
+        await other.call('link_artifact', {
+          id: ticket,
+          kind: 'pr',
+          label: 'Merged PR',
+          state: 'merged',
+          url: 'https://github.com/example/repo/pull/267',
+          run_id: ticketRun,
+        }),
+      );
+      const [packet, done] = await Promise.all([
+        h.call('submit_packet', {
+          id: epic,
+          run_id: runId,
+          estimate: '5 min',
+          built_from_commit: 'a'.repeat(40),
+          how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+          checked: [],
+        }),
+        other.call('set_status', {
+          id: ticket,
+          status: 'done',
+          run_id: ticketRun,
+          branch: 'feature/build',
+          changed_files: [],
+        }),
+      ]);
+      expectOk(done);
+      if (packet.isError) {
+        expect((packet.structuredContent as { code: string }).code).toBe('release_gates');
+        expect(status(epic)).toBe('progress');
+        expectOk(
+          await h.call('submit_packet', {
+            id: epic,
+            run_id: runId,
+            estimate: '5 min',
+            built_from_commit: 'a'.repeat(40),
+            how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+            checked: [],
+          }),
+        );
+      }
+      expect([status(ticket), status(epic)]).toEqual(['done', 'review']);
+      expect(
+        sql().prepare('SELECT count(*) AS n FROM packets WHERE item_id = ?').get(epic),
+      ).toEqual({ n: 1 });
+    } finally {
+      await other.close();
+    }
+  });
+
+  it('serializes owner accept against a reopened finding reaching Done on distinct connections', async () => {
+    const { epic, runId } = await releaseFixture();
+    const review = expectOk(
+      await h.call('declare_human_review', {
+        id: epic,
+        items: ['Walk the release'],
+        run_id: runId,
+      }),
+    ).structured.human_review as { id: string }[];
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'a'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version first.'],
+        checked: [],
+      }),
+    );
+    const owner = await ownerApi();
+    const first = await owner(`/api/review/${epic}/decisions`, {
+      round: 1,
+      verdicts: [
+        { hr_item_id: review[0]!.id, kind: 'changes', into: 'bug', note: 'Fix the review defect' },
+      ],
+    });
+    expect(first.status).toBe(200);
+    const bug = (first.body.created as { id: string }[])[0]!.id;
+    const other = await startHarness({
+      seed: false,
+      dataDir: h.server.dataDir,
+      autoClaimParent: false,
+      env: { DOCKET_ENGINE_WRITES: 'release' },
+    });
+    try {
+      expect(other.server.runtime.db.sqlite).not.toBe(sql());
+      sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(bug);
+      trigger(epic);
+      expectOk(
+        await h.call('submit_packet', {
+          id: epic,
+          run_id: runId,
+          estimate: '5 min',
+          built_from_commit: 'b'.repeat(40),
+          how: ['Verify target: docket-dev http://127.0.0.1:7421 version second.'],
+          checked: [],
+        }),
+      );
+      // A late correction can reopen the finding after the packet was sent.
+      sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(bug);
+      const [accepted] = await Promise.all([
+        owner(`/api/review/${epic}/decisions`, {
+          round: 2,
+          verdicts: [{ hr_item_id: review[0]!.id, kind: 'approve' }],
+        }),
+        Promise.resolve().then(() =>
+          other.server.runtime.write.run(
+            { actor: OWNER_ACTOR, operation: 'finding reached Done', args: {} },
+            (w) => {
+              w.update('items', bug, { status: 'done' });
+              const seq = w.event({
+                type: 'item.status_changed',
+                summary: 'Finding reached Done',
+                item_id: bug,
+                project_key: 'RCP',
+                data: { status: { old: 'progress', new: 'done' } },
+              });
+              applyTransitions(w, [epic], { event_seq: seq }, w.now, other.server.runtime.config);
+            },
+          ),
+        ),
+      ]);
+      expect(accepted.status).toBe(200);
+      expect([status(bug), status(epic), state(epic).substatus]).toEqual([
+        'done',
+        'review',
+        'promoting',
+      ]);
+    } finally {
+      await other.close();
+    }
+  });
+
+  it('undoes a scope finding, its ticket, and the engine status transition together', async () => {
+    const { epic, runId } = await releaseFixture();
+    const review = expectOk(
+      await h.call('declare_human_review', {
+        id: epic,
+        items: ['Walk the release'],
+        run_id: runId,
+      }),
+    ).structured.human_review as { id: string }[];
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'a'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version first.'],
+        checked: [],
+      }),
+    );
+    const owner = await ownerApi();
+    const finding = await owner(`/api/review/${epic}/decisions`, {
+      round: 1,
+      verdicts: [
+        {
+          hr_item_id: review[0]!.id,
+          kind: 'changes',
+          into: 'checklist',
+          note: 'Add the export journey',
+        },
+      ],
+    });
+    expect(finding.status).toBe(200);
+    const ticket = (finding.body.created as { id: string }[])[0]!.id;
+    expect(status(epic)).toBe('progress');
+    const undone = await owner(`/api/mutations/${String(finding.body.mutation_id)}/undo`, {});
+    expect(undone.status).toBe(200);
+    expect(sql().prepare('SELECT id FROM items WHERE id = ?').get(ticket)).toBeUndefined();
+    expect([status(epic), state(epic).substatus]).toEqual(['review', 'owner_review']);
+  });
+
+  it('returns a withdrawn built-in packet to release_checks through the engine', async () => {
+    const { epic, runId } = await releaseFixture();
+    expectOk(
+      await h.call('declare_human_review', {
+        id: epic,
+        items: ['Walk the release'],
+        run_id: runId,
+      }),
+    );
+    const packet = expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'a'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version first.'],
+        checked: [],
+      }),
+    ).structured;
+    const owner = await ownerApi();
+    const refreshed = await owner(`/api/review/${epic}/refresh`, { packet_id: packet.packet_id });
+    expect(refreshed.status).toBe(200);
+    expect([status(epic), state(epic).substatus]).toEqual(['progress', 'release_checks']);
+    const event = sql()
+      .prepare(
+        "SELECT data FROM events WHERE item_id = ? AND type = 'item.status_changed' ORDER BY seq DESC LIMIT 1",
+      )
+      .get(epic) as { data: string };
+    expect(JSON.parse(event.data)).toMatchObject({
+      engine: true,
+      status: { old: 'review', new: 'progress' },
+    });
+  });
+});

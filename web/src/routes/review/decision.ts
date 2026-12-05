@@ -39,9 +39,12 @@ export function submitLabel(
   t: ReturnType<typeof tally>,
   agent: string,
   codePacket = false,
+  releaseEngine = false,
 ): string {
   if (!t.complete) return 'Decide every item first';
   if (t.changes > 0) return `Send back to ${agent}`;
+  if (releaseEngine)
+    return t.deferred > 0 ? 'Record release review' : 'Accept release for promotion';
   if (codePacket)
     return t.deferred > 0 ? `Record review (${t.deferred} deferred)` : 'Approve review';
   if (t.deferred > 0) return `Close ticket (${t.deferred} deferred)`;
@@ -51,15 +54,21 @@ export function submitLabel(
 /** Exactly what will happen ("Approving records your decision on pkt-9c0e and closes RCP-12, which unblocks RCP-22."). */
 export function outcomeCallout(
   t: ReturnType<typeof tally>,
-  data: Pick<ReviewResponse, 'item' | 'unblocks'> & {
+  data: Pick<ReviewResponse, 'item' | 'unblocks' | 'release_engine'> & {
     packet: Pick<ReviewResponse['packet'], 'display_id' | 'round'> & { built_from_commit?: string };
   },
 ): string | null {
   if (!t.complete) return null;
   const id = data.item.id;
   if (t.changes > 0) {
+    if (data.release_engine)
+      return `Findings create Bug or Implementation tickets. Bug fixes keep Review open; new scope returns ${id} to In progress. Send a new packet after the findings are Done.${t.deferred > 0 ? ' Deferred items stay deferred.' : ''}`;
     return `Each finding becomes a checklist item or a bug. ${id} goes back to In progress and you’ll get a round ${data.packet.round + 1} packet.${t.deferred > 0 ? ' Deferred items stay deferred.' : ''}`;
   }
+  if (data.release_engine)
+    return t.deferred > 0
+      ? `Records your decision on ${data.packet.display_id}. ${id} stays open with deferred items.`
+      : `Records your decision on ${data.packet.display_id}. ${id} stays in Review until promotion finishes.`;
   if (data.packet.built_from_commit) {
     return `Records your decision on ${data.packet.display_id}. If the PR has not merged, ${id} stays open until its merge is recorded.${t.deferred > 0 ? ` ${t.deferred} ${t.deferred === 1 ? 'item is' : 'items are'} deferred, not verified.` : ''}`;
   }
@@ -124,8 +133,10 @@ export function decidedMessage(
     return `${id} closed${def}.${unblocked}`;
   }
   if (t.changes > 0) {
-    const bugs = res.created.filter((c) => c.kind === 'bug').map((c) => c.id);
-    return `Sent ${id} back to ${agent}${bugs.length ? `; created ${bugs.join(', ')}` : ''}.`;
+    const findings = res.created
+      .filter((c) => c.kind === 'bug' || c.kind === 'implementation')
+      .map((c) => c.id);
+    return `Sent ${id} back to ${agent}${findings.length ? `; created ${findings.join(', ')}` : ''}.`;
   }
   return `Round recorded. ${id} stays open until its remaining gate clears.`;
 }

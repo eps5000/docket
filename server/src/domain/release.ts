@@ -55,6 +55,7 @@ import { postmortemHold } from './postmortem.js';
 import { remainingTicketResources } from './resource-cleanup.js';
 import { onItemClosed } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
+import { legacyStatusWrite } from './workflow/legacy-status-write.js';
 
 const OPEN: ReadonlySet<Status> = new Set(OPEN_STATUSES);
 const inJson = (ids: readonly string[]) => JSON.stringify(ids);
@@ -294,7 +295,18 @@ export function releaseGates(
   }
   // DKT-60 FR-404: the postmortem is set, and every planning miss is named or answered.
   const pm = postmortemHold(db, epic);
-  if (pm) failed.push({ gate: 'postmortem_incomplete', items: [...pm.items].sort(compareKeys) });
+  // The built-in Release records its postmortem after promotion. Legacy
+  // Release tickets and flag-off epics keep the existing pre-review gate.
+  if (
+    pm &&
+    !(
+      to === 'review' &&
+      config.engineWrites.includes('release') &&
+      item.type === 'Epic' &&
+      !releaseTicketOf(db, epic)
+    )
+  )
+    failed.push({ gate: 'postmortem_incomplete', items: [...pm.items].sort(compareKeys) });
   return failed;
 }
 
@@ -529,8 +541,7 @@ export function closeEpicWithRelease(
     });
   }
   inverse.push(
-    w.update('items', epic.id, {
-      status: 'done',
+    legacyStatusWrite(w, epic.id, 'done', {
       closed_by: w.actor.kind === 'owner' ? 'owner' : 'agent',
       closed_at: w.now,
     }),

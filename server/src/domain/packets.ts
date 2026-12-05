@@ -49,6 +49,10 @@ import { declaredKeys, endLeasesOf, raiseHold, settleUndeclared } from './shared
 import { canonicalJson, type InverseOp } from './write.js';
 import { assertExplorationFinish, assertReleaseClear, gatedEpicOf } from './release.js';
 import { addReportedBranch } from './radar.js';
+import { evaluate } from './workflow/engine.js';
+import { legacyStatusWrite } from './workflow/legacy-status-write.js';
+import { applyTransitions, engineWrites } from './workflow/transitions.js';
+import { releaseTicketOf } from './release.js';
 
 export interface PacketRow {
   id: string;
@@ -111,6 +115,13 @@ export function packetRows(db: Db, itemId: string): PacketRow[] {
     .all(itemId) as PacketRow[];
 }
 
+/** The workflow needs only the newest round, via packets_item_round. */
+export function latestPacketOf(db: Db, itemId: string): PacketRow | undefined {
+  return db.sqlite
+    .prepare('SELECT * FROM packets WHERE item_id = ? ORDER BY round DESC LIMIT 1')
+    .get(itemId) as PacketRow | undefined;
+}
+
 export function openPacketOf(db: Db, itemId: string): PacketRow | undefined {
   return db.sqlite
     .prepare("SELECT * FROM packets WHERE item_id = ? AND state = 'open'")
@@ -165,8 +176,10 @@ export function keepOf(db: Db, d: DecisionRow): 'item' | 'epic' | 'project' | nu
 export function resultText(
   d: DecisionRow,
   keep: 'item' | 'epic' | 'project' | null = null,
+  buildFinding = false,
 ): string | null {
   if (d.kind === 'changes') {
+    if (buildFinding) return `→ implementation ticket ${d.result_ref}`;
     return d.into === 'bug' ? `→ bug ${d.result_ref ?? ''}`.trim() : '→ checklist item';
   }
   if (d.kind === 'defer' && d.result_ref) return `→ test ticket ${d.result_ref}`;
@@ -176,7 +189,7 @@ export function resultText(
 }
 
 /** A decision as the packet screen shows it. */
-function verdictView(db: Db, d: DecisionRow) {
+function verdictView(db: Db, d: DecisionRow, buildFindingIds: ReadonlySet<string>) {
   const keep = keepOf(db, d);
   return {
     kind: d.kind,
@@ -185,7 +198,7 @@ function verdictView(db: Db, d: DecisionRow) {
     follow: d.follow,
     keep,
     decision_id: keep === 'epic' || keep === 'project' ? d.result_ref : null,
-    result_ref: resultText(d, keep),
+    result_ref: resultText(d, keep, !!d.result_ref && buildFindingIds.has(d.result_ref)),
     decided_at: d.decided_at,
   };
 }
@@ -418,7 +431,17 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           { details: { reason: 'packet_open', packet_id: open.id, round: open.round } },
         );
       }
-      if (item.status !== 'progress') {
+      const builtInRelease =
+        item.type === 'Epic' &&
+        !releaseTicketOf(w.db, item.id) &&
+        engineWrites(deps.config, 'release');
+      if (
+        builtInRelease
+          ? !['release_checks', 'fixing_findings', 'building'].includes(
+              evaluate(w.db, item.id, w.now, { config: deps.config }).substatus,
+            )
+          : item.status !== 'progress'
+      ) {
         throw new ToolError(
           'validation',
           `${item.id} is ${item.status}; packets are submitted from In progress. Claim it with claim_lead first.`,
@@ -572,7 +595,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         });
       }
       const display = displayId(contentHash);
-      w.event({
+      const packetSeq = w.event({
         type: 'packet.submitted',
         summary: `${who} handed off packet round ${round} (${display}) on ${item.id}: ${plural(chosen.length, 'thing')} to verify, about ${input.estimate}`,
         item_id: item.id,
@@ -587,14 +610,18 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         },
         objects: [{ kind: 'packet', id: packetId }],
       });
-      w.update('items', item.id, { status: 'review' });
-      w.event({
-        type: 'item.status_changed',
-        summary: `${who} moved ${item.id} from progress to review`,
-        item_id: item.id,
-        project_key: item.project_key,
-        data: { status: { old: 'progress', new: 'review' }, packet_id: packetId },
-      });
+      if (builtInRelease)
+        applyTransitions(w, [item.id], { event_seq: packetSeq }, w.now, deps.config);
+      else {
+        legacyStatusWrite(w, item.id, 'review');
+        w.event({
+          type: 'item.status_changed',
+          summary: `${who} moved ${item.id} from progress to review`,
+          item_id: item.id,
+          project_key: item.project_key,
+          data: { status: { old: 'progress', new: 'review' }, packet_id: packetId },
+        });
+      }
       // Decisions 36 and 39 (FR-162, FR-181): undeclared parts get the three questions. Safe
       // ones join the declaration; one that needs the owner holds the packet: it is created,
       // but its review gate stays closed until they decide. A hand-off ends the item's leases.
@@ -713,6 +740,23 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
 
       const decisions = decisionsOf(db, packet.id);
       const byHr = new Map(decisions.map((d) => [d.hr_item_id, d]));
+      const releaseEngine =
+        item.type === 'Epic' &&
+        !releaseTicketOf(db, item.id) &&
+        engineWrites(deps.config, 'release');
+      const buildFindingIds = new Set(
+        decisions.some((d) => d.kind === 'changes' && d.into === 'checklist')
+          ? (
+              db.sqlite
+                .prepare(
+                  `SELECT i.id FROM review_decisions d JOIN items i ON i.id = d.result_ref
+               WHERE d.packet_id = ? AND d.kind = 'changes' AND d."into" = 'checklist'
+                 AND i.type = 'Implementation'`,
+                )
+                .all(packet.id) as { id: string }[]
+            ).map((row) => row.id)
+          : [],
+      );
       const attachments = db.sqlite
         .prepare(
           `SELECT pa.document_version_id, d.name, v.mime, pa.caption FROM packet_attachments pa
@@ -729,6 +773,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       const index = new BlockIndex(db);
       return {
         item: summaryOf({ db, windows: windows(), now: r.now, index }, item.id),
+        release_engine: releaseEngine,
         queue: queueRows.map((q) => ({
           item_id: q.item_id,
           title: q.title,
@@ -761,7 +806,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
               hr_item_id: pi.hr_item_id,
               text: pi.text_snapshot,
               state: pi.state,
-              decision: d ? verdictView(db, d) : null,
+              decision: d ? verdictView(db, d, buildFindingIds) : null,
             };
           }),
           how: json<string[]>(packet.how, []),
@@ -790,7 +835,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       const ops: InverseOp[] = [w.update('packets', packet.id, { state: 'withdrawn' })];
       const back = hrRows(w.db, item.id).filter((h) => h.state === 'ready');
       for (const h of back) ops.push(w.update('hr_items', h.id, { state: 'declared' }));
-      w.event({
+      const withdrawalSeq = w.event({
         type: 'packet.withdrawn',
         summary: `You asked for a fresh packet on ${item.id}: round ${packet.round} withdrawn`,
         item_id: item.id,
@@ -799,8 +844,20 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         inverse: ops,
         objects: [{ kind: 'packet', id: packet.id }],
       });
-      if (item.status === 'review') {
-        const inverse = w.update('items', item.id, { status: 'progress' });
+      const builtInRelease =
+        item.type === 'Epic' &&
+        !releaseTicketOf(w.db, item.id) &&
+        engineWrites(deps.config, 'release');
+      if (builtInRelease)
+        applyTransitions(
+          w,
+          [item.id],
+          { event_seq: withdrawalSeq, release_reset: true },
+          w.now,
+          deps.config,
+        );
+      else if (item.status === 'review') {
+        const inverse = legacyStatusWrite(w, item.id, 'progress');
         w.event({
           type: 'item.status_changed',
           summary: `You moved ${item.id} from review to progress for a fresh packet`,
