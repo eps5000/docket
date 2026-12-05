@@ -143,6 +143,7 @@ describe('DKT-247 owner surfaces', () => {
     if (state.next_owner === 'owner') {
       expect(needs.owner_actions).toContainEqual(row);
       expect((row as { action_text: string }).action_text).toBe(state.next_action);
+      expect((row as { sources: string[] }).sources).toContain(`epic-planning:${id}`);
     } else {
       expect(needs.handled_by_others).toContainEqual(row);
       expect((row as { next_step: string }).next_step).toBe(state.next_action);

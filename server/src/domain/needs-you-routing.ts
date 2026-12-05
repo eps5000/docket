@@ -868,7 +868,7 @@ export function routeNeedsYou(
         kind: 'review',
         reason: state.substatus,
         action_text: state.next_action ?? '',
-        sources: [`workflow:${row.id}`],
+        sources: [row.type === 'Epic' ? `epic-planning:${row.id}` : `workflow:${row.id}`],
         target:
           row.type === 'Epic' && state.substatus === 'awaiting_approval'
             ? `${target(row.id)}?tab=planning`
