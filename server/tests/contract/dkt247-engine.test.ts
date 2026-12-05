@@ -175,6 +175,7 @@ describe('DKT-247 read-only workflow engine', () => {
     });
     expect(state.definition).toEqual({ id: 'docket-default', version: 1 });
     expect(state.token).toBe('');
+    expect(state.substatus).toBe('idea');
   });
 
   it('routes a parked ticket to the named person or coordinator', async () => {

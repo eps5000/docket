@@ -82,16 +82,19 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     // in facts (not the evaluator) preserves the definition's single path.
     const legacyStage = planningSubstatusOf(db, { ...item, status: 'planning' }, planning)?.stage;
     const legacyComplete = planning.every((step) => step.state === 'done');
-    facts.owner_outcomes_confirmed = legacyStage !== undefined || legacyComplete;
+    facts.owner_outcomes_confirmed =
+      item.status !== 'inbox' && (legacyStage !== undefined || legacyComplete);
     facts.planning_set_submitted =
-      legacyStage === 'breakdown' ||
-      legacyStage === 'verification' ||
-      legacyStage === 'awaiting_owner_ready' ||
-      legacyComplete;
+      item.status !== 'inbox' &&
+      (legacyStage === 'breakdown' ||
+        legacyStage === 'verification' ||
+        legacyStage === 'awaiting_owner_ready' ||
+        legacyComplete);
     facts.planning_set_approved =
-      legacyStage === 'breakdown' ||
-      legacyStage === 'verification' ||
-      (legacyComplete && item.status !== 'planning');
+      item.status !== 'inbox' &&
+      (legacyStage === 'breakdown' ||
+        legacyStage === 'verification' ||
+        (legacyComplete && item.status !== 'planning'));
     facts.approval_current = facts.planning_set_approved;
     facts.all_tickets_shaped = planning.some(
       (step) => step.key === 'ticket_breakdown' && step.state === 'done',
