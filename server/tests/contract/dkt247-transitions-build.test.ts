@@ -3,6 +3,9 @@ import { expectOk, startHarness, type ContractHarness } from './harness.js';
 import { FACT_NAMES, type FactName } from '@docket/shared';
 import { evaluateFacts } from '../../src/domain/workflow/engine.js';
 import { computeFacts } from '../../src/domain/workflow/facts.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import { evaluate } from '../../src/domain/workflow/engine.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -11,6 +14,28 @@ beforeEach(async () => {
 afterEach(async () => h.close());
 
 const sql = () => h.server.runtime.db.sqlite;
+
+async function ownerApi() {
+  const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
+  });
+  const cookies = parseSetCookies(unlock);
+  const cookie = `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`;
+  return async (method: string, path: string, body?: unknown) => {
+    const response = await h.server.app.request(`${ORIGIN}${path}`, {
+      method,
+      headers: {
+        cookie,
+        'x-docket-csrf': cookies.docket_csrf!.value,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  };
+}
 
 async function readyBuild() {
   const epic = (
@@ -188,5 +213,334 @@ describe('DKT-266 Build writer', () => {
       engine: true,
       status: { old: 'progress', new: 'done' },
     });
+  });
+
+  it('moves to Done in the GitHub merge ingest when checks already have evidence', async () => {
+    const { ticket } = await readyBuild();
+    expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b));
+    expectOk(
+      await h.call(
+        'set_checks',
+        {
+          id: ticket,
+          checks: [{ text: 'Build proof', state: 'pass', evidence: 'Exact head tested' }],
+        },
+        h.b,
+      ),
+    );
+    const services = h.server.runtime.services;
+    h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'connect test GitHub', args: {} },
+      (w) => {
+        services.sync.setGithub(w, { enabled: true });
+        services.sync.setGithubProject(w, {
+          key: 'RCP',
+          github_repo: 'example/repo',
+          branch_rule: 'off',
+          branch_exempt: [],
+        });
+      },
+    );
+    const at = h.server.runtime.clock().toISOString();
+    services.sync.ingest(h.server.runtime.write, 'github', {
+      records: [
+        {
+          key: 'example/repo#266',
+          kind: 'pr',
+          repo: 'example/repo',
+          number: 266,
+          title: 'Build ticket',
+          head_branch: `feature/${ticket.toLowerCase()}-build`,
+          state: 'merged',
+          draft: false,
+          head_sha: 'a'.repeat(40),
+          merged_at: at,
+          ci: 'passed',
+          opened_at: at,
+          remote_updated_at: at,
+          related_keys: [],
+        },
+      ],
+      run: { ok: true, interval_ms: 300_000 },
+    });
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'done',
+    });
+  });
+
+  it('reconciles Done when the lead run finishes after its merge and check evidence', async () => {
+    const { ticket } = await readyBuild();
+    const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
+      .structured.run_id as string;
+    expectOk(
+      await h.call(
+        'set_checks',
+        { id: ticket, checks: [{ text: 'Merged proof', state: 'pass', evidence: 'Verified' }] },
+        h.b,
+      ),
+    );
+    const at = h.server.runtime.clock().toISOString();
+    sql()
+      .prepare(
+        `INSERT INTO github_prs
+         (id,repo,number,title,head_branch,state,ci,opened_at,remote_updated_at,created_at,updated_at)
+         VALUES ('example/repo#267','example/repo',267,'Build PR','dkt-266','merged','passed',?,?,?,?)`,
+      )
+      .run(at, at, at, at);
+    sql()
+      .prepare(
+        "INSERT INTO github_pr_links (id,pr_id,item_id,kind,created_at,updated_at) VALUES ('prlink267','example/repo#267',?,'primary',?,?)",
+      )
+      .run(ticket, at, at);
+    expectOk(
+      await h.call(
+        'finish_run',
+        {
+          run_id: runId,
+          result: 'finished',
+          summary: 'Verified merged build',
+          exit: { outcome: 'complete' },
+        },
+        h.b,
+      ),
+    );
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'done',
+    });
+  });
+
+  it('closes the ticket shared-part lease in the same engine Done write', async () => {
+    const { ticket } = await readyBuild();
+    expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b));
+    const check = (
+      expectOk(await h.call('set_checks', { id: ticket, checks: [{ text: 'Merged build' }] }, h.b))
+        .structured.checks as { id: string }[]
+    )[0]!;
+    const at = h.server.runtime.clock().toISOString();
+    const future = new Date(Date.parse(at) + 3_600_000).toISOString();
+    sql()
+      .prepare(
+        "INSERT INTO part_leases (id,project_key,part_key,item_id,taken_at,expires_at,created_at,updated_at) VALUES ('lease_build','RCP','file:build',?,?,?,?,?)",
+      )
+      .run(ticket, at, future, at, at);
+    sql()
+      .prepare(
+        `INSERT INTO github_prs
+         (id,repo,number,title,head_branch,state,ci,opened_at,remote_updated_at,created_at,updated_at)
+         VALUES ('example/repo#268','example/repo',268,'Build PR','dkt-266','merged','passed',?,?,?,?)`,
+      )
+      .run(at, at, at, at);
+    sql()
+      .prepare(
+        "INSERT INTO github_pr_links (id,pr_id,item_id,kind,created_at,updated_at) VALUES ('prlink268','example/repo#268',?,'primary',?,?)",
+      )
+      .run(ticket, at, at);
+    expectOk(
+      await h.call(
+        'update_check',
+        { id: ticket, check_id: check.id, state: 'pass', evidence: 'Merged head verified' },
+        h.b,
+      ),
+    );
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'done',
+    });
+    expect(
+      sql().prepare("SELECT end_reason FROM part_leases WHERE id = 'lease_build'").get(),
+    ).toEqual({
+      end_reason: 'done',
+    });
+  });
+
+  it('holds an owner Build pin across a later check event and reapplies on clear', async () => {
+    const { ticket } = await readyBuild();
+    expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b));
+    const owner = await ownerApi();
+    const version = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(ticket) as { version: number }
+    ).version;
+    expect(
+      (
+        await owner('PATCH', `/api/items/${ticket}`, {
+          expected_version: version,
+          status: 'planning',
+        })
+      ).status,
+    ).toBe(200);
+    const at = h.server.runtime.clock().toISOString();
+    sql()
+      .prepare(
+        `INSERT INTO github_prs
+         (id,repo,number,title,head_branch,state,ci,opened_at,remote_updated_at,created_at,updated_at)
+         VALUES ('example/repo#270','example/repo',270,'Build PR','dkt-266','merged','passed',?,?,?,?)`,
+      )
+      .run(at, at, at, at);
+    sql()
+      .prepare(
+        "INSERT INTO github_pr_links (id,pr_id,item_id,kind,created_at,updated_at) VALUES ('prlink270','example/repo#270',?,'primary',?,?)",
+      )
+      .run(ticket, at, at);
+    expectOk(
+      await h.call(
+        'set_checks',
+        {
+          id: ticket,
+          checks: [{ text: 'Later evidence', state: 'pass', evidence: 'Exact merged build' }],
+        },
+        h.b,
+      ),
+    );
+    expect(
+      sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket),
+    ).toMatchObject({ status: 'planning', status_pin: 'planning' });
+    expect(
+      evaluate(h.server.runtime.db, ticket, h.server.runtime.clock().toISOString()).flags,
+    ).toMatchObject({ pinned: true, disagrees: true });
+    expect((await owner('DELETE', `/api/items/${ticket}/status-pin`)).status).toBe(200);
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'done',
+      status_pin: null,
+    });
+  });
+
+  it('pins the status when the owner releases a claimed Build ticket', async () => {
+    const { ticket } = await readyBuild();
+    expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b));
+    const owner = await ownerApi();
+    const version = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(ticket) as { version: number }
+    ).version;
+    expect(
+      (await owner('POST', `/api/items/${ticket}/release`, { expected_version: version })).status,
+    ).toBe(200);
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'ready',
+      status_pin: 'ready',
+    });
+  });
+
+  it('pins an owner return before expiring the lead can complete the ticket', async () => {
+    const { ticket } = await readyBuild();
+    const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
+      .structured.run_id as string;
+    const at = h.server.runtime.clock().toISOString();
+    sql()
+      .prepare('UPDATE runs SET lease_expires_at = ? WHERE id = ?')
+      .run('2000-01-01T00:00:00.000Z', runId);
+    expectOk(
+      await h.call(
+        'set_checks',
+        { id: ticket, checks: [{ text: 'Merged proof', state: 'pass', evidence: 'Verified' }] },
+        h.b,
+      ),
+    );
+    sql()
+      .prepare(
+        `INSERT INTO github_prs
+      (id,repo,number,title,head_branch,state,ci,opened_at,remote_updated_at,created_at,updated_at)
+      VALUES ('example/repo#272','example/repo',272,'Build PR','dkt-266','merged','passed',?,?,?,?)`,
+      )
+      .run(at, at, at, at);
+    sql()
+      .prepare(
+        "INSERT INTO github_pr_links (id,pr_id,item_id,kind,created_at,updated_at) VALUES ('prlink272','example/repo#272',?,'primary',?,?)",
+      )
+      .run(ticket, at, at);
+    const owner = await ownerApi();
+    const version = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(ticket) as { version: number }
+    ).version;
+    expect(
+      (await owner('POST', `/api/items/${ticket}/return-to-ready`, { expected_version: version }))
+        .status,
+    ).toBe(200);
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'ready',
+      status_pin: 'ready',
+    });
+  });
+
+  it('moves into checkpoint review when declared and to Done when the undecided review is removed', async () => {
+    const { ticket } = await readyBuild();
+    const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
+      .structured.run_id as string;
+    expectOk(
+      await h.call(
+        'set_checks',
+        {
+          id: ticket,
+          checks: [{ text: 'Merged proof', state: 'pass', evidence: 'Verified' }],
+          run_id: runId,
+        },
+        h.b,
+      ),
+    );
+    const at = h.server.runtime.clock().toISOString();
+    sql()
+      .prepare(
+        `INSERT INTO github_prs
+         (id,repo,number,title,head_branch,state,ci,opened_at,remote_updated_at,created_at,updated_at)
+         VALUES ('example/repo#271','example/repo',271,'Build PR','dkt-266','merged','passed',?,?,?,?)`,
+      )
+      .run(at, at, at, at);
+    sql()
+      .prepare(
+        "INSERT INTO github_pr_links (id,pr_id,item_id,kind,created_at,updated_at) VALUES ('prlink271','example/repo#271',?,'primary',?,?)",
+      )
+      .run(ticket, at, at);
+    const review = expectOk(
+      await h.call(
+        'declare_human_review',
+        {
+          id: ticket,
+          items: ['Inspect the planned checkpoint'],
+          run_id: runId,
+        },
+        h.b,
+      ),
+    ).structured.human_review as { id: string; version: number }[];
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'review',
+    });
+    expectOk(
+      await h.call(
+        'update_human_review',
+        {
+          id: ticket,
+          hr_item_id: review[0]!.id,
+          expected_version: review[0]!.version,
+          remove: true,
+          run_id: runId,
+        },
+        h.b,
+      ),
+    );
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'done',
+    });
+  });
+
+  it('returns an expired producer hold through the Build writer', async () => {
+    const { ticket } = await readyBuild();
+    const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
+      .structured.run_id as string;
+    sql()
+      .prepare(
+        "UPDATE runs SET state = 'finished', producer = 'producer', producer_hold_until = ? WHERE id = ?",
+      )
+      .run(h.server.runtime.clock().toISOString(), runId);
+    h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'expire producer hold', args: {} },
+      (w) => h.server.runtime.services.runs.expireProducerHolds(w),
+    );
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'ready',
+    });
+    const event = sql()
+      .prepare(
+        "SELECT data FROM events WHERE item_id = ? AND type = 'item.status_changed' ORDER BY seq DESC LIMIT 1",
+      )
+      .get(ticket) as { data: string };
+    expect(JSON.parse(event.data).engine).toBe(true);
   });
 });

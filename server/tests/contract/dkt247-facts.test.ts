@@ -447,7 +447,7 @@ describe('DKT-247 workflow facts', () => {
       .run(ticket, now(), now());
     const after = facts(ticket);
     expect(after.checkpoint_named).toBe(true);
-    expect(flips(before, after)).toEqual(['checkpoint_named']);
+    expect(flips(before, after)).toEqual(['no_undecided_human_review', 'checkpoint_named']);
   });
 
   it('flips checkpoint_decided after the owner approves its ticket packet', async () => {

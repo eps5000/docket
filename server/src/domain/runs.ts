@@ -283,7 +283,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       ...(hold ? { producer_hold_until: holdUntil(w.now) } : {}),
     });
     const lead = actorName({ kind: 'agent', client: run.client, label: run.label });
-    w.event({
+    const releasedSeq = w.event({
       type: 'claim.released',
       summary: hold
         ? `Lease expired on ${item.id} (${lead}); ${run.producer} keeps the story for its next worker`
@@ -298,7 +298,9 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       objects: [{ kind: 'run', id: run.id }],
     });
     if (item.status === 'progress' && !hold) {
-      moveItem(w, item.id, item.project_key, 'progress', 'ready', 'lease expired');
+      if (deps.config.engineWrites.includes('build'))
+        applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
+      else moveItem(w, item.id, item.project_key, 'progress', 'ready', 'lease expired');
     }
   }
 
@@ -1189,9 +1191,11 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         recordExit(w, run, item, { outcome: input.exit.outcome, left }, 'release', releasedSeq);
       }
       if (handoff) w.update('items', item.id, {});
-      else if (item.status === 'progress')
-        moveItem(w, item.id, item.project_key, 'progress', 'ready', 'lead released');
-      else w.update('items', item.id, {});
+      else if (item.status === 'progress') {
+        if (deps.config.engineWrites.includes('build'))
+          applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
+        else moveItem(w, item.id, item.project_key, 'progress', 'ready', 'lead released');
+      } else w.update('items', item.id, {});
       return summary(w, item.id);
     },
 
@@ -1213,7 +1217,12 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         );
       }
       if (item.status === 'progress') {
-        const inverse = w.update('items', item.id, { status: 'ready' });
+        const inverse = w.update('items', item.id, {
+          status: 'ready',
+          ...(deps.config.engineWrites.includes('build')
+            ? { status_pin: 'ready', status_pin_at: w.now, status_pin_by: 'owner' }
+            : {}),
+        });
         w.event({
           type: 'item.status_changed',
           summary: `${item.id} moved from progress to ready: lead claim released by you${input.reason ? ` (${input.reason})` : ''}`,
@@ -1274,9 +1283,23 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         );
       }
       // A lease that ran out before the sweeper got to it: end it as such first.
+      const buildWriter = deps.config.engineWrites.includes('build');
+      // Pin before expiring a late lead: the release event itself can otherwise
+      // complete a fully evidenced ticket before this owner override is stored.
+      if (lead && buildWriter)
+        w.update('items', item.id, {
+          status_pin: 'ready',
+          status_pin_at: w.now,
+          status_pin_by: 'owner',
+        });
       if (lead) expire(w, lead, { toReady: true });
-      else {
-        const inverse = w.update('items', item.id, { status: 'ready' });
+      if (!lead || buildWriter) {
+        const inverse = w.update('items', item.id, {
+          status: 'ready',
+          ...(!lead && buildWriter
+            ? { status_pin: 'ready', status_pin_at: w.now, status_pin_by: 'owner' }
+            : {}),
+        });
         w.event({
           type: 'item.status_changed',
           summary: `You moved ${item.id} from progress to ready: ${input.reason ?? 'returned to Ready'}`,
@@ -1513,6 +1536,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           endedSeq,
         );
       }
+      if (deps.config.engineWrites.includes('build'))
+        applyTransitions(w, [item.id], { event_seq: endedSeq }, w.now, deps.config);
       // Finishing with things left behind succeeds, but says so (MCP_SPEC §5.4).
       const warnings: string[] = [];
       // Decision 61: every implementer exit says how it finished.
@@ -1839,15 +1864,28 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         clear.run(run.id);
         const item = requireItem(w.db, run.item_id);
         if (item.status !== 'progress' || activeLead(w.db, item.id)) continue;
-        moveItem(
-          w,
-          item.id,
-          item.project_key,
-          'progress',
-          'ready',
-          `producer ${run.producer}'s hold ran out with no worker on it`,
-        );
-        returned.push(item.id);
+        if (deps.config.engineWrites.includes('build')) {
+          const seq = w.event({
+            type: 'claim.released',
+            summary: `Producer hold expired on ${item.id} with no replacement worker`,
+            item_id: item.id,
+            project_key: item.project_key,
+            data: { run_id: run.id, end_reason: 'producer_hold_expired' },
+            objects: [{ kind: 'run', id: run.id }],
+          });
+          const { moved } = applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
+          if (moved.some((move) => move.to === 'ready')) returned.push(item.id);
+        } else {
+          moveItem(
+            w,
+            item.id,
+            item.project_key,
+            'progress',
+            'ready',
+            `producer ${run.producer}'s hold ran out with no worker on it`,
+          );
+          returned.push(item.id);
+        }
       }
       return { returned };
     },

@@ -1,6 +1,7 @@
 import { ToolError, type Status } from '@docket/shared';
 import type { Config } from '../../config.js';
 import { requireItem } from '../model.js';
+import { onItemClosed } from '../shared-changes.js';
 import type { WriteContext } from '../write.js';
 import { evaluate } from './engine.js';
 
@@ -72,7 +73,7 @@ export function applyTransitions(
     const from = item.status;
     if (to === from) continue;
     const group: Group =
-      to === 'ready' || to === 'planning'
+      (to === 'ready' && from !== 'progress') || to === 'planning'
         ? 'planning'
         : item.type !== 'Epic'
           ? 'build'
@@ -89,6 +90,7 @@ export function applyTransitions(
       data: { status: { old: from, new: to }, engine: true, cause_event_seq: cause.event_seq },
       inverse: [inverse],
     });
+    if (to === 'done') onItemClosed(w, id, 'done');
     moved.push({ id, from, to });
   }
   return { moved };

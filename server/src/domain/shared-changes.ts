@@ -2450,7 +2450,12 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
           });
         }
         if (item.status === 'review') {
-          w.update('items', item.id, { status: 'progress' });
+          w.update('items', item.id, {
+            status: 'progress',
+            ...(deps.config.engineWrites.includes('build')
+              ? { status_pin: 'progress', status_pin_at: w.now, status_pin_by: 'owner' }
+              : {}),
+          });
           w.event({
             type: 'item.status_changed',
             summary: `You sent ${item.id} back to progress: undeclared shared changes`,

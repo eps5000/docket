@@ -51,6 +51,7 @@ import {
   type ItemRow,
 } from './model.js';
 import type { InverseOp, WriteContext } from './write.js';
+import { applyTransitions } from './workflow/transitions.js';
 
 export interface HrRow {
   id: string;
@@ -174,7 +175,12 @@ function historyError(h: HrRow): ToolError {
  * Add items as `added_by` (or re-declare matching deferred ones). Returns
  * the IDs touched. Records one `human_review.declared` event.
  */
-function addItems(w: WriteContext, item: ItemRow, texts: string[], by: string): string[] {
+function addItems(
+  w: WriteContext,
+  item: ItemRow,
+  texts: string[],
+  by: string,
+): { ids: string[]; seq: number } {
   openForReview(item);
   const rows = hrRows(w.db, item.id);
   let position = rows.reduce((max, r) => Math.max(max, r.position), -1);
@@ -215,7 +221,7 @@ function addItems(w: WriteContext, item: ItemRow, texts: string[], by: string): 
       ? `re-declared ${redeclared.length} deferred item${redeclared.length === 1 ? '' : 's'}`
       : null,
   ].filter(Boolean);
-  w.event({
+  const seq = w.event({
     type: 'human_review.declared',
     summary: `${who} ${parts.join(' and ')} on ${item.id}`,
     item_id: item.id,
@@ -223,7 +229,7 @@ function addItems(w: WriteContext, item: ItemRow, texts: string[], by: string): 
     data: { added, redeclared },
     inverse: ops,
   });
-  return [...added, ...redeclared];
+  return { ids: [...added, ...redeclared], seq };
 }
 
 function editText(w: WriteContext, item: ItemRow, h: HrRow, text: string, who: string): void {
@@ -238,14 +244,14 @@ function editText(w: WriteContext, item: ItemRow, h: HrRow, text: string, who: s
   });
 }
 
-function removeItem(w: WriteContext, item: ItemRow, h: HrRow, who: string): void {
+function removeItem(w: WriteContext, item: ItemRow, h: HrRow, who: string): number {
   if (hasHistory(w, h.id)) throw historyError(h);
   // DKT-60 FR-107: a pending move of this item has nothing left to move; the card leaves.
   const ops: InverseOp[] = pendingMovesOf(w.db, h.id).map((m) =>
     w.update('review_moves', m.id, { state: 'kept', decided_at: w.now, hr_item_id: h.id }),
   );
   ops.push(w.remove('hr_items', h.id));
-  w.event({
+  return w.event({
     type: 'human_review.removed',
     summary: `${who} removed human review ${quote(h.text)} from ${item.id}`,
     item_id: item.id,
@@ -485,7 +491,9 @@ function approveMove(deps: ServiceDeps, w: WriteContext, m: MoveRow): string {
     objects: [{ kind: 'review_move', id: m.id }],
     inverse: [inverse],
   });
-  removeItem(w, item, h, 'You');
+  const seq = removeItem(w, item, h, 'You');
+  if (deps.config.engineWrites.includes('build'))
+    applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
   return check.id;
 }
 
@@ -559,7 +567,9 @@ export function createHumanReviewService(deps: ServiceDeps): HumanReviewService 
     declare(w, input) {
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
-      addItems(w, item, input.items, callerName(w.db, w.actor));
+      const { seq } = addItems(w, item, input.items, callerName(w.db, w.actor));
+      if (deps.config.engineWrites.includes('build'))
+        applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
       return hrList(w.db, item.id);
     },
 
@@ -587,14 +597,22 @@ export function createHumanReviewService(deps: ServiceDeps): HumanReviewService 
         );
       }
       if (h.state !== 'declared') throw decidedError(h);
-      if (input.remove) removeItem(w, item, h, who);
-      else editText(w, item, h, input.text!.trim(), who);
+      if (input.remove) {
+        const seq = removeItem(w, item, h, who);
+        if (deps.config.engineWrites.includes('build'))
+          applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
+      } else editText(w, item, h, input.text!.trim(), who);
       return hrList(w.db, item.id);
     },
 
     ownerAdd(w, input) {
       const item = requireItem(w.db, input.id);
-      const [id] = addItems(w, item, [input.text], 'owner');
+      const {
+        ids: [id],
+        seq,
+      } = addItems(w, item, [input.text], 'owner');
+      if (deps.config.engineWrites.includes('build'))
+        applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
       return hrView(w.require('hr_items', id!) as unknown as HrRow);
     },
 
@@ -612,7 +630,9 @@ export function createHumanReviewService(deps: ServiceDeps): HumanReviewService 
       const h = requireHr(w, item.id, input.hrId, input.expected_version);
       if (h.state === 'ready') throw lockedError(h);
       if (h.state !== 'declared') throw decidedError(h);
-      removeItem(w, item, h, 'You');
+      const seq = removeItem(w, item, h, 'You');
+      if (deps.config.engineWrites.includes('build'))
+        applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
     },
 
     decideMove(w, input) {
