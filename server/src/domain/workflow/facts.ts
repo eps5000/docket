@@ -40,7 +40,7 @@ export function pageTicketFacts(
     .prepare(
       `
     SELECT i.id, i.type, i.status, i.epic_id, i.project_key, i.outcome_md,
-      i.shared_none_at, i.archived_at, i.split_from, i.status_pin, p.status AS epic_status,
+      i.shared_none_at, i.archived_at, i.split_from, i.status_pin,
       s.last_join_at, s.last_join_epic_id,
       EXISTS (SELECT 1 FROM acceptance_criteria a WHERE a.item_id = i.id) AS has_acceptance,
       EXISTS (SELECT 1 FROM item_shared_changes c WHERE c.item_id = i.id) AS has_shared,
@@ -54,7 +54,6 @@ export function pageTicketFacts(
       EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id) AS has_hr,
       EXISTS (SELECT 1 FROM workflow_shadow_mismatches m WHERE m.item_id = i.id) AS has_problem
     FROM items i
-    LEFT JOIN items p ON p.id = i.epic_id
     LEFT JOIN workflow_event_summary s ON s.item_id = i.id
     WHERE i.id IN (SELECT value FROM json_each(?)) AND i.type NOT IN ('Epic', 'Release')
   `,
@@ -65,7 +64,6 @@ export function pageTicketFacts(
     archived_at: string | null;
     split_from: string | null;
     status_pin: string | null;
-    epic_status: string | null;
     last_join_at: string | null;
     last_join_epic_id: string | null;
     has_acceptance: number;
@@ -80,11 +78,15 @@ export function pageTicketFacts(
   })[];
   const epics = [...new Set(rows.map((r) => r.epic_id).filter((id): id is string => !!id))];
   const starts = new Map<string, string>();
+  const buildOpen = new Map<string, boolean>();
   if (epics.length > 0) {
     const startRows = db.sqlite
       .prepare(
         `
       SELECT ep.id, ep.status, ep.archived_at, coalesce(es.first_progress_at, ep.created_at) AS epic_at,
+        EXISTS (SELECT 1 FROM items finding WHERE finding.epic_id = ep.id AND finding.type = 'Bug'
+          AND finding.archived_at IS NULL AND finding.status NOT IN ('done', 'canceled')
+          AND json_extract(finding.from_review, '$.item_id') = ep.id) AS review_bug_open,
         (SELECT min(ts.first_progress_at) FROM items t
          JOIN workflow_event_summary ts ON ts.item_id = t.id WHERE t.epic_id = ep.id) AS ticket_at
       FROM items ep LEFT JOIN workflow_event_summary es ON es.item_id = ep.id
@@ -97,10 +99,18 @@ export function pageTicketFacts(
       archived_at: string | null;
       epic_at: string;
       ticket_at: string | null;
+      review_bug_open: number;
     }[];
-    for (const row of startRows)
+    for (const row of startRows) {
+      buildOpen.set(
+        row.id,
+        row.status === 'ready' ||
+          row.status === 'progress' ||
+          (row.status === 'review' && !!row.review_bug_open),
+      );
       if (['progress', 'review'].includes(row.status) && row.archived_at === null && row.ticket_at)
         starts.set(row.id, row.ticket_at > row.epic_at ? row.ticket_at : row.epic_at);
+    }
   }
   const blockerByItem = new Map<string, string>();
   if (rows.some((row) => row.has_link)) {
@@ -185,7 +195,7 @@ export function pageTicketFacts(
       !!row.outcome_md.trim() &&
       !!row.has_acceptance &&
       (row.type === 'Exploration' || !!row.shared_none_at || !!row.has_shared);
-    facts.epic_ready = row.epic_status === 'ready';
+    facts.epic_build_open = !!row.epic_id && (buildOpen.get(row.epic_id) ?? false);
     facts.pr_open = row.pr_state === 'open';
     facts.pr_merged = row.pr_state === 'merged';
     facts.reached_review_env = reviewEnvFor(db, row.project_key) === 'merge' && facts.pr_merged;
@@ -293,9 +303,19 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       !!currentPacket &&
       roundOutcome(currentPacket.state, decisionsOf(db, currentPacket.id)) === 'approved';
     if (item.epic_id) {
-      const epic = db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(item.epic_id) as
-        { status: string } | undefined;
-      facts.epic_ready = epic?.status === 'ready';
+      const epic = db.sqlite
+        .prepare(
+          `SELECT ep.status, EXISTS (SELECT 1 FROM items finding
+           WHERE finding.epic_id = ep.id AND finding.type = 'Bug' AND finding.archived_at IS NULL
+             AND finding.status NOT IN ('done', 'canceled')
+             AND json_extract(finding.from_review, '$.item_id') = ep.id) AS review_bug_open
+           FROM items ep WHERE ep.id = ?`,
+        )
+        .get(item.epic_id) as { status: string; review_bug_open: number } | undefined;
+      facts.epic_build_open =
+        epic?.status === 'ready' ||
+        epic?.status === 'progress' ||
+        (epic?.status === 'review' && !!epic.review_bug_open);
     }
   } else {
     facts.grandfathered = !!db.sqlite

@@ -363,7 +363,7 @@ describe('DKT-260 planning writer', () => {
         );
     }
     const tickets: string[] = [];
-    for (const type of ['Implementation', 'Bug'])
+    for (const type of ['Implementation', 'Bug', 'Implementation'])
       tickets.push(
         (
           expectOk(
@@ -441,7 +441,7 @@ describe('DKT-260 planning writer', () => {
               w.now,
               h.server.runtime.config,
             ).moved,
-          ).toHaveLength(3);
+          ).toHaveLength(4);
           expect(observed()).toEqual(
             [epic, ...tickets].sort().map((id) => ({ id, status: 'planning' })),
           );
@@ -451,15 +451,81 @@ describe('DKT-260 planning writer', () => {
     } finally {
       reader.close();
     }
-    const third = await h.connect({ name: 'independent-build-agent', version: '1' });
-    const claims = await Promise.all([
-      h.call('claim_lead', { id: tickets[0], agent_label: 'first' }, h.b),
-      h.call('claim_lead', { id: tickets[0], agent_label: 'second' }, third),
-    ]);
-    expect(claims.filter((c) => !c.isError)).toHaveLength(1);
-    expect(
-      claims.filter((c) => c.isError).map((c) => (c.structuredContent as { code: string }).code),
-    ).toEqual(['conflict']);
+    // A second server has its own SQLite connection. It races a real claim
+    // against the complete Ready move at the same fixed clock instant.
+    db()
+      .prepare("UPDATE items SET status = 'planning' WHERE id IN (SELECT value FROM json_each(?))")
+      .run(JSON.stringify([epic, ...tickets]));
+    const other = await startHarness({
+      seed: false,
+      dataDir: h.server.dataDir,
+      env: { DOCKET_ENGINE_WRITES: 'planning' },
+      autoClaimParent: false,
+    });
+    try {
+      expect(other.server.runtime.db.path).toBe(h.server.runtime.db.path);
+      expect(other.server.runtime.db.sqlite).not.toBe(h.server.runtime.db.sqlite);
+      const before = await other.call('claim_lead', { id: tickets[0], agent_label: 'before' });
+      expect(before.structuredContent).toMatchObject({ code: 'epic_not_ready' });
+      const inRace = other.call('claim_lead', { id: tickets[0], agent_label: 'racing' });
+      let moveCauseSeq = 0;
+      h.server.runtime.write.run(
+        { actor: OWNER_ACTOR, operation: 'test Ready/claim race', args: {} },
+        (w) => {
+          const seq = w.event({
+            type: 'note.added',
+            summary: 'Reconcile before a concurrent claim',
+            item_id: epic,
+            project_key: 'RCP',
+          });
+          moveCauseSeq = seq;
+          expect(
+            applyTransitions(
+              w,
+              [epic, ...tickets],
+              { event_seq: seq },
+              w.now,
+              h.server.runtime.config,
+            ).moved,
+          ).toHaveLength(4);
+        },
+      );
+      const raced = await inRace;
+      expect(
+        raced.isError ? (raced.structuredContent as { code: string }).code : 'admitted',
+      ).toMatch(/^(epic_not_ready|admitted)$/);
+      if (!raced.isError) {
+        const boundary = db()
+          .prepare(
+            `SELECT
+              (SELECT max(seq) FROM events WHERE type = 'item.status_changed'
+                AND json_extract(data, '$.cause_event_seq') = ?) AS last_ready_seq,
+              (SELECT max(seq) FROM events WHERE type = 'claim.granted' AND item_id = ?) AS claim_seq`,
+          )
+          .get(moveCauseSeq, tickets[0]) as { last_ready_seq: number; claim_seq: number };
+        expect(boundary.claim_seq).toBeGreaterThan(boundary.last_ready_seq);
+      }
+      expect(
+        db()
+          .prepare(
+            'SELECT status FROM items WHERE id IN (SELECT value FROM json_each(?)) AND id != ?',
+          )
+          .all(JSON.stringify(tickets), tickets[0]),
+      ).toEqual([{ status: 'ready' }, { status: 'ready' }]);
+      const third = await h.connect({ name: 'independent-build-agent', version: '1' });
+      const claims = await Promise.all([
+        raced.isError
+          ? h.call('claim_lead', { id: tickets[0], agent_label: 'first' }, h.b)
+          : Promise.resolve(raced),
+        h.call('claim_lead', { id: tickets[0], agent_label: 'second' }, third),
+      ]);
+      expect(claims.filter((c) => !c.isError)).toHaveLength(1);
+      expect(
+        claims.filter((c) => c.isError).map((c) => (c.structuredContent as { code: string }).code),
+      ).toEqual(['conflict']);
+    } finally {
+      await other.close();
+    }
     expect(
       (
         db()
@@ -469,6 +535,35 @@ describe('DKT-260 planning writer', () => {
           .get(tickets[0]) as { n: number }
       ).n,
     ).toBe(1);
+    // The first claim starts the epic. Its other approved Build tickets remain
+    // claimable even though the epic's stored status is now In progress.
+    expect(db().prepare('SELECT status FROM items WHERE id = ?').get(epic)).toMatchObject({
+      status: 'progress',
+    });
+    for (const id of tickets.slice(1))
+      expectOk(await h.call('claim_lead', { id, agent_label: `builder-${id}` }, h.b));
+    // A new child after the first claim has not passed mid-flight triage/scope.
+    h.server.clock.advance(1_000);
+    const late = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Implementation',
+          title: 'Late Build request',
+          status: 'planning',
+          epic,
+          outcome_md: 'A later outcome.',
+          acceptance: ['The later outcome is checked.'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    expect(evaluate(h.server.runtime.db, late, h.server.runtime.clock().toISOString()).phase).toBe(
+      'planning',
+    );
+    expect(
+      (await h.call('claim_lead', { id: late, agent_label: 'too-early' }, h.b)).structuredContent,
+    ).toMatchObject({ code: 'epic_not_ready' });
   });
 
   it('admits a Build claim by open phase even if the stored ticket status still says Planning', async () => {

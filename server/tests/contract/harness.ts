@@ -62,6 +62,8 @@ export interface ContractHarness {
 }
 
 export interface HarnessOptions {
+  /** Reopen another server/SQLite connection on this test's existing data. */
+  dataDir?: string;
   seed?: boolean;
   /** Existing contract scenarios arrange a parent claim for child claims. Disable for gate tests. */
   autoClaimParent?: boolean;
@@ -85,6 +87,7 @@ export const PRODUCT_RESULT_MODES = { DOCKET_TEXT_ONLY_CLIENTS: '' } as const;
 
 export async function startHarness(opts: HarnessOptions = {}): Promise<ContractHarness> {
   const server = createTestServer({
+    dataDir: opts.dataDir,
     clock: new TestClock(new Date(CONTRACT_NOW)),
     toolHandlers: opts.toolHandlers,
     services: opts.services,
