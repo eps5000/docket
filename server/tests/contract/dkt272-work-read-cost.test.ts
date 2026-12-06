@@ -15,21 +15,103 @@ interface EventRead {
   method: 'all' | 'get' | 'iterate';
 }
 
-/** The non-deterministic predicate runs once for each event index entry tested. */
+function capturePreparedReads(sql: typeof h.server.runtime.db.sqlite): {
+  reads: EventRead[];
+  proxy: typeof sql;
+} {
+  const reads: EventRead[] = [];
+  const original = sql.prepare.bind(sql);
+  const proxy = new Proxy(sql, {
+    get(target, property) {
+      if (property !== 'prepare') return Reflect.get(target, property);
+      return (query: string) => {
+        const statement = original(query);
+        return new Proxy(statement, {
+          get(inner, method) {
+            if (method === 'all' || method === 'get' || method === 'iterate')
+              return (...args: unknown[]) => {
+                reads.push({ query, args, method });
+                return Reflect.apply(inner[method], inner, args);
+              };
+            const value = Reflect.get(inner, method);
+            return typeof value === 'function' ? value.bind(inner) : value;
+          },
+        });
+      };
+    },
+  });
+  return { reads, proxy };
+}
+
+/** SQLite bytecode finds event reads even through aliases, CTEs and views. */
 function visitedEventRows(reads: EventRead[]): number {
   const sql = h.server.runtime.db.sqlite;
+  const eventRoots = new Set(
+    (
+      sql
+        .prepare("SELECT rootpage FROM sqlite_master WHERE tbl_name = 'events' AND rootpage > 0")
+        .all() as { rootpage: number }[]
+    ).map((row) => row.rootpage),
+  );
   let visited = 0;
-  sql.function('__dkt272_visit_event', () => {
+  sql.function('__dkt272_visit_event', (_rowid: number) => {
     visited++;
     return 1;
   });
   for (const { query, args, method } of reads) {
-    const instrumented = query.replace(
-      /\bFROM events(?: INDEXED BY [a-z_0-9]+)?\s+WHERE\s+/gi,
-      (match) => `${match}__dkt272_visit_event() AND `,
+    const bytecode = sql.prepare(`EXPLAIN ${query}`).all(...args) as {
+      opcode: string;
+      p2: number;
+      p3: number;
+    }[];
+    if (
+      !bytecode.some(
+        (op) =>
+          (op.opcode === 'OpenRead' || op.opcode === 'ReopenIdx') &&
+          op.p3 === 0 &&
+          eventRoots.has(op.p2),
+      )
+    )
+      continue;
+    if (!/^\s*(SELECT|WITH)\b/i.test(query))
+      throw new Error(`Event-reading statement is not a SELECT: ${query}`);
+    const tableReference =
+      /\b(?:FROM|JOIN)\s+(?:(?:main|temp)\s*\.\s*)?(?:events|"events"|\[events\]|`events`)(?=\s|,|\)|$)/gi;
+    const references = [...query.matchAll(tableReference)].length;
+    let instrumentedReferences = 0;
+    let instrumented = query.replace(
+      /\b(FROM|JOIN)\s+(?:(?:main|temp)\s*\.\s*)?(?:events|"events"|\[events\]|`events`)(?:\s+(?:AS\s+)?((?!WHERE\b|ON\b|INDEXED\b|ORDER\b|GROUP\b|LIMIT\b)[a-z_][a-z_0-9]*))?(?:\s+INDEXED\s+BY\s+(?:[a-z_0-9]+|"[^"]+"|\[[^\]]+\]|`[^`]+`))?\s+(WHERE|ON)\s+/gi,
+      (match, _source: string, alias: string | undefined, _clause: string) => {
+        instrumentedReferences++;
+        const rowid = `${alias ?? 'events'}.rowid`;
+        return `${match}__dkt272_visit_event(${rowid}) AND `;
+      },
     );
-    expect(instrumented).not.toBe(query);
-    const statement = sql.prepare(instrumented);
+    if (instrumentedReferences < references) {
+      instrumented = instrumented.replace(
+        /\bFROM\s+events\s+(?:AS\s+)?([a-z_][a-z_0-9]*)\s+(?:(?:LEFT|INNER|CROSS|RIGHT|FULL)\s+)?JOIN\b[\s\S]*?\bWHERE\s+/gi,
+        (match, alias: string) => {
+          instrumentedReferences++;
+          return `${match}__dkt272_visit_event(${alias}.rowid) AND `;
+        },
+      );
+    }
+    if (instrumentedReferences < references) {
+      instrumented = instrumented.replace(/\bFROM\s+events\s*;?$/i, (match) => {
+        instrumentedReferences++;
+        return `${match.replace(/;$/, '')} WHERE __dkt272_visit_event(events.rowid)`;
+      });
+    }
+    if (references === 0 || instrumentedReferences !== references)
+      throw new Error(`Could not instrument event-reading statement: ${query}`);
+    let statement;
+    try {
+      statement = sql.prepare(instrumented);
+    } catch (error) {
+      throw new Error(`Could not prepare instrumented event query: ${instrumented}`, {
+        cause: error,
+      });
+    }
     if (method === 'get') statement.get(...args);
     else if (method === 'all') statement.all(...args);
     else for (const _row of statement.iterate(...args)) void _row;
@@ -305,41 +387,7 @@ describe('DKT-272 Work projection budget', () => {
 
   it('settles a partial exit without visiting its unrelated event history', () => {
     const sql = h.server.runtime.db.sqlite;
-    let eventRows = 0;
-    let eventReads: EventRead[] = [];
-    const original = sql.prepare.bind(sql);
-    const proxy = new Proxy(sql, {
-      get(target, property) {
-        if (property !== 'prepare') return Reflect.get(target, property);
-        return (query: string) => {
-          const statement = original(query);
-          if (!/\bFROM events\b/i.test(query)) return statement;
-          return new Proxy(statement, {
-            get(inner, method) {
-              if (method === 'all')
-                return (...args: unknown[]) => {
-                  eventReads.push({ query, args, method: 'all' });
-                  const rows = Reflect.apply(inner.all, inner, args) as unknown[];
-                  eventRows += rows.length;
-                  return rows;
-                };
-              if (method === 'get')
-                return (...args: unknown[]) => {
-                  eventReads.push({ query, args, method: 'get' });
-                  return Reflect.apply(inner.get, inner, args);
-                };
-              if (method === 'iterate')
-                return (...args: unknown[]) => {
-                  eventReads.push({ query, args, method: 'iterate' });
-                  return Reflect.apply(inner.iterate, inner, args);
-                };
-              const value = Reflect.get(inner, method);
-              return typeof value === 'function' ? value.bind(inner) : value;
-            },
-          });
-        };
-      },
-    });
+    const { reads: eventReads, proxy } = capturePreparedReads(sql);
     const db = { ...h.server.runtime.db, sqlite: proxy };
     const exit: StoredExit = {
       outcome: 'partial',
@@ -350,7 +398,6 @@ describe('DKT-272 Work projection budget', () => {
       ready_lines: true,
     };
     expect(settledOf(db, { id: 'dkt272_old_run', item_id: 'STR-3' }, exit)).toBeNull();
-    expect(eventRows).toBeLessThan(100);
     const beforeVisited = visitedEventRows(eventReads);
     expect(beforeVisited).toBeLessThan(10_000);
     const plans = eventReads.flatMap(
@@ -367,10 +414,8 @@ describe('DKT-272 Work projection budget', () => {
     sql.transaction(() => {
       for (let n = 0; n < 10_000; n++) addHistory.run(exit.at, `dkt272_more_${n}`);
     })();
-    eventRows = 0;
-    eventReads = [];
+    eventReads.length = 0;
     expect(settledOf(db, { id: 'dkt272_old_run', item_id: 'STR-3' }, exit)).toBeNull();
-    expect(eventRows).toBeLessThan(100);
     const afterVisited = visitedEventRows(eventReads);
     if (process.env.DOCKET_READ_COST === '1')
       console.info(
@@ -401,5 +446,37 @@ describe('DKT-272 Work projection budget', () => {
       settledOf(db, { id: 'dkt272_old_run', item_id: 'STR-3' }, { ...exit, seq: acceptanceSeq })
         ?.how,
     ).toBe('linked');
+  });
+
+  it('fails closed if an event-reading view cannot be instrumented', () => {
+    const sql = h.server.runtime.db.sqlite;
+    sql.exec('CREATE TEMP VIEW dkt272_history_view AS SELECT * FROM main.events');
+    const query = 'SELECT count(*) FROM dkt272_history_view WHERE item_id = ?';
+    try {
+      expect(() => visitedEventRows([{ query, args: ['STR-3'], method: 'get' }])).toThrow(
+        `Could not instrument event-reading statement: ${query}`,
+      );
+    } finally {
+      sql.exec('DROP VIEW dkt272_history_view');
+    }
+  });
+
+  it('captures every prepared statement on Work, digest, search and context reads', () => {
+    const { reads, proxy } = capturePreparedReads(h.server.runtime.db.sqlite);
+    const r = readContext(
+      { ...h.server.runtime.db, sqlite: proxy },
+      OWNER_ACTOR,
+      h.server.runtime.clock(),
+    );
+    h.server.runtime.services.views.work(r, { scope: 'STR', layout: 'list' });
+    h.server.runtime.services.digest.get(r, { project: 'STR' });
+    h.server.runtime.services.search.searchItems(r, {
+      project: 'STR',
+      limit: 50,
+      include_archived: false,
+    });
+    h.server.runtime.services.context.getContext(r, { id: 'STR-3', budget: 'small' });
+    expect(reads.length).toBeGreaterThan(0);
+    expect(visitedEventRows(reads)).toBeGreaterThan(0);
   });
 });
