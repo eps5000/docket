@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
-import { computeFacts } from '../../src/domain/workflow/facts.js';
+import { computeFacts, pageTicketFacts } from '../../src/domain/workflow/facts.js';
 import { applyTransitions } from '../../src/domain/workflow/transitions.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { legacyRelease } from '../release-helpers.js';
@@ -558,7 +558,10 @@ describe('DKT-267 Release writer', () => {
   });
 
   it('keeps bug findings in Review and requires a new packet after the bug is Done', async () => {
-    const { epic, runId } = await releaseFixture();
+    const { epic, ticket, runId } = await releaseFixture();
+    sql()
+      .prepare('UPDATE workflow_event_summary SET first_progress_at = ? WHERE item_id = ?')
+      .run(h.server.clock.now().toISOString(), ticket);
     const review = expectOk(
       await h.call('declare_human_review', {
         id: epic,
@@ -577,6 +580,7 @@ describe('DKT-267 Release writer', () => {
       }),
     );
     const owner = await ownerApi();
+    h.server.clock.advance(1_000);
     const findings = await owner(`/api/review/${epic}/decisions`, {
       round: 1,
       verdicts: [
@@ -594,6 +598,23 @@ describe('DKT-267 Release writer', () => {
     expect(sql().prepare('SELECT epic_id FROM items WHERE id = ?').get(bug)).toEqual({
       epic_id: epic,
     });
+    expect(sql().prepare('SELECT midflight_reason FROM items WHERE id = ?').get(bug)).toEqual({
+      midflight_reason: 'defect',
+    });
+    expect(state(bug)).toMatchObject({
+      status: 'ready',
+      substatus: 'claimable',
+      next_owner: 'implementer',
+      flags: { disagrees: false },
+    });
+    expect(pageTicketFacts(h.server.runtime.db, [bug]).get(bug)?.facts.scope_passed).toBe(true);
+    expect(
+      sql().prepare('SELECT count(*) AS n FROM scope_results WHERE item_id = ?').get(bug),
+    ).toEqual({ n: 0 });
+    expect(
+      sql().prepare('SELECT count(*) AS n FROM readiness_results WHERE item_id = ?').get(bug),
+    ).toEqual({ n: 0 });
+    expectOk(await h.call('claim_lead', { id: bug, agent_label: 'finding-fixer' }, h.b));
     sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(bug);
     trigger(epic);
     expect(

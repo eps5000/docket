@@ -150,6 +150,12 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         priority: parent.priority,
         epic_id: epic,
         from_review: opts.fromReview,
+        ...(opts.type === 'Bug' && parent.type === 'Epic' && epic
+          ? {
+              midflight_reason: 'defect' as const,
+              midflight_note: `Owner release-review Bug finding from ${parent.id}, round ${opts.fromReview.round}.`,
+            }
+          : {}),
         imported: false,
       }),
     );

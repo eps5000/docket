@@ -23,6 +23,20 @@ const generatedDirectories = new Set([
 ]);
 const updateSql = /\bUPDATE\s+["`]?items["`]?\s+SET\b[\s\S]*?\b["`]?status["`]?\s*=/i;
 
+/** The postmortem handlers must leave workflow status decisions to the engine. */
+function postmortemStatusGates(itemsText: string, postmortemText: string): string[] {
+  const gate =
+    /\b[\w$]+\.status\s*(?:===|!==|==|!=)\s*(['"`])[^'"`]+\1|\b[\w$]+\.has\(\s*[\w$]+\.status\s*\)/g;
+  const itemsLines = itemsText.split('\n');
+  const windows = itemsLines.flatMap((line, index) =>
+    line.includes('setPostmortem(') ? [itemsLines.slice(index - 4, index + 16).join('\n')] : [],
+  );
+  const start = postmortemText.indexOf('export function setPostmortem(');
+  const end = postmortemText.indexOf('const input = parseInput(raw)', start);
+  if (start >= 0 && end > start) windows.push(postmortemText.slice(start, end));
+  return windows.flatMap((window) => [...window.matchAll(gate)].map((match) => match[0]));
+}
+
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
@@ -290,6 +304,23 @@ describe('DKT-267 single item status writer', () => {
   it('has no item status update outside domain/workflow', () => {
     expect(outsideStatusWrites()).toEqual([]);
   }, 30_000);
+
+  it('keeps postmortem authorization and transition status gates out of handlers', () => {
+    const items = readFileSync(resolve(repo, 'server/src/domain/items.ts'), 'utf8');
+    const postmortem = readFileSync(resolve(repo, 'server/src/domain/postmortem.ts'), 'utf8');
+    expect(postmortemStatusGates(items, postmortem)).toEqual([]);
+    expect(
+      postmortemStatusGates(
+        "setPostmortem(w, before, input); const pending = before.status === 'done' || workflow.status === 'done';",
+        "export function setPostmortem() { const pending = epic.status === 'done' && CLOSED.has(epic.status); const input = parseInput(raw); }",
+      ),
+    ).toEqual([
+      "before.status === 'done'",
+      "workflow.status === 'done'",
+      "epic.status === 'done'",
+      'CLOSED.has(epic.status)',
+    ]);
+  });
 
   it('keeps every production item status update in applyTransitions', () => {
     const workflow = resolve(repo, 'server/src/domain/workflow');

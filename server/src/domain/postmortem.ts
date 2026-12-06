@@ -19,7 +19,9 @@
  * - **The Release gate** `postmortem_incomplete` (FR-404): the postmortem is
  *   set, and every planning miss is named in a lesson's evidence or answered.
  *   An empty postmortem passes when there are none.
- * - **Lock** (FR-403): once the epic is closed, only the owner edits it.
+ * - **Lock** (FR-403): the producer records or corrects the postmortem while
+ *   the evaluated epic state is postmortem_pending; after release or cancellation,
+ *   only the owner edits it.
  * - **Recurring** (FR-405): a lesson whose evidence names an earlier epic of
  *   the project that kept lessons recurs; that is the consolidation step.
  * - Lessons stay in their project: no route to base Docket.
@@ -40,11 +42,12 @@ import {
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { newId } from './ids.js';
+import { epicProducer, normaliseLabel } from './epic-producer.js';
 import { midflightByEpic } from './midflight.js';
-import { callerName, type ItemRow } from './model.js';
+import { assertCallerRun, callerName, type ItemRow } from './model.js';
 import type { InverseOp, WriteContext } from './write.js';
+import type { PostmortemEligibility } from './workflow/postmortem-eligibility.js';
 
-const CLOSED = new Set(['done', 'canceled']);
 const inJson = (ids: readonly string[]) => JSON.stringify(ids);
 
 interface PostmortemRow {
@@ -358,10 +361,15 @@ function checkAnswers(input: EpicPostmortemInput, misses: readonly { item: strin
 // ---- Writing ----
 
 /**
- * FR-403: set (replace) an epic's postmortem. Epics only; once the epic is
- * closed only the owner may. One event, undoable.
+ * FR-403: set (replace) an epic's postmortem. Epics only; the epic producer
+ * may write while Done/postmortem_pending. One event, undoable.
  */
-export function setPostmortem(w: WriteContext, epic: ItemRow, raw: unknown): void {
+export function setPostmortem(
+  w: WriteContext,
+  epic: ItemRow,
+  raw: unknown,
+  eligibility: PostmortemEligibility,
+): number {
   if (epic.type !== 'Epic') {
     invalid(
       'postmortem',
@@ -370,7 +378,16 @@ export function setPostmortem(w: WriteContext, epic: ItemRow, raw: unknown): voi
     );
   }
   const owner = w.actor.kind === 'owner';
-  if (CLOSED.has(epic.status) && !owner) {
+  const producer = epicProducer(w.db, epic.id);
+  const run = w.actor.run_id ? assertCallerRun(w.db, w.actor, w.now) : null;
+  const producerWritingPending =
+    eligibility.producerPending &&
+    w.actor.kind === 'agent' &&
+    !!producer &&
+    !!run?.label &&
+    normaliseLabel(run.label) === normaliseLabel(producer.name) &&
+    run?.item_id === epic.id;
+  if (eligibility.agentClosed && !owner && !producerWritingPending) {
     throw new ToolError(
       'forbidden',
       `Epic ${epic.id} is closed, so only the owner can change its postmortem. Ask the owner (ask_owner) if a lesson needs correcting.`,
@@ -427,7 +444,7 @@ export function setPostmortem(w: WriteContext, epic: ItemRow, raw: unknown): voi
             ? [`${answers.length} planning miss${answers.length === 1 ? '' : 'es'} answered`]
             : []),
         ].join(', ');
-  w.event({
+  return w.event({
     type: 'item.postmortem_set',
     summary: `${owner ? 'You' : callerName(w.db, w.actor)} ${before ? 'updated' : 'wrote'} ${epic.id}'s postmortem: ${what}`,
     item_id: epic.id,

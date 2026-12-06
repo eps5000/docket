@@ -363,7 +363,7 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
     },
 
     linkArtifact(w, input) {
-      assertCallerRun(w.db, w.actor, w.now);
+      const run = assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
       w.insert('artifacts', {
         id: newId('art', ms(w.now)),
@@ -373,8 +373,9 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
         url: input.url ?? null,
         state: input.state ?? null,
         provenance: 'agent',
+        run_id: run?.item_id === item.id ? run.id : null,
       });
-      w.event({
+      const seq = w.event({
         type: 'artifact.linked',
         summary: `${callerName(w.db, w.actor)} linked ${input.kind} ${input.label}${input.state ? ` (${input.state})` : ''}`,
         item_id: item.id,
@@ -386,6 +387,8 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
           state: input.state ?? null,
         },
       });
+      if (input.kind === 'pr' && run?.item_id === item.id)
+        applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
       return {
         kind: input.kind,
         label: input.label,

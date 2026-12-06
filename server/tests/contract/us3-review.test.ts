@@ -732,7 +732,11 @@ describe('packets built from documents (DKT-60 FR-115)', () => {
     const { version } = h.server.runtime.db.sqlite
       .prepare('SELECT version FROM items WHERE id = ?')
       .get(epic) as { version: number };
-    expectOk(await h.call('update_item', { id: epic, expected_version: version, postmortem: {} }));
+    const owner = await ownerApi(h);
+    expect(
+      (await owner('PATCH', `/api/items/${epic}`, { expected_version: version, postmortem: {} }))
+        .status,
+    ).toBe(200);
     const rel = ok(await h.call('claim_lead', { id: release, agent_label: 'releaser' })) as {
       run_id: string;
     };
