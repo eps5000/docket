@@ -10,7 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LESSONS_MAX_MESSAGE, renderResult, type Status } from '@docket/shared';
-import { releaseGates, releaseGatesError } from '../../src/domain/release.js';
+import { releaseGates } from '../../src/domain/release.js';
 import { undoMutation } from '../../src/domain/undo.js';
 import type { Actor } from '../../src/domain/write.js';
 import {
@@ -111,18 +111,12 @@ function startedEpic() {
   const epic = create('Epic', { status: 'ready' });
   const first = create('Task', { epic, status: 'ready' });
   claim(epic, producer, 'tst-producer');
-  d.write(producer, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
+  d.write(OWNER, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
   d.clock.advance(60_000);
   claim(first);
   d.clock.advance(60_000);
   return { epic, first };
 }
-/** DKT-151: a new epic releases on itself, so the gates run on the epic. */
-const releaseItem = (epic: string) => ({ id: epic, epic_id: null, type: 'Epic' as const });
-const pmGate = (epic: string) =>
-  releaseGates(d.server.runtime.db, d.server.runtime.config, releaseItem(epic)).find(
-    (g) => g.gate === 'postmortem_incomplete',
-  );
 const proposal = (project = 'TST') =>
   d.write(producer, (w, s) =>
     s.agentProposals.propose(w, {
@@ -252,44 +246,22 @@ describe('the postmortem rows (FR-403, feedback-loop test 6)', () => {
   });
 });
 
-describe('the Release gate postmortem_incomplete (FR-404, feedback-loop test 5)', () => {
-  it('holds until the postmortem is set and every planning miss is named or answered', () => {
+describe('DKT-265 postmortem follow-up after Done', () => {
+  it('does not gate Review or Done while a postmortem is pending', () => {
     const { epic } = startedEpic();
-    const item = releaseItem(epic);
-    // Not set: held, even with nothing to report.
-    expect(pmGate(epic)).toEqual({ gate: 'postmortem_incomplete', items: [] });
-    expect(releaseGatesError(item, [pmGate(epic)!], 'done').message).toContain(
-      `epic ${epic} has no postmortem yet`,
-    );
-    // An empty postmortem on an epic with no planning misses passes.
+    const gates = () =>
+      releaseGates(d.server.runtime.db, d.server.runtime.config, {
+        id: epic,
+        epic_id: null,
+        type: 'Epic',
+      });
+    expect(gates().map((gate) => gate.gate)).not.toContain('postmortem_incomplete');
     write(epic, {});
-    expect(pmGate(epic)).toBeUndefined();
-
-    // A planning miss neither named nor answered holds it, naming the ticket.
     const miss = create('Task', { epic });
     setReason(miss, 'planning_miss', 'The plan missed the units seam.');
-    expect(pmGate(epic)).toEqual({ gate: 'postmortem_incomplete', items: [miss] });
-    expect(releaseGatesError(item, [pmGate(epic)!], 'review').message).toContain(
-      `the postmortem doesn't answer a planning miss: ${miss}`,
-    );
-    // A lesson's evidence clears it; so does a reason.
-    write(epic, { lessons: [lesson({ evidence: [miss] })] });
-    expect(pmGate(epic)).toBeUndefined();
+    expect(gates().map((gate) => gate.gate)).not.toContain('postmortem_incomplete');
     write(epic, { answers: [{ item: miss, reason: 'A one-off upstream quirk.' }] });
-    expect(pmGate(epic)).toBeUndefined();
-    expect(refusal(() => write(epic, { answers: [{ item: miss, lesson: 1 }] })).message).toContain(
-      'but the postmortem has 0',
-    );
-  });
-
-  it('refuses the release move with release_gates naming the gate', () => {
-    const { epic } = startedEpic();
-    const { id } = releaseItem(epic);
-    const err = refusal(() =>
-      d.write(OWNER, (w, s) => s.items.setStatus(w, { id, status: 'done', reason: 'synthetic' })),
-    );
-    expect(err.code).toBe('release_gates');
-    expect(JSON.stringify(err.details)).toContain('postmortem_incomplete');
+    expect(detail(epic).epic_postmortem?.planning_misses).toBeDefined();
   });
 });
 

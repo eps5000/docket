@@ -736,6 +736,7 @@ describe('packets built from documents (DKT-60 FR-115)', () => {
     const rel = ok(await h.call('claim_lead', { id: release, agent_label: 'releaser' })) as {
       run_id: string;
     };
+    expectOk(await h.call('set_status', { id: release, status: 'progress', run_id: rel.run_id }));
     expectOk(
       await h.call('declare_human_review', {
         id: release,

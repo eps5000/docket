@@ -145,13 +145,14 @@ async function approvedPlanningEpic() {
 }
 
 describe('DKT-258 planning approval records', () => {
-  it('uses exact approved version pins when approval rows exist, while older epics keep their bridge', async () => {
+  it('uses exact approved version pins without treating an older cohort marker as approval', async () => {
     const older = await epic();
     const planned = await epic();
     const db = h.server.runtime.db.sqlite;
     db.prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)').run(older);
     const before = facts(older);
-    expect(before.owner_outcomes_confirmed).toBe(true);
+    expect(before.owner_outcomes_confirmed).toBe(false);
+    expect(before.legacy_planning_cohort).toBe(true);
     expect(before.planning_set_submitted).toBe(false);
 
     for (const decision of ['dec_outcomes', 'dec_set']) {

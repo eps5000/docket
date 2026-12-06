@@ -73,9 +73,72 @@ async function readyBuild() {
 }
 
 describe('DKT-266 Build writer', () => {
-  it('keeps the legacy claim status event when the flag is empty', async () => {
+  it('keeps an epic in Build when its producer releases the epic claim', async () => {
+    const { epic, ticket } = await readyBuild();
+    const producerRun = (
+      sql()
+        .prepare(
+          "SELECT id FROM runs WHERE item_id = ? AND is_lead = 1 AND state IN ('open', 'needs_input', 'parked')",
+        )
+        .get(epic) as { id: string }
+    ).id;
+    expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b));
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(epic)).toMatchObject({
+      status: 'progress',
+    });
+    expectOk(
+      await h.call('release_lead', { id: epic, run_id: producerRun, reason: 'Producer handoff.' }),
+    );
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(epic)).toMatchObject({
+      status: 'progress',
+    });
+  });
+  it('keeps failed standalone work in progress for owner recovery, and releases a lead to Ready', async () => {
     await h.close();
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
+    const makeReady = async (title: string) => {
+      const item = expectOk(
+        await h.call('create_item', {
+          project: 'DOC',
+          type: 'Task',
+          title,
+          status: 'planning',
+          outcome_md: 'Search the index.',
+          acceptance: ['Results are complete.'],
+        }),
+      );
+      return item;
+    };
+    const failed = await makeReady('Failed index search');
+    const failedId = (failed.structured.item as { id: string }).id;
+    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(failedId);
+    const failedRun = expectOk(await h.call('claim_lead', { id: failedId })).structured.run_id;
+    expectOk(
+      await h.call('finish_run', {
+        run_id: failedRun,
+        result: 'failed',
+        summary: 'Index test failed.',
+        error: 'Expected three results.',
+      }),
+    );
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(failedId)).toMatchObject({
+      status: 'progress',
+    });
+
+    const released = await makeReady('Released index search');
+    const releasedId = (released.structured.item as { id: string }).id;
+    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(releasedId);
+    const releasedRun = expectOk(await h.call('claim_lead', { id: releasedId })).structured.run_id;
+    expectOk(
+      await h.call('release_lead', { id: releasedId, run_id: releasedRun, reason: 'Hand back.' }),
+    );
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(releasedId)).toMatchObject({
+      status: 'ready',
+    });
+  });
+  it('keeps a Ready claim without an engine transition when the flag is empty', async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const { epic, ticket } = await readyBuild();
     expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'legacy-builder' }, h.b));
     const events = sql()
@@ -83,8 +146,10 @@ describe('DKT-266 Build writer', () => {
         "SELECT data FROM events WHERE type = 'item.status_changed' AND item_id IN (?, ?) ORDER BY seq",
       )
       .all(epic, ticket) as { data: string }[];
-    expect(events).toHaveLength(2);
-    expect(events.map((e) => JSON.parse(e.data).engine)).toEqual([undefined, undefined]);
+    expect(events).toHaveLength(0);
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toMatchObject({
+      status: 'ready',
+    });
   });
 
   it('uses one engine transition for the first ticket claim and its epic', async () => {

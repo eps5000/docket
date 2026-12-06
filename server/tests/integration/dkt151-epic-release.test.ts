@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RELEASE_GATES, type ItemType, type Status } from '@docket/shared';
 import { releaseGates } from '../../src/domain/release.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
 import type { Actor } from '../../src/domain/write.js';
 import { legacyRelease } from '../release-helpers.js';
 import {
@@ -58,17 +59,19 @@ const gates = (epic: string) =>
 /** An epic in progress, led by its producer, with two finished tickets. */
 function startedEpic() {
   const epic = create('Epic', { status: 'ready', title: 'Synthetic checkout' });
+  // This fixture represents an epic that was Ready at workflow go-live.
+  d.sql.prepare('INSERT INTO workflow_grandfathered (epic_id) VALUES (?)').run(epic);
   const a = create('Implementation', { epic, status: 'done' });
   const b = create('Implementation', { epic, status: 'done' });
   const run_id = d.write(planner, (w, s) =>
     s.runs.claim(w, { id: epic, agent_label: 'producer' }),
   ).run_id;
   const producer = d.agent('claude', { label: 'producer', run_id });
-  d.write(producer, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
+  d.write(OWNER_ACTOR, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
   return { epic, a, b, producer };
 }
-const done = (epic: string, actor: Actor) =>
-  d.write(actor, (w, s) => s.items.setStatus(w, { id: epic, status: 'done' }));
+const done = (epic: string) =>
+  d.write(OWNER_ACTOR, (w, s) => s.items.setStatus(w, { id: epic, status: 'done' }));
 const epicPacket = (epic: string) =>
   packetArgs(epic, {
     how: ['Verify target: docket-dev http://127.0.0.1:7421 version abc1234.', 'Judge the release.'],
@@ -79,48 +82,6 @@ const approveAll = (epic: string) =>
       id: string;
     }[]
   ).map((h) => ({ hr_item_id: h.id, kind: 'approve' as const }));
-
-function heldResource(ticket: string) {
-  forceStatus(d, ticket, 'ready');
-  const run = d.write(planner, (w, s) =>
-    s.runs.claim(w, { id: ticket, agent_label: 'worker' }),
-  ).run_id;
-  forceStatus(d, ticket, 'done');
-  d.sql
-    .prepare("UPDATE runs SET state = 'finished', workspace = ?, orchestrator = ? WHERE id = ?")
-    .run(
-      JSON.stringify({ path: 'C:/synthetic/tree' }),
-      JSON.stringify({ dispatch_id: 'ctx_epic' }),
-      run,
-    );
-  d.sql
-    .prepare(
-      `INSERT INTO sync_sources (name, detail, created_at, updated_at)
-     VALUES ('resource-cleanup', ?, ?, ?)
-     ON CONFLICT(name) DO UPDATE SET detail = excluded.detail`,
-    )
-    .run(
-      JSON.stringify({
-        rows: {
-          [run]: {
-            item_id: ticket,
-            resources: [
-              {
-                kind: 'process',
-                name: 'C:/synthetic/tree',
-                state: 'unknown',
-                pid: 314,
-                next: 'prove parentage through DKT-175; triage unknown candidates without stopping them',
-              },
-            ],
-          },
-        },
-      }),
-      d.clock.now().toISOString(),
-      d.clock.now().toISOString(),
-    );
-  return run;
-}
 
 describe('an epic without a Release ticket releases on itself (FR-008, R5)', () => {
   it('creating an epic creates no Release, for an agent and for the owner', () => {
@@ -144,7 +105,7 @@ describe('an epic without a Release ticket releases on itself (FR-008, R5)', () 
   });
 
   it('the epic page shows the epic path with every gate; a legacy Release takes precedence', () => {
-    const { epic, producer } = startedEpic();
+    const { epic } = startedEpic();
     const open = create('Implementation', { epic, status: 'ready' });
     const state = d.services.views.itemDetail(d.read(), { id: epic }).epic_release!;
     expect(state.on).toBe('epic');
@@ -164,7 +125,7 @@ describe('an epic without a Release ticket releases on itself (FR-008, R5)', () 
     expect(legacy).toMatchObject({ on: 'ticket', release });
     expect(gates(epic)).toEqual([]);
     const err = d.fails(
-      producer,
+      OWNER_ACTOR,
       (w, s) => s.items.setStatus(w, { id: epic, status: 'done' }),
       'validation',
     );
@@ -178,23 +139,6 @@ describe('an epic without a Release ticket releases on itself (FR-008, R5)', () 
 });
 
 describe('the gates before Review and Done, on the epic (FR-010, b84 replay)', () => {
-  it('holds an epic close on an unknown ticket process candidate', () => {
-    const { epic, a, producer } = startedEpic();
-    emptyPostmortem(d, epic);
-    heldResource(a);
-    const err = d.fails(
-      producer,
-      (w, s) => s.items.setStatus(w, { id: epic, status: 'done' }),
-      'release_gates',
-    );
-    expect(err.message).toContain(
-      'process PID 314 at C:/synthetic/tree (unknown): prove parentage through DKT-175',
-    );
-    expect(gates(epic)).toEqual(
-      expect.arrayContaining([expect.objectContaining({ gate: 'resources_remaining' })]),
-    );
-    expect(status(epic)).toBe('progress');
-  });
   it('open tickets and open bugs are refused with release_gates, listing each', () => {
     const { epic, producer } = startedEpic();
     emptyPostmortem(d, epic);
@@ -256,15 +200,8 @@ describe('the gates before Review and Done, on the epic (FR-010, b84 replay)', (
       "its own checklist isn't done: step: Run the synthetic smoke test",
     );
     d.sql.prepare("UPDATE work_steps SET state = 'done' WHERE item_id = ?").run(epic);
-    done(epic, producer);
+    done(epic);
     expect(status(epic)).toBe('done');
-  });
-
-  it('the postmortem holds it (mid-flight reasons on the epic: dkt88-midflight-record)', () => {
-    const { epic } = startedEpic();
-    expect(gates(epic)).toEqual([{ gate: 'postmortem_incomplete', items: [] }]);
-    emptyPostmortem(d, epic);
-    expect(gates(epic)).toEqual([]);
   });
 
   it('submit_packet says which gates fail before anything else', () => {
@@ -277,7 +214,7 @@ describe('the gates before Review and Done, on the epic (FR-010, b84 replay)', (
     expect(err.message).toContain(
       `Epic ${epic} releases on itself, so it can't move to Review yet`,
     );
-    expect(err.message).toContain(`epic ${epic} has no postmortem yet`);
+    expect(err.message).toContain('bug open');
   });
 });
 
@@ -285,14 +222,14 @@ describe('Done closes the epic', () => {
   it('Done on the epic closes it and ends its lead run', () => {
     const { epic, producer } = startedEpic();
     emptyPostmortem(d, epic);
-    done(epic, producer);
+    done(epic);
     expect(status(epic)).toBe('done');
     expect(d.row('SELECT state FROM runs WHERE id = ?', producer.run_id)).toEqual({
       state: 'finished',
     });
   });
 
-  it("the owner's approval of the epic's review closes it", () => {
+  it("the owner's approval leaves the epic in Review until promotion and smoke", () => {
     const { epic, producer } = startedEpic();
     emptyPostmortem(d, epic);
     d.write(producer, (w, s) =>
@@ -301,7 +238,7 @@ describe('Done closes the epic', () => {
     d.write(producer, (w, s) => s.packets.submit(w, epicPacket(epic)));
     expect(status(epic)).toBe('review');
     decide(d, epic, 1, approveAll(epic));
-    expect(status(epic)).toBe('done');
+    expect(status(epic)).toBe('review');
   });
 
   it('approval settles a single owner-review partial exit assigned back to the epic', () => {
@@ -331,7 +268,7 @@ describe('Done closes the epic', () => {
     );
     expect(gates(epic)).toEqual([{ gate: 'unsettled', items: [epic] }]);
     decide(d, epic, 1, approveAll(epic));
-    expect(status(epic)).toBe('done');
+    expect(status(epic)).toBe('review');
   });
 
   it('approval does not settle a partial exit assigned to another ticket', () => {
@@ -353,11 +290,6 @@ describe('Done closes the epic', () => {
       }),
     );
     decide(d, epic, 1, approveAll(epic));
-    expect(status(epic)).toBe('progress');
-    const event = d.row<{ summary: string }>(
-      "SELECT summary FROM events WHERE item_id = ? AND type = 'item.status_changed' ORDER BY seq DESC LIMIT 1",
-      epic,
-    );
-    expect(event.summary).toContain('it releases on itself and');
+    expect(status(epic)).toBe('review');
   });
 });

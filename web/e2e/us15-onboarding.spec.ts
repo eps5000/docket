@@ -49,11 +49,9 @@ async function shoot(page: Page, name: string, target: Locator) {
 
 /** The owner's API from the unlocked page's context (cookies and the CSRF header). */
 async function owner(page: Page, method: 'GET' | 'POST', path: string, data?: unknown) {
-  // Local trust (decision 32): the page gets its CSRF cookie with its first API call.
-  if (!(await page.context().cookies()).some((c) => c.name === 'docket_csrf')) {
-    await page.request.get('/api/bootstrap');
-  }
-  const csrf = (await page.context().cookies()).find((c) => c.name === 'docket_csrf')?.value ?? '';
+  const boot = await page.request.get('/api/bootstrap');
+  const cookieName = boot.headers()['x-docket-csrf-cookie'] ?? 'docket_csrf';
+  const csrf = (await page.context().cookies()).find((c) => c.name === cookieName)?.value ?? '';
   const r = await page.request.fetch(path, {
     method,
     data,
@@ -206,7 +204,8 @@ test.describe('Onboarding (US15)', () => {
     // Ready is refused while onboarding.
     const ready = await agent.call('set_status', { id: created[1], status: 'ready' });
     expect(ready.isError).toBe(true);
-    expect(ready.text).toContain("You're onboarding GF");
+    expect(ready.structured).toMatchObject({ code: 'engine_owned' });
+    expect(ready.text).toContain('Write the outcome, acceptance and shared declaration');
     await ok(agent, 'finish_onboarding', {
       session_id: session,
       summary: 'Created the Match flow epic and two tasks; enriched Sound settings.',

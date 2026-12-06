@@ -516,7 +516,6 @@ const OPTIONAL_OUTPUTS: Record<string, string[]> = {
     'workflow_default_update',
     'producer_notes',
     'planning_requested',
-    'planning_substatus',
     'workflow_state',
     'cross_epic_links',
     'known_rejected',

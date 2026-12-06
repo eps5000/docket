@@ -31,7 +31,11 @@ let planner: Actor;
 let worker: Actor;
 
 beforeEach(() => {
-  d = startDomain({ seed: false, now: new Date('2026-11-24T08:00:00.000Z') });
+  d = startDomain({
+    env: { DOCKET_ENGINE_WRITES: '' },
+    seed: false,
+    now: new Date('2026-11-24T08:00:00.000Z'),
+  });
   addProject(d, 'TST');
   // DKT-60 FR-304 (G3 test 8): agents ready work here after a verifier's readiness check.
   allowAgentReady(d, 'TST');
@@ -118,6 +122,7 @@ function startedEpic() {
   claim(epic, producer, 'tst-producer');
   d.clock.advance(60_000);
   claim(first);
+  d.write(worker, (w, s) => s.items.setStatus(w, { id: first, status: 'progress' }));
   d.clock.advance(60_000);
   return { epic, first };
 }

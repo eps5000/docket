@@ -56,7 +56,10 @@ export function newTicket(
     );
   }
   const { run_id } = d.write(plain, (w, s) => s.runs.claim(w, { id: item.id } as In<'claim_lead'>));
-  return { id: item.id, agent: d.agent(client, { run_id }), run_id };
+  const agent = d.agent(client, { run_id });
+  if (d.server.runtime.config.engineWrites.length === 0)
+    d.write(agent, (w, s) => s.items.setStatus(w, { id: item.id, status: 'progress' }));
+  return { id: item.id, agent, run_id };
 }
 
 export function declare(d: Domain, t: Ticket, items: string[]) {

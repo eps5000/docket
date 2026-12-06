@@ -117,7 +117,11 @@ const series = (b: ReturnType<typeof burndown>) =>
   Object.fromEntries(b.series.map((p) => [p.date, p.remaining]));
 
 beforeEach(() => {
-  d = startDomain({ seed: false, env: { TZ: 'UTC' }, now: new Date('2026-10-01T10:00:00Z') });
+  d = startDomain({
+    seed: false,
+    env: { TZ: 'UTC', DOCKET_ENGINE_WRITES: '' },
+    now: new Date('2026-10-01T10:00:00Z'),
+  });
   addProject(d, 'TST');
   addProject(d, 'OTH');
   claude = d.agent('claude');

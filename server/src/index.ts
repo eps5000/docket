@@ -21,7 +21,6 @@ import {
 } from './jobs/backup.js';
 import { join } from 'node:path';
 import { syncBundledFiles } from './jobs/bundled.js';
-import { startWorkflowShadow } from './jobs/workflow-shadow.js';
 import { startupHousekeeping } from './jobs/startup.js';
 import {
   classifyLegacyOverlapsOnce,
@@ -171,7 +170,6 @@ const driftCheck = startDriftCheck(runtime);
 // B52: the jobs that read git start once the listener is up, each after its own delay.
 let radar: Sweeper | null = null;
 let runActivity: Sweeper | null = null;
-let workflowShadow: { stop(): void } | null = null;
 let stopping = false;
 
 const server = serve({ fetch: app.fetch, hostname: '0.0.0.0', port: config.port }, (info) => {
@@ -182,7 +180,6 @@ const server = serve({ fetch: app.fetch, hostname: '0.0.0.0', port: config.port 
   radar = startRadar(runtime);
   // Decision 42: newer activity on parked and silent runs, every two minutes.
   runActivity = startRunActivity(runtime);
-  workflowShadow = startWorkflowShadow(runtime);
 });
 
 // Docker sends SIGTERM on stop; close the listener so the container stops promptly.
@@ -191,7 +188,6 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     stopping = true;
     void sweeper.stop();
     void driftCheck.stop();
-    workflowShadow?.stop();
     backups.stop();
     // B52: in-flight git ends before the database closes and the lock is released.
     void Promise.allSettled([radar?.stop(), runActivity?.stop()])

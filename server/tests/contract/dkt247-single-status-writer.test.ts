@@ -5,7 +5,7 @@ import { join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { loadSampleSeed } from '../../src/db/seed/loader.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
-import { legacyStatusWrite } from '../../src/domain/workflow/legacy-status-write.js';
+import { manualStatusMove } from '../../src/domain/workflow/transitions.js';
 import { outsideStatusUpdate } from '../fixtures/status-write-probe.js';
 import { createTestServer } from '../integration/harness.js';
 import { createTestDb } from '../helpers.js';
@@ -228,6 +228,18 @@ describe('DKT-267 single item status writer', () => {
   });
   it('has no item status update outside domain/workflow', () => {
     expect(outsideStatusWrites()).toEqual([]);
+  }, 30_000);
+
+  it('keeps every production item status update in applyTransitions', () => {
+    const workflow = resolve(repo, 'server/src/domain/workflow');
+    const writers = sources(workflow)
+      .filter((path) => !path.endsWith('fixture-status-write.ts'))
+      .flatMap((path) =>
+        statusWritesIn(relative(repo, path).replaceAll('\\', '/'), readFileSync(path, 'utf8')),
+      );
+    expect([...new Set(writers.map((writer) => writer.replace(/:\d+$/, '')))]).toEqual([
+      'server/src/domain/workflow/transitions.ts',
+    ]);
   });
 
   it('detects raw, ORM and variable-based writes when old code is restored', () => {
@@ -281,7 +293,7 @@ describe('DKT-267 single item status writer', () => {
       server.runtime.write.run(
         { actor: OWNER_ACTOR, operation: 'test workflow writer', args: {} },
         (w) => {
-          const inverse = legacyStatusWrite(w, row.id, 'review');
+          const inverse = manualStatusMove(w, row.id, 'review');
           w.event({
             type: 'item.status_changed',
             summary: 'Workflow writer test',

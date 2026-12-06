@@ -79,11 +79,7 @@ import {
   projectPause,
   projectPausedError,
 } from './project-pause.js';
-import {
-  assertTicketStartAllowed,
-  startEpicForTicket,
-  ticketBuildPhaseOpen,
-} from './epic-readiness.js';
+import { assertTicketStartAllowed, ticketBuildPhaseOpen } from './epic-readiness.js';
 import { assertNoCrossEpicTicketLinks } from './readiness.js';
 import { unclaimedParentEpics } from './parent-claims.js';
 import { pickUpPlanningRequest } from './epic-planning.js';
@@ -104,8 +100,7 @@ import {
   recordExit,
 } from './exit-reports.js';
 import { addReportedBranch } from './radar.js';
-import { applyTransitions } from './workflow/transitions.js';
-import { legacyStatusWrite } from './workflow/legacy-status-write.js';
+import { applyTransitions, manualStatusMove } from './workflow/transitions.js';
 import {
   producerHold,
   namesCoordinator,
@@ -257,7 +252,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     to: string,
     why: string,
   ) {
-    legacyStatusWrite(w, itemId, to);
+    manualStatusMove(w, itemId, to);
     w.event({
       type: 'item.status_changed',
       summary: `${itemId} moved from ${from} to ${to}: ${why}`,
@@ -299,9 +294,23 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       objects: [{ kind: 'run', id: run.id }],
     });
     if (item.status === 'progress' && !hold) {
-      if (deps.config.engineWrites.includes('build'))
+      if (item.type === 'Epic' && deps.config.engineWrites.length > 0)
         applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
-      else moveItem(w, item.id, item.project_key, 'progress', 'ready', 'lease expired');
+      else if (deps.config.engineWrites.includes('build')) {
+        const inverse = manualStatusMove(w, item.id, 'ready');
+        w.event({
+          type: 'item.status_changed',
+          summary: `Workflow moved ${item.id} from progress to ready after its lease expired`,
+          item_id: item.id,
+          project_key: item.project_key,
+          data: {
+            status: { old: 'progress', new: 'ready' },
+            engine: true,
+            cause_event_seq: releasedSeq,
+          },
+          inverse: [inverse],
+        });
+      } else moveItem(w, item.id, item.project_key, 'progress', 'ready', 'lease expired');
     }
   }
 
@@ -961,8 +970,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
 
       // Decision 39: an unapproved change to an approved design pauses this item, at any claim.
       assertDesignCleared(w.db, item, 'claim');
-      if (item.epic_id && deps.config.engineWrites.includes('planning'))
-        assertTicketStartAllowed(w.db, item, deps.config, w.now);
+      if (item.epic_id) assertTicketStartAllowed(w.db, item, deps.config, w.now);
       const status = requireItem(w.db, item.id).status;
       const phaseBuild = ticketBuildPhaseOpen(w.db, item, deps.config, w.now);
       // Ticket work may begin while its epic remains unstarted. The first
@@ -995,8 +1003,6 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       if (item.epic_id) {
         // Keep the existing epic readiness gate first: a claimed Planning epic
         // still cannot start a child ticket.
-        if (!deps.config.engineWrites.includes('planning'))
-          assertTicketStartAllowed(w.db, item, deps.config, w.now);
         const parent = requireItem(w.db, item.epic_id);
         if (unclaimedParentEpics(w.db, [item.id]).has(item.id)) {
           throw new ToolError(
@@ -1097,18 +1103,13 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       // B41: the claim's branch (or its workspace's) joins the item's reported branches.
       addReportedBranch(w, item.id, input.branch ?? input.workspace?.branch);
       if (status === 'ready' && item.type !== 'Epic') {
-        if (deps.config.engineWrites.includes('build'))
-          applyTransitions(
-            w,
-            item.epic_id ? [item.epic_id, item.id] : [item.id],
-            { event_seq: claimSeq },
-            w.now,
-            deps.config,
-          );
-        else {
-          startEpicForTicket(w, item, windows());
-          moveItem(w, item.id, item.project_key, 'ready', 'progress', `claimed by ${who}`);
-        }
+        applyTransitions(
+          w,
+          item.epic_id ? [item.epic_id, item.id] : [item.id],
+          { event_seq: claimSeq },
+          w.now,
+          deps.config,
+        );
       } else w.update('items', item.id, {});
       // Decision 30: the installed docket-check report, stored on the run in this
       // write; it raises or updates drift against its install's manifest.
@@ -1193,9 +1194,19 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       }
       if (handoff) w.update('items', item.id, {});
       else if (item.status === 'progress') {
-        if (deps.config.engineWrites.includes('build'))
+        if (item.type === 'Epic' && deps.config.engineWrites.length > 0)
           applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
-        else moveItem(w, item.id, item.project_key, 'progress', 'ready', 'lead released');
+        else if (deps.config.engineWrites.includes('build')) {
+          const inverse = manualStatusMove(w, item.id, 'ready');
+          w.event({
+            type: 'item.status_changed',
+            summary: `${item.id} moved from progress to ready: lead released`,
+            item_id: item.id,
+            project_key: item.project_key,
+            data: { status: { old: 'progress', new: 'ready' }, run_id: run.id },
+            inverse: [inverse],
+          });
+        } else moveItem(w, item.id, item.project_key, 'progress', 'ready', 'lead released');
       } else w.update('items', item.id, {});
       return summary(w, item.id);
     },
@@ -1218,7 +1229,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         );
       }
       if (item.status === 'progress') {
-        const inverse = legacyStatusWrite(w, item.id, 'ready', {
+        const inverse = manualStatusMove(w, item.id, 'ready', {
           ...(deps.config.engineWrites.includes('build')
             ? { status_pin: 'ready', status_pin_at: w.now, status_pin_by: 'owner' }
             : {}),
@@ -1294,7 +1305,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         });
       if (lead) expire(w, lead, { toReady: true });
       if (!lead || buildWriter) {
-        const inverse = legacyStatusWrite(w, item.id, 'ready', {
+        const inverse = manualStatusMove(w, item.id, 'ready', {
           ...(!lead && buildWriter
             ? { status_pin: 'ready', status_pin_at: w.now, status_pin_by: 'owner' }
             : {}),
@@ -1872,8 +1883,20 @@ export function createRunsService(deps: ServiceDeps): RunsService {
             data: { run_id: run.id, end_reason: 'producer_hold_expired' },
             objects: [{ kind: 'run', id: run.id }],
           });
-          const { moved } = applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
-          if (moved.some((move) => move.to === 'ready')) returned.push(item.id);
+          const inverse = manualStatusMove(w, item.id, 'ready');
+          w.event({
+            type: 'item.status_changed',
+            summary: `Workflow moved ${item.id} from progress to ready after its producer hold expired`,
+            item_id: item.id,
+            project_key: item.project_key,
+            data: {
+              status: { old: 'progress', new: 'ready' },
+              engine: true,
+              cause_event_seq: seq,
+            },
+            inverse: [inverse],
+          });
+          returned.push(item.id);
         } else {
           moveItem(
             w,

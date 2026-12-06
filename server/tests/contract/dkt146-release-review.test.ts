@@ -11,7 +11,7 @@ afterEach(async () => {
 
 describe('DKT-146 Release review is reason based', () => {
   it('creates and closes a Release with no declared human review item over MCP', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const epic = (
       expectOk(
         await h.call('create_item', {
@@ -46,6 +46,7 @@ describe('DKT-146 Release review is reason based', () => {
     expectOk(await h.call('declare_shared_changes', { id: release, none: true }));
     const run_id = expectOk(await h.call('claim_lead', { id: release })).structured
       .run_id as string;
+    expectOk(await h.call('set_status', { id: release, status: 'progress', run_id }));
     const closed = expectOk(
       await h.call('set_status', {
         id: release,

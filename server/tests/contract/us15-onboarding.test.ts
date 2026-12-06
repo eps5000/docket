@@ -24,13 +24,7 @@ import { TOOL_NAMES } from '@docket/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { readContext } from '../../src/domain/contracts.js';
 import { syncBundledFiles } from '../../src/jobs/bundled.js';
-import {
-  ORIGIN,
-  PROTECTED_MODE,
-  allowAgentReady,
-  parseSetCookies,
-  readinessPass,
-} from '../integration/harness.js';
+import { ORIGIN, PROTECTED_MODE, parseSetCookies, readinessPass } from '../integration/harness.js';
 import {
   bundledGuide,
   expectConflict,
@@ -53,7 +47,7 @@ afterEach(async () => {
 type S = Record<string, unknown>;
 
 async function start(env?: Record<string, string>): Promise<ContractHarness> {
-  h = await startHarness({ env });
+  h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '', ...env } });
   syncBundledFiles(h.server.runtime);
   return h;
 }
@@ -425,15 +419,8 @@ describe('finish_onboarding and the owner review', () => {
       await h!.call('finish_onboarding', { session_id, summary: 'Again.' }),
     );
     expect((again.current as S).state).toBe('ready_for_review');
-    // After the session, Ready is the normal rule again: with no notes only the owner readies
-    // (DKT-60 FR-303); with Ready authority producer, the agent may, once its shared changes
-    // are declared (decision 36) and someone else's readiness check passed (FR-304).
+    // Epic members use the epic's planning gate; standalone tickets use Ready authority.
     expectOk(await h!.call('declare_shared_changes', { id: task.id, none: true }));
-    expectToolError(
-      await h!.call('set_status', { id: task.id, status: 'ready' }),
-      'ready_owner_only',
-    );
-    allowAgentReady(h!.server.runtime, 'GF');
     readinessPass(h!.server.runtime, task.id);
     expectOk(await h!.call('set_status', { id: task.id, status: 'ready' }));
     expect(tagOfLast('item.status_changed')).toBeUndefined();
@@ -594,7 +581,7 @@ describe('the guide is an agent file (guide:onboarding; FR-137)', () => {
   });
 
   it('a guide that is not loaded is unavailable, with what to do', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const r = await h.call('onboard_project', { key: 'GF', name: 'Gameflow' });
     expect(textOf(r)).toBe(
       'unavailable: The onboarding guide is not loaded yet; it loads when Docket starts. Ask the owner to restart Docket.',

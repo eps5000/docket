@@ -38,6 +38,7 @@ import {
   useSeededContainer,
 } from './fixtures/index';
 import type { McpAgent } from './fixtures/mcp';
+import { ownerReady } from './fixtures/owner';
 
 useSeededContainer();
 
@@ -143,6 +144,7 @@ test.describe.serial('US11 recovery', () => {
   test('Work left in a worktree goes to its coordinator; Safe to discard explains itself, and Undo brings it back', async ({
     ownerPage: page,
   }) => {
+    await ownerReady('DOC-5');
     const session_id = (await ok(agent, 'whoami', {})).structured.session_id as string;
     expect(session_id).toMatch(/^[A-Za-z0-9_-]+$/);
     const claim = await ok(agent, 'claim_lead', {

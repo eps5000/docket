@@ -8,7 +8,7 @@
  * - **Postmortem:** one structured record per epic, written by the producer in
  *   the Release run (`update_item { id: <epic>, postmortem }`): up to 5
  *   lessons and an answer for every `planning_miss` ticket. The Release gate
- *   `postmortem_incomplete` holds the Release until it is set and complete.
+ *   Postmortem work continues after Done as a workflow follow-up.
  *
  * Every list agents choose from carries "use when" and "don't use when"
  * (fix 16), so the skills, the server's refusals and the epic page say the

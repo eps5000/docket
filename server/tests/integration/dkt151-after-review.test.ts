@@ -14,7 +14,7 @@ import { decide, packetArgs } from '../us3-helpers.js';
 
 let d: Domain;
 beforeEach(() => {
-  d = startDomain({ seed: false });
+  d = startDomain({ env: { DOCKET_ENGINE_WRITES: '' }, seed: false });
   addProject(d, 'TST');
 });
 afterEach(() => d.cleanup());

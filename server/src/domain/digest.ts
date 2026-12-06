@@ -36,7 +36,6 @@ import { openPartialExits } from './exit-reports.js';
 import { projectNeedsShaping } from './shaping.js';
 import { midflightByEpic } from './midflight.js';
 import { planningRequestedRows } from './epic-planning.js';
-import { planningSubstatusOf } from './epic-planning.js';
 import { parseJson } from './recovery-model.js';
 import { digestWorkflowLines } from './default-notices.js';
 import { workflowProblemProject } from './problems.js';
@@ -704,17 +703,11 @@ export function createDigestService(deps: ServiceDeps): DigestService {
         ...ready.slice(0, DIGEST_CAPS.ready).map((x) => x.id),
         ...blocked.slice(0, DIGEST_CAPS.blocked).map(({ x }) => x.id),
         ...runs.slice(0, DIGEST_CAPS.runs).map((x) => x.item_id),
-        ...planningStages.slice(0, DIGEST_CAPS.planning_substatus).map((x) => x.id),
+        ...planningStages.slice(0, 3).map((x) => x.id),
       ];
       const uniqueVisible = [...new Set(visibleIds)];
       const workflowDb = workflowPageDb(r.db);
       primePlanningApprovalPage(workflowDb, uniqueVisible);
-      const planningSubstatusRows = planningStages
-        .slice(0, DIGEST_CAPS.planning_substatus)
-        .flatMap((epic) => {
-          const status = planningSubstatusOf(workflowDb, { id: epic.id, status: 'planning' });
-          return status ? [{ id: epic.id, ...status }] : [];
-        });
       const workflowSnapshots = pageTicketFacts(r.db, uniqueVisible);
       const tokenSeqs = stateSeqs(r.db, uniqueVisible);
       const workflowDefinition = definitionFor(workflowDb, input.project);
@@ -738,9 +731,6 @@ export function createDigestService(deps: ServiceDeps): DigestService {
           : {}),
         ...(planning.length > 0
           ? { planning_requested: section(planning, DIGEST_CAPS.planning_requested) }
-          : {}),
-        ...(planningStages.length > 0
-          ? { planning_substatus: { total: planningStages.length, rows: planningSubstatusRows } }
           : {}),
         workflow_state: {
           total: uniqueVisible.length,

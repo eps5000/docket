@@ -29,6 +29,7 @@ export interface WorkflowDefinition {
   id: 'docket-default';
   version: number;
   epic: StepDef<EpicSubstatus>[];
+  release: StepDef<EpicSubstatus>[];
   ticket: StepDef<TicketSubstatus>[];
   standalone: StepDef<TicketSubstatus>[];
   switches: {
@@ -42,10 +43,23 @@ const all = (...facts: FactExpr[]): FactExpr => ({ all: facts });
 const any = (...facts: FactExpr[]): FactExpr => ({ any: facts });
 const not = (fact: FactExpr): FactExpr => ({ not: fact });
 const always = all();
-const releaseClear = all(
+export const RELEASE_DIRECT_CLEAR = all(
+  'open_bugs_none',
+  'midflight_reasons_set',
+  'release_unsettled_none',
+  'release_review_checklist_complete',
+);
+export const RELEASE_ENTRY_CLEAR = all('all_build_tickets_done', RELEASE_DIRECT_CLEAR);
+export const RELEASE_CLEAR = all(
+  RELEASE_ENTRY_CLEAR,
   not('owner_scope_findings_open'),
   not('owner_bug_findings_open'),
   not('owner_bug_findings_since_packet'),
+);
+const planningExited = any(
+  'grandfathered',
+  'epic_past_planning',
+  all('approval_current', 'verifier_pass_current'),
 );
 
 /**
@@ -55,7 +69,7 @@ const releaseClear = all(
  */
 export const DOCKET_DEFAULT: WorkflowDefinition = {
   id: 'docket-default',
-  version: 2,
+  version: 4,
   switches: { review_env: 'docket-dev', promote_command: null, smoke_command: null },
   epic: [
     {
@@ -83,24 +97,28 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'released',
       status: 'done',
       phase: 'closed',
-      when: any(
-        all(
-          releaseClear,
-          not('promote_failed'),
-          not('owner_question_open'),
-          not('terminal_cleanup_pending'),
-          'smoke_passed',
-          'postmortem_recorded',
-          'resources_cleared',
-          'open_bugs_none',
-          'midflight_reasons_set',
-        ),
-        all(
-          'grandfathered',
-          'item_done',
-          not('owner_question_open'),
-          not('terminal_cleanup_pending'),
-          'open_bugs_none',
+      when: all(
+        planningExited,
+        any(
+          all(
+            RELEASE_CLEAR,
+            not('promote_failed'),
+            not('owner_question_open'),
+            not('terminal_cleanup_pending'),
+            'smoke_passed',
+            'postmortem_recorded',
+            'resources_cleared',
+            'release_checklist_complete',
+            'open_bugs_none',
+            'midflight_reasons_set',
+          ),
+          all(
+            'grandfathered',
+            'item_done',
+            not('owner_question_open'),
+            not('terminal_cleanup_pending'),
+            'open_bugs_none',
+          ),
         ),
       ),
       next_owner: null,
@@ -111,11 +129,13 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       status: 'done',
       phase: 'closed',
       when: all(
-        releaseClear,
+        planningExited,
+        RELEASE_CLEAR,
         not('promote_failed'),
         'smoke_passed',
         'open_bugs_none',
         'midflight_reasons_set',
+        'release_checklist_complete',
       ),
       next_owner: { if: 'owner_question_open', then: 'owner', else: 'producer' },
       blocking: {
@@ -131,7 +151,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'promote_failed',
       status: 'review',
       phase: 'release',
-      when: all(releaseClear, 'promote_failed'),
+      when: all(planningExited, RELEASE_CLEAR, 'promote_failed'),
       next_owner: 'producer',
       blocking: { present: ['promote_failed'] },
       next_action: 'Resolve the promote failure for {id} and rerun promotion',
@@ -140,7 +160,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'promoting',
       status: 'review',
       phase: 'release',
-      when: all(releaseClear, 'owner_accepted'),
+      when: all(planningExited, RELEASE_CLEAR, 'owner_accepted'),
       next_owner: 'promote_runner',
       next_action: 'Promote {id} and run smoke checks',
     },
@@ -149,6 +169,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       status: 'review',
       phase: 'release',
       when: all(
+        planningExited,
         not('owner_scope_findings_open'),
         any('owner_bug_findings_open', 'owner_bug_findings_since_packet'),
       ),
@@ -164,7 +185,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'owner_review',
       status: 'review',
       phase: 'release',
-      when: all(releaseClear, 'release_packet_sent'),
+      when: all(planningExited, RELEASE_CLEAR, 'release_packet_sent'),
       next_owner: 'owner',
       next_action: 'Test and accept or return findings on {id}',
     },
@@ -172,7 +193,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'release_checks',
       status: 'progress',
       phase: 'release',
-      when: all(releaseClear, 'all_build_tickets_done'),
+      when: all(planningExited, RELEASE_CLEAR, 'all_build_tickets_done'),
       next_owner: 'producer',
       next_action: 'Check integrated journeys and send the release packet for {id}',
     },
@@ -180,7 +201,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'building',
       status: 'progress',
       phase: 'build',
-      when: any('any_build_ticket_claimed', 'owner_scope_findings_open'),
+      when: all(planningExited, any('any_build_ticket_claimed', 'owner_scope_findings_open')),
       next_owner: 'implementer',
       blocking: {
         present: ['owner_scope_findings_open'],
@@ -197,10 +218,18 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       next_action: 'Dispatch a claimable Build ticket for {id}',
     },
     {
+      substatus: 'awaiting_approval',
+      status: 'planning',
+      phase: 'planning',
+      when: all('legacy_planning_cohort', 'verifier_pass_current'),
+      next_owner: 'owner',
+      next_action: 'Review the existing planning verification for {id}',
+    },
+    {
       substatus: 'verify',
       status: 'planning',
       phase: 'planning',
-      when: all('all_tickets_shaped', 'approval_current'),
+      when: all('all_tickets_shaped', any('approval_current', 'legacy_planning_cohort')),
       next_owner: 'verifier',
       next_action: 'Verify every Build ticket for {id} against the approved set',
     },
@@ -224,7 +253,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'shaping',
       status: 'planning',
       phase: 'planning',
-      when: 'owner_outcomes_confirmed',
+      when: any('owner_outcomes_confirmed', 'legacy_planning_cohort'),
       next_owner: { if: 'owner_question_open', then: 'owner', else: 'planner' },
       next_action: 'Resolve questions and prepare the spec, plan and prototype for {id}',
     },
@@ -253,6 +282,56 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       next_action: 'Start planning {id} when you want it shaped',
     },
   ],
+  release: [
+    {
+      substatus: 'canceled',
+      status: 'canceled',
+      phase: 'closed',
+      when: 'item_canceled',
+      next_owner: null,
+      next_action: null,
+    },
+    {
+      substatus: 'released',
+      status: 'done',
+      phase: 'release',
+      when: all('item_done', 'postmortem_recorded', 'resources_cleared', 'open_bugs_none'),
+      next_owner: null,
+      next_action: null,
+    },
+    {
+      substatus: 'postmortem_pending',
+      status: 'done',
+      phase: 'release',
+      when: 'item_done',
+      next_owner: 'producer',
+      next_action: 'Record the postmortem and clear remaining resources for {id}',
+    },
+    {
+      substatus: 'owner_review',
+      status: 'review',
+      phase: 'release',
+      when: 'release_ticket_review',
+      next_owner: 'owner',
+      next_action: 'Review the Release packet for {id}',
+    },
+    {
+      substatus: 'release_checks',
+      status: 'progress',
+      phase: 'release',
+      when: 'release_ticket_progress',
+      next_owner: 'producer',
+      next_action: 'Complete Release checks for {id}',
+    },
+    {
+      substatus: 'release_checks',
+      status: 'ready',
+      phase: 'release',
+      when: always,
+      next_owner: 'producer',
+      next_action: 'Claim and complete Release checks for {id}',
+    },
+  ],
   ticket: [
     {
       substatus: 'canceled',
@@ -271,15 +350,6 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
         'agent_checks_evidenced',
         'no_undecided_human_review',
         any(not('checkpoint_named'), 'checkpoint_decided'),
-        any(
-          not('legacy_release_ticket'),
-          all(
-            'open_bugs_none',
-            'midflight_reasons_set',
-            'resources_cleared',
-            'postmortem_recorded',
-          ),
-        ),
       ),
       next_owner: null,
       next_action: null,
@@ -322,7 +392,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'working',
       status: 'progress',
       phase: 'build',
-      when: 'lead_active',
+      when: any('lead_active', 'work_in_progress'),
       next_owner: 'implementer',
       blocking: { missing: ['pr_open'] },
       next_action: 'Build and verify {id}',
@@ -331,7 +401,12 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'waiting_on_dependency',
       status: 'ready',
       phase: 'build',
-      when: all('epic_build_open', any(not('added_mid_flight'), 'scope_passed'), 'blocker_open'),
+      when: all(
+        'epic_build_open',
+        'known_gaps_cleared',
+        any(not('added_mid_flight'), 'scope_passed'),
+        'blocker_open',
+      ),
       next_owner: { from: 'blocker' },
       blocking: { present: ['blocker_open'] },
       next_action: 'Wait for {blocking} before claiming {id}',
@@ -342,6 +417,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'build',
       when: all(
         'epic_build_open',
+        'known_gaps_cleared',
         any(not('added_mid_flight'), 'scope_passed'),
         not('blocker_open'),
       ),
@@ -450,7 +526,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'working',
       status: 'progress',
       phase: 'build',
-      when: 'lead_active',
+      when: any('lead_active', 'work_in_progress'),
       next_owner: 'implementer',
       blocking: { missing: ['pr_open'] },
       next_action: 'Build and verify {id}',

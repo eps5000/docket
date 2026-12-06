@@ -314,11 +314,6 @@ function PlanningBody({ data, planning }: { data: ItemDetailResponse; planning: 
         </p>
       )}
       <h4 className="epicplan-h">Planning steps</h4>
-      {!data.item.workflow_state && planning.planning_substatus && (
-        <p className="src" data-planning-substatus="">
-          Next: {planning.planning_substatus.next_owner} · {planning.planning_substatus.next_action}
-        </p>
-      )}
       <p className="src">Clarify ⇄ Explore / prototype ⇄ Spec + plan</p>
       <ol className="epicplan-steps" data-planning-steps="">
         {steps.map((s) => (

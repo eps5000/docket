@@ -6,7 +6,7 @@ import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
-  h = await startHarness();
+  h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
 });
 afterEach(() => h.close());
 

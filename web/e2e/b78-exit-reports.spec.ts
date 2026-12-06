@@ -24,7 +24,7 @@ import {
   test,
   useSeededContainer,
 } from './fixtures/index';
-import { ownerReady } from './fixtures/owner';
+import { ownerClearStatusPin, ownerReady } from './fixtures/owner';
 import type { McpAgent } from './fixtures/mcp';
 
 useSeededContainer();
@@ -78,6 +78,7 @@ const ready = async (title: string, acceptance: string[]) => {
   const id = (out.item as { id: string }).id;
   await ok('declare_shared_changes', { id, none: true });
   await ownerReady(id); // DKT-60 FR-303: the seed has no Workflow notes, so the owner readies it.
+  await ownerClearStatusPin(id);
   return id;
 };
 

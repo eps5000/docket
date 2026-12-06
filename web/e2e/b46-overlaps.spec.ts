@@ -25,7 +25,7 @@ import {
   unlock,
   useSeededContainer,
 } from './fixtures/index';
-import { ownerReady } from './fixtures/owner';
+import { ownerClearStatusPin, ownerReady } from './fixtures/owner';
 import { hostFolder, hostGit, hostGitPass } from './fixtures/host-git';
 import type { McpAgent } from './fixtures/mcp';
 
@@ -103,6 +103,7 @@ async function readyItem(title: string, changes: Record<string, unknown>[], part
     ...(parts ? { new_parts: parts.map((key) => ({ key })) } : {}),
   });
   await ownerReady(id); // DKT-60 FR-303: the seed has no Workflow notes, so the owner readies it.
+  await ownerClearStatusPin(id);
   return id;
 }
 

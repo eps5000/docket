@@ -18,7 +18,7 @@ let claude: Actor;
 let codex: Actor;
 
 beforeEach(() => {
-  d = startDomain();
+  d = startDomain({ env: { DOCKET_ENGINE_WRITES: '' } });
   claude = d.agent('claude', { label: 'orca-w3' });
   codex = d.agent('codex', { label: 'orca-w1' });
 });
@@ -44,9 +44,9 @@ function claim(id: string, actor: Actor = claude) {
 }
 
 describe('claim_lead', () => {
-  it('moves a Ready item to In progress and opens a lead run with a lease (now + LEASE)', () => {
+  it('opens a lead run with a lease and leaves the status until a manual move', () => {
     const out = claim('RCP-17');
-    expect(out.item.status).toBe('progress');
+    expect(out.item.status).toBe('ready');
     expect(out.run_id).toMatch(/^run_/);
     expect(out.lease_expires_at).toBe(
       new Date(d.clock.now().getTime() + minutes(60)).toISOString(),
@@ -268,6 +268,9 @@ describe('release and finish', () => {
 
   it('finish_run releases the claim but leaves the status: the item is resumable', () => {
     const { run_id } = claim('RCP-17');
+    d.write({ ...claude, run_id }, (w, s) =>
+      s.items.setStatus(w, { id: 'RCP-17', status: 'progress' }),
+    );
     const out = d.write({ ...claude, run_id }, (w, s) =>
       s.runs.finish(w, {
         run_id,

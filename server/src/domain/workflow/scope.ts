@@ -6,7 +6,7 @@ import type { ServiceDeps } from '../contracts.js';
 import { applyTransitions } from './transitions.js';
 import { onItemClosed } from '../shared-changes.js';
 import { parseQuestionForm } from '../question-form.js';
-import { legacyStatusWrite } from './legacy-status-write.js';
+import { manualStatusMove } from './transitions.js';
 
 /** A failed letter/spirit check has one current epic question, never one per retry. */
 export function openScopeQuestion(w: WriteContext, ticketId: string, reasons: ScopeReason[]): void {
@@ -295,7 +295,7 @@ export function onScopeAnswer(
       ? { epic_id: null, status: 'inbox' }
       : { status: 'canceled', closed_by: 'owner', closed_at: w.now };
   const { status, ...otherFields } = set;
-  const moved = legacyStatusWrite(w, ticketId, status, otherFields);
+  const moved = manualStatusMove(w, ticketId, status, otherFields);
   w.event({
     type: 'item.status_changed',
     summary:

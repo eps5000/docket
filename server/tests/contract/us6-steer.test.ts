@@ -102,7 +102,7 @@ const forYou = (body: S) =>
 
 describe('flow §7.5: question round trip', () => {
   it('runs end to end: ask, needs input, the owner answers, get_item delivers the answer once', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const owner = await ownerApi();
     const codex = h.b;
     const runId = leadRunId('DOC-4');
@@ -210,7 +210,7 @@ describe('flow §7.5: question round trip', () => {
   });
 
   it("undoing an answer works until the agent reads it; after that it's refused with conflict", async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const owner = await ownerApi();
     const claimed = await step('claim_lead', { id: 'RCP-17', agent_label: 'orca-w3' });
     const runId = claimed.structured.run_id as string;
@@ -246,7 +246,7 @@ describe('flow §7.5: question round trip', () => {
   });
 
   it('a lead that asks goes to needs input, and back to open when get_item delivers the answer', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const owner = await ownerApi();
     const claimed = await step('claim_lead', { id: 'RCP-17', agent_label: 'orca-w3' });
     const runId = claimed.structured.run_id as string;
@@ -271,7 +271,7 @@ describe('flow §7.5: question round trip', () => {
   });
 
   it('asking again while an answer is unread gets validation; after get_item delivers it, asking works', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const owner = await ownerApi();
     const claimed = await step('claim_lead', { id: 'RCP-17', agent_label: 'orca-w3' });
     const runId = claimed.structured.run_id as string;
@@ -313,7 +313,7 @@ describe('flow §7.5: question round trip', () => {
 
 describe('owner notes (MCP_SPEC §10 test 8)', () => {
   it('a note is delivered once by get_item, never by summary or get_context', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const owner = await ownerApi();
     const added = await owner('POST', '/api/items/RCP-14/notes', {
       text: 'Use the metric units table for the export.',
@@ -339,7 +339,7 @@ describe('owner notes (MCP_SPEC §10 test 8)', () => {
 
 describe('the owner releases a stale claim (§5.3; MCP_SPEC §6, §8)', () => {
   it('the old run_id gets conflict with the current state; the item is Ready and claimable', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     // The seeded parent has no Release; this test is about the child claim's recovery.
     sql().prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-2'").run();
     const owner = await ownerApi();
@@ -390,7 +390,7 @@ describe('the owner releases a stale claim (§5.3; MCP_SPEC §6, §8)', () => {
   });
 
   it('undo restores the status, not the run', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const owner = await ownerApi();
     const oldRun = leadRunId('RCP-15');
     const released = await owner('POST', '/api/items/RCP-15/release', {});
@@ -407,9 +407,10 @@ describe('the owner releases a stale claim (§5.3; MCP_SPEC §6, §8)', () => {
 
 describe('Return to Ready after a failed run', () => {
   it('the item is unclaimed and startable again', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const owner = await ownerApi();
     const { structured } = await step('claim_lead', { id: 'RCP-17' });
+    await step('set_status', { id: 'RCP-17', run_id: structured.run_id, status: 'progress' });
     await step('finish_run', {
       run_id: structured.run_id,
       result: 'failed',
@@ -427,7 +428,7 @@ describe('Return to Ready after a failed run', () => {
 
 describe('the owner’s checklist entries (§5.5; MCP_SPEC §3.3)', () => {
   it('agents keep owner-added steps and checks through patch and replace, and get forbidden on them', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const owner = await ownerApi();
     const runId = leadRunId('RCP-14');
     const step0 = await owner('POST', '/api/items/RCP-14/work', {

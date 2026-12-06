@@ -535,10 +535,10 @@ describe('DKT-260 planning writer', () => {
           .get(tickets[0]) as { n: number }
       ).n,
     ).toBe(1);
-    // The first claim starts the epic. Its other approved Build tickets remain
-    // claimable even though the epic's stored status is now In progress.
+    // With only Planning writes enabled, a Build claim stays Ready until the
+    // Build writer is enabled. Other approved tickets remain claimable.
     expect(db().prepare('SELECT status FROM items WHERE id = ?').get(epic)).toMatchObject({
-      status: 'progress',
+      status: 'ready',
     });
     for (const id of tickets.slice(1))
       expectOk(await h.call('claim_lead', { id, agent_label: `builder-${id}` }, h.b));
@@ -559,11 +559,9 @@ describe('DKT-260 planning writer', () => {
       ).structured.item as { id: string }
     ).id;
     expect(evaluate(h.server.runtime.db, late, h.server.runtime.clock().toISOString()).phase).toBe(
-      'inbox',
+      'build',
     );
-    expect(
-      (await h.call('claim_lead', { id: late, agent_label: 'too-early' }, h.b)).structuredContent,
-    ).toMatchObject({ code: 'epic_not_ready' });
+    expectOk(await h.call('claim_lead', { id: late, agent_label: 'late-build' }, h.b));
   });
 
   it('admits a Build claim by open phase even if the stored ticket status still says Planning', async () => {

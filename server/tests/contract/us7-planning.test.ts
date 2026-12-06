@@ -325,8 +325,26 @@ describe('the owner’s planning routes', () => {
     for (const id of ['RCP-23', 'RCP-27']) {
       expect((await owner('PUT', `/api/items/${id}/shared`, { none: true })).status).toBe(200);
     }
+    // The engine readies those epic tickets. Standalone tickets still use the
+    // owner's Ready move, so the label action has a current Planning cohort.
+    const batch: string[] = [];
+    for (const title of ['Standalone label move A', 'Standalone label move B']) {
+      const created = expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Task',
+          title,
+          status: 'planning',
+          outcome_md: 'Complete the labelled task.',
+          acceptance: ['The labelled task is complete.'],
+          shared: 'none',
+          labels: ['ui-refresh'],
+        }),
+      );
+      batch.push((created.structured.item as { id: string }).id);
+    }
     const move = await owner('POST', '/api/labels/RCP/ui-refresh/move-to-ready');
-    expect(move.body).toMatchObject({ moved: ['RCP-23', 'RCP-27'] });
+    expect(move.body).toMatchObject({ moved: batch });
     const unknown = await owner('GET', '/api/labels/RCP/nope');
     expect(unknown.status).toBe(404);
   });

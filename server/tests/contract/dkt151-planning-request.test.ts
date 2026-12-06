@@ -22,7 +22,7 @@ type J = Record<string, any>; // eslint-disable-line @typescript-eslint/no-expli
 
 let h: ContractHarness;
 beforeEach(async () => {
-  h = await startHarness();
+  h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
 });
 afterEach(() => h.close());
 

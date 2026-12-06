@@ -31,6 +31,7 @@ import {
   useSeededContainer,
 } from './fixtures/index';
 import type { McpAgent } from './fixtures/mcp';
+import { ownerStatus } from './fixtures/owner';
 
 useSeededContainer();
 
@@ -205,6 +206,11 @@ test.describe('the label page', () => {
     for (const id of ['RCP-23', 'RCP-27']) {
       await ok(codex, 'declare_shared_changes', { id, none: true });
     }
+    // Declaration auto-readies these shaped standalone tickets under the
+    // engine; put them in Planning to exercise the owner's label bulk move.
+    await ownerStatus('planning', 'RCP-23', 'RCP-27');
+    await page.reload();
+    await expect(move).toBeVisible();
     await move.click();
     await expect(toast(page, 'Moved 2 items with #ui-refresh to Ready.')).toBeVisible();
     await expect(move).toHaveCount(0);
