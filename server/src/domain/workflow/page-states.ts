@@ -3,7 +3,7 @@ import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { requireItem } from '../model.js';
 import { definitionFor } from './definition-for.js';
-import { evaluate, workflowPageDb } from './engine.js';
+import { evaluate, evaluateFacts, workflowPageDb } from './engine.js';
 import { pageTicketFacts } from './facts.js';
 import { primePlanningApprovalPage } from './planning-approval.js';
 import { stateSeqs } from './token.js';
@@ -15,14 +15,10 @@ export function pageWorkflowStates(
   now: string,
   config: Config,
 ): Map<string, WorkflowState> {
-  const unique = [...new Set(ids)];
+  // Callers pass IDs from rows they just selected; no existence probe is
+  // needed before the batched fact query.
+  const existing = [...new Set(ids)];
   const states = new Map<string, WorkflowState>();
-  if (!unique.length) return states;
-  const existing = (
-    db.sqlite
-      .prepare('SELECT id FROM items WHERE id IN (SELECT value FROM json_each(?))')
-      .all(JSON.stringify(unique)) as { id: string }[]
-  ).map((row) => row.id);
   if (!existing.length) return states;
   const pageDb = workflowPageDb(db);
   primePlanningApprovalPage(pageDb, existing);
@@ -36,7 +32,17 @@ export function pageWorkflowStates(
   // every shaped ticket on the page. Other epics are evaluated once each.
   const parentIds = [
     ...new Set(
-      [...snapshots.values()].map((row) => row.item.epic_id).filter((id): id is string => !!id),
+      [...snapshots.values()]
+        .filter(
+          (row) =>
+            !!row.item.epic_id &&
+            evaluateFacts(row.item.id, row.item.type, row.item.status, row.facts, {
+              definition: definitionFor(pageDb, row.item.project_key),
+              epic: true,
+            }).substatus === 'shaped',
+        )
+        .map((row) => row.item.epic_id)
+        .filter((id): id is string => !!id),
     ),
   ];
   if (parentIds.length) {
