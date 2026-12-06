@@ -181,7 +181,7 @@ describe('DKT-272 Work projection budget', () => {
       );
       expect(work.items).toHaveLength(500);
       expect(spy.mock.calls.length).toBeGreaterThan(0);
-      expect(statements).toBeLessThanOrEqual(200);
+      expect(statements).toBeLessThanOrEqual(30);
       expect(plans.filter((detail) => /\bSCAN (?:items|events)\b/i.test(detail))).toEqual([]);
     } finally {
       spy.mockRestore();
@@ -219,7 +219,7 @@ describe('DKT-272 Work projection budget', () => {
       );
       expect(results.items).toHaveLength(50);
       expect(spy).toHaveBeenCalledOnce();
-      expect(statements).toBeLessThanOrEqual(200);
+      expect(statements).toBeLessThanOrEqual(160);
       const epicIds = new Set(
         results.items.filter((item) => item.type === 'Epic').map((item) => item.id),
       );
