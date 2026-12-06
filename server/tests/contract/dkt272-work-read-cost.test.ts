@@ -1,0 +1,270 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { readContext } from '../../src/domain/contracts.js';
+import { settledOf, type StoredExit } from '../../src/domain/exit-reports.js';
+import { evaluate } from '../../src/domain/workflow/engine.js';
+import * as pageStates from '../../src/domain/workflow/page-states.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { startHarness, type ContractHarness } from './harness.js';
+
+let h: ContractHarness;
+
+beforeAll(async () => {
+  h = await startHarness({ stress: true });
+  const sql = h.server.runtime.db.sqlite;
+  const now = h.server.runtime.clock().toISOString();
+  const current = (
+    sql
+      .prepare(
+        "SELECT count(*) AS n FROM items WHERE project_key = 'STR' AND type NOT IN ('Epic', 'Release') AND status <> 'canceled'",
+      )
+      .get() as { n: number }
+  ).n;
+  const insertItem = sql.prepare(
+    `INSERT INTO items (id, project_key, type, title, description_md, outcome_md,
+      status, priority, imported, version, created_at, updated_at)
+     VALUES (?, 'STR', 'Bug', 'Read-cost fixture', '', 'Bounded workflow projection',
+      'ready', 2, 0, 1, ?, ?)`,
+  );
+  sql.transaction(() => {
+    for (let n = current; n < 500; n++) insertItem.run(`STR-${1000 + n}`, now, now);
+  })();
+  const tickets = sql
+    .prepare(
+      "SELECT id FROM items WHERE project_key = 'STR' AND type NOT IN ('Epic', 'Release') AND status <> 'canceled' ORDER BY id",
+    )
+    .all() as { id: string }[];
+  const insertEpic = sql.prepare(
+    `INSERT INTO items (id, project_key, type, title, description_md, outcome_md,
+      status, priority, imported, version, created_at, updated_at)
+     VALUES (?, 'STR', 'Epic', 'Read-cost parent', '', 'Plan the work',
+      'planning', 2, 0, 1, ?, ?)`,
+  );
+  const shape = sql.prepare(
+    "UPDATE items SET status = 'planning', epic_id = ?, outcome_md = 'Bounded workflow projection', shared_none_at = ? WHERE id = ?",
+  );
+  const acceptance = sql.prepare(
+    "INSERT INTO acceptance_criteria (id, item_id, position, text, created_at, updated_at) VALUES (?, ?, 0, 'Prove the work', ?, ?)",
+  );
+  sql.transaction(() => {
+    for (let n = 0; n < 60; n++) insertEpic.run(`STR-${2000 + n}`, now, now);
+    for (let n = 0; n < 30; n++) {
+      sql
+        .prepare(
+          "INSERT INTO runs (id, item_id, client, is_lead, state, last_signal_at, last_signal_kind, created_at, updated_at) VALUES (?, ?, 'test', 1, 'finished', ?, 'report', ?, ?)",
+        )
+        .run(`dkt272_epic_run_${n}`, `STR-${2000 + n}`, now, now, now);
+      if (n % 6 === 0)
+        sql
+          .prepare(
+            "INSERT INTO questions (id, item_id, text, asked_by, created_at, updated_at) VALUES (?, ?, 'Owner decision?', 'test', ?, ?)",
+          )
+          .run(`dkt272_epic_question_${n}`, `STR-${2000 + n}`, now, now);
+    }
+    for (const [n, ticket] of tickets.entries()) {
+      shape.run(`STR-${2000 + (n % 60)}`, now, ticket.id);
+      acceptance.run(`dkt272_accept_${n}`, ticket.id, now, now);
+    }
+    for (let n = 0; n < tickets.length; n += 10) {
+      const id = tickets[n]!.id;
+      sql
+        .prepare(
+          "INSERT INTO runs (id, item_id, client, is_lead, state, last_signal_at, last_signal_kind, created_at, updated_at) VALUES (?, ?, 'test', 1, 'finished', ?, 'report', ?, ?)",
+        )
+        .run(`dkt272_run_${n}`, id, now, now, now);
+      sql
+        .prepare(
+          "INSERT INTO questions (id, item_id, text, asked_by, created_at, updated_at) VALUES (?, ?, 'Decision?', 'test', ?, ?)",
+        )
+        .run(`dkt272_question_${n}`, id, now, now);
+      const blocker = tickets[n + 1];
+      if (blocker)
+        sql
+          .prepare(
+            "INSERT INTO links (id, from_id, to_id, type, created_by, created_at, updated_at) VALUES (?, ?, ?, 'blocks', 'test', ?, ?)",
+          )
+          .run(`dkt272_block_${n}`, blocker.id, id, now, now);
+      const prId = `dkt272/repo#${n + 1}`;
+      sql
+        .prepare(
+          "INSERT INTO github_prs (id, repo, number, title, head_branch, state, ci, opened_at, remote_updated_at, created_at, updated_at) VALUES (?, 'dkt272/repo', ?, 'Fixture', 'fixture', 'open', 'pending', ?, ?, ?, ?)",
+        )
+        .run(prId, n + 1, now, now, now, now);
+      sql
+        .prepare(
+          "INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at) VALUES (?, ?, ?, 'primary', ?, ?)",
+        )
+        .run(`dkt272_pr_${n}`, prId, id, now, now);
+    }
+  })();
+  const events = (sql.prepare('SELECT count(*) AS n FROM events').get() as { n: number }).n;
+  const insertEvent = sql.prepare(
+    `INSERT INTO events (at, actor_kind, project_key, item_id, type, summary, data, mutation_id)
+     VALUES (?, 'agent', 'STR', 'STR-3', 'item.updated', 'Unrelated history',
+      '{"changed":{"effort":{"new":2}}}', ?)`,
+  );
+  sql.transaction(() => {
+    for (let n = events; n < 90_000; n++) insertEvent.run(now, `dkt272_history_${n}`);
+  })();
+});
+afterAll(() => h.close());
+
+describe('DKT-272 Work projection budget', () => {
+  it('projects a capped set when Work returns 500 tickets', () => {
+    const work = h.server.runtime.services.views.work(
+      readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()),
+      { scope: 'STR', layout: 'list' },
+    );
+    expect(work.items).toHaveLength(500);
+    expect(work.items.filter((item) => item.workflow_state)).toHaveLength(60);
+    expect(work.items[0]?.workflow_state?.next_owner).toBeDefined();
+    const now = h.server.runtime.clock().toISOString();
+    for (const row of work.items.slice(0, 60)) {
+      const expected = evaluate(h.server.runtime.db, row.id, now, {
+        config: h.server.runtime.config,
+      });
+      expect(row.workflow_state?.substatus).toBe(expected.substatus);
+      expect(row.workflow_state?.next_owner).toBe(expected.next_owner);
+      expect(row.workflow_state?.next_action).toBe(expected.next_action);
+    }
+  });
+
+  it('uses a fixed statement budget for the projected Work page', () => {
+    let statements = 0;
+    const plans: string[] = [];
+    const explained = new Set<string>();
+    const originalPage = pageStates.pageWorkflowStates;
+    const spy = vi
+      .spyOn(pageStates, 'pageWorkflowStates')
+      .mockImplementation((db, ids, now, config) => {
+        const sql = db.sqlite;
+        const original = sql.prepare.bind(sql);
+        const proxy = new Proxy(sql, {
+          get(target, property) {
+            if (property !== 'prepare') return Reflect.get(target, property);
+            return (query: string) => {
+              const statement = original(query);
+              return new Proxy(statement, {
+                get(inner, method) {
+                  if (method === 'get' || method === 'all')
+                    return (...args: unknown[]) => {
+                      statements++;
+                      if (/^\s*(SELECT|WITH)\b/i.test(query) && !explained.has(query)) {
+                        explained.add(query);
+                        plans.push(
+                          ...(
+                            original(`EXPLAIN QUERY PLAN ${query}`).all(...args) as {
+                              detail: string;
+                            }[]
+                          ).map((row) => row.detail),
+                        );
+                      }
+                      return Reflect.apply(inner[method], inner, args);
+                    };
+                  const value = Reflect.get(inner, method);
+                  return typeof value === 'function' ? value.bind(inner) : value;
+                },
+              });
+            };
+          },
+        });
+        return originalPage({ ...db, sqlite: proxy }, ids, now, config);
+      });
+    try {
+      const work = h.server.runtime.services.views.work(
+        readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()),
+        { scope: 'STR', layout: 'list' },
+      );
+      expect(work.items).toHaveLength(500);
+      expect(spy.mock.calls.length).toBeGreaterThan(0);
+      expect(statements).toBeLessThanOrEqual(200);
+      expect(plans.filter((detail) => /\bSCAN (?:items|events)\b/i.test(detail))).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('settles a partial exit without visiting its unrelated event history', () => {
+    const sql = h.server.runtime.db.sqlite;
+    let eventRows = 0;
+    let settlementQuery = '';
+    let settlementArgs: unknown[] = [];
+    const original = sql.prepare.bind(sql);
+    const proxy = new Proxy(sql, {
+      get(target, property) {
+        if (property !== 'prepare') return Reflect.get(target, property);
+        return (query: string) => {
+          const statement = original(query);
+          if (!/\bFROM events\b/i.test(query)) return statement;
+          return new Proxy(statement, {
+            get(inner, method) {
+              if (method === 'all')
+                return (...args: unknown[]) => {
+                  const rows = Reflect.apply(inner.all, inner, args) as unknown[];
+                  eventRows += rows.length;
+                  return rows;
+                };
+              if (method === 'get')
+                return (...args: unknown[]) => {
+                  settlementQuery = query;
+                  settlementArgs = args;
+                  return Reflect.apply(inner.get, inner, args);
+                };
+              const value = Reflect.get(inner, method);
+              return typeof value === 'function' ? value.bind(inner) : value;
+            },
+          });
+        };
+      },
+    });
+    const db = { ...h.server.runtime.db, sqlite: proxy };
+    const exit: StoredExit = {
+      outcome: 'partial',
+      left: [],
+      via: 'finish',
+      at: h.server.runtime.clock().toISOString(),
+      seq: 0,
+      ready_lines: true,
+    };
+    expect(settledOf(db, { id: 'dkt272_old_run', item_id: 'STR-3' }, exit)).toBeNull();
+    expect(eventRows).toBeLessThan(100);
+    const plans = sql.prepare(`EXPLAIN QUERY PLAN ${settlementQuery}`).all(...settlementArgs) as {
+      detail: string;
+    }[];
+    expect(plans.filter((row) => /\bSCAN (?:items|events)\b/i.test(row.detail))).toEqual([]);
+    expect(plans.some((row) => row.detail.includes('events_settle_accept'))).toBe(true);
+    const addHistory = sql.prepare(
+      `INSERT INTO events (at, actor_kind, project_key, item_id, type, summary, data, mutation_id)
+       VALUES (?, 'agent', 'STR', 'STR-3', 'item.updated', 'Unrelated history',
+       '{"changed":{"effort":{"new":2}}}', ?)`,
+    );
+    sql.transaction(() => {
+      for (let n = 0; n < 10_000; n++) addHistory.run(exit.at, `dkt272_more_${n}`);
+    })();
+    eventRows = 0;
+    expect(settledOf(db, { id: 'dkt272_old_run', item_id: 'STR-3' }, exit)).toBeNull();
+    expect(eventRows).toBeLessThan(100);
+    const insert = sql.prepare(
+      `INSERT INTO events (at, actor_kind, project_key, item_id, type, summary, data, mutation_id)
+       VALUES (?, 'agent', 'STR', 'STR-3', 'item.updated', 'Acceptance changed',
+       '{"changed":{"acceptance":{"new":"checked"}}}', ?)`,
+    );
+    insert.run(exit.at, 'dkt272_settles_acceptance');
+    expect(settledOf(db, { id: 'dkt272_old_run', item_id: 'STR-3' }, exit)?.how).toBe('moved');
+    const acceptanceSeq = (
+      sql
+        .prepare("SELECT seq FROM events WHERE mutation_id = 'dkt272_settles_acceptance'")
+        .get() as { seq: number }
+    ).seq;
+    sql
+      .prepare(
+        `INSERT INTO events (at, actor_kind, project_key, item_id, type, summary, data, mutation_id)
+      VALUES (?, 'agent', 'STR', 'STR-3', 'link.added', 'Blocked by another ticket',
+      '{"from":"STR-4"}', 'dkt272_settles_inbound_link')`,
+      )
+      .run(exit.at);
+    expect(
+      settledOf(db, { id: 'dkt272_old_run', item_id: 'STR-3' }, { ...exit, seq: acceptanceSeq })
+        ?.how,
+    ).toBe('linked');
+  });
+});

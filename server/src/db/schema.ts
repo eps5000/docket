@@ -2087,6 +2087,20 @@ export const events = sqliteTable(
     index('events_mutation').on(t.mutation_id),
     index('events_item').on(t.item_id, t.seq),
     index('events_item_type_seq').on(t.item_id, t.type, t.seq),
+    index('events_settle_accept')
+      .on(t.item_id, t.seq)
+      .where(sql`type = 'item.updated' AND json_extract(data, '$.changed.acceptance') IS NOT NULL`),
+    index('events_settle_link_from')
+      .on(sql`json_extract(data, '$.from')`, t.seq)
+      .where(sql`type = 'link.added'`),
+    index('events_settle_review')
+      .on(t.item_id, sql`json_extract(data, '$.settles_partial_exit')`, t.seq)
+      .where(sql`type = 'review.decided'`),
+    index('events_settle_closed')
+      .on(t.item_id, t.seq)
+      .where(
+        sql`type = 'item.status_changed' AND json_extract(data, '$.status.new') IN ('done', 'canceled')`,
+      ),
     index('events_ready_item_seq')
       .on(t.item_id, t.seq)
       .where(sql`type = 'item.status_changed' AND json_extract(data, '$.status.new') = 'ready'`),

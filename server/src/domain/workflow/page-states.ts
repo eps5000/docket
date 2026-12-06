@@ -30,6 +30,37 @@ export function pageWorkflowStates(
   const seqs = stateSeqs(db, existing);
   const definitions = new Map<string, ReturnType<typeof definitionFor>>();
   const ownerCache = new Map<string, WorkflowState['next_owner']>();
+  // Before an approval or legacy bridge, a Planning epic with no request
+  // selects `idea` or `clarify` from its lead claim. Resolve these common
+  // parent owners in one batch instead of repeating detailed epic reads for
+  // every shaped ticket on the page. Other epics are evaluated once each.
+  const parentIds = [
+    ...new Set(
+      [...snapshots.values()].map((row) => row.item.epic_id).filter((id): id is string => !!id),
+    ),
+  ];
+  if (parentIds.length) {
+    for (const row of pageDb.sqlite
+      .prepare(
+        `SELECT ep.id,
+           EXISTS (SELECT 1 FROM runs r WHERE r.item_id = ep.id AND r.is_lead = 1) AS lead_claimed,
+           EXISTS (SELECT 1 FROM questions q WHERE q.item_id = ep.id AND q.answered_at IS NULL
+             AND q.withdrawn_at IS NULL) AS owner_question_open
+         FROM items ep WHERE ep.id IN (SELECT value FROM json_each(?))
+         AND ep.type = 'Epic' AND ep.status = 'planning' AND ep.type_info IS NULL
+         AND NOT EXISTS (SELECT 1 FROM planning_approval_legacy_epics l WHERE l.epic_id = ep.id)
+         AND NOT EXISTS (SELECT 1 FROM planning_approvals a WHERE a.epic_id = ep.id)`,
+      )
+      .all(JSON.stringify(parentIds)) as {
+      id: string;
+      lead_claimed: number;
+      owner_question_open: number;
+    }[])
+      ownerCache.set(
+        row.id,
+        row.lead_claimed ? (row.owner_question_open ? 'owner' : 'planner') : 'owner',
+      );
+  }
   for (const id of existing) {
     const item = snapshots.get(id)?.item ?? requireItem(pageDb, id);
     let definition = definitions.get(item.project_key);
