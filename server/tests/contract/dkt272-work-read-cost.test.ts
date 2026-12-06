@@ -18,7 +18,7 @@ interface EventRead {
 
 /** VM instructions include index entries visited by aggregates that return one row. */
 function vmSteps(reads: EventRead[]): number {
-  const script = fileURLToPath(new URL('../helpers/sqlite-vm-steps.py', import.meta.url));
+  const script = fileURLToPath(new URL('./sqlite-vm-steps.py', import.meta.url));
   const python = process.platform === 'win32' ? 'python' : 'python3';
   const result = spawnSync(python, [script, h.server.runtime.db.path], {
     input: JSON.stringify(reads),
