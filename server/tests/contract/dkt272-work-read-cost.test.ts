@@ -34,6 +34,11 @@ function capturePreparedReads(sql: typeof h.server.runtime.db.sqlite): {
         const statement = original(query);
         let boundArgs: unknown[] | undefined;
         const statementProxy = new Proxy(statement, {
+          getOwnPropertyDescriptor(inner, property) {
+            if (property === 'database')
+              throw new Error(`Statement.database descriptor bypasses read-cost capture: ${query}`);
+            return Reflect.getOwnPropertyDescriptor(inner, property);
+          },
           get(inner, method) {
             if (typeof method === 'string' && EXEC_METHODS.has(method))
               return (...args: unknown[]) => {
@@ -510,6 +515,9 @@ describe('DKT-272 Work projection budget', () => {
         .database.prepare('SELECT count(*) FROM events WHERE item_id = ?')
         .get('STR-3'),
     ).toThrow('Statement.database bypasses read-cost capture: SELECT 1');
+    expect(() => Object.getOwnPropertyDescriptor(proxy.prepare('SELECT 1'), 'database')).toThrow(
+      'Statement.database descriptor bypasses read-cost capture: SELECT 1',
+    );
     expect(reads).toEqual([]);
   });
 
