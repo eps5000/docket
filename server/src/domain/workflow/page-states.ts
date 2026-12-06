@@ -91,10 +91,8 @@ export function primeParentOwnerPage(
            EXISTS (SELECT 1 FROM runs r WHERE r.item_id = ep.id AND r.is_lead = 1) AS lead_claimed,
            EXISTS (SELECT 1 FROM questions q WHERE q.item_id = ep.id AND q.answered_at IS NULL
              AND q.withdrawn_at IS NULL) AS owner_question_open
-         FROM items ep WHERE ep.id IN (SELECT value FROM json_each(?))
-         AND ep.type = 'Epic' AND ep.status = 'planning' AND ep.type_info IS NULL
-         AND NOT EXISTS (SELECT 1 FROM planning_approval_legacy_epics l WHERE l.epic_id = ep.id)
-         AND NOT EXISTS (SELECT 1 FROM planning_approvals a WHERE a.epic_id = ep.id)`,
+         FROM json_each(?) wanted JOIN items ep ON ep.id = wanted.value
+         WHERE ep.type = 'Epic' AND ep.status = 'planning' AND ep.type_info IS NULL`,
       )
       .all(JSON.stringify(simpleParents)) as {
       id: string;
