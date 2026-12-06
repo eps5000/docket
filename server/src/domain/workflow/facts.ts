@@ -27,6 +27,16 @@ import { cardGithubOf } from '../sync.js';
 import { planningApprovalFacts, usesLegacyPlanningBridge } from './planning-approval.js';
 
 export type FactSet = Record<FactName, boolean>;
+
+/** An owner review Bug is already an approved finding on its epic. */
+function ownerReviewBug(type: string, epicId: string | null, fromReview: string | null): boolean {
+  if (type !== 'Bug' || !epicId || !fromReview) return false;
+  try {
+    return (JSON.parse(fromReview) as { item_id?: string }).item_id === epicId;
+  } catch {
+    return false;
+  }
+}
 export interface FactOptions {
   config?: Config;
 }
@@ -300,16 +310,18 @@ export function pageTicketFacts(
         readiness?.result === 'pass' && readiness.note_event_seq > (row.last_shape_change_seq ?? 0)
       );
     const scope = scopeResults.get(row.id);
+    const reviewBug = ownerReviewBug(row.type, row.epic_id, row.from_review);
     facts.scope_passed =
-      facts.added_mid_flight &&
-      !!row.midflight_reason &&
-      shaped &&
-      readinessCurrent &&
-      (row.type === 'Bug' ||
-        !!(
-          (scope?.result === 'pass' || scope?.owner_choice === 'add') &&
-          scope.note_event_seq > (row.last_shape_change_seq ?? 0)
-        ));
+      reviewBug ||
+      (facts.added_mid_flight &&
+        !!row.midflight_reason &&
+        shaped &&
+        readinessCurrent &&
+        (row.type === 'Bug' ||
+          !!(
+            (scope?.result === 'pass' || scope?.owner_choice === 'add') &&
+            scope.note_event_seq > (row.last_shape_change_seq ?? 0)
+          )));
     facts.scope_failed =
       facts.added_mid_flight &&
       scope?.result === 'fail' &&
@@ -446,16 +458,22 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     const readinessCurrent =
       !needsReadiness ||
       !!(readiness?.result === 'pass' && readiness.note_event_seq > (shape?.seq ?? 0));
+    const reviewBug = ownerReviewBug(
+      item.type,
+      item.epic_id,
+      (item as ItemRow & { from_review?: string | null }).from_review ?? null,
+    );
     facts.scope_passed =
-      facts.added_mid_flight &&
-      !!reason &&
-      shaped &&
-      readinessCurrent &&
-      (item.type === 'Bug' ||
-        !!(
-          (scope?.result === 'pass' || scope?.owner_choice === 'add') &&
-          scope.note_event_seq > (shape?.seq ?? 0)
-        ));
+      reviewBug ||
+      (facts.added_mid_flight &&
+        !!reason &&
+        shaped &&
+        readinessCurrent &&
+        (item.type === 'Bug' ||
+          !!(
+            (scope?.result === 'pass' || scope?.owner_choice === 'add') &&
+            scope.note_event_seq > (shape?.seq ?? 0)
+          )));
     facts.scope_failed =
       facts.added_mid_flight &&
       scope?.result === 'fail' &&
