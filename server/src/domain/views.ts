@@ -2262,9 +2262,16 @@ export function createViewsService(
         }
       }
       const outside = summarize(ctx, rowsById(r.db, outsideIds));
+      // Work may return hundreds of cards, while its first render shows 60.
+      // Project a bounded page after filtering; later cards keep their ordinary
+      // Work data and get their full workflow state on the item page.
+      const workflowPage = items.slice(0, 60);
       const workflowStates = pageWorkflowStates(
         r.db,
-        [...items.map((item) => item.id), ...outside.map((item) => item.id)],
+        [
+          ...workflowPage.map((item) => item.id),
+          ...outside.slice(0, Math.max(0, 60 - workflowPage.length)).map((item) => item.id),
+        ],
         r.now,
         deps.config,
       );

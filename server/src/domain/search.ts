@@ -30,6 +30,7 @@ import { pageTicketFacts } from './workflow/facts.js';
 import { primePlanningApprovalPage } from './workflow/planning-approval.js';
 import { definitionFor } from './workflow/definition-for.js';
 import { stateSeqs } from './workflow/token.js';
+import { primeParentOwnerPage } from './workflow/page-states.js';
 import { readyStates } from './next-work.js';
 import {
   BlockIndex,
@@ -327,25 +328,48 @@ export function createSearchService(deps: ServiceDeps): SearchService {
         : new Map();
       const definitions = new Map<string, ReturnType<typeof definitionFor>>();
       const ownerCache = new Map<string, ReturnType<typeof evaluate>['next_owner']>();
+      const epicStates = new Map<string, ReturnType<typeof evaluate>>();
+      // An Epic already present on this result page must be evaluated for its
+      // own row. Reuse that owner for its shaped children, regardless of the
+      // display order, instead of reading the same Epic a second time.
+      if (wantsWorkflow)
+        for (const item of pageItems) {
+          if (item.type !== 'Epic') continue;
+          let definition = definitions.get(item.project);
+          if (!definition) {
+            definition = definitionFor(workflowDb, item.project);
+            definitions.set(item.project, definition);
+          }
+          const state = evaluate(workflowDb, item.id, r.now, {
+            config: deps.config,
+            token_seq: tokenSeqs.get(item.id),
+            definition,
+          });
+          epicStates.set(item.id, state);
+          ownerCache.set(item.id, state.next_owner);
+        }
+      if (wantsWorkflow) primeParentOwnerPage(workflowDb, snapshots, ownerCache);
       const page = pageItems.map((item) => {
         return {
           ...item,
           ...(wantsWorkflow
             ? {
-                workflow_state: evaluate(workflowDb, item.id, r.now, {
-                  config: deps.config,
-                  snapshot: snapshots.get(item.id),
-                  token_seq: tokenSeqs.get(item.id),
-                  owner_cache: ownerCache,
-                  definition: (() => {
-                    let definition = definitions.get(item.project);
-                    if (!definition) {
-                      definition = definitionFor(workflowDb, item.project);
-                      definitions.set(item.project, definition);
-                    }
-                    return definition;
-                  })(),
-                }),
+                workflow_state:
+                  epicStates.get(item.id) ??
+                  evaluate(workflowDb, item.id, r.now, {
+                    config: deps.config,
+                    snapshot: snapshots.get(item.id),
+                    token_seq: tokenSeqs.get(item.id),
+                    owner_cache: ownerCache,
+                    definition: (() => {
+                      let definition = definitions.get(item.project);
+                      if (!definition) {
+                        definition = definitionFor(workflowDb, item.project);
+                        definitions.set(item.project, definition);
+                      }
+                      return definition;
+                    })(),
+                  }),
               }
             : {}),
         };

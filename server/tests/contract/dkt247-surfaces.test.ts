@@ -80,12 +80,13 @@ describe('DKT-247 owner surfaces', () => {
     }
   });
 
-  it('supplies the engine state in batched Work rows', () => {
+  it('supplies the engine state to the first rendered Work rows only', () => {
     const work = h.server.runtime.services.views.work(read(), { scope: 'STR', layout: 'list' });
-    const row = work.items.find((item) => item.id === 'STR-300');
+    const row = work.items[0];
     expect(row?.workflow_state?.substatus).toBeTruthy();
     expect(row?.workflow_state?.next_owner).toBeDefined();
     expect(row?.workflow_state?.next_action).toBeDefined();
+    expect(work.items.filter((item) => item.workflow_state)).toHaveLength(60);
   });
 
   it('supplies the engine state beside routed Needs You actions and handled rows', () => {
