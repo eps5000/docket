@@ -54,6 +54,36 @@ async function createTicket() {
 }
 
 describe('DKT-260 planning writer', () => {
+  it('lets owner Ready authority start standalone work without pinning its next transition', async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
+    const id = await createTicket();
+    const owner = await ownerApi();
+    const version = (
+      db().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    const ready = await owner('PATCH', `/api/items/${id}`, {
+      expected_version: version,
+      status: 'ready',
+    });
+    expect(ready.status).toBe(200);
+    expect(db().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'ready',
+      status_pin: null,
+    });
+    expectOk(await h.call('claim_lead', { id, agent_label: 'standalone-builder' }));
+    expect(db().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'progress',
+      status_pin: null,
+    });
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).flags,
+    ).toMatchObject({
+      pinned: false,
+      disagrees: false,
+    });
+  });
+
   it('migrates owner status pins as nullable item columns', async () => {
     const id = await createTicket();
     const row = db()
@@ -236,7 +266,7 @@ describe('DKT-260 planning writer', () => {
     });
   });
 
-  it('lets the owner pin an unchanged status before later facts arrive', async () => {
+  it('does not pin an unchanged owner status that agrees with the facts', async () => {
     await h.close();
     h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning' } });
     const id = await createTicket();
@@ -251,11 +281,8 @@ describe('DKT-260 planning writer', () => {
     expect(patch.status).toBe(200);
     expect(db().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(id)).toEqual({
       status: 'planning',
-      status_pin: 'planning',
+      status_pin: null,
     });
-    expect(
-      (await owner('POST', `/api/mutations/${String(patch.body.mutation_id)}/undo`)).status,
-    ).toBe(200);
     expect(db().prepare('SELECT status_pin FROM items WHERE id = ?').get(id)).toEqual({
       status_pin: null,
     });

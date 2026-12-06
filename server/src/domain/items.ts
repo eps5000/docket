@@ -27,6 +27,7 @@ import {
   applyTransitions,
   assertEngineOwnedStatusMove,
   engineWrites,
+  ownerStatusPinFields,
 } from './workflow/transitions.js';
 import { manualStatusMove } from './workflow/transitions.js';
 import { assertDefinitionReleaseClear } from './workflow/release-refusal.js';
@@ -899,24 +900,17 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         }
         // Decision 65: Ready ends any request to shape it.
         if (to === 'ready') Object.assign(set, clearShaping(w.db, before.id));
-        if (deps.config.engineWrites.length > 0) {
-          set.status_pin = to;
-          set.status_pin_at = w.now;
-          set.status_pin_by = 'owner';
-        }
         move = { from, to };
       }
-      if (
-        input.status !== undefined &&
-        input.status === before.status &&
-        deps.config.engineWrites.length > 0 &&
-        before.status_pin !== input.status
-      ) {
-        set.status_pin = input.status;
-        set.status_pin_at = w.now;
-        set.status_pin_by = 'owner';
-        changed.status_pin = { old: before.status_pin, new: input.status };
-        pinOnly = true;
+      if (input.status !== undefined) {
+        const pinFields = ownerStatusPinFields(w, before.id, input.status, deps.config);
+        if (pinFields) {
+          Object.assign(set, pinFields);
+          if (!move && before.status_pin !== pinFields.status_pin) {
+            changed.status_pin = { old: before.status_pin, new: pinFields.status_pin };
+            pinOnly = true;
+          }
+        }
       }
       // Decision 65: *Ask a planner to shape this*, from a refused Move to Ready.
       let asked: ReturnType<typeof ownerShapingRequest> | null = null;

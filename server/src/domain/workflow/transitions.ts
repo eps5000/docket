@@ -5,6 +5,9 @@ import { onItemClosed } from '../shared-changes.js';
 import type { WriteContext } from '../write.js';
 import type { InverseOp } from '../write.js';
 import { evaluate } from './engine.js';
+import { evaluateFacts } from './engine.js';
+import { computeFacts } from './facts.js';
+import { definitionFor } from './definition-for.js';
 import { withWorkflowStatusWrite } from './status-write-marker.js';
 import { midflightTicketOf } from '../midflight.js';
 import { keepsCutoverStatus } from './cutover.js';
@@ -26,6 +29,40 @@ export const ENGINE_OWNED: ReadonlySet<Move> = new Set<Move>([
 
 export function engineWrites(config: Config, group: Group): boolean {
   return config.engineWrites.includes(group);
+}
+
+/** Decide a manual owner's pin against the definition after projecting the
+ * requested stored status. Standalone Ready is itself an authority fact, so
+ * comparing only with the pre-move Planning evaluation would pin a valid move. */
+export function ownerStatusPinFields(
+  w: WriteContext,
+  id: string,
+  to: Status,
+  config: Config,
+): {
+  status_pin: Status | null;
+  status_pin_at: string | null;
+  status_pin_by: string | null;
+} | null {
+  if (config.engineWrites.length === 0) return null;
+  const item = requireItem(w.db, id);
+  const facts = computeFacts(w.db, id, w.now, { config });
+  facts.owner_pin = false;
+  facts.item_canceled = to === 'canceled';
+  facts.item_done = to === 'done';
+  facts.ticket_inbox = to === 'inbox';
+  facts.standalone_ready = !item.epic_id && to === 'ready';
+  facts.work_in_progress = to === 'progress';
+  const computed = evaluateFacts(id, item.type, to, facts, {
+    definition: definitionFor(w.db, item.project_key),
+    epic: !!item.epic_id,
+  });
+  const pin = computed.status === to ? null : to;
+  return {
+    status_pin: pin,
+    status_pin_at: pin ? w.now : null,
+    status_pin_by: pin ? 'owner' : null,
+  };
 }
 
 export function assertEngineOwnedStatusMove(
