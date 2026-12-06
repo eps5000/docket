@@ -181,7 +181,68 @@ function outsideStatusWrites(sourceRoot = repo): string[] {
   return [...new Set(found)].sort();
 }
 
+/** Lifecycle and pin gates belong in the workflow domain, not API handlers. */
+function apiStatusComparisons(path: string, text: string): string[] {
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  const found = new Set<string>();
+  const field = (node: ts.Node): string | undefined =>
+    ts.isPropertyAccessExpression(node) ? node.name.text : undefined;
+  const visit = (node: ts.Node) => {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'status_pin')
+      found.add(`${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`);
+    if (
+      ts.isBinaryExpression(node) &&
+      [
+        ts.SyntaxKind.EqualsEqualsToken,
+        ts.SyntaxKind.EqualsEqualsEqualsToken,
+        ts.SyntaxKind.ExclamationEqualsToken,
+        ts.SyntaxKind.ExclamationEqualsEqualsToken,
+      ].includes(node.operatorToken.kind) &&
+      (field(node.left) === 'status' || field(node.right) === 'status') &&
+      // agent-wait reports transport states, not an item's workflow status.
+      !(path === 'server/src/api/agent-wait.ts' && /\bwaited\.status\b/.test(node.getText(source)))
+    ) {
+      found.add(`${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return [...found];
+}
+
+function handlerStatusComparisons(sourceRoot = repo): string[] {
+  const api = resolve(sourceRoot, 'server/src/api');
+  return sources(api)
+    .flatMap((path) =>
+      apiStatusComparisons(
+        relative(sourceRoot, path).replaceAll('\\', '/'),
+        readFileSync(path, 'utf8'),
+      ),
+    )
+    .sort();
+}
+
 describe('DKT-267 single item status writer', () => {
+  it('catches direct lifecycle and pin comparisons in API handlers', () => {
+    const source = `
+      if (item.status !== 'review') return false;
+      if (item.status === expectedStatus) return false;
+      if (epic.status_pin) return false;
+    `;
+    expect(apiStatusComparisons('fault.ts', source)).toEqual([
+      'fault.ts:2',
+      'fault.ts:3',
+      'fault.ts:4',
+    ]);
+    expect(
+      apiStatusComparisons('server/src/api/agent-wait.ts', "if (waited.status === 'changed') {}"),
+    ).toEqual([]);
+  });
+
+  it('keeps lifecycle eligibility comparisons out of API handlers', () => {
+    expect(handlerStatusComparisons()).toEqual([]);
+  });
+
   it('includes shared and browser test support helpers in the repository scan', () => {
     const sample = mkdtempSync(join(tmpdir(), 'dkt267-scan-'));
     try {
