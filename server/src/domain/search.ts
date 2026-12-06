@@ -25,11 +25,7 @@ import { assertAuditCursor } from './audit-evidence-lifecycle.js';
 import { APP_VERSION } from '../version.js';
 import { type In, type SearchService, type ServiceDeps } from './contracts.js';
 import { waitingOnDesign } from './design-review.js';
-import { evaluate, workflowPageDb } from './workflow/engine.js';
-import { pageTicketFacts } from './workflow/facts.js';
-import { primePlanningApprovalPage } from './workflow/planning-approval.js';
-import { definitionFor } from './workflow/definition-for.js';
-import { stateSeqs } from './workflow/token.js';
+import { pageWorkflowStates } from './workflow/page-states.js';
 import { readyStates } from './next-work.js';
 import {
   BlockIndex,
@@ -306,46 +302,22 @@ export function createSearchService(deps: ServiceDeps): SearchService {
 
       const offset = input.cursor ? decodeCursor(input.cursor) : 0;
       const limit = Math.min(input.limit ?? LIMITS.page_default, LIMITS.page_max);
-      const workflowDb = workflowPageDb(r.db);
       const pageItems = items.slice(offset, offset + limit);
-      primePlanningApprovalPage(
-        workflowDb,
-        pageItems.map((item) => item.id),
-      );
       const wantsWorkflow = !input.fields || input.fields.includes('workflow_state');
-      const snapshots = wantsWorkflow
-        ? pageTicketFacts(
+      const workflowStates = wantsWorkflow
+        ? pageWorkflowStates(
             r.db,
             pageItems.map((item) => item.id),
+            r.now,
+            deps.config,
           )
-        : new Map();
-      const tokenSeqs = wantsWorkflow
-        ? stateSeqs(
-            r.db,
-            pageItems.map((item) => item.id),
-          )
-        : new Map();
-      const definitions = new Map<string, ReturnType<typeof definitionFor>>();
-      const ownerCache = new Map<string, ReturnType<typeof evaluate>['next_owner']>();
+        : null;
       const page = pageItems.map((item) => {
         return {
           ...item,
           ...(wantsWorkflow
             ? {
-                workflow_state: evaluate(workflowDb, item.id, r.now, {
-                  config: deps.config,
-                  snapshot: snapshots.get(item.id),
-                  token_seq: tokenSeqs.get(item.id),
-                  owner_cache: ownerCache,
-                  definition: (() => {
-                    let definition = definitions.get(item.project);
-                    if (!definition) {
-                      definition = definitionFor(workflowDb, item.project);
-                      definitions.set(item.project, definition);
-                    }
-                    return definition;
-                  })(),
-                }),
+                workflow_state: workflowStates!.get(item.id),
               }
             : {}),
         };

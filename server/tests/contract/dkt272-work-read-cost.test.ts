@@ -183,6 +183,49 @@ describe('DKT-272 Work projection budget', () => {
     }
   });
 
+  it('uses the same bounded fact page for search_items workflow states', () => {
+    let statements = 0;
+    const db = h.server.runtime.db;
+    const original = db.sqlite.prepare.bind(db.sqlite);
+    const proxy = new Proxy(db.sqlite, {
+      get(target, property) {
+        if (property !== 'prepare') return Reflect.get(target, property);
+        return (query: string) => {
+          const statement = original(query);
+          return new Proxy(statement, {
+            get(inner, method) {
+              if (method === 'get' || method === 'all')
+                return (...args: unknown[]) => {
+                  statements++;
+                  return Reflect.apply(inner[method], inner, args);
+                };
+              const value = Reflect.get(inner, method);
+              return typeof value === 'function' ? value.bind(inner) : value;
+            },
+          });
+        };
+      },
+    });
+    const spy = vi.spyOn(pageStates, 'pageWorkflowStates');
+    try {
+      const results = h.server.runtime.services.search.searchItems(
+        readContext({ ...db, sqlite: proxy }, OWNER_ACTOR, h.server.runtime.clock()),
+        { project: 'STR', limit: 50, include_archived: false },
+      );
+      expect(results.items).toHaveLength(50);
+      expect(spy).toHaveBeenCalledOnce();
+      expect(statements).toBeLessThanOrEqual(200);
+      for (const item of results.items) {
+        const expected = evaluate(db, item.id, h.server.runtime.clock().toISOString(), {
+          config: h.server.runtime.config,
+        });
+        expect(item.workflow_state?.next_owner).toBe(expected.next_owner);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('settles a partial exit without visiting its unrelated event history', () => {
     const sql = h.server.runtime.db.sqlite;
     let eventRows = 0;
