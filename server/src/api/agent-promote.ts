@@ -4,11 +4,9 @@ import type { Context } from 'hono';
 import { ToolError, parseSwitches } from '@docket/shared';
 import { hostCapabilityConfigured } from '../domain/resource-cleanup.js';
 import { requireItem } from '../domain/model.js';
-import { latestPacketOf } from '../domain/packets.js';
 import { SYSTEM_ACTOR, type WriteContext } from '../domain/write.js';
-import { evaluate } from '../domain/workflow/engine.js';
+import { currentPromotionAcceptance } from '../domain/workflow/promotion-eligibility.js';
 import { applyTransitions } from '../domain/workflow/transitions.js';
-import type { Db } from '../db/client.js';
 import type { Runtime } from '../runtime.js';
 import { errorResponse } from './app.js';
 import { errorBody, safeEqual } from './guards.js';
@@ -36,29 +34,6 @@ type Promotion = {
   step: 'promote' | 'smoke' | null;
   log_tail: string | null;
 };
-
-/** The owner decision must still be the latest packet's live release acceptance. */
-function currentAcceptance(
-  db: Db,
-  runtime: Runtime,
-  epic: string,
-  decisionId: string,
-  now: string,
-): boolean {
-  const item = db.sqlite
-    .prepare('SELECT type, status, status_pin FROM items WHERE id = ?')
-    .get(epic) as { type: string; status: string; status_pin: string | null } | undefined;
-  if (!item || item.type !== 'Epic' || item.status !== 'review' || item.status_pin !== null)
-    return false;
-  const packet = latestPacketOf(db, epic);
-  if (!packet || packet.state !== 'decided') return false;
-  const decision = db.sqlite
-    .prepare("SELECT 1 FROM review_decisions WHERE id = ? AND packet_id = ? AND kind = 'approve'")
-    .get(decisionId, packet.id);
-  if (!decision) return false;
-  const state = evaluate(db, epic, now, { config: runtime.config });
-  return state.status === 'review' && state.substatus === 'promoting' && !state.flags.pinned;
-}
 
 export function hostPromoteAuthorized(runtime: Runtime, c: Context): boolean {
   if (c.req.header('authorization') || c.req.header('mcp-session-id')) return false;
@@ -99,12 +74,12 @@ export function promoteConfig(runtime: Runtime, c: Context): Response {
     .get(parsed.data.epic, eventDecisionId) as Promotion | undefined;
   if (!row) return c.json(errorBody('not_found', 'No owner acceptance matches this event.'), 404);
   if (
-    !currentAcceptance(
+    !currentPromotionAcceptance(
       runtime.db,
-      runtime,
       row.epic_id,
       row.accept_decision_id,
       runtime.clock().toISOString(),
+      runtime.config,
     )
   )
     return c.json({
@@ -143,7 +118,9 @@ function record(w: WriteContext, runtime: Runtime, input: Receipt) {
   const next = input.ok ? (input.step === 'promote' ? 'promoted' : 'passed') : 'failed';
   if (row.state === next && row.step === input.step && row.log_tail === input.log_tail)
     return { state: row.state, replayed: true };
-  if (!currentAcceptance(w.db, runtime, input.epic, input.accept_decision_id, w.now))
+  if (
+    !currentPromotionAcceptance(w.db, input.epic, input.accept_decision_id, w.now, runtime.config)
+  )
     throw new ToolError(
       'conflict',
       'This owner acceptance is no longer the current Review promotion.',
