@@ -206,7 +206,7 @@ describe('DKT-272 Work projection budget', () => {
         };
       },
     });
-    const spy = vi.spyOn(pageStates, 'pageWorkflowStates');
+    const spy = vi.spyOn(pageStates, 'primeParentOwnerPage');
     try {
       const results = h.server.runtime.services.search.searchItems(
         readContext({ ...db, sqlite: proxy }, OWNER_ACTOR, h.server.runtime.clock()),

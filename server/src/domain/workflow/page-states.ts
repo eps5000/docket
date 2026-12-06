@@ -4,7 +4,7 @@ import type { Db } from '../../db/client.js';
 import { requireItem } from '../model.js';
 import { definitionFor } from './definition-for.js';
 import { evaluate, evaluateFacts, workflowPageDb } from './engine.js';
-import { pageTicketFacts } from './facts.js';
+import { pageTicketFacts, type TicketFactSnapshot } from './facts.js';
 import { primePlanningApprovalPage } from './planning-approval.js';
 import { stateSeqs } from './token.js';
 
@@ -26,6 +26,34 @@ export function pageWorkflowStates(
   const seqs = stateSeqs(db, existing);
   const definitions = new Map<string, ReturnType<typeof definitionFor>>();
   const ownerCache = new Map<string, WorkflowState['next_owner']>();
+  primeParentOwnerPage(pageDb, snapshots, ownerCache);
+  for (const id of existing) {
+    const item = snapshots.get(id)?.item ?? requireItem(pageDb, id);
+    let definition = definitions.get(item.project_key);
+    if (!definition) {
+      definition = definitionFor(pageDb, item.project_key);
+      definitions.set(item.project_key, definition);
+    }
+    states.set(
+      id,
+      evaluate(pageDb, id, now, {
+        config,
+        snapshot: snapshots.get(id),
+        token_seq: seqs.get(id),
+        owner_cache: ownerCache,
+        definition,
+      }),
+    );
+  }
+  return states;
+}
+
+/** Resolve the dynamic owner of shaped tickets' parents in one page query. */
+export function primeParentOwnerPage(
+  pageDb: Db,
+  snapshots: ReadonlyMap<string, TicketFactSnapshot>,
+  ownerCache: Map<string, WorkflowState['next_owner']>,
+): void {
   // Before an approval or legacy bridge, a Planning epic with no request
   // selects `idea` or `clarify` from its lead claim. Resolve these common
   // parent owners in one batch instead of repeating detailed epic reads for
@@ -36,6 +64,7 @@ export function pageWorkflowStates(
         .filter(
           (row) =>
             !!row.item.epic_id &&
+            row.facts.ticket_shaped &&
             evaluateFacts(row.item.id, row.item.type, row.item.status, row.facts, {
               definition: definitionFor(pageDb, row.item.project_key),
               epic: true,
@@ -67,23 +96,4 @@ export function pageWorkflowStates(
         row.lead_claimed ? (row.owner_question_open ? 'owner' : 'planner') : 'owner',
       );
   }
-  for (const id of existing) {
-    const item = snapshots.get(id)?.item ?? requireItem(pageDb, id);
-    let definition = definitions.get(item.project_key);
-    if (!definition) {
-      definition = definitionFor(pageDb, item.project_key);
-      definitions.set(item.project_key, definition);
-    }
-    states.set(
-      id,
-      evaluate(pageDb, id, now, {
-        config,
-        snapshot: snapshots.get(id),
-        token_seq: seqs.get(id),
-        owner_cache: ownerCache,
-        definition,
-      }),
-    );
-  }
-  return states;
 }
