@@ -381,6 +381,66 @@ describe('DKT-247 workflow facts', () => {
     expect(flips(before, after)).toEqual(['pr_merged', 'reached_review_env']);
   });
 
+  it.each(['open', 'merged'] as const)(
+    'uses a %s PR artifact from the ticket run when GitHub has no synced PR',
+    async (state) => {
+      const ticket = await create('Implementation');
+      sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(ticket);
+      const runId = expectOk(
+        await h.call('claim_lead', { id: ticket, agent_label: 'fact-builder' }),
+      ).structured.run_id as string;
+      expectOk(
+        await h.call('link_artifact', {
+          id: ticket,
+          kind: 'pr',
+          label: `Reported ${state} PR`,
+          state,
+          run_id: runId,
+        }),
+      );
+      const single = facts(ticket);
+      const page = pageTicketFacts(h.server.runtime.db, [ticket]).get(ticket)!.facts;
+      expect(single.pr_open).toBe(state === 'open');
+      expect(single.pr_merged).toBe(state === 'merged');
+      expect(page.pr_open).toBe(single.pr_open);
+      expect(page.pr_merged).toBe(single.pr_merged);
+      expect(page.reached_review_env).toBe(single.reached_review_env);
+    },
+  );
+
+  it('prefers a synced GitHub PR over a conflicting reported PR', async () => {
+    const ticket = await create('Implementation');
+    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(ticket);
+    const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'fact-builder' }))
+      .structured.run_id as string;
+    expectOk(
+      await h.call('link_artifact', {
+        id: ticket,
+        kind: 'pr',
+        label: 'Reported merged PR',
+        state: 'merged',
+        run_id: runId,
+      }),
+    );
+    sql()
+      .prepare(
+        "INSERT INTO github_prs (id, repo, number, title, head_branch, state, ci, opened_at, remote_updated_at, created_at, updated_at) VALUES (?, 'eps5000/docket', 902, 'Fact PR', 'fact', 'open', 'pending', ?, ?, ?, ?)",
+      )
+      .run('eps5000/docket#902', now(), now(), now(), now());
+    sql()
+      .prepare(
+        "INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at) VALUES (?, ?, ?, 'primary', ?, ?)",
+      )
+      .run(`eps5000/docket#902|${ticket}`, 'eps5000/docket#902', ticket, now(), now());
+    for (const observed of [
+      facts(ticket),
+      pageTicketFacts(h.server.runtime.db, [ticket]).get(ticket)!.facts,
+    ]) {
+      expect(observed.pr_open).toBe(true);
+      expect(observed.pr_merged).toBe(false);
+    }
+  });
+
   it('flips all_tickets_shaped when the existing planning step has a plan and shaped ticket', async () => {
     const epic = await create('Epic');
     legacyEpic(epic);

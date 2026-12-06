@@ -2051,10 +2051,14 @@ export const artifacts = sqliteTable(
     url: text('url'),
     state: text('state'),
     provenance: text('provenance', { enum: PROVENANCES }).notNull().default('agent'),
+    run_id: text('run_id').references(() => runs.id, { onDelete: 'set null' }),
     ...timestamps,
   },
   (t) => [
     index('artifacts_item').on(t.item_id),
+    index('artifacts_reported_pr')
+      .on(t.item_id, t.kind, t.created_at, t.id)
+      .where(sql.raw(`"run_id" IS NOT NULL`)),
     check('artifacts_kind', oneOf('kind', ARTIFACT_KINDS)),
     check('artifacts_provenance', oneOf('provenance', PROVENANCES)),
   ],

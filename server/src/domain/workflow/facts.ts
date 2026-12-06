@@ -67,6 +67,11 @@ export function pageTicketFacts(
       (SELECT p.state FROM github_pr_links l JOIN github_prs p ON p.id = l.pr_id
        WHERE l.item_id = i.id AND l.kind = 'primary'
        ORDER BY p.remote_updated_at DESC, p.number DESC LIMIT 1) AS pr_state,
+      (SELECT a.state FROM artifacts a INDEXED BY artifacts_reported_pr
+       JOIN runs r ON r.id = a.run_id AND r.item_id = i.id
+       WHERE a.item_id = i.id AND a.kind = 'pr' AND a.run_id IS NOT NULL
+         AND a.state IN ('open', 'merged')
+       ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS reported_pr_state,
       EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id) AS has_hr,
       EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id
         AND c.state = 'pass' AND c.evidence IS NOT NULL AND trim(c.evidence) <> '')
@@ -98,6 +103,7 @@ export function pageTicketFacts(
     owner_waits: number;
     has_link: number;
     pr_state: string | null;
+    reported_pr_state: string | null;
     has_hr: number;
     checks_evidenced: number;
     no_undecided_review: number;
@@ -262,8 +268,9 @@ export function pageTicketFacts(
       ['ready', 'progress', 'review', 'done'].includes(row.status) ||
       gapsCleared(storedGaps(row.known_gaps));
     facts.epic_build_open = !!row.epic_id && (buildOpen.get(row.epic_id) ?? false);
-    facts.pr_open = row.pr_state === 'open';
-    facts.pr_merged = row.pr_state === 'merged';
+    const prState = row.pr_state ?? row.reported_pr_state;
+    facts.pr_open = prState === 'open';
+    facts.pr_merged = prState === 'merged';
     facts.reached_review_env = pageReviewEnv(row.project_key) === 'merge' && facts.pr_merged;
     facts.agent_checks_evidenced = !!row.checks_evidenced;
     facts.no_undecided_human_review = !!row.no_undecided_review;
@@ -456,8 +463,20 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       scope.note_event_seq > (shape?.seq ?? 0);
     facts.owner_scope_answered = !!scope?.owner_choice;
     const pr = cardGithubOf(db, now, [itemId], []).tickets.get(itemId);
-    facts.pr_open = pr?.state === 'open';
-    facts.pr_merged = pr?.state === 'merged';
+    const reportedPr = pr
+      ? null
+      : (db.sqlite
+          .prepare(
+            `SELECT a.state FROM artifacts a INDEXED BY artifacts_reported_pr
+             JOIN runs r ON r.id = a.run_id AND r.item_id = ?
+             WHERE a.item_id = ? AND a.kind = 'pr' AND a.run_id IS NOT NULL
+               AND a.state IN ('open', 'merged')
+             ORDER BY a.created_at DESC, a.id DESC LIMIT 1`,
+          )
+          .get(itemId, itemId) as { state: string } | undefined);
+    const prState = pr?.state ?? reportedPr?.state;
+    facts.pr_open = prState === 'open';
+    facts.pr_merged = prState === 'merged';
     facts.reached_review_env = reviewEnvFor(db, item.project_key) === 'merge' && facts.pr_merged;
     facts.agent_checks_evidenced =
       !!db.sqlite

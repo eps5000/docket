@@ -358,6 +358,39 @@ describe('DKT-266 Build writer', () => {
     });
   });
 
+  it('delivers a ticket from its run-reported merged PR without GitHub sync', async () => {
+    const { ticket } = await readyBuild();
+    const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
+      .structured.run_id as string;
+    expectOk(
+      await h.call(
+        'set_checks',
+        {
+          id: ticket,
+          checks: [{ text: 'Merged build', state: 'pass', evidence: 'Build verified' }],
+          run_id: runId,
+        },
+        h.b,
+      ),
+    );
+    expectOk(
+      await h.call(
+        'link_artifact',
+        { id: ticket, kind: 'pr', label: 'Reported PR', state: 'merged', run_id: runId },
+        h.b,
+      ),
+    );
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'done',
+    });
+    expect(
+      evaluate(h.server.runtime.db, ticket, h.server.runtime.clock().toISOString()).substatus,
+    ).toBe('delivered');
+    expect(
+      sql().prepare('SELECT count(*) AS n FROM github_pr_links WHERE item_id = ?').get(ticket),
+    ).toEqual({ n: 0 });
+  });
+
   it('moves to Done in the GitHub merge ingest when checks already have evidence', async () => {
     const { ticket } = await readyBuild();
     expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b));
