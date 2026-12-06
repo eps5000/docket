@@ -18,7 +18,8 @@ interface EventRead {
 
 const EXEC_METHODS = new Set(['all', 'get', 'iterate', 'run', 'columns']);
 const CHAIN_METHODS = new Set(['bind', 'pluck', 'expand', 'raw', 'safeIntegers']);
-const STATEMENT_PROPERTIES = new Set(['busy', 'reader', 'readonly', 'source', 'database']);
+const STATEMENT_PROPERTIES = new Set(['busy', 'reader', 'readonly', 'source']);
+const BLOCKED_STATEMENT_PROPERTIES = new Set(['database']);
 
 function capturePreparedReads(sql: typeof h.server.runtime.db.sqlite): {
   reads: EventRead[];
@@ -52,6 +53,8 @@ function capturePreparedReads(sql: typeof h.server.runtime.db.sqlite): {
                 if (method === 'bind') boundArgs = args;
                 return statementProxy;
               };
+            if (typeof method === 'string' && BLOCKED_STATEMENT_PROPERTIES.has(method))
+              throw new Error(`Statement.database bypasses read-cost capture: ${query}`);
             if (typeof method === 'string' && STATEMENT_PROPERTIES.has(method))
               return Reflect.get(inner, method);
             throw new Error(
@@ -494,7 +497,20 @@ describe('DKT-272 Work projection budget', () => {
     expect(Object.getOwnPropertyNames(Object.getPrototypeOf(statement)).sort()).toEqual(
       [...EXEC_METHODS, ...CHAIN_METHODS, 'constructor'].sort(),
     );
-    expect(Object.keys(statement).sort()).toEqual([...STATEMENT_PROPERTIES].sort());
+    expect(Object.keys(statement).sort()).toEqual(
+      [...STATEMENT_PROPERTIES, ...BLOCKED_STATEMENT_PROPERTIES].sort(),
+    );
+  });
+
+  it('keeps Statement.database inside the prepared-statement capture', () => {
+    const { reads, proxy } = capturePreparedReads(h.server.runtime.db.sqlite);
+    expect(() =>
+      proxy
+        .prepare('SELECT 1')
+        .database.prepare('SELECT count(*) FROM events WHERE item_id = ?')
+        .get('STR-3'),
+    ).toThrow('Statement.database bypasses read-cost capture: SELECT 1');
+    expect(reads).toEqual([]);
   });
 
   it('captures every prepared statement on Work, digest, search and context reads', () => {
