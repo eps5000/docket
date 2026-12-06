@@ -29,7 +29,6 @@ import {
   type WorkStepState,
 } from './enums.js';
 import type { ToolErrorShape } from './errors.js';
-import { planningSubstatusText } from './epic-planning.js';
 import { midflightReasonWords, untriagedText, type EpicMidflight } from './midflight.js';
 import type { EpicPostmortem } from './postmortem.js';
 import { fillSummary, TOOL_SUMMARIES } from './mcp-copy.js';
@@ -858,7 +857,6 @@ export function renderItemRow(item: ItemSummaryView, _opts: RenderOptions = {}):
     item.lead ? `lead ${leadName(item.lead)} ${item.lead.run_state}` : null,
     item.archived ? 'archived' : null,
     item.needs_shaping ? 'needs shaping' : null,
-    item.planning_substatus ? planningSubstatusText(item.planning_substatus) : null,
     item.workflow_state
       ? `workflow ${item.workflow_state.substatus}→${item.workflow_state.next_owner ?? 'done'}`
       : null,
@@ -941,7 +939,6 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
         (step) => `${I1}- ${step.title}: ${step.state}; ${step.reason ?? step.evidence}`,
       ),
     );
-  if (ctx.planning_substatus) lines.push(`${I1}${planningSubstatusText(ctx.planning_substatus)}`);
   // Decision 61: what the last lead left, never cut.
   if (ctx.finished_partly) {
     const p = ctx.finished_partly;
@@ -1460,18 +1457,10 @@ function renderDigest(d: Digest, now: Date): string {
       ]),
     ),
   };
-  const planningSubstatus = {
-    title: 'planning next',
-    total: d.planning_substatus?.total ?? 0,
-    rows: (d.planning_substatus?.rows ?? []).map(
-      (x) => `${x.id} ${x.stage}; next ${x.next_owner}: ${x.next_action}${workflowSuffix(x.id)}`,
-    ),
-  };
   const rest = [
     producerNotes,
     partly,
     planning,
-    planningSubstatus,
     untriaged,
     nextWork,
     bottlenecks,

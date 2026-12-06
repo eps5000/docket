@@ -23,12 +23,7 @@
  *   stored in Inbox for triage, so a producer can't skip triage by creating
  *   straight into Planning (`midflight.ts` defines "started").
  */
-import {
-  ToolError,
-  planningSubstatusText,
-  type ReadinessResult,
-  type ReadinessWhy,
-} from '@docket/shared';
+import { ToolError, type ReadinessResult, type ReadinessWhy } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { normaliseLabel, sessionFingerprint } from './epic-producer.js';
 import { newId } from './ids.js';
@@ -38,7 +33,6 @@ import type { ScopeReason } from '@docket/shared';
 import { getRun, ms, requireItem, type ItemRow } from './model.js';
 import { resolveSwitches } from './workflow-switches.js';
 import { hasDeclared } from './shared-changes.js';
-import { planningSubstatusOf } from './epic-planning.js';
 import type { WriteContext } from './write.js';
 
 /** What the reply says when a mid-flight agent create is stored in Inbox. */
@@ -67,8 +61,7 @@ export function readinessTargets(
   input: { readiness?: ReadinessResult | undefined; tickets?: string[] | undefined },
 ): { result: ReadinessResult; label: string; tickets: ItemRow[] } | null {
   const invalidHere = (field: string, message: string, why: string) => {
-    const status = item.type === 'Epic' ? planningSubstatusOf(w.db, item) : undefined;
-    return invalid(field, status ? `${message} ${planningSubstatusText(status)}` : message, why);
+    return invalid(field, message, why);
   };
   if (input.readiness === undefined) {
     if (input.tickets !== undefined)
@@ -144,7 +137,7 @@ export function readinessTargets(
   }
   if (input.readiness === 'pass') {
     for (const ticket of tickets) assertNoCrossEpicTicketLinks(w.db, ticket);
-    assertDeclarations(w.db, tickets, item);
+    assertDeclarations(w.db, tickets);
   }
   return { result: input.readiness, label: label.slice(0, 40), tickets };
 }
@@ -222,19 +215,12 @@ export function scopeTarget(
 }
 
 /** Read only the named tickets (at most 100), never the events history. */
-function assertDeclarations(db: Db, tickets: ItemRow[], epic?: ItemRow): void {
+function assertDeclarations(db: Db, tickets: ItemRow[]): void {
   const undeclared = tickets.filter((t) => !hasDeclared(db, t.id)).map((t) => t.id);
   if (undeclared.length === 0) return;
   throw new ToolError(
     'validation',
-    `Cannot record readiness: pass: shared changes are not declared for ${undeclared.join(', ')}. Call declare_shared_changes for each ticket (or declare none), then check again.${
-      epic
-        ? (() => {
-            const status = planningSubstatusOf(db, epic);
-            return status ? ` ${planningSubstatusText(status)}` : '';
-          })()
-        : ''
-    }`,
+    `Cannot record readiness: pass: shared changes are not declared for ${undeclared.join(', ')}. Call declare_shared_changes for each ticket (or declare none), then check again.`,
     { details: { undeclared_tickets: undeclared } },
   );
 }
@@ -351,21 +337,8 @@ export function lastShapeChange(db: Db, itemId: string): number {
  */
 export function assertReadyAllowed(w: WriteContext, item: ItemRow): void {
   if (w.actor.kind !== 'agent') return;
+  if (item.type === 'Epic' || item.epic_id) return;
   assertNoCrossEpicTicketLinks(w.db, item);
-  if (item.type === 'Epic') {
-    const status = planningSubstatusOf(w.db, item);
-    throw new ToolError(
-      'ready_owner_only',
-      `Only the owner moves an epic to Ready. Leave ${item.id} in Planning for the owner's decision.${status ? ` ${planningSubstatusText(status)}` : ''}`,
-      {
-        details: {
-          authority: 'owner',
-          source: 'epic_rule',
-          ways_forward: ['add_note', 'ask_owner'],
-        },
-      },
-    );
-  }
   const sw = resolveSwitches(w.db, item.project_key);
   const authority = sw.ready_authority.value;
   if (authority === 'owner') {

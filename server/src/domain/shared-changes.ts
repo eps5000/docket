@@ -131,10 +131,11 @@ import {
 import { coordinatorOf } from './recovery-model.js';
 import { hostGitFactsFor, hostGitState } from './host-git.js';
 import type { InverseOp, WriteContext } from './write.js';
-import { legacyStatusWrite } from './workflow/legacy-status-write.js';
+import { applyTransitions, manualStatusMove } from './workflow/transitions.js';
 import { explain, graceText } from './problems.js';
 import { alsoMissing, shapingMissing } from './shaping.js';
 import { idleTickets } from './idle.js';
+import { midflightTicketOf } from './midflight.js';
 
 // ---- Rows ----
 
@@ -477,6 +478,7 @@ function declare(
   w: WriteContext,
   links: OverlapLinks,
   input: DeclareInput,
+  config: ServiceDeps['config'],
 ): { declaration: Declaration; registered: string[]; overlaps: OverlapFound[] } {
   const db = w.db;
   const item = requireItem(db, input.id);
@@ -627,7 +629,7 @@ function declare(
   for (const b of branches ?? []) assertBranchName(b);
 
   const listed = changes.map((c) => `${c.part} ${c.change}`).join(', ');
-  w.event({
+  const declarationSeq = w.event({
     type: 'shared.declared',
     summary: input.none
       ? `Declared no shared changes on ${item.id}`
@@ -651,6 +653,8 @@ function declare(
   // Decision 39: a change to an approved design goes to the owner, overlap or not.
   syncDesignReview(w, item);
   const hold = designHold(db, item.id);
+  if (item.status === 'planning' || (item.status === 'inbox' && midflightTicketOf(db, item)))
+    applyTransitions(w, [item.id], { event_seq: declarationSeq }, w.now, config);
 
   return {
     ...(hold ? { design_hold: hold } : {}),
@@ -2008,7 +2012,7 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
     unlink: (w, input) => deps.services().links.unlink(w, input),
   };
   return {
-    declare: (w, input) => declare(w, links, input),
+    declare: (w, input) => declare(w, links, input, deps.config),
 
     listParts(r, input) {
       requireProject(r.db, input.project);
@@ -2093,7 +2097,7 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
     itemShared: (r, input) => itemShared(r, input.id),
 
     ownerDeclare(w, input) {
-      const { registered } = declare(w, links, input);
+      const { registered } = declare(w, links, input, deps.config);
       const r = { db: w.db, actor: w.actor, now: w.now };
       return { ...itemShared(r, input.id), registered };
     },
@@ -2451,7 +2455,7 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
           });
         }
         if (item.status === 'review') {
-          legacyStatusWrite(w, item.id, 'progress', {
+          manualStatusMove(w, item.id, 'progress', {
             ...(deps.config.engineWrites.includes('build')
               ? { status_pin: 'progress', status_pin_at: w.now, status_pin_by: 'owner' }
               : {}),

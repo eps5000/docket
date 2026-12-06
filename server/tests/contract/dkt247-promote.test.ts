@@ -92,7 +92,7 @@ async function fixture() {
       checked: [],
     }),
   );
-  return { epic, reviewId: review[0]!.id };
+  return { epic, ticket, reviewId: review[0]!.id };
 }
 
 const acceptedEvent = (epic: string) =>
@@ -290,8 +290,8 @@ describe('DKT-262 promotion', () => {
     ).toEqual({ n: 0 });
   });
 
-  it('rejects agent credentials and records promote then smoke exactly once', async () => {
-    const { epic, reviewId } = await fixture();
+  it('reaches Done after accepted promotion while postmortem and resource cleanup remain open', async () => {
+    const { epic, ticket, reviewId } = await fixture();
     expect(
       (
         await ownerPost(`/api/review/${epic}/decisions`, {
@@ -301,6 +301,23 @@ describe('DKT-262 promotion', () => {
       ).status,
     ).toBe(200);
     sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
+    const at = h.server.clock.now().toISOString();
+    sql()
+      .prepare(
+        "INSERT INTO runs (id, item_id, client, is_lead, state, last_signal_at, last_signal_kind, created_at, updated_at) VALUES ('run_pending_cleanup', ?, 'test', 1, 'finished', ?, 'report', ?, ?)",
+      )
+      .run(ticket, at, at, at);
+    sql()
+      .prepare(
+        `INSERT INTO resource_register
+          (id, request_key, request_hash, kind, state, custody, item_id, run_id, host_id,
+           identity_key, identity, receipt_boundary, lease_holder, lease_expires_at,
+           hold_reason, created_at, updated_at)
+         VALUES ('rrg_pending_cleanup', 'request_pending_cleanup', '', 'container', 'unknown',
+                 'held', ?, 'run_pending_cleanup', 'local', NULL, NULL, 'before_use',
+                 'run_pending_cleanup', ?, 'Host outcome unknown', ?, ?)`,
+      )
+      .run(ticket, at, at, at);
     const decision_id = JSON.parse(acceptedEvent(epic)[0]!.data).accept_decision_id as string;
     const args = {
       epic,
@@ -333,6 +350,8 @@ describe('DKT-262 promotion', () => {
       (await result({ ...args, step: 'smoke' }, { 'x-docket-host-capability': CAPABILITY })).status,
     ).toBe(200);
     expect(fact(epic).smoke_passed).toBe(true);
+    expect(fact(epic).postmortem_recorded).toBe(false);
+    expect(fact(epic).resources_cleared).toBe(false);
     expect(state(epic)).toMatchObject({ status: 'done', substatus: 'postmortem_pending' });
     expect(
       (sql().prepare('SELECT status FROM items WHERE id = ?').get(epic) as { status: string })

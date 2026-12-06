@@ -9,7 +9,6 @@ import {
   usesLegacyPlanningBridge,
 } from '../../src/domain/workflow/planning-approval.js';
 import { stateSeqs } from '../../src/domain/workflow/token.js';
-import { reconcileWorkflowShadowBatch } from '../../src/jobs/workflow-shadow.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
@@ -455,9 +454,9 @@ describe('DKT-247 workflow state reads', () => {
       .context as Record<string, unknown>;
     expect(spy).toHaveBeenCalledTimes(1);
     spy.mockRestore();
-    expect(item.workflow_state).toMatchObject({ definition: { id: 'docket-default', version: 2 } });
+    expect(item.workflow_state).toMatchObject({ definition: { id: 'docket-default', version: 4 } });
     expect(context.workflow_state).toMatchObject({
-      definition: { id: 'docket-default', version: 2 },
+      definition: { id: 'docket-default', version: 4 },
     });
   });
 
@@ -495,14 +494,8 @@ describe('DKT-247 workflow state reads', () => {
     }
   });
 
-  it('never changes shadow diagnostics during item reads', async () => {
+  it('never writes during item reads', async () => {
     const sql = h.server.runtime.db.sqlite;
-    const now = h.server.runtime.clock().toISOString();
-    sql
-      .prepare(
-        "INSERT INTO workflow_shadow_mismatches (item_id, project_key, field, legacy, engine, observed_at) VALUES ('RCP-1', 'RCP', 'planning_substatus', 'shaping', 'clarify', ?)",
-      )
-      .run(now);
     const before = (sql.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
     expectOk(await h.call('get_item', { id: 'RCP-1' }));
     expectOk(await h.call('get_context', { id: 'RCP-1' }));
@@ -510,17 +503,6 @@ describe('DKT-247 workflow state reads', () => {
     expectOk(await h.call('get_digest', { project: 'RCP' }));
     const after = (sql.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
     expect(after).toBe(before);
-    const batch = reconcileWorkflowShadowBatch(
-      h.server.runtime.db,
-      h.server.runtime.config,
-      now,
-      'RCP-0',
-      1,
-    );
-    expect(batch.processed).toBe(1);
-    expect(
-      sql.prepare('SELECT 1 FROM workflow_shadow_mismatches WHERE item_id = ?').get('RCP-1'),
-    ).toBeUndefined();
   });
 
   it('uses indexed workflow reads for event-rich epics and capped search and digest rows', async () => {

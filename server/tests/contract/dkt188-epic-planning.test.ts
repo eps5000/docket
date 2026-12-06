@@ -9,7 +9,7 @@ import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
-  h = await startHarness();
+  h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
 });
 afterEach(() => h.close());
 
@@ -80,23 +80,15 @@ describe('DKT-188 fixed epic planning', () => {
     expect(planning(epic).steps[3]).toMatchObject({ state: 'done' });
     const context = expectOk(await h.call('get_context', { id: epic, budget: 'large' })).structured
       .context as {
-      planning_substatus: { stage: string; next_owner: string };
-      workflow_state: { substatus: string };
+      workflow_state: { substatus: string; next_owner: string };
     };
-    expect(context.planning_substatus).toMatchObject({
-      stage: 'awaiting_owner_ready',
-      next_owner: 'owner',
-    });
+    expect(context.workflow_state.next_owner).toBe('owner');
     expect(context.workflow_state.substatus).toBe('awaiting_approval');
     owner(epic, 'ready');
     const ready = expectOk(await h.call('get_item', { id: epic })).structured.item as {
       workflow_state: { substatus: string };
     };
-    expect(ready.workflow_state.substatus).toBe('approved');
-    const worker = expectOk(
-      await h.call('claim_lead', { id: tickets[0], agent_label: 'implementer' }),
-    ).structured.run_id as string;
-    expectOk(await h.call('add_note', { id: tickets[0], run_id: worker, text: 'Work started.' }));
+    expect(ready.workflow_state.substatus).toBe('clarify');
     expect(planning(epic).readiness!.tickets.every((ticket) => ticket.current)).toBe(true);
     expect(planning(epic).steps[3]).toMatchObject({ state: 'done' });
   });
@@ -276,8 +268,7 @@ describe('DKT-188 fixed epic planning', () => {
     expect(planning(epic).readiness!.tickets[0]!.current).toBe(true);
     expect(planning(epic).steps[3]!.state).toBe('done');
     const context = expectOk(await h.call('get_context', { id: epic, budget: 'large' })).structured
-      .context as { planning_substatus: { stage: string }; workflow_state: { substatus: string } };
-    expect(context.planning_substatus.stage).toBe('awaiting_owner_ready');
+      .context as { workflow_state: { substatus: string } };
     expect(context.workflow_state.substatus).toBe('awaiting_approval');
   });
 

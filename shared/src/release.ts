@@ -69,12 +69,9 @@ export const RELEASE_GATES = [
   'open_tickets',
   'open_bugs',
   'unsettled',
-  'resources_remaining',
   'checklist',
   // DKT-60 FR-402: every ticket added mid-flight has a reason (DKT-88)
   'midflight_unclassified',
-  // DKT-60 FR-404: the epic's postmortem is set and answers every planning miss (DKT-89)
-  'postmortem_incomplete',
 ] as const;
 export type ReleaseGate = (typeof RELEASE_GATES)[number];
 
@@ -82,10 +79,8 @@ export const RELEASE_GATE_LABELS: Record<ReleaseGate, string> = {
   open_tickets: 'Every other ticket Done, canceled or moved out',
   open_bugs: 'No open bugs',
   unsettled: 'No unsettled known gaps or partial exits',
-  resources_remaining: 'Every ticket resource cleared',
   checklist: 'Its own checklist done',
   midflight_unclassified: 'Every ticket added mid-flight has a reason',
-  postmortem_incomplete: 'The postmortem is set and answers every planning miss',
 };
 
 export const bugCount = (n: number) => `${n} bug${n === 1 ? '' : 's'}`;

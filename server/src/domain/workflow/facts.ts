@@ -7,12 +7,13 @@ import {
 } from '@docket/shared';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
-import { planningRequestOf, planningStepsOf, planningSubstatusOf } from '../epic-planning.js';
+import { planningRequestOf, planningStepsOf } from '../epic-planning.js';
+import { gapsCleared, gapsOf, storedGaps } from '../epic-readiness.js';
 import { epicStartedAt, unclassifiedOf } from '../midflight.js';
 import { BlockIndex, OPEN_STORED_SQL, activeLead, requireItem, type ItemRow } from '../model.js';
 import { decisionsOf, latestPacketOf, roundOutcome } from '../packets.js';
 import { postmortemHold } from '../postmortem.js';
-import { releaseDetails, releaseTicketOf } from '../release.js';
+import { releaseDetails, releaseGates, releaseTicketOf } from '../release.js';
 import { remainingTicketResources } from '../resource-cleanup.js';
 import { shapingMissing } from '../shaping.js';
 import { cardGithubOf } from '../sync.js';
@@ -48,7 +49,7 @@ export function pageTicketFacts(
       `
     SELECT i.id, i.type, i.status, i.epic_id, i.project_key, i.outcome_md,
       i.shared_none_at, i.archived_at, i.split_from, i.status_pin,
-      i.midflight_reason, i.from_review,
+      i.midflight_reason, i.from_review, i.known_gaps,
       s.last_join_at, s.last_join_epic_id, s.last_shape_change_seq,
       EXISTS (SELECT 1 FROM acceptance_criteria a WHERE a.item_id = i.id) AS has_acceptance,
       EXISTS (SELECT 1 FROM item_shared_changes c WHERE c.item_id = i.id) AS has_shared,
@@ -65,8 +66,7 @@ export function pageTicketFacts(
       AND NOT EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id
         AND (c.state NOT IN ('pass', 'skipped') OR c.evidence IS NULL OR trim(c.evidence) = '')) AS checks_evidenced,
       NOT EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id
-        AND h.state IN ('declared', 'ready')) AS no_undecided_review,
-      EXISTS (SELECT 1 FROM workflow_shadow_mismatches m WHERE m.item_id = i.id) AS has_problem
+        AND h.state IN ('declared', 'ready')) AS no_undecided_review
     FROM items i
     LEFT JOIN workflow_event_summary s ON s.item_id = i.id
     WHERE i.id IN (SELECT value FROM json_each(?)) AND i.type NOT IN ('Epic', 'Release')
@@ -83,6 +83,7 @@ export function pageTicketFacts(
     last_shape_change_seq: number | null;
     midflight_reason: string | null;
     from_review: string | null;
+    known_gaps: string | null;
     has_acceptance: number;
     has_shared: number;
     lead_state: string | null;
@@ -93,7 +94,6 @@ export function pageTicketFacts(
     has_hr: number;
     checks_evidenced: number;
     no_undecided_review: number;
-    has_problem: number;
   })[];
   const epics = [...new Set(rows.map((r) => r.epic_id).filter((id): id is string => !!id))];
   const starts = new Map<string, string>();
@@ -240,6 +240,7 @@ export function pageTicketFacts(
     facts.item_done = row.status === 'done';
     facts.owner_pin = row.status_pin !== null;
     facts.lead_active = row.lead_state !== null;
+    facts.work_in_progress = row.status === 'progress';
     facts.run_parked = row.lead_state === 'parked';
     facts.owner_question_open = row.owner_waits > 0;
     const blockerId = blockerByItem.get(row.id);
@@ -250,6 +251,9 @@ export function pageTicketFacts(
       !!row.outcome_md.trim() &&
       !!row.has_acceptance &&
       (row.type === 'Exploration' || !!row.shared_none_at || !!row.has_shared);
+    facts.known_gaps_cleared =
+      ['ready', 'progress', 'review', 'done'].includes(row.status) ||
+      gapsCleared(storedGaps(row.known_gaps));
     facts.epic_build_open = !!row.epic_id && (buildOpen.get(row.epic_id) ?? false);
     facts.pr_open = row.pr_state === 'open';
     facts.pr_merged = row.pr_state === 'merged';
@@ -308,7 +312,7 @@ export function pageTicketFacts(
       },
       facts,
       owner_waits: row.owner_waits,
-      problems: row.has_problem ? 1 : 0,
+      problems: 0,
       ...(blockerId ? { blocker_id: blockerId } : {}),
       ...(row.lead_state === 'parked'
         ? {
@@ -359,17 +363,35 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
   facts.owner_pin = !!item.status_pin;
   const lead = activeLead(db, itemId);
   facts.lead_active = !!lead;
+  facts.work_in_progress = item.status === 'progress';
   facts.run_parked = lead?.state === 'parked';
   facts.owner_question_open = !!db.sqlite
     .prepare(
       'SELECT 1 FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL LIMIT 1',
     )
     .get(itemId);
+  if (item.type === 'Release') {
+    const parent = item.epic_id ? computeFacts(db, item.epic_id, now, opts) : null;
+    facts.legacy_release_ticket = true;
+    facts.blocker_open = new BlockIndex(db, itemId).state(itemId).blocked;
+    facts.release_ticket_progress = item.status === 'progress';
+    facts.release_ticket_review = item.status === 'review';
+    if (parent) {
+      facts.postmortem_recorded = parent.postmortem_recorded;
+      facts.resources_cleared = parent.resources_cleared;
+      facts.open_bugs_none = parent.open_bugs_none;
+      facts.midflight_reasons_set = parent.midflight_reasons_set;
+    }
+    return facts;
+  }
   if (item.type !== 'Epic') {
     facts.blocker_open = new BlockIndex(db, itemId).state(itemId).blocked;
     facts.ticket_inbox = item.status === 'inbox';
     facts.standalone_ready = !item.epic_id && item.status === 'ready';
     facts.ticket_shaped = shapingMissing(db, itemId).length === 0;
+    facts.known_gaps_cleared =
+      ['ready', 'progress', 'review', 'done'].includes(item.status) ||
+      gapsCleared(gapsOf(db, itemId));
     const join = db.sqlite
       .prepare(
         'SELECT last_join_at, last_join_epic_id FROM workflow_event_summary WHERE item_id = ?',
@@ -472,6 +494,9 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.grandfathered = !!db.sqlite
       .prepare('SELECT 1 FROM workflow_grandfathered WHERE epic_id = ?')
       .get(itemId);
+    facts.epic_past_planning = ['ready', 'progress', 'review', 'done'].includes(item.status);
+    facts.legacy_planning_cohort =
+      item.status === 'planning' && usesLegacyPlanningBridge(db, itemId);
     facts.planning_requested = !!planningRequestOf(item);
     facts.lead_claimed = !!db.sqlite
       .prepare('SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 LIMIT 1')
@@ -490,24 +515,6 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       facts.planning_set_submitted = approval.planning_set_submitted;
       facts.planning_set_approved = approval.planning_set_approved;
       facts.approval_current = approval.approval_current;
-    } else if (legacyBridge) {
-      // Temporary DKT-188 bridge for epics without approval records. DKT-265 removes it.
-      const legacyStage = planningSubstatusOf(db, { ...item, status: 'planning' }, planning)?.stage;
-      const legacyComplete = planning.every((step) => step.state === 'done');
-      facts.owner_outcomes_confirmed =
-        item.status !== 'inbox' && (legacyStage !== undefined || legacyComplete);
-      facts.planning_set_submitted =
-        item.status !== 'inbox' &&
-        (legacyStage === 'breakdown' ||
-          legacyStage === 'verification' ||
-          legacyStage === 'awaiting_owner_ready' ||
-          legacyComplete);
-      facts.planning_set_approved =
-        item.status !== 'inbox' &&
-        (legacyStage === 'breakdown' ||
-          legacyStage === 'verification' ||
-          (legacyComplete && item.status !== 'planning'));
-      facts.approval_current = facts.planning_set_approved;
     }
     facts.all_tickets_shaped = planning.some(
       (step) => step.key === 'ticket_breakdown' && step.state === 'done',
@@ -592,6 +599,26 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     const postmortem = postmortemHold(db, itemId);
     facts.postmortem_recorded = postmortem === null;
     facts.midflight_reasons_set = unclassifiedOf(db, itemId).length === 0;
+    const releaseHolds = releaseGates(db, opts.config, {
+      id: itemId,
+      epic_id: null,
+      type: 'Epic',
+    });
+    facts.release_unsettled_none = !releaseHolds.some((gate) => gate.gate === 'unsettled');
+    facts.release_checklist_complete = !releaseHolds.some((gate) => gate.gate === 'checklist');
+    facts.release_review_checklist_complete =
+      facts.release_checklist_complete ||
+      !releaseGates(
+        db,
+        opts.config,
+        {
+          id: itemId,
+          epic_id: null,
+          type: 'Epic',
+        },
+        undefined,
+        'review',
+      ).some((gate) => gate.gate === 'checklist');
     const resources = opts.config ? remainingTicketResources(db, opts.config, itemId) : null;
     facts.resources_cleared = resources?.length === 0;
     if (item.status === 'done' || item.status === 'canceled') {
@@ -640,13 +667,7 @@ export function factEvidence(
         return approval.documents.length
           ? `Owner planning decision ${approval.decision_id ?? 'pending'} pins ${approval.documents.map((doc) => `${doc.name}: ${doc.document_version_id}`).join(', ')}; current: ${approval.approval_current}.`
           : `Owner planning approval record; outcomes confirmed: ${approval.owner_outcomes_confirmed}.`;
-      if (!usesLegacyPlanningBridge(db, itemId))
-        return 'Owner planning approval is pending; no approval record exists for this epic.';
-      const steps = planningStepsOf(db, item, approval, true);
-      const stage =
-        planningSubstatusOf(db, { ...item, status: 'planning' }, steps)?.stage ??
-        'outside Planning';
-      return `Temporary DKT-188 legacy planning step: ${stage}; DKT-258 replaces this with planning approvals.`;
+      return 'Owner planning approval is pending; no approval record exists for this epic.';
     }
   }
   return null;

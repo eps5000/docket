@@ -24,7 +24,7 @@ import { assertReleaseStays, releaseOf } from './release.js';
 import { onItemClosed } from './shared-changes.js';
 import { settleIdle as idleSettle } from './idle.js';
 import type { InverseOp, WriteContext } from './write.js';
-import { legacyStatusWrite } from './workflow/legacy-status-write.js';
+import { manualStatusMove } from './workflow/transitions.js';
 
 const OPEN = ['inbox', 'planning', 'ready', 'progress', 'review'];
 const list = (ids: string[]) => ids.join(', ');
@@ -170,12 +170,12 @@ export function createArchiveService(deps: ServiceDeps): ArchiveService {
         });
       }
 
-      const inverse = [legacyStatusWrite(w, item.id, 'canceled')];
+      const inverse = [manualStatusMove(w, item.id, 'canceled')];
       // Decision 67: the epic's open Release is canceled with it, in the same undo.
       if (release && release.status !== 'done' && release.status !== 'canceled') {
         const releaseRow = requireItem(w.db, release.id);
         endLeadForOwner(w, releaseRow, 'canceled');
-        inverse.push(legacyStatusWrite(w, release.id, 'canceled'));
+        inverse.push(manualStatusMove(w, release.id, 'canceled'));
         onItemClosed(w, release.id, 'canceled');
       }
       w.event({

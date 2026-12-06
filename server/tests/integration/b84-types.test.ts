@@ -275,15 +275,14 @@ describe('Exploration', () => {
     expect(row(id).findings_md).toBe(findings);
   });
 
-  it('the epic start refusal directs all ticket planning onto the epic', () => {
+  it('the engine owns the epic start while a child remains in Planning', () => {
     const epic = create({ type: 'Epic' }, 'ready');
     create({ epic });
     const err = d.fails(
       worker,
       (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }),
-      'epic_not_ready',
+      'engine_owned',
     );
-    expect(err.message).toContain('Every ticket must be at least Ready before an epic starts');
-    expect(err.message).toContain('Plan on the epic with its producer run');
+    expect(err.message).toContain('Start planning');
   });
 });

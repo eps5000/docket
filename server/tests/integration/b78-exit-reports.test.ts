@@ -26,7 +26,11 @@ let worker: Actor;
 let producer: Actor;
 
 beforeEach(() => {
-  d = startDomain({ seed: false, now: new Date('2026-11-24T09:00:00.000Z') });
+  d = startDomain({
+    seed: false,
+    now: new Date('2026-11-24T09:00:00.000Z'),
+    env: { DOCKET_ENGINE_WRITES: '' },
+  });
   addProject(d, 'TST');
   worker = d.agent('claude', { label: 'w3' });
   producer = d.agent('codex', { label: 'producer' });
@@ -49,14 +53,18 @@ const create = (title: string, opts: { epic?: string; type?: 'Task' | 'Epic' } =
   forceStatus(d, id, 'ready');
   return id;
 };
-const claim = (id: string, actor = worker) =>
-  d.write(actor, (w, s) =>
+const claim = (id: string, actor = worker) => {
+  const run_id = d.write(actor, (w, s) =>
     s.runs.claim(w, {
       id,
       agent_label: actor.label ?? undefined,
       orchestrator: { name: 'orca', dispatch_id: 'ctx_synthetic1' },
     }),
   ).run_id;
+  if (status(id) === 'ready')
+    d.write({ ...actor, run_id }, (w, s) => s.items.setStatus(w, { id, status: 'progress' }));
+  return run_id;
+};
 const as = (run_id: string, actor = worker): Actor => ({ ...actor, run_id });
 const say = (run_id: string, note: string) =>
   d.services.runs.heartbeat(d.read(as(run_id)), { run_id, note });

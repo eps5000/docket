@@ -37,7 +37,11 @@ let producer: Actor;
 let verifier: Actor;
 
 beforeEach(() => {
-  d = startDomain({ seed: false, now: new Date('2026-11-30T08:00:00.000Z') });
+  d = startDomain({
+    seed: false,
+    env: { DOCKET_ENGINE_WRITES: '' },
+    now: new Date('2026-11-30T08:00:00.000Z'),
+  });
   addProject(d, 'TST');
   producer = d.agent('claude', { label: 'dkt-3-producer' });
   verifier = d.agent('claude', { label: 'dkt-3-verifier', session_id: 'sess-verifier' });
@@ -377,7 +381,8 @@ describe('G3b: a current pass by someone else (FR-304)', () => {
       const id = create(name === 'rollout' ? { type: 'Implementation' } : {});
       note(verifier, { id, readiness: 'pass' });
       change(id);
-      expect(refused(id, 'readiness_unchecked').details, name).toMatchObject({ why: 'stale' });
+      if (name === 'epic') expect(toReady(id).status).toBe('ready');
+      else expect(refused(id, 'readiness_unchecked').details, name).toMatchObject({ why: 'stale' });
     }
   });
 
@@ -505,11 +510,8 @@ describe('G3b: a current pass by someone else (FR-304)', () => {
     const id = create({ epic, status: 'planning' });
     expect(status(id)).toBe('planning'); // the epic hasn't started: no ticket in progress yet
     d.clock.advance(60_000);
-    const err = refused(id, 'readiness_unchecked');
-    expect(err.details).toMatchObject({ why: 'missing' });
-    expect(status(id)).toBe('planning');
-    // Readied by the owner, its producer's claim is still refused (G1).
-    d.write(OWNER_ACTOR, (w, s) => s.items.setStatus(w, { id, status: 'ready' }));
+    expect(toReady(id).status).toBe('ready');
+    // Ready authority is limited to standalone tickets; the producer claim still respects solo mode.
     d.fails(
       producer,
       (w, s) => s.runs.claim(w, { id, agent_label: 'dkt-3-producer' }),
@@ -634,7 +636,12 @@ describe('mid-flight agent creates land in Inbox (FR-307)', () => {
     d.write(producer, (w, s) => s.runs.claim(w, { id: epic, agent_label: 'dkt-3-producer' }));
     d.write(producer, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
     d.clock.advance(60_000);
-    d.write(d.agent('codex'), (w, s) => s.runs.claim(w, { id: first, agent_label: 'worker' }));
+    const firstRun = d.write(d.agent('codex'), (w, s) =>
+      s.runs.claim(w, { id: first, agent_label: 'worker' }),
+    ).run_id;
+    d.write(d.agent('codex', { run_id: firstRun }), (w, s) =>
+      s.items.setStatus(w, { id: first, status: 'progress' }),
+    );
     d.clock.advance(60_000);
     return epic;
   }

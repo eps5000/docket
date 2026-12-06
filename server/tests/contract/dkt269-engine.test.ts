@@ -231,7 +231,12 @@ describe('DKT-269 terminal and current-step state regressions', () => {
   });
 
   it('treats Build epics without a submitted planning set as a legacy planning cohort', () => {
-    const state = evaluateFacts('RCP-1', 'Epic', 'progress', facts('any_build_ticket_claimed'));
+    const state = evaluateFacts(
+      'RCP-1',
+      'Epic',
+      'progress',
+      facts('epic_past_planning', 'any_build_ticket_claimed'),
+    );
     expect(state.phase).toBe('build');
     expect(state.flags.grandfathered).toBe(false);
     expect(state.flags.planning_legacy).toBe(true);
@@ -245,9 +250,14 @@ describe('DKT-269 terminal and current-step state regressions', () => {
   });
 
   it('reopens the active Planning display after the owner moves a Build epic back to Planning', () => {
-    const state = evaluateFacts('GF-13', 'Epic', 'planning', facts('any_build_ticket_claimed'));
-    expect(state.phase).toBe('build');
-    expect(state.flags.disagrees).toBe(true);
+    const state = evaluateFacts(
+      'GF-13',
+      'Epic',
+      'planning',
+      facts('planning_requested', 'any_build_ticket_claimed'),
+    );
+    expect(state.phase).toBe('planning');
+    expect(state.flags.disagrees).toBe(false);
     expect(state.flags.planning_historical).toBe(false);
   });
 

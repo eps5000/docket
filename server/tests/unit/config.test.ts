@@ -12,6 +12,12 @@ beforeEach(() => {
 afterEach(() => tmp.cleanup());
 
 describe('loadConfig', () => {
+  it('defaults engine status writes to all groups after cutover', () => {
+    expect(loadConfig({}).engineWrites).toEqual(['planning', 'build', 'release']);
+    expect(loadConfig({ DOCKET_ENGINE_WRITES: 'build' }).engineWrites).toEqual(['build']);
+    expect(loadConfig({ DOCKET_ENGINE_WRITES: '' }).engineWrites).toEqual([]);
+  });
+
   it('reads DOCKET_LEASE_MINUTES as whole minutes, at least 1 (decision 36)', () => {
     expect(loadConfig({ DOCKET_LEASE_MINUTES: '30' }).partLeaseMs).toBe(30 * 60_000);
     for (const bad of ['0', '-5', '1.5', '2h']) {

@@ -13,7 +13,7 @@
  */
 import { ToolError, type EventType } from '@docket/shared';
 import type { ServiceDeps, UndoService } from './contracts.js';
-import { legacyStatusWrite } from './workflow/legacy-status-write.js';
+import { manualStatusMove } from './workflow/transitions.js';
 import {
   OWNER_ACTOR,
   type Actor,
@@ -155,7 +155,7 @@ export function applyUndo(ctx: WriteContext, mutationId: string): { undone: stri
       if (op.op === 'update') {
         if (op.table === 'items' && Object.hasOwn(op.set, 'status')) {
           const { status, ...otherFields } = op.set;
-          legacyStatusWrite(ctx, op.id, String(status), otherFields);
+          manualStatusMove(ctx, op.id, String(status), otherFields);
         } else ctx.update(op.table, op.id, op.set);
       } else if (op.op === 'delete') ctx.remove(op.table, op.id);
       else ctx.restore(op.table, op.row);

@@ -30,7 +30,6 @@ anchors:
   - problems.workflow_missing
   - problems.workflow_switch_unreadable
   - problems.workflow_transition_stale
-  - problems.workflow_shadow_mismatch
   - needs-you.shared-questions
   - needs-you.agent-problems
   - needs-you.resolutions

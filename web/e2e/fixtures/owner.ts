@@ -15,6 +15,11 @@ import type { McpAgent } from './mcp';
 
 /** Move each item from Planning to Ready as the owner. */
 export async function ownerReady(...ids: string[]): Promise<void> {
+  return ownerStatus('ready', ...ids);
+}
+
+/** Put a synthetic item in a specific owner-controlled state for a UI journey. */
+export async function ownerStatus(status: 'planning' | 'ready', ...ids: string[]): Promise<void> {
   const api = await request.newContext({ baseURL });
   try {
     if (PROTECTED) {
@@ -30,10 +35,32 @@ export async function ownerReady(...ids: string[]): Promise<void> {
       expect(got.status(), await got.text()).toBe(200);
       const { item } = (await got.json()) as { item: { version: number } };
       const res = await api.patch(`/api/items/${id}`, {
-        data: { expected_version: item.version, status: 'ready' },
+        data: { expected_version: item.version, status },
         headers: { 'x-docket-csrf': csrf ?? '', origin: baseURL },
       });
-      expect(res.status(), `the owner moves ${id} to Ready: ${await res.text()}`).toBe(200);
+      expect(res.status(), `the owner moves ${id} to ${status}: ${await res.text()}`).toBe(200);
+    }
+  } finally {
+    await api.dispose();
+  }
+}
+
+/** Release an explicit owner status override so the workflow engine can advance it. */
+export async function ownerClearStatusPin(...ids: string[]): Promise<void> {
+  const api = await request.newContext({ baseURL });
+  try {
+    if (PROTECTED) {
+      const res = await api.post('/api/session/unlock', { data: { key: ownerKey() } });
+      expect(res.status(), await res.text()).toBe(200);
+    }
+    const boot = await api.get('/api/bootstrap');
+    const name = boot.headers()['x-docket-csrf-cookie'] ?? 'docket_csrf';
+    const csrf = (await api.storageState()).cookies.find((c) => c.name === name)?.value;
+    for (const id of ids) {
+      const res = await api.delete(`/api/items/${id}/status-pin`, {
+        headers: { 'x-docket-csrf': csrf ?? '', origin: baseURL },
+      });
+      expect(res.status(), `clear ${id}'s status pin: ${await res.text()}`).toBe(200);
     }
   } finally {
     await api.dispose();

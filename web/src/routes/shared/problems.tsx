@@ -54,7 +54,6 @@ export const PROBLEM_TITLES: Record<Problem['kind'], string> = {
   workflow_missing: 'No Workflow notes',
   workflow_switch_unreadable: "A switch Docket can't read",
   workflow_transition_stale: 'The Transition section outlived its reconciliation',
-  workflow_shadow_mismatch: 'Workflow state differs from a legacy check',
 };
 
 /** The banner's warning icon: an exclamation with an accessible name (decision 37). */

@@ -36,7 +36,11 @@ let d: Domain;
 let agent: Actor;
 
 beforeEach(() => {
-  d = startDomain({ seed: false, now: new Date('2026-11-29T09:00:00.000Z') });
+  d = startDomain({
+    env: { DOCKET_ENGINE_WRITES: '' },
+    seed: false,
+    now: new Date('2026-11-29T09:00:00.000Z'),
+  });
   addProject(d, 'TST');
   addProject(d, 'OTH');
   agent = d.agent('claude', { label: 'dkt-67-test' });
@@ -229,6 +233,7 @@ describe('move_acceptance (FR-110; guardrails G2 test 7)', () => {
     const run = d.write(agent, (w, s) =>
       s.runs.claim(w, { id, agent_label: 'dkt-67-test' }),
     ).run_id;
+    d.write({ ...agent, run_id: run }, (w, s) => s.items.setStatus(w, { id, status: 'progress' }));
     d.write({ ...agent, run_id: run }, (w, s) =>
       s.runs.finish(w, {
         run_id: run,
@@ -356,6 +361,7 @@ describe('partial exits and the close refusal (FR-111)', () => {
     const run = d.write(agent, (w, s) =>
       s.runs.claim(w, { id, agent_label: 'dkt-67-test' }),
     ).run_id;
+    d.write({ ...agent, run_id: run }, (w, s) => s.items.setStatus(w, { id, status: 'progress' }));
     d.write({ ...agent, run_id: run }, (w, s) =>
       s.runs.finish(w, {
         run_id: run,

@@ -15,7 +15,7 @@ import type { NeedsYouResponse, Problem } from '@docket/shared';
 import { checkInRoute } from '../../src/domain/check-ins.js';
 import { checkInOnce } from '../../src/jobs/sweeper.js';
 import type { Actor } from '../../src/domain/write.js';
-import { minutes, startDomain, type Domain } from '../us1-helpers.js';
+import { forceStatus, minutes, startDomain, type Domain } from '../us1-helpers.js';
 
 const OWNER: Actor = { kind: 'owner', client: null, label: null, session_id: null, run_id: null };
 const EPIC = 'RCP-1';
@@ -382,6 +382,7 @@ describe('failed work reads Blocked with a triage owner', () => {
     recordProducer();
     claim();
     fail();
+    forceStatus(d, ITEM, 'progress'); // Historical failed work still awaits triage.
     const [p] = mine(view().agent_problems);
     expect(p).toMatchObject({ kind: 'failed_run', reached_you: null });
     expect(p!.reason).toContain('Blocked · next: rcp-1-producer');

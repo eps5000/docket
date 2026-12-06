@@ -31,7 +31,7 @@ import { ensureReleaseAccept } from './human-review.js';
 import { onItemClosed } from './shared-changes.js';
 import type { ItemRow } from './model.js';
 import { SYSTEM_ACTOR, type Actor, type WriteContext, type WritePath } from './write.js';
-import { legacyStatusWrite } from './workflow/legacy-status-write.js';
+import { manualStatusMove } from './workflow/transitions.js';
 
 /** Docket itself, as the actor of the migration's writes. */
 export const DOCKET_ACTOR: Actor = { ...SYSTEM_ACTOR, label: 'Docket' };
@@ -78,7 +78,7 @@ export function retireReleasePlaceholders(w: WriteContext): Placeholder[] {
   const found = untouchedPlaceholders(w.db);
   for (const { id, epic } of found) {
     const row = w.require('items', id) as unknown as ItemRow;
-    legacyStatusWrite(w, id, 'canceled', { archived_at: w.now, shaping: null });
+    manualStatusMove(w, id, 'canceled', { archived_at: w.now, shaping: null });
     w.event({
       type: 'item.status_changed',
       summary: `Docket retired ${id}, the untouched generated Release of ${epic}: ${RELEASE_RETIRED_REASON}. Canceled and archived; ${epic} releases on itself.`,

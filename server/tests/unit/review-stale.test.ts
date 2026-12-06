@@ -37,7 +37,7 @@ import {
 
 let d: Domain;
 beforeEach(() => {
-  d = startDomain();
+  d = startDomain({ env: { DOCKET_ENGINE_WRITES: '' } });
 });
 afterEach(() => d.cleanup());
 
@@ -256,6 +256,7 @@ describe('the deferred list (deferred_reviews, Needs you)', () => {
       s.runs.claim(w, { id: followId! } as In<'claim_lead'>),
     );
     const f: Ticket = { id: followId!, agent: d.agent('claude', { run_id }), run_id };
+    d.write(f.agent, (w, s) => s.items.setStatus(w, { id: followId!, status: 'progress' }));
     submit(d, f);
     expect(deferred().map((x) => x.item_id)).toContain(t.id);
     const fhr = hrOf(d, followId!);

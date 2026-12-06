@@ -5,14 +5,18 @@ import { decide, declare, newTicket, packetArgs } from '../us3-helpers.js';
 let d: Domain;
 
 beforeEach(() => {
-  d = startDomain({ seed: false, now: new Date('2026-11-30T12:00:00.000Z') });
+  d = startDomain({
+    env: { DOCKET_ENGINE_WRITES: '' },
+    seed: false,
+    now: new Date('2026-11-30T12:00:00.000Z'),
+  });
   addProject(d, 'RCP');
 });
 afterEach(() => d.cleanup());
 
 describe('DKT-122 lifecycle warnings and close gate', () => {
   it.each(['open', 'parked'] as const)(
-    'flags an unstarted epic with a %s child run while retaining its start gate',
+    'shows a Planning epic and its %s child run without a separate start gate',
     (runState) => {
       const epic = newTicket(d, { type: 'Epic' });
       d.write(d.agent('codex'), (w, s) =>
@@ -31,8 +35,9 @@ describe('DKT-122 lifecycle warnings and close gate', () => {
         .run(runState, child.run_id);
 
       const detail = d.services.views.itemDetail(d.read(), { id: epic.id });
-      expect(detail.unstarted_active_epic).toEqual({ active_children: 1, child_ids: [child.id] });
-      expect(detail.item.status).toBe('ready');
+      expect(detail.children.find((item) => item.id === child.id)).toBeDefined();
+      expect(detail).not.toHaveProperty('unstarted_active_epic');
+      expect(detail.item.status).toBe('progress');
     },
   );
 

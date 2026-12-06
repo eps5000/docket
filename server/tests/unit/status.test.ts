@@ -22,7 +22,7 @@ let claude: Actor;
 let codex: Actor;
 
 beforeEach(() => {
-  d = startDomain({ seed: false });
+  d = startDomain({ seed: false, env: { DOCKET_ENGINE_WRITES: '' } });
   addProject(d, 'TST');
   // DKT-60 FR-304: agents move work to Ready here, after someone else's readiness check.
   allowAgentReady(d, 'TST');
@@ -64,7 +64,9 @@ function moveFails(id: string, status: Status, code: ErrorCode = 'validation', r
 }
 
 function claim(id: string, actor: Actor = claude) {
-  return d.write(actor, (w, s) => s.runs.claim(w, { id }));
+  const out = d.write(actor, (w, s) => s.runs.claim(w, { id }));
+  if (current(id) === 'ready') move(id, 'progress', { ...actor, run_id: out.run_id });
+  return out;
 }
 
 /** An item walked to `status` the normal way. */

@@ -149,7 +149,7 @@ describe('migration 0038 on a database from 0037 (DKT-60 slices 2-4)', () => {
   });
 
   it('applies, keeps every row, and leaves foreign keys on and the checks clean', () => {
-    expect(migrationStatus(db)).toEqual({ current: true, applied: 51, expected: 51 });
+    expect(migrationStatus(db)).toEqual({ current: true, applied: 52, expected: 52 });
     expect(countAll()).toEqual(counts);
     expect(db.sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(db.sqlite.pragma('foreign_key_check')).toEqual([]);

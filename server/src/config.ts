@@ -133,7 +133,7 @@ export interface Config {
 export const RUN_ADMISSION_RANGE = { min: 1, max: 100 } as const;
 
 export const DEFAULTS = {
-  DOCKET_ENGINE_WRITES: '',
+  DOCKET_ENGINE_WRITES: 'planning,build,release',
   DOCKET_PORT: '7420',
   DOCKET_ALLOWED_HOSTS: '127.0.0.1:7420,localhost:7420',
   DOCKET_LIVE_WINDOW: '2m',
@@ -223,7 +223,7 @@ export function loadConfig(
   const get = (name: keyof typeof DEFAULTS) => env(source, name) ?? DEFAULTS[name];
   const engineWrites = [
     ...new Set(
-      get('DOCKET_ENGINE_WRITES')
+      (source.DOCKET_ENGINE_WRITES ?? DEFAULTS.DOCKET_ENGINE_WRITES)
         .split(',')
         .map((v) => v.trim())
         .filter(Boolean),

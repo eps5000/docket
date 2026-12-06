@@ -33,7 +33,6 @@ import { workEventSql } from './activity.js';
 import { COMPAT_SURFACES, resultMode } from './compat.js';
 import { readdirSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { shadowProblems } from './workflow/shadow.js';
 import { pageWorkflowStates } from './workflow/page-states.js';
 import { planningApprovalFacts } from './workflow/planning-approval.js';
 import {
@@ -142,12 +141,7 @@ import {
 } from './model.js';
 import { parseQuestionForm } from './question-form.js';
 import { epicWaits } from './epic-picks.js';
-import {
-  epicReadiness,
-  readinessOf,
-  unshapedByEpic,
-  unstartedActiveEpic,
-} from './epic-readiness.js';
+import { epicReadiness, readinessOf, unshapedByEpic } from './epic-readiness.js';
 import { epicReleaseState, epicReleases, releaseDetails, releaseHoldOf } from './release.js';
 import { epicMidflight, midflightByEpic, selfReadiedRows } from './midflight.js';
 import { postmortemOf } from './postmortem.js';
@@ -1805,11 +1799,6 @@ export function createViewsService(
       ...own,
       ...workflowProblems(r.db, s.inScope),
       ...promoteProblems(r.db, s.inScope),
-      ...(scope === 'all'
-        ? [...new Set([...s.items.values()].map((item) => item.project_key))].flatMap((project) =>
-            shadowProblems(r.db, project),
-          )
-        : shadowProblems(r.db, scope)),
     ];
     const runIds = [...new Set(all.map((p) => p.run_id).filter((id): id is string => !!id))];
     const timedRuns = new Map(
@@ -2586,7 +2575,6 @@ export function createViewsService(
       const epicWait =
         row.type === 'Epic' ? epicWaits(r.db, index, [row.id]).get(row.id) : undefined;
       const epicReady = epicReadiness(r.db, row);
-      const activeBeforeStart = unstartedActiveEpic(r.db, row, windows(), r.now);
       const epicAdded = epicMidflight(r.db, row);
       // DKT-60 FR-405: the epic's postmortem, or null once it started and before it's written.
       const postmortem = row.type === 'Epic' ? postmortemOf(r.db, row.id) : undefined;
@@ -2641,7 +2629,6 @@ export function createViewsService(
           ? { cross_epic_links: crossEpicTicketLinks(r.db, { epic: row.id }) }
           : { cross_epic_links: crossEpicTicketLinksForTicket(r.db, row.id) }),
         ...(row.type === 'Epic' ? { epic_shared_changes: epicSharedChangesOf(r.db, row.id) } : {}),
-        ...(activeBeforeStart ? { unstarted_active_epic: activeBeforeStart } : {}),
         ...(epicAdded ? { epic_midflight: epicAdded } : {}),
         ...(showPostmortem ? { epic_postmortem: postmortem } : {}),
         ...(planning ? { epic_planning: planning } : {}),

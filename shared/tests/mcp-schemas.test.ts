@@ -28,6 +28,12 @@ const fails = (name: string, args: unknown) => {
   return r.success ? [] : r.error.issues;
 };
 
+it('retires the separate planning_substatus output in favor of workflow_state', () => {
+  for (const name of ['get_item', 'get_context', 'search_items', 'get_digest']) {
+    expect(JSON.stringify(resultJsonSchema(getTool(name)!))).not.toContain('planning_substatus');
+  }
+});
+
 it('requires one coherent known-read response branch', () => {
   for (const name of ['get_item', 'get_context', 'get_digest']) {
     const output = getTool(name)!.output;

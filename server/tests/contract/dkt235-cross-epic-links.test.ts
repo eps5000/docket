@@ -39,7 +39,7 @@ function version(id: string): number {
 
 describe('DKT-235 cross-epic ticket dependency rule', () => {
   it('refuses a blocks link across epics and preserves valid boundaries', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const a = await create('Epic');
     const b = await create('Epic');
     const from = await create('Task', a);
@@ -94,7 +94,7 @@ describe('DKT-235 cross-epic ticket dependency rule', () => {
   });
 
   it('lists pre-existing invalid links on both epic pages and in the digest', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const a = await create('Epic');
     const b = await create('Epic');
     const from = await create('Task', a);
@@ -225,7 +225,7 @@ describe('DKT-235 cross-epic ticket dependency rule', () => {
   });
 
   it('refuses an explicit ticket start and a child run after a legacy link crosses epics', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const a = await create('Epic');
     const b = await create('Epic');
     const from = await create('Task', a);
@@ -257,7 +257,7 @@ describe('DKT-235 cross-epic ticket dependency rule', () => {
   });
 
   it('keeps both ends out of Startable and Pick next with indexed endpoint reads', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const a = await create('Epic');
     const b = await create('Epic');
     const from = await create('Task', a);
@@ -299,7 +299,7 @@ describe('DKT-235 cross-epic ticket dependency rule', () => {
   });
 
   it('refuses a ticket move that would turn a valid blocker into a cross-epic link', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const a = await create('Epic');
     const b = await create('Epic');
     const from = await create('Task', a);
@@ -331,7 +331,7 @@ describe('DKT-235 cross-epic ticket dependency rule', () => {
   });
 
   it('maps a Jira ticket blocker across epics to flagged relates with a reason', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const issue = (id: string, type: string, parent?: string, outward?: string) => ({
       id,
       key: `JX-${id}`,
@@ -399,7 +399,7 @@ describe('DKT-235 cross-epic ticket dependency rule', () => {
   });
 
   it('keeps a legacy cross-epic blocker on the original when splitting', async () => {
-    h = await startHarness();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const a = await create('Epic');
     const b = await create('Epic');
     const from = await create('Task', a);

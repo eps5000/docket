@@ -100,30 +100,28 @@ describe('DKT-246 person waits', () => {
       .structured as {
       items: {
         id: string;
-        planning_substatus?: { stage: string; next_action: string };
-        workflow_state?: { substatus: string };
+        workflow_state?: { substatus: string; next_action: string };
       }[];
     };
-    expect(search.items.find((row) => row.id === epic)?.planning_substatus).toMatchObject({
-      stage: 'spec',
-      next_action: 'Write spec.md.',
-    });
+    expect(search.items.find((row) => row.id === epic)?.workflow_state?.next_action).toContain(
+      'prepare the spec',
+    );
     expect(search.items.find((row) => row.id === epic)?.workflow_state?.substatus).toBe('shaping');
     const digest = expectOk(await h.call('get_digest', { project: 'RCP' })).structured as {
-      planning_substatus?: { rows: { id: string; stage: string }[] };
+      workflow_state?: { rows: { id: string; state: { substatus: string } }[] };
     };
-    expect(digest.planning_substatus?.rows).toContainEqual(
-      expect.objectContaining({ id: epic, stage: 'spec' }),
+    expect(digest.workflow_state?.rows).toContainEqual(
+      expect.objectContaining({
+        id: epic,
+        state: expect.objectContaining({ substatus: 'shaping' }),
+      }),
     );
     expect(needs().owner_actions?.some((a) => a.item_id === epic)).toBe(false);
     expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(lead)).toMatchObject({
       state: 'open',
     });
 
-    for (const [name, nextStage] of [
-      ['spec.md', 'plan'],
-      ['plan.md', 'breakdown'],
-    ]) {
+    for (const name of ['spec.md', 'plan.md']) {
       expectOk(
         await h.call('put_document', {
           item_id: epic,
@@ -135,13 +133,9 @@ describe('DKT-246 person waits', () => {
       );
       const context = expectOk(await h.call('get_context', { id: epic, budget: 'small' }))
         .structured.context as {
-        planning_substatus: { stage: string };
         workflow_state: { substatus: string };
       };
-      expect(context.planning_substatus.stage).toBe(nextStage);
-      expect(context.workflow_state.substatus).toBe(
-        nextStage === 'breakdown' ? 'breakdown' : 'shaping',
-      );
+      expect(context.workflow_state.substatus).toBe('shaping');
     }
     const ticket = await create('Implementation', { epic });
     h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
@@ -149,13 +143,9 @@ describe('DKT-246 person waits', () => {
     );
     const verifying = expectOk(await h.call('get_context', { id: epic, budget: 'small' }))
       .structured.context as {
-      planning_substatus: { stage: string; next_owner: string };
-      workflow_state: { substatus: string };
+      workflow_state: { substatus: string; next_owner: string };
     };
-    expect(verifying.planning_substatus).toMatchObject({
-      stage: 'verification',
-      next_owner: 'verifier',
-    });
+    expect(verifying.workflow_state.next_owner).toBe('verifier');
     expect(verifying.workflow_state.substatus).toBe('verify');
     const verifier = expectOk(
       await h.call('start_run', { id: epic, parent_run_id: lead, agent_label: 'verifier' }, h.b),
@@ -178,13 +168,9 @@ describe('DKT-246 person waits', () => {
     );
     const completed = expectOk(await h.call('get_context', { id: epic, budget: 'large' }))
       .structured.context as {
-      planning_substatus: { stage: string; next_owner: string };
-      workflow_state: { substatus: string };
+      workflow_state: { substatus: string; next_owner: string };
     };
-    expect(completed.planning_substatus).toMatchObject({
-      stage: 'awaiting_owner_ready',
-      next_owner: 'owner',
-    });
+    expect(completed.workflow_state.next_owner).toBe('owner');
     expect(completed.workflow_state.substatus).toBe('awaiting_approval');
     expectOk(await park(lead));
   });
@@ -237,25 +223,22 @@ describe('DKT-246 person waits', () => {
       contextResult.structured as {
         context: {
           planning_steps: { reason: string }[];
-          planning_substatus: { stage: string; next_owner: string; next_action: string };
+          workflow_state: { substatus: string; next_owner: string; next_action: string };
         };
       }
     ).context;
-    expect(context.planning_steps[3]?.reason).toContain('plan.md changed');
-    expect(context.planning_substatus).toMatchObject({
-      stage: 'verification',
-      next_owner: 'verifier',
-    });
-    expect(contextResult.text).toContain('Readiness is stale: plan.md changed');
+    expect(context.planning_steps[3]?.reason).toContain('Move these shaped tickets to Ready');
+    expect(context.workflow_state).toMatchObject({ substatus: 'verify', next_owner: 'verifier' });
+    expect(contextResult.text).toContain('Move these shaped tickets to Ready, then verify again');
     expect(needs().owner_actions?.some((a) => a.item_id === epic)).toBe(false);
     const refused = expectToolError(await park(lead), 'validation');
-    const exact = context.planning_substatus.next_action;
+    const exact = context.planning_steps[3]!.reason;
     expect(refused.message).toContain(exact);
     expect(() =>
       h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
         h.server.runtime.services.items.setStatus(w, { id: epic, status: 'ready' }),
       ),
-    ).toThrow(exact);
+    ).toThrow('Tickets not Ready');
     const readinessRefused = expectToolError(
       await h.call('add_note', {
         id: epic,
@@ -266,7 +249,7 @@ describe('DKT-246 person waits', () => {
       }),
       'validation',
     );
-    expect(readinessRefused.message).toContain(exact);
+    expect(readinessRefused.message).toContain('verifier child run in a different session');
   });
 
   it('flags a legacy unmatched person wait for producer and coordinator, without owner attention', async () => {

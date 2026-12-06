@@ -21,7 +21,7 @@ import { askForm } from '../helpers.js';
 
 let d: Domain;
 beforeEach(() => {
-  d = startDomain();
+  d = startDomain({ env: { DOCKET_ENGINE_WRITES: '' } });
 });
 afterEach(() => d.cleanup());
 
@@ -56,6 +56,10 @@ function claim(client = 'claude'): Actor {
   const { run_id } = d.write(actor, (w, s) =>
     s.runs.claim(w, { id: 'RCP-17', agent_label: 'orca-w5' } as In<'claim_lead'>),
   );
+  if (status('RCP-17') === 'ready')
+    d.write({ ...actor, run_id }, (w, s) =>
+      s.items.setStatus(w, { id: 'RCP-17', status: 'progress' }),
+    );
   return { ...actor, run_id };
 }
 

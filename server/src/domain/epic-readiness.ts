@@ -12,16 +12,10 @@
  * the approval. The implementer reads them in `get_context` and records how
  * each was settled with `update_item known_gaps`.
  *
- * **The epic start check.** A producer can claim a Planning or Ready epic
- * without starting it. Moving it to In progress is refused with
- * `epic_not_ready` while any non-archived ticket is in Inbox or Planning.
- * Every ticket type waits for the owner to ready the epic. When the epic's full
- * start gate passes, the first ticket also starts the epic in that same write. An epic
- * already In progress is never blocked: resuming its claim works, and it
- * shows "Started with N unshaped tickets" instead.
+ * Child claims follow the ticket's computed Build or Release phase. Existing
+ * epic readiness details still surface unshaped tickets after work starts.
  */
 import {
-  EPIC_WAYS_FORWARD,
   GAP_APPROVE_OPTION,
   GAP_KEEP_OPTION,
   LIMITS,
@@ -37,23 +31,12 @@ import type { Db } from '../db/client.js';
 import type { Config } from '../config.js';
 import { evaluate } from './workflow/engine.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
-import { legacyStatusWrite } from './workflow/legacy-status-write.js';
+import { manualStatusMove } from './workflow/transitions.js';
 import type { ServiceDeps } from './contracts.js';
-import { assertDesignCleared } from './design-review.js';
 import { assertEpicPlanningReady } from './epic-planning.js';
 import { assertNoCrossEpicTicketLinks } from './readiness.js';
 import { newId } from './ids.js';
-import {
-  activeLead,
-  callerName,
-  displayRunState,
-  ms,
-  requireItem,
-  summaryOf,
-  type ItemRow,
-  type RunRow,
-  type RunWindows,
-} from './model.js';
+import { activeLead, callerName, ms, requireItem, type ItemRow } from './model.js';
 import { hasDeclared } from './shared-changes.js';
 import { clearShaping, needsShapingOf } from './shaping.js';
 import { readySnapshot } from './ready-acceptance.js';
@@ -372,7 +355,7 @@ export function approveGaps(
   }
   const inverse: InverseOp[] = [
     moved && !engineMove
-      ? legacyStatusWrite(w, item.id, 'ready', set)
+      ? manualStatusMove(w, item.id, 'ready', set)
       : w.update('items', item.id, set),
   ];
   const how = opts.via === 'question' ? 'in your answer' : 'on the item page';
@@ -516,108 +499,6 @@ export function epicReadiness(db: Db, epic: Pick<ItemRow, 'id' | 'type' | 'statu
   return readinessOf(epic, unshapedByEpic(db, [epic.id]).get(epic.id));
 }
 
-/** An inconsistent but recoverable state: work is active before the epic started. */
-export function unstartedActiveEpic(
-  db: Db,
-  epic: Pick<ItemRow, 'id' | 'type' | 'status'>,
-  windows: RunWindows,
-  now: string,
-) {
-  if (epic.type !== 'Epic' || !NOT_STARTED.includes(epic.status)) return null;
-  const rows = db.sqlite
-    .prepare(
-      `SELECT i.id AS child_id, r.* FROM items i JOIN runs r ON r.item_id = i.id
-       WHERE i.epic_id = ? AND i.archived_at IS NULL AND i.status NOT IN ('done', 'canceled')
-         AND r.is_lead = 1 AND r.state IN ('open', 'needs_input', 'parked')
-       ORDER BY i.id`,
-    )
-    .all(epic.id) as (RunRow & { child_id: string })[];
-  const ids = rows
-    .filter((row) => ['live', 'parked'].includes(displayRunState(row, windows, now)))
-    .map((row) => row.child_id);
-  if (ids.length === 0) return null;
-  return { active_children: ids.length, child_ids: ids.slice(0, 5) };
-}
-
-const STATUS_WORD: Record<UnshapedTicket['status'], string> = {
-  inbox: 'Inbox',
-  planning: 'Planning',
-};
-
-/** The `epic_not_ready` refusal: which tickets, and the four ways forward. */
-export function epicNotReady(epic: Pick<ItemRow, 'id'>, unshaped: readonly UnshapedTicket[]) {
-  const n = unshaped.length;
-  const shown = unshaped
-    .slice(0, 5)
-    .map((t) => `${t.id} (${STATUS_WORD[t.status]})`)
-    .join(', ');
-  const more = n > 5 ? ` and ${n - 5} more` : '';
-  return new ToolError(
-    'epic_not_ready',
-    `Epic ${epic.id} can't start: ${n} of its tickets ${n === 1 ? "isn't" : "aren't"} Ready yet: ${shown}${more}. Every ticket must be at least Ready before an epic starts. Plan on the epic with its producer run after the owner selects Start planning. For each one: ${EPIC_WAYS_FORWARD.join('; or ')}.`,
-    {
-      details: {
-        epic: epic.id,
-        unshaped: unshaped.map((t) => ({ id: t.id, title: t.title, status: t.status })),
-        ways_forward: ['shape', 'known_gaps', 'move', 'remove'],
-      },
-    },
-  );
-}
-
-/**
- * Throw `epic_not_ready` when explicitly starting this epic before its tickets
- * are Ready. The opportunistic first-ticket start treats this as a reason to
- * leave the epic unstarted, while the ticket itself proceeds.
- */
-export function assertEpicReady(db: Db, item: Pick<ItemRow, 'id' | 'type' | 'status'>): void {
-  if (item.type !== 'Epic' || (item.status !== 'ready' && item.status !== 'planning')) return;
-  const unshaped = unshapedByEpic(db, [item.id]).get(item.id);
-  if (unshaped && unshaped.length > 0) throw epicNotReady(item, unshaped);
-  // DKT-151 FR-008: no Release ticket needed; an epic without one releases on itself.
-}
-
-/** The shared gate for explicit and opportunistic first-ticket epic starts. */
-function epicStartRefusal(
-  w: WriteContext,
-  epic: ItemRow,
-  windows: RunWindows,
-  owner = false,
-): ToolError | null {
-  try {
-    assertEpicReady(w.db, epic);
-    assertDesignCleared(w.db, epic, 'start', owner);
-  } catch (error) {
-    if (
-      error instanceof ToolError &&
-      (error.code === 'epic_not_ready' || error.code === 'design_review')
-    )
-      return error;
-    throw error;
-  }
-  const blocked = summaryOf({ db: w.db, windows, now: w.now }, epic.id);
-  if (blocked.blocked) {
-    return new ToolError(
-      'validation',
-      `${epic.id} is blocked by ${blocked.blocked_by.join(', ')}. It can start once they clear.`,
-      {
-        details: { allowed: ['planning', 'progress', 'canceled'], blocked_by: blocked.blocked_by },
-      },
-    );
-  }
-  return null;
-}
-
-export function assertEpicStartAllowed(
-  w: WriteContext,
-  epic: ItemRow,
-  windows: RunWindows,
-  owner = false,
-): void {
-  const refusal = epicStartRefusal(w, epic, windows, owner);
-  if (refusal) throw refusal;
-}
-
 /** No ticket starts or resumes while its epic is Inbox or Planning. */
 export function ticketBuildPhaseOpen(
   db: Db,
@@ -627,8 +508,7 @@ export function ticketBuildPhaseOpen(
 ): boolean {
   return (
     !!ticket.epic_id &&
-    config.engineWrites.includes('planning') &&
-    evaluate(db, ticket.id, now, { config }).phase === 'build'
+    ['build', 'release'].includes(evaluate(db, ticket.id, now, { config }).phase)
   );
 }
 
@@ -640,48 +520,24 @@ export function assertTicketStartAllowed(
 ): void {
   if (!ticket.epic_id) return;
   assertNoCrossEpicTicketLinks(db, ticket, 'work');
+  if (config?.engineWrites.length === 0) return;
   const epic = requireItem(db, ticket.epic_id);
-  if (config?.engineWrites.includes('planning')) {
-    const state = evaluate(db, ticket.id, now ?? new Date().toISOString(), { config });
-    if (state.phase === 'build') return;
-    throw new ToolError(
-      'epic_not_ready',
-      `${ticket.id} cannot start while its workflow phase is ${state.phase}. ${state.next_action ?? 'Read the epic workflow state.'}`,
-      {
-        details: {
-          epic: epic.id,
-          epic_status: epic.status,
-          ticket_type: ticket.type,
-          phase: state.phase,
-          next_action: state.next_action,
-        },
-      },
-    );
-  }
-  if (epic.status !== 'inbox' && epic.status !== 'planning') return;
+  const state = evaluate(db, ticket.id, now ?? new Date().toISOString(), { config });
+  if (state.phase === 'build' || state.phase === 'release') return;
   throw new ToolError(
     'epic_not_ready',
-    `${ticket.id} can't start: epic ${epic.id} is ${epic.status}. Ask the owner to select Start planning on the epic; the producer plans there with an epic run. Tickets may start after the owner moves the epic to Ready.`,
-    { details: { epic: epic.id, epic_status: epic.status, ticket_type: ticket.type } },
+    `${ticket.id} cannot start while its workflow phase is ${state.phase}. ${state.next_action ?? 'Read the epic workflow state.'}.`.replace(
+      /\.\.$/,
+      '.',
+    ),
+    {
+      details: {
+        epic: epic.id,
+        epic_status: epic.status,
+        ticket_type: ticket.type,
+        phase: state.phase,
+        next_action: state.next_action,
+      },
+    },
   );
-}
-
-/** Start a Ready parent in the same write that starts its first ticket. */
-export function startEpicForTicket(
-  w: WriteContext,
-  ticket: Pick<ItemRow, 'epic_id' | 'type'>,
-  windows: RunWindows,
-): void {
-  if (!ticket.epic_id) return;
-  const epic = requireItem(w.db, ticket.epic_id);
-  if (epic.status !== 'ready') return;
-  if (epicStartRefusal(w, epic, windows, w.actor.kind === 'owner')) return;
-  legacyStatusWrite(w, epic.id, 'progress');
-  w.event({
-    type: 'item.status_changed',
-    summary: `${epic.id} moved from ready to progress: first ticket started`,
-    item_id: epic.id,
-    project_key: epic.project_key,
-    data: { status: { old: 'ready', new: 'progress' }, reason: 'first ticket started' },
-  });
 }
