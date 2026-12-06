@@ -352,6 +352,37 @@ describe('DKT-260 planning writer', () => {
     });
   });
 
+  it('replaces a prior pin when the owner cancels and restores it on Undo', async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
+    const id = await createTicket();
+    db()
+      .prepare(
+        "UPDATE items SET status = 'progress', status_pin = 'progress', status_pin_at = ?, status_pin_by = 'owner' WHERE id = ?",
+      )
+      .run(new Date().toISOString(), id);
+    const owner = await ownerApi();
+    const version = (
+      db().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    const canceled = await owner('POST', `/api/items/${id}/cancel`, {
+      expected_version: version,
+      reason: 'Owner canceled the work.',
+    });
+    expect(canceled.status).toBe(200);
+    expect(db().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'canceled',
+      status_pin: null,
+    });
+    expect(
+      (await owner('POST', `/api/mutations/${String(canceled.body.mutation_id)}/undo`)).status,
+    ).toBe(200);
+    expect(db().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'progress',
+      status_pin: 'progress',
+    });
+  });
+
   it('keeps an in-flight epic at its existing phase floor', async () => {
     await h.close();
     h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning' } });

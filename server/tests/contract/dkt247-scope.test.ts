@@ -703,6 +703,30 @@ describe('DKT-261 mid-build scope', () => {
     });
   });
 
+  it.each([
+    ['Defer', 'inbox'],
+    ['Drop', 'canceled'],
+  ])('replaces a prior pin on owner scope %s and restores it on Undo', async (option, expected) => {
+    const id = await addedTicket();
+    const question = await failScope(id);
+    sql()
+      .prepare(
+        "UPDATE items SET status_pin = 'planning', status_pin_at = ?, status_pin_by = 'owner' WHERE id = ?",
+      )
+      .run(new Date().toISOString(), id);
+    const answer = await ownerAnswer(question.id, option, 'Owner chose the scope boundary.');
+    expect(answer.status).toBe(200);
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(id)).toEqual({
+      status: expected,
+      status_pin: null,
+    });
+    expect((await ownerUndo(String(answer.body.mutation_id))).status).toBe(200);
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'planning',
+      status_pin: 'planning',
+    });
+  });
+
   it('undoes a scope Add answer and its Ready transition', async () => {
     const id = await addedTicket();
     const question = await failScope(id);

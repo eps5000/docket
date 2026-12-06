@@ -53,7 +53,7 @@ import { activeLead, currentSteps, checkRows, type ItemRow } from './model.js';
 import { unclassifiedOf } from './midflight.js';
 import { onItemClosed } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
-import { manualStatusMove } from './workflow/transitions.js';
+import { manualStatusMove, ownerManualStatusMove } from './workflow/transitions.js';
 
 const OPEN: ReadonlySet<Status> = new Set(OPEN_STATUSES);
 const inJson = (ids: readonly string[]) => JSON.stringify(ids);
@@ -479,6 +479,7 @@ export function checkReleaseLink(db: Db, from: string, to: string): void {
 export function closeEpicWithRelease(
   w: WriteContext,
   release: Pick<ItemRow, 'id' | 'epic_id' | 'type'>,
+  config: Config,
 ): InverseOp[] {
   const inverse: InverseOp[] = [];
   if (release.type !== 'Release' || !release.epic_id) return inverse;
@@ -514,11 +515,14 @@ export function closeEpicWithRelease(
       objects: [{ kind: 'run', id: lead.id }],
     });
   }
+  const closeFields = {
+    closed_by: w.actor.kind === 'owner' ? 'owner' : 'agent',
+    closed_at: w.now,
+  };
   inverse.push(
-    manualStatusMove(w, epic.id, 'done', {
-      closed_by: w.actor.kind === 'owner' ? 'owner' : 'agent',
-      closed_at: w.now,
-    }),
+    ...(w.actor.kind === 'owner'
+      ? ownerManualStatusMove(w, epic.id, 'done', config, closeFields)
+      : [manualStatusMove(w, epic.id, 'done', closeFields)]),
   );
   w.event({
     type: 'item.status_changed',

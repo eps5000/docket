@@ -196,3 +196,19 @@ export function manualStatusMove(
   return applyTransitions(w, [id], { manual: { id, to: to as Status, otherFields } }, w.now)
     .inverse!;
 }
+
+/** Apply an owner move and decide its pin against the resulting facts in the
+ * same write transaction. This matters when the move also changes epic
+ * membership or closes a run. */
+export function ownerManualStatusMove(
+  w: WriteContext,
+  id: string,
+  to: Status,
+  config: Config,
+  otherFields: Record<string, unknown> = {},
+  group?: Group,
+): InverseOp[] {
+  const moved = manualStatusMove(w, id, to, otherFields);
+  const pin = ownerStatusPinFields(w, id, to, config, group);
+  return pin ? [moved, w.update('items', id, pin)] : [moved];
+}

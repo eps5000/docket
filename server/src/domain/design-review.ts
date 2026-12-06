@@ -34,7 +34,7 @@ import { newId } from './ids.js';
 import { callerName, ms, requireItem } from './model.js';
 import { explain, listText } from './problems.js';
 import type { InverseOp, WriteContext } from './write.js';
-import { manualStatusMove } from './workflow/transitions.js';
+import { manualStatusMove, ownerManualStatusMove } from './workflow/transitions.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
 
 export interface DesignEntry {
@@ -347,14 +347,17 @@ function returnToProgress(
       applyTransitions(w, [item.id], { event_seq: causeSeq, release_reset: true }, w.now, config);
       return;
     }
-    const inverse = manualStatusMove(w, item.id, 'progress');
+    const inverse =
+      w.actor.kind === 'owner'
+        ? ownerManualStatusMove(w, item.id, 'progress', config)
+        : [manualStatusMove(w, item.id, 'progress')];
     w.event({
       type: 'item.status_changed',
       summary: `You sent ${item.id} back to progress: its design change was sent back`,
       item_id: item.id,
       project_key: item.project_key,
       data: { status: { old: 'review', new: 'progress' } },
-      inverse: [inverse],
+      inverse,
     });
   }
 }

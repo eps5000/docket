@@ -1,12 +1,11 @@
-import { ToolError, type ScopeReason } from '@docket/shared';
+import { ToolError, type ScopeReason, type Status } from '@docket/shared';
 import { newId } from '../ids.js';
 import { activeLead, ms, requireItem } from '../model.js';
 import type { Row, WriteContext } from '../write.js';
 import type { ServiceDeps } from '../contracts.js';
-import { applyTransitions } from './transitions.js';
+import { applyTransitions, ownerManualStatusMove } from './transitions.js';
 import { onItemClosed } from '../shared-changes.js';
 import { parseQuestionForm } from '../question-form.js';
-import { manualStatusMove } from './transitions.js';
 
 /** A failed letter/spirit check has one current epic question, never one per retry. */
 export function openScopeQuestion(w: WriteContext, ticketId: string, reasons: ScopeReason[]): void {
@@ -295,7 +294,7 @@ export function onScopeAnswer(
       ? { epic_id: null, status: 'inbox' }
       : { status: 'canceled', closed_by: 'owner', closed_at: w.now };
   const { status, ...otherFields } = set;
-  const moved = manualStatusMove(w, ticketId, status, otherFields);
+  const moved = ownerManualStatusMove(w, ticketId, status as Status, deps.config, otherFields);
   w.event({
     type: 'item.status_changed',
     summary:
@@ -308,7 +307,7 @@ export function onScopeAnswer(
       decision_id: decision.id,
       reason: note,
     },
-    inverse: [moved],
+    inverse: moved,
   });
   if (choice === 'drop') onItemClosed(w, ticketId, 'canceled');
 }

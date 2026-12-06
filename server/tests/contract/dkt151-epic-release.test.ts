@@ -49,9 +49,9 @@ describe('epics release on themselves (DKT-151 FR-008, FR-009)', () => {
       sql().prepare("SELECT id FROM items WHERE epic_id = ? AND type = 'Release'").all(epic),
     ).toEqual([]);
     const ticket = await create('Implementation', { epic });
-    owner((w) => h.server.runtime.services.items.setStatus(w, { id: ticket, status: 'ready' }));
     // This test begins after planning; DKT-188 checks the owner's Ready gate separately.
     sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);
+    owner((w) => h.server.runtime.services.items.setStatus(w, { id: ticket, status: 'ready' }));
     expect(status(epic)).toBe('ready');
     expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'dkt154-implementer' }));
     expect(status(ticket)).toBe('progress');
