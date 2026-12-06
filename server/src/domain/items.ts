@@ -117,6 +117,7 @@ import { assertEpicTriaged, setMidflightReason } from './midflight.js';
 import { assertNoCrossEpicTicketLinks, assertReadyAllowed, midflightStatus } from './readiness.js';
 import { assertEpicPlanningReady } from './epic-planning.js';
 import { setPostmortem } from './postmortem.js';
+import { postmortemEligibility } from './workflow/postmortem-eligibility.js';
 import { endChildrenForPlanningReset, endLeadForOwner } from './runs.js';
 
 /** Fields that write their own event: sent alone, they write no `item.updated`. */
@@ -764,10 +765,23 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           ? setMidflightReason(w, before, input)
           : null;
       // DKT-60 FR-403: an epic's postmortem, as rows with its own event.
-      if (input.postmortem !== undefined) setPostmortem(w, before, input.postmortem);
+      const postmortemGate =
+        input.postmortem !== undefined
+          ? postmortemEligibility(w.db, before.id, w.now, deps.config)
+          : null;
+      const postmortemSeq = postmortemGate
+        ? setPostmortem(w, before, input.postmortem, postmortemGate)
+        : null;
+      const pendingPostmortemSeq = postmortemGate?.reconcileAfterWrite ? postmortemSeq : null;
       if (sent.every((k) => OWN_EVENT_FIELDS.has(k))) {
-        if (midflightSeq)
-          applyTransitions(w, [before.id], { event_seq: midflightSeq }, w.now, deps.config);
+        if (midflightSeq || pendingPostmortemSeq)
+          applyTransitions(
+            w,
+            [before.id],
+            { event_seq: pendingPostmortemSeq ?? midflightSeq! },
+            w.now,
+            deps.config,
+          );
         return summary(w, before.id);
       }
       w.update('items', before.id, set);
@@ -788,7 +802,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           ...(moved ? { moved_acceptance: moved.data } : {}),
         },
       });
-      if (midflightSeq)
+      if (midflightSeq || pendingPostmortemSeq)
         applyTransitions(w, [before.id], { event_seq: updatedSeq }, w.now, deps.config);
       return summary(w, before.id);
     },
@@ -955,11 +969,24 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           ? setMidflightReason(w, before, input)
           : null;
       // DKT-60 FR-403: the owner edits the postmortem, also after the epic closed.
-      if (input.postmortem !== undefined) setPostmortem(w, before, input.postmortem);
+      const postmortemGate =
+        input.postmortem !== undefined
+          ? postmortemEligibility(w.db, before.id, w.now, deps.config)
+          : null;
+      const postmortemSeq = postmortemGate
+        ? setPostmortem(w, before, input.postmortem, postmortemGate)
+        : null;
+      const pendingPostmortemSeq = postmortemGate?.reconcileAfterWrite ? postmortemSeq : null;
       // Nothing differs: no write and no event (the write path allows an explicit no-op).
       if (!edited && !move) {
-        if (midflightSeq)
-          applyTransitions(w, [before.id], { event_seq: midflightSeq }, w.now, deps.config);
+        if (midflightSeq || pendingPostmortemSeq)
+          applyTransitions(
+            w,
+            [before.id],
+            { event_seq: pendingPostmortemSeq ?? midflightSeq! },
+            w.now,
+            deps.config,
+          );
         return itemText(w, before.id);
       }
       inverse.push(
@@ -1018,8 +1045,14 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           inverse: edited ? [touch] : inverse,
         });
       }
-      if (midflightSeq)
-        applyTransitions(w, [before.id], { event_seq: midflightSeq }, w.now, deps.config);
+      if (midflightSeq || pendingPostmortemSeq)
+        applyTransitions(
+          w,
+          [before.id],
+          { event_seq: pendingPostmortemSeq ?? midflightSeq! },
+          w.now,
+          deps.config,
+        );
       return itemText(w, before.id);
     },
 

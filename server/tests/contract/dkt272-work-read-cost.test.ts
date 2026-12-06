@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readContext } from '../../src/domain/contracts.js';
 import { settledOf, type StoredExit } from '../../src/domain/exit-reports.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
-import { computeFacts } from '../../src/domain/workflow/facts.js';
+import { computeFacts, pageTicketFacts } from '../../src/domain/workflow/facts.js';
 import * as pageStates from '../../src/domain/workflow/page-states.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { startHarness, type ContractHarness } from './harness.js';
@@ -246,6 +246,20 @@ beforeAll(async () => {
           "INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at) VALUES (?, ?, ?, 'primary', ?, ?)",
         )
         .run(`dkt272_pr_${n}`, prId, id, now, now);
+      const reported = tickets[n + 2];
+      if (reported) {
+        const runId = `dkt273_reported_run_${n}`;
+        sql
+          .prepare(
+            "INSERT INTO runs (id, item_id, client, is_lead, state, last_signal_at, last_signal_kind, created_at, updated_at) VALUES (?, ?, 'test', 1, 'finished', ?, 'report', ?, ?)",
+          )
+          .run(runId, reported.id, now, now, now);
+        sql
+          .prepare(
+            "INSERT INTO artifacts (id, item_id, kind, label, state, provenance, run_id, created_at, updated_at) VALUES (?, ?, 'pr', 'Reported PR', 'merged', 'agent', ?, ?, ?)",
+          )
+          .run(`dkt273_artifact_${n}`, reported.id, runId, now, now);
+      }
     }
   })();
   const events = (sql.prepare('SELECT count(*) AS n FROM events').get() as { n: number }).n;
@@ -363,9 +377,64 @@ describe('DKT-272 Work projection budget', () => {
       expect(spy.mock.calls.length).toBeGreaterThan(0);
       expect(statements).toBeLessThanOrEqual(30);
       expect(plans.filter((detail) => /\bSCAN (?:items|events)\b/i.test(detail))).toEqual([]);
+      expect(plans.some((detail) => detail.includes('artifacts_reported_pr'))).toBe(true);
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('batches reported PR facts on a realistic 500-ticket page', () => {
+    const db = h.server.runtime.db;
+    const ids = (
+      db.sqlite
+        .prepare(
+          "SELECT id FROM items WHERE project_key = 'STR' AND type NOT IN ('Epic', 'Release') AND status <> 'canceled' ORDER BY id",
+        )
+        .all() as { id: string }[]
+    ).map((row) => row.id);
+    const reported = (
+      db.sqlite.prepare("SELECT item_id FROM artifacts WHERE id = 'dkt273_artifact_0'").get() as {
+        item_id: string;
+      }
+    ).item_id;
+    const original = db.sqlite.prepare.bind(db.sqlite);
+    let statements = 0;
+    const spy = vi.spyOn(db.sqlite, 'prepare').mockImplementation((query: string) => {
+      const statement = original(query);
+      return new Proxy(statement, {
+        get(inner, method) {
+          if (method === 'get' || method === 'all')
+            return (...args: unknown[]) => {
+              statements++;
+              return Reflect.apply(inner[method], inner, args);
+            };
+          const value = Reflect.get(inner, method);
+          return typeof value === 'function' ? value.bind(inner) : value;
+        },
+      }) as typeof statement;
+    });
+    try {
+      pageTicketFacts(db, [reported]);
+      const one = statements;
+      statements = 0;
+      const facts = pageTicketFacts(db, ids);
+      expect(facts.size).toBe(500);
+      expect(facts.get(reported)?.facts).toMatchObject({ pr_open: false, pr_merged: true });
+      expect(statements).toBeLessThanOrEqual(one + 10);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('keeps get_item, context, search and digest reads pure', async () => {
+    const changes = () =>
+      (h.server.runtime.db.sqlite.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
+    const before = changes();
+    await h.call('get_item', { id: 'STR-1000', view: 'summary' });
+    await h.call('get_context', { id: 'STR-1000', budget: 'small' });
+    await h.call('search_items', { project: 'STR', limit: 50 });
+    await h.call('get_digest', { project: 'STR' });
+    expect(changes()).toBe(before);
   });
 
   it('uses the same bounded fact page for search_items workflow states', () => {
