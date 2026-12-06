@@ -39,12 +39,13 @@ export function ownerStatusPinFields(
   id: string,
   to: Status,
   config: Config,
+  group?: Group,
 ): {
   status_pin: Status | null;
   status_pin_at: string | null;
   status_pin_by: string | null;
 } | null {
-  if (config.engineWrites.length === 0) return null;
+  if (config.engineWrites.length === 0 || (group && !engineWrites(config, group))) return null;
   const item = requireItem(w.db, id);
   const facts = computeFacts(w.db, id, w.now, { config });
   facts.owner_pin = false;

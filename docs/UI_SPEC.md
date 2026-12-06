@@ -473,7 +473,7 @@ A `ProgressMap` of the filtered set, titled "Outside this view". When no epic or
 
 ### 6.3 Ticket and epic (`/items/:id`)
 
-When an engine write group is enabled, the owner API records a manual `PATCH /api/items/:id` status as a persistent status pin. `DELETE /api/items/:id/status-pin` clears it and lets the engine reconcile the stored status in the same mutation. DKT-263 owns the screen control and the disagreement display.
+When an engine write group is enabled, the owner API pins a manual `PATCH /api/items/:id` status only if it disagrees with computed facts. A definition-permitted move such as standalone Planning to Ready stays unpinned and follows later events. `DELETE /api/items/:id/status-pin` clears it and lets the engine reconcile the stored status in the same mutation. DKT-263 owns the screen control and the disagreement display.
 
 **Header:**
 - **First line:** ID, type badge, "in ◆ Epic" link + epic ID, labels, and an "Imported from Jira" chip when imported.

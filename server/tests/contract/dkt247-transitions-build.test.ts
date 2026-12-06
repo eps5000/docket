@@ -579,7 +579,7 @@ describe('DKT-266 Build writer', () => {
     });
   });
 
-  it('pins the status when the owner releases a claimed Build ticket', async () => {
+  it('leaves an owner release unpinned when the definition makes it claimable', async () => {
     const { ticket } = await readyBuild();
     expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b));
     const owner = await ownerApi();
@@ -591,7 +591,12 @@ describe('DKT-266 Build writer', () => {
     ).toBe(200);
     expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
       status: 'ready',
-      status_pin: 'ready',
+      status_pin: null,
+    });
+    expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'next-builder' }, h.b));
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'progress',
+      status_pin: null,
     });
   });
 
@@ -636,7 +641,57 @@ describe('DKT-266 Build writer', () => {
     });
   });
 
-  it('restores the prior pin when an owner return without a lead is undone', async () => {
+  it('holds a conflicting owner pin across a real claim, note and merged PR link', async () => {
+    const { ticket } = await readyBuild();
+    const owner = await ownerApi();
+    const version = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(ticket) as { version: number }
+    ).version;
+    expect(
+      (
+        await owner('PATCH', `/api/items/${ticket}`, {
+          expected_version: version,
+          status: 'planning',
+        })
+      ).status,
+    ).toBe(200);
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'planning',
+      status_pin: 'planning',
+    });
+    const runId = expectOk(
+      await h.call('claim_lead', { id: ticket, agent_label: 'pinned-builder' }, h.b),
+    ).structured.run_id as string;
+    expectOk(await h.call('add_note', { id: ticket, text: 'Still building', run_id: runId }, h.b));
+    expectOk(
+      await h.call(
+        'link_artifact',
+        { id: ticket, kind: 'pr', label: 'Merged while pinned', state: 'merged', run_id: runId },
+        h.b,
+      ),
+    );
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'planning',
+      status_pin: 'planning',
+    });
+    expect(
+      evaluate(h.server.runtime.db, ticket, h.server.runtime.clock().toISOString()).flags,
+    ).toMatchObject({ pinned: true, disagrees: true });
+    const clear = await owner('DELETE', `/api/items/${ticket}/status-pin`);
+    expect(clear.status).toBe(200);
+    expect(sql().prepare('SELECT status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status_pin: null,
+    });
+    expect(
+      (await owner('POST', `/api/mutations/${String(clear.body.mutation_id)}/undo`)).status,
+    ).toBe(200);
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'planning',
+      status_pin: 'planning',
+    });
+  });
+
+  it('leaves an agreeing owner return unpinned and restores the prior state on Undo', async () => {
     const { ticket } = await readyBuild();
     const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
       .structured.run_id as string;
@@ -651,7 +706,7 @@ describe('DKT-266 Build writer', () => {
     expect(returned.status).toBe(200);
     expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
       status: 'ready',
-      status_pin: 'ready',
+      status_pin: null,
     });
     const undone = await owner('POST', `/api/mutations/${String(returned.body.mutation_id)}/undo`);
     expect(undone.status, JSON.stringify(undone.body)).toBe(200);
@@ -676,7 +731,7 @@ describe('DKT-266 Build writer', () => {
     });
   });
 
-  it('pins a shared-change sendback chosen by the owner', async () => {
+  it('leaves a shared-change sendback unpinned when the definition allows progress', async () => {
     const { ticket } = await readyBuild();
     sql().prepare("UPDATE items SET status = 'review' WHERE id = ?").run(ticket);
     const at = h.server.runtime.clock().toISOString();
@@ -698,7 +753,7 @@ describe('DKT-266 Build writer', () => {
     ).toBe(200);
     expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
       status: 'progress',
-      status_pin: 'progress',
+      status_pin: null,
     });
   });
 

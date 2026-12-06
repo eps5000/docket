@@ -16,9 +16,11 @@ try {
   const failed = [];
   const diff = [];
   const readyEpics = [];
+  const agreeingPins = [];
   for (const row of rows) {
     try {
       const state = evaluate(db, row.id, now, { config });
+      if (row.status_pin && state.status === row.status) agreeingPins.push(row.id);
       if (state.status !== row.status)
         diff.push({
           id: row.id,
@@ -50,6 +52,7 @@ try {
         items: rows.length,
         failed,
         diff,
+        agreeing_pins: { count: agreeingPins.length, item_ids: agreeingPins },
         ready_epics: readyEpics.length,
         grandfathered: readyEpics.filter((row) => row.grandfathered).length,
         ready_changes: readyEpics.filter((row) => row.stored !== row.evaluated),

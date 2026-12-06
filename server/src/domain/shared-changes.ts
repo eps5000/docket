@@ -131,7 +131,11 @@ import {
 import { coordinatorOf } from './recovery-model.js';
 import { hostGitFactsFor, hostGitState } from './host-git.js';
 import type { InverseOp, WriteContext } from './write.js';
-import { applyTransitions, manualStatusMove } from './workflow/transitions.js';
+import {
+  applyTransitions,
+  manualStatusMove,
+  ownerStatusPinFields,
+} from './workflow/transitions.js';
 import { explain, graceText } from './problems.js';
 import { alsoMissing, shapingMissing } from './shaping.js';
 import { idleTickets } from './idle.js';
@@ -2456,9 +2460,7 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
         }
         if (item.status === 'review') {
           manualStatusMove(w, item.id, 'progress', {
-            ...(deps.config.engineWrites.includes('build')
-              ? { status_pin: 'progress', status_pin_at: w.now, status_pin_by: 'owner' }
-              : {}),
+            ...ownerStatusPinFields(w, item.id, 'progress', deps.config, 'build'),
           });
           w.event({
             type: 'item.status_changed',
