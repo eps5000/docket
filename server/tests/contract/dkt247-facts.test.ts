@@ -408,6 +408,25 @@ describe('DKT-247 workflow facts', () => {
     },
   );
 
+  it('ignores a PR artifact without a matching ticket run', async () => {
+    const ticket = await create('Implementation');
+    expectOk(
+      await h.call('link_artifact', {
+        id: ticket,
+        kind: 'pr',
+        label: 'Unattributed merged PR',
+        state: 'merged',
+      }),
+    );
+    for (const observed of [
+      facts(ticket),
+      pageTicketFacts(h.server.runtime.db, [ticket]).get(ticket)!.facts,
+    ]) {
+      expect(observed.pr_open).toBe(false);
+      expect(observed.pr_merged).toBe(false);
+    }
+  });
+
   it('prefers a synced GitHub PR over a conflicting reported PR', async () => {
     const ticket = await create('Implementation');
     sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(ticket);
