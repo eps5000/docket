@@ -12,8 +12,13 @@ let h: ContractHarness;
 interface EventRead {
   query: string;
   args: unknown[];
-  method: 'all' | 'get' | 'iterate';
+  boundArgs?: unknown[];
+  method: 'all' | 'get' | 'iterate' | 'run' | 'columns';
 }
+
+const EXEC_METHODS = new Set(['all', 'get', 'iterate', 'run', 'columns']);
+const CHAIN_METHODS = new Set(['bind', 'pluck', 'expand', 'raw', 'safeIntegers']);
+const STATEMENT_PROPERTIES = new Set(['busy', 'reader', 'readonly', 'source', 'database']);
 
 function capturePreparedReads(sql: typeof h.server.runtime.db.sqlite): {
   reads: EventRead[];
@@ -26,17 +31,35 @@ function capturePreparedReads(sql: typeof h.server.runtime.db.sqlite): {
       if (property !== 'prepare') return Reflect.get(target, property);
       return (query: string) => {
         const statement = original(query);
-        return new Proxy(statement, {
+        let boundArgs: unknown[] | undefined;
+        const statementProxy = new Proxy(statement, {
           get(inner, method) {
-            if (method === 'all' || method === 'get' || method === 'iterate')
+            if (typeof method === 'string' && EXEC_METHODS.has(method))
               return (...args: unknown[]) => {
-                reads.push({ query, args, method });
-                return Reflect.apply(inner[method], inner, args);
+                reads.push({
+                  query,
+                  args,
+                  ...(boundArgs ? { boundArgs } : {}),
+                  method: method as EventRead['method'],
+                });
+                return Reflect.apply(Reflect.get(inner, method), inner, args);
               };
-            const value = Reflect.get(inner, method);
-            return typeof value === 'function' ? value.bind(inner) : value;
+            if (typeof method === 'string' && CHAIN_METHODS.has(method))
+              return (...args: unknown[]) => {
+                const result = Reflect.apply(Reflect.get(inner, method), inner, args);
+                if (result !== inner)
+                  throw new Error(`Statement.${method} did not return its statement: ${query}`);
+                if (method === 'bind') boundArgs = args;
+                return statementProxy;
+              };
+            if (typeof method === 'string' && STATEMENT_PROPERTIES.has(method))
+              return Reflect.get(inner, method);
+            throw new Error(
+              `Unclassified Statement method or property ${String(method)}: ${query}`,
+            );
           },
         });
+        return statementProxy;
       };
     },
   });
@@ -58,8 +81,10 @@ function visitedEventRows(reads: EventRead[]): number {
     visited++;
     return 1;
   });
-  for (const { query, args, method } of reads) {
-    const bytecode = sql.prepare(`EXPLAIN ${query}`).all(...args) as {
+  for (const { query, args, boundArgs, method } of reads) {
+    const explained = sql.prepare(`EXPLAIN ${query}`);
+    if (boundArgs) explained.bind(...boundArgs);
+    const bytecode = explained.all(...args) as {
       opcode: string;
       p2: number;
       p3: number;
@@ -112,9 +137,12 @@ function visitedEventRows(reads: EventRead[]): number {
         cause: error,
       });
     }
+    if (boundArgs) statement.bind(...boundArgs);
     if (method === 'get') statement.get(...args);
     else if (method === 'all') statement.all(...args);
-    else for (const _row of statement.iterate(...args)) void _row;
+    else if (method === 'iterate') for (const _row of statement.iterate(...args)) void _row;
+    else if (method === 'columns') statement.columns();
+    else throw new Error(`Event-reading Statement.run is forbidden in a read path: ${query}`);
   }
   return visited;
 }
@@ -459,6 +487,14 @@ describe('DKT-272 Work projection budget', () => {
     } finally {
       sql.exec('DROP VIEW dkt272_history_view');
     }
+  });
+
+  it('classifies every better-sqlite3 Statement method and property', () => {
+    const statement = h.server.runtime.db.sqlite.prepare('SELECT 1');
+    expect(Object.getOwnPropertyNames(Object.getPrototypeOf(statement)).sort()).toEqual(
+      [...EXEC_METHODS, ...CHAIN_METHODS, 'constructor'].sort(),
+    );
+    expect(Object.keys(statement).sort()).toEqual([...STATEMENT_PROPERTIES].sort());
   });
 
   it('captures every prepared statement on Work, digest, search and context reads', () => {
