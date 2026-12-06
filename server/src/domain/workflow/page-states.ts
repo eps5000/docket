@@ -5,7 +5,11 @@ import { requireItem } from '../model.js';
 import { definitionFor } from './definition-for.js';
 import { evaluate, evaluateFacts, workflowPageDb } from './engine.js';
 import { pageTicketFacts, type TicketFactSnapshot } from './facts.js';
-import { primePlanningApprovalPage } from './planning-approval.js';
+import {
+  planningApprovalFacts,
+  primePlanningApprovalPage,
+  usesLegacyPlanningBridge,
+} from './planning-approval.js';
 import { stateSeqs } from './token.js';
 
 /** Project the engine's state over one selected UI page with batched ticket facts. */
@@ -74,7 +78,13 @@ export function primeParentOwnerPage(
         .filter((id): id is string => !!id),
     ),
   ];
-  if (parentIds.length) {
+  // The caller primed these approval facts for the page. Epics with an
+  // approval or legacy bridge require the full evaluator, so avoid the owner
+  // shortcut query when every shaped parent is in that group.
+  const simpleParents = parentIds.filter(
+    (id) => !planningApprovalFacts(pageDb, id).has_rows && !usesLegacyPlanningBridge(pageDb, id),
+  );
+  if (simpleParents.length) {
     for (const row of pageDb.sqlite
       .prepare(
         `SELECT ep.id,
@@ -86,7 +96,7 @@ export function primeParentOwnerPage(
          AND NOT EXISTS (SELECT 1 FROM planning_approval_legacy_epics l WHERE l.epic_id = ep.id)
          AND NOT EXISTS (SELECT 1 FROM planning_approvals a WHERE a.epic_id = ep.id)`,
       )
-      .all(JSON.stringify(parentIds)) as {
+      .all(JSON.stringify(simpleParents)) as {
       id: string;
       lead_claimed: number;
       owner_question_open: number;
