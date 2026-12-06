@@ -19,8 +19,9 @@
  * - **The Release gate** `postmortem_incomplete` (FR-404): the postmortem is
  *   set, and every planning miss is named in a lesson's evidence or answered.
  *   An empty postmortem passes when there are none.
- * - **Lock** (FR-403): the producer records the pending postmortem after Done;
- *   after it is complete, only the owner edits it.
+ * - **Lock** (FR-403): the producer records or corrects the postmortem while
+ *   the evaluated epic state is postmortem_pending; after release or cancellation,
+ *   only the owner edits it.
  * - **Recurring** (FR-405): a lesson whose evidence names an earlier epic of
  *   the project that kept lessons recurs; that is the consolidation step.
  * - Lessons stay in their project: no route to base Docket.
@@ -45,8 +46,8 @@ import { epicProducer, normaliseLabel } from './epic-producer.js';
 import { midflightByEpic } from './midflight.js';
 import { assertCallerRun, callerName, type ItemRow } from './model.js';
 import type { InverseOp, WriteContext } from './write.js';
+import type { PostmortemEligibility } from './workflow/postmortem-eligibility.js';
 
-const CLOSED = new Set(['done', 'canceled']);
 const inJson = (ids: readonly string[]) => JSON.stringify(ids);
 
 interface PostmortemRow {
@@ -367,7 +368,7 @@ export function setPostmortem(
   w: WriteContext,
   epic: ItemRow,
   raw: unknown,
-  producerPending: boolean,
+  eligibility: PostmortemEligibility,
 ): number {
   if (epic.type !== 'Epic') {
     invalid(
@@ -380,14 +381,13 @@ export function setPostmortem(
   const producer = epicProducer(w.db, epic.id);
   const run = w.actor.run_id ? assertCallerRun(w.db, w.actor, w.now) : null;
   const producerWritingPending =
-    epic.status === 'done' &&
-    producerPending &&
+    eligibility.producerPending &&
     w.actor.kind === 'agent' &&
     !!producer &&
     !!run?.label &&
     normaliseLabel(run.label) === normaliseLabel(producer.name) &&
     run?.item_id === epic.id;
-  if (CLOSED.has(epic.status) && !owner && !producerWritingPending) {
+  if (eligibility.agentClosed && !owner && !producerWritingPending) {
     throw new ToolError(
       'forbidden',
       `Epic ${epic.id} is closed, so only the owner can change its postmortem. Ask the owner (ask_owner) if a lesson needs correcting.`,
