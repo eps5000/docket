@@ -766,12 +766,13 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // DKT-60 FR-403: an epic's postmortem, as rows with its own event.
       const postmortemSeq =
         input.postmortem !== undefined ? setPostmortem(w, before, input.postmortem) : null;
+      const pendingPostmortemSeq = before.status === 'done' ? postmortemSeq : null;
       if (sent.every((k) => OWN_EVENT_FIELDS.has(k))) {
-        if (midflightSeq || postmortemSeq)
+        if (midflightSeq || pendingPostmortemSeq)
           applyTransitions(
             w,
             [before.id],
-            { event_seq: postmortemSeq ?? midflightSeq! },
+            { event_seq: pendingPostmortemSeq ?? midflightSeq! },
             w.now,
             deps.config,
           );
@@ -795,7 +796,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           ...(moved ? { moved_acceptance: moved.data } : {}),
         },
       });
-      if (midflightSeq || postmortemSeq)
+      if (midflightSeq || pendingPostmortemSeq)
         applyTransitions(w, [before.id], { event_seq: updatedSeq }, w.now, deps.config);
       return summary(w, before.id);
     },
@@ -964,13 +965,14 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // DKT-60 FR-403: the owner edits the postmortem, also after the epic closed.
       const postmortemSeq =
         input.postmortem !== undefined ? setPostmortem(w, before, input.postmortem) : null;
+      const pendingPostmortemSeq = before.status === 'done' ? postmortemSeq : null;
       // Nothing differs: no write and no event (the write path allows an explicit no-op).
       if (!edited && !move) {
-        if (midflightSeq || postmortemSeq)
+        if (midflightSeq || pendingPostmortemSeq)
           applyTransitions(
             w,
             [before.id],
-            { event_seq: postmortemSeq ?? midflightSeq! },
+            { event_seq: pendingPostmortemSeq ?? midflightSeq! },
             w.now,
             deps.config,
           );
@@ -1032,11 +1034,11 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           inverse: edited ? [touch] : inverse,
         });
       }
-      if (midflightSeq || postmortemSeq)
+      if (midflightSeq || pendingPostmortemSeq)
         applyTransitions(
           w,
           [before.id],
-          { event_seq: postmortemSeq ?? midflightSeq! },
+          { event_seq: pendingPostmortemSeq ?? midflightSeq! },
           w.now,
           deps.config,
         );
