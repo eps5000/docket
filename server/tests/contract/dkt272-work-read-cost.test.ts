@@ -100,7 +100,7 @@ function visitedEventRows(reads: EventRead[]): number {
     if (
       !bytecode.some(
         (op) =>
-          (op.opcode === 'OpenRead' || op.opcode === 'ReopenIdx') &&
+          (op.opcode === 'OpenRead' || op.opcode === 'ReopenIdx' || op.opcode === 'OpenWrite') &&
           op.p3 === 0 &&
           eventRoots.has(op.p2),
       )
@@ -519,6 +519,13 @@ describe('DKT-272 Work projection budget', () => {
       'Statement.database descriptor bypasses read-cost capture: SELECT 1',
     );
     expect(reads).toEqual([]);
+  });
+
+  it('rejects an event write introduced into a read path', () => {
+    const query = 'UPDATE events SET summary = summary WHERE item_id = ?';
+    expect(() => visitedEventRows([{ query, args: ['STR-3'], method: 'run' }])).toThrow(
+      `Event-reading statement is not a SELECT: ${query}`,
+    );
   });
 
   it('captures every prepared statement on Work, digest, search and context reads', () => {
