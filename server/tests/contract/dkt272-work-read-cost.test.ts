@@ -47,6 +47,11 @@ beforeAll(async () => {
   );
   sql.transaction(() => {
     for (let n = 0; n < 60; n++) insertEpic.run(`STR-${2000 + n}`, now, now);
+    sql
+      .prepare(
+        "UPDATE items SET priority = 1, updated_at = '2000-01-01T00:00:00.000Z' WHERE id IN ('STR-2000', 'STR-2001')",
+      )
+      .run();
     for (let n = 0; n < 30; n++) {
       sql
         .prepare(
@@ -215,6 +220,16 @@ describe('DKT-272 Work projection budget', () => {
       expect(results.items).toHaveLength(50);
       expect(spy).toHaveBeenCalledOnce();
       expect(statements).toBeLessThanOrEqual(200);
+      const epicIds = new Set(
+        results.items.filter((item) => item.type === 'Epic').map((item) => item.id),
+      );
+      expect(epicIds.size).toBeGreaterThanOrEqual(2);
+      expect(
+        results.items.some(
+          (item) =>
+            item.workflow_state?.substatus === 'shaped' && item.epic && epicIds.has(item.epic),
+        ),
+      ).toBe(true);
       for (const item of results.items) {
         const expected = evaluate(db, item.id, h.server.runtime.clock().toISOString(), {
           config: h.server.runtime.config,

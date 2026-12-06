@@ -82,7 +82,10 @@ export function primeParentOwnerPage(
   // approval or legacy bridge require the full evaluator, so avoid the owner
   // shortcut query when every shaped parent is in that group.
   const simpleParents = parentIds.filter(
-    (id) => !planningApprovalFacts(pageDb, id).has_rows && !usesLegacyPlanningBridge(pageDb, id),
+    (id) =>
+      !ownerCache.has(id) &&
+      !planningApprovalFacts(pageDb, id).has_rows &&
+      !usesLegacyPlanningBridge(pageDb, id),
   );
   if (simpleParents.length) {
     for (const row of pageDb.sqlite
