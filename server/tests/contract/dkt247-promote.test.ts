@@ -110,7 +110,7 @@ const result = (body: unknown, headers: Record<string, string> = {}) =>
 
 describe('DKT-262 promotion', () => {
   it('lets the epic producer write the pending postmortem, then locks released agent edits', async () => {
-    const { epic, reviewId, runId } = await fixture();
+    const { epic, ticket, reviewId, runId } = await fixture();
     sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
     expect(
       (
@@ -131,6 +131,17 @@ describe('DKT-262 promotion', () => {
         ).status,
       ).toBe(200);
     expect(state(epic)).toMatchObject({ status: 'done', substatus: 'postmortem_pending' });
+    const at = h.server.clock.now().toISOString();
+    sql()
+      .prepare(
+        "INSERT INTO runs (id, item_id, client, is_lead, state, last_signal_at, last_signal_kind, created_at, updated_at) VALUES ('run_postmortem_resource', ?, 'test', 1, 'finished', ?, 'report', ?, ?)",
+      )
+      .run(ticket, at, at, at);
+    sql()
+      .prepare(
+        "INSERT INTO run_resources (id, run_id, kind, label, locator, started_at, created_at, updated_at) VALUES ('rsc_postmortem', 'run_postmortem_resource', 'temp_dir', 'fixture', '{}', ?, ?, ?)",
+      )
+      .run(at, at, at);
     const version = () =>
       (sql().prepare('SELECT version FROM items WHERE id = ?').get(epic) as { version: number })
         .version;
@@ -142,6 +153,17 @@ describe('DKT-262 promotion', () => {
         run_id: runId,
       }),
     );
+    expect(state(epic)).toMatchObject({ status: 'done', substatus: 'postmortem_pending' });
+    expectOk(
+      await h.call('update_item', {
+        id: epic,
+        expected_version: version(),
+        postmortem: {},
+        run_id: runId,
+      }),
+    );
+    expect(state(epic)).toMatchObject({ status: 'done', substatus: 'postmortem_pending' });
+    sql().prepare("UPDATE run_resources SET released_at = ? WHERE id = 'rsc_postmortem'").run(at);
     expect(state(epic)).toMatchObject({ status: 'done', substatus: 'released' });
     const rejected = await h.call('update_item', {
       id: epic,

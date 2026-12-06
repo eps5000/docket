@@ -363,7 +363,12 @@ function checkAnswers(input: EpicPostmortemInput, misses: readonly { item: strin
  * FR-403: set (replace) an epic's postmortem. Epics only; the epic producer
  * may write while Done/postmortem_pending. One event, undoable.
  */
-export function setPostmortem(w: WriteContext, epic: ItemRow, raw: unknown): number {
+export function setPostmortem(
+  w: WriteContext,
+  epic: ItemRow,
+  raw: unknown,
+  producerPending: boolean,
+): number {
   if (epic.type !== 'Epic') {
     invalid(
       'postmortem',
@@ -376,7 +381,7 @@ export function setPostmortem(w: WriteContext, epic: ItemRow, raw: unknown): num
   const run = w.actor.run_id ? assertCallerRun(w.db, w.actor, w.now) : null;
   const producerWritingPending =
     epic.status === 'done' &&
-    postmortemHold(w.db, epic.id) !== null &&
+    producerPending &&
     w.actor.kind === 'agent' &&
     !!producer &&
     !!run?.label &&
