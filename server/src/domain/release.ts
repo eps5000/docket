@@ -249,7 +249,17 @@ export function releaseGates(
     .all(inJson(live)) as { id: string; known_gaps: string }[]) {
     if (hasOpenGap(g.known_gaps)) unsettled.add(g.id);
   }
-  for (const id of live) {
+  // Most tickets have no partial lead exit. Seek the small candidate set once
+  // before resolving its latest run and settlement, rather than probing every
+  // ticket in a Release's epic on each read.
+  const partialCandidates = db.sqlite
+    .prepare(
+      `SELECT DISTINCT item_id FROM runs WHERE is_lead = 1
+       AND item_id IN (SELECT value FROM json_each(?))
+       AND json_extract(exit_report, '$.outcome') = 'partial'`,
+    )
+    .all(inJson(live)) as { item_id: string }[];
+  for (const { item_id: id } of partialCandidates) {
     const partial = openPartialExit(db, id);
     if (partial && partial.run.id !== settlingPartialRunId) unsettled.add(id);
   }

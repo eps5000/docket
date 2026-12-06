@@ -298,6 +298,35 @@ describe('the gates before Review and Done', () => {
     ).toEqual([]);
   });
 
+  it('does not probe every ticket for a partial exit when the epic has none', () => {
+    const { epic, release } = epicWithRelease();
+    const db = d.server.runtime.db;
+    const prepare = db.sqlite.prepare.bind(db.sqlite);
+    let perItemProbes = 0;
+    const sqlite = new Proxy(db.sqlite, {
+      get(target, property) {
+        if (property !== 'prepare') return Reflect.get(target, property);
+        return (query: string) => {
+          if (
+            /SELECT \* FROM runs WHERE item_id = \? AND is_lead = 1 AND exit_report IS NOT NULL/.test(
+              query,
+            )
+          )
+            perItemProbes++;
+          return prepare(query);
+        };
+      },
+    });
+    expect(
+      releaseGates({ ...db, sqlite }, d.server.runtime.config, {
+        id: release,
+        epic_id: epic,
+        type: 'Release',
+      }),
+    ).toEqual([]);
+    expect(perItemProbes).toBe(0);
+  });
+
   it('its own checklist must be done', () => {
     const { release } = epicWithRelease();
     dropAccept(release);

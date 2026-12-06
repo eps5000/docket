@@ -179,39 +179,65 @@ export function settledOf(
     db.sqlite.prepare('SELECT epic_id FROM items WHERE id = ?').get(run.item_id) as
       { epic_id: string | null } | undefined
   )?.epic_id;
-  const rows = db.sqlite
+  // Each branch seeks the first qualifying event through a type-specific
+  // index. A broad seq range includes years of unrelated item updates and
+  // made Work and digest reads grow with event history.
+  const noteSettles = !(exit.ready_lines ?? namesStoredLines(db, run.item_id, exit.left));
+  const candidate = (index: string, predicate: string) =>
+    `SELECT seq FROM (SELECT seq FROM events INDEXED BY ${index}
+      WHERE ${predicate} AND seq > @seq AND (run_id IS NULL OR run_id <> @run)
+      ORDER BY seq LIMIT 1)`;
+  const byType = (type: string, item = '@item') =>
+    candidate('events_item_type_seq', `item_id = ${item} AND type = '${type}'`);
+  const branches = [
+    candidate(
+      'events_settle_accept',
+      "item_id = @item AND type = 'item.updated' AND json_extract(data, '$.changed.acceptance') IS NOT NULL",
+    ),
+    byType('item.split'),
+    byType('link.added'),
+    candidate(
+      'events_settle_link_from',
+      "type = 'link.added' AND json_extract(data, '$.from') = @item",
+    ),
+    byType('claim.granted'),
+    byType('question.asked'),
+    byType('question.asked', '@epic'),
+    candidate(
+      'events_settle_review',
+      "item_id = @item AND type = 'review.decided' AND json_extract(data, '$.settles_partial_exit') = @run",
+    ),
+    candidate(
+      'events_settle_closed',
+      "item_id = @item AND type = 'item.status_changed' AND json_extract(data, '$.status.new') IN ('done', 'canceled')",
+    ),
+    ...(noteSettles
+      ? [byType('note.added'), byType('producer_note.added'), byType('owner_note.added')]
+      : []),
+  ];
+  const row = db.sqlite
     .prepare(
       `SELECT seq, at, type, item_id, actor_kind, client, label, run_id,
               json_extract(data, '$.changed.acceptance') IS NOT NULL AS acceptance,
               json_extract(data, '$.status.new') AS new_status,
               json_extract(data, '$.settles_partial_exit') AS review_settled_run_id
        FROM events
-       WHERE seq > @seq
-         AND (item_id = @item
-              OR (type = 'link.added' AND json_extract(data, '$.from') = @item)
-              OR (item_id = @epic AND type = 'question.asked'))
-         AND type IN ('item.updated', 'item.split', 'link.added', 'claim.granted', 'question.asked', 'review.decided',
-                      'note.added', 'producer_note.added', 'owner_note.added', 'item.status_changed')
-         AND (run_id IS NULL OR run_id <> @run)
-       ORDER BY seq`,
+       WHERE seq = (SELECT min(seq) FROM (${branches.join(' UNION ALL ')}))`,
     )
-    .all({ seq: exit.seq, item: run.item_id, epic: epic ?? '', run: run.id }) as SettleRow[];
-  // DKT-60 FR-110: lines stored at Ready are moved, so a note doesn't settle them.
-  const noteSettles = !(exit.ready_lines ?? namesStoredLines(db, run.item_id, exit.left));
-  for (const e of rows) {
-    const how = settleKind(e, run.id);
-    if (!how || (how === 'noted' && !noteSettles)) continue;
-    return {
-      how,
-      at: e.at,
-      by: actorName({
-        kind: e.actor_kind as 'owner' | 'agent' | 'system',
-        client: e.client,
-        label: e.label,
-      }),
-    };
-  }
-  return null;
+    .get({ seq: exit.seq, item: run.item_id, epic: epic ?? '', run: run.id }) as
+    SettleRow | undefined;
+  if (!row) return null;
+  const how = settleKind(row, run.id);
+  if (!how) return null;
+  return {
+    how,
+    at: row.at,
+    by: actorName({
+      kind: row.actor_kind as 'owner' | 'agent' | 'system',
+      client: row.client,
+      label: row.label,
+    }),
+  };
 }
 
 function settleKind(e: SettleRow, runId: string): ExitSettleKind | null {

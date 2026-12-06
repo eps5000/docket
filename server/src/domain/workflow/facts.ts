@@ -10,7 +10,14 @@ import type { Db } from '../../db/client.js';
 import { planningRequestOf, planningStepsOf } from '../epic-planning.js';
 import { gapsCleared, gapsOf, storedGaps } from '../epic-readiness.js';
 import { epicStartedAt, unclassifiedOf } from '../midflight.js';
-import { BlockIndex, OPEN_STORED_SQL, activeLead, requireItem, type ItemRow } from '../model.js';
+import {
+  BlockIndex,
+  OPEN_STORED_SQL,
+  activeLead,
+  checkRows,
+  requireItem,
+  type ItemRow,
+} from '../model.js';
 import { decisionsOf, latestPacketOf, roundOutcome } from '../packets.js';
 import { postmortemHold } from '../postmortem.js';
 import { releaseDetails, releaseGates, releaseTicketOf } from '../release.js';
@@ -606,19 +613,14 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     });
     facts.release_unsettled_none = !releaseHolds.some((gate) => gate.gate === 'unsettled');
     facts.release_checklist_complete = !releaseHolds.some((gate) => gate.gate === 'checklist');
+    // Review ignores unfinished steps and checks explicitly deferred until
+    // after review. Reuse the first gate evaluation and read only its checklist
+    // for this narrower fact, rather than recomputing every epic release gate.
     facts.release_review_checklist_complete =
       facts.release_checklist_complete ||
-      !releaseGates(
-        db,
-        opts.config,
-        {
-          id: itemId,
-          epic_id: null,
-          type: 'Epic',
-        },
-        undefined,
-        'review',
-      ).some((gate) => gate.gate === 'checklist');
+      checkRows(db, itemId).every(
+        (check) => check.state === 'pass' || check.state === 'skipped' || check.after_review === 1,
+      );
     const resources = opts.config ? remainingTicketResources(db, opts.config, itemId) : null;
     facts.resources_cleared = resources?.length === 0;
     if (item.status === 'done' || item.status === 'canceled') {
