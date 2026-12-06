@@ -1,6 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { readContext } from '../../src/domain/contracts.js';
 import { settledOf, type StoredExit } from '../../src/domain/exit-reports.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
@@ -14,20 +12,29 @@ let h: ContractHarness;
 interface EventRead {
   query: string;
   args: unknown[];
+  method: 'all' | 'get' | 'iterate';
 }
 
-/** VM instructions include index entries visited by aggregates that return one row. */
-function vmSteps(reads: EventRead[]): number {
-  const script = fileURLToPath(new URL('./sqlite-vm-steps.py', import.meta.url));
-  const python = process.platform === 'win32' ? 'python' : 'python3';
-  const result = spawnSync(python, [script, h.server.runtime.db.path], {
-    input: JSON.stringify(reads),
-    encoding: 'utf8',
-    timeout: 30_000,
+/** The non-deterministic predicate runs once for each event index entry tested. */
+function visitedEventRows(reads: EventRead[]): number {
+  const sql = h.server.runtime.db.sqlite;
+  let visited = 0;
+  sql.function('__dkt272_visit_event', () => {
+    visited++;
+    return 1;
   });
-  if (result.error || result.status !== 0)
-    throw new Error(`SQLite VM-step probe failed: ${result.error?.message ?? result.stderr}`);
-  return (JSON.parse(result.stdout) as number[]).reduce((sum, steps) => sum + steps, 0);
+  for (const { query, args, method } of reads) {
+    const instrumented = query.replace(
+      /\bFROM events(?: INDEXED BY [a-z_0-9]+)?\s+WHERE\s+/gi,
+      (match) => `${match}__dkt272_visit_event() AND `,
+    );
+    expect(instrumented).not.toBe(query);
+    const statement = sql.prepare(instrumented);
+    if (method === 'get') statement.get(...args);
+    else if (method === 'all') statement.all(...args);
+    else for (const _row of statement.iterate(...args)) void _row;
+  }
+  return visited;
 }
 
 beforeAll(async () => {
@@ -311,19 +318,19 @@ describe('DKT-272 Work projection budget', () => {
             get(inner, method) {
               if (method === 'all')
                 return (...args: unknown[]) => {
-                  eventReads.push({ query, args });
+                  eventReads.push({ query, args, method: 'all' });
                   const rows = Reflect.apply(inner.all, inner, args) as unknown[];
                   eventRows += rows.length;
                   return rows;
                 };
               if (method === 'get')
                 return (...args: unknown[]) => {
-                  eventReads.push({ query, args });
+                  eventReads.push({ query, args, method: 'get' });
                   return Reflect.apply(inner.get, inner, args);
                 };
               if (method === 'iterate')
                 return (...args: unknown[]) => {
-                  eventReads.push({ query, args });
+                  eventReads.push({ query, args, method: 'iterate' });
                   return Reflect.apply(inner.iterate, inner, args);
                 };
               const value = Reflect.get(inner, method);
@@ -344,8 +351,8 @@ describe('DKT-272 Work projection budget', () => {
     };
     expect(settledOf(db, { id: 'dkt272_old_run', item_id: 'STR-3' }, exit)).toBeNull();
     expect(eventRows).toBeLessThan(100);
-    const beforeSteps = vmSteps(eventReads);
-    expect(beforeSteps).toBeLessThan(10_000);
+    const beforeVisited = visitedEventRows(eventReads);
+    expect(beforeVisited).toBeLessThan(10_000);
     const plans = eventReads.flatMap(
       ({ query, args }) =>
         sql.prepare(`EXPLAIN QUERY PLAN ${query}`).all(...args) as { detail: string }[],
@@ -364,11 +371,13 @@ describe('DKT-272 Work projection budget', () => {
     eventReads = [];
     expect(settledOf(db, { id: 'dkt272_old_run', item_id: 'STR-3' }, exit)).toBeNull();
     expect(eventRows).toBeLessThan(100);
-    const afterSteps = vmSteps(eventReads);
+    const afterVisited = visitedEventRows(eventReads);
     if (process.env.DOCKET_READ_COST === '1')
-      console.info(`DKT-272 exit settlement VM steps: 90k ${beforeSteps}; 100k ${afterSteps}`);
-    expect(afterSteps).toBeLessThan(10_000);
-    expect(afterSteps).toBeLessThanOrEqual(beforeSteps + 100);
+      console.info(
+        `DKT-272 exit settlement visited event rows: 90k ${beforeVisited}; 100k ${afterVisited}`,
+      );
+    expect(afterVisited).toBeLessThan(10_000);
+    expect(afterVisited).toBeLessThanOrEqual(beforeVisited + 100);
     const insert = sql.prepare(
       `INSERT INTO events (at, actor_kind, project_key, item_id, type, summary, data, mutation_id)
        VALUES (?, 'agent', 'STR', 'STR-3', 'item.updated', 'Acceptance changed',
