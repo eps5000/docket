@@ -27,6 +27,8 @@ import {
   applyTransitions,
   assertEngineOwnedStatusMove,
   engineWrites,
+  ownerStatusPinFields,
+  ownerManualStatusMove,
 } from './workflow/transitions.js';
 import { manualStatusMove } from './workflow/transitions.js';
 import { assertDefinitionReleaseClear } from './workflow/release-refusal.js';
@@ -400,7 +402,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
   function cancelReleaseWith(w: WriteContext, epic: ItemRow, who: string): void {
     const release = releaseOf(w.db, epic.id);
     if (!release || release.status === 'done' || release.status === 'canceled') return;
-    manualStatusMove(w, release.id, 'canceled');
+    if (w.actor.kind === 'owner') ownerManualStatusMove(w, release.id, 'canceled', deps.config);
+    else manualStatusMove(w, release.id, 'canceled');
     w.event({
       type: 'item.status_changed',
       summary: `${who} canceled ${release.id} with its epic ${epic.id}`,
@@ -899,24 +902,17 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         }
         // Decision 65: Ready ends any request to shape it.
         if (to === 'ready') Object.assign(set, clearShaping(w.db, before.id));
-        if (deps.config.engineWrites.length > 0) {
-          set.status_pin = to;
-          set.status_pin_at = w.now;
-          set.status_pin_by = 'owner';
-        }
         move = { from, to };
       }
-      if (
-        input.status !== undefined &&
-        input.status === before.status &&
-        deps.config.engineWrites.length > 0 &&
-        before.status_pin !== input.status
-      ) {
-        set.status_pin = input.status;
-        set.status_pin_at = w.now;
-        set.status_pin_by = 'owner';
-        changed.status_pin = { old: before.status_pin, new: input.status };
-        pinOnly = true;
+      if (input.status !== undefined) {
+        const pinFields = ownerStatusPinFields(w, before.id, input.status, deps.config);
+        if (pinFields) {
+          Object.assign(set, pinFields);
+          if (!move && before.status_pin !== pinFields.status_pin) {
+            changed.status_pin = { old: before.status_pin, new: pinFields.status_pin };
+            pinOnly = true;
+          }
+        }
       }
       // Decision 65: *Ask a planner to shape this*, from a refused Move to Ready.
       let asked: ReturnType<typeof ownerShapingRequest> | null = null;
@@ -1332,7 +1328,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         set.closed_by = null;
         set.closed_at = null;
       }
-      manualStatusMove(w, item.id, to, set);
+      if (w.actor.kind === 'owner') ownerManualStatusMove(w, item.id, to, deps.config, set);
+      else manualStatusMove(w, item.id, to, set);
       w.event({
         type: 'item.status_changed',
         summary: `${who} moved ${item.id} from ${from} to ${to}${input.reason ? `: ${input.reason}` : ''}`,
@@ -1353,7 +1350,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // Decision 36: Done and canceled end the item's leases and its overlaps.
       if (to === 'done' || to === 'canceled') onItemClosed(w, item.id, to);
       // Decision 67: the epic closes with its Release, and its Release goes with it when canceled.
-      if (to === 'done') closeEpicWithRelease(w, item);
+      if (to === 'done') closeEpicWithRelease(w, item, deps.config);
       if (to === 'canceled' && item.type === 'Epic') cancelReleaseWith(w, item, who);
       const result = summary(w, item.id);
       if (to !== 'done' || !agent) return result;
@@ -1470,7 +1467,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         if (match.type === 'Epic') assertEpicPlanningReady(w, requireItem(w.db, match.id));
       }
       for (const id of ids) {
-        const inverse = manualStatusMove(w, id, 'ready', {
+        const inverse = ownerManualStatusMove(w, id, 'ready', deps.config, {
           ...clearShaping(w.db, id),
           ...readySnapshot(w, id),
         });
@@ -1480,7 +1477,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           item_id: id,
           project_key: input.project,
           data: { status: { old: 'planning', new: 'ready' }, label: input.name },
-          inverse: [inverse],
+          inverse,
         });
       }
       return ids;

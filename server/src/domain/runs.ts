@@ -100,7 +100,11 @@ import {
   recordExit,
 } from './exit-reports.js';
 import { addReportedBranch } from './radar.js';
-import { applyTransitions, manualStatusMove } from './workflow/transitions.js';
+import {
+  applyTransitions,
+  manualStatusMove,
+  ownerStatusPinFields,
+} from './workflow/transitions.js';
 import {
   producerHold,
   namesCoordinator,
@@ -1230,9 +1234,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       }
       if (item.status === 'progress') {
         const inverse = manualStatusMove(w, item.id, 'ready', {
-          ...(deps.config.engineWrites.includes('build')
-            ? { status_pin: 'ready', status_pin_at: w.now, status_pin_by: 'owner' }
-            : {}),
+          ...ownerStatusPinFields(w, item.id, 'ready', deps.config, 'build'),
         });
         w.event({
           type: 'item.status_changed',
@@ -1297,18 +1299,18 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       const buildWriter = deps.config.engineWrites.includes('build');
       // Pin before expiring a late lead: the release event itself can otherwise
       // complete a fully evidenced ticket before this owner override is stored.
-      if (lead && buildWriter)
-        w.update('items', item.id, {
-          status_pin: 'ready',
-          status_pin_at: w.now,
-          status_pin_by: 'owner',
-        });
+      const provisionalPinInverse =
+        lead && buildWriter
+          ? w.update('items', item.id, {
+              status_pin: 'ready',
+              status_pin_at: w.now,
+              status_pin_by: 'owner',
+            })
+          : null;
       if (lead) expire(w, lead, { toReady: true });
       if (!lead || buildWriter) {
         const inverse = manualStatusMove(w, item.id, 'ready', {
-          ...(!lead && buildWriter
-            ? { status_pin: 'ready', status_pin_at: w.now, status_pin_by: 'owner' }
-            : {}),
+          ...ownerStatusPinFields(w, item.id, 'ready', deps.config, 'build'),
         });
         w.event({
           type: 'item.status_changed',
@@ -1316,7 +1318,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           item_id: item.id,
           project_key: item.project_key,
           data: { status: { old: 'progress', new: 'ready' }, reason: input.reason ?? null },
-          inverse: [inverse],
+          inverse: provisionalPinInverse ? [provisionalPinInverse, inverse] : [inverse],
         });
       }
       return summary(w, item.id);
