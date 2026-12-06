@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readContext } from '../../src/domain/contracts.js';
 import { settledOf, type StoredExit } from '../../src/domain/exit-reports.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
+import { computeFacts } from '../../src/domain/workflow/facts.js';
 import * as pageStates from '../../src/domain/workflow/page-states.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { startHarness, type ContractHarness } from './harness.js';
@@ -114,6 +115,39 @@ beforeAll(async () => {
 afterAll(() => h.close());
 
 describe('DKT-272 Work projection budget', () => {
+  it('evaluates an incomplete Epic checklist without repeating the release gates', () => {
+    const db = h.server.runtime.db;
+    const sql = db.sqlite;
+    sql.exec('SAVEPOINT dkt272_review_cost');
+    try {
+      const now = h.server.runtime.clock().toISOString();
+      sql
+        .prepare(
+          "INSERT INTO agent_checks (id, item_id, position, text, state, added_by, created_at, updated_at) VALUES ('dkt272_review_check', 'STR-2000', 0, 'Review proof', 'todo', 'test', ?, ?)",
+        )
+        .run(now, now);
+      const prepare = sql.prepare.bind(sql);
+      let ticketReads = 0;
+      const proxy = new Proxy(sql, {
+        get(target, property) {
+          if (property !== 'prepare') return Reflect.get(target, property);
+          return (query: string) => {
+            if (/SELECT id, title, status, type, epic_id FROM items\s+WHERE epic_id IN/.test(query))
+              ticketReads++;
+            return prepare(query);
+          };
+        },
+      });
+      const facts = computeFacts({ ...db, sqlite: proxy }, 'STR-2000', now, {
+        config: h.server.runtime.config,
+      });
+      expect(facts.release_checklist_complete).toBe(false);
+      expect(facts.release_review_checklist_complete).toBe(false);
+      expect(ticketReads).toBe(2);
+    } finally {
+      sql.exec('ROLLBACK TO dkt272_review_cost; RELEASE dkt272_review_cost');
+    }
+  });
   it('projects a capped set when Work returns 500 tickets', () => {
     const work = h.server.runtime.services.views.work(
       readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()),
