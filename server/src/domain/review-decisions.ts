@@ -58,7 +58,7 @@ import { openPartialExit } from './exit-reports.js';
 import { onItemClosed } from './shared-changes.js';
 import { closeEpicWithRelease, gatedEpicOf, releaseGates, releaseTicketOf } from './release.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
-import { manualStatusMove } from './workflow/transitions.js';
+import { ownerManualStatusMove } from './workflow/transitions.js';
 import type { EventInput, InverseOp, WriteContext } from './write.js';
 
 const BUG_TITLE_MAX = 70;
@@ -625,11 +625,15 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
             objects: [{ kind: 'run', id: lead.id }],
           });
         }
-        j.add(manualStatusMove(w, item.id, 'done', { closed_by: 'owner', closed_at: w.now }));
+        for (const op of ownerManualStatusMove(w, item.id, 'done', deps.config, {
+          closed_by: 'owner',
+          closed_at: w.now,
+        }))
+          j.add(op);
         // Decision 36: Done ends the item's leases and its overlaps (not part of the undo).
         onItemClosed(w, item.id, 'done');
       } else if (from !== 'progress' && !builtInRelease) {
-        j.add(manualStatusMove(w, item.id, 'progress'));
+        for (const op of ownerManualStatusMove(w, item.id, 'progress', deps.config)) j.add(op);
       }
       if (from !== outcome && !builtInRelease) {
         const why =
@@ -657,7 +661,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
 
       // Decision 67: the epic closes with its Release.
       if (outcome === 'done' && !builtInRelease)
-        for (const op of closeEpicWithRelease(w, item)) j.add(op);
+        for (const op of closeEpicWithRelease(w, item, deps.config)) j.add(op);
       if (builtInRelease)
         applyTransitions(w, [item.id], { event_seq: transitionSeq }, w.now, deps.config);
       const after = new BlockIndex(w.db);

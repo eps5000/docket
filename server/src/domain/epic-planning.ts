@@ -31,7 +31,7 @@ import type { EpicPlanningService, ServiceDeps } from './contracts.js';
 import { activeLead, requireItem, summaryOf, windowsOf, type ItemRow } from './model.js';
 import { lastShapeChange } from './readiness.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
-import { manualStatusMove } from './workflow/transitions.js';
+import { ownerManualStatusMove } from './workflow/transitions.js';
 import { crossEpicTicketLinksForTicket } from './links.js';
 import { shapingMissing } from './shaping.js';
 import {
@@ -519,7 +519,7 @@ export function createEpicPlanningService(deps: ServiceDeps): EpicPlanningServic
           item_id: item.id,
           project_key: item.project_key,
           data: { status: { old: 'inbox', new: 'planning' } },
-          inverse: [manualStatusMove(w, item.id, 'planning')],
+          inverse: ownerManualStatusMove(w, item.id, 'planning', deps.config),
         });
       }
       const inverse = writeRequest(w, item, {

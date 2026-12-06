@@ -31,7 +31,7 @@ import type { Db } from '../db/client.js';
 import type { Config } from '../config.js';
 import { evaluate } from './workflow/engine.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
-import { manualStatusMove } from './workflow/transitions.js';
+import { ownerManualStatusMove } from './workflow/transitions.js';
 import type { ServiceDeps } from './contracts.js';
 import { assertEpicPlanningReady } from './epic-planning.js';
 import { assertNoCrossEpicTicketLinks } from './readiness.js';
@@ -353,11 +353,10 @@ export function approveGaps(
   if (moved) {
     Object.assign(set, clearShaping(w.db, item.id), readySnapshot(w, item.id));
   }
-  const inverse: InverseOp[] = [
+  const inverse: InverseOp[] =
     moved && !engineMove
-      ? manualStatusMove(w, item.id, 'ready', set)
-      : w.update('items', item.id, set),
-  ];
+      ? ownerManualStatusMove(w, item.id, 'ready', deps.config, set)
+      : [w.update('items', item.id, set)];
   const how = opts.via === 'question' ? 'in your answer' : 'on the item page';
   const seq = w.event({
     type: moved && !engineMove ? 'item.status_changed' : 'item.updated',

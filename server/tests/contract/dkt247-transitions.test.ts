@@ -54,6 +54,36 @@ async function createTicket() {
 }
 
 describe('DKT-260 planning writer', () => {
+  it('lets owner Ready authority start standalone work without pinning its next transition', async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
+    const id = await createTicket();
+    const owner = await ownerApi();
+    const version = (
+      db().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    const ready = await owner('PATCH', `/api/items/${id}`, {
+      expected_version: version,
+      status: 'ready',
+    });
+    expect(ready.status).toBe(200);
+    expect(db().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'ready',
+      status_pin: null,
+    });
+    expectOk(await h.call('claim_lead', { id, agent_label: 'standalone-builder' }));
+    expect(db().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'progress',
+      status_pin: null,
+    });
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).flags,
+    ).toMatchObject({
+      pinned: false,
+      disagrees: false,
+    });
+  });
+
   it('migrates owner status pins as nullable item columns', async () => {
     const id = await createTicket();
     const row = db()
@@ -196,20 +226,21 @@ describe('DKT-260 planning writer', () => {
       status_pin_by: 'owner',
     });
     expect(pinned.status_pin_at).toEqual(expect.any(String));
-    h.server.runtime.write.run(
-      { actor: OWNER_ACTOR, operation: 'test later event', args: {} },
-      (w) => {
-        const seq = w.event({
-          type: 'note.added',
-          summary: 'A later event',
-          item_id: ticket,
-          project_key: 'RCP',
-        });
-        expect(
-          applyTransitions(w, [ticket], { event_seq: seq }, w.now, h.server.runtime.config).moved,
-        ).toEqual([]);
-      },
-    );
+    for (const type of ['run.started', 'note.added', 'artifact.linked'] as const)
+      h.server.runtime.write.run(
+        { actor: OWNER_ACTOR, operation: `test ${type}`, args: {} },
+        (w) => {
+          const seq = w.event({
+            type,
+            summary: `A later ${type} event`,
+            item_id: ticket,
+            project_key: 'RCP',
+          });
+          expect(
+            applyTransitions(w, [ticket], { event_seq: seq }, w.now, h.server.runtime.config).moved,
+          ).toEqual([]);
+        },
+      );
     expect(db().prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toEqual({
       status: 'planning',
     });
@@ -236,7 +267,7 @@ describe('DKT-260 planning writer', () => {
     });
   });
 
-  it('lets the owner pin an unchanged status before later facts arrive', async () => {
+  it('does not pin an unchanged owner status that agrees with the facts', async () => {
     await h.close();
     h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning' } });
     const id = await createTicket();
@@ -251,13 +282,104 @@ describe('DKT-260 planning writer', () => {
     expect(patch.status).toBe(200);
     expect(db().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(id)).toEqual({
       status: 'planning',
-      status_pin: 'planning',
+      status_pin: null,
     });
-    expect(
-      (await owner('POST', `/api/mutations/${String(patch.body.mutation_id)}/undo`)).status,
-    ).toBe(200);
     expect(db().prepare('SELECT status_pin FROM items WHERE id = ?').get(id)).toEqual({
       status_pin: null,
+    });
+  });
+
+  it('replaces an old override with an agreeing owner move and restores it on Undo', async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
+    const epic = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'Parent ready for Build',
+          status: 'planning',
+          outcome_md: 'Build is approved.',
+          acceptance: ['Build ticket becomes Ready.'],
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const id = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Implementation',
+          title: 'Override then agree',
+          status: 'planning',
+          epic,
+          outcome_md: 'Implement approved work.',
+          acceptance: ['Owner move is reversible.'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    db().prepare("UPDATE items SET status = 'ready' WHERE id IN (?, ?)").run(epic, id);
+    const owner = await ownerApi();
+    let version = (
+      db().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    expect(
+      (await owner('PATCH', `/api/items/${id}`, { expected_version: version, status: 'planning' }))
+        .status,
+    ).toBe(200);
+    expect(db().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'planning',
+      status_pin: 'planning',
+    });
+    version = (
+      db().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    const agreeing = await owner('PATCH', `/api/items/${id}`, {
+      expected_version: version,
+      status: 'ready',
+    });
+    expect(agreeing.status).toBe(200);
+    expect(db().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'ready',
+      status_pin: null,
+    });
+    expect(
+      (await owner('POST', `/api/mutations/${String(agreeing.body.mutation_id)}/undo`)).status,
+    ).toBe(200);
+    expect(db().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'planning',
+      status_pin: 'planning',
+    });
+  });
+
+  it('replaces a prior pin when the owner cancels and restores it on Undo', async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
+    const id = await createTicket();
+    db()
+      .prepare(
+        "UPDATE items SET status = 'progress', status_pin = 'progress', status_pin_at = ?, status_pin_by = 'owner' WHERE id = ?",
+      )
+      .run(new Date().toISOString(), id);
+    const owner = await ownerApi();
+    const version = (
+      db().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    const canceled = await owner('POST', `/api/items/${id}/cancel`, {
+      expected_version: version,
+      reason: 'Owner canceled the work.',
+    });
+    expect(canceled.status).toBe(200);
+    expect(db().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'canceled',
+      status_pin: null,
+    });
+    expect(
+      (await owner('POST', `/api/mutations/${String(canceled.body.mutation_id)}/undo`)).status,
+    ).toBe(200);
+    expect(db().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'progress',
+      status_pin: 'progress',
     });
   });
 

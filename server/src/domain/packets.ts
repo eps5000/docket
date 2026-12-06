@@ -50,7 +50,7 @@ import { canonicalJson, type InverseOp } from './write.js';
 import { assertExplorationFinish, assertReleaseClear, gatedEpicOf } from './release.js';
 import { addReportedBranch } from './radar.js';
 import { evaluate } from './workflow/engine.js';
-import { manualStatusMove } from './workflow/transitions.js';
+import { manualStatusMove, ownerManualStatusMove } from './workflow/transitions.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import { releaseTicketOf } from './release.js';
 import { assertDefinitionReleaseClear } from './workflow/release-refusal.js';
@@ -617,7 +617,8 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       if (builtInRelease)
         applyTransitions(w, [item.id], { event_seq: packetSeq }, w.now, deps.config);
       else {
-        manualStatusMove(w, item.id, 'review');
+        if (w.actor.kind === 'owner') ownerManualStatusMove(w, item.id, 'review', deps.config);
+        else manualStatusMove(w, item.id, 'review');
         w.event({
           type: 'item.status_changed',
           summary: `${who} moved ${item.id} from progress to review`,
@@ -861,14 +862,17 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           deps.config,
         );
       else if (item.status === 'review') {
-        const inverse = manualStatusMove(w, item.id, 'progress');
+        const inverse =
+          w.actor.kind === 'owner'
+            ? ownerManualStatusMove(w, item.id, 'progress', deps.config)
+            : [manualStatusMove(w, item.id, 'progress')];
         w.event({
           type: 'item.status_changed',
           summary: `You moved ${item.id} from review to progress for a fresh packet`,
           item_id: item.id,
           project_key: item.project_key,
           data: { status: { old: 'review', new: 'progress' } },
-          inverse: [inverse],
+          inverse,
         });
       }
       const text = packet.criteria_changed_at

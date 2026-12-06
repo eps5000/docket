@@ -227,9 +227,9 @@ describe('DKT-246 person waits', () => {
         };
       }
     ).context;
-    expect(context.planning_steps[3]?.reason).toContain('Move these shaped tickets to Ready');
+    expect(context.planning_steps[3]?.reason).toContain('Readiness is stale: plan.md changed');
     expect(context.workflow_state).toMatchObject({ substatus: 'verify', next_owner: 'verifier' });
-    expect(contextResult.text).toContain('Move these shaped tickets to Ready, then verify again');
+    expect(contextResult.text).toContain('Readiness is stale: plan.md changed');
     expect(needs().owner_actions?.some((a) => a.item_id === epic)).toBe(false);
     const refused = expectToolError(await park(lead), 'validation');
     const exact = context.planning_steps[3]!.reason;
@@ -238,7 +238,7 @@ describe('DKT-246 person waits', () => {
       h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
         h.server.runtime.services.items.setStatus(w, { id: epic, status: 'ready' }),
       ),
-    ).toThrow('Tickets not Ready');
+    ).toThrow('Verification is incomplete');
     const readinessRefused = expectToolError(
       await h.call('add_note', {
         id: epic,

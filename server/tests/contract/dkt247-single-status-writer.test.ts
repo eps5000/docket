@@ -37,6 +37,16 @@ function postmortemStatusGates(itemsText: string, postmortemText: string): strin
   return windows.flatMap((window) => [...window.matchAll(gate)].map((match) => match[0]));
 }
 
+/** Owner PATCH must delegate its pin decision to the workflow domain. */
+function ownerPatchPinWrites(itemsText: string): string[] {
+  const start = itemsText.indexOf('    ownerPatch(w, input) {');
+  const end = itemsText.indexOf('    clearStatusPin(w, input) {', start);
+  const body = start >= 0 && end > start ? itemsText.slice(start, end) : itemsText;
+  return [
+    ...body.matchAll(/\bset\.status_pin\s*=|\bbefore\.status_pin\s*!==\s*input\.status/g),
+  ].map((match) => match[0]);
+}
+
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
@@ -320,6 +330,16 @@ describe('DKT-267 single item status writer', () => {
       "epic.status === 'done'",
       'CLOSED.has(epic.status)',
     ]);
+  });
+
+  it('keeps the owner PATCH pin decision in the workflow domain', () => {
+    const items = readFileSync(resolve(repo, 'server/src/domain/items.ts'), 'utf8');
+    expect(ownerPatchPinWrites(items)).toEqual([]);
+    expect(
+      ownerPatchPinWrites(
+        'ownerPatch(w, input) { if (input.status === before.status) set.status_pin = input.status; } clearStatusPin(w, input) {',
+      ),
+    ).toEqual(['set.status_pin =']);
   });
 
   it('keeps every production item status update in applyTransitions', () => {
