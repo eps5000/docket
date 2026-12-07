@@ -326,6 +326,7 @@ export function routeNeedsYou(
 
   for (const row of view.for_you_now) {
     const id = `ticket:${row.item_id}`;
+    if (row.kind === 'question' && row.older) continue;
     if (row.kind === 'packet') {
       if (!row.stale && row.to_verify > 0) {
         addOwner({
@@ -352,7 +353,13 @@ export function routeNeedsYou(
           row.submitted_at,
         );
       }
-    } else if (row.run_id && row.form && row.form.options.length > 0 && !row.settled_by) {
+    } else if (
+      row.run_id &&
+      !row.older &&
+      row.form &&
+      row.form.options.length > 0 &&
+      !row.settled_by
+    ) {
       const options = row.form.options.map((x) => x.label).join(' or ');
       const evidence = decisionEvidence(row.form.details);
       const reservedKind = highRiskKind(row, view, evidence, backup);
@@ -863,7 +870,11 @@ export function routeNeedsYou(
     const state = workflowStates.get(row.id);
     if (!state) continue;
     if (owner.has(`ticket:${row.id}`)) continue;
-    if (state.next_owner === 'owner') {
+    // A shaped child waits for its epic; the wording is a workflow explanation,
+    // never a request for the owner to act on that child.
+    const waitsForEpic =
+      row.type !== 'Epic' && /^wait for (?:the )?epic\b/i.test(state.next_action ?? '');
+    if (state.next_owner === 'owner' && !waitsForEpic) {
       addOwner({
         id: `ticket:${row.id}`,
         kind: 'review',
@@ -883,7 +894,7 @@ export function routeNeedsYou(
         id: `ticket:${row.id}`,
         kind: 'planning',
         reason: state.substatus,
-        resolver: state.next_owner ?? 'docket',
+        resolver: state.next_owner === 'owner' ? 'producer' : (state.next_owner ?? 'docket'),
         next_step: state.next_action ?? '',
         target: target(row.id),
         item_id: row.id,

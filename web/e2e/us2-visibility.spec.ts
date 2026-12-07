@@ -113,7 +113,8 @@ test.describe('Needs you', () => {
     await expect(needsYou.locator('.badge')).toContainText(n);
     await expect(needsYou).toContainText('for you');
     await expect(page.locator('[data-needs-you-count]')).toHaveAttribute('data-needs-you-count', n);
-    // Scoped to one project, all three follow that project.
+    // This fixture exercises the legacy response without owner_actions: the
+    // fallback's count still follows the selected project.
     await page.getByRole('button', { name: /^Project:?\s*All projects$/ }).click();
     await page.getByRole('menuitemradio', { name: 'Docs Site' }).click();
     await expect(page.getByRole('heading', { name: 'For you now · 1' })).toBeVisible();
@@ -124,7 +125,7 @@ test.describe('Needs you', () => {
     await expect(page).toHaveTitle(`(${scoped}) Docket`);
   });
 
-  test('scoped to one project, Needs you counts that project only', async ({ page }) => {
+  test('legacy response scoped to one project counts that project only', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: /^Project:?\s*All projects$/ }).click();
     await page.getByRole('menuitemradio', { name: 'Docs Site' }).click();

@@ -30,6 +30,16 @@ export function steerRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void 
     return { mutation_id, question: result };
   });
 
+  defineRoute(api, 'questions.dismiss', deps, ({ services, mutate, params }) => {
+    const { result, mutation_id } = mutate((w) =>
+      services.messages.withdraw(w, {
+        question_id: params.id,
+        reason: 'Dismissed by the owner as an older question.',
+      }),
+    );
+    return { mutation_id, question: result };
+  });
+
   defineRoute(api, 'items.split', deps, ({ services, mutate, params, body }) => {
     const { result, mutation_id } = mutate((w) =>
       services.items.split(w, { id: params.id, ...body }),

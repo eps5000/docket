@@ -226,17 +226,35 @@ function NeedsYouSection({
 }
 
 function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
+  const { scope, setScope } = useShell();
   const actions = data.owner_actions ?? [];
   const handled = data.handled_by_others ?? [];
   const sources = new Set(actions.flatMap((a) => a.sources));
-  const forYouRows = data.for_you_now.filter((r) =>
-    sources.has(r.kind === 'packet' ? r.packet_id : r.question_id),
+  const forYouRows = data.for_you_now.filter(
+    (r) =>
+      sources.has(r.kind === 'packet' ? r.packet_id : r.question_id) ||
+      (r.kind === 'question' && (r.older ?? !r.run_id)),
   );
+  const projectOf = (a: (typeof actions)[number]) =>
+    a.item_id?.split('-')[0] ?? a.target.match(/^\/projects\/([^/]+)/)?.[1] ?? null;
+  const otherCount = scope === 'all' ? 0 : actions.filter((a) => projectOf(a) !== scope).length;
   return (
     <section id="needs-you" className="needs-you" tabIndex={-1} aria-labelledby="needs-you-title">
       <h2 id="needs-you-title" className="ov-h2" tabIndex={-1}>
         Needs you{actions.length ? ` · ${actions.length}` : ''}
       </h2>
+      {otherCount > 0 && (
+        <p className="src">
+          <Link to={paths.needsYou()} onClick={() => setScope('all')}>
+            {otherCount} owner {otherCount === 1 ? 'item' : 'items'} in other projects · Show all
+          </Link>
+        </p>
+      )}
+      {forYouRows.length > 0 && <ForYouNow rows={forYouRows} />}
+      <ProjectDecisionCards
+        cards={data.project_decisions ?? NO_DECISIONS}
+        groups={data.project_decision_groups ?? NO_GROUPS}
+      />
       {actions.length === 0 ? (
         <Card padded data-card="nothing-needs-you">
           <p className="ov-nothing">
@@ -263,7 +281,6 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
           </ul>
         </div>
       )}
-      {forYouRows.length > 0 && <ForYouNow rows={forYouRows} />}
       <OnboardingReviews
         sessions={(data.onboarding_reviews ?? []).filter((r) => sources.has(r.id))}
       />

@@ -124,6 +124,7 @@ const B2_ROUTES: readonly RouteId[] = [
   'burndown.get',
   // US6 (B13, T120): steering a ticket (content in the US6 tests).
   'items.answer',
+  'questions.dismiss',
   'items.split',
   'items.addNote',
   'items.release',
@@ -376,6 +377,7 @@ const VALID: Record<RouteId, Req> = {
     params: { id: 'RCP-14' },
     body: { question_id: 'q_1', text: 'Per serving.' },
   },
+  'questions.dismiss': { params: { id: 'q_1' }, body: {} },
   'items.split': {
     params: { id: 'RCP-14' },
     body: {
