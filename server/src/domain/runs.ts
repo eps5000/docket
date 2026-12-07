@@ -866,6 +866,39 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           'validation',
           'Task contract must name this item and an exact base SHA. Version the corrected contract before dispatch.',
         );
+      // A producer may create a new document instead of versioning the old name.
+      // Bound the item-indexed write-path read; uncertain history holds dispatch.
+      const versions = w.db.sqlite
+        .prepare(
+          `SELECT v.id, v.path, v.size FROM documents d
+         JOIN document_versions v ON v.document_id = d.id
+         WHERE d.item_id = ? AND d.kind = 'other' LIMIT 129`,
+        )
+        .all(item.id) as { id: string; path: string; size: number }[];
+      if (versions.length > 128)
+        throw new ToolError(
+          'validation',
+          'Too many ticket document versions to establish the current task contract. Consolidate the contract history before dispatch.',
+        );
+      for (const version of versions) {
+        if (version.id === task.contract_document_version_id || version.size > 16_384) continue;
+        let candidate: unknown;
+        try {
+          candidate = JSON.parse(readFileSync(join(deps.config.paths.docs, version.path), 'utf8'));
+        } catch {
+          continue; // Only valid task-contract documents can supersede this one.
+        }
+        const other = taskContractSchema.safeParse(candidate);
+        if (
+          other.success &&
+          other.data.task_id === contract.task_id &&
+          other.data.version > contract.version
+        )
+          throw new ToolError(
+            'validation',
+            'A newer version of this task contract exists on the ticket. Dispatch with that document_version_id.',
+          );
+      }
       if (input.brief !== undefined || input.brief_document_version_id !== undefined)
         throw new ToolError(
           'validation',
@@ -894,14 +927,14 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       taskBrief = renderTaskHandoff(task, contract);
       const priorSession = w.db.sqlite
         .prepare(
-          `SELECT id FROM runs WHERE item_id = ? AND session_id = ?
+          `SELECT id FROM runs WHERE session_id = ?
          AND json_type(external, '$.docket_task') IS NOT NULL LIMIT 1`,
         )
-        .get(item.id, w.actor.session_id);
+        .get(w.actor.session_id);
       if (priorSession)
         throw new ToolError(
           'conflict',
-          'This MCP session already held a task on this item. Start a fresh session and dispatch the next implementation or fix task there.',
+          'This MCP session already held a task. Start a fresh session and dispatch the next implementation or fix task there.',
         );
       const reported = w.db.sqlite
         .prepare(
@@ -927,6 +960,24 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           ? storeBrief(w, item, runId, taskBrief ?? input.brief!)
           : (input.brief_document_version_id ?? null),
     });
+  }
+
+  /** One task writer per ticket, whether the active holder is a lead or child. */
+  function assertTaskSlot(w: WriteContext, itemId: string): void {
+    const holder = w.db.sqlite
+      .prepare(
+        `SELECT is_lead FROM runs WHERE item_id = ?
+       AND state IN ('open', 'needs_input', 'parked')
+       AND json_type(external, '$.docket_task') IS NOT NULL LIMIT 1`,
+      )
+      .get(itemId) as { is_lead: number } | undefined;
+    if (holder)
+      throw new ToolError(
+        'conflict',
+        holder.is_lead
+          ? 'The live lead already holds a task on this ticket. Finish or release that task-bound lead before dispatching another task.'
+          : 'A task child on this ticket is still in custody. Finish or interrupt it before dispatching a successor.',
+      );
   }
 
   /** Unreleased resources of a run, oldest first. */
@@ -1139,6 +1190,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         }
       }
 
+      if (taskHandoffOf(input.external)) assertTaskSlot(w, item.id);
       const recovery = recoveryColumns(w, item, input);
       const runId = newId('run', ms(w.now));
       const label = input.agent_label ?? w.actor.label ?? null;
@@ -1448,25 +1500,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           'validation',
           'A task child run must start in a fresh MCP session, separate from its lead. Start a new worker session before dispatch.',
         );
-      if (taskHandoffOf(input.external)) {
-        if (taskHandoffOf(parseJson<Record<string, unknown>>(parent.external) ?? undefined))
-          throw new ToolError(
-            'conflict',
-            'The live lead already holds a task on this ticket. Finish or release that task-bound lead before starting a child task.',
-          );
-        const activeTask = w.db.sqlite
-          .prepare(
-            `SELECT id FROM runs WHERE item_id = ? AND is_lead = 0
-           AND state IN ('open', 'needs_input', 'parked')
-           AND json_type(external, '$.docket_task') IS NOT NULL LIMIT 1`,
-          )
-          .get(item.id);
-        if (activeTask)
-          throw new ToolError(
-            'conflict',
-            'A task session on this ticket is still in custody. Finish or interrupt it before dispatching a successor.',
-          );
-      }
+      if (taskHandoffOf(input.external)) assertTaskSlot(w, item.id);
       // Decision 53: an open run may carry on; a parked one starts nothing new while paused.
       if (parent.state === 'parked') assertNotPaused(w.db, item.project_key);
       const recovery = recoveryColumns(w, item, input);

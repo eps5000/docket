@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { measureTaskStart, renderContext } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { renderTaskHandoff, taskHandoffOf } from '../../src/domain/task-handoff.js';
-import { startDomain, type Domain } from '../us1-helpers.js';
+import { forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 
 const base = 'a'.repeat(40);
 const head = 'b'.repeat(40);
@@ -59,15 +59,17 @@ const input = () => ({
 });
 
 let d: Domain;
-const putContract = (value: ReturnType<typeof contract>) =>
+const putContractOn = (itemId: string, name: string, value: ReturnType<typeof contract>) =>
   d.write(d.agent(), (w, s) =>
     s.documents.put(w, {
-      item_id: 'RCP-17',
-      name: 'task-contract.json',
+      item_id: itemId,
+      name,
       kind: 'other',
       content_text: JSON.stringify(value),
     }),
   ).document_version_id;
+const putContract = (value: ReturnType<typeof contract>) =>
+  putContractOn('RCP-17', 'task-contract.json', value);
 beforeEach(() => {
   d = startDomain();
   contractVersionId = putContract(contract());
@@ -306,6 +308,84 @@ describe('bounded task handoff', () => {
     expect(refusal.message).toContain('current bounded document version');
     const run = d.write(actor, (w, s) => s.runs.claim(w, input()));
     expect(run.run_id).toMatch(/^run_/);
+  });
+
+  it('refuses an older task contract even when a newer version is in another document', () => {
+    const stale = contractVersionId;
+    contractVersionId = putContractOn('RCP-17', 'task-contract-next.json', {
+      ...contract(),
+      contract_id: 'rcp-17-replacement',
+      version: 3,
+    });
+    const actor = d.agent('codex', { session_id: 'cross-document-session' });
+    const refusal = d.fails(
+      actor,
+      (w, s) =>
+        s.runs.claim(w, {
+          ...input(),
+          external: { docket_task: { ...facts(), contract_document_version_id: stale } },
+        }),
+      'validation',
+    );
+    expect(refusal.message).toContain('newer version');
+    expect(d.write(actor, (w, s) => s.runs.claim(w, input())).run_id).toMatch(/^run_/);
+  });
+
+  it('refuses to reuse a task session for a different ticket', () => {
+    const actor = d.agent('codex', { session_id: 'cross-item-session' });
+    const first = d.write(actor, (w, s) => s.runs.claim(w, input())).run_id;
+    d.write({ ...actor, run_id: first }, (w, s) =>
+      s.runs.finish(w, {
+        run_id: first,
+        result: 'finished',
+        summary: 'First task complete',
+        exit: { outcome: 'complete', left: [] },
+      }),
+    );
+    forceStatus(d, 'RCP-18', 'ready');
+    const nextContract = {
+      ...contract(),
+      contract_id: 'rcp-18-build',
+      task_id: 'RCP-18',
+      allowed_files: contract().allowed_files.map((file) => ({ ...file, owner: 'RCP-18' })),
+      workspace: { ...contract().workspace, branch: 'eps5000/rcp-18-task' },
+    };
+    const nextVersion = putContractOn('RCP-18', 'task-contract.json', nextContract);
+    const refusal = d.fails(
+      actor,
+      (w, s) =>
+        s.runs.claim(w, {
+          ...input(),
+          id: 'RCP-18',
+          branch: nextContract.workspace.branch,
+          workspace: { branch: nextContract.workspace.branch, base_sha: base },
+          external: {
+            docket_task: { ...facts(), contract_document_version_id: nextVersion },
+          },
+        }),
+      'conflict',
+    );
+    expect(refusal.message).toContain('already held a task');
+  });
+
+  it('refuses a task claim while an earlier child remains open after its lead ends', () => {
+    const lead = d.agent('codex', { session_id: 'ended-lead-session' });
+    const parent = d.write(lead, (w, s) =>
+      s.runs.claim(w, {
+        id: 'RCP-17',
+        agent_label: 'lead',
+        branch,
+        workspace: { branch, base_sha: base },
+      }),
+    ).run_id;
+    const worker = d.agent('codex', { session_id: 'open-child-session' });
+    d.write(worker, (w, s) => s.runs.startRun(w, { parent_run_id: parent, ...input() }));
+    d.write({ ...lead, run_id: parent }, (w, s) =>
+      s.runs.release(w, { id: 'RCP-17', run_id: parent, reason: 'Lead handoff' }),
+    );
+    const successor = d.agent('codex', { session_id: 'successor-lead-session' });
+    const refusal = d.fails(successor, (w, s) => s.runs.claim(w, input()), 'conflict');
+    expect(refusal.message).toContain('task child');
   });
 
   it('refuses a contract for another task, off-contract files and an over-cap brief', () => {
