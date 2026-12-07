@@ -164,8 +164,6 @@ async function mergify(r, port, ledger, pr) {
     if (ledger.batchHead || pr.state === 'MERGED') return hold('dequeued_or_batch_missing');
     const queueState = await port.queueState();
     if (queueState === 'dequeued') return hold('dequeued_before_batch');
-    if (queueState !== 'queued' && Date.now() - Date.parse(ledger.queuedAt ?? '') > 2 * 60_000)
-      return hold('dequeued_before_batch', { queueState });
     if (Date.now() - Date.parse(ledger.queuedAt ?? '') > 30 * 60_000)
       return hold('stale_queue_proof');
     return wait('awaiting_batch', { head: r.head, queueState });

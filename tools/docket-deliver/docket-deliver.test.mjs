@@ -294,6 +294,17 @@ test('queue comment replay recovers without a second enqueue', async () => {
   assert.deepEqual(calls, []);
 });
 
+test('Mergify waiting during the configured batch window is not a dequeue', async () => {
+  const { port } = fake({ remote: async () => A, queueState: async () => 'waiting' });
+  const ledger = {
+    key: 'eps5000/docket:DKT-284:42:review-1',
+    pushed: true,
+    queued: true,
+    queuedAt: new Date(Date.now() - 3 * 60_000).toISOString(),
+  };
+  assert.equal((await advance(request, port, ledger)).reason, 'awaiting_batch');
+});
+
 test('failed combined suite, stale queue and changed main hold', async () => {
   const ledger = {
     key: 'eps5000/docket:DKT-284:42:review-1',
