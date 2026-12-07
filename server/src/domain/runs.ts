@@ -15,7 +15,7 @@
  * `endLeadForOwner`, which US7's owner cancel reuses with `canceled`.
  */
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   RESOURCE_KIND_LABELS,
@@ -24,6 +24,7 @@ import {
   COORDINATOR_PARK,
   jsonBytes,
   LIMITS,
+  taskContractSchema,
   type ActivityDeclaration,
   type ActivityPhase,
   type ItemSummary,
@@ -92,6 +93,7 @@ import { settleClaim } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { claimBranchHint } from './project-git.js';
 import { runAdmission } from './run-admission.js';
+import { renderTaskHandoff, taskHandoffOf } from './task-handoff.js';
 import {
   LEASE_EXPIRED_SUMMARY,
   checkExit,
@@ -358,6 +360,11 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     // `external` merges by namespace; the result must still fit (MCP_SPEC §3).
     let external: Record<string, unknown> | null = null;
     if (input.external) {
+      if (Object.hasOwn(input.external, 'docket_task'))
+        throw new ToolError(
+          'validation',
+          'docket_task is fixed at claim or start; heartbeat cannot replace it.',
+        );
       external = {
         ...(parseJson<Record<string, unknown>>(run.external) ?? {}),
         ...input.external,
@@ -733,7 +740,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
   type RecoveryFields = Pick<
     In<'claim_lead'>,
     'workspace' | 'orchestrator' | 'brief' | 'brief_document_version_id' | 'external'
-  >;
+  > & { branch?: string };
 
   /**
    * A brief passed as text: an immutable `brief` document on the item,
@@ -816,14 +823,94 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     item: { id: string; project_key: string },
     input: RecoveryFields,
   ): (runId: string) => Record<string, unknown> {
+    const task = taskHandoffOf(input.external);
+    let taskBrief: string | null = null;
+    if (task) {
+      const document = w.db.sqlite
+        .prepare(
+          `SELECT d.item_id, d.kind, v.path, v.size FROM document_versions v
+         JOIN documents d ON d.id = v.document_id WHERE v.id = ?`,
+        )
+        .get(task.contract_document_version_id) as
+        { item_id: string | null; kind: string; path: string; size: number } | undefined;
+      if (
+        !document ||
+        document.item_id !== item.id ||
+        document.kind !== 'other' ||
+        document.size > 16_384
+      )
+        throw new ToolError(
+          'validation',
+          'Task contract must be a bounded versioned document on this item.',
+        );
+      let source: unknown;
+      try {
+        source = JSON.parse(readFileSync(join(deps.config.paths.docs, document.path), 'utf8'));
+      } catch {
+        throw new ToolError('validation', 'Task contract document is missing or is not JSON.');
+      }
+      const parsed = taskContractSchema.safeParse(source);
+      if (!parsed.success)
+        throw new ToolError(
+          'validation',
+          'Task contract document does not satisfy the versioned task contract.',
+        );
+      const contract = parsed.data;
+      if (contract.task_id !== item.id || !contract.workspace.base_sha)
+        throw new ToolError(
+          'validation',
+          'Task contract must name this item and an exact base SHA.',
+        );
+      if (input.brief !== undefined || input.brief_document_version_id !== undefined)
+        throw new ToolError(
+          'validation',
+          'A task handoff generates its own immutable brief; omit brief and brief_document_version_id.',
+        );
+      if (!w.actor.session_id)
+        throw new ToolError('validation', 'A task dispatch requires a fresh MCP session.');
+      if (
+        input.workspace?.branch !== contract.workspace.branch ||
+        input.workspace?.base_sha !== contract.workspace.base_sha ||
+        (input.branch !== undefined && input.branch !== contract.workspace.branch)
+      )
+        throw new ToolError(
+          'validation',
+          'Task handoff branch and base must match the claimed workspace.',
+        );
+      taskBrief = renderTaskHandoff(task, contract);
+      const priorSession = w.db.sqlite
+        .prepare(
+          `SELECT id FROM runs WHERE item_id = ? AND session_id = ?
+         AND json_type(external, '$.docket_task') IS NOT NULL LIMIT 1`,
+        )
+        .get(item.id, w.actor.session_id);
+      if (priorSession)
+        throw new ToolError(
+          'conflict',
+          'This MCP session already held a task on this item. Dispatch the next implementation or fix task in a fresh session.',
+        );
+      const reported = w.db.sqlite
+        .prepare(
+          `SELECT sha FROM commits WHERE item_id = ? AND branch = ? AND pushed = 1
+         ORDER BY reported_at DESC, id DESC LIMIT 1`,
+        )
+        .get(item.id, contract.workspace.branch) as { sha: string } | undefined;
+      if (reported && reported.sha.toLowerCase() !== task.head_sha)
+        throw new ToolError(
+          'conflict',
+          'The task head differs from the latest pushed commit Docket knows for this branch. Refresh the handoff from exact branch evidence.',
+        );
+    }
     if (input.brief_document_version_id) checkBrief(w, item, input.brief_document_version_id);
     return (runId) => ({
-      workspace: input.workspace ? { ...input.workspace, updated_at: w.now } : null,
+      workspace: input.workspace
+        ? { ...input.workspace, ...(task ? { head_sha: task.head_sha } : {}), updated_at: w.now }
+        : null,
       orchestrator: input.orchestrator ?? null,
       external: input.external ?? null,
       brief_document_version_id:
-        input.brief !== undefined
-          ? storeBrief(w, item, runId, input.brief)
+        taskBrief || input.brief !== undefined
+          ? storeBrief(w, item, runId, taskBrief ?? input.brief!)
           : (input.brief_document_version_id ?? null),
     });
   }
@@ -1341,6 +1428,25 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           `${input.parent_run_id} is not an open lead run on ${item.id}. Pass the run_id your claim_lead on ${item.id} returned.`,
           { details: { parent_run_id: input.parent_run_id } },
         );
+      }
+      if (taskHandoffOf(input.external) && parent.session_id === w.actor.session_id)
+        throw new ToolError(
+          'validation',
+          'A task child run must start in a fresh MCP session, separate from its lead.',
+        );
+      if (taskHandoffOf(input.external)) {
+        const activeTask = w.db.sqlite
+          .prepare(
+            `SELECT id FROM runs WHERE item_id = ? AND is_lead = 0
+           AND state IN ('open', 'needs_input', 'parked')
+           AND json_type(external, '$.docket_task') IS NOT NULL LIMIT 1`,
+          )
+          .get(item.id);
+        if (activeTask)
+          throw new ToolError(
+            'conflict',
+            'A task session on this ticket is still in custody. Finish or interrupt it before dispatching a successor.',
+          );
       }
       // Decision 53: an open run may carry on; a parked one starts nothing new while paused.
       if (parent.state === 'parked') assertNotPaused(w.db, item.project_key);
