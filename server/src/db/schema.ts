@@ -398,6 +398,7 @@ export const items = sqliteTable(
   },
   (t) => [
     index('items_project_status').on(t.project_key, t.status),
+    index('items_roadmap_candidates').on(t.type, t.status, t.archived_at, t.project_key),
     index('items_split_from').on(t.split_from),
     index('items_epic').on(t.epic_id),
     check('items_type', oneOf('type', ITEM_TYPES)),
@@ -422,6 +423,32 @@ export const items = sqliteTable(
       ),
     ),
   ],
+);
+
+/** One service-wide committed order. Inbox rows only occur after explicit owner promotion. */
+export const roadmap_entries = sqliteTable(
+  'roadmap_entries',
+  {
+    epic_id: text('epic_id')
+      .primaryKey()
+      .references(() => items.id, { onDelete: 'cascade' }),
+    rank: integer('rank').notNull(),
+    promoted_inbox: integer('promoted_inbox', { mode: 'boolean' }).notNull().default(false),
+    committed_at: text('committed_at').notNull(),
+    updated_at: text('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('roadmap_entries_rank').on(t.rank),
+    check('roadmap_entries_positive_rank', sql`rank > 0`),
+    check('roadmap_entries_promoted_inbox', sql`promoted_inbox IN (0, 1)`),
+  ],
+);
+
+/** Optimistic concurrency token for all global rank and membership mutations. */
+export const roadmap_revision = sqliteTable(
+  'roadmap_revision',
+  { id: integer('id').primaryKey(), revision: integer('revision').notNull() },
+  () => [check('roadmap_revision_singleton', sql`id = 1 AND revision >= 1`)],
 );
 
 export const acceptance_criteria = sqliteTable(
