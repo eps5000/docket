@@ -346,6 +346,187 @@ test('failed combined suite, stale queue and changed main hold', async () => {
   );
 });
 
+test('new exact batch waits for required check registration during active CI', async () => {
+  const batch = { number: 99, head: B, state: 'OPEN', included: [42], base: 'main' };
+  const baseline = { key: 'eps5000/docket:DKT-284:42:review-1', pushed: true, queued: true };
+  const portFor = (batchChecks) =>
+    fake({
+      remote: async () => A,
+      batch: async () => batch,
+      checks: async (sha) => (sha === B ? batchChecks : { build: 'SUCCESS', e2e: 'SUCCESS' }),
+    }).port;
+  const justCreated = { ...baseline };
+  assert.equal(
+    (await advance(request, portFor({ plan: 'SUCCESS' }), justCreated)).reason,
+    'batch_checks_pending',
+  );
+  const older = new Date(Date.now() - 3 * 60_000).toISOString();
+  const active = { ...baseline, batchSeenAt: older };
+  assert.equal(
+    (await advance(request, portFor({ plan: 'SUCCESS', build: 'PENDING' }), active)).reason,
+    'batch_checks_pending',
+  );
+  const absent = { ...baseline, batchSeenAt: older };
+  assert.equal(
+    (await advance(request, portFor({ plan: 'SUCCESS', build: 'SUCCESS' }), absent)).reason,
+    'batch_checks_pending',
+  );
+});
+
+test('missing full-suite never masks a failed batch check', async () => {
+  const old = new Date(Date.now() - 60 * 60_000).toISOString();
+  for (const conclusion of ['FAILURE', 'CANCELLED']) {
+    const { port } = fake({
+      remote: async () => A,
+      batch: async () => ({ number: 99, head: B, state: 'OPEN', included: [42], base: 'main' }),
+      checks: async (sha) =>
+        sha === B
+          ? { plan: 'SUCCESS', build: conclusion, e2e: 'PENDING' }
+          : { build: 'SUCCESS', e2e: 'SUCCESS' },
+    });
+    const ledger = {
+      key: 'eps5000/docket:DKT-284:42:review-1',
+      pushed: true,
+      queued: true,
+      batchSeenAt: old,
+    };
+    assert.equal((await advance(request, port, ledger)).reason, 'batch_check_failed');
+  }
+});
+
+test('successful full-suite does not mask a newer failed sibling run', async () => {
+  const batchChecks = selectChecks(
+    [
+      { id: 1, name: 'build', status: 'completed', conclusion: 'success' },
+      { id: 2, name: 'full-suite', status: 'completed', conclusion: 'success' },
+      { id: 3, name: 'build', status: 'completed', conclusion: 'failure' },
+    ],
+    B,
+    request.repo,
+  );
+  const { port } = fake({
+    remote: async () => A,
+    batch: async () => ({ number: 99, head: B, state: 'OPEN', included: [42], base: 'main' }),
+    checks: async (sha) => (sha === B ? batchChecks : { build: 'SUCCESS', e2e: 'SUCCESS' }),
+  });
+  const ledger = { key: 'eps5000/docket:DKT-284:42:review-1', pushed: true, queued: true };
+  const outcome = await advance(request, port, ledger);
+  assert.equal(batchChecks.build, 'FAILURE');
+  assert.equal(outcome.reason, 'batch_check_failed');
+  assert.equal(outcome.evidence.check, 'build');
+});
+
+test('every required batch check gates open and merged batches', async () => {
+  const cases = [
+    { label: 'all success', change: {}, state: 'success' },
+    ...['build', 'e2e', 'full-suite'].flatMap((name) => [
+      { label: `${name} missing`, change: { [name]: undefined }, state: 'waiting' },
+      { label: `${name} pending`, change: { [name]: 'PENDING' }, state: 'waiting' },
+      ...[
+        'FAILURE',
+        'ERROR',
+        'CANCELLED',
+        'SKIPPED',
+        'NEUTRAL',
+        'TIMED_OUT',
+        'STALE',
+        'ACTION_REQUIRED',
+        'UNKNOWN',
+      ].map((status) => ({
+        label: `${name} ${status}`,
+        change: { [name]: status },
+        state: 'held',
+      })),
+    ]),
+  ];
+  for (const batchState of ['OPEN', 'MERGED']) {
+    for (const scenario of cases) {
+      const batchChecks = {
+        build: 'SUCCESS',
+        e2e: 'SUCCESS',
+        'full-suite': 'SUCCESS',
+        ...scenario.change,
+      };
+      const { port } = fake({
+        remote: async () => A,
+        batch: async () => ({
+          number: 99,
+          head: B,
+          state: batchState,
+          included: [42],
+          base: 'main',
+          mergeCommit: C,
+        }),
+        pull: async () => ({
+          number: 42,
+          head: A,
+          branch: 'work',
+          base: 'main',
+          state: batchState,
+          mergeCommit: B,
+        }),
+        checks: async (sha) => (sha === B ? batchChecks : { build: 'SUCCESS', e2e: 'SUCCESS' }),
+      });
+      const ledger = { key: 'eps5000/docket:DKT-284:42:review-1', pushed: true, queued: true };
+      const outcome = await advance(request, port, ledger);
+      const expected =
+        scenario.state === 'success'
+          ? batchState === 'MERGED'
+            ? 'done'
+            : 'waiting'
+          : scenario.state;
+      assert.equal(outcome.state, expected, `${batchState}: ${scenario.label}`);
+    }
+  }
+});
+
+test('missing or pending required batch checks have an absolute wait limit', async () => {
+  const old = new Date(Date.now() - 31 * 60_000).toISOString();
+  for (const batchState of ['OPEN', 'MERGED']) {
+    for (const name of ['build', 'e2e', 'full-suite']) {
+      for (const status of [undefined, 'PENDING']) {
+        const checks = {
+          build: 'SUCCESS',
+          e2e: 'SUCCESS',
+          'full-suite': 'SUCCESS',
+          [name]: status,
+        };
+        const { port } = fake({
+          remote: async () => A,
+          batch: async () => ({
+            number: 99,
+            head: B,
+            state: batchState,
+            included: [42],
+            base: 'main',
+            mergeCommit: C,
+          }),
+          pull: async () => ({
+            number: 42,
+            head: A,
+            branch: 'work',
+            base: 'main',
+            state: batchState,
+            mergeCommit: B,
+          }),
+          checks: async (sha) => (sha === B ? checks : { build: 'SUCCESS', e2e: 'SUCCESS' }),
+        });
+        const ledger = {
+          key: 'eps5000/docket:DKT-284:42:review-1',
+          pushed: true,
+          queued: true,
+          batchSeenAt: old,
+        };
+        assert.equal(
+          (await advance(request, port, ledger)).reason,
+          'batch_checks_incomplete',
+          `${batchState}: ${name} ${status ?? 'missing'}`,
+        );
+      }
+    }
+  }
+});
+
 test('direct profile proves branch tree before merging and resulting main after', async () => {
   const direct = {
     ...request,
@@ -409,13 +590,13 @@ test('queue check metadata distinguishes queued from dequeued before a batch', (
   assert.equal(queueStateFromChecks([meta('waiting')]), 'waiting');
 });
 
-test('a same-head skipped run reuses exact successful proof, but a newer failure holds', () => {
+test('the latest exact-head check run decides, including skipped and failed runs', () => {
   const runs = [
     { id: 2, name: 'full-suite', status: 'completed', conclusion: 'skipped', details_url: 'skip' },
     { id: 1, name: 'full-suite', status: 'completed', conclusion: 'success', details_url: 'proof' },
   ];
-  assert.equal(selectChecks(runs, A, request.repo)['full-suite'], 'SUCCESS');
-  assert.equal(selectChecks(runs, A, request.repo).proof['full-suite'].url, 'proof');
+  assert.equal(selectChecks(runs, A, request.repo)['full-suite'], 'SKIPPED');
+  assert.equal(selectChecks(runs, A, request.repo).proof['full-suite'].url, 'skip');
   runs[0].conclusion = 'failure';
   assert.equal(selectChecks(runs, A, request.repo)['full-suite'], 'FAILURE');
 });

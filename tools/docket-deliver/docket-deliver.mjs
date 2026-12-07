@@ -177,13 +177,27 @@ async function mergify(r, port, ledger, pr) {
   ledger.batchSeenAt ??= new Date().toISOString();
   if (batch.state === 'CLOSED') return hold('dequeued_or_batch_closed');
   const checks = await port.checks(batch.head);
-  const combined = statusOf(checks, [r.profile.mergeCheck]);
-  if (combined === 'failed')
-    return hold('combined_suite_failed', { batchHead: batch.head, checks });
-  if (combined === 'missing')
-    return hold('combined_check_missing', { batchHead: batch.head, checks });
-  if (combined === 'pending')
-    return wait('combined_suite_pending', { batchHead: batch.head, checks });
+  const required = [...new Set([...r.profile.queueChecks, r.profile.mergeCheck])];
+  const terminal = required.find(
+    (name) => checks?.[name] != null && !['SUCCESS', 'PENDING'].includes(checks[name]),
+  );
+  if (terminal)
+    return hold(
+      terminal === r.profile.mergeCheck ? 'combined_suite_failed' : 'batch_check_failed',
+      {
+        batchHead: batch.head,
+        check: terminal,
+        status: checks[terminal],
+        checks,
+      },
+    );
+  const incomplete = required.filter((name) => checks?.[name] !== 'SUCCESS');
+  if (incomplete.length) {
+    const evidence = { batchHead: batch.head, incomplete, checks };
+    if (Date.now() - (Date.parse(ledger.batchSeenAt) || 0) >= 30 * 60_000)
+      return hold('batch_checks_incomplete', evidence);
+    return wait('batch_checks_pending', evidence);
+  }
   if (
     batch.state === 'MERGED' &&
     pr.state !== 'MERGED' &&
@@ -335,13 +349,8 @@ export function selectChecks(checkRuns, sha, repo) {
   for (const [name, group] of byName) {
     group.sort((a, b) => Number(b.id) - Number(a.id));
     const latest = group[0];
-    // A same-head follow-up may skip checks after that exact tree already passed.
-    const check =
-      latest.conclusion === 'skipped'
-        ? (group.find((c) => c.status === 'completed' && c.conclusion === 'success') ?? latest)
-        : latest;
-    out[name] = check.status === 'completed' ? String(check.conclusion).toUpperCase() : 'PENDING';
-    out.proof[name] = { id: check.id, url: check.details_url };
+    out[name] = latest.status === 'completed' ? String(latest.conclusion).toUpperCase() : 'PENDING';
+    out.proof[name] = { id: latest.id, url: latest.details_url };
   }
   return out;
 }
