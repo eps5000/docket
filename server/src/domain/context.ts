@@ -271,22 +271,34 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
       }
     : null;
 
-  // Markdown planning documents on the item, then its epic: the newest version of each.
-  const docRows = sql
-    .prepare(
-      `SELECT d.item_id, d.name, v.version_no, v.mime, v.path
+  // A task session starts from its immutable brief and named sections. Do not read
+  // the item's or epic's whole planning documents merely to assemble context.
+  const taskRun =
+    r.actor.run_id && r.actor.session_id
+      ? sql
+          .prepare(
+            `SELECT 1 FROM runs WHERE id = ? AND item_id = ? AND session_id = ?
+         AND json_type(external, '$.docket_task') IS NOT NULL LIMIT 1`,
+          )
+          .get(r.actor.run_id, row.id, r.actor.session_id)
+      : null;
+  const docRows = taskRun
+    ? []
+    : (sql
+        .prepare(
+          `SELECT d.item_id, d.name, v.version_no, v.mime, v.path
        FROM documents d JOIN document_versions v ON v.document_id = d.id
        WHERE d.item_id IN (SELECT value FROM json_each(?)) AND d.kind = 'planning'
          AND v.version_no = (SELECT max(version_no) FROM document_versions WHERE document_id = d.id)
        ORDER BY CASE WHEN d.item_id = ? THEN 0 ELSE 1 END, d.name`,
-    )
-    .all(JSON.stringify([row.id, row.epic_id].filter(Boolean)), row.id) as {
-    item_id: string;
-    name: string;
-    version_no: number;
-    mime: string;
-    path: string;
-  }[];
+        )
+        .all(JSON.stringify([row.id, row.epic_id].filter(Boolean)), row.id) as {
+        item_id: string;
+        name: string;
+        version_no: number;
+        mime: string;
+        path: string;
+      }[]);
   const docs = docRows
     .filter((d) => d.mime === 'text/markdown' || /\.(md|markdown)$/i.test(d.name))
     .map((d) => {
