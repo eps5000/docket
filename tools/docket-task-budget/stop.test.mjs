@@ -12,6 +12,7 @@ const target = () => ({
   sample: {
     status: 'complete',
     observed_at: '2026-12-07T00:00:00.000Z',
+    source_age_ms: 1000,
     fresh_input: 10,
     cached_input: 0,
     output: 5,
@@ -96,6 +97,39 @@ test('an ended Orca session cannot be reclassified as a budget stop', async () =
   assert.equal(stopCalls, 0);
 });
 
+test('an ambiguous stop receipt holds without retry or a Docket handoff', async () => {
+  let stops = 0;
+  let writes = 0;
+  const result = await runBudgetStop('run_1', {
+    readBudget: async () => target(),
+    workerShow: async () => worker(),
+    workerStop: async () => {
+      stops++;
+      throw Error('stop outcome unknown');
+    },
+    recordStop: async () => {
+      writes++;
+    },
+  });
+  assert.equal(result.reason, 'stop_unknown');
+  assert.equal(stops, 1);
+  assert.equal(writes, 0);
+});
+
+test('a worker that ends between the live read and fence is not marked as a budget stop', async () => {
+  let writes = 0;
+  const result = await runBudgetStop('run_1', {
+    readBudget: async () => target(),
+    workerShow: async () => worker(),
+    workerStop: async () => ({ processAction: 'no_process_action' }),
+    recordStop: async () => {
+      writes++;
+    },
+  });
+  assert.equal(result.reason, 'stop_unverified');
+  assert.equal(writes, 0);
+});
+
 test('stale sample and concurrent finish do not stop or hand off', async () => {
   let stopCalls = 0;
   for (const state of ['unknown', 'ended']) {
@@ -112,6 +146,18 @@ test('stale sample and concurrent finish do not stop or hand off', async () => {
     assert.equal(result.state, 'hold');
   }
   assert.equal(stopCalls, 0);
+});
+
+test('a contradictory stop state with incomplete coverage holds before Orca', async () => {
+  let shows = 0;
+  const result = await runBudgetStop('run_1', {
+    readBudget: async () => ({ ...target(), sample: { status: 'stale', observed_at: null } }),
+    workerShow: async () => {
+      shows++;
+    },
+  });
+  assert.equal(result.reason, 'usage_unknown');
+  assert.equal(shows, 0);
 });
 
 test('below threshold and warning stay with the worker', async () => {

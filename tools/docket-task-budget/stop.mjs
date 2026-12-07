@@ -9,6 +9,7 @@ import { createDocket, hostKeyPath } from '../docket-sync/lib/docket.mjs';
 
 const RUN = /^run_[A-Za-z0-9_-]{1,96}$/;
 const DISPATCH = /^ctx_[A-Za-z0-9_-]{1,96}$/;
+const DOCUMENT_VERSION = /^dv_[A-Za-z0-9_-]+$/;
 const hold = (reason) => ({ state: 'hold', reason, next_actor: 'producer' });
 const sampleKey = (sample) =>
   sample &&
@@ -52,7 +53,28 @@ export async function runBudgetStop(runId, ports) {
   if (target?.state === 'within_budget' || target?.state === 'warning') return target;
   if (target?.state !== 'stop')
     return hold(target?.state === 'ended' ? 'run_ended' : 'usage_unknown_or_below');
-  if (target.run_id !== runId || !DISPATCH.test(target.dispatch_id ?? '') || !target.path)
+  if (
+    target.sample?.status !== 'complete' ||
+    target.sample.turns < 1 ||
+    typeof target.sample.observed_at !== 'string' ||
+    !Number.isFinite(Date.parse(target.sample.observed_at)) ||
+    ![
+      target.sample.turns,
+      target.sample.fresh_input,
+      target.sample.cached_input,
+      target.sample.output,
+      target.sample.source_age_ms,
+      target.sample.collection_lag_ms,
+    ].every((value) => Number.isSafeInteger(value) && value >= 0)
+  )
+    return hold('usage_unknown');
+  if (
+    target.run_id !== runId ||
+    !DISPATCH.test(target.dispatch_id ?? '') ||
+    !DOCUMENT_VERSION.test(target.contract_document_version_id ?? '') ||
+    typeof target.path !== 'string' ||
+    !target.path
+  )
     return hold('custody_unknown');
   let worker;
   try {
@@ -73,12 +95,11 @@ export async function runBudgetStop(runId, ports) {
   const began = ports.clock?.() ?? performance.now();
   let receipt;
   try {
-    receipt = await ports.workerStop(target.dispatch_id, `budget-stop-${runId}`);
+    receipt = await ports.workerStop(target.dispatch_id);
   } catch {
     return hold('stop_unknown');
   }
-  if (!['closed_agent_terminal', 'no_process_action'].includes(receipt?.processAction))
-    return hold('stop_unverified');
+  if (receipt?.processAction !== 'closed_agent_terminal') return hold('stop_unverified');
   try {
     worker = await ports.workerShow(target.dispatch_id);
   } catch {
@@ -123,7 +144,7 @@ function orcaCall(exe, args) {
         timeout: 20_000,
         maxBuffer: 2 * 1024 * 1024,
         env: Object.fromEntries(
-          Object.entries(process.env).filter(([key]) => !key.startsWith('ORCA_')),
+          Object.entries(process.env).filter(([key]) => !/^ORCA_/i.test(key)),
         ),
       },
       (error, stdout) => {
@@ -147,7 +168,7 @@ async function main() {
     process.exitCode = 2;
     return;
   }
-  const baseUrl = process.env.DOCKET_BASE_URL ?? 'http://127.0.0.1:7420';
+  const baseUrl = (process.env.DOCKET_BASE_URL ?? 'http://127.0.0.1:7420').replace(/\/+$/, '');
   const targetUrl = new URL(baseUrl);
   if (
     targetUrl.protocol !== 'http:' ||
@@ -186,17 +207,8 @@ async function main() {
     readBudget: (id) => docket.reader().get(`/api/runs/${id}/task-budget`, { host: true }),
     workerShow: (id) =>
       orcaCall(exe, ['orchestration', 'worker-show', '--dispatch', id, '--full', '--json']),
-    workerStop: (id, request) =>
-      orcaCall(exe, [
-        'orchestration',
-        'worker-stop',
-        '--dispatch',
-        id,
-        '--retry-request',
-        request,
-        '--full',
-        '--json',
-      ]),
+    workerStop: (id) =>
+      orcaCall(exe, ['orchestration', 'worker-stop', '--dispatch', id, '--full', '--json']),
     recordStop: (id, body) => host(`/api/runs/${id}/budget-stop`, body),
   });
   process.stdout.write(`${JSON.stringify(result)}\n`);
