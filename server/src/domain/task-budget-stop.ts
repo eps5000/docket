@@ -150,6 +150,7 @@ const modelPairing = z
     ...pilotBase,
     kind: z.literal('model_pilot_pairing'),
     arm: z.literal('B'),
+    pilot_task_id: z.string().min(1).max(80),
     contract_ref: evidenceRef,
     baseline_ref: evidenceRef,
     candidate_ref: evidenceRef,
@@ -185,7 +186,7 @@ export function taskDecisionRecorded(
 ): boolean {
   const row = db.sqlite
     .prepare(
-      `SELECT d.decision_md, d.authority,
+      `SELECT d.decision_md, d.authority, i.split_from,
          CASE WHEN d.authority = 'agent' AND d.scope_kind = 'epic' AND d.scope_id = i.epic_id
            AND d.provenance = 'agent' AND EXISTS (
              SELECT 1 FROM events e JOIN runs source_run ON source_run.id = e.run_id
@@ -207,6 +208,7 @@ export function taskDecisionRecorded(
     | {
         decision_md: string;
         authority: 'owner' | 'agent';
+        split_from: string | null;
         agent_pairing_provenance: number;
       }
     | undefined;
@@ -219,9 +221,16 @@ export function taskDecisionRecorded(
       return parsed.success && parsed.data.task_class === taskClass;
     }
     if (kind === 'model_pilot_pairing') {
+      // The pairing content immutably names its pilot ticket. A split replacement
+      // needs the measured result even if someone pairs that new ticket afterward.
+      if (row.split_from !== null) return false;
       if (row.authority !== 'owner' && row.agent_pairing_provenance !== 1) return false;
       const parsed = modelPairing.safeParse(value);
-      return parsed.success && parsed.data.task_class === taskClass;
+      return (
+        parsed.success &&
+        parsed.data.task_class === taskClass &&
+        parsed.data.pilot_task_id === itemId
+      );
     }
     if (row.authority !== 'owner') return false;
     const parsed = budgetPilot.safeParse(value);
