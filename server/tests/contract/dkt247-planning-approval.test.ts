@@ -3,7 +3,8 @@ import Database from 'better-sqlite3';
 import { computeFacts, factEvidence } from '../../src/domain/workflow/facts.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
 import { applyTransitions } from '../../src/domain/workflow/transitions.js';
-import { planningStepsOf } from '../../src/domain/epic-planning.js';
+import { epicPlanningOf, planningStepsOf } from '../../src/domain/epic-planning.js';
+import type { ItemRow } from '../../src/domain/model.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
@@ -94,7 +95,7 @@ async function ask(id: string, run_id: string, form: Record<string, unknown>, ye
   return expectOk(result).structured.question_id as string;
 }
 
-async function approvedPlanningEpic() {
+async function preparedPlanningEpic() {
   const id = await epic();
   const runId = await lead(id);
   const owner = await ownerApi();
@@ -132,23 +133,26 @@ async function approvedPlanningEpic() {
     { kind: 'approve_planning_set', documents },
     'Approve planning set',
   );
+  return { id, runId, owner, documents, setQuestion };
+}
+
+async function approvedPlanningEpic() {
+  const prepared = await preparedPlanningEpic();
+  const { id, owner, setQuestion } = prepared;
   const approval = await owner('POST', `/api/items/${id}/answer`, {
     question_id: setQuestion,
     option: 'Approve planning set',
   });
   expect(approval.status).toBe(200);
   return {
-    id,
-    runId,
-    owner,
-    documents,
-    setQuestion,
+    ...prepared,
     approvalMutation: approval.body.mutation_id as string,
   };
 }
 
-async function verifiedPlanningEpic() {
-  const { id, runId } = await approvedPlanningEpic();
+async function verifiedPlanningEpic(approveBeforePass = true) {
+  const prepared = approveBeforePass ? await approvedPlanningEpic() : await preparedPlanningEpic();
+  const { id, runId } = prepared;
   const tickets: string[] = [];
   for (const type of ['Implementation', 'Bug']) {
     tickets.push(
@@ -184,7 +188,7 @@ async function verifiedPlanningEpic() {
       h.b,
     ),
   );
-  return { id, runId, tickets };
+  return { ...prepared, tickets };
 }
 
 describe('DKT-289 planning verification exit', () => {
@@ -198,6 +202,12 @@ describe('DKT-289 planning verification exit', () => {
     const ids = [id, ...tickets];
     expect(facts(id).approval_current).toBe(true);
     expect(facts(id).verifier_pass_current).toBe(true);
+    expect(
+      epicPlanningOf(
+        h.server.runtime.db,
+        h.server.runtime.db.sqlite.prepare('SELECT * FROM items WHERE id = ?').get(id) as ItemRow,
+      )?.steps[3],
+    ).toMatchObject({ state: 'done' });
     expect(
       evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
     ).toBe('approved');
@@ -245,6 +255,52 @@ describe('DKT-289 planning verification exit', () => {
       expectOk(await h.call('claim_lead', { id: ticket, agent_label: `builder-${ticket}` }, h.b));
   });
 
+  it('accepts a verifier pass recorded before the owner approves the planning set', async () => {
+    const { id, owner, setQuestion, tickets } = await verifiedPlanningEpic(false);
+    expect(facts(id).approval_current).toBe(false);
+    expect(facts(id).verifier_pass_current).toBe(false);
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: setQuestion,
+          option: 'Approve planning set',
+        })
+      ).status,
+    ).toBe(200);
+    expect(facts(id).approval_current).toBe(true);
+    expect(facts(id).verifier_pass_current).toBe(true);
+    const ids = [id, ...tickets];
+    h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'approve after verification', args: {} },
+      (w) => {
+        const seq = w.event({
+          type: 'note.added',
+          summary: 'Reconcile approved planning',
+          item_id: id,
+          project_key: 'RCP',
+        });
+        expect(
+          applyTransitions(w, ids, { event_seq: seq }, w.now, {
+            ...h.server.runtime.config,
+            engineWrites: ['planning'],
+          }).moved,
+        ).toHaveLength(ids.length);
+      },
+    );
+    expect(
+      h.server.runtime.db.sqlite
+        .prepare(
+          'SELECT id, status FROM items WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id',
+        )
+        .all(JSON.stringify(ids)),
+    ).toEqual(
+      ids
+        .slice()
+        .sort()
+        .map((item) => ({ id: item, status: 'ready' })),
+    );
+  });
+
   it('keeps a pass stale when a covered ticket changes', async () => {
     const { id, tickets } = await verifiedPlanningEpic();
     expect(facts(id).verifier_pass_current).toBe(true);
@@ -264,6 +320,12 @@ describe('DKT-289 planning verification exit', () => {
     expect(
       evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
     ).toBe('verify');
+    expect(
+      epicPlanningOf(
+        h.server.runtime.db,
+        h.server.runtime.db.sqlite.prepare('SELECT * FROM items WHERE id = ?').get(id) as ItemRow,
+      )?.steps[3],
+    ).toMatchObject({ state: 'blocked', reason: expect.stringContaining('stale') });
   });
 
   it('keeps a pass stale when a Build ticket is added after verification', async () => {
