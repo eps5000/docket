@@ -176,7 +176,12 @@ async function mergify(r, port, ledger, pr) {
   ledger.batchNumber = batch.number;
   ledger.batchSeenAt ??= new Date().toISOString();
   if (batch.state === 'CLOSED') return hold('dequeued_or_batch_closed');
-  const checks = await port.checks(batch.head);
+  if (batch.state === 'MERGED' && !Number.isFinite(Date.parse(batch.mergedAt ?? '')))
+    return hold('uncertain_batch_merge_time');
+  const checks = await port.checks(
+    batch.head,
+    batch.state === 'MERGED' ? batch.mergedAt : undefined,
+  );
   const required = [...new Set([...r.profile.queueChecks, r.profile.mergeCheck])];
   const terminal = required.find(
     (name) => checks?.[name] != null && !['SUCCESS', 'PENDING'].includes(checks[name]),
@@ -338,10 +343,13 @@ export function docketProfileMatches(config, profile) {
   );
 }
 
-export function selectChecks(checkRuns, sha, repo) {
+export function selectChecks(checkRuns, sha, repo, completedBefore) {
   const out = { url: `https://github.com/${repo}/commit/${sha}/checks`, proof: {} };
+  const cutoff = completedBefore == null ? null : Date.parse(completedBefore);
+  if (completedBefore != null && !Number.isFinite(cutoff)) throw new Error('invalid_merge_time');
   const byName = new Map();
   for (const check of checkRuns) {
+    if (cutoff != null && !(Date.parse(check.completed_at ?? '') < cutoff)) continue;
     const group = byName.get(check.name) ?? [];
     group.push(check);
     byName.set(check.name, group);
@@ -350,7 +358,7 @@ export function selectChecks(checkRuns, sha, repo) {
     group.sort((a, b) => Number(b.id) - Number(a.id));
     const latest = group[0];
     out[name] = latest.status === 'completed' ? String(latest.conclusion).toUpperCase() : 'PENDING';
-    out.proof[name] = { id: latest.id, url: latest.details_url };
+    out.proof[name] = { id: latest.id, url: latest.details_url, completedAt: latest.completed_at };
   }
   return out;
 }
@@ -429,10 +437,10 @@ export function livePort(r) {
         mergeCommit: x.mergeCommit?.oid,
       };
     },
-    checks: async (sha) => {
+    checks: async (sha, completedBefore) => {
       const x = await gh('api', endpoint(`commits/${sha}/check-runs?per_page=100`));
       if (x.total_count > 100) throw new Error('checks_not_bounded');
-      return selectChecks(x.check_runs ?? [], sha, r.repo);
+      return selectChecks(x.check_runs ?? [], sha, r.repo, completedBefore);
     },
     queueComment: async (key) => {
       const x = await gh('api', endpoint(`issues/${r.pr}/comments?per_page=100`));
@@ -471,7 +479,7 @@ export function livePort(r) {
         '--limit',
         '20',
         '--json',
-        'number,title,headRefName,headRefOid,baseRefName,state,mergeCommit,author',
+        'number,title,headRefName,headRefOid,baseRefName,state,mergeCommit,mergedAt,author',
       );
       const matches = x.filter(
         (p) =>
@@ -490,6 +498,7 @@ export function livePort(r) {
         state: p.state?.toUpperCase(),
         included: [...p.title.matchAll(/#(\d+)/g)].map((m) => Number(m[1])),
         mergeCommit: p.mergeCommit?.oid,
+        mergedAt: p.mergedAt,
       };
     },
     main: async () => {
