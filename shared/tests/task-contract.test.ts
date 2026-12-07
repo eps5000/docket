@@ -36,7 +36,7 @@ const representative = {
   },
   spec_sections: [{ document: 'docs/BUILD_SPEC.md', section: '5.15' }],
   workspace: { branch: 'eps5000/dkt-280-task-contract', base_ref: 'origin/main' },
-  model_tier: 'balanced',
+  model_tier: 'economy',
   budget: {
     fresh_input_tokens: 100_000,
     cached_input_tokens: 50_000,
@@ -59,6 +59,29 @@ describe('versioned task contract', () => {
     expect(
       taskContractSchema.safeParse({ ...representative, input: { name: 'plan' } }).success,
     ).toBe(false);
+  });
+
+  it('requires a decision reference and task class above the economy policy tier', () => {
+    for (const tier of ['balanced', 'quality']) {
+      expect(taskContractSchema.safeParse({ ...representative, model_tier: tier }).success).toBe(
+        false,
+      );
+      expect(
+        taskContractSchema.safeParse({
+          ...representative,
+          model_tier: tier,
+          model_escalation_decision_id: 'dec_pairing',
+        }).success,
+      ).toBe(false);
+      expect(
+        taskContractSchema.safeParse({
+          ...representative,
+          model_tier: tier,
+          model_escalation_decision_id: 'dec_pairing',
+          task_class: 'api-route',
+        }).success,
+      ).toBe(true);
+    }
   });
 
   it('rejects duplicate or non-exact file ownership', () => {

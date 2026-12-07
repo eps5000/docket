@@ -145,6 +145,21 @@ const modelPilot = z
     candidate_value: z.number().positive(),
   })
   .refine((p) => p.baseline_ref !== p.candidate_ref && p.candidate_value < p.baseline_value);
+const modelPairing = z
+  .strictObject({
+    ...pilotBase,
+    kind: z.literal('model_pilot_pairing'),
+    arm: z.literal('B'),
+    contract_ref: evidenceRef,
+    baseline_ref: evidenceRef,
+    candidate_ref: evidenceRef,
+  })
+  .refine(
+    (p) =>
+      p.baseline_ref !== p.candidate_ref &&
+      p.contract_ref !== p.baseline_ref &&
+      p.contract_ref !== p.candidate_ref,
+  );
 const budgetPilot = z
   .strictObject({
     ...pilotBase,
@@ -157,9 +172,9 @@ const budgetPilot = z
     hard_multiplier: z.number().min(1).max(4),
   })
   .refine((p) => p.successful_ref !== p.stopped_ref);
-type PilotKind = 'model_escalation_pilot' | 'budget_calibration_pilot';
+type PilotKind = 'model_escalation_pilot' | 'model_pilot_pairing' | 'budget_calibration_pilot';
 
-/** A typed, paired-evidence owner decision for this exact task class and ticket/epic. */
+/** A typed owner pilot record for this exact task class and ticket/epic. */
 export function taskDecisionRecorded(
   db: Db,
   itemId: string,
@@ -182,6 +197,10 @@ export function taskDecisionRecorded(
     const value: unknown = JSON.parse(row.decision_md);
     if (kind === 'model_escalation_pilot') {
       const parsed = modelPilot.safeParse(value);
+      return parsed.success && parsed.data.task_class === taskClass;
+    }
+    if (kind === 'model_pilot_pairing') {
+      const parsed = modelPairing.safeParse(value);
       return parsed.success && parsed.data.task_class === taskClass;
     }
     const parsed = budgetPilot.safeParse(value);

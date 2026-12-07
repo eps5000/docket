@@ -29,7 +29,7 @@ const contract = () => ({
   tests: { focused: ['unit/example.test.ts'], integration_owner: 'RCP-17' },
   spec_sections: [{ document: 'docs/BUILD_SPEC.md' as const, section: '§5.62' }],
   workspace: { branch, base_ref: 'origin/main', base_sha: base },
-  model_tier: 'balanced' as const,
+  model_tier: 'economy' as const,
   budget: {
     fresh_input_tokens: 1000,
     cached_input_tokens: 2000,

@@ -93,6 +93,12 @@ export const taskContractSchema = z
     handoff_recipients: z.array(itemId).min(1).max(20),
   })
   .superRefine((contract, context) => {
+    if (contract.model_tier !== 'economy' && !contract.model_escalation_decision_id)
+      context.addIssue({
+        code: 'custom',
+        path: ['model_escalation_decision_id'],
+        message: 'A tier above economy needs a paired result or owner pilot pairing record.',
+      });
     if (
       ((contract.budget.warning_multiplier !== undefined &&
         contract.budget.warning_multiplier !== 0.8) ||

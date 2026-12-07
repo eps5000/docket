@@ -901,34 +901,31 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           'validation',
           'The measured budget multiplier needs an active Docket decision on this ticket or epic. Record the pilot result before dispatch.',
         );
-      if (item.split_from) {
-        const predecessor = w.db.sqlite
-          .prepare(
-            `SELECT json_extract(external, '$.docket_budget_stop') AS marker FROM runs
-           WHERE item_id = ? AND json_type(external, '$.docket_budget_stop') IS NOT NULL
-           ORDER BY created_at DESC LIMIT 1`,
-          )
-          .get(item.split_from) as { marker: string } | undefined;
-        if (predecessor) {
-          const prior = JSON.parse(predecessor.marker) as { model_tier?: string };
-          const rank: Record<string, number> = { economy: 0, balanced: 1, quality: 2 };
-          if (
-            (rank[contract.model_tier] ?? 2) > (rank[prior.model_tier ?? 'quality'] ?? 2) &&
-            (!contract.model_escalation_decision_id ||
-              !taskDecisionRecorded(
-                w.db,
-                item.id,
-                contract.model_escalation_decision_id,
-                'model_escalation_pilot',
-                contract.task_class!,
-              ))
-          )
-            throw new ToolError(
-              'conflict',
-              'A higher model tier after a budget stop needs a paired pilot decision for the replacement task class.',
-            );
-        }
-      }
+      // Economy is the default for a task contract. A trial of a higher tier
+      // names its frozen arm pairing; steady-state escalation names its result.
+      if (
+        contract.model_tier !== 'economy' &&
+        (!contract.model_escalation_decision_id ||
+          !contract.task_class ||
+          (!taskDecisionRecorded(
+            w.db,
+            item.id,
+            contract.model_escalation_decision_id,
+            'model_escalation_pilot',
+            contract.task_class,
+          ) &&
+            !taskDecisionRecorded(
+              w.db,
+              item.id,
+              contract.model_escalation_decision_id,
+              'model_pilot_pairing',
+              contract.task_class,
+            )))
+      )
+        throw new ToolError(
+          'conflict',
+          'A task contract above the economy tier needs paired model evidence or an owner pilot pairing record for its task class.',
+        );
       if (contract.task_id !== item.id || !contract.workspace.base_sha)
         throw new ToolError(
           'validation',

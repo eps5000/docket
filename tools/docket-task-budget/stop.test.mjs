@@ -305,6 +305,73 @@ test('one exact stop and handoff; replay performs no second command', async () =
   assert.equal(stopCalls, 1);
 });
 
+test('a helper appearing during worker-stop reports collateral and never writes success', async () => {
+  for (const workerState of ['failed', 'running']) {
+    let stops = 0;
+    let reads = 0;
+    let records = 0;
+    const extra = {
+      dispatchId: 'ctx_new_helper',
+      taskId: 'task_new_helper',
+      runId: 'run_orca',
+      workerState,
+      dispatchStatus: workerState === 'failed' ? 'failed' : 'running',
+      terminalState: 'retained',
+      agentTerminalHandle: 'agent_new_helper',
+      resource: { worktreeId: 'repo::C:/work/dkt-1' },
+      projection: { parent: { taskId: 'task_1' }, workspace: { id: 'repo::C:/work/dkt-1' } },
+    };
+    const result = await runBudgetStop('run_1', {
+      readBudget: async () => target(),
+      workerShow: async () => worker(stops > 0),
+      workerList: async () => {
+        const before = await inventory();
+        return { ...before, workers: ++reads < 3 ? before.workers : [...before.workers, extra] };
+      },
+      workerStop: async () => {
+        stops++;
+        return { processAction: 'closed_agent_terminal' };
+      },
+      recordStop: async () => {
+        records++;
+        return { state: 'stopped' };
+      },
+    });
+    assert.equal(result.state, 'hold');
+    assert.equal(result.reason, 'collateral_stop');
+    assert.deepEqual(result.evidence?.unexpected_dispatches, ['ctx_new_helper']);
+    assert.equal(stops, 1);
+    assert.equal(records, 0);
+  }
+});
+
+test('the stopped worker must retain its own worktree custody after the fence', async () => {
+  let reads = 0;
+  let stops = 0;
+  let records = 0;
+  const result = await runBudgetStop('run_1', {
+    readBudget: async () => target(),
+    workerShow: async () => worker(stops > 0),
+    workerList: async () => {
+      const before = await inventory();
+      return ++reads < 3
+        ? before
+        : { ...before, workers: [{ ...before.workers[0], terminalState: 'released' }] };
+    },
+    workerStop: async () => {
+      stops++;
+      return { processAction: 'closed_agent_terminal' };
+    },
+    recordStop: async () => {
+      records++;
+      return { state: 'stopped' };
+    },
+  });
+  assert.equal(result.reason, 'collateral_stop');
+  assert.deepEqual(result.evidence?.changed_dispatches, ['ctx_1']);
+  assert.equal(records, 0);
+});
+
 test('uncertain or changed worker identity never runs a stop command', async () => {
   let stopCalls = 0;
   const ports = {

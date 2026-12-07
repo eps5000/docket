@@ -122,6 +122,53 @@ const inventoryKey = (inventory) =>
   JSON.stringify(
     inventory.workers.map(custodyRow).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
   );
+const collateralAfterStop = (planned, observed, ownId) => {
+  if (observed?.complete !== true || observed.scope !== 'all' || !Array.isArray(observed.workers))
+    return hold('post_stop_inventory_unknown');
+  const before = new Map(planned.workers.map((row) => [row.dispatchId, row]));
+  const after = new Map(observed.workers.map((row) => [row.dispatchId, row]));
+  if (before.size !== planned.workers.length || after.size !== observed.workers.length)
+    return hold('post_stop_inventory_unknown');
+  const unexpected = [...after.keys()].filter((id) => !before.has(id));
+  const missing = [...before.keys()].filter((id) => !after.has(id));
+  const changed = [...before.keys()].filter(
+    (id) =>
+      id !== ownId &&
+      after.has(id) &&
+      JSON.stringify(custodyRow(before.get(id))) !== JSON.stringify(custodyRow(after.get(id))),
+  );
+  const selfBefore = before.get(ownId);
+  const selfAfter = after.get(ownId);
+  if (
+    selfBefore &&
+    selfAfter &&
+    (selfBefore.taskId !== selfAfter.taskId ||
+      selfBefore.runId !== selfAfter.runId ||
+      selfBefore.agentTerminalHandle !== selfAfter.agentTerminalHandle ||
+      selfBefore.terminalState !== selfAfter.terminalState ||
+      selfBefore.resource?.id !== selfAfter.resource?.id ||
+      selfBefore.resource?.ownershipState !== selfAfter.resource?.ownershipState ||
+      selfBefore.resource?.releaseState !== selfAfter.resource?.releaseState ||
+      selfBefore.resource?.worktreeId !== selfAfter.resource?.worktreeId ||
+      selfBefore.resource?.endpointIncarnation !== selfAfter.resource?.endpointIncarnation ||
+      selfBefore.projection?.workspace?.id !== selfAfter.projection?.workspace?.id ||
+      selfAfter.terminalState === 'released')
+  )
+    changed.push(ownId);
+  if (!selfAfter) missing.push(ownId);
+  if (!unexpected.length && !missing.length && !changed.length) return null;
+  return {
+    ...hold('collateral_stop'),
+    evidence: {
+      unexpected_dispatches: unexpected.slice(0, 20),
+      missing_dispatches: [...new Set(missing)].slice(0, 20),
+      changed_dispatches: changed.slice(0, 20),
+      planned_count: planned.workers.length,
+      observed_count: observed.workers.length,
+      truncated: Math.max(unexpected.length, missing.length, changed.length) > 20,
+    },
+  };
+};
 const isolatedDispatch = (worker, inventory) => {
   if (
     inventory?.complete !== true ||
@@ -246,6 +293,7 @@ export async function runBudgetStop(runId, ports) {
     inventoryKey(inventory) !== firstInventoryKey
   )
     return hold('pre_stop_changed');
+  const plannedInventory = inventory;
   const began = ports.clock?.() ?? performance.now();
   let receipt;
   try {
@@ -266,6 +314,14 @@ export async function runBudgetStop(runId, ports) {
     !['succeeded', 'failed'].includes(worker.worker?.state)
   )
     return hold('stop_unverified');
+  let postInventory;
+  try {
+    postInventory = await ports.workerList(target.orca_run_id, true);
+  } catch {
+    return hold('post_stop_inventory_unknown');
+  }
+  const collateral = collateralAfterStop(plannedInventory, postInventory, target.dispatch_id);
+  if (collateral) return collateral;
   const stopLatencyMs = Math.max(0, Math.round((ports.clock?.() ?? performance.now()) - began));
   try {
     fresh = await ports.readBudget(runId);

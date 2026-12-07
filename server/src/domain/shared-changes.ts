@@ -1350,6 +1350,55 @@ export function endLeasesOf(
 
 /** What closing or canceling an item ends: its leases, and the overlaps it was part of. */
 export function onItemClosed(w: WriteContext, itemId: string, to: 'done' | 'canceled'): void {
+  const stopped = w.db.sqlite
+    .prepare(
+      `SELECT r.workspace, json_extract(r.external, '$.docket_task.head_sha') AS head_sha
+     FROM runs r WHERE r.item_id = ?
+       AND json_type(r.external, '$.docket_budget_stop') IS NOT NULL
+     ORDER BY r.created_at DESC LIMIT 1`,
+    )
+    .get(itemId) as { workspace: string | null; head_sha: string | null } | undefined;
+  if (stopped) {
+    if (to === 'done')
+      throw new ToolError(
+        'conflict',
+        `Budget-stopped ${itemId} stays open until its unfinished work is split; cancel it after successor custody, rather than closing it Done.`,
+      );
+    let source: { path?: string; branch?: string } = {};
+    try {
+      source = JSON.parse(stopped.workspace ?? '{}');
+    } catch {
+      /* Uncertain custody holds. */
+    }
+    const successors = w.db.sqlite
+      .prepare(
+        `SELECT r.workspace, json_extract(r.external, '$.docket_task.head_sha') AS head_sha
+       FROM items i JOIN runs r ON r.item_id = i.id
+       WHERE i.split_from = ? AND i.status = 'progress' AND r.is_lead = 1
+         AND r.state IN ('open', 'needs_input', 'parked') LIMIT 21`,
+      )
+      .all(itemId) as { workspace: string | null; head_sha: string | null }[];
+    const ownsCustody = successors.some((row) => {
+      try {
+        const workspace = JSON.parse(row.workspace ?? '{}') as { path?: string; branch?: string };
+        return (
+          !!source.path &&
+          !!source.branch &&
+          !!stopped.head_sha &&
+          workspace.path === source.path &&
+          workspace.branch === source.branch &&
+          row.head_sha === stopped.head_sha
+        );
+      } catch {
+        return false;
+      }
+    });
+    if (!ownsCustody)
+      throw new ToolError(
+        'conflict',
+        `Keep ${itemId} open: create replacement Build task(s) with split_from ${itemId}, then cancel ${itemId} only after a successor lead owns the exact worktree, branch and head as successor custody.`,
+      );
+  }
   endLeasesOf(
     w,
     itemId,
