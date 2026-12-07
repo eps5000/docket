@@ -1909,6 +1909,12 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "worker_session_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -4643,6 +4649,12 @@
                         ]
                       },
                       "run_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "worker_session_id": {
                         "type": [
                           "string",
                           "null"
@@ -10835,6 +10847,12 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "worker_session_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -14871,6 +14889,12 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "worker_session_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -16216,6 +16240,12 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "worker_session_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -17459,6 +17489,12 @@
                           ]
                         },
                         "run_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "worker_session_id": {
                           "type": [
                             "string",
                             "null"

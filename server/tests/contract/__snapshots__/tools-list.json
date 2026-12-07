@@ -1660,6 +1660,10 @@
             "run_id": {
               "type": "string"
             },
+            "worker_session_id": {
+              "type": "string",
+              "maxLength": 128
+            },
             "session_id": {
               "type": "string",
               "maxLength": 64
@@ -1962,6 +1966,10 @@
             },
             "run_id": {
               "type": "string"
+            },
+            "worker_session_id": {
+              "type": "string",
+              "maxLength": 128
             },
             "session_id": {
               "type": "string",
