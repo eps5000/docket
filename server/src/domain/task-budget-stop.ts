@@ -197,10 +197,13 @@ export function taskDecisionRecorded(
                AND e.actor_kind = 'agent'
                AND json_extract(e.data, '$.decision_id') = d.id
                AND e.project_key = i.project_key
-               AND (source_run.item_id = i.epic_id OR
-                 (source_run.item_id = d.building_ticket_id AND pilot.epic_id = i.epic_id))
+               AND source_run.is_lead = 1
+               AND ((source_run.item_id = i.epic_id AND source_run.label = epic.producer)
+                 OR (source_run.item_id = d.building_ticket_id
+                   AND pilot.epic_id = i.epic_id AND pilot.type IN ('Implementation', 'Bug')))
            ) THEN 1 ELSE 0 END AS agent_pilot_provenance
        FROM decision_records d JOIN items i ON i.id = ?
+       JOIN items epic ON epic.id = i.epic_id
      WHERE d.id = ? AND d.status = 'active'
        AND d.project_key = i.project_key
        AND ((d.scope_kind = 'item' AND d.scope_id = i.id)

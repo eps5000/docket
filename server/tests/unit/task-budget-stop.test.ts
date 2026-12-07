@@ -222,6 +222,7 @@ describe('exact task stop and producer handoff', () => {
       }),
     ).document_version_id;
     expect(() => claimTask(document)).toThrow('paired model evidence');
+    d.sql.prepare("UPDATE items SET producer = 'producer' WHERE id = 'RCP-1'").run();
     const producer = d.agent('codex', { session_id: 'producer-session' });
     const producerRun = d.write(producer, (w, s) =>
       s.runs.claim(w, { id: 'RCP-1', agent_label: 'producer' }),
@@ -493,6 +494,8 @@ describe('exact task stop and producer handoff', () => {
     'accepts paired-result and budget-calibration decisions from the %s run',
     (source) => {
       const initial = task();
+      if (source === 'producer')
+        d.sql.prepare("UPDATE items SET producer = 'producer' WHERE id = 'RCP-1'").run();
       const actor = d.agent('codex', { session_id: `${source}-session` });
       const runId =
         source === 'producer'
@@ -657,6 +660,127 @@ describe('exact task stop and producer handoff', () => {
           warning_multiplier: 0.75,
           hard_multiplier: 1.25,
         },
+      ),
+    ).toBe(false);
+  });
+
+  it.each(['model_escalation_pilot', 'budget_calibration_pilot', 'model_pilot_pairing'] as const)(
+    'refuses %s published by an epic child verifier instead of the producer lead',
+    (kind) => {
+      const { document } = task();
+      d.sql.prepare("UPDATE items SET producer = 'producer' WHERE id = 'RCP-1'").run();
+      const producer = d.agent('codex', { session_id: 'producer-session' });
+      const lead = d.write(producer, (w, s) =>
+        s.runs.claim(w, {
+          id: 'RCP-1',
+          agent_label: 'producer',
+        }),
+      ).run_id;
+      const verifier = d.agent('codex', { session_id: 'verifier-session' });
+      const child = d.write(verifier, (w, s) =>
+        s.runs.startRun(w, {
+          id: 'RCP-1',
+          parent_run_id: lead,
+          agent_label: 'verifier',
+        }),
+      ).run_id;
+      const data =
+        kind === 'model_escalation_pilot'
+          ? {
+              kind,
+              task_class: 'api-route',
+              baseline_ref: 'https://example.com/model-baseline',
+              candidate_ref: 'https://example.com/model-candidate',
+              quality: 'same_or_better',
+              metric: 'total_time_ms',
+              baseline_value: 100,
+              candidate_value: 70,
+              reason: 'A child verifier cannot authorize the measured model tier result.',
+            }
+          : kind === 'budget_calibration_pilot'
+            ? {
+                kind,
+                task_class: 'api-route',
+                successful_ref: 'https://example.com/successful-run',
+                stopped_ref: 'https://example.com/stopped-run',
+                collector_lag_ms: 500,
+                false_stop_rate: 0.05,
+                warning_multiplier: 0.75,
+                hard_multiplier: 1.25,
+                reason: 'A child verifier cannot authorize the budget calibration result.',
+              }
+            : {
+                kind,
+                arm: 'B',
+                pilot_task_id: 'RCP-17',
+                contract_document_version_id: document,
+                task_class: 'api-route',
+                contract_ref: 'https://example.com/frozen-contract',
+                baseline_ref: 'https://example.com/arm-a',
+                candidate_ref: 'https://example.com/arm-b',
+                reason: 'A child verifier cannot authorize the paired trial arm.',
+              };
+      const decision = d.write({ ...verifier, run_id: child }, (w, s) =>
+        s.decisions.publish(w, {
+          project: 'RCP',
+          scope: { kind: 'epic', id: 'RCP-1' },
+          title: 'Child verifier pilot authority',
+          decision: JSON.stringify(data),
+          building_ticket_id: 'RCP-17',
+          provenance: 'agent',
+        }),
+      );
+      expect(
+        taskDecisionRecorded(
+          d.server.runtime.db,
+          'RCP-17',
+          decision.id,
+          kind,
+          'api-route',
+          kind === 'budget_calibration_pilot'
+            ? { warning_multiplier: 0.75, hard_multiplier: 1.25 }
+            : undefined,
+          kind === 'model_pilot_pairing' ? document : undefined,
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it('refuses an epic lead whose label is not the recorded producer', () => {
+    d.sql.prepare("UPDATE items SET producer = 'producer' WHERE id = 'RCP-1'").run();
+    const actor = d.agent('codex', { session_id: 'other-lead-session' });
+    const runId = d.write(actor, (w, s) =>
+      s.runs.claim(w, {
+        id: 'RCP-1',
+        agent_label: 'other-lead',
+      }),
+    ).run_id;
+    const result = d.write({ ...actor, run_id: runId }, (w, s) =>
+      s.decisions.publish(w, {
+        project: 'RCP',
+        scope: { kind: 'epic', id: 'RCP-1' },
+        title: 'Other lead result',
+        provenance: 'agent',
+        decision: JSON.stringify({
+          kind: 'model_escalation_pilot',
+          task_class: 'api-route',
+          baseline_ref: 'https://example.com/model-baseline',
+          candidate_ref: 'https://example.com/model-candidate',
+          quality: 'same_or_better',
+          metric: 'total_time_ms',
+          baseline_value: 100,
+          candidate_value: 70,
+          reason: 'An epic lead with a different label is not the recorded producer.',
+        }),
+      }),
+    );
+    expect(
+      taskDecisionRecorded(
+        d.server.runtime.db,
+        'RCP-17',
+        result.id,
+        'model_escalation_pilot',
+        'api-route',
       ),
     ).toBe(false);
   });
