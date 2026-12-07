@@ -32,6 +32,7 @@ Rare paths live in reference files: read one only when the table at the end says
 - **No queue?** Merge main into your branch, rerun the required checks, and merge while they're green.
 - CI running is still your work. Stay with it until it has a result, then act on it.
 - Link every PR to its Docket ticket with `link_artifact { kind: "pr" }` when opened and again when merged; otherwise dependents can show Blocked after the merge.
+- **Project ships a reviewed-head delivery CLI?** Use its deterministic entrypoint after the slice review. For `tools/docket-deliver`, read the deterministic-delivery reference; it advances one exact head and review round through push, checks, queue and merge confirmation. Do not duplicate those actions manually.
 
 ## 2. Keep parallel work from colliding
 
@@ -135,6 +136,7 @@ Keep following `docket-worker`: report each commit, stay live while CI runs, and
 
 ## References
 
-| File                                               | Read when                                                                                                                  | Don't read when                                            |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| [`references/ci-speed.md`](references/ci-speed.md) | CI is slow or runs too often, you change how CI jobs are split, sharded, cached or batched, or you weigh paid CI capacity. | You only open a PR, wait for its checks or read a failure. |
+| File                                                                           | Read when                                                                                                                  | Don't read when                                                  |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| [`references/ci-speed.md`](references/ci-speed.md)                             | CI is slow or runs too often, you change how CI jobs are split, sharded, cached or batched, or you weigh paid CI capacity. | You only open a PR, wait for its checks or read a failure.       |
+| [`references/deterministic-delivery.md`](references/deterministic-delivery.md) | This project ships `tools/docket-deliver` and you have a reviewed exact head to deliver.                                   | No reviewed head or no project-owned delivery tool is available. |

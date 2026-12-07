@@ -5,9 +5,11 @@ description: Work one Docket item end to end through the docket MCP server. Cove
 
 # Working a Docket item
 
-Docket enforces claims, dependencies and review gates. Work one item; read a reference only when its gate says so.
+Read references at their gates.
 
 **Workflow notes** decide what this project allows (Ready moves, review, branches and checks). `get_context` gives them as `workflow:` and the switches as `rules:`; the repo's `AGENTS.md` / `CLAUDE.md` points you there. They govern conflicts with this skill.
+
+**Task contract?** Use a fresh session, `get_context` at `small` and named spec sections; see task-handoff for over-budget return.
 
 **Asked to onboard a repo or set up a project?** That isn't item work: call `onboard_project` and follow the guide it returns.
 
@@ -38,7 +40,7 @@ Docket enforces claims, dependencies and review gates. Work one item; read a ref
 
 **Exploration or Release?** Read the ticket-types reference. A rollout is its own Implementation ticket; link dependents to it.
 
-Skip `whoami`: `claim_lead` returns your lease's expiry. Then, only if needed: `get_item { id }` when the context shows unread owner notes or an answered question (it delivers them **once**, so read them), and `get_review { id }` first when resuming work the owner sent back.
+Skip `whoami`: `claim_lead` returns lease expiry. Read `get_item { id }` for unread owner notes or answered questions; read `get_review { id }` first when the owner sent work back.
 
 ## 2. Plan
 
@@ -53,7 +55,7 @@ Skip `whoami`: `claim_lead` returns your lease's expiry. Then, only if needed: `
 
 1. `update_step { step_id, state: "current" }`. If `get_item` shows the step with `· details`, read them first with `get_step { id, step_id }`.
 2. Do the work. Found something the next agent needs? Add it to the step's `details`.
-3. Commit, **push**, then `report_commit { sha, branch, pushed: true }`. Push at every step: a pushed commit survives a crash or a pruned worktree.
+3. For ordinary tickets, commit, **push**, then `report_commit { sha, branch, pushed: true }` at each step. For a task contract, commit locally and hand the reviewed head to the project's delivery entrypoint.
 4. `update_check` as checks pass or fail, with evidence: the command and its result, one line.
 5. `update_step { state: "done" }`.
 
@@ -94,7 +96,7 @@ Skip `whoami`: `claim_lead` returns your lease's expiry. Then, only if needed: `
 
 **Reaching a PR, CI, a merge or a deploy?** Follow `docket-delivery`.
 
-1. **Push everything** and report every commit with `pushed: true`.
+1. After review, ensure all commits are pushed and reported with `pushed: true`; task contracts use the delivery tool.
 2. **Release every resource** you declared: `heartbeat { resources_released: [{ resource_id }] }`.
 3. **Then hand off or close,** passing `changed_files` (`git diff --name-only <main>...HEAD`) and `branch` either way:
    - **No human review items:** follow `workflow_state.next_action` to completion. If `set_status` returns `engine_owned`, read that next action and satisfy its gate.
@@ -111,8 +113,7 @@ Don't edit installed files (this skill, its references, the Docket section of `A
 ## Token habits
 
 - **Read deltas.** After `docket-wait`, call `get_context` or `get_item` with `known` from the prior read. Don't poll.
-- **Start fresh.** Past **100k tokens**, push, `heartbeat`, and stop.
-- **Delegate fresh.** Subagents return short results.
+- **Start fresh.** Obey a task contract's budget stop. Otherwise, past **100k tokens**, push, `heartbeat`, and stop.
 - **Write small.** `set_plan`, `set_checks` and `update_item` patch, so send only what changed. Pass an `idempotency_key` on any write you might retry.
 - **Keep text short:** one-line steps, notes of a sentence or two, evidence as the command and its result.
 - **Never paste secrets.** The write is rejected and nothing is stored.
@@ -137,3 +138,4 @@ Don't edit installed files (this skill, its references, the Docket section of `A
 | [`references/asking.md`](references/asking.md)             | A choice may exceed approved design or delegated bounds, carries new risk, or your open question is out of date.                                                    | The approved design or owner decision already covers the choice.  |
 | [`references/status-moves.md`](references/status-moves.md) | A manual `set_status` move is permitted or refused.                                                                                                                 | Docket's `next_action` owns the transition.                       |
 | [`references/ticket-types.md`](references/ticket-types.md) | Your item is Exploration, Design or Release, or an Implementation ticket marked as a rollout.                                                                       | Your item is an ordinary Implementation or Bug ticket.            |
+| [`references/task-handoff.md`](references/task-handoff.md) | A task contract or over-budget return is in scope.                                                                                                                  | No task contract is in scope.                                     |
