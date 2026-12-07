@@ -165,19 +165,19 @@ function currentItemLead(db: Db, itemId: string, now: string): RunRow | null {
 
 /** The existing two-minute live window protects recent MCP activity without a GET stream. */
 function askingSessionGone(
-  sessions: readonly LiveQuestionSession[],
+  session: LiveQuestionSession | undefined,
   sessionId: string | null | undefined,
   client: string | null | undefined,
   now: string,
   graceMs: number,
 ): boolean {
   if (!sessionId || !client) return false;
-  return !sessions.some(
-    (session) =>
-      session.session_id === sessionId &&
-      session.client === client &&
-      (session.stream_open ||
-        Math.max(0, ms(now) - ms(session.last_seen_at ?? session.started_at)) <= graceMs),
+  return (
+    !session ||
+    session.session_id !== sessionId ||
+    session.client !== client ||
+    (!session.stream_open &&
+      Math.max(0, ms(now) - ms(session.last_seen_at ?? session.started_at)) > graceMs)
   );
 }
 
@@ -217,7 +217,13 @@ export function questionSuccessorCandidates(
       candidates: [],
     };
   }
-  const askerGone = askingSessionGone(sessions, q.asking_session_id, q.asking_client, now, graceMs);
+  const askerGone = askingSessionGone(
+    sessions.find((session) => session.session_id === q.asking_session_id),
+    q.asking_session_id,
+    q.asking_client,
+    now,
+    graceMs,
+  );
   const lead =
     q.answered_at && !q.read_by_agent_at && !q.withdrawn_at && !q.successor_reviewed_at && askerGone
       ? currentItemLead(db, q.item_id, now)
@@ -273,7 +279,7 @@ export function questionSuccessorCandidates(
           )
           .map((candidate, index) => ({ ...candidate, recommended: index === 0 }))
       : [];
-  if (lead && candidates.length === 0) {
+  if (lead) {
     return {
       question: {
         id: q.id,
@@ -339,7 +345,7 @@ export function canDeliverAnswer(
     >,
   coordinatorDispatchId?: string,
   now = new Date().toISOString(),
-  sessions: readonly LiveQuestionSession[] = [],
+  askingSession?: LiveQuestionSession,
   graceMs = 120_000,
 ): boolean {
   if (actor.kind !== 'agent') return false;
@@ -360,7 +366,7 @@ export function canDeliverAnswer(
       );
     }
     if (q.asking_session_id === actor.session_id && q.asking_client === actor.client) return true;
-    if (!askingSessionGone(sessions, q.asking_session_id, q.asking_client, now, graceMs))
+    if (!askingSessionGone(askingSession, q.asking_session_id, q.asking_client, now, graceMs))
       return false;
     const successor = currentItemLead(db, q.item_id, now);
     return (
@@ -988,7 +994,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
                 { ...q, item_id: receipt.item_id },
                 receipt.coordinator_dispatch_id,
                 r.now,
-                deps.liveSessions?.() ?? [],
+                q.asking_session_id ? deps.liveSession?.(q.asking_session_id) : undefined,
                 deps.config.liveWindowMs,
               )
             )

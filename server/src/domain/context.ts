@@ -193,7 +193,9 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
 
   const question = sql
     .prepare(
-      `SELECT id, run_id, asked_by, text, created_at, answer, answered_at, answer_choice FROM questions
+      `SELECT id, run_id, asked_by, asking_session_id, asking_client,
+              successor_session_id, successor_client, successor_reviewed_at,
+              text, created_at, answer, answered_at, answer_choice FROM questions
        WHERE item_id = ? AND withdrawn_at IS NULL AND (answered_at IS NULL OR read_by_agent_at IS NULL)
        ORDER BY created_at DESC LIMIT 1`,
     )
@@ -202,6 +204,11 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
         id: string;
         run_id: string | null;
         asked_by: string;
+        asking_session_id: string | null;
+        asking_client: string | null;
+        successor_session_id: string | null;
+        successor_client: string | null;
+        successor_reviewed_at: string | null;
         text: string;
         created_at: string;
         answer: string | null;
@@ -209,6 +216,17 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
         answer_choice: string | null;
       }
     | undefined;
+  const answerDeliverable =
+    !!question &&
+    canDeliverAnswer(
+      db,
+      r.actor,
+      { ...question, item_id: row.id },
+      undefined,
+      r.now,
+      question.asking_session_id ? deps.liveSession?.(question.asking_session_id) : undefined,
+      deps.config.liveWindowMs,
+    );
   // Counted, never delivered (§5.15): `get_item` marks them read.
   const notes = sql
     .prepare('SELECT count(*) AS n FROM owner_notes WHERE item_id = ? AND read_by_agent_at IS NULL')
@@ -350,39 +368,9 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
             id: question.id,
             text: question.text,
             asked_at: question.created_at,
-            answer: canDeliverAnswer(
-              db,
-              r.actor,
-              {
-                run_id: question.run_id,
-                item_id: row.id,
-                asked_by: question.asked_by,
-              },
-              undefined,
-              r.now,
-              deps.liveSessions?.() ?? [],
-              deps.config.liveWindowMs,
-            )
-              ? question.answer
-              : null,
+            answer: answerDeliverable ? question.answer : null,
             answered_at: question.answered_at,
-            ...choiceField(
-              canDeliverAnswer(
-                db,
-                r.actor,
-                {
-                  run_id: question.run_id,
-                  item_id: row.id,
-                  asked_by: question.asked_by,
-                },
-                undefined,
-                r.now,
-                deps.liveSessions?.() ?? [],
-                deps.config.liveWindowMs,
-              )
-                ? question.answer_choice
-                : null,
-            ),
+            ...choiceField(answerDeliverable ? question.answer_choice : null),
           }
         : null,
       version: row.version,

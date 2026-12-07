@@ -283,6 +283,7 @@ export function routeNeedsYou(
     planning: readonly { id: string; type: string; status: string; updated_at: string }[];
   },
   workflowStates: ReadonlyMap<string, WorkflowState> = new Map(),
+  sessionGraceMs = 120_000,
 ): Pick<NeedsYouResponse, 'owner_actions' | 'handled_by_others'> {
   const owner = new Map<string, OwnerAction>();
   const handled = new Map<string, HandledRow>();
@@ -597,7 +598,7 @@ export function routeNeedsYou(
   }[];
   for (const q of lostQuestions) {
     if (scope !== 'all' && q.project_key !== scope) continue;
-    const view = questionSuccessorCandidates(db, q.id, liveSessions);
+    const view = questionSuccessorCandidates(db, q.id, liveSessions, now, sessionGraceMs);
     if (view.status !== 'lost') continue;
     const id = `ticket:${q.item_id}`;
     if (view.candidates.length) {

@@ -1353,5 +1353,5 @@ export interface ServiceDeps {
   clock: () => Date;
   log: (line: string) => void;
   services: () => Services;
-  liveSessions?: () => LiveQuestionSession[];
+  liveSession?: (id: string) => LiveQuestionSession | undefined;
 }
