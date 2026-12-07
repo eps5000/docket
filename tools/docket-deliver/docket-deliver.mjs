@@ -176,6 +176,11 @@ async function mergify(r, port, ledger, pr) {
   ledger.batchNumber = batch.number;
   ledger.batchSeenAt ??= new Date().toISOString();
   if (batch.state === 'CLOSED') return hold('dequeued_or_batch_closed');
+  if (pr.state === 'MERGED' && batch.state === 'OPEN') {
+    if (Date.now() - Date.parse(ledger.batchSeenAt) >= 30 * 60_000)
+      return hold('uncertain_merged_identity');
+    return wait('awaiting_batch_merge', { batchHead: batch.head });
+  }
   if (batch.state === 'MERGED' && !Number.isFinite(Date.parse(batch.mergedAt ?? '')))
     return hold('uncertain_batch_merge_time');
   const checks = await port.checks(
@@ -347,16 +352,38 @@ export function selectChecks(checkRuns, sha, repo, completedBefore) {
   const out = { url: `https://github.com/${repo}/commit/${sha}/checks`, proof: {} };
   const cutoff = completedBefore == null ? null : Date.parse(completedBefore);
   if (completedBefore != null && !Number.isFinite(cutoff)) throw new Error('invalid_merge_time');
+  const eligible = checkRuns.filter(
+    (check) => cutoff == null || Date.parse(check.completed_at ?? '') < cutoff,
+  );
+  const bySuite = new Map();
+  for (const check of eligible) {
+    const suite = check.check_suite?.id;
+    if (suite == null) continue;
+    const group = bySuite.get(suite) ?? [];
+    group.push(check);
+    bySuite.set(suite, group);
+  }
+  // GitHub may create an all-skipped duplicate suite on the merged batch SHA.
+  // It cannot revoke an earlier completed check; a suite with any non-skip
+  // result still participates, so a later failure cannot be hidden.
+  const skippedSuites = new Set(
+    cutoff == null
+      ? []
+      : [...bySuite]
+          .filter(([, group]) =>
+            group.every((check) => check.status === 'completed' && check.conclusion === 'skipped'),
+          )
+          .map(([suite]) => suite),
+  );
   const byName = new Map();
-  for (const check of checkRuns) {
-    if (cutoff != null && !(Date.parse(check.completed_at ?? '') < cutoff)) continue;
+  for (const check of eligible) {
     const group = byName.get(check.name) ?? [];
     group.push(check);
     byName.set(check.name, group);
   }
   for (const [name, group] of byName) {
     group.sort((a, b) => Number(b.id) - Number(a.id));
-    const latest = group[0];
+    const latest = group.find((check) => !skippedSuites.has(check.check_suite?.id)) ?? group[0];
     out[name] = latest.status === 'completed' ? String(latest.conclusion).toUpperCase() : 'PENDING';
     out.proof[name] = { id: latest.id, url: latest.details_url, completedAt: latest.completed_at };
   }
