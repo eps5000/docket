@@ -1601,6 +1601,10 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         },
         input.coordinator_dispatch_id,
         now,
+        openQuestion.asking_session_id
+          ? deps.liveSession?.(openQuestion.asking_session_id)
+          : undefined,
+        deps.config.liveWindowMs,
       );
     // The owner may revisit the answer they wrote. Only the authenticated
     // asking agent can receive and consume its one-time delivery receipt.

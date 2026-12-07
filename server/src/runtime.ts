@@ -85,13 +85,35 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
   captureCutoverDisagreements(db, config, clock().toISOString());
 
   const callLog = new CallLog({ dir: config.paths.logs, clock });
-  const services = createServices({ config, secrets, callLog, clock, log }, opts.services, () =>
-    runtime.mcp.sessions().map((session) => ({
-      session_id: session.session_id,
-      client: session.client,
-      started_at: session.started_at,
-      stream_open: runtime.mcp.hasStream(session.session_id),
-    })),
+  const services = createServices(
+    {
+      config,
+      secrets,
+      callLog,
+      clock,
+      log,
+      liveSession: (id) => {
+        const session = runtime.mcp.session(id);
+        return session
+          ? {
+              session_id: session.session_id,
+              client: session.client,
+              started_at: session.started_at,
+              last_seen_at: session.last_seen_at,
+              stream_open: runtime.mcp.hasStream(id),
+            }
+          : undefined;
+      },
+    },
+    opts.services,
+    () =>
+      runtime.mcp.sessions().map((session) => ({
+        session_id: session.session_id,
+        client: session.client,
+        started_at: session.started_at,
+        last_seen_at: session.last_seen_at,
+        stream_open: runtime.mcp.hasStream(session.session_id),
+      })),
   );
 
   let closed = false;

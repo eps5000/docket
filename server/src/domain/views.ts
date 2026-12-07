@@ -1946,6 +1946,7 @@ export function createViewsService(
       liveSessions(),
       undefined,
       planningStates,
+      deps.config.liveWindowMs,
     );
     const otherStates = pageWorkflowStates(
       r.db,
@@ -2019,6 +2020,7 @@ export function createViewsService(
           planning: planningRows,
         },
         planningStates,
+        deps.config.liveWindowMs,
       ).owner_actions ?? []
     );
   }
