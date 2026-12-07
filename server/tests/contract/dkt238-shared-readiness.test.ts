@@ -216,6 +216,9 @@ describe('DKT-238 declaration before readiness', () => {
         h.b,
       ),
     );
+    // The planning writer returns a child to Planning while its epic is still
+    // unverified. Restore this legacy fixture's Ready status after the pass.
+    h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(child);
     expect(readyAction(epic)).toMatchObject({ item_id: epic, kind: 'review' });
   });
 
