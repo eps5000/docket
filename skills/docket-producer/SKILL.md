@@ -82,8 +82,8 @@ Something better settled while building? Name it as a **known gap** (`update_ite
 ## 5. Dispatch in parallel
 
 - **Take a Docket update first.** If `get_digest` has an `update:` line, take it as `docket-coordinator` says, before dispatching, so new worktrees get current skills. If it can't land, tell the owner and carry on.
-- **One implementer, one ticket, its own worktree at current main.** It owns the ticket through tested, merged and deployed, as far as the project allows.
-- **Fresh, short briefs.** Start each implementer as a new agent. The brief is the ticket, worktree, branch and how to report. Docket holds the requirements.
+- **Ordinary tickets:** one implementer, one ticket, its own worktree at current main. It owns the ticket through tested, merged and deployed, as far as the project allows.
+- **Fresh, short briefs.** Start each implementer as a new agent; Docket holds the requirements. For an approved task-contract pilot, read partial-exits: fresh task sessions, over-budget return, one review per slice and fresh fix tasks. The approved dispatch brief works until final owner review of installed files.
 - **Implementers don't wait on each other.** Start everything Startable, up to the digest's `admission:` line; it is the only limit.
 - **Sequence only for a real shared constraint,** such as a single-writer lease (`take_lease`), one test environment or one deploy slot. Docket already orders declared overlaps.
 
@@ -137,11 +137,11 @@ When `get_digest` shows `paused`, or a claim returns `project_paused`:
 
 ## References
 
-| File                                                                       | Read when                                                                                                      | Don't read when                                                               |
-| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| [`references/partial-exits.md`](references/partial-exits.md)               | The digest shows `finished partly`, or an implementer reports a partial exit.                                  | No partial exit is waiting.                                                   |
-| [`references/takeover.md`](references/takeover.md)                         | You take over an epic from another session, or find a ticket held under another `producer` name.               | You started producing this epic yourself in this session.                     |
-| [`references/release.md`](references/release.md)                           | You shape human review, prepare a packet, or prepare or close the epic release and its gates.                  | No human review or release decision is in scope.                              |
-| [`references/verifier.md`](references/verifier.md)                         | You prepare Ready, check mid-Build scope, decide a soft dependency, review high-risk code, or prepare Release. | No readiness, scope, dependency, high-risk or integrated verification is due. |
-| [`references/lessons.md`](references/lessons.md)                           | A QA handoff, mid-flight ticket or epic close needs triage or postmortem.                                      | No new work joined and the epic is not closing.                               |
-| [`references/blocker-verification.md`](references/blocker-verification.md) | You suspect another ticket blocks work, find a ticket held by a claim, or plan to escalate either.             | No blocker or held ticket is in question.                                     |
+| File                                                                       | Read when                                                                                                           | Don't read when                                                               |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| [`references/partial-exits.md`](references/partial-exits.md)               | The digest shows `finished partly`, an implementer reports a partial exit, or an approved epic uses task contracts. | No partial exit or task-contract policy is in scope.                          |
+| [`references/takeover.md`](references/takeover.md)                         | You take over an epic from another session, or find a ticket held under another `producer` name.                    | You started producing this epic yourself in this session.                     |
+| [`references/release.md`](references/release.md)                           | You shape human review, prepare a packet, or prepare or close the epic release and its gates.                       | No human review or release decision is in scope.                              |
+| [`references/verifier.md`](references/verifier.md)                         | You prepare Ready, check mid-Build scope, decide a soft dependency, review high-risk code, or prepare Release.      | No readiness, scope, dependency, high-risk or integrated verification is due. |
+| [`references/lessons.md`](references/lessons.md)                           | A QA handoff, mid-flight ticket or epic close needs triage or postmortem.                                           | No new work joined and the epic is not closing.                               |
+| [`references/blocker-verification.md`](references/blocker-verification.md) | You suspect another ticket blocks work, find a ticket held by a claim, or plan to escalate either.                  | No blocker or held ticket is in question.                                     |
