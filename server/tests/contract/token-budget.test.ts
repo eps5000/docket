@@ -8,6 +8,9 @@
  * a structured client (Codex got this one too), 12,990 for text-only Claude Code.
  */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { measureTaskStart } from '@docket/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PRODUCT_RESULT_MODES, startHarness, tokens, type ContractHarness } from './harness.js';
 
@@ -131,6 +134,39 @@ afterAll(async () => {
 });
 
 describe('tool definition budgets (decision 40)', () => {
+  it('repeats a complete controlled task-start inventory in both tool modes', () => {
+    const workerSkill = readFileSync(
+      fileURLToPath(new URL('../../../skills/docket-worker/SKILL.md', import.meta.url)),
+      'utf8',
+    );
+    const system = 'Controlled start fixture: build only the named task and report exact evidence.';
+    const brief =
+      'DKT-280 contract v1; base origin/main; edit the named files; run the focused contract tests; hand the exact head to DKT-281 and DKT-282.';
+    const context =
+      'DKT-280: task contract, ownership and budgets. Read BUILD_SPEC section 5.62 and MCP_SPEC section 5.4. No other spec sections are loaded.';
+    const componentTokens = (value: string) => Math.ceil(value.length / 4);
+    const components = {
+      system_tokens: componentTokens(system),
+      brief_tokens: componentTokens(brief),
+      skills_tokens: componentTokens(workerSkill),
+      context_tokens: componentTokens(context),
+      other_tokens: 0,
+    };
+    const textStart = measureTaskStart({ ...components, tool_catalog_tokens: size(text) });
+    const structuredStart = measureTaskStart({
+      ...components,
+      tool_catalog_tokens: size(structured),
+    });
+    expect(textStart.task_specific_tokens).toBeLessThan(10_000);
+    expect(structuredStart.task_specific_tokens).toBe(textStart.task_specific_tokens);
+    expect(structuredStart.all_in_tokens - textStart.all_in_tokens).toBe(
+      size(structured) - size(text),
+    );
+    if (process.env.DOCKET_TOKEN_MEASURE === '1')
+      console.info(
+        `controlled task start: components ${JSON.stringify(components)}; text all-in ${textStart.all_in_tokens}; structured all-in ${structuredStart.all_in_tokens}; task-specific ${textStart.task_specific_tokens}`,
+      );
+  });
   it('reports before and after', () => {
     const row = (name: string, before: number, after: number) =>
       `${name}: ${before} → ${after} (${Math.round((1 - after / before) * 100)}% less)`;
