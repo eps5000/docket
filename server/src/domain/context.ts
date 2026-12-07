@@ -338,20 +338,32 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
             id: question.id,
             text: question.text,
             asked_at: question.created_at,
-            answer: canDeliverAnswer(db, r.actor, {
-              run_id: question.run_id,
-              item_id: row.id,
-              asked_by: question.asked_by,
-            })
+            answer: canDeliverAnswer(
+              db,
+              r.actor,
+              {
+                run_id: question.run_id,
+                item_id: row.id,
+                asked_by: question.asked_by,
+              },
+              undefined,
+              r.now,
+            )
               ? question.answer
               : null,
             answered_at: question.answered_at,
             ...choiceField(
-              canDeliverAnswer(db, r.actor, {
-                run_id: question.run_id,
-                item_id: row.id,
-                asked_by: question.asked_by,
-              })
+              canDeliverAnswer(
+                db,
+                r.actor,
+                {
+                  run_id: question.run_id,
+                  item_id: row.id,
+                  asked_by: question.asked_by,
+                },
+                undefined,
+                r.now,
+              )
                 ? question.answer_choice
                 : null,
             ),

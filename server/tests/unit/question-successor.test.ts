@@ -339,12 +339,14 @@ describe('lost no-claim question successor', () => {
         workspace: { path: '/worktrees/new', branch: 'new' },
       }),
     ).run_id;
-    expect(questionSuccessorCandidates(d.server.runtime.db, question_id, []).status).toBe(
-      'routed_to_lead',
-    );
-    expect(questionSuccessorCandidates(d.server.runtime.db, question_id, []).note).toContain(
-      producerRun.id,
-    );
+    expect(
+      questionSuccessorCandidates(d.server.runtime.db, question_id, [], d.clock.now().toISOString())
+        .status,
+    ).toBe('routed_to_lead');
+    expect(
+      questionSuccessorCandidates(d.server.runtime.db, question_id, [], d.clock.now().toISOString())
+        .note,
+    ).toContain(producerRun.id);
     expect(getItem(d.agent('claude', { run_id: oldRun })).open_question?.answer).toBeNull();
     expect(getItem(d.agent('codex', { run_id: newRun })).open_question?.answer).toBeNull();
     expect(
