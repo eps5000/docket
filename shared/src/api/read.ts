@@ -124,8 +124,10 @@ export const forYouRowSchema = z.discriminatedUnion('kind', [
     project: z.string(),
     item_type: z.string().optional(),
     question_id: z.string(),
-    /** The live asking run; older questions may have no recoverable recipient. */
+    /** The bound asking run, even after it releases or ends. */
     run_id: z.string().nullable().optional(),
+    /** Derived from the stored run state, never from the ID being present. */
+    older: z.boolean().optional(),
     /** `codex · orca-w3`. */
     asked_by: z.string(),
     text: z.string(),

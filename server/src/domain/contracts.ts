@@ -1006,7 +1006,11 @@ export interface SearchService {
 /** The owner's read models (UI_SPEC §6). */
 export interface ViewsService {
   bootstrap(r: ReadContext): BootstrapResponse;
-  needsYou(r: ReadContext, input: RouteQuery<'needsYou.get'>): NeedsYouResponse;
+  needsYou(
+    r: ReadContext,
+    input: RouteQuery<'needsYou.get'>,
+    options?: { workflowStates?: boolean },
+  ): NeedsYouResponse;
   /** Focused use of Needs You's owner-action router for a run item and its epic. */
   ownerActionsForItems(
     r: ReadContext,

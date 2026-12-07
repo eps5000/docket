@@ -488,7 +488,19 @@ describe('DKT-247 workflow state reads', () => {
       expect(section.rows.length).toBeGreaterThan(0);
       expect(section.rows.length).toBeLessThanOrEqual(50);
       expect(section.rows.every((row) => row.id && row.state)).toBe(true);
-      expect(spy.mock.calls.length).toBe(section.rows.length);
+      // Cross-project owner Planning candidates need state evaluation to decide
+      // whether they are owner rows. No handled or invisible item earns one.
+      const stateIds = new Set(section.rows.map((row) => row.id));
+      const ownerIds = new Set(
+        (digest.owner as { rows: { item_id: string | null }[] }).rows
+          .map((row) => row.item_id)
+          .filter((id): id is string => id !== null),
+      );
+      const evaluated = spy.mock.calls.map((call) => call[1]);
+      const extra = evaluated.filter((id) => !stateIds.has(id));
+      expect(extra.every((id) => ownerIds.has(id))).toBe(true);
+      expect(new Set(evaluated).size).toBe(evaluated.length);
+      expect(evaluated.length).toBe(section.rows.length + extra.length);
     } finally {
       spy.mockRestore();
     }

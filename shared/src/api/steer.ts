@@ -37,6 +37,10 @@ export const answerBody = input({
   note: text(QUESTION_FORM.note).optional(),
 });
 export const answerResponse = ownerMutationOutput({ question: questionSchema });
+export const dismissQuestionParams = input({ id: objectId });
+export const dismissQuestionResponse = ownerMutationOutput({
+  question: z.object({ id: objectId, text: z.string(), withdrawn_at: z.string() }),
+});
 
 /** Decision 48: split this ticket; the same fields as `create_item`'s `split_from`. */
 export const splitItemBody = input({
@@ -149,6 +153,16 @@ export const steerRoutes = {
     query: noInput,
     body: answerBody,
     response: json(answerResponse),
+    undoable: true,
+  }),
+  'questions.dismiss': route({
+    method: 'POST',
+    path: '/api/questions/:id/dismiss',
+    group: 'steer',
+    params: dismissQuestionParams,
+    query: noInput,
+    body: noInput,
+    response: json(dismissQuestionResponse),
     undoable: true,
   }),
   'items.split': route({

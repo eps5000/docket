@@ -308,7 +308,7 @@ describe('the claim check (FR-113)', () => {
 });
 
 describe('a claim from the producer’s session under another label (FR-114)', () => {
-  it('G1 test 8: is allowed, flagged on claim.granted and given a digest owner row', async () => {
+  it('G1 test 8: is allowed, flagged on claim.granted and kept out of digest owner rows', async () => {
     h = await startHarness();
     startable('RCP-16', 'RCP-22');
     expectOk(await record('RCP-1', 'rcp-1-producer'));
@@ -327,12 +327,17 @@ describe('a claim from the producer’s session under another label (FR-114)', (
 
     const digest = expectOk(await h.call('get_digest', { project: 'RCP' }));
     const owner = (digest.structured as { owner: { rows: unknown[] } }).owner.rows;
-    expect(owner).toContainEqual({
-      kind: 'producer_session',
-      item_id: 'RCP-16',
-      text: "claimed from RCP-1's producer session as helper-impl",
-    });
-    expect(owner).not.toContainEqual(expect.objectContaining({ item_id: 'RCP-22' }));
+    expect(owner).not.toContainEqual(expect.objectContaining({ kind: 'producer_session' }));
+    const runs = (digest.structured as { runs: { rows: unknown[] } }).runs.rows;
+    expect(runs).toContainEqual(
+      expect.objectContaining({
+        item_id: 'RCP-16',
+        producer_session: "claimed from RCP-1's producer session as helper-impl",
+      }),
+    );
+    expect(runs).not.toContainEqual(
+      expect.objectContaining({ item_id: 'RCP-22', producer_session: expect.any(String) }),
+    );
     expect(digest.text).toContain('producer_session');
   });
 

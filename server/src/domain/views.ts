@@ -71,6 +71,7 @@ import {
   type OrcaAuditRecord,
   type WorkCheck,
   type WorkItem,
+  type WorkflowState,
   finishedPartlyText,
   type WorkResponse,
 } from '@docket/shared';
@@ -427,6 +428,7 @@ interface OpenQuestion {
   id: string;
   item_id: string;
   run_id: string | null;
+  older: number;
   text: string;
   asked_by: string;
   form: string | null;
@@ -439,7 +441,8 @@ function openQuestions(db: Db, itemIds: string[]): Map<string, OpenQuestion> {
   if (itemIds.length === 0) return out;
   for (const q of db.sqlite
     .prepare(
-      `SELECT q.id, q.item_id, CASE WHEN r.state IN ('open', 'needs_input', 'parked') THEN q.run_id ELSE NULL END AS run_id,
+      `SELECT q.id, q.item_id, q.run_id,
+              CASE WHEN q.run_id IS NOT NULL AND (r.id IS NULL OR r.state NOT IN ('open', 'needs_input', 'parked')) THEN 1 ELSE 0 END AS older,
               q.text, q.asked_by, q.form, q.created_at FROM questions q
        LEFT JOIN runs r ON r.id = q.run_id
        WHERE q.answered_at IS NULL AND q.withdrawn_at IS NULL AND q.item_id IN ${placeholders(itemIds.length)}`,
@@ -455,19 +458,24 @@ function openQuestions(db: Db, itemIds: string[]): Map<string, OpenQuestion> {
 /** Open runs (any), and each item's latest lead run, for the items in scope. */
 function scopeRuns(s: Scoped) {
   const sql = s.db.sqlite;
-  const open = (
-    sql.prepare(`SELECT * FROM runs WHERE state IN ${OPEN_STORED_SQL}`).all() as RunRow[]
-  ).filter((r) => s.items.has(r.item_id));
+  const ids = [...s.items.keys()];
+  if (ids.length === 0) return { open: [] as RunRow[], latestLead: new Map<string, RunRow>() };
+  const wanted = JSON.stringify(ids);
+  const open = sql
+    .prepare(
+      `SELECT * FROM runs WHERE item_id IN (SELECT value FROM json_each(?)) AND state IN ${OPEN_STORED_SQL}`,
+    )
+    .all(wanted) as RunRow[];
   // The latest lead run per item (the failed-run Problem looks at it).
   const latestLead = new Map<string, RunRow>();
   for (const r of sql
     .prepare(
-      `SELECT r.* FROM runs r WHERE r.is_lead = 1 AND r.created_at = (
+      `SELECT r.* FROM runs r WHERE r.item_id IN (SELECT value FROM json_each(?))
+         AND r.is_lead = 1 AND r.created_at = (
          SELECT max(r2.created_at) FROM runs r2 WHERE r2.item_id = r.item_id AND r2.is_lead = 1)`,
     )
-    .all() as RunRow[]) {
-    if (s.items.has(r.item_id)) latestLead.set(r.item_id, r);
-  }
+    .all(wanted) as RunRow[])
+    latestLead.set(r.item_id, r);
   return { open, latestLead };
 }
 
@@ -1611,6 +1619,25 @@ function healthOf(r: ReadContext, deps: ServiceDeps): BootstrapResponse['health'
 
 // ---- The service ----
 
+// Seek open owner sources before reading their items by primary key. The
+// indexed Planning branch admits only unclaimed epics, never shaped children.
+export const CROSS_PROJECT_OWNER_CANDIDATES_SQL = `WITH candidates(item_id) AS (
+  SELECT item_id FROM questions INDEXED BY questions_one_open
+    WHERE answered_at IS NULL AND withdrawn_at IS NULL
+  UNION SELECT item_id FROM packets INDEXED BY packets_one_open WHERE state = 'open'
+  UNION SELECT item_id FROM design_reviews INDEXED BY design_reviews_open_item WHERE state = 'open'
+  UNION SELECT item_id FROM review_moves INDEXED BY review_moves_state WHERE state = 'pending'
+  UNION SELECT item_id FROM resolutions INDEXED BY resolutions_open WHERE state = 'open'
+  UNION SELECT i.id FROM projects p JOIN items i INDEXED BY items_project_status
+    ON i.project_key = p.key AND i.status = 'planning'
+    WHERE p.deleted_at IS NULL AND p.key <> ? AND i.type = 'Epic'
+      AND NOT EXISTS (SELECT 1 FROM runs r INDEXED BY runs_item
+        WHERE r.item_id = i.id AND r.is_lead = 1)
+)
+SELECT i.* FROM candidates c JOIN items i ON i.id = c.item_id
+  JOIN projects p ON p.key = i.project_key
+  WHERE i.project_key <> ? AND i.archived_at IS NULL AND p.deleted_at IS NULL`;
+
 export function createViewsService(
   deps: ServiceDeps,
   liveSessions: () => LiveQuestionSession[] = () => [],
@@ -1751,6 +1778,7 @@ export function createViewsService(
           item_type: item.type,
           question_id: q.id,
           run_id: q.run_id,
+          older: q.older === 1,
           asked_by: q.asked_by,
           text: q.text,
           asked_at: q.created_at,
@@ -1886,8 +1914,25 @@ export function createViewsService(
   /** Agent problems agents are still handling: in their grace period, with a lead (decision 37). */
   const handledByAgents = (p: Problem) => p.explanation?.who === 'agent' && !p.reached_you;
 
-  function needsYou(r: ReadContext, scope: Scope): NeedsYouResponse {
+  function needsYou(r: ReadContext, scope: Scope, workflowStates = true): NeedsYouResponse {
     const { s, runs, deferred, shared, all } = problemSet(r, scope);
+    const outside =
+      scope === 'all'
+        ? { items: new Map<string, ItemRow>(), rows: [] as ItemRow[] }
+        : (() => {
+            const rows = r.db.sqlite
+              .prepare(CROSS_PROJECT_OWNER_CANDIDATES_SQL)
+              .all(scope, scope) as ItemRow[];
+            return { items: new Map(rows.map((row) => [row.id, row])), rows };
+          })();
+    const outsideForYou = outside.rows.length
+      ? forYouRows(
+          r,
+          { db: r.db, items: outside.items },
+          attention({ db: r.db, items: outside.items }),
+        )
+      : [];
+    const outsideIds = outside.rows.map((row) => row.id);
     const att = attention(s);
     const planning = [...s.items.values()]
       .filter((i) => i.status === 'planning' && i.archived_at === null)
@@ -1899,13 +1944,19 @@ export function createViewsService(
       (x) => x.problem_id === null || open.has(x.problem_id),
     );
     // Decision 38: agents' project-wide decisions wait for the owner's review.
-    const reviews = projectReviews(r.db, scope);
+    const reviews = projectReviews(r.db, 'all');
     // DKT-60 FR-306: tickets added mid-flight and readied by their creator, until acknowledged.
     const selfReadied = selfReadiedRows(r.db, scope);
     // Pending review moves must be present before computed owner routing runs.
-    const reviewMoves = pendingReviewMoves(r.db, scope);
+    const reviewMoves = pendingReviewMoves(r.db, 'all');
+    const forYou = [...forYouRows(r, s, att), ...outsideForYou].sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'packet' ? -1 : 1;
+      return (a.kind === 'packet' ? a.submitted_at : a.asked_at).localeCompare(
+        b.kind === 'packet' ? b.submitted_at : b.asked_at,
+      );
+    });
     const view: NeedsYouResponse = {
-      for_you_now: forYouRows(r, s, att),
+      for_you_now: forYou,
       problems,
       agent_problems: all.filter((p) => !p.acknowledged && handledByAgents(p)),
       acknowledged: all.filter((p) => p.acknowledged),
@@ -1919,7 +1970,7 @@ export function createViewsService(
       agents_now: agentsNow(s),
       agent_file_proposals: pendingProposalCount(r.db, scope),
       // Decision 31: each onboarding ready for review is one card (and counts as for you).
-      onboarding_reviews: readySessions(r.db, scope),
+      onboarding_reviews: readySessions(r.db, 'all'),
       overlaps: shared.overlaps,
       overlaps_handled: shared.overlaps_handled,
       design_reviews: shared.design_reviews,
@@ -1930,17 +1981,43 @@ export function createViewsService(
       ...(reviewMoves.length > 0 ? { review_moves: reviewMoves } : {}),
       ...(selfReadied.length > 0 ? { self_readied: selfReadied } : {}),
     };
+    if (outsideIds.length) {
+      view.design_reviews = [
+        ...(view.design_reviews ?? []),
+        ...outsideIds
+          .flatMap((id) => itemDesignReviews(r.db, id))
+          .filter((row) => row.state === 'open'),
+      ];
+      view.resolutions = [
+        ...(view.resolutions ?? []),
+        ...openResolutions(r.db, new Set(outsideIds)),
+      ];
+    }
     const backup = backupTroubleOf(r);
+    const outsidePlanning = outside.rows.filter((row) => row.status === 'planning');
     const planningStates = pageWorkflowStates(
       r.db,
-      view.planning_queue.map((row) => row.id),
+      [...view.planning_queue.map((row) => row.id), ...outsidePlanning.map((row) => row.id)],
       r.now,
       deps.config,
     );
+    const routeView =
+      outsidePlanning.length > 0
+        ? {
+            ...view,
+            planning_queue: [
+              ...view.planning_queue,
+              ...summarize(
+                { db: r.db, windows: s.windows, now: s.now, index: s.index },
+                outsidePlanning,
+              ),
+            ],
+          }
+        : view;
     const routed = routeNeedsYou(
-      view,
+      routeView,
       r.db,
-      scope,
+      'all',
       r.now,
       backup ? { last_success_at: backup.last_success_at, error: backup.error } : null,
       liveSessions(),
@@ -1948,16 +2025,25 @@ export function createViewsService(
       planningStates,
       deps.config.liveWindowMs,
     );
-    const otherStates = pageWorkflowStates(
-      r.db,
-      [...(routed.owner_actions ?? []), ...(routed.handled_by_others ?? [])]
-        .map((row) => row.item_id)
-        .filter((id): id is string => !!id && !planningStates.has(id)),
-      r.now,
-      deps.config,
-    );
-    const states = new Map([...planningStates, ...otherStates]);
-    return {
+    const visibleHandled =
+      scope === 'all'
+        ? routed.handled_by_others
+        : routed.handled_by_others?.filter((row) => !row.item_id || s.items.has(row.item_id));
+    // The digest needs the same owner identities, not page-only workflow
+    // decorations on unrelated handled rows. Planning states above remain
+    // necessary to decide whether an unclaimed epic belongs to the owner.
+    const otherStates = workflowStates
+      ? pageWorkflowStates(
+          r.db,
+          [...(routed.owner_actions ?? []), ...(visibleHandled ?? [])]
+            .map((row) => row.item_id)
+            .filter((id): id is string => !!id && !planningStates.has(id)),
+          r.now,
+          deps.config,
+        )
+      : new Map<string, WorkflowState>();
+    const states = workflowStates ? new Map([...planningStates, ...otherStates]) : new Map();
+    const result: NeedsYouResponse = {
       ...view,
       owner_actions: routed.owner_actions?.map((row) => ({
         ...row,
@@ -1965,13 +2051,14 @@ export function createViewsService(
           ? { workflow_state: states.get(row.item_id)! }
           : {}),
       })),
-      handled_by_others: routed.handled_by_others?.map((row) => ({
+      handled_by_others: visibleHandled?.map((row) => ({
         ...row,
         ...(row.item_id && states.has(row.item_id)
           ? { workflow_state: states.get(row.item_id)! }
           : {}),
       })),
     };
+    return result;
   }
 
   /** The same owner-action router, fed only the named run item and epic. */
@@ -2090,8 +2177,8 @@ export function createViewsService(
       };
     },
 
-    needsYou(r, input) {
-      return needsYou(r, input.scope);
+    needsYou(r, input, options) {
+      return needsYou(r, input.scope, options?.workflowStates !== false);
     },
     ownerActionsForItems,
 
