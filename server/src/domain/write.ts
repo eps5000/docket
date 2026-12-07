@@ -550,6 +550,20 @@ function clientScope(actor: Actor): string {
   return actor.kind;
 }
 
+/** The domain helper and the real owner route use different write envelopes. */
+function undoTarget(opts: WriteOptions): string | null {
+  if (typeof opts.args !== 'object' || opts.args === null) return null;
+  if (opts.operation === 'undo') {
+    const id = (opts.args as { mutation_id?: unknown }).mutation_id;
+    return typeof id === 'string' ? id : null;
+  }
+  if (opts.operation === 'POST /api/mutations/:id/undo') {
+    const id = (opts.args as { params?: { id?: unknown } }).params?.id;
+    return typeof id === 'string' ? id : null;
+  }
+  return null;
+}
+
 /** Map low-level SQLite failures to the shared error codes. */
 export function mapDbError(err: unknown): unknown {
   if (err instanceof ToolError) return err;
@@ -672,9 +686,7 @@ export class WritePath {
             newId('mut', now.getTime()),
             key,
             this.onItemUpdate,
-            opts.operation === 'undo' && typeof opts.args === 'object' && opts.args !== null
-              ? (opts.args as { mutation_id?: string }).mutation_id
-              : null,
+            undoTarget(opts),
           );
           ctx.assertRoadmapUndoRevision();
           const changesBefore = this.totalChanges();

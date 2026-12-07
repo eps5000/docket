@@ -5,7 +5,12 @@ import { undoMutation } from '../../src/domain/undo.js';
 import { OWNER_ACTOR, WritePath } from '../../src/domain/write.js';
 import { manualStatusMove } from '../../src/domain/workflow/transitions.js';
 import { createTestDb, insertProject, type TestDb } from '../helpers.js';
-import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import {
+  ORIGIN,
+  createTestServer,
+  parseSetCookies,
+  type TestServer,
+} from '../integration/harness.js';
 import { expectOk, startHarness } from './harness.js';
 
 describe('roadmap lifecycle', () => {
@@ -64,6 +69,22 @@ describe('roadmap lifecycle', () => {
         });
       },
     );
+  }
+
+  async function ownerUndo(server: TestServer, mutationId: string) {
+    const boot = await server.request('/api/bootstrap');
+    const csrf = parseSetCookies(boot).docket_csrf!.value;
+    return server.request(`/api/mutations/${mutationId}/undo`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: ORIGIN,
+        'sec-fetch-site': 'same-origin',
+        cookie: `docket_csrf=${csrf}`,
+        'x-docket-csrf': csrf,
+      },
+      body: '{}',
+    });
   }
 
   it('appends imported and newly planned epics, removes and compacts close/Inbox, and journals actor plus before/after', () => {
@@ -159,6 +180,59 @@ describe('roadmap lifecycle', () => {
     expect(t.db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get('DKT-1')).toEqual({
       status: 'done',
     });
+  });
+
+  it('owner Undo route restores a closed middle epic to its former global rank', async () => {
+    const server = createTestServer({ log: () => {} });
+    try {
+      insertProject(server.runtime.db, 'DKT');
+      insertProject(server.runtime.db, 'GF');
+      const write = server.runtime.write;
+      createEpic(write, 'DKT-1', 'planning');
+      createEpic(write, 'GF-1', 'ready');
+      createEpic(write, 'DKT-2', 'progress');
+      const closed = move(write, 'GF-1', 'done');
+      expect((await ownerUndo(server, closed.mutation_id)).status).toBe(200);
+      expect(
+        server.runtime.db.sqlite
+          .prepare('SELECT epic_id, rank FROM roadmap_entries ORDER BY rank')
+          .all(),
+      ).toEqual([
+        { epic_id: 'DKT-1', rank: 1 },
+        { epic_id: 'GF-1', rank: 2 },
+        { epic_id: 'DKT-2', rank: 3 },
+      ]);
+    } finally {
+      await server.cleanup();
+    }
+  });
+
+  it('owner Undo route refuses a stale roadmap revision without changing status or order', async () => {
+    const server = createTestServer({ log: () => {} });
+    try {
+      insertProject(server.runtime.db, 'DKT');
+      const write = server.runtime.write;
+      createEpic(write, 'DKT-1', 'planning');
+      const closed = move(write, 'DKT-1', 'done');
+      createEpic(write, 'DKT-2', 'ready');
+      const sql = server.runtime.db.sqlite;
+      const before = sql.prepare('SELECT epic_id, rank FROM roadmap_entries ORDER BY rank').all();
+      const revisionBefore = sql
+        .prepare('SELECT revision FROM roadmap_revision WHERE id = 1')
+        .get();
+      expect((await ownerUndo(server, closed.mutation_id)).status).toBe(409);
+      expect(sql.prepare('SELECT epic_id, rank FROM roadmap_entries ORDER BY rank').all()).toEqual(
+        before,
+      );
+      expect(sql.prepare('SELECT revision FROM roadmap_revision WHERE id = 1').get()).toEqual(
+        revisionBefore,
+      );
+      expect(sql.prepare('SELECT status FROM items WHERE id = ?').get('DKT-1')).toEqual({
+        status: 'done',
+      });
+    } finally {
+      await server.cleanup();
+    }
   });
 
   it('keeps an owner-promoted Inbox position when planning starts, then clears the marker', () => {
