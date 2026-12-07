@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import Database from 'better-sqlite3';
 import { computeFacts, factEvidence } from '../../src/domain/workflow/facts.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
+import { applyTransitions } from '../../src/domain/workflow/transitions.js';
 import { planningStepsOf } from '../../src/domain/epic-planning.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
@@ -143,6 +146,166 @@ async function approvedPlanningEpic() {
     approvalMutation: approval.body.mutation_id as string,
   };
 }
+
+async function verifiedPlanningEpic() {
+  const { id, runId } = await approvedPlanningEpic();
+  const tickets: string[] = [];
+  for (const type of ['Implementation', 'Bug']) {
+    tickets.push(
+      (
+        expectOk(
+          await h.call('create_item', {
+            project: 'RCP',
+            epic: id,
+            type,
+            title: `${type} planning child`,
+            status: 'planning',
+            outcome_md: 'Deliver a bounded result.',
+            acceptance: ['The result is proven.'],
+            shared: 'none',
+          }),
+        ).structured.item as { id: string }
+      ).id,
+    );
+  }
+  const verifier = expectOk(
+    await h.call('start_run', { id, parent_run_id: runId, agent_label: 'verifier' }, h.b),
+  ).structured.run_id as string;
+  expectOk(
+    await h.call(
+      'add_note',
+      {
+        id,
+        run_id: verifier,
+        text: 'Current plan and Build tickets checked.',
+        readiness: 'pass',
+        tickets,
+      },
+      h.b,
+    ),
+  );
+  return { id, runId, tickets };
+}
+
+describe('DKT-289 planning verification exit', () => {
+  beforeEach(async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
+  });
+
+  it('readies an approved epic and all Planning Build tickets atomically, then permits claims', async () => {
+    const { id, tickets } = await verifiedPlanningEpic();
+    const ids = [id, ...tickets];
+    expect(facts(id).approval_current).toBe(true);
+    expect(facts(id).verifier_pass_current).toBe(true);
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
+    ).toBe('approved');
+    const reader = new Database(h.server.runtime.db.path, { readonly: true });
+    const statuses = () =>
+      reader
+        .prepare(
+          'SELECT id, status FROM items WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id',
+        )
+        .all(JSON.stringify(ids)) as { id: string; status: string }[];
+    try {
+      h.server.runtime.write.run(
+        { actor: OWNER_ACTOR, operation: 'verified planning exit', args: {} },
+        (w) => {
+          const seq = w.event({
+            type: 'note.added',
+            summary: 'Reconcile approved planning',
+            item_id: id,
+            project_key: 'RCP',
+          });
+          expect(
+            applyTransitions(w, ids, { event_seq: seq }, w.now, {
+              ...h.server.runtime.config,
+              engineWrites: ['planning'],
+            }).moved,
+          ).toHaveLength(ids.length);
+          expect(statuses()).toEqual(
+            ids
+              .slice()
+              .sort()
+              .map((item) => ({ id: item, status: 'planning' })),
+          );
+        },
+      );
+      expect(statuses()).toEqual(
+        ids
+          .slice()
+          .sort()
+          .map((item) => ({ id: item, status: 'ready' })),
+      );
+    } finally {
+      reader.close();
+    }
+    for (const ticket of tickets)
+      expectOk(await h.call('claim_lead', { id: ticket, agent_label: `builder-${ticket}` }, h.b));
+  });
+
+  it('keeps a pass stale when a covered ticket changes', async () => {
+    const { id, tickets } = await verifiedPlanningEpic();
+    expect(facts(id).verifier_pass_current).toBe(true);
+    const version = (
+      h.server.runtime.db.sqlite
+        .prepare('SELECT version FROM items WHERE id = ?')
+        .get(tickets[0]) as { version: number }
+    ).version;
+    expectOk(
+      await h.call('update_item', {
+        id: tickets[0],
+        expected_version: version,
+        outcome_md: 'Changed after the pass.',
+      }),
+    );
+    expect(facts(id).verifier_pass_current).toBe(false);
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
+    ).toBe('verify');
+  });
+
+  it('keeps a pass stale when a Build ticket is added after verification', async () => {
+    const { id } = await verifiedPlanningEpic();
+    expect(facts(id).verifier_pass_current).toBe(true);
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        epic: id,
+        type: 'Implementation',
+        title: 'Added after the pass',
+        status: 'planning',
+        outcome_md: 'Another bounded result.',
+        acceptance: ['The additional result is proven.'],
+        shared: 'none',
+      }),
+    );
+    expect(facts(id).verifier_pass_current).toBe(false);
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
+    ).toBe('verify');
+  });
+
+  it('returns to awaiting approval when an approved planning document changes', async () => {
+    const { id, runId } = await verifiedPlanningEpic();
+    expect(facts(id).verifier_pass_current).toBe(true);
+    expectOk(
+      await h.call('put_document', {
+        item_id: id,
+        name: 'spec.md',
+        kind: 'planning',
+        content_text: '# Changed approved spec',
+        run_id: runId,
+      }),
+    );
+    expect(facts(id).approval_current).toBe(false);
+    expect(facts(id).verifier_pass_current).toBe(false);
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
+    ).toBe('awaiting_approval');
+  });
+});
 
 describe('DKT-258 planning approval records', () => {
   it('uses exact approved version pins without treating an older cohort marker as approval', async () => {

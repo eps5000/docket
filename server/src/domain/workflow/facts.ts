@@ -547,13 +547,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       .get(itemId);
     const approval = planningApprovalFacts(db, itemId);
     const legacyBridge = !approval.has_rows && usesLegacyPlanningBridge(db, itemId);
-    const planning = planningStepsOf(
-      db,
-      item,
-      approval,
-      legacyBridge,
-      !!opts.config?.engineWrites.includes('planning'),
-    );
+    const planning = planningStepsOf(db, item, approval, legacyBridge, true);
     if (approval.has_rows) {
       facts.owner_outcomes_confirmed = approval.owner_outcomes_confirmed;
       facts.planning_set_submitted = approval.planning_set_submitted;
