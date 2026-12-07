@@ -365,6 +365,29 @@ describe('the answer (decision 47)', () => {
       ),
     );
     const newRun = String(newClaim.structured.run_id);
+    const lease = h.server.runtime.db.sqlite
+      .prepare('SELECT lease_expires_at FROM runs WHERE id = ?')
+      .get(epicLead.id) as { lease_expires_at: string };
+    h.server.runtime.db.sqlite
+      .prepare('UPDATE runs SET lease_expires_at = ? WHERE id = ?')
+      .run('2026-11-05T00:00:00.000Z', epicLead.id);
+    expect((await owner('GET', `/api/questions/${questionId}/successor`)).body).toMatchObject({
+      status: 'not_session_bound',
+      candidates: [],
+    });
+    expect(
+      questionOf(
+        expectOk(await h.call('get_item', { id: 'RCP-17', run_id: epicLead.id }, h.a)).structured,
+      ).answer,
+    ).toBeNull();
+    expect(
+      h.server.runtime.db.sqlite
+        .prepare('SELECT read_by_agent_at FROM questions WHERE id = ?')
+        .get(questionId),
+    ).toEqual({ read_by_agent_at: null });
+    h.server.runtime.db.sqlite
+      .prepare('UPDATE runs SET lease_expires_at = ? WHERE id = ?')
+      .run(lease.lease_expires_at, epicLead.id);
     expect((await owner('GET', `/api/questions/${questionId}/successor`)).body).toMatchObject({
       status: 'routed_to_lead',
       note: expect.stringContaining(epicLead.id),

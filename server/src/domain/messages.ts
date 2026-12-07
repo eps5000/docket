@@ -137,9 +137,16 @@ function stillRelatedSession(db: Db, itemId: string, sessionId: string, client: 
 }
 
 /** The recorded taker keeps the answer; a later item claimant never inherits it. */
-function takeoverSuccessor(db: Db, itemId: string, byRunId: string | null): RunRow | null {
+function takeoverSuccessor(
+  db: Db,
+  itemId: string,
+  byRunId: string | null,
+  now: string,
+): RunRow | null {
   if (!byRunId) return null;
-  return relatedLeads(db, itemId).find((run) => run.id === byRunId) ?? null;
+  return (
+    relatedLeads(db, itemId).find((run) => run.id === byRunId && !leaseExpired(run, now)) ?? null
+  );
 }
 
 /** A normal release or end passes an unread answer to the item's current lead. */
@@ -166,7 +173,7 @@ export function questionSuccessorCandidates(
     const takeover = q.answered_at && !q.read_by_agent_at ? recordedTakeover(db, q) : undefined;
     const askingRun = q.run_id ? getRun(db, q.run_id) : undefined;
     const lead = takeover
-      ? takeoverSuccessor(db, q.item_id, takeover.by_run_id)
+      ? takeoverSuccessor(db, q.item_id, takeover.by_run_id, now)
       : askingRun && q.answered_at && !q.read_by_agent_at
         ? endedRunSuccessor(db, askingRun, now)
         : null;
@@ -312,7 +319,7 @@ export function canDeliverAnswer(
   if (!run || run.item_id !== q.item_id) return false;
   const takeover = recordedTakeover(db, q);
   if (takeover) {
-    const successor = takeoverSuccessor(db, q.item_id, takeover.by_run_id);
+    const successor = takeoverSuccessor(db, q.item_id, takeover.by_run_id, now);
     return (
       !!successor &&
       actor.run_id === successor.id &&
