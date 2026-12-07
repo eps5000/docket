@@ -474,6 +474,7 @@ test('DKT-296 scoped owner forms and older questions fit and pass axe in both th
     ],
   } as NeedsYouResponse);
   await open(page);
+  await expect(page.getByRole('link', { name: /1 owner item in other projects/ })).toBeVisible();
   await expect(page.getByText('Older questions · 1')).toBeVisible();
   await expect(page.locator('#needs-you [data-item="GF-1"]')).toBeVisible();
   await expect(page.locator('#needs-you [data-item="GF-25"]')).not.toBeVisible();

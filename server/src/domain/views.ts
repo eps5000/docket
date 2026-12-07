@@ -71,6 +71,7 @@ import {
   type OrcaAuditRecord,
   type WorkCheck,
   type WorkItem,
+  type WorkflowState,
   finishedPartlyText,
   type WorkResponse,
 } from '@docket/shared';
@@ -1913,7 +1914,7 @@ export function createViewsService(
   /** Agent problems agents are still handling: in their grace period, with a lead (decision 37). */
   const handledByAgents = (p: Problem) => p.explanation?.who === 'agent' && !p.reached_you;
 
-  function needsYou(r: ReadContext, scope: Scope): NeedsYouResponse {
+  function needsYou(r: ReadContext, scope: Scope, workflowStates = true): NeedsYouResponse {
     const { s, runs, deferred, shared, all } = problemSet(r, scope);
     const outside =
       scope === 'all'
@@ -2024,15 +2025,24 @@ export function createViewsService(
       planningStates,
       deps.config.liveWindowMs,
     );
-    const otherStates = pageWorkflowStates(
-      r.db,
-      [...(routed.owner_actions ?? []), ...(routed.handled_by_others ?? [])]
-        .map((row) => row.item_id)
-        .filter((id): id is string => !!id && !planningStates.has(id)),
-      r.now,
-      deps.config,
-    );
-    const states = new Map([...planningStates, ...otherStates]);
+    const visibleHandled =
+      scope === 'all'
+        ? routed.handled_by_others
+        : routed.handled_by_others?.filter((row) => !row.item_id || s.items.has(row.item_id));
+    // The digest needs the same owner identities, not page-only workflow
+    // decorations on unrelated handled rows. Planning states above remain
+    // necessary to decide whether an unclaimed epic belongs to the owner.
+    const otherStates = workflowStates
+      ? pageWorkflowStates(
+          r.db,
+          [...(routed.owner_actions ?? []), ...(visibleHandled ?? [])]
+            .map((row) => row.item_id)
+            .filter((id): id is string => !!id && !planningStates.has(id)),
+          r.now,
+          deps.config,
+        )
+      : new Map<string, WorkflowState>();
+    const states = workflowStates ? new Map([...planningStates, ...otherStates]) : new Map();
     const result: NeedsYouResponse = {
       ...view,
       owner_actions: routed.owner_actions?.map((row) => ({
@@ -2041,20 +2051,14 @@ export function createViewsService(
           ? { workflow_state: states.get(row.item_id)! }
           : {}),
       })),
-      handled_by_others: routed.handled_by_others?.map((row) => ({
+      handled_by_others: visibleHandled?.map((row) => ({
         ...row,
         ...(row.item_id && states.has(row.item_id)
           ? { workflow_state: states.get(row.item_id)! }
           : {}),
       })),
     };
-    if (scope === 'all') return result;
-    return {
-      ...result,
-      handled_by_others: result.handled_by_others?.filter(
-        (row) => !row.item_id || s.items.has(row.item_id),
-      ),
-    };
+    return result;
   }
 
   /** The same owner-action router, fed only the named run item and epic. */
@@ -2173,8 +2177,8 @@ export function createViewsService(
       };
     },
 
-    needsYou(r, input) {
-      return needsYou(r, input.scope);
+    needsYou(r, input, options) {
+      return needsYou(r, input.scope, options?.workflowStates !== false);
     },
     ownerActionsForItems,
 

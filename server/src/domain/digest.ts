@@ -473,7 +473,9 @@ export function createDigestService(deps: ServiceDeps): DigestService {
           (row as Digest['runs']['rows'][number]).wait = digestWait(waits.card(run));
       }
 
-      const view = deps.services().views.needsYou(r, { scope: input.project });
+      const view = deps
+        .services()
+        .views.needsYou(r, { scope: input.project }, { workflowStates: false });
       const owner = ownerRows(view, r.now).filter((x) => since === null || keep(x.item_id));
       const problems = problemRows(view).filter(
         (x) => (since === null || keep(x.item_id)) && !(pause && START_WORK_KINDS.has(x.kind)),

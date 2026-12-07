@@ -92,9 +92,9 @@ describe('the Needs you card (decision 38)', () => {
       rationale_md: 'Because of Prototypes for owner review.',
     });
     expect(forYou()).toBe(before + 1);
-    // Scoped: only that project's.
+    // Owner decision cards stay visible across project scopes.
     expect(cardTitles('TST')).toEqual(['Prototypes for owner review']);
-    expect(cardTitles('OTH')).toEqual([]);
+    expect(cardTitles('OTH')).toEqual(['Prototypes for owner review']);
     expect(needs().project_decision_groups).toEqual([]);
   });
 
@@ -208,21 +208,24 @@ describe('records from before decision 38: one grouped card per project', () => 
       ['TST', ['Three', 'Two', 'One']],
     ]);
     expect(groups[1]!.decisions[0]).toEqual({ id: olds[2]!.id, title: 'Three', author: 'claude' });
-    expect(needs('TST').project_decision_groups!.map((g) => g.project)).toEqual(['TST']);
+    expect(needs('TST').project_decision_groups!.map((g) => g.project)).toEqual(['OTH', 'TST']);
 
     ownerWrite((w, s) => s.decisions.confirm(w, { decision_id: olds[0]!.id }));
-    expect(needs('TST').project_decision_groups![0]!.decisions.map((x) => x.title)).toEqual([
-      'Three',
-      'Two',
-    ]);
+    expect(
+      needs('TST')
+        .project_decision_groups!.find((group) => group.project === 'TST')!
+        .decisions.map((row) => row.title),
+    ).toEqual(['Three', 'Two']);
     // Acknowledge all: the group's IDs in one mutation, undone together.
     const all = ownerWrite((w, s) =>
       s.decisions.acknowledge(w, { decision_ids: [olds[1]!.id, olds[2]!.id] }),
     );
-    expect(needs('TST').project_decision_groups).toEqual([]);
+    expect(needs('TST').project_decision_groups!.map((group) => group.project)).toEqual(['OTH']);
     expect(forYou()).toBe(before - 1);
     undo(all.mutation_id);
-    expect(needs('TST').project_decision_groups![0]!.decisions).toHaveLength(2);
+    expect(
+      needs('TST').project_decision_groups!.find((group) => group.project === 'TST')!.decisions,
+    ).toHaveLength(2);
     expect(other.id).toMatch(/^dec_/);
     expect(fresh.id).toMatch(/^dec_/);
   });

@@ -39,6 +39,12 @@ export const test = base.extend<Fixtures>({
           const body = await response.json();
           delete body.owner_actions;
           delete body.handled_by_others;
+          const scope = new URL(route.request().url()).searchParams.get('scope');
+          if (scope && scope !== 'all') {
+            body.for_you_now = body.for_you_now.filter(
+              (row: { project: string }) => row.project === scope,
+            );
+          }
           await route.fulfill({ response, json: body });
         } catch (error) {
           // Navigation or teardown may dispose a background refresh mid-fetch.
