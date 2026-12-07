@@ -180,8 +180,19 @@ async function mergify(r, port, ledger, pr) {
   const combined = statusOf(checks, [r.profile.mergeCheck]);
   if (combined === 'failed')
     return hold('combined_suite_failed', { batchHead: batch.head, checks });
-  if (combined === 'missing')
+  if (combined === 'missing') {
+    const pendingCi = Object.entries(checks).some(
+      ([name, state]) => name !== 'Mergify Merge Queue' && state === 'PENDING',
+    );
+    if (pendingCi) ledger.combinedLastPendingAt = new Date().toISOString();
+    const lastActivity = Math.max(
+      Date.parse(ledger.batchSeenAt ?? '') || 0,
+      Date.parse(ledger.combinedLastPendingAt ?? '') || 0,
+    );
+    if (pendingCi || Date.now() - lastActivity < 2 * 60_000)
+      return wait('combined_check_registering', { batchHead: batch.head, checks });
     return hold('combined_check_missing', { batchHead: batch.head, checks });
+  }
   if (combined === 'pending')
     return wait('combined_suite_pending', { batchHead: batch.head, checks });
   if (

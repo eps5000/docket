@@ -346,6 +346,43 @@ test('failed combined suite, stale queue and changed main hold', async () => {
   );
 });
 
+test('new exact batch waits for full-suite registration during active CI', async () => {
+  const batch = { number: 99, head: B, state: 'OPEN', included: [42], base: 'main' };
+  const baseline = { key: 'eps5000/docket:DKT-284:42:review-1', pushed: true, queued: true };
+  const portFor = (batchChecks) =>
+    fake({
+      remote: async () => A,
+      batch: async () => batch,
+      checks: async (sha) => (sha === B ? batchChecks : { build: 'SUCCESS', e2e: 'SUCCESS' }),
+    }).port;
+  const justCreated = { ...baseline };
+  assert.equal(
+    (await advance(request, portFor({ plan: 'SUCCESS' }), justCreated)).reason,
+    'combined_check_registering',
+  );
+  const older = new Date(Date.now() - 3 * 60_000).toISOString();
+  const active = { ...baseline, batchSeenAt: older };
+  assert.equal(
+    (await advance(request, portFor({ plan: 'SUCCESS', build: 'PENDING' }), active)).reason,
+    'combined_check_registering',
+  );
+  assert.ok(active.combinedLastPendingAt);
+  const recentlyActive = {
+    ...baseline,
+    batchSeenAt: older,
+    combinedLastPendingAt: new Date(Date.now() - 30_000).toISOString(),
+  };
+  assert.equal(
+    (await advance(request, portFor({ plan: 'SUCCESS', build: 'SUCCESS' }), recentlyActive)).reason,
+    'combined_check_registering',
+  );
+  const absent = { ...baseline, batchSeenAt: older };
+  assert.equal(
+    (await advance(request, portFor({ plan: 'SUCCESS', build: 'SUCCESS' }), absent)).reason,
+    'combined_check_missing',
+  );
+});
+
 test('direct profile proves branch tree before merging and resulting main after', async () => {
   const direct = {
     ...request,
