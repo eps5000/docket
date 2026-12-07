@@ -29,7 +29,7 @@ import {
 import type { Db } from '../db/client.js';
 import type { EpicPlanningService, ServiceDeps } from './contracts.js';
 import { activeLead, requireItem, summaryOf, windowsOf, type ItemRow } from './model.js';
-import { lastShapeChange } from './readiness.js';
+import { lastShapeChange, READINESS_PLANNING_CHANGE_SQL } from './readiness.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import { ownerManualStatusMove } from './workflow/transitions.js';
 import { crossEpicTicketLinksForTicket } from './links.js';
@@ -229,19 +229,48 @@ export function planningStepsOf(
         .prepare(`SELECT max(note_event_seq) AS seq FROM readiness_results WHERE note_item_id = ?`)
         .get(epic.id) as { seq: number | null }
     ).seq ?? 0;
-  // The Ready-with-gaps question is how the owner approves an already verified
-  // epic. Its ask and answer do not change what the verifier checked. Ordinary
-  // questions and every withdrawal still require a fresh pass.
+  // Approval-form answers confirm the already checked plan. Ready-with-gaps
+  // questions are also exempt; ordinary questions and withdrawals are not.
   const planningChange = db.sqlite
     .prepare(
-      `SELECT s.last_planning_change_seq AS seq, e.type, d.name AS document_name
+      `SELECT s.last_planning_change_seq AS seq, e.type, d.name AS document_name,
+              CASE WHEN json_valid(q.form) THEN json_extract(q.form, '$.form.kind') ELSE NULL END AS form_kind
        FROM workflow_event_summary s
        LEFT JOIN events e ON e.seq = s.last_planning_change_seq
        LEFT JOIN documents d ON d.id = json_extract(e.data, '$.document_id')
+       LEFT JOIN questions q ON q.id = json_extract(e.data, '$.question_id')
        WHERE s.item_id = ?`,
     )
-    .get(epic.id) as { seq: number; type: string | null; document_name: string | null } | undefined;
-  const planningChangeSeq = planningChange?.seq ?? 0;
+    .get(epic.id) as
+    | { seq: number; type: string | null; document_name: string | null; form_kind: string | null }
+    | undefined;
+  const approvalAnswer =
+    planningChange?.type === 'question.answered' &&
+    ['approve_planning_set', 'confirm_outcomes'].includes(planningChange.form_kind ?? '');
+  // The stored cursor includes approval answers. Only when it points to one,
+  // look behind it for a substantive planning change since this pass. The
+  // item/type/sequence index bounds the fallback to the current epic.
+  const earlierChange = approvalAnswer
+    ? (db.sqlite
+        .prepare(
+          `SELECT max(e.seq) AS seq, e.type, d.name AS document_name
+           FROM events e INDEXED BY events_item_type_seq
+           LEFT JOIN documents d ON d.id = json_extract(e.data, '$.document_id')
+           WHERE e.item_id = ? AND e.type IN ('document.added', 'question.asked', 'question.answered', 'question.withdrawn')
+             AND e.seq > ? AND ${READINESS_PLANNING_CHANGE_SQL}
+             AND NOT (e.type = 'question.answered' AND EXISTS (
+               SELECT 1 FROM questions q WHERE q.id = json_extract(e.data, '$.question_id')
+                 AND CASE WHEN json_valid(q.form) THEN json_extract(q.form, '$.form.kind') ELSE NULL END
+                   IN ('approve_planning_set', 'confirm_outcomes')))`,
+        )
+        .get(epic.id, noteSeq) as {
+        seq: number | null;
+        type: string | null;
+        document_name: string | null;
+      })
+    : null;
+  const effectiveChange = approvalAnswer ? earlierChange : planningChange;
+  const planningChangeSeq = effectiveChange?.seq ?? 0;
   const checker = db.sqlite
     .prepare(
       `SELECT child.item_id, child.is_lead, child.session_id AS checker_session,
@@ -285,7 +314,7 @@ export function planningStepsOf(
       ? `Resolve ${openQuestions} open owner question${openQuestions === 1 ? '' : 's'} before verification.`
       : !breakdownDone
         ? 'Finish the ticket breakdown before verification.'
-        : notReady.length > 0
+        : !enginePlanning && notReady.length > 0
           ? `Move these shaped tickets to Ready, then verify again: ${notReady.map((ticket) => ticket.id).join(', ')}.`
           : !readiness
             ? 'Ask an independent verifier to record a readiness pass for every current ticket and planning document.'
@@ -307,7 +336,7 @@ export function planningStepsOf(
                         .join(', ') || 'a removed ticket'
                     }). Ask an independent verifier to check every current ticket again.`
                   : noteSeq <= planningChangeSeq
-                    ? `Readiness is stale: ${planningChange?.type === 'document.added' ? `${planningChange.document_name ?? 'a planning document'} changed` : 'a planning question changed'} after the pass. Ask an independent verifier to check the current plan again.`
+                    ? `Readiness is stale: ${effectiveChange?.type === 'document.added' ? `${effectiveChange.document_name ?? 'a planning document'} changed` : 'a planning question changed'} after the pass. Ask an independent verifier to check the current plan again.`
                     : 'Ask an independent verifier to check every current ticket and planning document again.';
   const facts = [
     {
@@ -371,7 +400,7 @@ export function planningStepsOf(
           ? `Passed by ${readiness.label} for all ${tickets.length} current tickets`
           : readiness.result === 'gaps'
             ? `Gaps found by ${readiness.label}`
-            : notReady.length
+            : !enginePlanning && notReady.length
               ? `Tickets not Ready: ${notReady.map((t) => t.id).join(', ')}`
               : 'Readiness pass needs an independent verifier and must cover every current ticket and document',
     },
@@ -443,7 +472,9 @@ export function epicPlanningOf(db: Db, row: ItemRow): EpicPlanning | undefined {
       : lead || docs > 0 || !!request
         ? 'planning'
         : 'unplanned';
-  const steps = planningStepsOf(db, row);
+  const approval = planningApprovalFacts(db, row.id);
+  const legacyBridge = !approval.has_rows && usesLegacyPlanningBridge(db, row.id);
+  const steps = planningStepsOf(db, row, approval, legacyBridge, !legacyBridge);
   return {
     state,
     request,

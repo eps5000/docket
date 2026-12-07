@@ -186,7 +186,14 @@ describe('DKT-238 declaration before readiness', () => {
   });
 
   it('holds the owner Planning action until a legacy Ready ticket declares and passes', async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const epic = await create('Epic');
+    expect(
+      h.server.runtime.db.sqlite
+        .prepare('SELECT 1 FROM planning_approval_legacy_epics WHERE epic_id = ?')
+        .get(epic),
+    ).toBeDefined();
     for (const name of ['spec.md', 'plan.md'])
       expectOk(
         await h.call('put_document', {
@@ -197,11 +204,13 @@ describe('DKT-238 declaration before readiness', () => {
         }),
       );
     const child = await create('Task', { epic });
-    // Simulate an old Ready ticket that predates the declaration gate.
-    h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(child);
     expect(readyAction(epic)).toBeUndefined();
     expectOk(await h.call('declare_shared_changes', { id: child, none: true }));
     expect(readyAction(epic)).toBeUndefined();
+    h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'legacy child Ready', args: {} },
+      (w) => h.server.runtime.services.items.setStatus(w, { id: child, status: 'ready' }),
+    );
     const run_id = await verifierOn(epic);
     expectOk(
       await h.call(

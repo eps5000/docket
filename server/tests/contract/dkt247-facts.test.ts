@@ -676,6 +676,8 @@ describe('DKT-247 workflow facts', () => {
     const after = facts(epic);
     expect(after.verifier_pass_current).toBe(true);
     expect(flips(before, after)).toEqual(['verifier_pass_current']);
+    sql().prepare("UPDATE items SET status = 'planning' WHERE id = ?").run(ticket);
+    expect(facts(epic).verifier_pass_current).toBe(false);
   });
 
   it('flips blocker_open for an unresolved blocking link', async () => {
