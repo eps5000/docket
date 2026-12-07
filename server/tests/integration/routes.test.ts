@@ -71,6 +71,8 @@ const B2_ROUTES: readonly RouteId[] = [
   'projects.pickEpic',
   'agents.list',
   'runs.custody',
+  'runs.taskBudget',
+  'runs.budgetStop',
   'search.get',
   // US3 (B9, T094): the packet screen, the deferred follow-up and human review items.
   'review.get',
@@ -290,6 +292,17 @@ const VALID: Record<RouteId, Req> = {
   'projects.pickEpic': { params: { key: 'RCP' } },
   'agents.list': { query: { scope: 'all' } },
   'runs.custody': { params: { id: 'run_example' } },
+  'runs.taskBudget': { params: { runId: 'run_example' } },
+  'runs.budgetStop': {
+    params: { runId: 'run_example' },
+    body: {
+      dispatch_id: 'ctx_example',
+      contract_document_version_id: 'dv_example',
+      observed_at: '2026-12-07T00:00:00.000Z',
+      stop_request_id: 'budget-stop-run_example',
+      stop_latency_ms: 0,
+    },
+  },
   'search.get': { query: { q: 'pantry' } },
   'stream.get': {},
   'review.get': { params: { id: 'RCP-12' }, query: { round: '2' } },

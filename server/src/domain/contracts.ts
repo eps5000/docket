@@ -34,6 +34,7 @@
  * Shared contract file (tasks.md, Slice rules).
  */
 import { notAvailableYet as sharedNotAvailableYet } from '@docket/shared';
+import type { createTaskBudgetStopService } from './task-budget-stop.js';
 import {
   ToolError,
   type ActivityPhase,
@@ -1301,6 +1302,7 @@ export interface Services {
   known: ReturnType<typeof createKnownService>;
   items: ItemsService;
   runs: RunsService;
+  taskBudget: ReturnType<typeof createTaskBudgetStopService>;
   checklist: ChecklistService;
   humanReview: HumanReviewService;
   packets: PacketsService;

@@ -94,6 +94,7 @@ import type { InverseOp, WriteContext } from './write.js';
 import { claimBranchHint } from './project-git.js';
 import { runAdmission } from './run-admission.js';
 import { renderTaskHandoff, taskHandoffOf } from './task-handoff.js';
+import { pilotPairingRecorded, taskDecisionRecorded } from './task-budget-stop.js';
 import {
   LEASE_EXPIRED_SUMMARY,
   checkExit,
@@ -820,10 +821,22 @@ export function createRunsService(deps: ServiceDeps): RunsService {
   /** Check an existing brief before anything is written; returns a function that stores the fields. */
   function recoveryColumns(
     w: WriteContext,
-    item: { id: string; project_key: string },
+    item: ItemRow,
     input: RecoveryFields,
   ): (runId: string) => Record<string, unknown> {
     const task = taskHandoffOf(input.external);
+    const stopped = w.db.sqlite
+      .prepare(
+        `SELECT json_extract(external, '$.docket_budget_stop') AS marker FROM runs
+       WHERE item_id = ? AND json_type(external, '$.docket_budget_stop') IS NOT NULL
+       ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(item.id) as { marker: string } | undefined;
+    if (stopped)
+      throw new ToolError(
+        'conflict',
+        'Re-slice the unfinished outcome into replacement Build tickets with new task IDs and contracts. This budget-stopped ticket cannot run again.',
+      );
     let taskBrief: string | null = null;
     if (task) {
       const document = w.db.sqlite
@@ -861,6 +874,58 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           'Task contract document does not satisfy the versioned task contract. Correct and version the document before dispatch.',
         );
       const contract = parsed.data;
+      if (
+        !['Implementation', 'Bug'].includes(item.type) ||
+        !item.epic_id ||
+        contract.parent_slice !== item.epic_id
+      )
+        throw new ToolError(
+          'validation',
+          'Task dispatch requires an Implementation or Bug Build ticket and its exact parent epic.',
+        );
+      if (
+        contract.budget.policy_decision_id &&
+        !taskDecisionRecorded(
+          w.db,
+          item.id,
+          contract.budget.policy_decision_id,
+          'budget_calibration_pilot',
+          contract.task_class!,
+          {
+            warning_multiplier: contract.budget.warning_multiplier ?? 0.8,
+            hard_multiplier: contract.budget.hard_multiplier ?? 1.5,
+          },
+        )
+      )
+        throw new ToolError(
+          'validation',
+          'The measured budget multiplier needs an active Docket decision on this ticket or epic. Record the pilot result before dispatch.',
+        );
+      // Economy is the default. A trial binds to the frozen document version;
+      // every other tier raise names the measured paired result.
+      if (
+        contract.model_tier !== 'economy' &&
+        (!contract.task_class ||
+          (contract.trial_arm === 'B'
+            ? !pilotPairingRecorded(
+                w.db,
+                item.id,
+                contract.task_class,
+                task.contract_document_version_id,
+              )
+            : !contract.model_escalation_decision_id ||
+              !taskDecisionRecorded(
+                w.db,
+                item.id,
+                contract.model_escalation_decision_id,
+                'model_escalation_pilot',
+                contract.task_class,
+              )))
+      )
+        throw new ToolError(
+          'conflict',
+          'A task contract above the economy tier needs paired model evidence or an arm B pairing for this exact pilot ticket and contract version.',
+        );
       if (contract.task_id !== item.id || !contract.workspace.base_sha)
         throw new ToolError(
           'validation',

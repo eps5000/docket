@@ -318,6 +318,7 @@ export const orchestratorRefSchema = z.object({
   dispatch_id: z.string().nullable(),
   task_id: z.string().nullable(),
   run_id: z.string().nullable(),
+  worker_session_id: z.string().nullable().optional(),
 });
 export type OrchestratorRef = z.infer<typeof orchestratorRefSchema>;
 

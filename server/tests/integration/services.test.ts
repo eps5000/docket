@@ -92,6 +92,7 @@ describe('the service stubs', () => {
         'sharedChanges',
         'subgraph',
         'sync',
+        'taskBudget',
         'undo',
         'updater',
         'usage',
@@ -165,6 +166,7 @@ describe('the service stubs', () => {
       'ownerHandoffEpic',
       'returnToReady',
     ],
+    taskBudget: ['observe', 'stop'],
     checklist: [
       'setPlan',
       'updateStep',
