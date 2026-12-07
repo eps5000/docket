@@ -420,6 +420,38 @@ export function queueStateFromChecks(checkRuns) {
   return 'unknown';
 }
 
+export function selectBatch(pulls, prNumber) {
+  const matches = pulls.flatMap((p) => {
+    if (
+      !['mergify', 'app/mergify'].includes(p.author?.login) ||
+      !/^mergify\/merge-queue\//.test(p.headRefName ?? '')
+    )
+      return [];
+    // A stacked draft names earlier PRs after "stacked on"; only the leading
+    // merged/checking list identifies PRs belonging to this batch.
+    const membership =
+      /^merge queue:\s*(?:merged|checking)\s+(#\d+(?:,\s*#\d+)*)(?=:|\s+on main\b)/i.exec(
+        p.title ?? '',
+      )?.[1];
+    if (!membership) return [];
+    const included = [...membership.matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
+    return included.includes(prNumber) ? [{ p, included }] : [];
+  });
+  if (matches.length > 1) throw new Error('ambiguous_batch');
+  const match = matches[0];
+  if (!match) return null;
+  const { p, included } = match;
+  return {
+    number: p.number,
+    head: p.headRefOid,
+    base: p.baseRefName,
+    state: p.state?.toUpperCase(),
+    included,
+    mergeCommit: p.mergeCommit?.oid,
+    mergedAt: p.mergedAt,
+  };
+}
+
 /** The live adapter makes bounded exact-identity reads, never a repository-wide scan. */
 export function livePort(r) {
   const gh = async (...args) => JSON.parse(await command('gh', args, r.worktree));
@@ -508,25 +540,7 @@ export function livePort(r) {
         '--json',
         'number,title,headRefName,headRefOid,baseRefName,state,mergeCommit,mergedAt,author',
       );
-      const matches = x.filter(
-        (p) =>
-          ['mergify', 'app/mergify'].includes(p.author?.login) &&
-          /^mergify\/merge-queue\//.test(p.headRefName ?? '') &&
-          /^merge queue:/i.test(p.title ?? '') &&
-          new RegExp(`(?:^|[, ])#${r.pr}(?:[, :]|$)`).test(p.title),
-      );
-      if (matches.length > 1) throw new Error('ambiguous_batch');
-      const p = matches[0];
-      if (!p) return null;
-      return {
-        number: p.number,
-        head: p.headRefOid,
-        base: p.baseRefName,
-        state: p.state?.toUpperCase(),
-        included: [...p.title.matchAll(/#(\d+)/g)].map((m) => Number(m[1])),
-        mergeCommit: p.mergeCommit?.oid,
-        mergedAt: p.mergedAt,
-      };
+      return selectBatch(x, r.pr);
     },
     main: async () => {
       const ref = await gh('api', endpoint('git/ref/heads/main'));
