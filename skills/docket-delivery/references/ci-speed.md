@@ -1,7 +1,15 @@
-# Making CI faster, and what it costs
+# Reviewed-head delivery and CI speed
 
-**Read when:** CI is slow or runs too often, you change how CI jobs are split, sharded, cached or batched, or you weigh paid CI capacity.
-**Don't read when:** You only open a PR, wait for its checks or read a failure.
+**Read when:** CI is slow, you change CI capacity or jobs, or this project ships `tools/docket-deliver` for a reviewed head.
+**Don't read when:** You only open or await a PR without a project-owned delivery tool.
+
+## Reviewed-head delivery tool
+
+Read `tools/docket-deliver/README.md` for the request shape and project merge profile. Invoke `node tools/docket-deliver/docket-deliver.mjs reviewed-round.json` with the reviewed branch, exact head, PR and review-round key. The tool owns guarded push, required CI and queue observation, and resulting-main proof; it does not deploy or mark a Docket ticket Done.
+
+Run focused checks before handing over the head. One reviewed round permits one CI-triggering push. A finding gets a fresh fix task and new reviewed round, with fixes batched before the next push. Do not change a submitted head under the same round.
+
+Read the JSON result: `done` confirms the exact merge; `waiting` names the event to await before invoking the same request again; `held` needs investigation and an explicit next action. Missing or failed checks, a changed head, queue uncertainty or absent resulting-main proof never count as success. Keep code-host evidence and Docket status distinct: link the PR and record checks under the project's Workflow, then leave deploy to its authorized owner.
 
 The gate rules in the skill always apply: never skip, weaken or bypass a check, and prove the gate whenever you change CI.
 

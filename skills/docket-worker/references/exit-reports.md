@@ -1,7 +1,17 @@
-# Acceptance, known gaps and exit reports
+# Acceptance, task handoff and exit reports
 
-**Read when:** An acceptance item needs something outside this ticket, your context shows `known gaps`, `finished partly:` or `release held:`, or you leave with work undone.
-**Don't read when:** Every acceptance item is this ticket's own and you finish it all.
+**Read when:** A task contract is in scope, an acceptance item needs another owner, context shows gaps or partial work, or you leave with work undone.
+**Don't read when:** No task contract, gap or partial exit is in scope.
+
+## Versioned task contract
+
+The approved contract bounds the fresh session. Check its document version, parent slice, allowed files and shared-part owner, input and output interface, focused tests, integration owner, named spec sections, branch/base, model and separate input/output/time budgets. `get_context { id, budget: "small" }` gives current Docket state; open only cited sections. A changed contract needs a new version and fresh session. Do not edit a neighboring task's file merely because it shares the parent slice.
+
+Keep the handoff to one screen: contract version; exact branch, base and head; changed files and output interface; focused tests and result; unresolved findings or one stop reason; next action and evidence links. Docket renders these bounded facts. Do not attach a transcript, whole spec or copied Workflow notes.
+
+Measure against the contract budget. Stale or incomplete usage is unknown, never zero. A fresh over-budget result goes through the supervised host stop entrypoint (`tools/docket-task-budget/stop.mjs` where shipped). Stop work and return the partial handoff for re-slicing before model escalation. Leave unmerged changes in verified custody until a successor has the exact head and owner; the stopped run does not silently resume.
+
+After local proof, hand the reviewed head to the project's delivery entrypoint. Give each actionable finding a fresh fix task; batch that round's fixes for one CI-triggering push. The delivery tool's README owns invocation and result states.
 
 ## Before you start
 
@@ -32,4 +42,4 @@ Never remove a human-review item set at Ready. If its step can be done by an age
 
 ## Stopping before the work is done
 
-Push, `report_commit`, release your resources, then `release_lead { reason, exit }`. The item goes back to Ready with your plan and notes kept. Under a producer it waits for the next worker unless you pass `release_story: true`.
+Push, `report_commit`, release your resources, then `release_lead { reason, exit }`. A task-contract budget stop follows the supervised custody path above. The item goes back to Ready with your plan and notes kept. Under a producer it waits for the next worker unless you pass `release_story: true`.
