@@ -29,6 +29,15 @@ const same = (a, b) =>
   a?.contract_document_version_id === b?.contract_document_version_id &&
   sampleKey(a?.sample) === sampleKey(b?.sample) &&
   a?.state === b?.state;
+const liveCustody = (target, worker) =>
+  verifiedCustody(target, worker) &&
+  worker.dispatch?.hostScope?.kind === 'local' &&
+  worker.dispatch?.completedAt === null &&
+  worker.projection?.host?.kind === 'local' &&
+  worker.projection?.liveness?.verdict === 'live' &&
+  worker.observation?.status === 'live' &&
+  worker.observation?.exactWorker === true &&
+  worker.observation?.addressable === true;
 
 export async function runBudgetStop(runId, ports) {
   if (!RUN.test(runId)) return hold('invalid_run');
@@ -51,12 +60,7 @@ export async function runBudgetStop(runId, ports) {
   } catch {
     return hold('orca_unavailable');
   }
-  if (
-    !verifiedCustody(target, worker) ||
-    worker.dispatch?.hostScope?.kind !== 'local' ||
-    worker.projection?.host?.kind !== 'local'
-  )
-    return hold('custody_unknown');
+  if (!liveCustody(target, worker)) return hold('custody_unknown');
   // Re-read both authorities immediately before the irreversible fence.
   let fresh;
   try {
@@ -65,7 +69,7 @@ export async function runBudgetStop(runId, ports) {
   } catch {
     return hold('pre_stop_read_unavailable');
   }
-  if (!same(target, fresh) || !verifiedCustody(fresh, worker)) return hold('pre_stop_changed');
+  if (!same(target, fresh) || !liveCustody(fresh, worker)) return hold('pre_stop_changed');
   const began = ports.clock?.() ?? performance.now();
   let receipt;
   try {

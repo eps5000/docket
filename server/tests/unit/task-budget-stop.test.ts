@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { evaluateTaskBudget } from '../../src/domain/task-budget-stop.js';
+import { evaluateTaskBudget, taskDecisionRecorded } from '../../src/domain/task-budget-stop.js';
 import type { TaskUsageObservation } from '../../src/domain/usage.js';
 import { OWNER_ACTOR, SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { minutes, startDomain, type Domain } from '../us1-helpers.js';
@@ -160,6 +160,22 @@ function attributedSample(runId: string, tokens = 150) {
 }
 
 describe('exact task stop and producer handoff', () => {
+  it('accepts only an active owner policy decision on this ticket or epic', () => {
+    const insert = d.sql.prepare(
+      `INSERT INTO decision_records
+       (id, project_key, scope_kind, scope_id, title, decision_md, authority, author, status, created_at, updated_at)
+       VALUES (?, 'RCP', 'item', 'RCP-17', 'Budget pilot', 'Measured policy', ?, 'test', ?, ?, ?)`,
+    );
+    const now = d.clock.now().toISOString();
+    insert.run('dec_agent', 'agent', 'active', now, now);
+    insert.run('dec_withdrawn', 'owner', 'withdrawn', now, now);
+    insert.run('dec_owner', 'owner', 'active', now, now);
+    expect(taskDecisionRecorded(d.server.runtime.db, 'RCP-17', 'dec_agent')).toBe(false);
+    expect(taskDecisionRecorded(d.server.runtime.db, 'RCP-17', 'dec_withdrawn')).toBe(false);
+    expect(taskDecisionRecorded(d.server.runtime.db, 'RCP-17', 'dec_owner')).toBe(true);
+    expect(taskDecisionRecorded(d.server.runtime.db, 'RCP-12', 'dec_owner')).toBe(false);
+  });
+
   it('records one partial exit with exact counters and producer note, then replays safely', () => {
     const { document } = task();
     const { runId } = claimTask(document);

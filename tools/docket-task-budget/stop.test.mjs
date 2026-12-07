@@ -25,6 +25,7 @@ const worker = (stopped = false) => ({
     runId: 'orca-run',
     hostScope: { kind: 'local' },
     status: stopped ? 'failed' : 'running',
+    completedAt: stopped ? '2026-12-07T00:00:01.000Z' : null,
   },
   projection: {
     id: 'ctx_1',
@@ -32,12 +33,14 @@ const worker = (stopped = false) => ({
     runId: 'orca-run',
     workspace: { id: 'repo::C:/work/dkt-1' },
     host: { kind: 'local' },
+    liveness: { verdict: stopped ? 'not_live' : 'live' },
   },
   worker: {
     dispatchId: 'ctx_1',
     worktreeId: 'repo::C:/work/dkt-1',
     state: stopped ? 'failed' : 'running',
   },
+  observation: { status: stopped ? 'ended' : 'live', exactWorker: true, addressable: !stopped },
 });
 
 test('one exact stop and handoff; replay performs no second command', async () => {
@@ -77,6 +80,19 @@ test('uncertain or changed worker identity never runs a stop command', async () 
     },
   };
   assert.equal((await runBudgetStop('run_1', ports)).state, 'hold');
+  assert.equal(stopCalls, 0);
+});
+
+test('an ended Orca session cannot be reclassified as a budget stop', async () => {
+  let stopCalls = 0;
+  const result = await runBudgetStop('run_1', {
+    readBudget: async () => target(),
+    workerShow: async () => worker(true),
+    workerStop: async () => {
+      stopCalls++;
+    },
+  });
+  assert.equal(result.reason, 'custody_unknown');
   assert.equal(stopCalls, 0);
 });
 

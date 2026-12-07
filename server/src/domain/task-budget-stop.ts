@@ -105,12 +105,13 @@ export interface TaskBudgetSnapshot {
   next_actor: 'producer' | 'worker';
 }
 
-/** An indexed, active decision scoped to this ticket or its epic. */
+/** An indexed, active owner decision scoped to this ticket or its epic. */
 export function taskDecisionRecorded(db: Db, itemId: string, decisionId: string): boolean {
   return !!db.sqlite
     .prepare(
       `SELECT 1 FROM decision_records d JOIN items i ON i.id = ?
-     WHERE d.id = ? AND d.status = 'active' AND d.project_key = i.project_key
+     WHERE d.id = ? AND d.status = 'active' AND d.authority = 'owner'
+       AND d.project_key = i.project_key
        AND ((d.scope_kind = 'item' AND d.scope_id = i.id)
          OR (d.scope_kind = 'epic' AND d.scope_id = i.epic_id))`,
     )
