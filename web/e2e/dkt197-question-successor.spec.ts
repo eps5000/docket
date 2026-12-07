@@ -5,7 +5,7 @@ import { expect, expectAxeClean, test, useSeededContainer } from './fixtures/ind
 
 useSeededContainer();
 
-test('lost asking session: pick, undo, re-pick and one private delivery', async ({
+test('lost asking session: current lead receives one private answer without an owner pick', async ({
   ownerPage: page,
 }) => {
   let asker: McpAgent | null = await connectAgent('claude');
@@ -46,40 +46,34 @@ test('lost asking session: pick, undo, re-pick and one private delivery', async 
       workspace: { path: '/worktrees/recipe-successor', branch: 'successor' },
     });
     expect(claimed.isError, claimed.text).toBe(false);
+    const successorRun = String(claimed.structured.run_id);
 
     const read = await page.request.get(`/api/questions/${questionId}/successor`);
     expect(read.status()).toBe(200);
     const body = await read.text();
     expect(body).not.toContain(askerId);
     expect(body).not.toContain(successorId);
-    expect(JSON.parse(body).status).toBe('lost');
+    expect(JSON.parse(body)).toMatchObject({
+      status: 'routed_to_lead',
+      candidates: [],
+      note: expect.stringContaining(successorRun),
+    });
     await page.reload();
     const banner = page.locator('.answered');
-    await expect(banner).toContainText('Asking session lost');
-    await expect(banner).toContainText('claude');
-    await expectAxeClean(page, 'lost session banner', { include: '.answered' });
-
-    for (let pick = 0; pick < 2; pick++) {
-      await banner.getByRole('button', { name: 'Choose successor' }).click();
-      const dialog = page.getByRole('dialog');
-      await expect(dialog.getByRole('radio', { name: /codex/ })).toBeVisible();
-      await expectAxeClean(page, 'successor dialog', { include: '.dlg' });
-      await dialog.getByRole('radio', { name: /codex/ }).check();
-      await dialog.getByRole('button', { name: /Confirm successor agent/ }).click();
-      await expect(dialog).toHaveCount(0);
-      if (pick === 0) {
-        const toast = page.locator('.toast').filter({ hasText: 'Confirmed successor agent' });
-        await toast.getByRole('button', { name: 'Undo' }).click();
-        await expect(banner.getByRole('button', { name: 'Choose successor' })).toBeVisible();
-      }
-    }
+    await expect(banner).toContainText('Answer available to the successor lead');
+    await expect(banner.getByRole('button', { name: 'Choose successor' })).toHaveCount(0);
+    await expectAxeClean(page, 'automatic successor banner', { include: '.answered' });
     expect((await other.call('get_item', { id: 'RCP-17' })).structured.item).toMatchObject({
       open_question: { answer: null },
     });
-    expect((await successor.call('get_item', { id: 'RCP-17' })).structured.item).toMatchObject({
+    expect(
+      (await successor.call('get_item', { id: 'RCP-17', run_id: successorRun })).structured.item,
+    ).toMatchObject({
       open_question: { answer: expect.stringContaining('In the URL') },
     });
-    expect((await successor.call('get_item', { id: 'RCP-17' })).structured.item).toMatchObject({
+    expect(
+      (await successor.call('get_item', { id: 'RCP-17', run_id: successorRun })).structured.item,
+    ).toMatchObject({
       open_question: null,
     });
   } finally {
