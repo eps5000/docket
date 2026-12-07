@@ -43,6 +43,8 @@ import {
   assertCallerRun,
   callerName,
   getRun,
+  isRunOpen,
+  leaseExpired,
   ms,
   requireItem,
   type RunRow,
@@ -135,9 +137,26 @@ function stillRelatedSession(db: Db, itemId: string, sessionId: string, client: 
 }
 
 /** The recorded taker keeps the answer; a later item claimant never inherits it. */
-function takeoverSuccessor(db: Db, itemId: string, byRunId: string | null): RunRow | null {
+function takeoverSuccessor(
+  db: Db,
+  itemId: string,
+  byRunId: string | null,
+  now: string,
+): RunRow | null {
   if (!byRunId) return null;
-  return relatedLeads(db, itemId).find((run) => run.id === byRunId) ?? null;
+  return (
+    relatedLeads(db, itemId).find((run) => run.id === byRunId && !leaseExpired(run, now)) ?? null
+  );
+}
+
+/** A normal release or end passes an unread answer to the item's current lead. */
+function endedRunSuccessor(db: Db, run: RunRow, now: string): RunRow | null {
+  if (isRunOpen(run.state) && !leaseExpired(run, now)) return null;
+  return (
+    relatedLeads(db, run.item_id).find(
+      (lead) => lead.item_id === run.item_id && lead.id !== run.id && !leaseExpired(lead, now),
+    ) ?? null
+  );
 }
 
 /** Owner read and fresh POST resolution share one question-scoped candidate calculation. */
@@ -145,13 +164,19 @@ export function questionSuccessorCandidates(
   db: Db,
   questionId: string,
   sessions: readonly LiveQuestionSession[],
+  now = new Date().toISOString(),
 ) {
   const q = db.sqlite.prepare('SELECT * FROM questions WHERE id = ?').get(questionId) as
     QuestionRow | undefined;
   if (!q) throw new ToolError('not_found', 'No question with that ID. Reload the item.');
   if (q.run_id || !q.asking_session_id || !q.asking_client) {
     const takeover = q.answered_at && !q.read_by_agent_at ? recordedTakeover(db, q) : undefined;
-    const lead = takeover ? takeoverSuccessor(db, q.item_id, takeover.by_run_id) : null;
+    const askingRun = q.run_id ? getRun(db, q.run_id) : undefined;
+    const lead = takeover
+      ? takeoverSuccessor(db, q.item_id, takeover.by_run_id, now)
+      : askingRun && q.answered_at && !q.read_by_agent_at
+        ? endedRunSuccessor(db, askingRun, now)
+        : null;
     return {
       question: {
         id: q.id,
@@ -162,7 +187,9 @@ export function questionSuccessorCandidates(
       },
       status: lead ? ('routed_to_lead' as const) : ('not_session_bound' as const),
       note: lead
-        ? `Answer routed to the recorded takeover lead ${lead.label || lead.client} on ${lead.item_id} (${lead.id}).`
+        ? takeover
+          ? `Answer routed to the recorded takeover lead ${lead.label || lead.client} on ${lead.item_id} (${lead.id}).`
+          : `Answer available to the successor lead ${lead.label || lead.client} on ${lead.item_id} (${lead.id}).`
         : null,
       candidates: [],
     };
@@ -269,6 +296,7 @@ export function canDeliverAnswer(
       >
     >,
   coordinatorDispatchId?: string,
+  now = new Date().toISOString(),
 ): boolean {
   if (actor.kind !== 'agent') return false;
   const run = q.run_id ? getRun(db, q.run_id) : undefined;
@@ -291,7 +319,7 @@ export function canDeliverAnswer(
   if (!run || run.item_id !== q.item_id) return false;
   const takeover = recordedTakeover(db, q);
   if (takeover) {
-    const successor = takeoverSuccessor(db, q.item_id, takeover.by_run_id);
+    const successor = takeoverSuccessor(db, q.item_id, takeover.by_run_id, now);
     return (
       !!successor &&
       actor.run_id === successor.id &&
@@ -300,7 +328,27 @@ export function canDeliverAnswer(
       actor.session_id === successor.session_id
     );
   }
-  if (
+  if (!isRunOpen(run.state) || leaseExpired(run, now)) {
+    const successor = endedRunSuccessor(db, run, now);
+    if (
+      successor &&
+      actor.run_id === successor.id &&
+      actor.client === successor.client &&
+      !!successor.session_id &&
+      actor.session_id === successor.session_id
+    )
+      return true;
+    // A normally finished run can still collect its answer until another lead claims.
+    if (
+      run.state === 'finished' &&
+      !activeLead(db, q.item_id) &&
+      actor.run_id === run.id &&
+      actor.client === run.client &&
+      !!run.session_id &&
+      actor.session_id === run.session_id
+    )
+      return true;
+  } else if (
     actor.run_id === run.id &&
     actor.client === run.client &&
     !!run.session_id &&
@@ -375,13 +423,13 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       if (r.actor.kind !== 'owner') {
         throw new ToolError('forbidden', 'Only the owner can read successor candidates.');
       }
-      return questionSuccessorCandidates(r.db, questionId, sessions);
+      return questionSuccessorCandidates(r.db, questionId, sessions, r.now);
     },
     resolveQuestionSuccessor(r, questionId, handle, sessions) {
       if (r.actor.kind !== 'owner') {
         throw new ToolError('forbidden', 'Only the owner can choose a successor.');
       }
-      const view = questionSuccessorCandidates(r.db, questionId, sessions);
+      const view = questionSuccessorCandidates(r.db, questionId, sessions, r.now);
       const candidate = view.candidates.find((c) => c.handle === handle);
       const session =
         candidate &&
@@ -872,6 +920,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
                 r.actor,
                 { ...q, item_id: receipt.item_id },
                 receipt.coordinator_dispatch_id,
+                r.now,
               )
             )
               return;
