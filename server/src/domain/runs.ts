@@ -363,7 +363,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       if (Object.hasOwn(input.external, 'docket_task'))
         throw new ToolError(
           'validation',
-          'docket_task is fixed at claim or start; heartbeat cannot replace it.',
+          'docket_task is fixed at claim or start. Omit it from heartbeat; start a fresh task run for changed facts.',
         );
       external = {
         ...(parseJson<Record<string, unknown>>(run.external) ?? {}),
@@ -829,7 +829,9 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       const document = w.db.sqlite
         .prepare(
           `SELECT d.item_id, d.kind, v.path, v.size FROM document_versions v
-         JOIN documents d ON d.id = v.document_id WHERE v.id = ?`,
+         JOIN documents d ON d.id = v.document_id WHERE v.id = ?
+           AND v.version_no = (SELECT max(latest.version_no) FROM document_versions latest
+                               WHERE latest.document_id = d.id)`,
         )
         .get(task.contract_document_version_id) as
         { item_id: string | null; kind: string; path: string; size: number } | undefined;
@@ -841,33 +843,39 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       )
         throw new ToolError(
           'validation',
-          'Task contract must be a bounded versioned document on this item.',
+          'Task contract must name the current bounded document version on this item. Put the current contract document on the ticket and dispatch with its latest document_version_id.',
         );
       let source: unknown;
       try {
         source = JSON.parse(readFileSync(join(deps.config.paths.docs, document.path), 'utf8'));
       } catch {
-        throw new ToolError('validation', 'Task contract document is missing or is not JSON.');
+        throw new ToolError(
+          'validation',
+          'Task contract document is missing or is not JSON. Repair the current ticket document before dispatch.',
+        );
       }
       const parsed = taskContractSchema.safeParse(source);
       if (!parsed.success)
         throw new ToolError(
           'validation',
-          'Task contract document does not satisfy the versioned task contract.',
+          'Task contract document does not satisfy the versioned task contract. Correct and version the document before dispatch.',
         );
       const contract = parsed.data;
       if (contract.task_id !== item.id || !contract.workspace.base_sha)
         throw new ToolError(
           'validation',
-          'Task contract must name this item and an exact base SHA.',
+          'Task contract must name this item and an exact base SHA. Version the corrected contract before dispatch.',
         );
       if (input.brief !== undefined || input.brief_document_version_id !== undefined)
         throw new ToolError(
           'validation',
-          'A task handoff generates its own immutable brief; omit brief and brief_document_version_id.',
+          'A task handoff generates its own immutable brief. Omit brief and brief_document_version_id and dispatch again.',
         );
       if (!w.actor.session_id)
-        throw new ToolError('validation', 'A task dispatch requires a fresh MCP session.');
+        throw new ToolError(
+          'validation',
+          'A task dispatch requires a fresh MCP session. Start a new worker session and dispatch there.',
+        );
       if (
         input.workspace?.branch !== contract.workspace.branch ||
         input.workspace?.base_sha !== contract.workspace.base_sha ||
@@ -875,7 +883,13 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       )
         throw new ToolError(
           'validation',
-          'Task handoff branch and base must match the claimed workspace.',
+          'Task handoff branch and base must match the claimed workspace. Refresh the exact checkout facts and dispatch again.',
+        );
+      const allowed = new Set(contract.allowed_files.map((file) => file.path.toLowerCase()));
+      if (task.changed_files.some((file) => !allowed.has(file.toLowerCase())))
+        throw new ToolError(
+          'validation',
+          'Task handoff changed_files must be in contract.allowed_files. Correct the handoff or version the contract before dispatch.',
         );
       taskBrief = renderTaskHandoff(task, contract);
       const priorSession = w.db.sqlite
@@ -887,7 +901,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       if (priorSession)
         throw new ToolError(
           'conflict',
-          'This MCP session already held a task on this item. Dispatch the next implementation or fix task in a fresh session.',
+          'This MCP session already held a task on this item. Start a fresh session and dispatch the next implementation or fix task there.',
         );
       const reported = w.db.sqlite
         .prepare(
@@ -1432,9 +1446,14 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       if (taskHandoffOf(input.external) && parent.session_id === w.actor.session_id)
         throw new ToolError(
           'validation',
-          'A task child run must start in a fresh MCP session, separate from its lead.',
+          'A task child run must start in a fresh MCP session, separate from its lead. Start a new worker session before dispatch.',
         );
       if (taskHandoffOf(input.external)) {
+        if (taskHandoffOf(parseJson<Record<string, unknown>>(parent.external) ?? undefined))
+          throw new ToolError(
+            'conflict',
+            'The live lead already holds a task on this ticket. Finish or release that task-bound lead before starting a child task.',
+          );
         const activeTask = w.db.sqlite
           .prepare(
             `SELECT id FROM runs WHERE item_id = ? AND is_lead = 0

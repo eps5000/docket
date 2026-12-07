@@ -38,7 +38,7 @@ export function taskHandoffOf(external: Record<string, unknown> | undefined): Ta
   if (!parsed.success) {
     throw new ToolError(
       'validation',
-      'external.docket_task needs exact bounded task handoff facts.',
+      'external.docket_task needs exact bounded task handoff facts. Correct the fields and dispatch again.',
       {
         details: { fields: { 'external.docket_task': 'invalid task handoff' } },
       },
@@ -49,7 +49,10 @@ export function taskHandoffOf(external: Record<string, unknown> | undefined): Ta
     new Set(facts.changed_files.map((path) => path.toLowerCase())).size !==
     facts.changed_files.length
   )
-    throw new ToolError('validation', 'Task handoff changed_files must name each exact file once.');
+    throw new ToolError(
+      'validation',
+      'Task handoff changed_files must name each exact file once. Remove duplicate paths and dispatch again.',
+    );
   return facts;
 }
 
@@ -68,6 +71,9 @@ export function renderTaskHandoff(task: TaskHandoff, contract: TaskContract): st
   ];
   const brief = lines.join('\n');
   if (brief.length > 1800)
-    throw new ToolError('validation', 'Task handoff exceeds one screen (1800 characters).');
+    throw new ToolError(
+      'validation',
+      'Task handoff exceeds one screen (1800 characters). Shorten the handoff or re-slice the task before dispatch.',
+    );
   return brief;
 }

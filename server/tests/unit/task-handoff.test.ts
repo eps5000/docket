@@ -59,16 +59,18 @@ const input = () => ({
 });
 
 let d: Domain;
-beforeEach(() => {
-  d = startDomain();
-  contractVersionId = d.write(d.agent(), (w, s) =>
+const putContract = (value: ReturnType<typeof contract>) =>
+  d.write(d.agent(), (w, s) =>
     s.documents.put(w, {
       item_id: 'RCP-17',
       name: 'task-contract.json',
       kind: 'other',
-      content_text: JSON.stringify(contract()),
+      content_text: JSON.stringify(value),
     }),
   ).document_version_id;
+beforeEach(() => {
+  d = startDomain();
+  contractVersionId = putContract(contract());
 });
 afterEach(async () => {
   await d.cleanup();
@@ -135,56 +137,80 @@ describe('bounded task handoff', () => {
         external: { docket_task: null },
       }),
     ).toThrow('docket_task is fixed');
-    d.fails(
-      actor,
-      (w, s) => s.runs.startRun(w, { parent_run_id: claimed.run_id, ...input() }),
-      'validation',
-    );
     const next = d.agent('codex', { session_id: 'task-session-2' });
-    const child = d.write(next, (w, s) =>
-      s.runs.startRun(w, {
-        parent_run_id: claimed.run_id,
-        ...input(),
-        agent_label: 'fix-worker',
-      }),
-    );
-    expect(
-      d.row<{ session_id: string }>('SELECT session_id FROM runs WHERE id = ?', child.run_id)
-        .session_id,
-    ).toBe('task-session-2');
-    d.fails(
+    const held = d.fails(
       next,
       (w, s) =>
         s.runs.startRun(w, {
           parent_run_id: claimed.run_id,
           ...input(),
-          agent_label: 'again',
+          agent_label: 'fix-worker',
         }),
       'conflict',
+    ); // The lead itself still owns the active task.
+    expect(held.message).toContain('live lead');
+  });
+
+  it('starts one fresh child under a non-task lead, then requires a new session for the successor', () => {
+    const lead = d.agent('codex', { session_id: 'lead-session' });
+    const parent = d.write(lead, (w, s) =>
+      s.runs.claim(w, {
+        id: 'RCP-17',
+        agent_label: 'lead',
+        branch,
+        workspace: { branch, base_sha: base },
+      }),
+    ).run_id;
+    d.fails(
+      lead,
+      (w, s) =>
+        s.runs.startRun(w, {
+          parent_run_id: parent,
+          ...input(),
+        }),
+      'validation',
     );
-    d.write({ ...next, run_id: child.run_id }, (w, s) =>
+    const first = d.agent('codex', { session_id: 'task-session-1' });
+    const child = d.write(first, (w, s) =>
+      s.runs.startRun(w, {
+        parent_run_id: parent,
+        ...input(),
+      }),
+    ).run_id;
+    expect(
+      d.row<{ session_id: string }>('SELECT session_id FROM runs WHERE id = ?', child).session_id,
+    ).toBe('task-session-1');
+    d.fails(
+      d.agent('codex', { session_id: 'task-session-2' }),
+      (w, s) =>
+        s.runs.startRun(w, {
+          parent_run_id: parent,
+          ...input(),
+        }),
+      'conflict',
+    ); // A live child retains custody even with a new session.
+    d.write({ ...first, run_id: child }, (w, s) =>
       s.runs.finish(w, {
-        run_id: child.run_id,
+        run_id: child,
         result: 'finished',
         summary: 'Task complete',
         exit: { outcome: 'complete', left: [] },
       }),
     );
     d.fails(
-      next,
+      first,
       (w, s) =>
         s.runs.startRun(w, {
-          parent_run_id: claimed.run_id,
+          parent_run_id: parent,
           ...input(),
-          agent_label: 'reused-session',
         }),
       'conflict',
-    );
+    ); // A finished task cannot reuse its old session.
     const successor = d.agent('codex', { session_id: 'task-session-3' });
     expect(
       d.write(successor, (w, s) =>
         s.runs.startRun(w, {
-          parent_run_id: claimed.run_id,
+          parent_run_id: parent,
           ...input(),
           agent_label: 'successor',
         }),
@@ -262,5 +288,93 @@ describe('bounded task handoff', () => {
       d.row<{ session_id: string }>('SELECT session_id FROM runs WHERE id = ?', child.run_id)
         .session_id,
     ).toBe('replacement-session');
+  });
+
+  it('refuses a superseded contract document version and accepts the current version', () => {
+    const stale = contractVersionId;
+    contractVersionId = putContract({ ...contract(), version: 3 });
+    const actor = d.agent('codex', { session_id: 'current-contract-session' });
+    const refusal = d.fails(
+      actor,
+      (w, s) =>
+        s.runs.claim(w, {
+          ...input(),
+          external: { docket_task: { ...facts(), contract_document_version_id: stale } },
+        }),
+      'validation',
+    );
+    expect(refusal.message).toContain('current bounded document version');
+    const run = d.write(actor, (w, s) => s.runs.claim(w, input()));
+    expect(run.run_id).toMatch(/^run_/);
+  });
+
+  it('refuses a contract for another task, off-contract files and an over-cap brief', () => {
+    const actor = d.agent('codex', { session_id: 'contract-check-session' });
+    contractVersionId = putContract({
+      ...contract(),
+      task_id: 'RCP-18',
+      allowed_files: contract().allowed_files.map((file) => ({ ...file, owner: 'RCP-18' })),
+    });
+    expect(d.fails(actor, (w, s) => s.runs.claim(w, input()), 'validation').message).toContain(
+      'must name this item',
+    );
+    contractVersionId = putContract({ ...contract(), version: 4 });
+    expect(
+      d.fails(
+        actor,
+        (w, s) =>
+          s.runs.claim(w, {
+            ...input(),
+            external: {
+              docket_task: { ...facts(), changed_files: ['server/src/domain/other.ts'] },
+            },
+          }),
+        'validation',
+      ).message,
+    ).toContain('contract.allowed_files');
+    const extra = Array.from({ length: 59 }, (_, i) => ({
+      path: `server/src/domain/long-task-file-${String(i).padStart(2, '0')}.ts`,
+      part: `file:long-task-${i}`,
+      owner: 'RCP-17',
+    }));
+    contractVersionId = putContract({
+      ...contract(),
+      version: 5,
+      allowed_files: [...contract().allowed_files, ...extra],
+    });
+    expect(d.fails(actor, (w, s) => s.runs.claim(w, input()), 'validation').message).toContain(
+      'one screen',
+    );
+  });
+
+  it('preserves ordinary claim and child-run behavior without docket_task', () => {
+    const actor = d.agent('codex', { session_id: 'legacy-session' });
+    const parent = d.write(actor, (w, s) =>
+      s.runs.claim(w, {
+        id: 'RCP-17',
+        agent_label: 'legacy',
+        brief: 'Existing lead brief',
+        branch,
+        workspace: { branch, base_sha: base },
+      }),
+    ).run_id;
+    const child = d.write({ ...actor, run_id: parent }, (w, s) =>
+      s.runs.startRun(w, {
+        id: 'RCP-17',
+        parent_run_id: parent,
+        agent_label: 'legacy-child',
+        brief: 'Existing child brief',
+      }),
+    ).run_id;
+    expect(
+      d.row<{ session_id: string }>('SELECT session_id FROM runs WHERE id = ?', child).session_id,
+    ).toBe('legacy-session');
+    const row = d.row<{ path: string }>(
+      `SELECT v.path FROM runs r JOIN document_versions v ON v.id = r.brief_document_version_id WHERE r.id = ?`,
+      child,
+    );
+    expect(readFileSync(join(d.server.runtime.config.paths.docs, row.path), 'utf8')).toBe(
+      'Existing child brief',
+    );
   });
 });
