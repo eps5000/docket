@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ownerNeedsYouCount } from '@docket/shared';
 import { OWNER_ACTOR, type WriteContext } from '../../src/domain/write.js';
-import { questionSuccessorCandidates } from '../../src/domain/messages.js';
+import { canDeliverAnswer, questionSuccessorCandidates } from '../../src/domain/messages.js';
 import { routeNeedsYou } from '../../src/domain/needs-you-routing.js';
 import { undoMutation } from '../../src/domain/undo.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
@@ -57,6 +57,73 @@ const getItem = (actor = d.agent('codex', { session_id: sessions()[0]!.session_i
 };
 
 describe('lost no-claim question successor', () => {
+  it('protects recent session activity without a stream for the configured live window', () => {
+    const q = ask();
+    const successor = d.agent('codex', { session_id: 'sess-new-producer' });
+    const run = d.write(successor, (w, s) =>
+      s.runs.claim(w, { id: 'RCP-17', agent_label: 'new producer' }),
+    ).run_id;
+    const bound = d.row<{
+      run_id: null;
+      asked_by: string;
+      asking_session_id: string;
+      asking_client: string;
+    }>('SELECT run_id, asked_by, asking_session_id, asking_client FROM questions WHERE id = ?', q);
+    const actor = { ...successor, run_id: run };
+    const recentlyActive: LiveQuestionSession[] = [
+      {
+        session_id: bound.asking_session_id,
+        client: bound.asking_client,
+        started_at: d.clock.now().toISOString(),
+        last_seen_at: d.clock.now().toISOString(),
+        stream_open: false,
+      },
+    ];
+    const now = d.clock.now().toISOString();
+    expect(questionSuccessorCandidates(d.server.runtime.db, q, recentlyActive, now).status).toBe(
+      'asker_live',
+    );
+    expect(
+      canDeliverAnswer(
+        d.server.runtime.db,
+        actor,
+        { ...bound, item_id: 'RCP-17' },
+        undefined,
+        now,
+        recentlyActive,
+        120_000,
+      ),
+    ).toBe(false);
+    d.clock.advance(120_001);
+    const later = d.clock.now().toISOString();
+    expect(questionSuccessorCandidates(d.server.runtime.db, q, recentlyActive, later).status).toBe(
+      'routed_to_lead',
+    );
+    expect(
+      canDeliverAnswer(
+        d.server.runtime.db,
+        actor,
+        { ...bound, item_id: 'RCP-17' },
+        undefined,
+        later,
+        recentlyActive,
+        120_000,
+      ),
+    ).toBe(true);
+    recentlyActive[0]!.stream_open = true;
+    expect(
+      canDeliverAnswer(
+        d.server.runtime.db,
+        actor,
+        { ...bound, item_id: 'RCP-17' },
+        undefined,
+        later,
+        recentlyActive,
+        120_000,
+      ),
+    ).toBe(false);
+  });
+
   it('lists only live candidates under opaque handles and routes owner work only while actionable', () => {
     const q = ask();
     const empty = questionSuccessorCandidates(d.server.runtime.db, q, []);

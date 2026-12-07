@@ -90,6 +90,7 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
       session_id: session.session_id,
       client: session.client,
       started_at: session.started_at,
+      last_seen_at: session.last_seen_at,
       stream_open: runtime.mcp.hasStream(session.session_id),
     })),
   );

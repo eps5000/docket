@@ -1111,6 +1111,7 @@ export interface LiveQuestionSession {
   session_id: string;
   client: string;
   started_at: string;
+  last_seen_at?: string;
   stream_open: boolean;
 }
 
@@ -1352,4 +1353,5 @@ export interface ServiceDeps {
   clock: () => Date;
   log: (line: string) => void;
   services: () => Services;
+  liveSessions?: () => LiveQuestionSession[];
 }

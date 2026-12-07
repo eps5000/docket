@@ -59,7 +59,7 @@ export function createServices(
   liveSessions: () => LiveQuestionSession[] = () => [],
 ): Services {
   // Late-bound, so a service can call another (e.g. evidence → packets.markStale).
-  const full: ServiceDeps = { ...deps, services: () => services };
+  const full: ServiceDeps = { ...deps, services: () => services, liveSessions };
   const baseViews = createViewsService(full, liveSessions);
   const services: Services = {
     known: createKnownService(full),

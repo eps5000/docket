@@ -360,6 +360,8 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
               },
               undefined,
               r.now,
+              deps.liveSessions?.() ?? [],
+              deps.config.liveWindowMs,
             )
               ? question.answer
               : null,
@@ -375,6 +377,8 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
                 },
                 undefined,
                 r.now,
+                deps.liveSessions?.() ?? [],
+                deps.config.liveWindowMs,
               )
                 ? question.answer_choice
                 : null,
