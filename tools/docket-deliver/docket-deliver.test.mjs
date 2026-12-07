@@ -13,6 +13,7 @@ const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
 const C = 'c'.repeat(40);
 const D = 'd'.repeat(40);
+const MERGED_AT = '2026-12-07T09:04:21Z';
 const request = {
   repo: 'eps5000/docket',
   task: 'DKT-284',
@@ -101,6 +102,7 @@ test('one push, replay, queue, exact batch suite and resulting main', async () =
   merged = true;
   batch.state = 'MERGED';
   batch.mergeCommit = C;
+  batch.mergedAt = MERGED_AT;
   const done = await advance(request, port, ledger);
   assert.equal(done.state, 'done');
   assert.equal(done.evidence.main.sha, C);
@@ -221,7 +223,14 @@ test('dequeue, stale batch and uncertain merged identity hold', async () => {
   );
   const uncertain = fake({
     remote: async () => A,
-    batch: async () => ({ number: 99, head: B, state: 'MERGED', included: [42], base: 'main' }),
+    batch: async () => ({
+      number: 99,
+      head: B,
+      state: 'MERGED',
+      included: [42],
+      base: 'main',
+      mergedAt: MERGED_AT,
+    }),
     pull: async () => ({
       number: 42,
       head: A,
@@ -235,6 +244,21 @@ test('dequeue, stale batch and uncertain merged identity hold', async () => {
     (await advance(request, uncertain.port, { ...ledger })).reason,
     'uncertain_merged_identity',
   );
+  const noMergeTime = fake({
+    remote: async () => A,
+    batch: async () => ({
+      number: 99,
+      head: B,
+      state: 'MERGED',
+      included: [42],
+      base: 'main',
+      mergeCommit: C,
+    }),
+  });
+  assert.equal(
+    (await advance(request, noMergeTime.port, { ...ledger })).reason,
+    'uncertain_batch_merge_time',
+  );
   const mismatch = fake({
     remote: async () => A,
     batch: async () => ({
@@ -244,6 +268,7 @@ test('dequeue, stale batch and uncertain merged identity hold', async () => {
       included: [42],
       base: 'main',
       mergeCommit: C,
+      mergedAt: MERGED_AT,
     }),
     pull: async () => ({
       number: 42,
@@ -327,6 +352,7 @@ test('failed combined suite, stale queue and changed main hold', async () => {
   );
   batch.state = 'MERGED';
   batch.mergeCommit = C;
+  batch.mergedAt = MERGED_AT;
   const changed = fake({
     remote: async () => A,
     batch: async () => batch,
@@ -456,6 +482,7 @@ test('every required batch check gates open and merged batches', async () => {
           included: [42],
           base: 'main',
           mergeCommit: C,
+          mergedAt: batchState === 'MERGED' ? MERGED_AT : null,
         }),
         pull: async () => ({
           number: 42,
@@ -480,6 +507,63 @@ test('every required batch check gates open and merged batches', async () => {
   }
 });
 
+test('merged batch proof uses the latest checks completed before merge', async () => {
+  const mergedAt = '2026-12-07T09:04:21Z';
+  const runs = [
+    ...['build', 'e2e', 'full-suite'].map((name, index) => ({
+      id: index + 1,
+      name,
+      status: 'completed',
+      conclusion: 'success',
+      completed_at: '2026-12-07T09:03:56Z',
+    })),
+    ...['build', 'e2e', 'full-suite'].map((name, index) => ({
+      id: index + 4,
+      name,
+      status: 'completed',
+      conclusion: 'skipped',
+      completed_at: index === 0 ? mergedAt : '2026-12-07T09:04:22Z',
+    })),
+  ];
+  const { port } = fake({
+    remote: async () => A,
+    batch: async () => ({
+      number: 99,
+      head: B,
+      state: 'MERGED',
+      included: [42],
+      base: 'main',
+      mergeCommit: C,
+      mergedAt,
+    }),
+    pull: async () => ({
+      number: 42,
+      head: A,
+      branch: 'work',
+      base: 'main',
+      state: 'MERGED',
+      mergeCommit: B,
+    }),
+    checks: async (sha, before) =>
+      sha === B
+        ? selectChecks(runs, sha, request.repo, before)
+        : { build: 'SUCCESS', e2e: 'SUCCESS' },
+  });
+  const ledger = { key: 'eps5000/docket:DKT-284:42:review-1', pushed: true, queued: true };
+  const outcome = await advance(request, port, ledger);
+  assert.equal(outcome.state, 'done');
+  assert.equal(outcome.evidence.batch.head, B);
+  assert.equal(outcome.evidence.main.sha, C);
+  runs[3].completed_at = '2026-12-07T09:04:20Z';
+  const earlierSkipped = await advance(request, port, {
+    key: 'eps5000/docket:DKT-284:42:review-1',
+    pushed: true,
+    queued: true,
+  });
+  assert.equal(earlierSkipped.reason, 'batch_check_failed');
+  assert.equal(earlierSkipped.evidence.check, 'build');
+});
+
 test('missing or pending required batch checks have an absolute wait limit', async () => {
   const old = new Date(Date.now() - 31 * 60_000).toISOString();
   for (const batchState of ['OPEN', 'MERGED']) {
@@ -500,6 +584,7 @@ test('missing or pending required batch checks have an absolute wait limit', asy
             included: [42],
             base: 'main',
             mergeCommit: C,
+            mergedAt: batchState === 'MERGED' ? MERGED_AT : null,
           }),
           pull: async () => ({
             number: 42,
