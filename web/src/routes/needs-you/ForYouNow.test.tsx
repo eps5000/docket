@@ -69,7 +69,7 @@ it('renders one typed question when the same row appears twice during refresh', 
 
 it('pins planning forms first and collapses questions from ended runs', () => {
   const client = createAppQueryClient();
-  const older = { ...question('older'), item_id: 'GF-25', project: 'GF', run_id: null };
+  const older = { ...question('older'), item_id: 'GF-25', project: 'GF', older: true };
   const outcome = {
     ...question('outcome'),
     item_id: 'GF-1',
@@ -95,4 +95,5 @@ it('pins planning forms first and collapses questions from ended runs', () => {
   const olderGroup = screen.getByText('Older questions · 1').closest('details');
   expect(olderGroup?.open).toBe(false);
   expect(olderGroup?.querySelector('[data-item="GF-25"]')).toBeTruthy();
+  expect(olderGroup?.querySelector('button')?.textContent).toContain('Dismiss');
 });

@@ -187,7 +187,8 @@ describe('GET /api/needs-you', () => {
       needsYouResponse,
       'GET /api/needs-you?scope=DOC',
     );
-    expect(n.for_you_now.map((r) => r.item_id)).toEqual(['DOC-4']);
+    // Owner work remains visible across project scopes; surrounding lists stay scoped.
+    expect(n.for_you_now.map((r) => r.item_id)).toEqual(['RCP-19', 'RCP-12', 'DOC-4']);
     // DKT-60 FR-105: the sample's DOC has Ready work and no Workflow notes.
     expect(n.problems.map((p) => p.id ?? p.item_id)).toEqual([
       expect.stringMatching(/DOC-7/),

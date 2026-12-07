@@ -6,11 +6,14 @@ import { paths } from '../../lib/paths';
 import { AnswerBox } from '../shared/AnswerBox';
 import { QuestionAnswer, RecommendedLine } from '../shared/QuestionAnswer';
 import { HelpLink } from '../../help/HelpLink';
+import { apiClient } from '../../app/queryClient';
+import { useSteer } from '../shared/steer';
 
 const rowKey = (r: ForYouRow) => `${r.kind}:${r.item_id}`;
 const planningForm = (r: ForYouRow) =>
   r.kind === 'question' &&
   (r.form?.form?.kind === 'approve_planning_set' || r.form?.form?.kind === 'confirm_outcomes');
+const olderQuestion = (r: ForYouRow) => r.kind === 'question' && (r.older ?? !r.run_id);
 
 /**
  * For you now · N (UI_SPEC §6.1): packet rows (*Open packet*, and "out of
@@ -27,9 +30,9 @@ export function ForYouNow({ rows }: { rows: readonly ForYouRow[] }) {
     (row, index) => rows.findIndex((candidate) => rowKey(candidate) === rowKey(row)) === index,
   );
   const current = visibleRows
-    .filter((row) => row.kind === 'packet' || row.run_id)
+    .filter((row) => !olderQuestion(row))
     .sort((a, b) => Number(planningForm(b)) - Number(planningForm(a)));
-  const older = visibleRows.filter((row) => row.kind === 'question' && !row.run_id);
+  const older = visibleRows.filter(olderQuestion);
   // Rows present on the first render are not new; later arrivals are (until the next change).
   const keys = visibleRows.map(rowKey);
   const joined = keys.join('|');
@@ -65,7 +68,7 @@ export function ForYouNow({ rows }: { rows: readonly ForYouRow[] }) {
         <details>
           <summary>Older questions · {older.length}</summary>
           {older.map((r) => (
-            <ForYouRowView key={rowKey(r)} row={r} fresh={false} />
+            <ForYouRowView key={rowKey(r)} row={r} fresh={false} older />
           ))}
         </details>
       )}
@@ -73,9 +76,19 @@ export function ForYouNow({ rows }: { rows: readonly ForYouRow[] }) {
   );
 }
 
-function ForYouRowView({ row, fresh }: { row: ForYouRow; fresh: boolean }) {
+function ForYouRowView({
+  row,
+  fresh,
+  older = false,
+}: {
+  row: ForYouRow;
+  fresh: boolean;
+  older?: boolean;
+}) {
   const navigate = useNavigate();
   const [replying, setReplying] = useState(false);
+  const [dismissing, setDismissing] = useState(false);
+  const steer = useSteer(row.item_id);
   const answerRef = useRef<HTMLButtonElement>(null);
   const wasReplying = useRef(false);
   useEffect(() => {
@@ -125,6 +138,22 @@ function ForYouRowView({ row, fresh }: { row: ForYouRow; fresh: boolean }) {
           )}
         </div>
         {form && <RecommendedLine form={form} />}
+        {older && row.kind === 'question' && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={dismissing}
+            onClick={() => {
+              setDismissing(true);
+              void steer(
+                () => apiClient['questions.dismiss']({ params: { id: row.question_id }, body: {} }),
+                `Dismissed older question on ${row.item_id}.`,
+              ).finally(() => setDismissing(false));
+            }}
+          >
+            Dismiss
+          </Button>
+        )}
         {row.kind === 'question' && replying && (
           <>
             <div className="src prewrap">“{row.text}”</div>

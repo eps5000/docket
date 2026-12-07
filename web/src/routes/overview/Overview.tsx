@@ -233,7 +233,7 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
   const forYouRows = data.for_you_now.filter(
     (r) =>
       sources.has(r.kind === 'packet' ? r.packet_id : r.question_id) ||
-      (r.kind === 'question' && !r.run_id),
+      (r.kind === 'question' && (r.older ?? !r.run_id)),
   );
   const projectOf = (a: (typeof actions)[number]) =>
     a.item_id?.split('-')[0] ?? a.target.match(/^\/projects\/([^/]+)/)?.[1] ?? null;

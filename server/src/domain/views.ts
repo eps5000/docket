@@ -427,6 +427,7 @@ interface OpenQuestion {
   id: string;
   item_id: string;
   run_id: string | null;
+  older: number;
   text: string;
   asked_by: string;
   form: string | null;
@@ -439,7 +440,8 @@ function openQuestions(db: Db, itemIds: string[]): Map<string, OpenQuestion> {
   if (itemIds.length === 0) return out;
   for (const q of db.sqlite
     .prepare(
-      `SELECT q.id, q.item_id, CASE WHEN r.state IN ('open', 'needs_input', 'parked') THEN q.run_id ELSE NULL END AS run_id,
+      `SELECT q.id, q.item_id, q.run_id,
+              CASE WHEN q.run_id IS NOT NULL AND (r.id IS NULL OR r.state NOT IN ('open', 'needs_input', 'parked')) THEN 1 ELSE 0 END AS older,
               q.text, q.asked_by, q.form, q.created_at FROM questions q
        LEFT JOIN runs r ON r.id = q.run_id
        WHERE q.answered_at IS NULL AND q.withdrawn_at IS NULL AND q.item_id IN ${placeholders(itemIds.length)}`,
@@ -1751,6 +1753,7 @@ export function createViewsService(
           item_type: item.type,
           question_id: q.id,
           run_id: q.run_id,
+          older: q.older === 1,
           asked_by: q.asked_by,
           text: q.text,
           asked_at: q.created_at,
@@ -1887,7 +1890,9 @@ export function createViewsService(
   const handledByAgents = (p: Problem) => p.explanation?.who === 'agent' && !p.reached_you;
 
   function needsYou(r: ReadContext, scope: Scope): NeedsYouResponse {
-    const { s, runs, deferred, shared, all } = problemSet(r, scope);
+    // Compute the owner route once over all projects. A scoped response filters
+    // only the surrounding work lists after that single scan.
+    const { s, runs, deferred, shared, all } = problemSet(r, 'all');
     const att = attention(s);
     const planning = [...s.items.values()]
       .filter((i) => i.status === 'planning' && i.archived_at === null)
@@ -1899,11 +1904,11 @@ export function createViewsService(
       (x) => x.problem_id === null || open.has(x.problem_id),
     );
     // Decision 38: agents' project-wide decisions wait for the owner's review.
-    const reviews = projectReviews(r.db, scope);
+    const reviews = projectReviews(r.db, 'all');
     // DKT-60 FR-306: tickets added mid-flight and readied by their creator, until acknowledged.
-    const selfReadied = selfReadiedRows(r.db, scope);
+    const selfReadied = selfReadiedRows(r.db, 'all');
     // Pending review moves must be present before computed owner routing runs.
-    const reviewMoves = pendingReviewMoves(r.db, scope);
+    const reviewMoves = pendingReviewMoves(r.db, 'all');
     const view: NeedsYouResponse = {
       for_you_now: forYouRows(r, s, att),
       problems,
@@ -1917,9 +1922,9 @@ export function createViewsService(
       ),
       agent_counts: runCounts(s, runs),
       agents_now: agentsNow(s),
-      agent_file_proposals: pendingProposalCount(r.db, scope),
+      agent_file_proposals: pendingProposalCount(r.db, 'all'),
       // Decision 31: each onboarding ready for review is one card (and counts as for you).
-      onboarding_reviews: readySessions(r.db, scope),
+      onboarding_reviews: readySessions(r.db, 'all'),
       overlaps: shared.overlaps,
       overlaps_handled: shared.overlaps_handled,
       design_reviews: shared.design_reviews,
@@ -1940,7 +1945,7 @@ export function createViewsService(
     const routed = routeNeedsYou(
       view,
       r.db,
-      scope,
+      'all',
       r.now,
       backup ? { last_success_at: backup.last_success_at, error: backup.error } : null,
       liveSessions(),
@@ -1957,33 +1962,56 @@ export function createViewsService(
       deps.config,
     );
     const states = new Map([...planningStates, ...otherStates]);
-    // Owner attention is global even while the surrounding work lists follow
-    // the selected project. Reuse the all-project route so digest and page
-    // report the same identities and ordering.
-    const globalOwnerView = scope === 'all' ? null : needsYou(r, 'all');
-    return {
+    const result: NeedsYouResponse = {
       ...view,
-      ...(globalOwnerView
-        ? {
-            for_you_now: globalOwnerView.for_you_now,
-            project_decisions: globalOwnerView.project_decisions,
-            project_decision_groups: globalOwnerView.project_decision_groups,
-          }
-        : {}),
-      owner_actions:
-        globalOwnerView?.owner_actions ??
-        routed.owner_actions?.map((row) => ({
-          ...row,
-          ...(row.item_id && states.has(row.item_id)
-            ? { workflow_state: states.get(row.item_id)! }
-            : {}),
-        })),
+      owner_actions: routed.owner_actions?.map((row) => ({
+        ...row,
+        ...(row.item_id && states.has(row.item_id)
+          ? { workflow_state: states.get(row.item_id)! }
+          : {}),
+      })),
       handled_by_others: routed.handled_by_others?.map((row) => ({
         ...row,
         ...(row.item_id && states.has(row.item_id)
           ? { workflow_state: states.get(row.item_id)! }
           : {}),
       })),
+    };
+    if (scope === 'all') return result;
+    const inProject = (id: string | null | undefined) =>
+      id === null || id === undefined || s.items.get(id)?.project_key === scope;
+    const problemInProject = (problem: Problem) => {
+      const workflowProject = workflowProblemProject(problem.id);
+      return workflowProject ? workflowProject === scope : inProject(problem.item_id);
+    };
+    const scopedItems = new Map([...s.items].filter(([, item]) => item.project_key === scope));
+    const scopedState = {
+      ...s,
+      items: scopedItems,
+      inScope: (key: string | null | undefined) => key === scope,
+    };
+    const scopedRuns = {
+      open: runs.open.filter((run) => scopedItems.has(run.item_id)),
+      latestLead: new Map([...runs.latestLead].filter(([id]) => scopedItems.has(id))),
+    };
+    return {
+      ...result,
+      problems: result.problems.filter(problemInProject),
+      agent_problems: result.agent_problems?.filter(problemInProject),
+      acknowledged: result.acknowledged?.filter(problemInProject),
+      resolutions: result.resolutions?.filter((row) => inProject(row.item_id)),
+      deferred: result.deferred.filter((row) => inProject(row.item_id)),
+      planning_queue: result.planning_queue.filter((row) => row.project === scope),
+      agent_counts: runCounts(scopedState, scopedRuns),
+      agents_now: agentsNow(scopedState),
+      agent_file_proposals: pendingProposalCount(r.db, scope),
+      onboarding_reviews: result.onboarding_reviews?.filter((row) => row.project === scope),
+      overlaps: result.overlaps?.filter((row) => row.project === scope),
+      design_reviews: result.design_reviews?.filter((row) => row.project === scope),
+      undeclared_holds: result.undeclared_holds?.filter((row) => inProject(row.item.id)),
+      review_moves: result.review_moves?.filter((row) => row.project === scope),
+      self_readied: result.self_readied?.filter((row) => row.project === scope),
+      handled_by_others: result.handled_by_others?.filter((row) => inProject(row.item_id)),
     };
   }
 

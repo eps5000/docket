@@ -182,9 +182,10 @@ function ownerRows(view: NeedsYouResponse, now: string): Digest['owner']['rows']
 /**
  * DKT-60 FR-114: tickets claimed from a recorded producer's session under
  * another label, while that lead is still open. Allowed (an in-process
- * subagent may be a fresh-context implementer), but the owner sees each one.
+ * subagent may be a fresh-context implementer), but custody stays in the
+ * coordinator's findings rather than owner decisions.
  */
-function producerSessionRows(r: ReadContext, project: string): Digest['owner']['rows'] {
+function producerSessionRows(r: ReadContext, project: string): Map<string, string> {
   const rows = r.db.sqlite
     .prepare(
       `SELECT e.item_id, json_extract(e.data, '$.producer_session_epic') AS epic, e.client, e.label
@@ -200,11 +201,12 @@ function producerSessionRows(r: ReadContext, project: string): Digest['owner']['
     client: string | null;
     label: string | null;
   }[];
-  return rows.map((x) => ({
-    kind: 'producer_session',
-    item_id: x.item_id,
-    text: `claimed from ${x.epic ?? 'an epic'}'s producer session${x.label ? ` as ${x.label}` : ''}`,
-  }));
+  return new Map(
+    rows.map((x) => [
+      x.item_id,
+      `claimed from ${x.epic ?? 'an epic'}'s producer session${x.label ? ` as ${x.label}` : ''}`,
+    ]),
+  );
 }
 
 /** Problems an agent can act on: the agents' own, and any whose fix isn't the owner's. */
@@ -426,6 +428,7 @@ export function createDigestService(deps: ServiceDeps): DigestService {
             a.x.id.localeCompare(b.x.id),
         );
 
+      const producerSessions = producerSessionRows(r, input.project);
       const agents = deps.services().views.agents(r, { scope: input.project });
       const runs = agents.rows
         .filter(
@@ -444,6 +447,9 @@ export function createDigestService(deps: ServiceDeps): DigestService {
           resume_ready: x.lead_parked?.resume_ready ?? false,
           waiting: x.lead_parked ? waitingText(x.lead_parked.waiting_on) : null,
           ...(x.producer ? { producer: x.producer } : {}),
+          ...(producerSessions.has(x.item_id)
+            ? { producer_session: producerSessions.get(x.item_id)! }
+            : {}),
           ...(x.activity ? { activity: activityText(x.activity) } : {}),
           ...(x.updated_by ? { updated_by: x.updated_by } : {}),
           ...(x.coordinator_park ? { coordinator_park: x.coordinator_park } : {}),
@@ -468,9 +474,7 @@ export function createDigestService(deps: ServiceDeps): DigestService {
       }
 
       const view = deps.services().views.needsYou(r, { scope: input.project });
-      const owner = [...ownerRows(view, r.now), ...producerSessionRows(r, input.project)].filter(
-        (x) => since === null || keep(x.item_id),
-      );
+      const owner = ownerRows(view, r.now).filter((x) => since === null || keep(x.item_id));
       const problems = problemRows(view).filter(
         (x) => (since === null || keep(x.item_id)) && !(pause && START_WORK_KINDS.has(x.kind)),
       );

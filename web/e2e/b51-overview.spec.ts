@@ -456,7 +456,7 @@ test('DKT-296 scoped owner forms and older questions fit and pass axe in both th
     item_id: 'GF-25',
     title: 'Old GF planning',
     question_id: 'q_old',
-    run_id: null,
+    older: true,
   };
   await mockGet(page, '/api/needs-you', {
     ...emptyNeedsYou,
@@ -477,6 +477,8 @@ test('DKT-296 scoped owner forms and older questions fit and pass axe in both th
   await expect(page.getByText('Older questions · 1')).toBeVisible();
   await expect(page.locator('#needs-you [data-item="GF-1"]')).toBeVisible();
   await expect(page.locator('#needs-you [data-item="GF-25"]')).not.toBeVisible();
+  await page.getByText('Older questions · 1').click();
+  await expect(page.getByRole('button', { name: 'Dismiss' })).toBeVisible();
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await expectNoSidewaysScroll(page);

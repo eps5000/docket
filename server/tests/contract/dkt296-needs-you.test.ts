@@ -91,4 +91,47 @@ it('keeps GF-25 outcome approval above shaped children and in the RCP scoped dig
   };
   expect(digest.owner.total).toBe(page.owner_actions.length);
   expect(digest.owner.rows.some((row) => row.item_id === epic.id)).toBe(true);
+
+  const premature = await h.server.request(`/api/questions/${question_id}/dismiss`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  expect(premature.status).toBe(403);
+
+  // A released asker leaves the question for the owner in Older questions.
+  expectOk(await h.call('release_lead', { id: epic.id, run_id, reason: 'Planning handoff.' }));
+  const olderPage = (await (await h.server.request('/api/needs-you?scope=RCP')).json()) as {
+    for_you_now: { question_id?: string; run_id?: string | null; older?: boolean }[];
+    owner_actions: { sources: string[] }[];
+  };
+  expect(olderPage.for_you_now.find((row) => row.question_id === question_id)).toMatchObject({
+    run_id,
+    older: true,
+  });
+  expect(olderPage.owner_actions.some((row) => row.sources.includes(question_id))).toBe(false);
+  const dismissed = await h.server.request(`/api/questions/${question_id}/dismiss`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  expect(dismissed.status).toBe(200);
+  const mutation = (await dismissed.json()) as { mutation_id: string };
+  expect(
+    sql.prepare('SELECT withdrawn_at, withdrawn_by FROM questions WHERE id = ?').get(question_id),
+  ).toMatchObject({ withdrawn_at: expect.any(String), withdrawn_by: 'owner' });
+  expect(
+    (
+      (await (await h.server.request('/api/needs-you?scope=RCP')).json()) as typeof olderPage
+    ).for_you_now.some((row) => row.question_id === question_id),
+  ).toBe(false);
+  const undone = await h.server.request(`/api/mutations/${mutation.mutation_id}/undo`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  expect(undone.status).toBe(200);
+  expect(
+    sql.prepare('SELECT withdrawn_at FROM questions WHERE id = ?').get(question_id),
+  ).toMatchObject({ withdrawn_at: null });
 });

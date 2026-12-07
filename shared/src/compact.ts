@@ -1293,6 +1293,7 @@ function renderDigest(d: Digest, now: Date): string {
         x.waiting ? `waiting ${clip(x.waiting, 30)}` : null,
         x.label ? clip(x.label, 20) : null,
         x.producer ? `producer ${clip(x.producer, 20)}` : null,
+        x.producer_session ? `producer_session ${clip(x.producer_session, 60)}` : null,
         x.wait ? `waited ${waitedText(x.wait.since, now)}` : null,
         x.wait?.held_by
           ? `held by the owner's decision ${x.wait.held_by.decision_id}: ${clip(x.wait.held_by.title, 40)}`

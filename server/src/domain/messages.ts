@@ -888,7 +888,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         );
       }
       const item = requireItem(w.db, q.item_id);
-      assertCallerRun(w.db, w.actor, w.now);
+      if (w.actor.kind !== 'owner') assertCallerRun(w.db, w.actor, w.now);
       const internal = findInternalRef(input.reason);
       if (internal) {
         throw new ToolError(
@@ -910,6 +910,8 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         );
       }
       const run = q.run_id ? getRun(w.db, q.run_id) : undefined;
+      const ownerDismiss =
+        w.actor.kind === 'owner' && !!run && !['open', 'needs_input', 'parked'].includes(run.state);
       const asker =
         w.actor.kind === 'agent' &&
         !!run &&
@@ -922,14 +924,18 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         (run
           ? namesCoordinator(w.db, item.project_key, run, name)
           : projectCoordinators(w.db, item.project_key).includes(name));
-      if (!asker && !coordinator) {
+      if (!asker && !coordinator && !ownerDismiss) {
         throw new ToolError(
           'forbidden',
-          `Only the run that asked this question, its coordinator or a coordinator registered for ${item.project_key} can withdraw it. To add to it, leave a note.`,
+          `Only the run that asked this question or its coordinator can withdraw an active question. The owner can dismiss a question after its run ends.`,
           { details: { question_id: q.id } },
         );
       }
-      const who = asker ? callerName(w.db, w.actor) : `${name!} (coordinator)`;
+      const who = ownerDismiss
+        ? 'owner'
+        : asker
+          ? callerName(w.db, w.actor)
+          : `${name!} (coordinator)`;
       const reason = input.reason.trim();
       const questionInverse = w.update('questions', q.id, {
         withdrawn_at: w.now,

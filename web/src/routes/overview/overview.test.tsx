@@ -1247,20 +1247,11 @@ describe('computed owner actions', () => {
           target: '/items/GF-1',
           item_id: 'GF-1',
         },
-        {
-          id: 'decision:dcn_gf',
-          kind: 'governance',
-          reason: 'Pending decision',
-          action_text: 'Review GF decision',
-          sources: ['dcn_gf'],
-          target: '/projects/GF/decisions',
-          item_id: null,
-        },
       ],
       project_decisions: [{ ...busy().project_decisions![0]!, id: 'dcn_gf', project: 'GF' }],
     });
     renderAt();
-    expect(await screen.findByText(/2 owner items in other projects/)).toBeTruthy();
+    expect(await screen.findByText(/1 owner item in other projects/)).toBeTruthy();
     expect(screen.getByText(/New project-wide decision by claude/)).toBeTruthy();
   });
   it('shows the engine substatus and next owner in compact owner rows', async () => {

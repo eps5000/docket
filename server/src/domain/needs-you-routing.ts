@@ -326,6 +326,7 @@ export function routeNeedsYou(
 
   for (const row of view.for_you_now) {
     const id = `ticket:${row.item_id}`;
+    if (row.kind === 'question' && row.older) continue;
     if (row.kind === 'packet') {
       if (!row.stale && row.to_verify > 0) {
         addOwner({
@@ -352,7 +353,13 @@ export function routeNeedsYou(
           row.submitted_at,
         );
       }
-    } else if (row.run_id && row.form && row.form.options.length > 0 && !row.settled_by) {
+    } else if (
+      row.run_id &&
+      !row.older &&
+      row.form &&
+      row.form.options.length > 0 &&
+      !row.settled_by
+    ) {
       const options = row.form.options.map((x) => x.label).join(' or ');
       const evidence = decisionEvidence(row.form.details);
       const reservedKind = highRiskKind(row, view, evidence, backup);
@@ -807,18 +814,6 @@ export function routeNeedsYou(
         action_text: `Approve ${row.project} rule ${rule.change} (effect: ${rule.effect}), or send it back.`,
         sources: [row.id],
         target: `/projects/${encodeURIComponent(row.project)}/decisions`,
-        item_id: null,
-      });
-      continue;
-    }
-    if (row.authority === 'agent' && !row.confirmed_at) {
-      addOwner({
-        id: `decision:${row.id}`,
-        kind: 'governance',
-        reason: `Unconfirmed decision ${row.id}`,
-        action_text: `Review ${row.project} decision: ${row.title}. Confirm, withdraw, or acknowledge it.`,
-        sources: [row.id],
-        target: `/projects/${encodeURIComponent(row.project)}/decisions?decision=${encodeURIComponent(row.id)}`,
         item_id: null,
       });
       continue;

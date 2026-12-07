@@ -83,6 +83,33 @@ const question = (item_id = 'DKT-2'): Extract<ForYouRow, { kind: 'question' }> =
 });
 
 describe('DKT-181 computed owner routing', () => {
+  it('keeps relayed history and generic agent decisions out of owner rows', () => {
+    const decision = {
+      id: 'dcn_generic',
+      project: 'GF',
+      scope: { kind: 'project' },
+      authority: 'agent',
+      provenance: 'agent',
+      confirmed_at: null,
+      title: 'Import format',
+      decision_md: 'Use CSV.',
+      created_at: NOW,
+    };
+    const view = {
+      ...empty(),
+      project_decisions: [
+        decision,
+        { ...decision, id: 'dcn_relayed', provenance: 'relayed' },
+        {
+          ...decision,
+          id: 'dcn_rule',
+          decision_md: 'Rule change: use CSV\nEffect: imports use one format',
+        },
+      ] as unknown as NonNullable<NeedsYouResponse['project_decisions']>,
+    };
+    const routed = routeNeedsYou(view, db, 'all', NOW);
+    expect(routed.owner_actions?.map((row) => row.sources[0])).toEqual(['dcn_rule']);
+  });
   it('shows a GF confirm-outcomes form in an RCP scoped page and digest', () => {
     const d = startDomain();
     try {
@@ -131,7 +158,7 @@ describe('DKT-181 computed owner routing', () => {
       ).toBe(true);
       expect(owner.some((r) => r.sources.includes(asked.question_id!))).toBe(true);
       expect(page.project_decisions?.some((r) => r.id === decision.id)).toBe(true);
-      expect(owner.some((r) => r.sources.includes(decision.id))).toBe(true);
+      expect(owner.some((r) => r.sources.includes(decision.id))).toBe(false);
       const digest = d.services.digest.get(d.read(actor), { project: 'RCP' });
       expect(digest.owner.rows.some((r) => r.item_id === epic.id)).toBe(true);
       expect(digest.owner.total).toBe(owner.length);
