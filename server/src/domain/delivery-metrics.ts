@@ -711,6 +711,222 @@ function githubMeasures(db: Db, project: string, start: number, end: number, now
   };
 }
 
+/** A blind packet contains quality evidence only; model, time and usage enter in revealPilot. */
+export interface PilotBlindArm {
+  packet_id: string;
+  contract_version: string;
+  starting_sha: string;
+  acceptance_sha: string;
+  fixtures_sha: string;
+  required_checks: 'pass' | 'fail' | 'unknown';
+  premerge_journey: 'pass' | 'fail' | 'unknown';
+  correctness: number | null; // Independent judge's 1–5 assessment.
+  maintainability: number | null;
+  issues: {
+    kind: 'integration' | 'review';
+    severity: 'high' | 'medium' | 'low';
+    attribution: 'task_boundary' | 'interface' | 'handoff' | 'other' | 'unknown';
+    corrected: boolean;
+  }[];
+}
+
+type PilotCounts = { high: number; medium: number; low: number };
+type PilotBoundary = Record<PilotBlindArm['issues'][number]['attribution'], number>;
+type BlindPacketScore = {
+  packet_id: string;
+  quality: 'pass' | 'fail' | 'unknown';
+  score: number | null;
+  integration: PilotCounts;
+  review: PilotCounts;
+  boundary: PilotBoundary;
+};
+export type BlindPilotResult = {
+  state: 'winner' | 'tie' | 'inconclusive';
+  reason: string;
+  winner_packet_id: string | null;
+  packets: BlindPacketScore[];
+};
+
+export function scoreBlindPilot(arms: readonly PilotBlindArm[]): BlindPilotResult {
+  const packets = arms.map((arm): BlindPacketScore => {
+    const count = (kind: 'integration' | 'review'): PilotCounts => ({
+      high: arm.issues.filter((i) => i.kind === kind && i.severity === 'high').length,
+      medium: arm.issues.filter((i) => i.kind === kind && i.severity === 'medium').length,
+      low: arm.issues.filter((i) => i.kind === kind && i.severity === 'low').length,
+    });
+    const boundary: PilotBoundary = {
+      task_boundary: 0,
+      interface: 0,
+      handoff: 0,
+      other: 0,
+      unknown: 0,
+    };
+    for (const issue of arm.issues) boundary[issue.attribution]++;
+    const scored = [arm.correctness, arm.maintainability].every(
+      (n) => n !== null && Number.isInteger(n) && n >= 1 && n <= 5,
+    );
+    const quality =
+      arm.required_checks === 'fail' ||
+      arm.premerge_journey === 'fail' ||
+      arm.issues.some((i) => i.severity === 'high' && !i.corrected)
+        ? 'fail'
+        : arm.required_checks === 'unknown' || arm.premerge_journey === 'unknown' || !scored
+          ? 'unknown'
+          : 'pass';
+    const severity = { high: 8, medium: 3, low: 1 };
+    const penalty = arm.issues.reduce((n, i) => n + severity[i.severity], 0);
+    return {
+      packet_id: arm.packet_id,
+      quality,
+      score: scored ? arm.correctness! * 2 + arm.maintainability! - penalty : null,
+      integration: count('integration'),
+      review: count('review'),
+      boundary,
+    };
+  });
+  const result = (
+    state: BlindPilotResult['state'],
+    reason: string,
+    winner_packet_id: string | null = null,
+  ): BlindPilotResult => ({ state, reason, winner_packet_id, packets });
+  if (
+    arms.length !== 2 ||
+    !arms[0]!.packet_id ||
+    !arms[1]!.packet_id ||
+    arms[0]!.packet_id === arms[1]!.packet_id
+  )
+    return result('inconclusive', 'Two distinct anonymous packets are required');
+  if (
+    ['contract_version', 'starting_sha', 'acceptance_sha', 'fixtures_sha'].some(
+      (key) =>
+        !arms[0]![key as keyof PilotBlindArm] ||
+        arms[0]![key as keyof PilotBlindArm] !== arms[1]![key as keyof PilotBlindArm],
+    )
+  )
+    return result('inconclusive', 'Arms do not share frozen inputs');
+  if (packets.some((p) => p.quality === 'unknown'))
+    return result('inconclusive', 'Blind quality evidence incomplete');
+  const passed = packets.filter((p) => p.quality === 'pass');
+  if (passed.length === 0) return result('inconclusive', 'Neither arm passes the quality gate');
+  if (passed.length === 1)
+    return result('winner', 'Only one arm passes the quality gate', passed[0]!.packet_id);
+  const difference = passed[0]!.score! - passed[1]!.score!;
+  if (Math.abs(difference) <= 1) return result('tie', 'Blind quality materially tied');
+  return result(
+    'winner',
+    'Blind quality score',
+    (difference > 0 ? passed[0] : passed[1])!.packet_id,
+  );
+}
+
+export interface PilotRevealArm {
+  packet_id: string;
+  model: string;
+  elapsed_ms: number | null;
+  usage: { state: 'complete' | 'unavailable'; tokens: number | null };
+}
+
+/** Selection follows a recorded blind result; unavailable usage never wins a cost tie or target. */
+export function revealPilot(blind: BlindPilotResult, arms: readonly PilotRevealArm[]) {
+  const valid =
+    arms.length === 2 &&
+    arms.every((a) => blind.packets.some((p) => p.packet_id === a.packet_id)) &&
+    new Set(arms.map((a) => a.packet_id)).size === 2;
+  const usage_target =
+    valid &&
+    arms.every(
+      (a) =>
+        a.usage.state === 'complete' && a.usage.tokens !== null && Number.isFinite(a.usage.tokens),
+    )
+      ? 'measurable'
+      : 'unverifiable';
+  const result = (winner_packet_id: string | null, basis: string) => ({
+    winner_packet_id,
+    basis,
+    usage_target,
+  });
+  if (!valid || blind.state === 'inconclusive') return result(null, 'blind_quality_inconclusive');
+  if (blind.state === 'winner') return result(blind.winner_packet_id, 'blind_quality');
+  if (arms.some((a) => a.elapsed_ms === null || !Number.isFinite(a.elapsed_ms) || a.elapsed_ms < 0))
+    return result(null, 'insufficient_time');
+  if (arms[0]!.elapsed_ms !== arms[1]!.elapsed_ms)
+    return result(
+      (arms[0]!.elapsed_ms! < arms[1]!.elapsed_ms! ? arms[0] : arms[1])!.packet_id,
+      'elapsed_time',
+    );
+  if (usage_target !== 'measurable') return result(null, 'insufficient_coverage');
+  if (arms[0]!.usage.tokens !== arms[1]!.usage.tokens)
+    return result(
+      (arms[0]!.usage.tokens! < arms[1]!.usage.tokens! ? arms[0] : arms[1])!.packet_id,
+      'complete_usage',
+    );
+  return result(null, 'equal');
+}
+
+export interface PilotCohort {
+  first_claim_to_last_done_hours: number | null;
+  release_wait_hours: number | null;
+  coordinator_hours: number | null;
+  usage: {
+    week: string;
+    source: 'complete' | 'unavailable';
+    epic: UsageTokens | null;
+    whole_week: UsageTokens | null;
+    turns: number | null;
+  };
+  ci: {
+    passed: number | null;
+    failed: number | null;
+    canceled: number | null;
+    skipped: number | null;
+  };
+  completeness: { required_journeys: 'pass' | 'fail' | 'unknown'; source_gaps: string[] };
+}
+
+const allTokens = (tokens: UsageTokens) =>
+  tokens.fresh_input + tokens.cached_input + tokens.cache_write + tokens.output;
+
+/** Source gaps make an efficiency target unverifiable, even when observed values look favorable. */
+export function comparePilotCohorts(baseline: PilotCohort, pilot: PilotCohort) {
+  const week = pilot.usage;
+  const share =
+    week.source === 'complete' &&
+    week.epic &&
+    week.whole_week &&
+    allTokens(week.whole_week) > 0 &&
+    allTokens(week.epic) <= allTokens(week.whole_week)
+      ? allTokens(week.epic) / allTokens(week.whole_week)
+      : null;
+  const complete =
+    pilot.completeness.required_journeys === 'pass' && pilot.completeness.source_gaps.length === 0;
+  return {
+    baseline,
+    pilot,
+    weekly_share: share,
+    time_target:
+      !complete || pilot.first_claim_to_last_done_hours === null
+        ? 'unverifiable'
+        : pilot.first_claim_to_last_done_hours <= 18
+          ? 'pass'
+          : 'fail',
+    usage_target: !complete || share === null ? 'unverifiable' : share <= 0.15 ? 'pass' : 'fail',
+  };
+}
+
+/** The losing arm is never merged, so its post-merge result cannot be a measured zero. */
+export function postMergeOutcomes(
+  packetIds: readonly [string, string],
+  winnerPacketId: string,
+  winnerJourney: 'pass' | 'fail' | 'unknown',
+) {
+  if (new Set(packetIds).size !== 2 || !packetIds.includes(winnerPacketId))
+    throw new Error('Winner must identify one of two distinct pilot packets');
+  return packetIds.map((packet_id) => ({
+    packet_id,
+    journey: packet_id === winnerPacketId ? winnerJourney : ('not_observed' as const),
+  }));
+}
+
 export function createDeliveryService(deps: ServiceDeps) {
   return {
     get(read: ReadContext, query: RouteQuery<'delivery.get'>): DeliveryResponse {
