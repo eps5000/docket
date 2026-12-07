@@ -457,19 +457,24 @@ function openQuestions(db: Db, itemIds: string[]): Map<string, OpenQuestion> {
 /** Open runs (any), and each item's latest lead run, for the items in scope. */
 function scopeRuns(s: Scoped) {
   const sql = s.db.sqlite;
-  const open = (
-    sql.prepare(`SELECT * FROM runs WHERE state IN ${OPEN_STORED_SQL}`).all() as RunRow[]
-  ).filter((r) => s.items.has(r.item_id));
+  const ids = [...s.items.keys()];
+  if (ids.length === 0) return { open: [] as RunRow[], latestLead: new Map<string, RunRow>() };
+  const wanted = JSON.stringify(ids);
+  const open = sql
+    .prepare(
+      `SELECT * FROM runs WHERE item_id IN (SELECT value FROM json_each(?)) AND state IN ${OPEN_STORED_SQL}`,
+    )
+    .all(wanted) as RunRow[];
   // The latest lead run per item (the failed-run Problem looks at it).
   const latestLead = new Map<string, RunRow>();
   for (const r of sql
     .prepare(
-      `SELECT r.* FROM runs r WHERE r.is_lead = 1 AND r.created_at = (
+      `SELECT r.* FROM runs r WHERE r.item_id IN (SELECT value FROM json_each(?))
+         AND r.is_lead = 1 AND r.created_at = (
          SELECT max(r2.created_at) FROM runs r2 WHERE r2.item_id = r.item_id AND r2.is_lead = 1)`,
     )
-    .all() as RunRow[]) {
-    if (s.items.has(r.item_id)) latestLead.set(r.item_id, r);
-  }
+    .all(wanted) as RunRow[])
+    latestLead.set(r.item_id, r);
   return { open, latestLead };
 }
 
@@ -1613,6 +1618,25 @@ function healthOf(r: ReadContext, deps: ServiceDeps): BootstrapResponse['health'
 
 // ---- The service ----
 
+// Seek open owner sources before reading their items by primary key. The
+// indexed Planning branch admits only unclaimed epics, never shaped children.
+export const CROSS_PROJECT_OWNER_CANDIDATES_SQL = `WITH candidates(item_id) AS (
+  SELECT item_id FROM questions INDEXED BY questions_one_open
+    WHERE answered_at IS NULL AND withdrawn_at IS NULL
+  UNION SELECT item_id FROM packets INDEXED BY packets_one_open WHERE state = 'open'
+  UNION SELECT item_id FROM design_reviews INDEXED BY design_reviews_open_item WHERE state = 'open'
+  UNION SELECT item_id FROM review_moves INDEXED BY review_moves_state WHERE state = 'pending'
+  UNION SELECT item_id FROM resolutions INDEXED BY resolutions_open WHERE state = 'open'
+  UNION SELECT i.id FROM projects p JOIN items i INDEXED BY items_project_status
+    ON i.project_key = p.key AND i.status = 'planning'
+    WHERE p.deleted_at IS NULL AND p.key <> ? AND i.type = 'Epic'
+      AND NOT EXISTS (SELECT 1 FROM runs r INDEXED BY runs_item
+        WHERE r.item_id = i.id AND r.is_lead = 1)
+)
+SELECT i.* FROM candidates c JOIN items i ON i.id = c.item_id
+  JOIN projects p ON p.key = i.project_key
+  WHERE i.project_key <> ? AND i.archived_at IS NULL AND p.deleted_at IS NULL`;
+
 export function createViewsService(
   deps: ServiceDeps,
   liveSessions: () => LiveQuestionSession[] = () => [],
@@ -1890,9 +1914,24 @@ export function createViewsService(
   const handledByAgents = (p: Problem) => p.explanation?.who === 'agent' && !p.reached_you;
 
   function needsYou(r: ReadContext, scope: Scope): NeedsYouResponse {
-    // Compute the owner route once over all projects. A scoped response filters
-    // only the surrounding work lists after that single scan.
-    const { s, runs, deferred, shared, all } = problemSet(r, 'all');
+    const { s, runs, deferred, shared, all } = problemSet(r, scope);
+    const outside =
+      scope === 'all'
+        ? { items: new Map<string, ItemRow>(), rows: [] as ItemRow[] }
+        : (() => {
+            const rows = r.db.sqlite
+              .prepare(CROSS_PROJECT_OWNER_CANDIDATES_SQL)
+              .all(scope, scope) as ItemRow[];
+            return { items: new Map(rows.map((row) => [row.id, row])), rows };
+          })();
+    const outsideForYou = outside.rows.length
+      ? forYouRows(
+          r,
+          { db: r.db, items: outside.items },
+          attention({ db: r.db, items: outside.items }),
+        )
+      : [];
+    const outsideIds = outside.rows.map((row) => row.id);
     const att = attention(s);
     const planning = [...s.items.values()]
       .filter((i) => i.status === 'planning' && i.archived_at === null)
@@ -1906,11 +1945,17 @@ export function createViewsService(
     // Decision 38: agents' project-wide decisions wait for the owner's review.
     const reviews = projectReviews(r.db, 'all');
     // DKT-60 FR-306: tickets added mid-flight and readied by their creator, until acknowledged.
-    const selfReadied = selfReadiedRows(r.db, 'all');
+    const selfReadied = selfReadiedRows(r.db, scope);
     // Pending review moves must be present before computed owner routing runs.
     const reviewMoves = pendingReviewMoves(r.db, 'all');
+    const forYou = [...forYouRows(r, s, att), ...outsideForYou].sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'packet' ? -1 : 1;
+      return (a.kind === 'packet' ? a.submitted_at : a.asked_at).localeCompare(
+        b.kind === 'packet' ? b.submitted_at : b.asked_at,
+      );
+    });
     const view: NeedsYouResponse = {
-      for_you_now: forYouRows(r, s, att),
+      for_you_now: forYou,
       problems,
       agent_problems: all.filter((p) => !p.acknowledged && handledByAgents(p)),
       acknowledged: all.filter((p) => p.acknowledged),
@@ -1922,7 +1967,7 @@ export function createViewsService(
       ),
       agent_counts: runCounts(s, runs),
       agents_now: agentsNow(s),
-      agent_file_proposals: pendingProposalCount(r.db, 'all'),
+      agent_file_proposals: pendingProposalCount(r.db, scope),
       // Decision 31: each onboarding ready for review is one card (and counts as for you).
       onboarding_reviews: readySessions(r.db, 'all'),
       overlaps: shared.overlaps,
@@ -1935,15 +1980,41 @@ export function createViewsService(
       ...(reviewMoves.length > 0 ? { review_moves: reviewMoves } : {}),
       ...(selfReadied.length > 0 ? { self_readied: selfReadied } : {}),
     };
+    if (outsideIds.length) {
+      view.design_reviews = [
+        ...(view.design_reviews ?? []),
+        ...outsideIds
+          .flatMap((id) => itemDesignReviews(r.db, id))
+          .filter((row) => row.state === 'open'),
+      ];
+      view.resolutions = [
+        ...(view.resolutions ?? []),
+        ...openResolutions(r.db, new Set(outsideIds)),
+      ];
+    }
     const backup = backupTroubleOf(r);
+    const outsidePlanning = outside.rows.filter((row) => row.status === 'planning');
     const planningStates = pageWorkflowStates(
       r.db,
-      view.planning_queue.map((row) => row.id),
+      [...view.planning_queue.map((row) => row.id), ...outsidePlanning.map((row) => row.id)],
       r.now,
       deps.config,
     );
+    const routeView =
+      outsidePlanning.length > 0
+        ? {
+            ...view,
+            planning_queue: [
+              ...view.planning_queue,
+              ...summarize(
+                { db: r.db, windows: s.windows, now: s.now, index: s.index },
+                outsidePlanning,
+              ),
+            ],
+          }
+        : view;
     const routed = routeNeedsYou(
-      view,
+      routeView,
       r.db,
       'all',
       r.now,
@@ -1978,40 +2049,11 @@ export function createViewsService(
       })),
     };
     if (scope === 'all') return result;
-    const inProject = (id: string | null | undefined) =>
-      id === null || id === undefined || s.items.get(id)?.project_key === scope;
-    const problemInProject = (problem: Problem) => {
-      const workflowProject = workflowProblemProject(problem.id);
-      return workflowProject ? workflowProject === scope : inProject(problem.item_id);
-    };
-    const scopedItems = new Map([...s.items].filter(([, item]) => item.project_key === scope));
-    const scopedState = {
-      ...s,
-      items: scopedItems,
-      inScope: (key: string | null | undefined) => key === scope,
-    };
-    const scopedRuns = {
-      open: runs.open.filter((run) => scopedItems.has(run.item_id)),
-      latestLead: new Map([...runs.latestLead].filter(([id]) => scopedItems.has(id))),
-    };
     return {
       ...result,
-      problems: result.problems.filter(problemInProject),
-      agent_problems: result.agent_problems?.filter(problemInProject),
-      acknowledged: result.acknowledged?.filter(problemInProject),
-      resolutions: result.resolutions?.filter((row) => inProject(row.item_id)),
-      deferred: result.deferred.filter((row) => inProject(row.item_id)),
-      planning_queue: result.planning_queue.filter((row) => row.project === scope),
-      agent_counts: runCounts(scopedState, scopedRuns),
-      agents_now: agentsNow(scopedState),
-      agent_file_proposals: pendingProposalCount(r.db, scope),
-      onboarding_reviews: result.onboarding_reviews?.filter((row) => row.project === scope),
-      overlaps: result.overlaps?.filter((row) => row.project === scope),
-      design_reviews: result.design_reviews?.filter((row) => row.project === scope),
-      undeclared_holds: result.undeclared_holds?.filter((row) => inProject(row.item.id)),
-      review_moves: result.review_moves?.filter((row) => row.project === scope),
-      self_readied: result.self_readied?.filter((row) => row.project === scope),
-      handled_by_others: result.handled_by_others?.filter((row) => inProject(row.item_id)),
+      handled_by_others: result.handled_by_others?.filter(
+        (row) => !row.item_id || s.items.has(row.item_id),
+      ),
     };
   }
 

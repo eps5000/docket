@@ -1,10 +1,56 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { CROSS_PROJECT_OWNER_CANDIDATES_SQL } from '../../src/domain/views.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness | undefined;
 afterEach(async () => {
   await h?.close();
   h = undefined;
+});
+
+it('seeks cross-project owner candidates without full item, event or run scans', async () => {
+  h = await startHarness();
+  const sql = h.server.runtime.db.sqlite;
+  const plan = sql
+    .prepare(`EXPLAIN QUERY PLAN ${CROSS_PROJECT_OWNER_CANDIDATES_SQL}`)
+    .all('RCP', 'RCP') as { detail: string }[];
+  expect(plan.some((row) => row.detail.includes('questions_one_open'))).toBe(true);
+  expect(plan.some((row) => row.detail.includes('items_project_status'))).toBe(true);
+  expect(plan.some((row) => row.detail.includes('runs_item'))).toBe(true);
+  expect(
+    plan.filter((row) => /\bSCAN (?:items|events|runs|i|e|r)\b(?! USING INDEX)/i.test(row.detail)),
+  ).toEqual([]);
+  const prepared: string[] = [];
+  const original = sql.prepare.bind(sql);
+  const spy = vi.spyOn(sql, 'prepare').mockImplementation((source: string) => {
+    prepared.push(source);
+    return original(source);
+  });
+  try {
+    expect((await h.server.request('/api/needs-you?scope=RCP')).status).toBe(200);
+    expectOk(await h.call('get_digest', { project: 'RCP' }));
+  } finally {
+    spy.mockRestore();
+  }
+  expect(prepared.some((source) => source.includes('WITH candidates(item_id)'))).toBe(true);
+  const latestLeadSql = prepared.find((source) =>
+    source.includes('SELECT r.* FROM runs r WHERE r.item_id IN'),
+  );
+  expect(latestLeadSql).toBeDefined();
+  const leadPlan = sql
+    .prepare(`EXPLAIN QUERY PLAN ${latestLeadSql}`)
+    .all(JSON.stringify(['RCP-1'])) as { detail: string }[];
+  expect(leadPlan.some((row) => row.detail.includes('runs_item'))).toBe(true);
+  expect(leadPlan.filter((row) => /\bSCAN (?:runs|r)\b(?! USING INDEX)/i.test(row.detail))).toEqual(
+    [],
+  );
+  expect(
+    prepared.filter((source) =>
+      /^SELECT i\.\* FROM items i JOIN projects p ON p\.key = i\.project_key WHERE p\.deleted_at IS NULL\s*$/i.test(
+        source,
+      ),
+    ),
+  ).toEqual([]);
 });
 
 it('keeps GF-25 outcome approval above shaped children and in the RCP scoped digest', async () => {
