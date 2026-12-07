@@ -1600,6 +1600,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           successor_reviewed_at: openQuestion.successor_reviewed_at,
         },
         input.coordinator_dispatch_id,
+        now,
       );
     // The owner may revisit the answer they wrote. Only the authenticated
     // asking agent can receive and consume its one-time delivery receipt.

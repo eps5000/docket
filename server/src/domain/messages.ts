@@ -44,6 +44,7 @@ import {
   callerName,
   getRun,
   isRunOpen,
+  leaseExpired,
   ms,
   requireItem,
   type RunRow,
@@ -142,11 +143,11 @@ function takeoverSuccessor(db: Db, itemId: string, byRunId: string | null): RunR
 }
 
 /** A normal release or end passes an unread answer to the item's current lead. */
-function endedRunSuccessor(db: Db, run: RunRow): RunRow | null {
-  if (isRunOpen(run.state)) return null;
+function endedRunSuccessor(db: Db, run: RunRow, now: string): RunRow | null {
+  if (isRunOpen(run.state) && !leaseExpired(run, now)) return null;
   return (
     relatedLeads(db, run.item_id).find(
-      (lead) => lead.item_id === run.item_id && lead.id !== run.id,
+      (lead) => lead.item_id === run.item_id && lead.id !== run.id && !leaseExpired(lead, now),
     ) ?? null
   );
 }
@@ -156,6 +157,7 @@ export function questionSuccessorCandidates(
   db: Db,
   questionId: string,
   sessions: readonly LiveQuestionSession[],
+  now = new Date().toISOString(),
 ) {
   const q = db.sqlite.prepare('SELECT * FROM questions WHERE id = ?').get(questionId) as
     QuestionRow | undefined;
@@ -166,7 +168,7 @@ export function questionSuccessorCandidates(
     const lead = takeover
       ? takeoverSuccessor(db, q.item_id, takeover.by_run_id)
       : askingRun && q.answered_at && !q.read_by_agent_at
-        ? endedRunSuccessor(db, askingRun)
+        ? endedRunSuccessor(db, askingRun, now)
         : null;
     return {
       question: {
@@ -287,6 +289,7 @@ export function canDeliverAnswer(
       >
     >,
   coordinatorDispatchId?: string,
+  now = new Date().toISOString(),
 ): boolean {
   if (actor.kind !== 'agent') return false;
   const run = q.run_id ? getRun(db, q.run_id) : undefined;
@@ -318,17 +321,27 @@ export function canDeliverAnswer(
       actor.session_id === successor.session_id
     );
   }
-  if (!isRunOpen(run.state)) {
-    const successor = endedRunSuccessor(db, run);
-    return (
-      !!successor &&
+  if (!isRunOpen(run.state) || leaseExpired(run, now)) {
+    const successor = endedRunSuccessor(db, run, now);
+    if (
+      successor &&
       actor.run_id === successor.id &&
       actor.client === successor.client &&
       !!successor.session_id &&
       actor.session_id === successor.session_id
-    );
-  }
-  if (
+    )
+      return true;
+    // A normally finished run can still collect its answer until another lead claims.
+    if (
+      run.state === 'finished' &&
+      !activeLead(db, q.item_id) &&
+      actor.run_id === run.id &&
+      actor.client === run.client &&
+      !!run.session_id &&
+      actor.session_id === run.session_id
+    )
+      return true;
+  } else if (
     actor.run_id === run.id &&
     actor.client === run.client &&
     !!run.session_id &&
@@ -403,13 +416,13 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       if (r.actor.kind !== 'owner') {
         throw new ToolError('forbidden', 'Only the owner can read successor candidates.');
       }
-      return questionSuccessorCandidates(r.db, questionId, sessions);
+      return questionSuccessorCandidates(r.db, questionId, sessions, r.now);
     },
     resolveQuestionSuccessor(r, questionId, handle, sessions) {
       if (r.actor.kind !== 'owner') {
         throw new ToolError('forbidden', 'Only the owner can choose a successor.');
       }
-      const view = questionSuccessorCandidates(r.db, questionId, sessions);
+      const view = questionSuccessorCandidates(r.db, questionId, sessions, r.now);
       const candidate = view.candidates.find((c) => c.handle === handle);
       const session =
         candidate &&
@@ -900,6 +913,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
                 r.actor,
                 { ...q, item_id: receipt.item_id },
                 receipt.coordinator_dispatch_id,
+                r.now,
               )
             )
               return;

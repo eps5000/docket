@@ -1,7 +1,7 @@
 /** DKT-295: a released epic producer must not strand an owner answer. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { askForm } from '../helpers.js';
-import { questionSuccessorCandidates } from '../../src/domain/messages.js';
+import { canDeliverAnswer, questionSuccessorCandidates } from '../../src/domain/messages.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { expectOk, expectValidation, startHarness, type ContractHarness } from './harness.js';
 
@@ -96,7 +96,14 @@ describe('DKT-295 owner answer successor', () => {
       answer: 'Use the smaller scope.',
       read_by_agent_at: null,
     });
-    expect(questionSuccessorCandidates(h.server.runtime.db, questionId, [])).toMatchObject({
+    expect(
+      questionSuccessorCandidates(
+        h.server.runtime.db,
+        questionId,
+        [],
+        h.server.clock.now().toISOString(),
+      ),
+    ).toMatchObject({
       status: 'routed_to_lead',
       note: expect.stringContaining(newRun),
     });
@@ -148,6 +155,78 @@ describe('DKT-295 owner answer successor', () => {
         h.b,
       ),
     );
+  });
+
+  it('refuses random, child, other-item, and expired successor runs', async () => {
+    const { id, oldRun, questionId, owner } = await answeredEpic();
+    expect(
+      (await owner(`/api/items/${id}/handoff-epic`, { reason: 'New producer takes over.' })).status,
+    ).toBe(200);
+    const successor = String(
+      expectOk(await h.call('claim_lead', { id, agent_label: 'successor' }, h.b)).structured.run_id,
+    );
+    const child = String(
+      expectOk(
+        await h.call('start_run', { id, parent_run_id: successor, agent_label: 'child' }, h.b),
+      ).structured.run_id,
+    );
+    const otherItem = (
+      expectOk(
+        await h.call(
+          'create_item',
+          {
+            project: 'RCP',
+            type: 'Epic',
+            title: 'Other synthetic epic',
+            status: 'planning',
+            outcome_md: 'Ship an unrelated result.',
+            acceptance: ['Unrelated result is delivered.'],
+          },
+          h.b,
+        ),
+      ).structured.item as { id: string }
+    ).id;
+    const other = String(
+      expectOk(await h.call('claim_lead', { id: otherItem, agent_label: 'other producer' }, h.b))
+        .structured.run_id,
+    );
+    const session = String(expectOk(await h.call('whoami', {}, h.b)).structured.session_id);
+    const bound = { item_id: id, run_id: oldRun, asked_by: 'claude' };
+    const now = h.server.clock.now().toISOString();
+    for (const run_id of ['run_unknown', child, other]) {
+      expect(
+        canDeliverAnswer(
+          h.server.runtime.db,
+          { kind: 'agent', client: 'codex', label: null, session_id: session, run_id },
+          bound,
+          undefined,
+          now,
+        ),
+      ).toBe(false);
+      const read = expectOk(await h.call('get_item', { id, run_id }, h.b));
+      expect(
+        (read.structured.item as { open_question: { answer: string | null } }).open_question.answer,
+      ).toBeNull();
+    }
+    expect(question(questionId).read_by_agent_at).toBeNull();
+    h.server.runtime.db.sqlite
+      .prepare("UPDATE runs SET lease_expires_at = '2026-11-05T00:00:00.000Z' WHERE id = ?")
+      .run(successor);
+    expect(
+      canDeliverAnswer(
+        h.server.runtime.db,
+        { kind: 'agent', client: 'codex', label: null, session_id: session, run_id: successor },
+        bound,
+        undefined,
+        now,
+      ),
+    ).toBe(false);
+    const expired = expectOk(await h.call('get_item', { id, run_id: successor }, h.b));
+    expect(
+      (expired.structured.item as { open_question: { answer: string | null } }).open_question
+        .answer,
+    ).toBeNull();
+    expect(question(questionId).read_by_agent_at).toBeNull();
   });
 
   it.each(['agent release', 'finish', 'lease expiry'])(
