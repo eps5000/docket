@@ -564,6 +564,127 @@ test('merged batch proof uses the latest checks completed before merge', async (
   assert.equal(earlierSkipped.evidence.check, 'build');
 });
 
+test('PR #597 merged batch ignores its later all-skipped duplicate suite', async () => {
+  const batchHead = '8331936d6f5362e05fffbdc0bbe99fa59ffa1ecd';
+  const mainHead = 'bd90904e382e4a7f20eb97ec472d8dcb32f26226';
+  const mergedAt = '2026-12-07T14:24:57Z';
+  // Check-run IDs, suites and completion times from the real batch history.
+  const runs = [
+    {
+      id: 146704052721,
+      name: 'build',
+      conclusion: 'success',
+      completed_at: '2026-12-07T14:21:41Z',
+      check_suite: { id: 129333924410 },
+    },
+    {
+      id: 146705902691,
+      name: 'e2e',
+      conclusion: 'success',
+      completed_at: '2026-12-07T14:24:23Z',
+      check_suite: { id: 129333924410 },
+    },
+    {
+      id: 146706024064,
+      name: 'full-suite',
+      conclusion: 'success',
+      completed_at: '2026-12-07T14:24:32Z',
+      check_suite: { id: 129333924410 },
+    },
+    {
+      id: 146706434133,
+      name: 'build',
+      conclusion: 'skipped',
+      completed_at: '2026-12-07T14:24:58Z',
+      check_suite: { id: 129339663833 },
+    },
+    {
+      id: 146706432393,
+      name: 'e2e',
+      conclusion: 'skipped',
+      completed_at: '2026-12-07T14:24:58Z',
+      check_suite: { id: 129339663833 },
+    },
+    {
+      id: 146706433876,
+      name: 'full-suite',
+      conclusion: 'skipped',
+      completed_at: '2026-12-07T14:24:58Z',
+      check_suite: { id: 129339663833 },
+    },
+  ].map((run) => ({ ...run, status: 'completed' }));
+  assert.equal(selectChecks(runs, batchHead, request.repo)['full-suite'], 'SKIPPED');
+  assert.equal(
+    selectChecks(runs.slice(3), batchHead, request.repo, mergedAt)['full-suite'],
+    undefined,
+  );
+  const historicalRequest = { ...request, pr: 597 };
+  let batchState = 'OPEN';
+  const { port } = fake({
+    remote: async () => A,
+    pull: async () => ({
+      number: 597,
+      head: A,
+      branch: 'work',
+      base: 'main',
+      state: 'MERGED',
+      mergeCommit: batchHead,
+    }),
+    batch: async () => ({
+      number: 601,
+      head: batchHead,
+      state: batchState,
+      included: [597],
+      base: 'main',
+      mergeCommit: batchState === 'MERGED' ? mainHead : null,
+      mergedAt: batchState === 'MERGED' ? mergedAt : null,
+    }),
+    main: async () => ({ sha: mainHead, tree: D }),
+    checks: async (sha, before) =>
+      sha === batchHead
+        ? selectChecks(runs, sha, historicalRequest.repo, before)
+        : { build: 'SUCCESS', e2e: 'SUCCESS' },
+  });
+  const ledger = { key: 'eps5000/docket:DKT-284:597:review-1', pushed: true, queued: true };
+  const transition = await advance(historicalRequest, port, ledger);
+  assert.equal(transition.state, 'waiting');
+  assert.equal(transition.reason, 'awaiting_batch_merge');
+  batchState = 'MERGED';
+  const outcome = await advance(historicalRequest, port, ledger);
+  assert.equal(outcome.state, 'done');
+  assert.equal(outcome.evidence.pr, 597);
+  assert.equal(outcome.evidence.batch.number, 601);
+  assert.equal(outcome.evidence.batch.head, batchHead);
+  assert.equal(outcome.evidence.main.sha, mainHead);
+  assert.equal(outcome.evidence.batch.checks.proof['full-suite'].id, 146706024064);
+
+  runs.push({
+    id: 146706999999,
+    name: 'full-suite',
+    status: 'completed',
+    conclusion: 'failure',
+    completed_at: '2026-12-07T14:25:01Z',
+    check_suite: { id: 129339663833 },
+  });
+  const postMerge = await advance(historicalRequest, port, {
+    key: 'eps5000/docket:DKT-284:597:review-1',
+    pushed: true,
+    queued: true,
+  });
+  assert.equal(postMerge.state, 'done');
+  assert.equal(postMerge.evidence.batch.checks.proof['full-suite'].id, 146706024064);
+  runs.pop();
+
+  runs[3] = { ...runs[3], conclusion: 'failure', completed_at: '2026-12-07T14:24:56Z' };
+  const failedOutcome = await advance(historicalRequest, port, {
+    key: 'eps5000/docket:DKT-284:597:review-1',
+    pushed: true,
+    queued: true,
+  });
+  assert.equal(failedOutcome.reason, 'batch_check_failed');
+  assert.equal(failedOutcome.evidence.check, 'build');
+});
+
 test('missing or pending required batch checks have an absolute wait limit', async () => {
   const old = new Date(Date.now() - 31 * 60_000).toISOString();
   for (const batchState of ['OPEN', 'MERGED']) {
