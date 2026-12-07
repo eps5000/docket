@@ -1,0 +1,214 @@
+/** DKT-295: a released epic producer must not strand an owner answer. */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { askForm } from '../helpers.js';
+import { questionSuccessorCandidates } from '../../src/domain/messages.js';
+import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import { expectOk, expectValidation, startHarness, type ContractHarness } from './harness.js';
+
+let h: ContractHarness;
+beforeEach(async () => {
+  h = await startHarness();
+});
+afterEach(() => h.close());
+
+async function ownerApi() {
+  const app = h.server.app;
+  const unlock = await app.request(`${ORIGIN}/api/session/unlock`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
+  });
+  const cookies = parseSetCookies(unlock);
+  return async (path: string, body: unknown) => {
+    const response = await app.request(`${ORIGIN}${path}`, {
+      method: 'POST',
+      headers: {
+        cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`,
+        'x-docket-csrf': cookies.docket_csrf!.value,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json() };
+  };
+}
+
+async function answeredEpic() {
+  const id = (
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Epic',
+        title: 'Synthetic planning epic',
+        status: 'planning',
+        outcome_md: 'Ship the planned result.',
+        acceptance: ['The result is approved.'],
+      }),
+    ).structured.item as { id: string }
+  ).id;
+  const oldRun = String(
+    expectOk(await h.call('claim_lead', { id, agent_label: 'old producer' })).structured.run_id,
+  );
+  const questionId = String(
+    expectOk(
+      await h.call('ask_owner', {
+        id,
+        run_id: oldRun,
+        ...askForm('Which scope should this epic use?'),
+      }),
+    ).structured.question_id,
+  );
+  const owner = await ownerApi();
+  expect(
+    (
+      await owner(`/api/items/${id}/answer`, {
+        question_id: questionId,
+        text: 'Use the smaller scope.',
+      })
+    ).status,
+  ).toBe(200);
+  return { id, oldRun, questionId, owner };
+}
+
+function question(questionId: string) {
+  return h.server.runtime.db.sqlite
+    .prepare('SELECT run_id, answer, answered_at, read_by_agent_at FROM questions WHERE id = ?')
+    .get(questionId) as {
+    run_id: string;
+    answer: string;
+    answered_at: string;
+    read_by_agent_at: string | null;
+  };
+}
+
+describe('DKT-295 owner answer successor', () => {
+  it('GF-234 path: owner releases epic producer, successor reads answer, then confirm_outcomes succeeds', async () => {
+    const { id, oldRun, questionId, owner } = await answeredEpic();
+    expect(
+      (await owner(`/api/items/${id}/handoff-epic`, { reason: 'New producer takes over.' })).status,
+    ).toBe(200);
+    const newRun = String(
+      expectOk(await h.call('claim_lead', { id, agent_label: 'new producer' }, h.b)).structured
+        .run_id,
+    );
+    expect(question(questionId)).toMatchObject({
+      run_id: oldRun,
+      answer: 'Use the smaller scope.',
+      read_by_agent_at: null,
+    });
+    expect(questionSuccessorCandidates(h.server.runtime.db, questionId, [])).toMatchObject({
+      status: 'routed_to_lead',
+      note: expect.stringContaining(newRun),
+    });
+    const oldRead = expectOk(await h.call('get_item', { id, run_id: oldRun }));
+    expect(
+      (oldRead.structured.item as { open_question: { answer: string | null } }).open_question
+        .answer,
+    ).toBeNull();
+    const read = expectOk(await h.call('get_item', { id, run_id: newRun }, h.b));
+    expect(
+      (read.structured.item as { open_question: { answer: string } }).open_question.answer,
+    ).toBe('Use the smaller scope.');
+    expect(question(questionId)).toMatchObject({
+      run_id: oldRun,
+      answer: 'Use the smaller scope.',
+      read_by_agent_at: expect.any(String),
+    });
+    expectOk(
+      await h.call(
+        'ask_owner',
+        {
+          id,
+          run_id: newRun,
+          question: 'Do you confirm the outcomes for this epic?',
+          context: 'The producer is ready to shape the planning set.',
+          why_it_matters: 'The owner must confirm the outcome before planning proceeds.',
+          options: [
+            {
+              label: 'Confirm outcomes',
+              description: 'Confirm this outcome.',
+              consequences: 'Planning continues.',
+              recommended: true,
+            },
+            {
+              label: 'Request changes',
+              description: 'Revise this outcome.',
+              consequences: 'Planning waits.',
+            },
+          ],
+          recommendation_reason: 'The outcome follows the answer already given.',
+          gap: {
+            kind: 'non_action',
+            category: 'work_scope',
+            choice: 'Confirm the epic outcome.',
+            boundary: 'Only the owner decides.',
+          },
+          form: { kind: 'confirm_outcomes', outcomes: 'Ship the planned result.' },
+        },
+        h.b,
+      ),
+    );
+  });
+
+  it.each(['agent release', 'finish', 'lease expiry'])(
+    'delivers after %s without changing answer provenance',
+    async (ending) => {
+      const { id, oldRun, questionId } = await answeredEpic();
+      if (ending === 'agent release') {
+        expectOk(await h.call('release_lead', { id, run_id: oldRun, reason: 'Hand over.' }));
+      } else if (ending === 'finish') {
+        expectOk(
+          await h.call('finish_run', {
+            run_id: oldRun,
+            result: 'finished',
+            summary: 'Planning handoff.',
+          }),
+        );
+      } else {
+        h.server.runtime.db.sqlite
+          .prepare("UPDATE runs SET lease_expires_at = '2026-11-05T00:00:00.000Z' WHERE id = ?")
+          .run(oldRun);
+      }
+      const newRun = String(
+        expectOk(await h.call('claim_lead', { id, agent_label: 'new producer' }, h.b)).structured
+          .run_id,
+      );
+      expect(
+        (
+          expectOk(await h.call('get_item', { id, run_id: newRun }, h.b)).structured.item as {
+            open_question: { answer: string };
+          }
+        ).open_question.answer,
+      ).toBe('Use the smaller scope.');
+      expect(question(questionId)).toMatchObject({
+        run_id: oldRun,
+        answer: 'Use the smaller scope.',
+        read_by_agent_at: expect.any(String),
+      });
+      expectOk(
+        await h.call(
+          'ask_owner',
+          { id, run_id: newRun, ...askForm('What should follow this scope?') },
+          h.b,
+        ),
+      );
+    },
+  );
+
+  it('keeps an answer bound to a live producer private and blocks another question', async () => {
+    const { id, oldRun, questionId } = await answeredEpic();
+    const read = expectOk(await h.call('get_item', { id }, h.b));
+    expect(
+      (read.structured.item as { open_question: { answer: string | null } }).open_question.answer,
+    ).toBeNull();
+    expect(question(questionId).read_by_agent_at).toBeNull();
+    const blocked = expectValidation(
+      await h.call(
+        'ask_owner',
+        { id, run_id: oldRun, ...askForm('May we ask another question?') },
+        h.b,
+      ),
+    );
+    expect(blocked.message).toContain("answer you haven't read");
+  });
+});

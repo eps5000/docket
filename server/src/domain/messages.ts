@@ -43,6 +43,7 @@ import {
   assertCallerRun,
   callerName,
   getRun,
+  isRunOpen,
   ms,
   requireItem,
   type RunRow,
@@ -140,6 +141,16 @@ function takeoverSuccessor(db: Db, itemId: string, byRunId: string | null): RunR
   return relatedLeads(db, itemId).find((run) => run.id === byRunId) ?? null;
 }
 
+/** A normal release or end passes an unread answer to the item's current lead. */
+function endedRunSuccessor(db: Db, run: RunRow): RunRow | null {
+  if (isRunOpen(run.state)) return null;
+  return (
+    relatedLeads(db, run.item_id).find(
+      (lead) => lead.item_id === run.item_id && lead.id !== run.id,
+    ) ?? null
+  );
+}
+
 /** Owner read and fresh POST resolution share one question-scoped candidate calculation. */
 export function questionSuccessorCandidates(
   db: Db,
@@ -151,7 +162,12 @@ export function questionSuccessorCandidates(
   if (!q) throw new ToolError('not_found', 'No question with that ID. Reload the item.');
   if (q.run_id || !q.asking_session_id || !q.asking_client) {
     const takeover = q.answered_at && !q.read_by_agent_at ? recordedTakeover(db, q) : undefined;
-    const lead = takeover ? takeoverSuccessor(db, q.item_id, takeover.by_run_id) : null;
+    const askingRun = q.run_id ? getRun(db, q.run_id) : undefined;
+    const lead = takeover
+      ? takeoverSuccessor(db, q.item_id, takeover.by_run_id)
+      : askingRun && q.answered_at && !q.read_by_agent_at
+        ? endedRunSuccessor(db, askingRun)
+        : null;
     return {
       question: {
         id: q.id,
@@ -162,7 +178,9 @@ export function questionSuccessorCandidates(
       },
       status: lead ? ('routed_to_lead' as const) : ('not_session_bound' as const),
       note: lead
-        ? `Answer routed to the recorded takeover lead ${lead.label || lead.client} on ${lead.item_id} (${lead.id}).`
+        ? takeover
+          ? `Answer routed to the recorded takeover lead ${lead.label || lead.client} on ${lead.item_id} (${lead.id}).`
+          : `Answer available to the successor lead ${lead.label || lead.client} on ${lead.item_id} (${lead.id}).`
         : null,
       candidates: [],
     };
@@ -292,6 +310,16 @@ export function canDeliverAnswer(
   const takeover = recordedTakeover(db, q);
   if (takeover) {
     const successor = takeoverSuccessor(db, q.item_id, takeover.by_run_id);
+    return (
+      !!successor &&
+      actor.run_id === successor.id &&
+      actor.client === successor.client &&
+      !!successor.session_id &&
+      actor.session_id === successor.session_id
+    );
+  }
+  if (!isRunOpen(run.state)) {
+    const successor = endedRunSuccessor(db, run);
     return (
       !!successor &&
       actor.run_id === successor.id &&
