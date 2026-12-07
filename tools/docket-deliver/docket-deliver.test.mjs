@@ -383,6 +383,44 @@ test('new exact batch waits for full-suite registration during active CI', async
   );
 });
 
+test('missing full-suite never masks a failed batch check', async () => {
+  const old = new Date(Date.now() - 60 * 60_000).toISOString();
+  for (const conclusion of ['FAILURE', 'CANCELLED']) {
+    const { port } = fake({
+      remote: async () => A,
+      batch: async () => ({ number: 99, head: B, state: 'OPEN', included: [42], base: 'main' }),
+      checks: async (sha) =>
+        sha === B
+          ? { plan: 'SUCCESS', build: conclusion, e2e: 'PENDING' }
+          : { build: 'SUCCESS', e2e: 'SUCCESS' },
+    });
+    const ledger = {
+      key: 'eps5000/docket:DKT-284:42:review-1',
+      pushed: true,
+      queued: true,
+      batchSeenAt: old,
+    };
+    assert.equal((await advance(request, port, ledger)).reason, 'batch_check_failed');
+  }
+});
+
+test('missing full-suite with pending CI has an absolute registration limit', async () => {
+  const old = new Date(Date.now() - 31 * 60_000).toISOString();
+  const { port } = fake({
+    remote: async () => A,
+    batch: async () => ({ number: 99, head: B, state: 'OPEN', included: [42], base: 'main' }),
+    checks: async (sha) =>
+      sha === B ? { plan: 'SUCCESS', build: 'PENDING' } : { build: 'SUCCESS', e2e: 'SUCCESS' },
+  });
+  const ledger = {
+    key: 'eps5000/docket:DKT-284:42:review-1',
+    pushed: true,
+    queued: true,
+    batchSeenAt: old,
+  };
+  assert.equal((await advance(request, port, ledger)).reason, 'combined_check_missing');
+});
+
 test('direct profile proves branch tree before merging and resulting main after', async () => {
   const direct = {
     ...request,

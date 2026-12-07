@@ -24,6 +24,14 @@ const failed = new Set([
   'NEUTRAL',
   'STALE',
 ]);
+const failedBatchCheck = new Set([
+  'FAILURE',
+  'ERROR',
+  'CANCELLED',
+  'TIMED_OUT',
+  'ACTION_REQUIRED',
+  'STALE',
+]);
 
 export function validate(request) {
   if (
@@ -181,15 +189,25 @@ async function mergify(r, port, ledger, pr) {
   if (combined === 'failed')
     return hold('combined_suite_failed', { batchHead: batch.head, checks });
   if (combined === 'missing') {
+    const failedSibling = Object.entries(checks).find(([, state]) => failedBatchCheck.has(state));
+    if (failedSibling)
+      return hold('batch_check_failed', {
+        batchHead: batch.head,
+        check: failedSibling[0],
+        checks,
+      });
+    const now = Date.now();
+    if (now - (Date.parse(ledger.batchSeenAt) || 0) >= 30 * 60_000)
+      return hold('combined_check_missing', { batchHead: batch.head, checks });
     const pendingCi = Object.entries(checks).some(
       ([name, state]) => name !== 'Mergify Merge Queue' && state === 'PENDING',
     );
-    if (pendingCi) ledger.combinedLastPendingAt = new Date().toISOString();
+    if (pendingCi) ledger.combinedLastPendingAt = new Date(now).toISOString();
     const lastActivity = Math.max(
       Date.parse(ledger.batchSeenAt ?? '') || 0,
       Date.parse(ledger.combinedLastPendingAt ?? '') || 0,
     );
-    if (pendingCi || Date.now() - lastActivity < 2 * 60_000)
+    if (pendingCi || now - lastActivity < 2 * 60_000)
       return wait('combined_check_registering', { batchHead: batch.head, checks });
     return hold('combined_check_missing', { batchHead: batch.head, checks });
   }
