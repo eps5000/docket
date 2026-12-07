@@ -68,6 +68,8 @@ export const taskContractSchema = z
         .optional(),
     }),
     model_tier: z.enum(['economy', 'balanced', 'quality']),
+    /** Arm B is paired to this document version after it is written. */
+    trial_arm: z.literal('B').optional(),
     /** Required when a measured pilot policy or model escalation is referenced. */
     task_class: z
       .string()
@@ -93,11 +95,21 @@ export const taskContractSchema = z
     handoff_recipients: z.array(itemId).min(1).max(20),
   })
   .superRefine((contract, context) => {
-    if (contract.model_tier !== 'economy' && !contract.model_escalation_decision_id)
+    if (
+      contract.model_tier !== 'economy' &&
+      !contract.model_escalation_decision_id &&
+      contract.trial_arm !== 'B'
+    )
       context.addIssue({
         code: 'custom',
         path: ['model_escalation_decision_id'],
-        message: 'A tier above economy needs a paired result or owner pilot pairing record.',
+        message: 'A tier above economy needs a paired result decision or trial_arm B.',
+      });
+    if (contract.trial_arm && contract.model_escalation_decision_id)
+      context.addIssue({
+        code: 'custom',
+        path: ['trial_arm'],
+        message: 'A trial arm pairs to its frozen document version; omit the decision ID.',
       });
     if (
       ((contract.budget.warning_multiplier !== undefined &&
@@ -112,7 +124,9 @@ export const taskContractSchema = z
         message: 'Measured warning and hard multipliers need their recorded pilot decision.',
       });
     if (
-      (contract.budget.policy_decision_id || contract.model_escalation_decision_id) &&
+      (contract.budget.policy_decision_id ||
+        contract.model_escalation_decision_id ||
+        contract.trial_arm) &&
       !contract.task_class
     )
       context.addIssue({

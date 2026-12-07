@@ -84,6 +84,41 @@ describe('versioned task contract', () => {
     }
   });
 
+  it('accepts a trial arm without a decision ID and keeps the two references exclusive', () => {
+    expect(
+      taskContractSchema.safeParse({
+        ...representative,
+        model_tier: 'quality',
+        task_class: 'api-route',
+        trial_arm: 'B',
+      }).success,
+    ).toBe(true);
+    expect(
+      taskContractSchema.safeParse({
+        ...representative,
+        model_tier: 'quality',
+        trial_arm: 'B',
+      }).success,
+    ).toBe(false);
+    expect(
+      taskContractSchema.safeParse({
+        ...representative,
+        model_tier: 'quality',
+        task_class: 'api-route',
+        trial_arm: 'B',
+        model_escalation_decision_id: 'dec_result',
+      }).success,
+    ).toBe(false);
+    expect(
+      taskContractSchema.safeParse({
+        ...representative,
+        model_tier: 'economy',
+        task_class: 'api-route',
+        trial_arm: 'B',
+      }).success,
+    ).toBe(true);
+  });
+
   it('rejects duplicate or non-exact file ownership', () => {
     const duplicate = {
       ...representative,

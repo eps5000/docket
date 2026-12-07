@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { evaluateTaskBudget, taskDecisionRecorded } from '../../src/domain/task-budget-stop.js';
+import {
+  evaluateTaskBudget,
+  pilotPairingRecorded,
+  taskDecisionRecorded,
+} from '../../src/domain/task-budget-stop.js';
 import type { TaskUsageObservation } from '../../src/domain/usage.js';
 import { OWNER_ACTOR, SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { minutes, startDomain, type Domain } from '../us1-helpers.js';
@@ -203,6 +207,21 @@ describe('exact task stop and producer handoff', () => {
 
   it('accepts a producer-run pairing record scoped to the epic for a higher-tier trial arm', () => {
     const higher = task(1, 'quality');
+    const contract = {
+      ...higher.contract,
+      task_class: 'api-route',
+      trial_arm: 'B' as const,
+      version: 2,
+    };
+    const document = d.write(d.agent(), (w, s) =>
+      s.documents.put(w, {
+        item_id: 'RCP-17',
+        name: 'budget-task.json',
+        kind: 'other',
+        content_text: JSON.stringify(contract),
+      }),
+    ).document_version_id;
+    expect(() => claimTask(document)).toThrow('paired model evidence');
     const producer = d.agent('codex', { session_id: 'producer-session' });
     const producerRun = d.write(producer, (w, s) =>
       s.runs.claim(w, { id: 'RCP-1', agent_label: 'producer' }),
@@ -217,6 +236,7 @@ describe('exact task stop and producer handoff', () => {
           kind: 'model_pilot_pairing',
           arm: 'B',
           pilot_task_id: 'RCP-17',
+          contract_document_version_id: document,
           task_class: 'api-route',
           contract_ref: 'https://example.com/frozen-contract',
           baseline_ref: 'https://example.com/arm-a',
@@ -226,36 +246,67 @@ describe('exact task stop and producer handoff', () => {
         provenance: 'agent',
       }),
     );
-    const contract = {
-      ...higher.contract,
-      task_class: 'api-route',
-      model_escalation_decision_id: pairing.id,
-      version: 2,
-    };
+    const { runId, actor } = claimTask(document);
+    expect(runId).toMatch(/^run_/);
+    expect(pilotPairingRecorded(d.server.runtime.db, 'RCP-17', 'api-route', document)).toBe(true);
+    expect(
+      taskDecisionRecorded(
+        d.server.runtime.db,
+        'RCP-17',
+        pairing.id,
+        'model_pilot_pairing',
+        'api-route',
+        undefined,
+        document,
+      ),
+    ).toBe(true);
+    expect(
+      d.row<{ epic_id: string }>("SELECT epic_id FROM items WHERE id = 'RCP-12'").epic_id,
+    ).toBe('RCP-1');
+    expect(pilotPairingRecorded(d.server.runtime.db, 'RCP-12', 'api-route', document)).toBe(false);
+    d.write(actor, (w, s) =>
+      s.runs.finish(w, {
+        run_id: runId,
+        result: 'finished',
+        summary: 'Pilot trial completed.',
+      }),
+    );
+    const revised = d.write(d.agent(), (w, s) =>
+      s.documents.put(w, {
+        item_id: 'RCP-17',
+        name: 'budget-task.json',
+        kind: 'other',
+        content_text: JSON.stringify({
+          ...contract,
+          version: 3,
+          outcome: 'A different pilot outcome.',
+        }),
+      }),
+    ).document_version_id;
+    expect(pilotPairingRecorded(d.server.runtime.db, 'RCP-17', 'api-route', revised)).toBe(false);
+    expect(() => claimTask(revised, 'task-session-2')).toThrow('paired model evidence');
+  });
+
+  it('lets an economy-tier trial contract run before its pairing is recorded', () => {
+    const initial = task();
     const document = d.write(d.agent(), (w, s) =>
       s.documents.put(w, {
         item_id: 'RCP-17',
         name: 'budget-task.json',
         kind: 'other',
-        content_text: JSON.stringify(contract),
+        content_text: JSON.stringify({
+          ...initial.contract,
+          version: 2,
+          trial_arm: 'B',
+          task_class: 'api-route',
+        }),
       }),
     ).document_version_id;
     expect(claimTask(document).runId).toMatch(/^run_/);
-    expect(
-      d.row<{ epic_id: string }>("SELECT epic_id FROM items WHERE id = 'RCP-12'").epic_id,
-    ).toBe('RCP-1');
-    expect(
-      taskDecisionRecorded(
-        d.server.runtime.db,
-        'RCP-12',
-        pairing.id,
-        'model_pilot_pairing',
-        'api-route',
-      ),
-    ).toBe(false);
   });
 
   it('refuses an agent pairing without a producer or pilot run provenance', () => {
+    const { document } = task();
     const now = d.clock.now().toISOString();
     d.sql
       .prepare(
@@ -268,6 +319,7 @@ describe('exact task stop and producer handoff', () => {
           kind: 'model_pilot_pairing',
           arm: 'B',
           pilot_task_id: 'RCP-17',
+          contract_document_version_id: document,
           task_class: 'api-route',
           contract_ref: 'https://example.com/frozen-contract',
           baseline_ref: 'https://example.com/arm-a',
@@ -284,6 +336,8 @@ describe('exact task stop and producer handoff', () => {
         'dec_unbound_pairing',
         'model_pilot_pairing',
         'api-route',
+        undefined,
+        document,
       ),
     ).toBe(false);
   });
@@ -300,6 +354,7 @@ describe('exact task stop and producer handoff', () => {
         kind: 'model_pilot_pairing',
         arm: 'B',
         pilot_task_id: 'RCP-17',
+        contract_document_version_id: document,
         task_class: 'api-route',
         contract_ref: 'https://example.com/frozen-contract',
         baseline_ref: 'https://example.com/arm-a',
@@ -325,6 +380,8 @@ describe('exact task stop and producer handoff', () => {
         pairing.id,
         'model_pilot_pairing',
         'api-route',
+        undefined,
+        document,
       ),
     ).toBe(true);
     expect(
@@ -334,6 +391,8 @@ describe('exact task stop and producer handoff', () => {
         relayed.id,
         'model_pilot_pairing',
         'api-route',
+        undefined,
+        document,
       ),
     ).toBe(false);
   });
@@ -899,10 +958,24 @@ describe('exact task stop and producer handoff', () => {
       'paired model evidence',
     );
     const now = d.clock.now().toISOString();
+    const pairingDocument = d.write(d.agent(), (w, s) =>
+      s.documents.put(w, {
+        item_id: replacement,
+        name: 'replacement-task.json',
+        kind: 'other',
+        content_text: JSON.stringify({
+          ...contract,
+          version: 2,
+          trial_arm: 'B',
+          model_escalation_decision_id: undefined,
+        }),
+      }),
+    ).document_version_id;
     const pairing = JSON.stringify({
       kind: 'model_pilot_pairing',
       arm: 'B',
       pilot_task_id: replacement,
+      contract_document_version_id: pairingDocument,
       task_class: 'api-route',
       contract_ref: 'https://example.com/replacement-contract',
       baseline_ref: 'https://example.com/replacement-arm-a',
@@ -916,18 +989,6 @@ describe('exact task stop and producer handoff', () => {
       VALUES ('dec_replacement_pairing','RCP','epic','RCP-1','Replacement pairing',?,'owner','owner','active',?,?,?)`,
       )
       .run(pairing, replacement, now, now);
-    const pairingDocument = d.write(d.agent(), (w, s) =>
-      s.documents.put(w, {
-        item_id: replacement,
-        name: 'replacement-task.json',
-        kind: 'other',
-        content_text: JSON.stringify({
-          ...contract,
-          version: 2,
-          model_escalation_decision_id: 'dec_replacement_pairing',
-        }),
-      }),
-    ).document_version_id;
     expect(() =>
       d.write(next, (w, s) =>
         s.runs.claim(w, {

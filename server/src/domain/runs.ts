@@ -94,7 +94,7 @@ import type { InverseOp, WriteContext } from './write.js';
 import { claimBranchHint } from './project-git.js';
 import { runAdmission } from './run-admission.js';
 import { renderTaskHandoff, taskHandoffOf } from './task-handoff.js';
-import { taskDecisionRecorded } from './task-budget-stop.js';
+import { pilotPairingRecorded, taskDecisionRecorded } from './task-budget-stop.js';
 import {
   LEASE_EXPIRED_SUMMARY,
   checkExit,
@@ -901,30 +901,30 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           'validation',
           'The measured budget multiplier needs an active Docket decision on this ticket or epic. Record the pilot result before dispatch.',
         );
-      // Economy is the default for a task contract. A trial of a higher tier
-      // names its frozen arm pairing; steady-state escalation names its result.
+      // Economy is the default. A trial binds to the frozen document version;
+      // every other tier raise names the measured paired result.
       if (
         contract.model_tier !== 'economy' &&
-        (!contract.model_escalation_decision_id ||
-          !contract.task_class ||
-          (!taskDecisionRecorded(
-            w.db,
-            item.id,
-            contract.model_escalation_decision_id,
-            'model_escalation_pilot',
-            contract.task_class,
-          ) &&
-            !taskDecisionRecorded(
-              w.db,
-              item.id,
-              contract.model_escalation_decision_id,
-              'model_pilot_pairing',
-              contract.task_class,
-            )))
+        (!contract.task_class ||
+          (contract.trial_arm === 'B'
+            ? !pilotPairingRecorded(
+                w.db,
+                item.id,
+                contract.task_class,
+                task.contract_document_version_id,
+              )
+            : !contract.model_escalation_decision_id ||
+              !taskDecisionRecorded(
+                w.db,
+                item.id,
+                contract.model_escalation_decision_id,
+                'model_escalation_pilot',
+                contract.task_class,
+              )))
       )
         throw new ToolError(
           'conflict',
-          'A task contract above the economy tier needs paired model evidence or an arm B pairing that names this unsplit pilot ticket and task class.',
+          'A task contract above the economy tier needs paired model evidence or an arm B pairing for this exact pilot ticket and contract version.',
         );
       if (contract.task_id !== item.id || !contract.workspace.base_sha)
         throw new ToolError(

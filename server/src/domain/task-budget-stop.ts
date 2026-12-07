@@ -151,6 +151,7 @@ const modelPairing = z
     kind: z.literal('model_pilot_pairing'),
     arm: z.literal('B'),
     pilot_task_id: z.string().min(1).max(80),
+    contract_document_version_id: z.string().regex(/^dv_[A-Za-z0-9_-]+$/),
     contract_ref: evidenceRef,
     baseline_ref: evidenceRef,
     candidate_ref: evidenceRef,
@@ -183,6 +184,7 @@ export function taskDecisionRecorded(
   kind: PilotKind,
   taskClass: string,
   multipliers?: { warning_multiplier: number; hard_multiplier: number },
+  contractVersionId?: string,
 ): boolean {
   const row = db.sqlite
     .prepare(
@@ -229,7 +231,8 @@ export function taskDecisionRecorded(
       return (
         parsed.success &&
         parsed.data.task_class === taskClass &&
-        parsed.data.pilot_task_id === itemId
+        parsed.data.pilot_task_id === itemId &&
+        parsed.data.contract_document_version_id === contractVersionId
       );
     }
     if (row.authority !== 'owner') return false;
@@ -244,6 +247,38 @@ export function taskDecisionRecorded(
   } catch {
     return false;
   }
+}
+
+/** Resolve an arm B pairing after the frozen contract document exists. */
+export function pilotPairingRecorded(
+  db: Db,
+  itemId: string,
+  taskClass: string,
+  contractVersionId: string,
+): boolean {
+  const candidates = db.sqlite
+    .prepare(
+      `SELECT d.id FROM items i JOIN decision_records d ON d.project_key = i.project_key
+       WHERE i.id = ? AND d.status = 'active'
+         AND ((d.scope_kind = 'item' AND d.scope_id = i.id)
+           OR (d.scope_kind = 'epic' AND d.scope_id = i.epic_id))
+         AND CASE WHEN json_valid(d.decision_md)
+           THEN json_extract(d.decision_md, '$.contract_document_version_id') END = ?
+       LIMIT 21`,
+    )
+    .all(itemId, contractVersionId) as { id: string }[];
+  if (candidates.length > 20) return false;
+  return candidates.some((row) =>
+    taskDecisionRecorded(
+      db,
+      itemId,
+      row.id,
+      'model_pilot_pairing',
+      taskClass,
+      undefined,
+      contractVersionId,
+    ),
+  );
 }
 
 function taskContract(
