@@ -184,6 +184,8 @@ const budgetSnapshot = {
       cached_input: z.number(),
       output: z.number(),
       active_ms: z.number(),
+      warning_multiplier: z.number(),
+      hard_multiplier: z.number(),
     })
     .nullable(),
   next_actor: z.enum(['producer', 'worker']),

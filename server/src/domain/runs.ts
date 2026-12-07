@@ -94,7 +94,7 @@ import type { InverseOp, WriteContext } from './write.js';
 import { claimBranchHint } from './project-git.js';
 import { runAdmission } from './run-admission.js';
 import { renderTaskHandoff, taskHandoffOf } from './task-handoff.js';
-import { taskDecisionRecorded } from './task-budget-stop.js';
+import { taskDecisionRecorded, taskScopeFingerprint } from './task-budget-stop.js';
 import {
   LEASE_EXPIRED_SUMMARY,
   checkExit,
@@ -821,7 +821,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
   /** Check an existing brief before anything is written; returns a function that stores the fields. */
   function recoveryColumns(
     w: WriteContext,
-    item: { id: string; project_key: string },
+    item: ItemRow,
     input: RecoveryFields,
   ): (runId: string) => Record<string, unknown> {
     const task = taskHandoffOf(input.external);
@@ -875,8 +875,27 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         );
       const contract = parsed.data;
       if (
+        !['Implementation', 'Bug'].includes(item.type) ||
+        !item.epic_id ||
+        contract.parent_slice !== item.epic_id
+      )
+        throw new ToolError(
+          'validation',
+          'Task dispatch requires an Implementation or Bug Build ticket and its exact parent epic.',
+        );
+      if (
         contract.budget.policy_decision_id &&
-        !taskDecisionRecorded(w.db, item.id, contract.budget.policy_decision_id)
+        !taskDecisionRecorded(
+          w.db,
+          item.id,
+          contract.budget.policy_decision_id,
+          'budget_calibration_pilot',
+          contract.task_class!,
+          {
+            warning_multiplier: contract.budget.warning_multiplier ?? 0.8,
+            hard_multiplier: contract.budget.hard_multiplier ?? 1.5,
+          },
+        )
       )
         throw new ToolError(
           'validation',
@@ -888,11 +907,14 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           contract_version?: number;
           contract_document_version_id?: string;
           model_tier?: string;
+          scope_fingerprint?: string;
         };
         if (
           prior.contract_document_version_id === task.contract_document_version_id ||
           (prior.contract_id === contract.contract_id &&
-            (prior.contract_version === undefined || contract.version <= prior.contract_version))
+            (prior.contract_version === undefined || contract.version <= prior.contract_version)) ||
+          !prior.scope_fingerprint ||
+          prior.scope_fingerprint === taskScopeFingerprint(contract)
         )
           throw new ToolError(
             'conflict',
@@ -902,7 +924,13 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         if (
           (rank[contract.model_tier] ?? 0) > (rank[prior.model_tier ?? 'quality'] ?? 2) &&
           (!contract.model_escalation_decision_id ||
-            !taskDecisionRecorded(w.db, item.id, contract.model_escalation_decision_id))
+            !taskDecisionRecorded(
+              w.db,
+              item.id,
+              contract.model_escalation_decision_id,
+              'model_escalation_pilot',
+              contract.task_class!,
+            ))
         )
           throw new ToolError(
             'conflict',

@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { ToolError, taskContractSchema, type TaskContract } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import type { ReadContext, ServiceDeps, WriteContext } from './contracts.js';
@@ -9,28 +11,41 @@ export type BudgetState = 'within_budget' | 'warning' | 'stop' | 'unknown';
 export interface BudgetDecision {
   state: BudgetState;
   reason: string;
-  limits: { fresh_input: number; cached_input: number; output: number; active_ms: number };
+  limits: {
+    fresh_input: number;
+    cached_input: number;
+    output: number;
+    active_ms: number;
+    warning_multiplier: number;
+    hard_multiplier: number;
+  };
 }
 
-/** The provisional pilot bounds are explicit; a later policy can pass a measured multiplier. */
+/** Contract policy values, or the explicit pilot defaults when no calibration is recorded. */
 export function evaluateTaskBudget(
   budget: {
     fresh_input_tokens: number;
     cached_input_tokens: number;
     output_tokens: number;
     active_minutes: number;
+    warning_multiplier?: number;
     hard_multiplier?: number;
   },
   sample: TaskUsageObservation,
   activeElapsedMs: number | null = null,
-  hardMultiplier = 1.5,
 ): BudgetDecision {
+  const warningMultiplier = budget.warning_multiplier ?? 0.8;
+  const hardMultiplier = budget.hard_multiplier ?? 1.5;
   const limits = {
     fresh_input: budget.fresh_input_tokens,
     cached_input: budget.cached_input_tokens,
     output: budget.output_tokens,
     active_ms: budget.active_minutes * 60_000,
+    warning_multiplier: warningMultiplier,
+    hard_multiplier: hardMultiplier,
   };
+  if (!Number.isFinite(warningMultiplier) || warningMultiplier <= 0 || warningMultiplier > 1)
+    throw new Error('Warning multiplier must be above 0 and at most 1.');
   if (!Number.isFinite(hardMultiplier) || hardMultiplier < 1 || hardMultiplier > 4)
     throw new Error('Hard multiplier must be between 1 and 4.');
   if (
@@ -66,8 +81,10 @@ export function evaluateTaskBudget(
     return { state: 'unknown', reason: 'active_time_unmeasured', limits };
   }
   if (
-    counters.some(([name, value]) => limits[name] > 0 && value >= limits[name] * 0.8) ||
-    (activeElapsedMs !== null && activeElapsedMs >= limits.active_ms * 0.8)
+    counters.some(
+      ([name, value]) => limits[name] > 0 && value >= limits[name] * warningMultiplier,
+    ) ||
+    (activeElapsedMs !== null && activeElapsedMs >= limits.active_ms * warningMultiplier)
   )
     return { state: 'warning', reason: 'near_limit', limits };
   return { state: 'within_budget', reason: 'measured_below_limits', limits };
@@ -80,6 +97,10 @@ type Run = {
   external: string | null;
   orchestrator: string | null;
   workspace: string | null;
+  item_type: string;
+  epic_id: string | null;
+  status_pin: string | null;
+  status_pin_by: string | null;
 };
 const parse = (value: string | null): Record<string, unknown> => {
   try {
@@ -105,17 +126,94 @@ export interface TaskBudgetSnapshot {
   next_actor: 'producer' | 'worker';
 }
 
-/** An indexed, active owner decision scoped to this ticket or its epic. */
-export function taskDecisionRecorded(db: Db, itemId: string, decisionId: string): boolean {
-  return !!db.sqlite
+const evidenceRef = z.string().url().max(300);
+const pilotBase = {
+  task_class: z.string().regex(/^[a-z][a-z0-9-]{1,79}$/),
+  reason: z.string().trim().min(20).max(500),
+};
+const modelPilot = z
+  .strictObject({
+    ...pilotBase,
+    kind: z.literal('model_escalation_pilot'),
+    baseline_ref: evidenceRef,
+    candidate_ref: evidenceRef,
+    quality: z.literal('same_or_better'),
+    metric: z.enum(['total_time_ms', 'total_cost_tokens']),
+    baseline_value: z.number().positive(),
+    candidate_value: z.number().positive(),
+  })
+  .refine((p) => p.baseline_ref !== p.candidate_ref && p.candidate_value < p.baseline_value);
+const budgetPilot = z
+  .strictObject({
+    ...pilotBase,
+    kind: z.literal('budget_calibration_pilot'),
+    successful_ref: evidenceRef,
+    stopped_ref: evidenceRef,
+    collector_lag_ms: z.number().int().nonnegative(),
+    false_stop_rate: z.number().min(0).max(1),
+    warning_multiplier: z.number().gt(0).max(1),
+    hard_multiplier: z.number().min(1).max(4),
+  })
+  .refine((p) => p.successful_ref !== p.stopped_ref);
+type PilotKind = 'model_escalation_pilot' | 'budget_calibration_pilot';
+
+/** A typed, paired-evidence owner decision for this exact task class and ticket/epic. */
+export function taskDecisionRecorded(
+  db: Db,
+  itemId: string,
+  decisionId: string,
+  kind: PilotKind,
+  taskClass: string,
+  multipliers?: { warning_multiplier: number; hard_multiplier: number },
+): boolean {
+  const row = db.sqlite
     .prepare(
-      `SELECT 1 FROM decision_records d JOIN items i ON i.id = ?
+      `SELECT d.decision_md FROM decision_records d JOIN items i ON i.id = ?
      WHERE d.id = ? AND d.status = 'active' AND d.authority = 'owner'
        AND d.project_key = i.project_key
        AND ((d.scope_kind = 'item' AND d.scope_id = i.id)
          OR (d.scope_kind = 'epic' AND d.scope_id = i.epic_id))`,
     )
-    .get(itemId, decisionId);
+    .get(itemId, decisionId) as { decision_md: string } | undefined;
+  if (!row) return false;
+  try {
+    const value: unknown = JSON.parse(row.decision_md);
+    if (kind === 'model_escalation_pilot') {
+      const parsed = modelPilot.safeParse(value);
+      return parsed.success && parsed.data.task_class === taskClass;
+    }
+    const parsed = budgetPilot.safeParse(value);
+    return (
+      parsed.success &&
+      parsed.data.task_class === taskClass &&
+      multipliers !== undefined &&
+      parsed.data.warning_multiplier === multipliers.warning_multiplier &&
+      parsed.data.hard_multiplier === multipliers.hard_multiplier
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** A version-only edit or reordered list is not an actual re-slice. */
+export function taskScopeFingerprint(contract: TaskContract): string {
+  const value = {
+    acceptance: [...contract.acceptance].sort(),
+    allowed_files: contract.allowed_files
+      .map(({ path, part, owner }) => ({ path, part, owner }))
+      .sort((a, b) => a.path.localeCompare(b.path)),
+    input: contract.input,
+    output: contract.output,
+    budget: {
+      fresh_input_tokens: contract.budget.fresh_input_tokens,
+      cached_input_tokens: contract.budget.cached_input_tokens,
+      output_tokens: contract.budget.output_tokens,
+      active_minutes: contract.budget.active_minutes,
+      warning_multiplier: contract.budget.warning_multiplier ?? 0.8,
+      hard_multiplier: contract.budget.hard_multiplier ?? 1.5,
+    },
+  };
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
 function taskContract(
@@ -139,8 +237,19 @@ function taskContract(
     );
     return parsed.success &&
       parsed.data.task_id === run.item_id &&
+      parsed.data.parent_slice === run.epic_id &&
       (!parsed.data.budget.policy_decision_id ||
-        taskDecisionRecorded(db, run.item_id, parsed.data.budget.policy_decision_id))
+        taskDecisionRecorded(
+          db,
+          run.item_id,
+          parsed.data.budget.policy_decision_id,
+          'budget_calibration_pilot',
+          parsed.data.task_class!,
+          {
+            warning_multiplier: parsed.data.budget.warning_multiplier ?? 0.8,
+            hard_multiplier: parsed.data.budget.hard_multiplier ?? 1.5,
+          },
+        ))
       ? { contract: parsed.data, versionId }
       : null;
   } catch {
@@ -150,7 +259,11 @@ function taskContract(
 
 function snapshot(db: Db, docsRoot: string, runId: string, now: string): TaskBudgetSnapshot {
   const run = db.sqlite
-    .prepare('SELECT id, item_id, state, external, orchestrator, workspace FROM runs WHERE id = ?')
+    .prepare(
+      `SELECT r.id, r.item_id, r.state, r.external, r.orchestrator, r.workspace,
+      i.type AS item_type, i.epic_id, i.status_pin, i.status_pin_by
+      FROM runs r JOIN items i ON i.id = r.item_id WHERE r.id = ?`,
+    )
     .get(runId) as Run | undefined;
   if (!run) throw new ToolError('not_found', `No run ${runId}. Check the exact run ID.`);
   const external = parse(run.external);
@@ -188,6 +301,20 @@ function snapshot(db: Db, docsRoot: string, runId: string, now: string): TaskBud
       limits: null,
       next_actor: 'producer',
     };
+  if (
+    !['Implementation', 'Bug'].includes(run.item_type) ||
+    !run.epic_id ||
+    run.status_pin !== null ||
+    run.status_pin_by !== null
+  )
+    return {
+      ...base,
+      state: 'unknown',
+      reason: 'task_or_owner_override',
+      sample: null,
+      limits: null,
+      next_actor: 'producer',
+    };
   if (!contract || !base.dispatch_id || !base.path)
     return {
       ...base,
@@ -198,12 +325,7 @@ function snapshot(db: Db, docsRoot: string, runId: string, now: string): TaskBud
       next_actor: 'producer',
     };
   const sample = observeTaskUsage(db, { run_id: run.id, now });
-  const decision = evaluateTaskBudget(
-    contract.contract.budget,
-    sample,
-    null,
-    contract.contract.budget.hard_multiplier ?? 1.5,
-  );
+  const decision = evaluateTaskBudget(contract.contract.budget, sample, null);
   return {
     ...base,
     ...decision,
@@ -243,13 +365,24 @@ export function createTaskBudgetStopService(deps: ServiceDeps) {
           'The exact live task and fresh over-budget sample changed. Re-read custody and usage before deciding the stop.',
         );
       const run = w.db.sqlite
-        .prepare('SELECT external FROM runs WHERE id = ?')
-        .get(input.runId) as { external: string | null };
+        .prepare(
+          `SELECT r.id, r.item_id, r.state, r.external, r.orchestrator, r.workspace,
+          i.type AS item_type, i.epic_id, i.status_pin, i.status_pin_by
+          FROM runs r JOIN items i ON i.id = r.item_id WHERE r.id = ?`,
+        )
+        .get(input.runId) as Run;
+      const contract = taskContract(w.db, deps.config.paths.docs, run);
+      if (!contract || contract.versionId !== input.contract_document_version_id)
+        throw new ToolError(
+          'conflict',
+          'The task contract changed before the stop. Re-read custody.',
+        );
       const marker = {
         contract_document_version_id: input.contract_document_version_id,
         contract_id: current.contract_id,
         contract_version: current.contract_version,
         model_tier: current.model_tier,
+        scope_fingerprint: taskScopeFingerprint(contract.contract),
         dispatch_id: input.dispatch_id,
         stop_request_id: input.stop_request_id,
         stop_latency_ms: input.stop_latency_ms,

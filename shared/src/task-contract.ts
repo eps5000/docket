@@ -68,6 +68,11 @@ export const taskContractSchema = z
         .optional(),
     }),
     model_tier: z.enum(['economy', 'balanced', 'quality']),
+    /** Required when a measured pilot policy or model escalation is referenced. */
+    task_class: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]{1,79}$/)
+      .optional(),
     model_escalation_decision_id: z
       .string()
       .regex(/^dec_[A-Za-z0-9_-]+$/)
@@ -77,6 +82,7 @@ export const taskContractSchema = z
       cached_input_tokens: z.number().int().nonnegative(),
       output_tokens: z.number().int().positive(),
       active_minutes: z.number().int().positive(),
+      warning_multiplier: z.number().gt(0).max(1).optional(),
       hard_multiplier: z.number().min(1).max(4).optional(),
       policy_decision_id: z
         .string()
@@ -88,14 +94,25 @@ export const taskContractSchema = z
   })
   .superRefine((contract, context) => {
     if (
-      contract.budget.hard_multiplier !== undefined &&
-      contract.budget.hard_multiplier !== 1.5 &&
+      ((contract.budget.warning_multiplier !== undefined &&
+        contract.budget.warning_multiplier !== 0.8) ||
+        (contract.budget.hard_multiplier !== undefined &&
+          contract.budget.hard_multiplier !== 1.5)) &&
       !contract.budget.policy_decision_id
     )
       context.addIssue({
         code: 'custom',
         path: ['budget', 'policy_decision_id'],
-        message: 'A measured multiplier needs its recorded Docket decision.',
+        message: 'Measured warning and hard multipliers need their recorded pilot decision.',
+      });
+    if (
+      (contract.budget.policy_decision_id || contract.model_escalation_decision_id) &&
+      !contract.task_class
+    )
+      context.addIssue({
+        code: 'custom',
+        path: ['task_class'],
+        message: 'A pilot decision must name the task class it covers.',
       });
     const paths = new Set<string>();
     for (const [index, file] of contract.allowed_files.entries()) {

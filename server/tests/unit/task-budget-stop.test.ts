@@ -51,8 +51,11 @@ describe('task budget decision', () => {
     expect(evaluateTaskBudget(budget, sample(0), 30 * 60_000).state).toBe('stop');
   });
   it('accepts a measured pilot multiplier as a policy input', () => {
-    expect(evaluateTaskBudget(budget, sample(124), null, 1.25).state).toBe('warning');
-    expect(evaluateTaskBudget(budget, sample(125), null, 1.25).state).toBe('stop');
+    const measured = { ...budget, warning_multiplier: 0.7, hard_multiplier: 1.25 };
+    expect(evaluateTaskBudget(measured, sample(69)).state).toBe('within_budget');
+    expect(evaluateTaskBudget(measured, sample(70)).state).toBe('warning');
+    expect(evaluateTaskBudget(measured, sample(124)).state).toBe('warning');
+    expect(evaluateTaskBudget(measured, sample(125)).state).toBe('stop');
   });
 });
 
@@ -68,7 +71,7 @@ afterEach(async () => {
   await d.cleanup();
 });
 
-function task(version = 1, model_tier: 'economy' | 'quality' = 'economy') {
+function task(version = 1, model_tier: 'economy' | 'quality' = 'economy', resliced = false) {
   const contract = {
     contract_id: 'rcp-17-budget',
     version,
@@ -76,7 +79,10 @@ function task(version = 1, model_tier: 'economy' | 'quality' = 'economy') {
     parent_slice: 'RCP-1',
     fr_ids: ['FR-004'],
     outcome: 'Stop a budgeted task.',
-    acceptance: ['Stop exact overrun.', 'Return partial handoff.'],
+    acceptance: [
+      'Stop exact overrun.',
+      resliced ? 'Return re-sliced handoff.' : 'Return partial handoff.',
+    ],
     allowed_files: [
       {
         path: 'server/src/domain/example.ts',
@@ -160,6 +166,16 @@ function attributedSample(runId: string, tokens = 150) {
 }
 
 describe('exact task stop and producer handoff', () => {
+  it('does not dispatch a task contract on an epic producer run', () => {
+    const { document } = task();
+    d.sql
+      .prepare(
+        "UPDATE items SET type = 'Epic', epic_id = NULL, status = 'planning' WHERE id = 'RCP-17'",
+      )
+      .run();
+    expect(() => claimTask(document)).toThrow('Build ticket');
+  });
+
   it('accepts only an active owner policy decision on this ticket or epic', () => {
     const insert = d.sql.prepare(
       `INSERT INTO decision_records
@@ -170,10 +186,126 @@ describe('exact task stop and producer handoff', () => {
     insert.run('dec_agent', 'agent', 'active', now, now);
     insert.run('dec_withdrawn', 'owner', 'withdrawn', now, now);
     insert.run('dec_owner', 'owner', 'active', now, now);
-    expect(taskDecisionRecorded(d.server.runtime.db, 'RCP-17', 'dec_agent')).toBe(false);
-    expect(taskDecisionRecorded(d.server.runtime.db, 'RCP-17', 'dec_withdrawn')).toBe(false);
-    expect(taskDecisionRecorded(d.server.runtime.db, 'RCP-17', 'dec_owner')).toBe(true);
-    expect(taskDecisionRecorded(d.server.runtime.db, 'RCP-12', 'dec_owner')).toBe(false);
+    const evidence = JSON.stringify({
+      kind: 'model_escalation_pilot',
+      task_class: 'api-route',
+      baseline_ref: 'https://example.com/baseline',
+      candidate_ref: 'https://example.com/candidate',
+      quality: 'same_or_better',
+      metric: 'total_time_ms',
+      baseline_value: 100,
+      candidate_value: 70,
+      reason: 'Paired pilot shows the same quality with less total time.',
+    });
+    d.sql
+      .prepare(
+        "INSERT INTO decision_records (id, project_key, scope_kind, scope_id, title, decision_md, authority, author, status, created_at, updated_at) VALUES ('dec_pilot', 'RCP', 'item', 'RCP-17', 'Paired pilot', ?, 'owner', 'owner', 'active', ?, ?)",
+      )
+      .run(evidence, now, now);
+    expect(
+      taskDecisionRecorded(
+        d.server.runtime.db,
+        'RCP-17',
+        'dec_agent',
+        'model_escalation_pilot',
+        'api-route',
+      ),
+    ).toBe(false);
+    expect(
+      taskDecisionRecorded(
+        d.server.runtime.db,
+        'RCP-17',
+        'dec_withdrawn',
+        'model_escalation_pilot',
+        'api-route',
+      ),
+    ).toBe(false);
+    expect(
+      taskDecisionRecorded(
+        d.server.runtime.db,
+        'RCP-17',
+        'dec_owner',
+        'model_escalation_pilot',
+        'api-route',
+      ),
+    ).toBe(false);
+    expect(
+      taskDecisionRecorded(
+        d.server.runtime.db,
+        'RCP-17',
+        'dec_pilot',
+        'model_escalation_pilot',
+        'api-route',
+      ),
+    ).toBe(true);
+    expect(
+      taskDecisionRecorded(
+        d.server.runtime.db,
+        'RCP-17',
+        'dec_pilot',
+        'model_escalation_pilot',
+        'different-class',
+      ),
+    ).toBe(false);
+    expect(
+      taskDecisionRecorded(
+        d.server.runtime.db,
+        'RCP-12',
+        'dec_pilot',
+        'model_escalation_pilot',
+        'api-route',
+      ),
+    ).toBe(false);
+  });
+
+  it('requires paired policy evidence before a measured multiplier can govern a run', () => {
+    const initial = task();
+    const contract = {
+      ...initial.contract,
+      task_class: 'api-route',
+      budget: {
+        ...budget,
+        warning_multiplier: 0.7,
+        hard_multiplier: 1.25,
+        policy_decision_id: 'dec_budget',
+      },
+    };
+    const document = d.write(d.agent(), (w, s) =>
+      s.documents.put(w, {
+        item_id: 'RCP-17',
+        name: 'budget-task.json',
+        kind: 'other',
+        content_text: JSON.stringify(contract),
+      }),
+    ).document_version_id;
+    expect(() => claimTask(document)).toThrow('measured budget multiplier');
+    const now = d.clock.now().toISOString();
+    const decision = JSON.stringify({
+      kind: 'budget_calibration_pilot',
+      task_class: 'api-route',
+      successful_ref: 'https://example.com/successful',
+      stopped_ref: 'https://example.com/stopped',
+      collector_lag_ms: 3000,
+      false_stop_rate: 0.01,
+      warning_multiplier: 0.7,
+      hard_multiplier: 1.25,
+      reason: 'Measured paired distributions support these limits.',
+    });
+    d.sql
+      .prepare(
+        `INSERT INTO decision_records
+      (id,project_key,scope_kind,scope_id,title,decision_md,authority,author,status,created_at,updated_at)
+      VALUES ('dec_budget','RCP','item','RCP-17','Budget pilot',?,'owner','owner','active',?,?)`,
+      )
+      .run(decision, now, now);
+    const { runId } = claimTask(document);
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(JSON.stringify({ name: 'orca', dispatch_id: 'ctx_exact', run_id: 'orca-run' }), runId);
+    expect(attributedSample(runId, 125)).toMatchObject({
+      state: 'stop',
+      limits: { warning_multiplier: 0.7, hard_multiplier: 1.25 },
+    });
   });
 
   it('records one partial exit with exact counters and producer note, then replays safely', () => {
@@ -268,6 +400,26 @@ describe('exact task stop and producer handoff', () => {
     ).toThrow('changed');
   });
 
+  it.each(['epic', 'owner_override'] as const)('never stops a %s run', (mode) => {
+    const { document } = task();
+    const { runId } = claimTask(document);
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(JSON.stringify({ name: 'orca', dispatch_id: 'ctx_exact', run_id: 'orca-run' }), runId);
+    attributedSample(runId);
+    if (mode === 'epic') d.sql.prepare("UPDATE items SET type = 'Epic' WHERE id = 'RCP-17'").run();
+    else
+      d.sql
+        .prepare(
+          "UPDATE items SET status_pin = 'progress', status_pin_by = 'owner' WHERE id = 'RCP-17'",
+        )
+        .run();
+    expect(d.services.taskBudget.observe(d.read(), runId).state).toBe('unknown');
+    expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
+      'open',
+    );
+  });
+
   it('requires a newly versioned contract and a fresh session after the stop', () => {
     const { document } = task();
     const { runId, input } = claimTask(document);
@@ -301,7 +453,21 @@ describe('exact task stop and producer handoff', () => {
         }),
       ),
     ).toThrow('re-sliced');
-    const revised = task(2);
+    const versionOnly = task(2);
+    expect(() =>
+      d.write(next, (w, s) =>
+        s.runs.claim(w, {
+          ...input,
+          external: {
+            docket_task: {
+              ...input.external.docket_task,
+              contract_document_version_id: versionOnly.document,
+            },
+          },
+        }),
+      ),
+    ).toThrow('Re-slice');
+    const revised = task(3, 'economy', true);
     const successor = d.write(next, (w, s) =>
       s.runs.claim(w, {
         ...input,
@@ -338,7 +504,7 @@ describe('exact task stop and producer handoff', () => {
         stop_latency_ms: 37,
       }),
     );
-    const higher = task(2, 'quality');
+    const higher = task(2, 'quality', true);
     const next = d.agent('codex', { session_id: 'task-session-2' });
     expect(() =>
       d.write(next, (w, s) =>
@@ -353,5 +519,48 @@ describe('exact task stop and producer handoff', () => {
         }),
       ),
     ).toThrow('higher model tier');
+    const now = d.clock.now().toISOString();
+    const evidence = JSON.stringify({
+      kind: 'model_escalation_pilot',
+      task_class: 'api-route',
+      baseline_ref: 'https://example.com/baseline',
+      candidate_ref: 'https://example.com/candidate',
+      quality: 'same_or_better',
+      metric: 'total_time_ms',
+      baseline_value: 100,
+      candidate_value: 70,
+      reason: 'Paired pilot shows the same quality with less total time.',
+    });
+    d.sql
+      .prepare(
+        `INSERT INTO decision_records
+      (id,project_key,scope_kind,scope_id,title,decision_md,authority,author,status,created_at,updated_at)
+      VALUES ('dec_pilot','RCP','item','RCP-17','Model pilot',?,'owner','owner','active',?,?)`,
+      )
+      .run(evidence, now, now);
+    const allowed = {
+      ...higher.contract,
+      task_class: 'api-route',
+      model_escalation_decision_id: 'dec_pilot',
+      version: 3,
+    };
+    const document = d.write(d.agent(), (w, s) =>
+      s.documents.put(w, {
+        item_id: 'RCP-17',
+        name: 'budget-task.json',
+        kind: 'other',
+        content_text: JSON.stringify(allowed),
+      }),
+    ).document_version_id;
+    expect(
+      d.write(next, (w, s) =>
+        s.runs.claim(w, {
+          ...input,
+          external: {
+            docket_task: { ...input.external.docket_task, contract_document_version_id: document },
+          },
+        }),
+      ).run_id,
+    ).not.toBe(runId);
   });
 });

@@ -30,8 +30,18 @@ const same = (a, b) =>
   a?.contract_document_version_id === b?.contract_document_version_id &&
   sampleKey(a?.sample) === sampleKey(b?.sample) &&
   a?.state === b?.state;
+const noOwnedHelpers = (worker) =>
+  Array.isArray(worker.worker?.residualResources) &&
+  worker.worker.residualResources.every(
+    (resource) =>
+      resource?.kind !== 'helper' &&
+      !(resource?.kind === 'terminal' && resource?.role === 'helper'),
+  ) &&
+  (worker.worker?.helpers === undefined ||
+    (Array.isArray(worker.worker.helpers) && worker.worker.helpers.length === 0));
 const liveCustody = (target, worker) =>
   verifiedCustody(target, worker) &&
+  noOwnedHelpers(worker) &&
   worker.dispatch?.hostScope?.kind === 'local' &&
   worker.dispatch?.completedAt === null &&
   worker.projection?.host?.kind === 'local' &&
@@ -39,6 +49,49 @@ const liveCustody = (target, worker) =>
   worker.observation?.status === 'live' &&
   worker.observation?.exactWorker === true &&
   worker.observation?.addressable === true;
+const isolatedDispatch = (worker, inventory) => {
+  if (inventory?.complete !== true || !Array.isArray(inventory.workers)) return false;
+  const ownId = worker.dispatch?.id;
+  const ownTask = worker.dispatch?.taskId;
+  const ownWorktree = worker.worker?.worktreeId;
+  if (!ownId || !ownTask || !ownWorktree) return false;
+  const self = inventory.workers.filter((row) => row.dispatchId === ownId);
+  if (
+    self.length !== 1 ||
+    self[0].taskId !== ownTask ||
+    self[0].resource?.worktreeId !== ownWorktree ||
+    self[0].agentTerminalHandle !== worker.dispatch?.assigneeHandle
+  )
+    return false;
+  const descendants = new Set([ownTask]);
+  for (let pass = 0; pass < inventory.workers.length; pass++) {
+    let added = false;
+    for (const row of inventory.workers) {
+      if (
+        row.taskId &&
+        row.projection?.parent?.taskId &&
+        descendants.has(row.projection.parent.taskId) &&
+        !descendants.has(row.taskId)
+      ) {
+        descendants.add(row.taskId);
+        added = true;
+      }
+    }
+    if (!added) break;
+  }
+  return inventory.workers.every((row) => {
+    if (row.dispatchId === ownId || row.terminalState === 'released') return true;
+    return (
+      row.taskId &&
+      row.dispatchId &&
+      row.projection?.workspace?.id &&
+      !descendants.has(row.taskId) &&
+      row.resource?.worktreeId !== ownWorktree &&
+      row.projection.workspace.id !== ownWorktree &&
+      row.agentTerminalHandle !== worker.dispatch?.assigneeHandle
+    );
+  });
+};
 
 export async function runBudgetStop(runId, ports) {
   if (!RUN.test(runId)) return hold('invalid_run');
@@ -77,21 +130,26 @@ export async function runBudgetStop(runId, ports) {
   )
     return hold('custody_unknown');
   let worker;
+  let inventory;
   try {
     worker = await ports.workerShow(target.dispatch_id);
+    inventory = await ports.workerList(worker.dispatch?.runId);
   } catch {
     return hold('orca_unavailable');
   }
-  if (!liveCustody(target, worker)) return hold('custody_unknown');
+  if (!liveCustody(target, worker) || !isolatedDispatch(worker, inventory))
+    return hold('custody_unknown');
   // Re-read both authorities immediately before the irreversible fence.
   let fresh;
   try {
     fresh = await ports.readBudget(runId);
     worker = await ports.workerShow(target.dispatch_id);
+    inventory = await ports.workerList(worker.dispatch?.runId);
   } catch {
     return hold('pre_stop_read_unavailable');
   }
-  if (!same(target, fresh) || !liveCustody(fresh, worker)) return hold('pre_stop_changed');
+  if (!same(target, fresh) || !liveCustody(fresh, worker) || !isolatedDispatch(worker, inventory))
+    return hold('pre_stop_changed');
   const began = ports.clock?.() ?? performance.now();
   let receipt;
   try {
@@ -207,6 +265,33 @@ async function main() {
     readBudget: (id) => docket.reader().get(`/api/runs/${id}/task-budget`, { host: true }),
     workerShow: (id) =>
       orcaCall(exe, ['orchestration', 'worker-show', '--dispatch', id, '--full', '--json']),
+    workerList: async (orcaRunId) => {
+      if (typeof orcaRunId !== 'string' || !/^run_[A-Za-z0-9_-]{1,96}$/.test(orcaRunId))
+        return { complete: false, workers: [] };
+      const workers = [];
+      let cursor;
+      for (let pageNo = 0; pageNo < 10; pageNo++) {
+        const args = [
+          'orchestration',
+          'worker-list',
+          '--run',
+          orcaRunId,
+          '--limit',
+          '100',
+          '--full',
+          '--json',
+        ];
+        if (cursor) args.push('--cursor', cursor);
+        const page = await orcaCall(exe, args);
+        if (page?.scope?.run !== orcaRunId || !Array.isArray(page.workers))
+          return { complete: false, workers };
+        workers.push(...page.workers);
+        if (page.page?.hasMore === false) return { complete: true, workers };
+        cursor = page.page?.nextCursor;
+        if (typeof cursor !== 'string' || !cursor) break;
+      }
+      return { complete: false, workers };
+    },
     workerStop: (id) =>
       orcaCall(exe, ['orchestration', 'worker-stop', '--dispatch', id, '--full', '--json']),
     recordStop: (id, body) => host(`/api/runs/${id}/budget-stop`, body),

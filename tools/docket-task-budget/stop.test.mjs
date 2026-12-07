@@ -24,6 +24,8 @@ const worker = (stopped = false) => ({
   dispatch: {
     id: 'ctx_1',
     runId: 'orca-run',
+    taskId: 'task_1',
+    assigneeHandle: 'agent_1',
     hostScope: { kind: 'local' },
     status: stopped ? 'failed' : 'running',
     completedAt: stopped ? '2026-12-07T00:00:01.000Z' : null,
@@ -40,8 +42,21 @@ const worker = (stopped = false) => ({
     dispatchId: 'ctx_1',
     worktreeId: 'repo::C:/work/dkt-1',
     state: stopped ? 'failed' : 'running',
+    residualResources: [],
   },
   observation: { status: stopped ? 'ended' : 'live', exactWorker: true, addressable: !stopped },
+});
+const inventory = async () => ({
+  complete: true,
+  workers: [
+    {
+      dispatchId: 'ctx_1',
+      taskId: 'task_1',
+      terminalState: 'retained',
+      agentTerminalHandle: 'agent_1',
+      resource: { worktreeId: 'repo::C:/work/dkt-1' },
+    },
+  ],
 });
 
 test('one exact stop and handoff; replay performs no second command', async () => {
@@ -50,6 +65,7 @@ test('one exact stop and handoff; replay performs no second command', async () =
   let clock = 0;
   const ports = {
     clock: () => clock,
+    workerList: inventory,
     readBudget: async () => (recorded ? { ...target(), state: 'stopped' } : target()),
     workerShow: async () => worker(stopCalls > 0),
     workerStop: async () => {
@@ -71,6 +87,7 @@ test('one exact stop and handoff; replay performs no second command', async () =
 test('uncertain or changed worker identity never runs a stop command', async () => {
   let stopCalls = 0;
   const ports = {
+    workerList: inventory,
     readBudget: async () => target(),
     workerShow: async () => ({ ...worker(), worker: { dispatchId: 'ctx_other' } }),
     workerStop: async () => {
@@ -84,9 +101,94 @@ test('uncertain or changed worker identity never runs a stop command', async () 
   assert.equal(stopCalls, 0);
 });
 
+test('a dispatch with owned helpers is held before worker-stop', async () => {
+  let stops = 0;
+  const result = await runBudgetStop('run_1', {
+    workerList: inventory,
+    readBudget: async () => target(),
+    workerShow: async () => ({
+      ...worker(),
+      worker: { ...worker().worker, residualResources: [{ kind: 'helper', id: 'ctx_other' }] },
+    }),
+    workerStop: async () => {
+      stops++;
+    },
+  });
+  assert.equal(result.state, 'hold');
+  assert.equal(stops, 0);
+});
+
+test('an active child or another worker on the worktree holds before worker-stop', async () => {
+  for (const extra of [
+    {
+      dispatchId: 'ctx_child',
+      taskId: 'task_child',
+      terminalState: 'active',
+      projection: { parent: { taskId: 'task_1' }, workspace: { id: 'repo::C:/work/other' } },
+      resource: { worktreeId: 'repo::C:/work/other' },
+      agentTerminalHandle: 'agent_child',
+    },
+    {
+      dispatchId: 'ctx_sibling',
+      taskId: 'task_other',
+      terminalState: 'retained',
+      projection: { parent: { taskId: 'task_other' }, workspace: { id: 'repo::C:/work/dkt-1' } },
+      resource: { worktreeId: 'repo::C:/work/dkt-1' },
+      agentTerminalHandle: 'agent_sibling',
+    },
+  ]) {
+    let stops = 0;
+    const result = await runBudgetStop('run_1', {
+      readBudget: async () => target(),
+      workerShow: async () => worker(),
+      workerList: async () => ({
+        complete: true,
+        workers: [...(await inventory()).workers, extra],
+      }),
+      workerStop: async () => {
+        stops++;
+      },
+    });
+    assert.equal(result.state, 'hold');
+    assert.equal(stops, 0);
+  }
+});
+
+test('a descendant helper behind a released child still holds the parent stop', async () => {
+  let stops = 0;
+  const rows = [
+    ...(await inventory()).workers,
+    {
+      dispatchId: 'ctx_child',
+      taskId: 'task_child',
+      terminalState: 'released',
+      projection: { parent: { taskId: 'task_1' }, workspace: { id: 'repo::C:/work/other' } },
+    },
+    {
+      dispatchId: 'ctx_grandchild',
+      taskId: 'task_grandchild',
+      terminalState: 'active',
+      projection: { parent: { taskId: 'task_child' }, workspace: { id: 'repo::C:/work/third' } },
+      resource: { worktreeId: 'repo::C:/work/third' },
+      agentTerminalHandle: 'agent_grandchild',
+    },
+  ];
+  const result = await runBudgetStop('run_1', {
+    readBudget: async () => target(),
+    workerShow: async () => worker(),
+    workerList: async () => ({ complete: true, workers: rows }),
+    workerStop: async () => {
+      stops++;
+    },
+  });
+  assert.equal(result.state, 'hold');
+  assert.equal(stops, 0);
+});
+
 test('an ended Orca session cannot be reclassified as a budget stop', async () => {
   let stopCalls = 0;
   const result = await runBudgetStop('run_1', {
+    workerList: inventory,
     readBudget: async () => target(),
     workerShow: async () => worker(true),
     workerStop: async () => {
@@ -101,6 +203,7 @@ test('an ambiguous stop receipt holds without retry or a Docket handoff', async 
   let stops = 0;
   let writes = 0;
   const result = await runBudgetStop('run_1', {
+    workerList: inventory,
     readBudget: async () => target(),
     workerShow: async () => worker(),
     workerStop: async () => {
@@ -119,6 +222,7 @@ test('an ambiguous stop receipt holds without retry or a Docket handoff', async 
 test('a worker that ends between the live read and fence is not marked as a budget stop', async () => {
   let writes = 0;
   const result = await runBudgetStop('run_1', {
+    workerList: inventory,
     readBudget: async () => target(),
     workerShow: async () => worker(),
     workerStop: async () => ({ processAction: 'no_process_action' }),
@@ -134,6 +238,7 @@ test('stale sample and concurrent finish do not stop or hand off', async () => {
   let stopCalls = 0;
   for (const state of ['unknown', 'ended']) {
     const result = await runBudgetStop('run_1', {
+      workerList: inventory,
       readBudget: async () => ({ ...target(), state }),
       workerShow: async () => worker(),
       workerStop: async () => {
@@ -151,6 +256,7 @@ test('stale sample and concurrent finish do not stop or hand off', async () => {
 test('a contradictory stop state with incomplete coverage holds before Orca', async () => {
   let shows = 0;
   const result = await runBudgetStop('run_1', {
+    workerList: inventory,
     readBudget: async () => ({ ...target(), sample: { status: 'stale', observed_at: null } }),
     workerShow: async () => {
       shows++;
@@ -163,6 +269,7 @@ test('a contradictory stop state with incomplete coverage holds before Orca', as
 test('below threshold and warning stay with the worker', async () => {
   for (const state of ['within_budget', 'warning']) {
     const result = await runBudgetStop('run_1', {
+      workerList: inventory,
       readBudget: async () => ({ ...target(), state, next_actor: 'worker' }),
       workerShow: async () => {
         throw Error('unexpected');
@@ -177,6 +284,7 @@ test('changed counters under the same collection timestamp hold before stop', as
   let reads = 0;
   let stops = 0;
   const result = await runBudgetStop('run_1', {
+    workerList: inventory,
     readBudget: async () => {
       reads++;
       const first = target();
