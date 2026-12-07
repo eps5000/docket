@@ -201,32 +201,33 @@ describe('exact task stop and producer handoff', () => {
     },
   );
 
-  it('accepts an owner pilot pairing record for the higher-tier trial arm', () => {
+  it('accepts a producer-run pairing record scoped to the epic for a higher-tier trial arm', () => {
     const higher = task(1, 'quality');
-    const now = d.clock.now().toISOString();
-    d.sql
-      .prepare(
-        `INSERT INTO decision_records
-      (id,project_key,scope_kind,scope_id,title,decision_md,authority,author,status,created_at,updated_at)
-      VALUES ('dec_pairing','RCP','item','RCP-17','Paired model trial',?,'owner','owner','active',?,?)`,
-      )
-      .run(
-        JSON.stringify({
+    const producer = d.agent('codex', { session_id: 'producer-session' });
+    const producerRun = d.write(producer, (w, s) =>
+      s.runs.claim(w, { id: 'RCP-1', agent_label: 'producer' }),
+    ).run_id;
+    const pairing = d.write({ ...producer, run_id: producerRun }, (w, s) =>
+      s.decisions.publish(w, {
+        project: 'RCP',
+        scope: { kind: 'epic', id: 'RCP-1' },
+        title: 'Paired model trial',
+        decision: JSON.stringify({
           kind: 'model_pilot_pairing',
           arm: 'B',
           task_class: 'api-route',
           contract_ref: 'https://example.com/frozen-contract',
           baseline_ref: 'https://example.com/arm-a',
           candidate_ref: 'https://example.com/arm-b',
-          reason: 'Owner approved the matched task contract for the paired arm B trial.',
+          reason: 'Producer recorded the frozen matched contract for the paired arm B trial.',
         }),
-        now,
-        now,
-      );
+        provenance: 'agent',
+      }),
+    );
     const contract = {
       ...higher.contract,
       task_class: 'api-route',
-      model_escalation_decision_id: 'dec_pairing',
+      model_escalation_decision_id: pairing.id,
       version: 2,
     };
     const document = d.write(d.agent(), (w, s) =>
@@ -238,6 +239,87 @@ describe('exact task stop and producer handoff', () => {
       }),
     ).document_version_id;
     expect(claimTask(document).runId).toMatch(/^run_/);
+  });
+
+  it('refuses an agent pairing without a producer or pilot run provenance', () => {
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        `INSERT INTO decision_records
+      (id,project_key,scope_kind,scope_id,title,decision_md,authority,author,status,provenance,created_at,updated_at)
+      VALUES ('dec_unbound_pairing','RCP','epic','RCP-1','Unbound pairing',?,'agent','codex','active','agent',?,?)`,
+      )
+      .run(
+        JSON.stringify({
+          kind: 'model_pilot_pairing',
+          arm: 'B',
+          task_class: 'api-route',
+          contract_ref: 'https://example.com/frozen-contract',
+          baseline_ref: 'https://example.com/arm-a',
+          candidate_ref: 'https://example.com/arm-b',
+          reason: 'This decision has no source run or decision publication event.',
+        }),
+        now,
+        now,
+      );
+    expect(
+      taskDecisionRecorded(
+        d.server.runtime.db,
+        'RCP-17',
+        'dec_unbound_pairing',
+        'model_pilot_pairing',
+        'api-route',
+      ),
+    ).toBe(false);
+  });
+
+  it('accepts a pilot-ticket run pairing on the epic, but not a relayed instruction', () => {
+    const { document } = task();
+    const { actor, runId } = claimTask(document, 'pilot-session');
+    const input = {
+      project: 'RCP',
+      scope: { kind: 'epic' as const, id: 'RCP-1' },
+      title: 'Arm B pairing',
+      building_ticket_id: 'RCP-17',
+      decision: JSON.stringify({
+        kind: 'model_pilot_pairing',
+        arm: 'B',
+        task_class: 'api-route',
+        contract_ref: 'https://example.com/frozen-contract',
+        baseline_ref: 'https://example.com/arm-a',
+        candidate_ref: 'https://example.com/arm-b',
+        reason: 'Pilot run recorded the frozen matched contract for arm B.',
+      }),
+    };
+    const pairing = d.write({ ...actor, run_id: runId }, (w, s) =>
+      s.decisions.publish(w, { ...input, provenance: 'agent' }),
+    );
+    const relayed = d.write({ ...actor, run_id: runId }, (w, s) =>
+      s.decisions.publish(w, {
+        ...input,
+        title: 'Relayed arm B pairing',
+        provenance: 'relayed',
+        relayed_from: 'Unconfirmed instruction from another person',
+      }),
+    );
+    expect(
+      taskDecisionRecorded(
+        d.server.runtime.db,
+        'RCP-17',
+        pairing.id,
+        'model_pilot_pairing',
+        'api-route',
+      ),
+    ).toBe(true);
+    expect(
+      taskDecisionRecorded(
+        d.server.runtime.db,
+        'RCP-17',
+        relayed.id,
+        'model_pilot_pairing',
+        'api-route',
+      ),
+    ).toBe(false);
   });
 
   it('does not dispatch a task contract on an epic producer run', () => {
@@ -516,7 +598,7 @@ describe('exact task stop and producer handoff', () => {
     expect(stoppedItem.workflow_state?.next_action).toContain('split_from RCP-17');
     expect(stoppedItem.workflow_state?.next_action).toContain('cancel RCP-17');
     expect(() =>
-      d.write(OWNER_ACTOR, (w, s) =>
+      d.write(d.agent('codex', { session_id: 'task-session-2' }), (w, s) =>
         s.items.setStatus(w, {
           id: 'RCP-17',
           status: 'canceled',
@@ -525,7 +607,7 @@ describe('exact task stop and producer handoff', () => {
       ),
     ).toThrow('successor custody');
     expect(() =>
-      d.write(OWNER_ACTOR, (w, s) =>
+      d.write(d.agent('codex', { session_id: 'task-session-2' }), (w, s) =>
         s.items.setStatus(w, {
           id: 'RCP-17',
           status: 'ready',
@@ -616,6 +698,38 @@ describe('exact task stop and producer handoff', () => {
       ),
     ).toThrow('Re-slice');
   });
+
+  it.each(['ready', 'done', 'canceled'] as const)(
+    'lets the owner override a budget stop by moving the ticket to %s',
+    (status) => {
+      const { document } = task();
+      const { runId } = claimTask(document);
+      d.sql
+        .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+        .run(JSON.stringify(orcaRef), runId);
+      const before = attributedSample(runId);
+      d.write(SYSTEM_ACTOR, (w, s) =>
+        s.taskBudget.stop(w, {
+          runId,
+          dispatch_id: 'ctx_exact',
+          contract_document_version_id: document,
+          observed_at: before.sample!.observed_at!,
+          stop_request_id: `budget-stop-${runId}`,
+          stop_latency_ms: 37,
+        }),
+      );
+      d.write(OWNER_ACTOR, (w, s) =>
+        s.items.setStatus(w, {
+          id: 'RCP-17',
+          status,
+          reason: 'Owner override after reviewing the stopped work.',
+        }),
+      );
+      expect(d.row<{ status: string }>("SELECT status FROM items WHERE id = 'RCP-17'").status).toBe(
+        status,
+      );
+    },
+  );
 
   it('does not reopen the stopped ticket even with paired model evidence', () => {
     const first = task();
@@ -815,7 +929,7 @@ describe('exact task stop and producer handoff', () => {
       .prepare("UPDATE runs SET workspace = json_set(workspace, '$.path', 'C:/wrong') WHERE id = ?")
       .run(successor.run_id);
     expect(() =>
-      d.write(OWNER_ACTOR, (w, s) =>
+      d.write(next, (w, s) =>
         s.items.setStatus(w, {
           id: 'RCP-17',
           status: 'canceled',

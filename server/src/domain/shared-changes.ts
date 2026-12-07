@@ -1358,7 +1358,7 @@ export function onItemClosed(w: WriteContext, itemId: string, to: 'done' | 'canc
      ORDER BY r.created_at DESC LIMIT 1`,
     )
     .get(itemId) as { workspace: string | null; head_sha: string | null } | undefined;
-  if (stopped) {
+  if (stopped && w.actor.kind === 'agent') {
     if (to === 'done')
       throw new ToolError(
         'conflict',

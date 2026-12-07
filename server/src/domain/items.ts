@@ -1097,6 +1097,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       const agent = w.actor.kind === 'agent';
       if (!ALLOWED_MOVES[from].includes(to)) refuse(item.id, from, to);
       if (
+        agent &&
         to !== 'canceled' &&
         ['Implementation', 'Bug'].includes(item.type) &&
         w.db.sqlite

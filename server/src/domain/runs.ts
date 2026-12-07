@@ -924,7 +924,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       )
         throw new ToolError(
           'conflict',
-          'A task contract above the economy tier needs paired model evidence or an owner pilot pairing record for its task class.',
+          'A task contract above the economy tier needs paired model evidence or a valid owner or agent pilot pairing record for its task class.',
         );
       if (contract.task_id !== item.id || !contract.workspace.base_sha)
         throw new ToolError(

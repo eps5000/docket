@@ -174,7 +174,7 @@ const budgetPilot = z
   .refine((p) => p.successful_ref !== p.stopped_ref);
 type PilotKind = 'model_escalation_pilot' | 'model_pilot_pairing' | 'budget_calibration_pilot';
 
-/** A typed owner pilot record for this exact task class and ticket/epic. */
+/** A typed pilot record for this task class, with run provenance for agent pairing. */
 export function taskDecisionRecorded(
   db: Db,
   itemId: string,
@@ -185,24 +185,45 @@ export function taskDecisionRecorded(
 ): boolean {
   const row = db.sqlite
     .prepare(
-      `SELECT d.decision_md FROM decision_records d JOIN items i ON i.id = ?
-     WHERE d.id = ? AND d.status = 'active' AND d.authority = 'owner'
+      `SELECT d.decision_md, d.authority,
+         CASE WHEN d.authority = 'agent' AND d.scope_kind = 'epic' AND d.scope_id = i.epic_id
+           AND d.provenance = 'agent' AND EXISTS (
+             SELECT 1 FROM events e JOIN runs source_run ON source_run.id = e.run_id
+             LEFT JOIN items pilot ON pilot.id = source_run.item_id
+             WHERE e.item_id = d.scope_id AND e.type = 'decision.published'
+               AND e.actor_kind = 'agent'
+               AND json_extract(e.data, '$.decision_id') = d.id
+               AND e.project_key = i.project_key
+               AND (source_run.item_id = i.epic_id OR
+                 (source_run.item_id = d.building_ticket_id AND pilot.epic_id = i.epic_id))
+           ) THEN 1 ELSE 0 END AS agent_pairing_provenance
+       FROM decision_records d JOIN items i ON i.id = ?
+     WHERE d.id = ? AND d.status = 'active'
        AND d.project_key = i.project_key
        AND ((d.scope_kind = 'item' AND d.scope_id = i.id)
          OR (d.scope_kind = 'epic' AND d.scope_id = i.epic_id))`,
     )
-    .get(itemId, decisionId) as { decision_md: string } | undefined;
+    .get(itemId, decisionId) as
+    | {
+        decision_md: string;
+        authority: 'owner' | 'agent';
+        agent_pairing_provenance: number;
+      }
+    | undefined;
   if (!row) return false;
   try {
     const value: unknown = JSON.parse(row.decision_md);
     if (kind === 'model_escalation_pilot') {
+      if (row.authority !== 'owner') return false;
       const parsed = modelPilot.safeParse(value);
       return parsed.success && parsed.data.task_class === taskClass;
     }
     if (kind === 'model_pilot_pairing') {
+      if (row.authority !== 'owner' && row.agent_pairing_provenance !== 1) return false;
       const parsed = modelPairing.safeParse(value);
       return parsed.success && parsed.data.task_class === taskClass;
     }
+    if (row.authority !== 'owner') return false;
     const parsed = budgetPilot.safeParse(value);
     return (
       parsed.success &&
