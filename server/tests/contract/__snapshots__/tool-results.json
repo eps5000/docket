@@ -6864,6 +6864,9 @@
                 "producer": {
                   "type": "string"
                 },
+                "producer_session": {
+                  "type": "string"
+                },
                 "activity": {
                   "type": "string"
                 },

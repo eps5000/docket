@@ -6,6 +6,7 @@ import {
   type NeedsYouResponse,
   type Problem,
 } from '@docket/shared';
+import type { WorkflowState } from '@docket/shared';
 import type { Db } from '../../src/db/client.js';
 import {
   HANDLING_LIMIT_MS,
@@ -15,7 +16,7 @@ import {
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { confirmGrant } from '../../src/domain/owner-grants.js';
 import { askForm } from '../helpers.js';
-import { startDomain } from '../us1-helpers.js';
+import { addProject, startDomain } from '../us1-helpers.js';
 import { problemRows } from '../../src/domain/digest.js';
 
 const NOW = '2026-12-02T00:00:00Z';
@@ -82,6 +83,112 @@ const question = (item_id = 'DKT-2'): Extract<ForYouRow, { kind: 'question' }> =
 });
 
 describe('DKT-181 computed owner routing', () => {
+  it('keeps relayed history and generic agent decisions out of owner rows', () => {
+    const decision = {
+      id: 'dcn_generic',
+      project: 'GF',
+      scope: { kind: 'project' },
+      authority: 'agent',
+      provenance: 'agent',
+      confirmed_at: null,
+      title: 'Import format',
+      decision_md: 'Use CSV.',
+      created_at: NOW,
+    };
+    const view = {
+      ...empty(),
+      project_decisions: [
+        decision,
+        { ...decision, id: 'dcn_relayed', provenance: 'relayed' },
+        {
+          ...decision,
+          id: 'dcn_rule',
+          decision_md: 'Rule change: use CSV\nEffect: imports use one format',
+        },
+      ] as unknown as NonNullable<NeedsYouResponse['project_decisions']>,
+    };
+    const routed = routeNeedsYou(view, db, 'all', NOW);
+    expect(routed.owner_actions?.map((row) => row.sources[0])).toEqual(['dcn_rule']);
+  });
+  it('shows a GF confirm-outcomes form in an RCP scoped page and digest', () => {
+    const d = startDomain();
+    try {
+      addProject(d, 'GF');
+      const actor = d.agent('codex');
+      const epic = d.write(actor, (w, s) =>
+        s.items.create(w, {
+          project: 'GF',
+          type: 'Epic',
+          title: 'GF-25 planning',
+          priority: 1,
+          status: 'planning',
+        }),
+      );
+      const run = d.write(actor, (w, s) =>
+        s.runs.claim(w, { id: epic.id, agent_label: 'gf-producer' }),
+      ).run_id;
+      const asked = d.write({ ...actor, run_id: run }, (w, s) =>
+        s.messages.askOwner(w, {
+          id: epic.id,
+          ...askForm('Confirm outcomes?'),
+          options: [
+            {
+              label: 'Confirm outcomes',
+              description: 'Confirm.',
+              consequences: 'Planning continues.',
+              recommended: true,
+            },
+            { label: 'Request changes', description: 'Revise.', consequences: 'Planning waits.' },
+          ],
+          form: { kind: 'confirm_outcomes', outcomes: 'Ship the planned result.' },
+        }),
+      );
+      const decision = d.write(actor, (w, s) =>
+        s.decisions.publish(w, {
+          project: 'GF',
+          scope: { kind: 'project' },
+          title: 'Choose import format',
+          decision: 'Use a compact CSV format for imports.',
+        }),
+      );
+      const page = d.services.views.needsYou(d.read(OWNER_ACTOR), { scope: 'RCP' });
+      const owner = page.owner_actions ?? [];
+      expect(
+        page.for_you_now.some((r) => r.kind === 'question' && r.question_id === asked.question_id),
+      ).toBe(true);
+      expect(owner.some((r) => r.sources.includes(asked.question_id!))).toBe(true);
+      expect(page.project_decisions?.some((r) => r.id === decision.id)).toBe(true);
+      expect(owner.some((r) => r.sources.includes(decision.id))).toBe(false);
+      const digest = d.services.digest.get(d.read(actor), { project: 'RCP' });
+      expect(digest.owner.rows.some((r) => r.item_id === epic.id)).toBe(true);
+      expect(digest.owner.total).toBe(owner.length);
+    } finally {
+      d.cleanup();
+    }
+  });
+  it('does not turn GF-25 shaped tickets waiting for their epic into owner actions', () => {
+    const state = {
+      next_owner: 'owner',
+      next_action: 'Wait for the epic verification and Ready move for GF-26',
+      substatus: 'shaped',
+    } as unknown as WorkflowState;
+    const routed = routeNeedsYou(
+      {
+        ...empty(),
+        planning_queue: [
+          { id: 'GF-26', type: 'Implementation', status: 'planning', updated_at: NOW },
+        ] as unknown as NeedsYouResponse['planning_queue'],
+      },
+      db,
+      'GF',
+      NOW,
+      null,
+      [],
+      undefined,
+      new Map([['GF-26', state]]),
+    );
+    expect(routed.owner_actions).toEqual([]);
+  });
   it.each(PROBLEM_KINDS)(
     '%s has a named non-owner resolver, even when legacy who says owner',
     (kind) => {

@@ -9,12 +9,13 @@ import { ForYouNow } from './ForYouNow';
 
 afterEach(cleanup);
 
-const question = (provider: string): ForYouRow => ({
+const question = (provider: string): Extract<ForYouRow, { kind: 'question' }> => ({
   kind: 'question',
   item_id: 'RCP-12',
   title: 'Provider choice',
   project: 'RCP',
   question_id: 'q_1',
+  run_id: 'run_live',
   asked_by: 'codex',
   text: 'Which provider should handle this operation?',
   asked_at: '2026-12-02T10:00:00.000Z',
@@ -64,4 +65,35 @@ it('renders one typed question when the same row appears twice during refresh', 
   expect(screen.getAllByRole('button', { name: 'Answer codex on RCP-12' })).toHaveLength(1);
   expect(screen.getByText(/Boundary: provider-b cannot supply/)).toBeTruthy();
   expect(screen.queryByText(/Boundary: provider-a cannot supply/)).toBeNull();
+});
+
+it('pins planning forms first and collapses questions from ended runs', () => {
+  const client = createAppQueryClient();
+  const older = { ...question('older'), item_id: 'GF-25', project: 'GF', older: true };
+  const outcome = {
+    ...question('outcome'),
+    item_id: 'GF-1',
+    project: 'GF',
+    question_id: 'q_outcome',
+    run_id: 'run_live',
+    form: {
+      ...question('outcome').form!,
+      form: { kind: 'confirm_outcomes' as const, outcomes: 'Ship the planned result.' },
+    },
+  };
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ForYouNow rows={[older, outcome]} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const card = screen.getByTestId('for-you-current');
+  expect(card.textContent).toContain('GF');
+  expect(card.querySelector('[data-item="GF-1"]')).toBeTruthy();
+  expect(card.querySelector('[data-item="GF-25"]')).toBeNull();
+  const olderGroup = screen.getByText('Older questions · 1').closest('details');
+  expect(olderGroup?.open).toBe(false);
+  expect(olderGroup?.querySelector('[data-item="GF-25"]')).toBeTruthy();
+  expect(olderGroup?.querySelector('button')?.textContent).toContain('Dismiss');
 });
