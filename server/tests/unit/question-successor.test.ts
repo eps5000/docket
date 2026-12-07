@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ownerNeedsYouCount } from '@docket/shared';
 import { OWNER_ACTOR, type WriteContext } from '../../src/domain/write.js';
-import { questionSuccessorCandidates } from '../../src/domain/messages.js';
+import { canDeliverAnswer, questionSuccessorCandidates } from '../../src/domain/messages.js';
 import { routeNeedsYou } from '../../src/domain/needs-you-routing.js';
 import { undoMutation } from '../../src/domain/undo.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
@@ -57,7 +57,74 @@ const getItem = (actor = d.agent('codex', { session_id: sessions()[0]!.session_i
 };
 
 describe('lost no-claim question successor', () => {
-  it('lists only live candidates under opaque handles and routes owner work only while actionable', () => {
+  it('protects recent session activity without a stream for the configured live window', () => {
+    const q = ask();
+    const successor = d.agent('codex', { session_id: 'sess-new-producer' });
+    const run = d.write(successor, (w, s) =>
+      s.runs.claim(w, { id: 'RCP-17', agent_label: 'new producer' }),
+    ).run_id;
+    const bound = d.row<{
+      run_id: null;
+      asked_by: string;
+      asking_session_id: string;
+      asking_client: string;
+    }>('SELECT run_id, asked_by, asking_session_id, asking_client FROM questions WHERE id = ?', q);
+    const actor = { ...successor, run_id: run };
+    const recentlyActive: LiveQuestionSession[] = [
+      {
+        session_id: bound.asking_session_id,
+        client: bound.asking_client,
+        started_at: d.clock.now().toISOString(),
+        last_seen_at: d.clock.now().toISOString(),
+        stream_open: false,
+      },
+    ];
+    const now = d.clock.now().toISOString();
+    expect(questionSuccessorCandidates(d.server.runtime.db, q, recentlyActive, now).status).toBe(
+      'asker_live',
+    );
+    expect(
+      canDeliverAnswer(
+        d.server.runtime.db,
+        actor,
+        { ...bound, item_id: 'RCP-17' },
+        undefined,
+        now,
+        recentlyActive[0],
+        120_000,
+      ),
+    ).toBe(false);
+    d.clock.advance(120_001);
+    const later = d.clock.now().toISOString();
+    expect(questionSuccessorCandidates(d.server.runtime.db, q, recentlyActive, later).status).toBe(
+      'routed_to_lead',
+    );
+    expect(
+      canDeliverAnswer(
+        d.server.runtime.db,
+        actor,
+        { ...bound, item_id: 'RCP-17' },
+        undefined,
+        later,
+        recentlyActive[0],
+        120_000,
+      ),
+    ).toBe(true);
+    recentlyActive[0]!.stream_open = true;
+    expect(
+      canDeliverAnswer(
+        d.server.runtime.db,
+        actor,
+        { ...bound, item_id: 'RCP-17' },
+        undefined,
+        later,
+        recentlyActive[0],
+        120_000,
+      ),
+    ).toBe(false);
+  });
+
+  it('routes a current item lead without an owner choice, even with an open stream', () => {
     const q = ask();
     const empty = questionSuccessorCandidates(d.server.runtime.db, q, []);
     expect(empty.status).toBe('lost');
@@ -126,12 +193,12 @@ describe('lost no-claim question successor', () => {
         JSON.stringify({ path: '/worktrees/recipe-successor' }),
         activeRun.id,
       );
-    expect(questionSuccessorCandidates(d.server.runtime.db, q, live).candidates[0]).toMatchObject({
-      label: 'successor agent',
-      item_id: 'RCP-17',
-      run_id: activeRun.id,
-      location: 'worktree recipe-successor',
-      recommended: true,
+    expect(
+      questionSuccessorCandidates(d.server.runtime.db, q, live, d.clock.now().toISOString()),
+    ).toMatchObject({
+      status: 'routed_to_lead',
+      note: expect.stringContaining(activeRun.id),
+      candidates: [],
     });
     const routed = routeNeedsYou(
       view,
@@ -141,12 +208,8 @@ describe('lost no-claim question successor', () => {
       null,
       live,
     );
-    expect(routed.owner_actions).toContainEqual(
-      expect.objectContaining({
-        id: 'ticket:RCP-17',
-        kind: 'question',
-        sources: [q],
-      }),
+    expect(routed.owner_actions).not.toContainEqual(
+      expect.objectContaining({ id: 'ticket:RCP-17' }),
     );
     expect(routed.handled_by_others).not.toContainEqual(
       expect.objectContaining({ id: 'ticket:RCP-17' }),
@@ -220,7 +283,7 @@ describe('lost no-claim question successor', () => {
     expect(getItem(chosen).open_question?.answer).toBe('Per serving.');
   });
 
-  it('offers the item lead before the epic lead with distinct run labels', () => {
+  it('routes the item lead before considering a related epic lead for owner review', () => {
     const q = ask();
     const itemLead = d.agent('codex', { session_id: 'sess-item-lead' });
     const itemRun = d.write(itemLead, (w, s) =>
@@ -266,16 +329,24 @@ describe('lost no-claim question successor', () => {
         stream_open: true,
       },
     ];
-    const candidates = questionSuccessorCandidates(d.server.runtime.db, q, live).candidates;
+    expect(
+      questionSuccessorCandidates(d.server.runtime.db, q, live, d.clock.now().toISOString()),
+    ).toMatchObject({
+      status: 'routed_to_lead',
+      note: expect.stringContaining(itemRun),
+      candidates: [],
+    });
+    d.sql.prepare("UPDATE runs SET state = 'finished' WHERE id = ?").run(itemRun);
+    const candidates = questionSuccessorCandidates(
+      d.server.runtime.db,
+      q,
+      live,
+      d.clock.now().toISOString(),
+    ).candidates;
     expect(candidates.map((candidate) => [candidate.run_id, candidate.recommended])).toEqual([
-      [itemRun, true],
-      [producerRun.id, false],
+      [producerRun.id, true],
     ]);
-    expect(candidates.map((candidate) => candidate.location)).toEqual([
-      'worktree builder',
-      'dispatch ctx_producer',
-    ]);
-    expect(new Set(candidates.map((candidate) => candidate.handle)).size).toBe(2);
+    expect(candidates[0]!.location).toBe('dispatch ctx_producer');
     expect(JSON.stringify(candidates)).not.toContain('sess-unrelated');
   });
 

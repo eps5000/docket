@@ -6,7 +6,6 @@
  */
 import { TOOL_DESCRIPTIONS, getTool, inputJsonSchema } from '@docket/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { canDeliverAnswer } from '../../src/domain/messages.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { askForm } from '../helpers.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
@@ -170,7 +169,7 @@ describe('the answer (decision 47)', () => {
     expect(read.body).toMatchObject({ status: 'not_session_bound', candidates: [] });
   });
 
-  it('keeps a no-claim answer private to the exact MCP session and an owner-reviewed successor', async () => {
+  it('keeps a no-claim answer private, then routes it to the current lead without owner review', async () => {
     h = await startHarness();
     const asked = expectOk(
       await h.call('ask_owner', {
@@ -187,10 +186,6 @@ describe('the answer (decision 47)', () => {
       asking_client: string;
     };
     expect(binding).toMatchObject({ run_id: null, asking_client: 'claude' });
-    expect(binding.asking_session_id).toBe(
-      String(expectOk(await h.call('whoami', {}, h.a)).structured.session_id),
-    );
-
     const owner = await ownerApi(h);
     expect(
       (
@@ -204,53 +199,39 @@ describe('the answer (decision 47)', () => {
       questionOf(expectOk(await h.call('get_item', { id: 'RCP-17' }, h.b)).structured).answer,
     ).toBeNull();
     const nextSession = String(expectOk(await h.call('whoami', {}, h.b)).structured.session_id);
-    expect(
-      (await owner('POST', `/api/questions/${questionId}/successor`, { handle: 'A'.repeat(43) }))
-        .status,
-    ).toBe(409);
-    expect(
-      (
-        await owner('POST', `/api/questions/${questionId}/successor`, {
-          handle: 'not-a-handle',
-        })
-      ).status,
-    ).toBe(400);
     await h.a.close();
-    // End the server-side MCP session as well: the in-process fetch shim does
-    // not propagate the SDK client's GET stream cancellation synchronously.
-    await h.server.app.request(`${ORIGIN}/mcp`, {
+    await h.server.app.request(ORIGIN + '/mcp', {
       method: 'DELETE',
       headers: {
         'mcp-session-id': binding.asking_session_id,
-        authorization: `Bearer ${h.server.runtime.secrets.agentToken()}`,
+        authorization: 'Bearer ' + h.server.runtime.secrets.agentToken(),
       },
     });
-    const chosenClaim = expectOk(
-      await h.call(
-        'claim_lead',
-        {
-          id: 'RCP-17',
-          agent_label: 'successor agent',
-          workspace: { path: '/worktrees/recipe-successor', branch: 'successor' },
-        },
-        h.b,
-      ),
+    const chosenRun = String(
+      expectOk(
+        await h.call(
+          'claim_lead',
+          {
+            id: 'RCP-17',
+            agent_label: 'successor agent',
+            workspace: { path: '/worktrees/recipe-successor', branch: 'successor' },
+          },
+          h.b,
+        ),
+      ).structured.run_id,
     );
-    const candidates = (await owner('GET', `/api/questions/${questionId}/successor`)).body as {
-      candidates: { handle: string; recommended: boolean; run_id: string; location: string }[];
-    };
-    expect(candidates.candidates).toHaveLength(1);
-    expect(candidates.candidates[0]).toMatchObject({
-      recommended: true,
-      location: 'worktree recipe-successor',
+    expect(h.server.runtime.mcp.hasStream(nextSession)).toBe(true);
+    const route = (await owner('GET', '/api/questions/' + questionId + '/successor')).body;
+    expect(route).toMatchObject({
+      status: 'routed_to_lead',
+      candidates: [],
+      note: expect.stringContaining(chosenRun),
     });
-    expect(JSON.stringify(candidates)).not.toContain(nextSession);
-    expect(JSON.stringify(candidates)).not.toContain(binding.asking_session_id);
-    for (const path of [
-      '/api/items/RCP-17',
-      '/api/items/RCP-17/activity',
-      '/api/needs-you?scope=RCP',
-    ]) {
+    expect(JSON.stringify(route)).not.toContain(nextSession);
+    expect(JSON.stringify(route)).not.toContain(binding.asking_session_id);
+    const needs = (await owner('GET', '/api/needs-you?scope=RCP')).body;
+    expect(JSON.stringify(needs.owner_actions ?? [])).not.toContain(questionId);
+    for (const path of ['/api/items/RCP-17', '/api/items/RCP-17/activity']) {
       const read = await owner('GET', path);
       expect(read.status, path).toBe(200);
       expect(JSON.stringify(read.body), path).not.toContain(nextSession);
@@ -261,55 +242,20 @@ describe('the answer (decision 47)', () => {
       expect(JSON.stringify(read), tool).not.toContain(nextSession);
       expect(JSON.stringify(read), tool).not.toContain(binding.asking_session_id);
     }
-    const reviewed = await owner('POST', `/api/questions/${questionId}/successor`, {
-      handle: candidates.candidates[0]!.handle,
-    });
-    expect(reviewed.status, JSON.stringify(reviewed.body)).toBe(200);
-    const chosenRun = String(chosenClaim.structured.run_id);
-    const relatedRuns = h.server.runtime.db.sqlite
-      .prepare(
-        "SELECT id FROM runs WHERE session_id = ? AND item_id IN ('RCP-17', (SELECT epic_id FROM items WHERE id = 'RCP-17'))",
-      )
-      .all(nextSession) as { id: string }[];
-    expect(relatedRuns.map((run) => run.id)).toContain(chosenRun);
-    for (const run of relatedRuns)
-      h.server.runtime.db.sqlite
-        .prepare("UPDATE runs SET state = 'finished' WHERE id = ?")
-        .run(run.id);
-    expect((await owner('GET', `/api/questions/${questionId}/successor`)).body).toMatchObject({
-      status: 'lost',
-      candidates: [],
-    });
     expect(
-      questionOf(expectOk(await h.call('get_item', { id: 'RCP-17' }, h.b)).structured).answer,
-    ).toBeNull();
-    for (const run of relatedRuns)
-      h.server.runtime.db.sqlite.prepare("UPDATE runs SET state = 'open' WHERE id = ?").run(run.id);
-    expect(
-      canDeliverAnswer(
-        h.server.runtime.db,
-        { kind: 'agent', client: 'claude', label: null, session_id: binding.asking_session_id },
-        {
-          item_id: 'RCP-17',
-          run_id: null,
-          asked_by: 'claude',
-          asking_session_id: binding.asking_session_id,
-          asking_client: binding.asking_client,
-          successor_session_id: nextSession,
-          successor_client: 'claude',
-          successor_reviewed_at: String(reviewed.body.reviewed_at),
-        },
-      ),
-    ).toBe(false);
-    expect(
-      questionOf(expectOk(await h.call('get_item', { id: 'RCP-17' }, h.b)).structured).answer,
+      questionOf(
+        expectOk(await h.call('get_item', { id: 'RCP-17', run_id: chosenRun }, h.b)).structured,
+      ).answer,
     ).toBe('Per serving.');
     expect(
-      questionOf(expectOk(await h.call('get_item', { id: 'RCP-17' }, h.b)).structured),
+      questionOf(
+        expectOk(await h.call('get_item', { id: 'RCP-17', run_id: chosenRun }, h.b)).structured,
+      ),
     ).toBeNull();
-    const undo = await owner('POST', `/api/mutations/${reviewed.body.mutation_id}/undo`, {});
-    expect(undo.status).toBe(409);
-    expect(JSON.stringify(undo.body)).toContain('already read');
+    expect((await owner('GET', '/api/questions/' + questionId + '/successor')).body).toMatchObject({
+      status: 'delivered',
+      candidates: [],
+    });
   });
 
   it('delivers a no-claim answer once to its original session without a successor', async () => {
