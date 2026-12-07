@@ -1,7 +1,17 @@
-# Resolving partial exits
+# Task policy and partial exits
 
-**Read when:** The digest shows `finished partly`, or an implementer reports a partial exit.
-**Don't read when:** No partial exit is waiting.
+**Read when:** The digest shows `finished partly`, an implementer reports a partial exit, or an approved epic uses task contracts.
+**Don't read when:** No partial exit or task-contract policy is in scope.
+
+## Approved task-contract policy
+
+Use the approved plan's task boundaries and contract versions. Before dispatch, resolve the current base and exact contract document version. Each contract names its parent slice, outcome, allowed files and interface, focused and integration proof, cited spec sections, model, budget and stop action. Start one fresh build session per task; a short brief points at Docket and the contract. Do not copy whole specs or a previous chat. Record starting prompt components separately so the tool catalog remains visible.
+
+When a measured budget stop returns a partial handoff, inspect recorded counters, coverage, custody and unfinished acceptance. Re-slice the outstanding outcome into a new contract and fresh session before considering a different model. The host stop tool owns stop conditions; held or unknown is not a completed stop. Keep unmerged work in custody until the successor has an exact head and owner.
+
+Review the integrated slice once with an independent read-only verifier at the approved risk depth. Record boundary and handoff defects with severity and attribution or unknown attribution. Give each actionable finding a fresh fix task with focused proof; batch that round's fixes before delivery. A material new risk can require focused rechecking of the changed surface, without an unbounded second general review.
+
+For a paired pilot, freeze the same acceptance, fixtures and starting commit for both arms. Blind quality and required journeys decide first; compare elapsed time and coverage-aware usage only after a quality pass. Only the winner enters delivery. Record the reason and unobserved results honestly. The approved dispatch brief stays effective during Build; queue any installed-skill proposal with final owner review, with no interim owner approval step.
 
 A partial exit lists what's left, why this ticket couldn't do it, and what would finish each item. It stays in `finished partly` in every digest until someone acts, and your orchestrator may also pass it on to you.
 

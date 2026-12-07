@@ -9,7 +9,7 @@ Read references at their gates.
 
 **Workflow notes** decide what this project allows (Ready moves, review, branches and checks). `get_context` gives them as `workflow:` and the switches as `rules:`; the repo's `AGENTS.md` / `CLAUDE.md` points you there. They govern conflicts with this skill.
 
-**Task contract?** Use a fresh session, `get_context` at `small` and named spec sections; see task-handoff for over-budget return.
+**Task contract?** Use a fresh session, `get_context` at `small` and named spec sections; see exit-reports for over-budget return.
 
 **Asked to onboard a repo or set up a project?** That isn't item work: call `onboard_project` and follow the guide it returns.
 
@@ -130,12 +130,11 @@ Don't edit installed files (this skill, its references, the Docket section of `A
 
 ## References
 
-| File                                                       | Read when                                                                                                                                                           | Don't read when                                                   |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| [`references/shared-parts.md`](references/shared-parts.md) | You declare shared changes, change a part you didn't declare, set design impact, take a lease, hit a text conflict, or act on `problems:` or a conflict-radar note. | Your item declared its parts and nothing about them has changed.  |
-| [`references/exit-reports.md`](references/exit-reports.md) | An acceptance item needs something outside this ticket, your context shows `known gaps`, `finished partly:` or `release held:`, or you leave with work undone.      | Every acceptance item is this ticket's own and you finish it all. |
-| [`references/waiting.md`](references/waiting.md)           | You park, wait on another item, a person or the coordinator, were parked by your coordinator, or hit `project_paused`.                                              | You can keep working, including while CI or tests run.            |
-| [`references/asking.md`](references/asking.md)             | A choice may exceed approved design or delegated bounds, carries new risk, or your open question is out of date.                                                    | The approved design or owner decision already covers the choice.  |
-| [`references/status-moves.md`](references/status-moves.md) | A manual `set_status` move is permitted or refused.                                                                                                                 | Docket's `next_action` owns the transition.                       |
-| [`references/ticket-types.md`](references/ticket-types.md) | Your item is Exploration, Design or Release, or an Implementation ticket marked as a rollout.                                                                       | Your item is an ordinary Implementation or Bug ticket.            |
-| [`references/task-handoff.md`](references/task-handoff.md) | A task contract or over-budget return is in scope.                                                                                                                  | No task contract is in scope.                                     |
+| File                                                       | Read when                                                                                                                                                           | Don't read when                                                  |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| [`references/shared-parts.md`](references/shared-parts.md) | You declare shared changes, change a part you didn't declare, set design impact, take a lease, hit a text conflict, or act on `problems:` or a conflict-radar note. | Your item declared its parts and nothing about them has changed. |
+| [`references/exit-reports.md`](references/exit-reports.md) | A task contract is in scope, an acceptance item needs another owner, context shows gaps or partial work, or you leave with work undone.                             | No task contract, gap or partial exit is in scope.               |
+| [`references/waiting.md`](references/waiting.md)           | You park, wait on another item, a person or the coordinator, were parked by your coordinator, or hit `project_paused`.                                              | You can keep working, including while CI or tests run.           |
+| [`references/asking.md`](references/asking.md)             | A choice may exceed approved design or delegated bounds, carries new risk, or your open question is out of date.                                                    | The approved design or owner decision already covers the choice. |
+| [`references/status-moves.md`](references/status-moves.md) | A manual `set_status` move is permitted or refused.                                                                                                                 | Docket's `next_action` owns the transition.                      |
+| [`references/ticket-types.md`](references/ticket-types.md) | Your item is Exploration, Design or Release, or an Implementation ticket marked as a rollout.                                                                       | Your item is an ordinary Implementation or Bug ticket.           |
