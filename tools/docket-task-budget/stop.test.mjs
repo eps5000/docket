@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { runBudgetStop } from './stop.mjs';
+
+const target = () => ({
+  state: 'stop',
+  run_id: 'run_1',
+  item_id: 'DKT-1',
+  dispatch_id: 'ctx_1',
+  path: 'C:/work/dkt-1',
+  contract_document_version_id: 'dv_1',
+  sample: {
+    status: 'complete',
+    observed_at: '2026-12-07T00:00:00.000Z',
+    fresh_input: 10,
+    cached_input: 0,
+    output: 5,
+    turns: 1,
+    collection_lag_ms: 3,
+  },
+});
+const worker = (stopped = false) => ({
+  dispatch: {
+    id: 'ctx_1',
+    runId: 'orca-run',
+    hostScope: { kind: 'local' },
+    status: stopped ? 'failed' : 'running',
+  },
+  projection: {
+    id: 'ctx_1',
+    dispatchId: 'ctx_1',
+    runId: 'orca-run',
+    workspace: { id: 'repo::C:/work/dkt-1' },
+    host: { kind: 'local' },
+  },
+  worker: {
+    dispatchId: 'ctx_1',
+    worktreeId: 'repo::C:/work/dkt-1',
+    state: stopped ? 'failed' : 'running',
+  },
+});
+
+test('one exact stop and handoff; replay performs no second command', async () => {
+  let stopCalls = 0;
+  let recorded = false;
+  let clock = 0;
+  const ports = {
+    clock: () => clock,
+    readBudget: async () => (recorded ? { ...target(), state: 'stopped' } : target()),
+    workerShow: async () => worker(stopCalls > 0),
+    workerStop: async () => {
+      stopCalls++;
+      clock = 37;
+      return { processAction: 'closed_agent_terminal' };
+    },
+    recordStop: async (_id, body) => {
+      assert.equal(body.stop_latency_ms, 37);
+      recorded = true;
+      return { state: 'stopped', next_actor: 'producer' };
+    },
+  };
+  assert.equal((await runBudgetStop('run_1', ports)).state, 'stopped');
+  assert.equal((await runBudgetStop('run_1', ports)).state, 'stopped');
+  assert.equal(stopCalls, 1);
+});
+
+test('uncertain or changed worker identity never runs a stop command', async () => {
+  let stopCalls = 0;
+  const ports = {
+    readBudget: async () => target(),
+    workerShow: async () => ({ ...worker(), worker: { dispatchId: 'ctx_other' } }),
+    workerStop: async () => {
+      stopCalls++;
+    },
+    recordStop: async () => {
+      throw Error('unexpected');
+    },
+  };
+  assert.equal((await runBudgetStop('run_1', ports)).state, 'hold');
+  assert.equal(stopCalls, 0);
+});
+
+test('stale sample and concurrent finish do not stop or hand off', async () => {
+  let stopCalls = 0;
+  for (const state of ['unknown', 'ended']) {
+    const result = await runBudgetStop('run_1', {
+      readBudget: async () => ({ ...target(), state }),
+      workerShow: async () => worker(),
+      workerStop: async () => {
+        stopCalls++;
+      },
+      recordStop: async () => {
+        throw Error('unexpected');
+      },
+    });
+    assert.equal(result.state, 'hold');
+  }
+  assert.equal(stopCalls, 0);
+});
+
+test('below threshold and warning stay with the worker', async () => {
+  for (const state of ['within_budget', 'warning']) {
+    const result = await runBudgetStop('run_1', {
+      readBudget: async () => ({ ...target(), state, next_actor: 'worker' }),
+      workerShow: async () => {
+        throw Error('unexpected');
+      },
+    });
+    assert.equal(result.state, state);
+    assert.equal(result.next_actor, 'worker');
+  }
+});
+
+test('changed counters under the same collection timestamp hold before stop', async () => {
+  let reads = 0;
+  let stops = 0;
+  const result = await runBudgetStop('run_1', {
+    readBudget: async () => {
+      reads++;
+      const first = target();
+      return reads === 1 ? first : { ...first, sample: { ...first.sample, output: 6 } };
+    },
+    workerShow: async () => worker(),
+    workerStop: async () => {
+      stops++;
+    },
+  });
+  assert.equal(result.reason, 'pre_stop_changed');
+  assert.equal(stops, 0);
+});

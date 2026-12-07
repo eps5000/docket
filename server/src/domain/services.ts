@@ -30,6 +30,7 @@ import { createRecoveryService } from './recovery.js';
 import { createResourceRegisterService } from './resource-register.js';
 import { createReviewDecisionsService } from './review-decisions.js';
 import { createRunsService } from './runs.js';
+import { createTaskBudgetStopService } from './task-budget-stop.js';
 import { createSearchService } from './search.js';
 import { createSharedChangesService } from './shared-changes.js';
 import { createSubgraphService } from './subgraph.js';
@@ -65,6 +66,7 @@ export function createServices(
     known: createKnownService(full),
     items: createItemsService(full),
     runs: createRunsService(full),
+    taskBudget: createTaskBudgetStopService(full),
     checklist: createChecklistService(full),
     humanReview: createHumanReviewService(full),
     packets: createPacketsService(full),

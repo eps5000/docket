@@ -156,6 +156,8 @@ const EXPECTED = [
   'POST /api/resource-register/:id/host-release',
   'POST /api/resource-register/:id/host-settle',
   'POST /api/resource-register/:id/owner-disposition',
+  'GET /api/runs/:runId/task-budget',
+  'POST /api/runs/:runId/budget-stop',
   'POST /api/runs/:runId/unpushed-handled',
   // Agent setup (decision 29; BUILD_SPEC §7; B21).
   'GET /api/agent-files',
@@ -249,7 +251,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(166);
+    expect(labels).toHaveLength(168);
   });
 
   it('puts each route in a known group, and every group has a route', () => {
@@ -297,7 +299,9 @@ describe('the route table', () => {
             ? 'bearer'
             : r.path === '/install/:token' || r.path.startsWith('/uninstall/')
               ? 'token'
-              : id.startsWith('resourceRegister.host')
+              : id.startsWith('resourceRegister.host') ||
+                  id === 'runs.taskBudget' ||
+                  id === 'runs.budgetStop'
                 ? 'host'
                 : 'session';
       expect(r.auth, id).toBe(expected);

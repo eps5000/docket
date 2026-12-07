@@ -68,16 +68,35 @@ export const taskContractSchema = z
         .optional(),
     }),
     model_tier: z.enum(['economy', 'balanced', 'quality']),
+    model_escalation_decision_id: z
+      .string()
+      .regex(/^dec_[A-Za-z0-9_-]+$/)
+      .optional(),
     budget: z.strictObject({
       fresh_input_tokens: z.number().int().positive(),
       cached_input_tokens: z.number().int().nonnegative(),
       output_tokens: z.number().int().positive(),
       active_minutes: z.number().int().positive(),
+      hard_multiplier: z.number().min(1).max(4).optional(),
+      policy_decision_id: z
+        .string()
+        .regex(/^dec_[A-Za-z0-9_-]+$/)
+        .optional(),
     }),
     stop_action: shortText,
     handoff_recipients: z.array(itemId).min(1).max(20),
   })
   .superRefine((contract, context) => {
+    if (
+      contract.budget.hard_multiplier !== undefined &&
+      contract.budget.hard_multiplier !== 1.5 &&
+      !contract.budget.policy_decision_id
+    )
+      context.addIssue({
+        code: 'custom',
+        path: ['budget', 'policy_decision_id'],
+        message: 'A measured multiplier needs its recorded Docket decision.',
+      });
     const paths = new Set<string>();
     for (const [index, file] of contract.allowed_files.entries()) {
       const key = file.path.toLowerCase();
