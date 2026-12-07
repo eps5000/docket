@@ -1,0 +1,43 @@
+# docket-deliver
+
+`docket-deliver.mjs` advances **one reviewed PR head** one step per invocation. It prints one JSON result: `done`, `waiting`, or `held`, with a reason, evidence, and next action. A caller may invoke it again with the same request after a `waiting` result. It has no internal polling and never cancels a GitHub run or deploys.
+
+Run with Node 22 and the host's signed-in `gh` and `git` CLIs:
+
+```text
+node tools/docket-deliver/docket-deliver.mjs reviewed-round.json
+```
+
+Example Docket request (replace every identity with the reviewed values):
+
+```json
+{
+  "repo": "eps5000/docket",
+  "task": "DKT-284",
+  "worktree": "C:/path/to/the/reviewed-worktree",
+  "branch": "eps5000/dkt-284-deliver",
+  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "remoteBefore": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "pr": 123,
+  "reviewRound": "review-1",
+  "profile": {
+    "kind": "mergify",
+    "queueChecks": ["build", "e2e"],
+    "mergeCheck": "full-suite"
+  }
+}
+```
+
+`remoteBefore` is the exact remote branch SHA observed before this round; omit it only for a new remote branch. A remote already at `head` causes no push. Before a push, the tool checks that the new head descends from `remoteBefore`, then uses an exact remote lease so a concurrent branch change holds. The Docket Mergify profile is checked against the reviewed worktree's `.mergify.yml`; altered or missing queue conditions hold. A missing required check holds; a pending check waits. A queue comment carries the round key, so a replay checks for it before writing. Before a batch is visible, the Mergify queue check distinguishes queued from dequeued. The batch read is bounded by a search for this PR number. The tool requires `full-suite` on the batch head, the work PR's merge SHA to equal that head, the merged batch PR, and a main ancestor/tree match. Unknown or changed batch proof holds.
+
+For a project without a queue, use a `direct` profile with `method` (`merge`, `squash`, or `rebase`), `requiredChecks`, exact `baseSha`, and `combinedTree` (the reviewed branch tree after current main is integrated). The tool checks that the branch descends from `baseSha`, that the branch tree is `combinedTree`, and that live main is still `baseSha` before requesting a merge. It then checks the resulting merge commit's tree on main. The caller must obtain these values from that project's Workflow and repository CI configuration. A main change before merge holds; a race that changes the resulting tree holds after merge and needs human investigation.
+
+The round ledger is stored under `%LOCALAPPDATA%/docket-deliver` (or `$HOME/docket-deliver`) by a hash of repo, task, PR and review round. It is an action journal, not a Docket status record. A lock prevents concurrent invocations. Keep the ledger until the round is settled. A changed head or profile under the same round holds. A failed or uncertain push permits one additional attempt only with a named `recovery` value in the same request; record the reason in Docket. Start a new review round for a reviewed fix head. A `held` result needs investigation and is never a guessed success.
+
+Fake-port state-machine checks make no live GitHub call:
+
+```text
+node --test tools/docket-deliver/docket-deliver.test.mjs
+```
+
+The executable reports delivery evidence only. The implementer links the PR and records checks/Done in Docket under its normal workflow. The producer handles the wave deploy.
