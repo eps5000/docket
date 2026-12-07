@@ -94,7 +94,7 @@ import type { InverseOp, WriteContext } from './write.js';
 import { claimBranchHint } from './project-git.js';
 import { runAdmission } from './run-admission.js';
 import { renderTaskHandoff, taskHandoffOf } from './task-handoff.js';
-import { taskDecisionRecorded, taskScopeFingerprint } from './task-budget-stop.js';
+import { taskDecisionRecorded } from './task-budget-stop.js';
 import {
   LEASE_EXPIRED_SUMMARY,
   checkExit,
@@ -832,10 +832,10 @@ export function createRunsService(deps: ServiceDeps): RunsService {
        ORDER BY created_at DESC LIMIT 1`,
       )
       .get(item.id) as { marker: string } | undefined;
-    if (stopped && !task)
+    if (stopped)
       throw new ToolError(
         'conflict',
-        'A budget-stopped task needs a new re-sliced contract and fresh task session. Dispatch external.docket_task before work continues.',
+        'Re-slice the unfinished outcome into replacement Build tickets with new task IDs and contracts. This budget-stopped ticket cannot run again.',
       );
     let taskBrief: string | null = null;
     if (task) {
@@ -901,41 +901,33 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           'validation',
           'The measured budget multiplier needs an active Docket decision on this ticket or epic. Record the pilot result before dispatch.',
         );
-      if (stopped) {
-        const prior = JSON.parse(stopped.marker) as {
-          contract_id?: string;
-          contract_version?: number;
-          contract_document_version_id?: string;
-          model_tier?: string;
-          scope_fingerprint?: string;
-        };
-        if (
-          prior.contract_document_version_id === task.contract_document_version_id ||
-          (prior.contract_id === contract.contract_id &&
-            (prior.contract_version === undefined || contract.version <= prior.contract_version)) ||
-          !prior.scope_fingerprint ||
-          prior.scope_fingerprint === taskScopeFingerprint(contract)
-        )
-          throw new ToolError(
-            'conflict',
-            'This task was stopped over budget. Re-slice the unfinished outcome, version its contract, and start a fresh session before continuing.',
-          );
-        const rank: Record<string, number> = { economy: 0, balanced: 1, quality: 2 };
-        if (
-          (rank[contract.model_tier] ?? 0) > (rank[prior.model_tier ?? 'quality'] ?? 2) &&
-          (!contract.model_escalation_decision_id ||
-            !taskDecisionRecorded(
-              w.db,
-              item.id,
-              contract.model_escalation_decision_id,
-              'model_escalation_pilot',
-              contract.task_class!,
-            ))
-        )
-          throw new ToolError(
-            'conflict',
-            'A higher model tier after a budget stop needs a recorded pilot decision and a newly versioned task contract.',
-          );
+      if (item.split_from) {
+        const predecessor = w.db.sqlite
+          .prepare(
+            `SELECT json_extract(external, '$.docket_budget_stop') AS marker FROM runs
+           WHERE item_id = ? AND json_type(external, '$.docket_budget_stop') IS NOT NULL
+           ORDER BY created_at DESC LIMIT 1`,
+          )
+          .get(item.split_from) as { marker: string } | undefined;
+        if (predecessor) {
+          const prior = JSON.parse(predecessor.marker) as { model_tier?: string };
+          const rank: Record<string, number> = { economy: 0, balanced: 1, quality: 2 };
+          if (
+            (rank[contract.model_tier] ?? 2) > (rank[prior.model_tier ?? 'quality'] ?? 2) &&
+            (!contract.model_escalation_decision_id ||
+              !taskDecisionRecorded(
+                w.db,
+                item.id,
+                contract.model_escalation_decision_id,
+                'model_escalation_pilot',
+                contract.task_class!,
+              ))
+          )
+            throw new ToolError(
+              'conflict',
+              'A higher model tier after a budget stop needs a paired pilot decision for the replacement task class.',
+            );
+        }
       }
       if (contract.task_id !== item.id || !contract.workspace.base_sha)
         throw new ToolError(

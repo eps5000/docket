@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inventoryAcrossRuns, runBudgetStop } from './stop.mjs';
+import { inventoryAcrossRuns, runBudgetStop as stop } from './stop.mjs';
 
 const target = () => ({
   state: 'stop',
@@ -40,6 +40,7 @@ const worker = (stopped = false) => ({
     dispatchId: 'ctx_1',
     runId: 'run_orca',
     taskId: 'task_1',
+    role: 'worker',
     parent: { taskId: 'task_coordinator' },
     workspace: { id: 'repo::C:/work/dkt-1' },
     host: { kind: 'local' },
@@ -71,6 +72,106 @@ const inventory = async () => ({
       resource: { worktreeId: 'repo::C:/work/dkt-1' },
     },
   ],
+});
+const taskTree = async () => ({
+  runId: 'run_orca',
+  legacyReadOnly: false,
+  count: 2,
+  tasks: [
+    {
+      id: 'task_coordinator',
+      run_id: 'run_orca',
+      parent_id: null,
+      task_title: 'Coordinate Docket',
+      dispatch_id: 'ctx_coordinator',
+    },
+    {
+      id: 'task_1',
+      run_id: 'run_orca',
+      parent_id: 'task_coordinator',
+      task_title: 'Implement DKT-1',
+      dispatch_id: 'ctx_1',
+      assignee_handle: 'agent_1',
+      status: 'dispatched',
+    },
+  ],
+});
+const runBudgetStop = (runId, ports) => stop(runId, { taskList: taskTree, ...ports });
+
+test('a fully matching producer Dispatch is refused by Orca task identity', async () => {
+  let stops = 0;
+  const producer = await taskTree();
+  producer.tasks[1].task_title = 'Produce DKT-1';
+  const result = await runBudgetStop('run_1', {
+    readBudget: async () => target(),
+    workerShow: async () => worker(),
+    workerList: inventory,
+    taskList: async () => producer,
+    workerStop: async () => {
+      stops++;
+      return { processAction: 'closed_agent_terminal' };
+    },
+  });
+  assert.equal(result.state, 'hold');
+  assert.equal(stops, 0);
+});
+
+test('a task with any child dispatch is not a leaf stop target', async () => {
+  let stops = 0;
+  const tree = await taskTree();
+  tree.tasks.push({
+    id: 'task_child',
+    run_id: 'run_orca',
+    parent_id: 'task_1',
+    task_title: 'Verify DKT-1',
+    dispatch_id: 'ctx_child',
+    assignee_handle: 'agent_child',
+    status: 'completed',
+  });
+  tree.count = tree.tasks.length;
+  const result = await runBudgetStop('run_1', {
+    readBudget: async () => target(),
+    workerShow: async () => worker(),
+    workerList: inventory,
+    taskList: async () => tree,
+    workerStop: async () => {
+      stops++;
+      return { processAction: 'closed_agent_terminal' };
+    },
+  });
+  assert.equal(result.state, 'hold');
+  assert.equal(stops, 0);
+});
+
+test('a custody inventory that changes between pre-stop reads holds', async () => {
+  let reads = 0,
+    stops = 0;
+  const other = {
+    dispatchId: 'ctx_elsewhere',
+    taskId: 'task_elsewhere',
+    runId: 'run_other',
+    terminalState: 'retained',
+    agentTerminalHandle: 'agent_elsewhere',
+    resource: { worktreeId: 'repo::C:/work/elsewhere' },
+    projection: { workspace: { id: 'repo::C:/work/elsewhere' }, parent: null },
+  };
+  const result = await runBudgetStop('run_1', {
+    readBudget: async () => target(),
+    workerShow: async () => worker(),
+    workerList: async () => ({
+      ...(await inventory()),
+      workers: [
+        ...(await inventory()).workers,
+        { ...other, terminalState: ++reads === 1 ? 'retained' : 'active' },
+      ],
+    }),
+    workerStop: async () => {
+      stops++;
+      return { processAction: 'closed_agent_terminal' };
+    },
+  });
+  assert.equal(result.state, 'hold');
+  assert.equal(stops, 0);
 });
 
 test('the Orca inventory queries all nonreleased terminals across Runs', async () => {

@@ -433,7 +433,7 @@ describe('exact task stop and producer handoff', () => {
     );
   });
 
-  it('requires a newly versioned contract and a fresh session after the stop', () => {
+  it('keeps the stopped item closed despite new versions, budget, punctuation, or scope edits', () => {
     const { document } = task();
     const { runId, input } = claimTask(document);
     d.sql
@@ -460,7 +460,7 @@ describe('exact task stop and producer handoff', () => {
           workspace: { path, branch, base_sha: base },
         }),
       ),
-    ).toThrow('re-sliced');
+    ).toThrow('Re-slice');
     const versionOnly = task(2);
     expect(() =>
       d.write(next, (w, s) =>
@@ -490,21 +490,48 @@ describe('exact task stop and producer handoff', () => {
       ),
     ).toThrow('Re-slice');
     const revised = task(4, 'economy', true);
-    const successor = d.write(next, (w, s) =>
-      s.runs.claim(w, {
-        ...input,
-        external: {
-          docket_task: {
-            ...input.external.docket_task,
-            contract_document_version_id: revised.document,
+    expect(() =>
+      d.write(next, (w, s) =>
+        s.runs.claim(w, {
+          ...input,
+          external: {
+            docket_task: {
+              ...input.external.docket_task,
+              contract_document_version_id: revised.document,
+            },
           },
-        },
+        }),
+      ),
+    ).toThrow('Re-slice');
+    const punctuation = {
+      ...revised.contract,
+      version: 5,
+      acceptance: revised.contract.acceptance.map((criterion) => `${criterion}!`),
+    };
+    const punctuated = d.write(d.agent(), (w, s) =>
+      s.documents.put(w, {
+        item_id: 'RCP-17',
+        name: 'budget-task.json',
+        kind: 'other',
+        content_text: JSON.stringify(punctuation),
       }),
-    );
-    expect(successor.run_id).not.toBe(runId);
+    ).document_version_id;
+    expect(() =>
+      d.write(next, (w, s) =>
+        s.runs.claim(w, {
+          ...input,
+          external: {
+            docket_task: {
+              ...input.external.docket_task,
+              contract_document_version_id: punctuated,
+            },
+          },
+        }),
+      ),
+    ).toThrow('Re-slice');
   });
 
-  it('does not silently escalate a stopped task to a higher model tier', () => {
+  it('does not reopen the stopped ticket even with paired model evidence', () => {
     const first = task();
     const { runId, input } = claimTask(first.document);
     d.sql
@@ -535,7 +562,7 @@ describe('exact task stop and producer handoff', () => {
           },
         }),
       ),
-    ).toThrow('higher model tier');
+    ).toThrow('Re-slice');
     const now = d.clock.now().toISOString();
     const evidence = JSON.stringify({
       kind: 'model_escalation_pilot',
@@ -569,7 +596,7 @@ describe('exact task stop and producer handoff', () => {
         content_text: JSON.stringify(allowed),
       }),
     ).document_version_id;
-    expect(
+    expect(() =>
       d.write(next, (w, s) =>
         s.runs.claim(w, {
           ...input,
@@ -577,7 +604,114 @@ describe('exact task stop and producer handoff', () => {
             docket_task: { ...input.external.docket_task, contract_document_version_id: document },
           },
         }),
-      ).run_id,
-    ).not.toBe(runId);
+      ),
+    ).toThrow('Re-slice');
+  });
+
+  it('requires paired pilot evidence when a split replacement raises model tier', () => {
+    const first = task();
+    const { runId, input } = claimTask(first.document);
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(JSON.stringify(orcaRef), runId);
+    const before = attributedSample(runId);
+    d.write(SYSTEM_ACTOR, (w, s) =>
+      s.taskBudget.stop(w, {
+        runId,
+        dispatch_id: 'ctx_exact',
+        contract_document_version_id: first.document,
+        observed_at: before.sample!.observed_at!,
+        stop_request_id: `budget-stop-${runId}`,
+        stop_latency_ms: 37,
+      }),
+    );
+    const replacement = d.write(d.agent(), (w, s) =>
+      s.items.create(w, {
+        project: 'RCP',
+        type: 'Implementation',
+        title: 'Smaller replacement task',
+        outcome_md: 'Finish the remaining budget stop outcome.',
+        acceptance: ['Finish the smaller outcome.'],
+        status: 'planning',
+        priority: 2,
+        epic: 'RCP-1',
+      }),
+    ).id;
+    d.sql
+      .prepare("UPDATE items SET status = 'ready', split_from = 'RCP-17' WHERE id = ?")
+      .run(replacement);
+    const contract = {
+      ...first.contract,
+      contract_id: `${replacement.toLowerCase()}-budget`,
+      task_id: replacement,
+      model_tier: 'quality' as const,
+      task_class: 'api-route',
+      acceptance: ['Finish the smaller outcome.', 'Report the partial handoff.'],
+      allowed_files: first.contract.allowed_files.map((file) => ({ ...file, owner: replacement })),
+      tests: { ...first.contract.tests, integration_owner: replacement },
+      handoff_recipients: [replacement],
+    };
+    const document = d.write(d.agent(), (w, s) =>
+      s.documents.put(w, {
+        item_id: replacement,
+        name: 'replacement-task.json',
+        kind: 'other',
+        content_text: JSON.stringify(contract),
+      }),
+    ).document_version_id;
+    const next = d.agent('codex', { session_id: 'replacement-session' });
+    const replacementInput = {
+      ...input,
+      id: replacement,
+      external: {
+        docket_task: { ...input.external.docket_task, contract_document_version_id: document },
+      },
+    };
+    expect(() => d.write(next, (w, s) => s.runs.claim(w, replacementInput))).toThrow(
+      'higher model tier',
+    );
+    const now = d.clock.now().toISOString();
+    const evidence = JSON.stringify({
+      kind: 'model_escalation_pilot',
+      task_class: 'api-route',
+      baseline_ref: 'https://example.com/baseline',
+      candidate_ref: 'https://example.com/candidate',
+      quality: 'same_or_better',
+      metric: 'total_time_ms',
+      baseline_value: 100,
+      candidate_value: 70,
+      reason: 'Paired pilot shows the same quality with less total time.',
+    });
+    d.sql
+      .prepare(
+        `INSERT INTO decision_records
+      (id,project_key,scope_kind,scope_id,title,decision_md,authority,author,status,created_at,updated_at)
+      VALUES ('dec_replacement','RCP','item',?,'Model pilot',?,'owner','owner','active',?,?)`,
+      )
+      .run(replacement, evidence, now, now);
+    const approved = d.write(d.agent(), (w, s) =>
+      s.documents.put(w, {
+        item_id: replacement,
+        name: 'replacement-task.json',
+        kind: 'other',
+        content_text: JSON.stringify({
+          ...contract,
+          version: 2,
+          model_escalation_decision_id: 'dec_replacement',
+        }),
+      }),
+    ).document_version_id;
+    const successor = d.write(next, (w, s) =>
+      s.runs.claim(w, {
+        ...replacementInput,
+        external: {
+          docket_task: {
+            ...replacementInput.external.docket_task,
+            contract_document_version_id: approved,
+          },
+        },
+      }),
+    );
+    expect(successor.run_id).not.toBe(runId);
   });
 });

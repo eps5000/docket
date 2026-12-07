@@ -48,6 +48,7 @@ const exactOrcaIdentity = (target, worker) =>
   worker.dispatch?.processIncarnation === target.orca_session_id &&
   worker.projection?.runId === target.orca_run_id &&
   worker.projection?.taskId === target.orca_task_id &&
+  worker.projection?.role === 'worker' &&
   worker.terminalResource?.endpointIncarnation === target.orca_session_id &&
   worker.terminalResource?.ownerDispatchId === target.dispatch_id &&
   worker.terminalResource?.terminalHandle === worker.dispatch?.assigneeHandle;
@@ -65,6 +66,62 @@ const liveCustody = (target, worker) =>
   worker.observation?.status === 'live' &&
   worker.observation?.exactWorker === true &&
   worker.observation?.addressable === true;
+/** Orca's own task tree, not the Docket run's agent-supplied orchestrator fields. */
+const namedLeafTask = (target, worker, tree) => {
+  if (
+    tree?.runId !== target.orca_run_id ||
+    tree.legacyReadOnly !== false ||
+    !Number.isSafeInteger(tree.count) ||
+    tree.count < 2 ||
+    !Array.isArray(tree.tasks) ||
+    tree.tasks.length !== tree.count ||
+    new Set(tree.tasks.map((task) => task.id)).size !== tree.count
+  )
+    return false;
+  const task = tree.tasks.find((row) => row.id === target.orca_task_id);
+  const parent = tree.tasks.find((row) => row.id === task?.parent_id);
+  return (
+    !!task &&
+    !!parent &&
+    task.run_id === target.orca_run_id &&
+    task.dispatch_id === target.dispatch_id &&
+    task.assignee_handle === worker.dispatch?.assigneeHandle &&
+    task.parent_id === worker.projection?.parent?.taskId &&
+    task.status === 'dispatched' &&
+    (task.task_title === `Implement ${target.item_id}` ||
+      task.task_title === `Implement Docket ticket ${target.item_id}`) &&
+    parent.run_id === target.orca_run_id &&
+    parent.dispatch_id === worker.dispatch?.creatorDispatchId &&
+    tree.tasks.every((row) => row.parent_id !== task.id)
+  );
+};
+const custodyRow = (row) => [
+  row.dispatchId,
+  row.taskId,
+  row.runId,
+  row.workerState,
+  row.dispatchStatus,
+  row.agentTerminalHandle,
+  row.terminalState,
+  row.resource?.id,
+  row.resource?.ownershipState,
+  row.resource?.releaseState,
+  row.resource?.terminalHandle,
+  row.resource?.worktreeId,
+  row.resource?.endpointIncarnation,
+  row.resource?.originDispatchId,
+  row.resource?.ownerDispatchId,
+  row.projection?.role,
+  row.projection?.parent?.taskId,
+  row.projection?.workspace?.id,
+  row.projection?.stage?.worker,
+  row.projection?.stage?.dispatch,
+  row.projection?.resource?.state,
+];
+const inventoryKey = (inventory) =>
+  JSON.stringify(
+    inventory.workers.map(custodyRow).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+  );
 const isolatedDispatch = (worker, inventory) => {
   if (
     inventory?.complete !== true ||
@@ -156,24 +213,38 @@ export async function runBudgetStop(runId, ports) {
     return hold('custody_unknown');
   let worker;
   let inventory;
+  let taskTree;
   try {
     worker = await ports.workerShow(target.dispatch_id);
     inventory = await ports.workerList(target.orca_run_id, true);
+    taskTree = await ports.taskList(target.orca_run_id);
   } catch {
     return hold('orca_unavailable');
   }
-  if (!liveCustody(target, worker) || !isolatedDispatch(worker, inventory))
+  if (
+    !liveCustody(target, worker) ||
+    !isolatedDispatch(worker, inventory) ||
+    !namedLeafTask(target, worker, taskTree)
+  )
     return hold('custody_unknown');
+  const firstInventoryKey = inventoryKey(inventory);
   // Re-read both authorities immediately before the irreversible fence.
   let fresh;
   try {
     fresh = await ports.readBudget(runId);
     worker = await ports.workerShow(target.dispatch_id);
     inventory = await ports.workerList(fresh.orca_run_id, true);
+    taskTree = await ports.taskList(fresh.orca_run_id);
   } catch {
     return hold('pre_stop_read_unavailable');
   }
-  if (!same(target, fresh) || !liveCustody(fresh, worker) || !isolatedDispatch(worker, inventory))
+  if (
+    !same(target, fresh) ||
+    !liveCustody(fresh, worker) ||
+    !isolatedDispatch(worker, inventory) ||
+    !namedLeafTask(fresh, worker, taskTree) ||
+    inventoryKey(inventory) !== firstInventoryKey
+  )
     return hold('pre_stop_changed');
   const began = ports.clock?.() ?? performance.now();
   let receipt;
@@ -291,10 +362,7 @@ export async function inventoryAcrossRuns(orcaRunId, listPage) {
     if (!rows || rows.some((row) => row.terminalState !== state)) return uncertain;
     for (const row of rows) {
       const prior = byDispatch.get(row.dispatchId);
-      if (
-        prior &&
-        (prior.taskId !== row.taskId || prior.agentTerminalHandle !== row.agentTerminalHandle)
-      )
+      if (prior && JSON.stringify(custodyRow(prior)) !== JSON.stringify(custodyRow(row)))
         return uncertain;
       byDispatch.set(row.dispatchId, row);
     }
@@ -353,6 +421,8 @@ async function main() {
       acrossRuns
         ? inventoryAcrossRuns(orcaRunId, (args) => orcaCall(exe, args))
         : Promise.resolve({ complete: false, scope: 'unknown', workers: [] }),
+    taskList: (orcaRunId) =>
+      orcaCall(exe, ['orchestration', 'task-list', '--run', orcaRunId, '--full', '--json']),
     workerStop: (id) =>
       orcaCall(exe, ['orchestration', 'worker-stop', '--dispatch', id, '--full', '--json']),
     recordStop: (id, body) => host(`/api/runs/${id}/budget-stop`, body),

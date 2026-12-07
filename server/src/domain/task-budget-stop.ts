@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { ToolError, taskContractSchema, type TaskContract } from '@docket/shared';
@@ -198,19 +197,6 @@ export function taskDecisionRecorded(
   }
 }
 
-/** A budget-only increase, version edit or reordered list is not an actual re-slice. */
-export function taskScopeFingerprint(contract: TaskContract): string {
-  const value = {
-    acceptance: [...contract.acceptance].sort(),
-    allowed_files: contract.allowed_files
-      .map(({ path, part, owner }) => ({ path, part, owner }))
-      .sort((a, b) => a.path.localeCompare(b.path)),
-    input: contract.input,
-    output: contract.output,
-  };
-  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
-}
-
 function taskContract(
   db: Db,
   docsRoot: string,
@@ -390,7 +376,6 @@ export function createTaskBudgetStopService(deps: ServiceDeps) {
         contract_id: current.contract_id,
         contract_version: current.contract_version,
         model_tier: current.model_tier,
-        scope_fingerprint: taskScopeFingerprint(contract.contract),
         dispatch_id: input.dispatch_id,
         orca_run_id: current.orca_run_id,
         orca_task_id: current.orca_task_id,
@@ -413,7 +398,8 @@ export function createTaskBudgetStopService(deps: ServiceDeps) {
             {
               text: 'Task outcome remains unfinished after budget stop.',
               why: `${reason} at ${counts.observed_at}; fresh ${counts.fresh_input}, cached ${counts.cached_input}, output ${counts.output}, turns ${counts.turns}.`,
-              needs: 'Producer re-slices the outcome into a new contract and fresh session.',
+              needs:
+                'Producer creates smaller replacement Build tickets with new task IDs and contracts.',
             },
           ],
         },
@@ -421,7 +407,7 @@ export function createTaskBudgetStopService(deps: ServiceDeps) {
       deps.services().evidence.addNote(w, {
         id: current.item_id!,
         to: 'producer',
-        text: `Budget stop ${input.runId}: ${reason}; fresh ${counts.fresh_input}, cached ${counts.cached_input}, output ${counts.output}, turns ${counts.turns}; coverage ${counts.status} at ${counts.observed_at}, age ${counts.source_age_ms} ms, lag ${counts.collection_lag_ms} ms; stop latency ${input.stop_latency_ms} ms. Dispatch ${input.dispatch_id} fenced; branch/worktree retained. Re-slice unfinished outcome, version the contract, and start a fresh session before any model change.`,
+        text: `Budget stop ${input.runId}: ${reason}; fresh ${counts.fresh_input}, cached ${counts.cached_input}, output ${counts.output}, turns ${counts.turns}; coverage ${counts.status} at ${counts.observed_at}, age ${counts.source_age_ms} ms, lag ${counts.collection_lag_ms} ms; stop latency ${input.stop_latency_ms} ms. Dispatch ${input.dispatch_id} fenced; branch/worktree retained. Re-slice unfinished outcome into smaller replacement Build tickets with new task IDs and contracts.`,
       });
       return snapshot(w.db, deps.config.paths.docs, input.runId, w.now);
     },
