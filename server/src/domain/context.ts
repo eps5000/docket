@@ -69,6 +69,7 @@ import { knownGapsView } from './epic-readiness.js';
 import { releaseHoldOf } from './release.js';
 import { epicMidflight, midflightByEpic } from './midflight.js';
 import { openPlanningRequestOf, planningStepsOf } from './epic-planning.js';
+import { planningApprovalFacts, usesLegacyPlanningBridge } from './workflow/planning-approval.js';
 import { postmortemOf } from './postmortem.js';
 import { openPartialExit } from './exit-reports.js';
 import { pausedForAgents, projectPause } from './project-pause.js';
@@ -415,7 +416,9 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
     ...planningRequestSection(row),
     ...(row.type === 'Epic' && row.status === 'planning'
       ? (() => {
-          const planning_steps = planningStepsOf(db, row);
+          const approval = planningApprovalFacts(db, row.id);
+          const legacyBridge = !approval.has_rows && usesLegacyPlanningBridge(db, row.id);
+          const planning_steps = planningStepsOf(db, row, approval, legacyBridge, !legacyBridge);
           return { planning_steps };
         })()
       : {}),

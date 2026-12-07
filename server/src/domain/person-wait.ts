@@ -1,6 +1,7 @@
 import { type NeedsYouResponse } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { planningStepsOf } from './epic-planning.js';
+import { planningApprovalFacts, usesLegacyPlanningBridge } from './workflow/planning-approval.js';
 
 type Actions = NonNullable<NeedsYouResponse['owner_actions']>;
 type Handled = NonNullable<NeedsYouResponse['handled_by_others']>;
@@ -28,7 +29,9 @@ export function personWaitNextStep(
       .prepare('SELECT id, status FROM items WHERE id = ? AND type = ?')
       .get(epicId, 'Epic') as { id: string; status: string } | undefined;
     if (epic && ['inbox', 'planning'].includes(epic.status)) {
-      const steps = planningStepsOf(db, epic);
+      const approval = planningApprovalFacts(db, epic.id);
+      const legacyBridge = !approval.has_rows && usesLegacyPlanningBridge(db, epic.id);
+      const steps = planningStepsOf(db, epic, approval, legacyBridge, !legacyBridge);
       const incomplete = steps.find((step) => step.state !== 'done');
       if (incomplete)
         return `Finish ${epic.id} ${incomplete.title.toLowerCase()}: ${incomplete.reason ?? incomplete.evidence}.`;

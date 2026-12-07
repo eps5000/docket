@@ -6,6 +6,7 @@ import { applyTransitions } from '../../src/domain/workflow/transitions.js';
 import { epicPlanningOf, planningStepsOf } from '../../src/domain/epic-planning.js';
 import type { ItemRow } from '../../src/domain/model.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { personWaitNextStep } from '../../src/domain/person-wait.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
@@ -150,7 +151,10 @@ async function approvedPlanningEpic() {
   };
 }
 
-async function verifiedPlanningEpic(approveBeforePass = true) {
+async function verifiedPlanningEpic(
+  approveBeforePass = true,
+  beforePass?: (id: string, runId: string) => Promise<void>,
+) {
   const prepared = approveBeforePass ? await approvedPlanningEpic() : await preparedPlanningEpic();
   const { id, runId } = prepared;
   const tickets: string[] = [];
@@ -172,6 +176,7 @@ async function verifiedPlanningEpic(approveBeforePass = true) {
       ).id,
     );
   }
+  await beforePass?.(id, runId);
   const verifier = expectOk(
     await h.call('start_run', { id, parent_run_id: runId, agent_label: 'verifier' }, h.b),
   ).structured.run_id as string;
@@ -208,6 +213,16 @@ describe('DKT-289 planning verification exit', () => {
         h.server.runtime.db.sqlite.prepare('SELECT * FROM items WHERE id = ?').get(id) as ItemRow,
       )?.steps[3],
     ).toMatchObject({ state: 'done' });
+    const context = expectOk(await h.call('get_context', { id, budget: 'large' })).structured
+      .context as { planning_steps: { state: string; reason: string | null }[] };
+    expect(context.planning_steps[3]).toMatchObject({ state: 'done', reason: null });
+    expect(
+      personWaitNextStep(
+        h.server.runtime.db,
+        { id, type: 'Epic', status: 'planning', epic_id: null },
+        undefined,
+      ),
+    ).not.toContain('Move these shaped tickets');
     expect(
       evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
     ).toBe('approved');
@@ -299,6 +314,64 @@ describe('DKT-289 planning verification exit', () => {
         .sort()
         .map((item) => ({ id: item, status: 'ready' })),
     );
+  });
+
+  it('keeps the current pass after a later confirm-outcomes answer', async () => {
+    let question = '';
+    const { id, owner } = await verifiedPlanningEpic(true, async (epicId, runId) => {
+      expectOk(await h.call('get_item', { id: epicId, run_id: runId }));
+      question = await ask(
+        epicId,
+        runId,
+        { kind: 'confirm_outcomes', outcomes: 'Ship the board.' },
+        'Confirm outcomes',
+      );
+    });
+    expect(facts(id).verifier_pass_current).toBe(false);
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: question,
+          option: 'Confirm outcomes',
+        })
+      ).status,
+    ).toBe(200);
+    expect(facts(id).verifier_pass_current).toBe(true);
+  });
+
+  it('invalidates the pass for an ordinary owner question after approval', async () => {
+    const { id, runId, owner } = await verifiedPlanningEpic();
+    expect(facts(id).verifier_pass_current).toBe(true);
+    expectOk(await h.call('get_item', { id, run_id: runId }));
+    const question = expectOk(
+      await h.call('ask_owner', {
+        id,
+        run_id: runId,
+        question: 'Which rollout order?',
+        context: 'Choose the rollout order.',
+        why_it_matters: 'The plan should reflect the choice.',
+        options: options('Use approved order'),
+        recommendation_reason: 'It matches the current plan.',
+        gap: {
+          kind: 'non_action',
+          category: 'work_scope',
+          choice: 'Use approved order.',
+          boundary: 'Owner decides.',
+        },
+      }),
+    ).structured.question_id as string;
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: question,
+          option: 'Use approved order',
+        })
+      ).status,
+    ).toBe(200);
+    expect(facts(id).verifier_pass_current).toBe(false);
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
+    ).toBe('verify');
   });
 
   it('keeps a pass stale when a covered ticket changes', async () => {
