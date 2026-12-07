@@ -1,0 +1,121 @@
+/** A small, versioned task boundary for a fresh implementer session (DKT-277 §5.1). */
+import { z } from 'zod';
+
+const itemId = z.string().regex(/^[A-Z]{2,5}-\d+$/);
+const shortText = z.string().trim().min(1).max(500);
+const exactPath = z
+  .string()
+  .min(1)
+  .max(240)
+  .regex(/^[A-Za-z0-9._/-]+$/, 'Name one repository-relative file, not a glob.')
+  .refine(
+    (path) =>
+      !path.startsWith('/') &&
+      !path.split('/').some((segment) => segment === '' || segment === '.' || segment === '..'),
+    'Name one repository-relative file.',
+  );
+
+const interfaceSchema = z.strictObject({
+  name: shortText,
+  version: shortText,
+  shape: shortText,
+});
+
+/** Parsed contracts are immutable by version; a changed contract receives a new version. */
+export const taskContractSchema = z
+  .strictObject({
+    contract_id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/),
+    version: z.number().int().positive(),
+    task_id: itemId,
+    parent_slice: itemId,
+    fr_ids: z
+      .array(z.string().regex(/^FR-\d{3}$/))
+      .min(1)
+      .max(20),
+    outcome: shortText,
+    acceptance: z.array(shortText).min(2).max(6),
+    allowed_files: z
+      .array(
+        z.strictObject({
+          path: exactPath,
+          part: shortText,
+          owner: itemId,
+        }),
+      )
+      .min(1)
+      .max(60),
+    input: interfaceSchema,
+    output: interfaceSchema,
+    tests: z.strictObject({
+      focused: z.array(shortText).min(1).max(20),
+      integration_owner: itemId,
+    }),
+    spec_sections: z
+      .array(
+        z.strictObject({
+          document: z.enum(['docs/BUILD_SPEC.md', 'docs/MCP_SPEC.md', 'docs/UI_SPEC.md']),
+          section: shortText,
+        }),
+      )
+      .min(1)
+      .max(12),
+    workspace: z.strictObject({
+      branch: shortText,
+      base_ref: shortText,
+      base_sha: z
+        .string()
+        .regex(/^[0-9a-f]{40}$/)
+        .optional(),
+    }),
+    model_tier: z.enum(['economy', 'balanced', 'quality']),
+    budget: z.strictObject({
+      fresh_input_tokens: z.number().int().positive(),
+      cached_input_tokens: z.number().int().nonnegative(),
+      output_tokens: z.number().int().positive(),
+      active_minutes: z.number().int().positive(),
+    }),
+    stop_action: shortText,
+    handoff_recipients: z.array(itemId).min(1).max(20),
+  })
+  .superRefine((contract, context) => {
+    const paths = new Set<string>();
+    for (const [index, file] of contract.allowed_files.entries()) {
+      const key = file.path.toLowerCase();
+      if (paths.has(key)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['allowed_files', index, 'path'],
+          message: 'Each exact file has one owner in a task contract.',
+        });
+      }
+      paths.add(key);
+      if (file.owner !== contract.task_id) {
+        context.addIssue({
+          code: 'custom',
+          path: ['allowed_files', index, 'owner'],
+          message: 'A task may claim only its own files.',
+        });
+      }
+    }
+  });
+
+export type TaskContract = z.infer<typeof taskContractSchema>;
+
+/** Complete input to a start-cost measurement; no component may be silently omitted. */
+export const taskStartComponentsSchema = z.strictObject({
+  system_tokens: z.number().int().nonnegative(),
+  tool_catalog_tokens: z.number().int().nonnegative(),
+  brief_tokens: z.number().int().nonnegative(),
+  skills_tokens: z.number().int().nonnegative(),
+  context_tokens: z.number().int().nonnegative(),
+  other_tokens: z.number().int().nonnegative(),
+});
+
+export function measureTaskStart(components: z.infer<typeof taskStartComponentsSchema>) {
+  const counted = taskStartComponentsSchema.parse(components);
+  return {
+    task_specific_tokens: counted.brief_tokens + counted.skills_tokens + counted.context_tokens,
+    all_in_tokens: Object.values(counted).reduce((sum, tokens) => sum + tokens, 0),
+    components: counted,
+  };
+}

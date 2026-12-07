@@ -20,6 +20,12 @@ import { instructionsInput } from './agent-files.js';
 import { CHECK_IN, COORDINATOR_PARK, LIMITS, TEXT_LIMITS } from './limits.js';
 import { EXIT_LIMITS, EXIT_OUTCOMES } from '../exit-report.js';
 import { branchInput } from './shared-changes.js';
+export {
+  taskContractSchema,
+  taskStartComponentsSchema,
+  measureTaskStart,
+} from '../task-contract.js';
+export type { TaskContract } from '../task-contract.js';
 import {
   ACTIVITY_PHASES,
   ACTIVITY_WAIT_PHASES,
