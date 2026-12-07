@@ -216,6 +216,118 @@ export function knownWorkspaces(a: Attribution): string[] {
   return [...new Set([...a.windows.keys(), ...a.coordinators.keys()])].sort();
 }
 
+/**
+ * DKT-282's internal input to the budget stop task. A complete sample covers
+ * the run from its start through `observed_at`, never the live instant. Every
+ * other state has null counters, so it cannot be interpreted as a zero spend.
+ */
+export type TaskUsageStatus =
+  'off' | 'stale' | 'incomplete' | 'unmatched' | 'zero_turn' | 'complete';
+
+export interface TaskUsageObservation {
+  status: TaskUsageStatus;
+  task_id: string | null;
+  observed_at: string | null;
+  source_age_ms: number | null;
+  /** Wall time since the claim; includes parked or waiting time. */
+  elapsed_ms: number | null;
+  turns: number | null;
+  fresh_input: number | null;
+  cached_input: number | null;
+  output: number | null;
+  collection_lag_ms: number | null;
+}
+
+/** Indexed by run ID, then by one workspace. No log read or global turn scan. */
+export function observeTaskUsage(
+  db: Db,
+  input: { run_id: string; now: string },
+): TaskUsageObservation {
+  const now = ms(input.now);
+  const run = db.sqlite
+    .prepare('SELECT item_id, workspace, created_at FROM runs WHERE id = ?')
+    .get(input.run_id) as Pick<RunRow, 'item_id' | 'workspace' | 'created_at'> | undefined;
+  const path = run && parseJson<{ path?: string }>(run.workspace)?.path;
+  const base: TaskUsageObservation = {
+    status: 'unmatched',
+    task_id: run?.item_id ?? null,
+    observed_at: null,
+    source_age_ms: null,
+    elapsed_ms: run ? Math.max(0, now - ms(run.created_at)) : null,
+    turns: null,
+    fresh_input: null,
+    cached_input: null,
+    output: null,
+    collection_lag_ms: null,
+  };
+  if (!usageSetting(db).enabled) return { ...base, status: 'off' };
+  const pass = readSettingValue(db, PASS_KEY) as {
+    at?: unknown;
+    state?: unknown;
+    coverage_start_at?: unknown;
+    backlog_files?: unknown;
+  } | null;
+  const observedAt = typeof pass?.at === 'string' && Number.isFinite(ms(pass.at)) ? pass.at : null;
+  const age = observedAt === null || ms(observedAt) > now ? null : now - ms(observedAt);
+  base.observed_at = observedAt;
+  base.source_age_ms = age;
+  if (age === null || age > USAGE_HELPER_STALE_MS) return { ...base, status: 'stale' };
+  if (!run || !path) return base;
+  const start = ms(run.created_at);
+  const coverageStart =
+    typeof pass?.coverage_start_at === 'string' ? ms(pass.coverage_start_at) : NaN;
+  if (
+    pass?.state !== 'complete' ||
+    pass?.backlog_files !== 0 ||
+    !Number.isFinite(coverageStart) ||
+    coverageStart > start ||
+    ms(observedAt!) < start
+  ) {
+    return { ...base, status: 'incomplete' };
+  }
+  const workspace = normalizeWorkspace(path);
+  // The workspace index bounds this aggregation to one task's local source.
+  const row = db.sqlite
+    .prepare(
+      `SELECT COUNT(*) AS source_turns,
+         SUM(CASE WHEN link = 'ticket' AND item_id = @task THEN 1 ELSE 0 END) AS matched_turns,
+         SUM(CASE WHEN link = 'ticket' AND item_id = @task THEN fresh_input ELSE 0 END) AS fresh_input,
+         SUM(CASE WHEN link = 'ticket' AND item_id = @task THEN cached_input ELSE 0 END) AS cached_input,
+         SUM(CASE WHEN link = 'ticket' AND item_id = @task THEN output ELSE 0 END) AS output,
+         MAX(CASE WHEN link = 'ticket' AND item_id = @task
+           THEN (julianday(received_at) - julianday(at)) * 86400000 END) AS lag_ms
+       FROM usage_turns WHERE workspace = @workspace AND at >= @start AND at <= @observed`,
+    )
+    .get({ task: run.item_id, workspace, start: run.created_at, observed: observedAt }) as {
+    source_turns: number;
+    matched_turns: number;
+    fresh_input: number;
+    cached_input: number;
+    output: number;
+    lag_ms: number | null;
+  };
+  if (row.source_turns === 0) return { ...base, status: 'zero_turn' };
+  if (row.matched_turns === 0 || row.matched_turns !== row.source_turns) {
+    return { ...base, status: 'unmatched' };
+  }
+  if (
+    ![row.fresh_input, row.cached_input, row.output].every(Number.isSafeInteger) ||
+    row.lag_ms === null ||
+    !Number.isFinite(row.lag_ms)
+  ) {
+    return { ...base, status: 'incomplete' };
+  }
+  return {
+    ...base,
+    status: 'complete',
+    turns: row.matched_turns,
+    fresh_input: row.fresh_input,
+    cached_input: row.cached_input,
+    output: row.output,
+    collection_lag_ms: Math.max(0, Math.round(row.lag_ms)),
+  };
+}
+
 // ---- Adding up ----
 
 const TIER_SQL = `CASE WHEN fresh_input + cached_input + cache_write > ${LONG_CONTEXT_THRESHOLDS[1]}
