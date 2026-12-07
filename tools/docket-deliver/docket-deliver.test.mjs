@@ -404,6 +404,28 @@ test('missing full-suite never masks a failed batch check', async () => {
   }
 });
 
+test('successful full-suite does not mask a newer failed sibling run', async () => {
+  const batchChecks = selectChecks(
+    [
+      { id: 1, name: 'build', status: 'completed', conclusion: 'success' },
+      { id: 2, name: 'full-suite', status: 'completed', conclusion: 'success' },
+      { id: 3, name: 'build', status: 'completed', conclusion: 'failure' },
+    ],
+    B,
+    request.repo,
+  );
+  const { port } = fake({
+    remote: async () => A,
+    batch: async () => ({ number: 99, head: B, state: 'OPEN', included: [42], base: 'main' }),
+    checks: async (sha) => (sha === B ? batchChecks : { build: 'SUCCESS', e2e: 'SUCCESS' }),
+  });
+  const ledger = { key: 'eps5000/docket:DKT-284:42:review-1', pushed: true, queued: true };
+  const outcome = await advance(request, port, ledger);
+  assert.equal(batchChecks.build, 'FAILURE');
+  assert.equal(outcome.reason, 'batch_check_failed');
+  assert.equal(outcome.evidence.check, 'build');
+});
+
 test('missing full-suite with pending CI has an absolute registration limit', async () => {
   const old = new Date(Date.now() - 31 * 60_000).toISOString();
   const { port } = fake({

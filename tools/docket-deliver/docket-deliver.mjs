@@ -188,14 +188,14 @@ async function mergify(r, port, ledger, pr) {
   const combined = statusOf(checks, [r.profile.mergeCheck]);
   if (combined === 'failed')
     return hold('combined_suite_failed', { batchHead: batch.head, checks });
+  const failedSibling = Object.entries(checks).find(([, state]) => failedBatchCheck.has(state));
+  if (failedSibling)
+    return hold('batch_check_failed', {
+      batchHead: batch.head,
+      check: failedSibling[0],
+      checks,
+    });
   if (combined === 'missing') {
-    const failedSibling = Object.entries(checks).find(([, state]) => failedBatchCheck.has(state));
-    if (failedSibling)
-      return hold('batch_check_failed', {
-        batchHead: batch.head,
-        check: failedSibling[0],
-        checks,
-      });
     const now = Date.now();
     if (now - (Date.parse(ledger.batchSeenAt) || 0) >= 30 * 60_000)
       return hold('combined_check_missing', { batchHead: batch.head, checks });
