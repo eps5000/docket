@@ -628,6 +628,13 @@ export async function collect(ctx, options = {}) {
   });
   return {
     records: out,
+    // Diagnostic for a bounded pass, computed from the same count-only rows.
+    // The runner does not send this to Docket; the server measures persisted
+    // per-turn lag from `at` and `received_at` for task observations.
+    sampled_at: new Date(now).toISOString(),
+    max_collection_lag_ms: out.length
+      ? out.reduce((lag, record) => Math.max(lag, Math.max(0, now - Date.parse(record.at))), 0)
+      : null,
     backlog_files:
       Math.max(0, regular.length - scanned) +
       pending.size +
