@@ -152,7 +152,79 @@ export const unpushedHandledResponse = ownerMutationOutput({
 });
 export type UnpushedHandledResponse = z.infer<typeof unpushedHandledResponse>;
 
+// ---- Exact-run host budget supervision (DKT-283) ----
+const budgetRunParams = input({ runId: z.string().regex(/^run_[A-Za-z0-9_-]{1,96}$/) });
+const taskUsageSample = z.object({
+  status: z.enum(['off', 'stale', 'incomplete', 'unmatched', 'zero_turn', 'complete']),
+  task_id: z.string().nullable(),
+  observed_at: z.string().nullable(),
+  source_age_ms: z.number().nullable(),
+  elapsed_ms: z.number().nullable(),
+  turns: z.number().nullable(),
+  fresh_input: z.number().nullable(),
+  cached_input: z.number().nullable(),
+  output: z.number().nullable(),
+  collection_lag_ms: z.number().nullable(),
+});
+const budgetSnapshot = {
+  state: z.enum(['within_budget', 'warning', 'stop', 'unknown', 'ended', 'stopped']),
+  reason: z.string(),
+  run_id: z.string(),
+  item_id: z.string().nullable(),
+  dispatch_id: z.string().nullable(),
+  orca_run_id: z.string().nullable(),
+  orca_task_id: z.string().nullable(),
+  orca_session_id: z.string().nullable(),
+  path: z.string().nullable(),
+  contract_document_version_id: z.string().nullable(),
+  contract_id: z.string().nullable(),
+  contract_version: z.number().nullable(),
+  model_tier: z.string().nullable(),
+  sample: taskUsageSample.nullable(),
+  limits: z
+    .object({
+      fresh_input: z.number(),
+      cached_input: z.number(),
+      output: z.number(),
+      active_ms: z.number(),
+      warning_multiplier: z.number(),
+      hard_multiplier: z.number(),
+    })
+    .nullable(),
+  next_actor: z.enum(['producer', 'worker']),
+};
+export const taskBudgetResponse = jsonResponse(budgetSnapshot);
+export const taskBudgetStopBody = input({
+  dispatch_id: z.string().regex(/^ctx_[A-Za-z0-9_-]{1,96}$/),
+  contract_document_version_id: z.string().regex(/^dv_[A-Za-z0-9_-]+$/),
+  observed_at: z.string().datetime(),
+  stop_request_id: z.string().min(1).max(140),
+  stop_latency_ms: z.number().int().min(0).max(120_000),
+});
+export const taskBudgetStopResponse = ownerMutationOutput(budgetSnapshot);
+export type TaskBudgetResponse = z.infer<typeof taskBudgetResponse>;
+
 export const recoveryRoutes = {
+  'runs.taskBudget': route({
+    method: 'GET',
+    path: '/api/runs/:runId/task-budget',
+    group: 'recovery',
+    auth: 'host',
+    params: budgetRunParams,
+    query: noInput,
+    body: null,
+    response: json(taskBudgetResponse),
+  }),
+  'runs.budgetStop': route({
+    method: 'POST',
+    path: '/api/runs/:runId/budget-stop',
+    group: 'recovery',
+    auth: 'host',
+    params: budgetRunParams,
+    query: noInput,
+    body: taskBudgetStopBody,
+    response: json(taskBudgetStopResponse),
+  }),
   'workspaces.list': route({
     method: 'GET',
     path: '/api/workspaces',

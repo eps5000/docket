@@ -1096,6 +1096,21 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       const to = input.status;
       const agent = w.actor.kind === 'agent';
       if (!ALLOWED_MOVES[from].includes(to)) refuse(item.id, from, to);
+      if (
+        agent &&
+        to !== 'canceled' &&
+        ['Implementation', 'Bug'].includes(item.type) &&
+        w.db.sqlite
+          .prepare(
+            `SELECT 1 FROM runs r WHERE r.item_id = ?
+          AND json_type(r.external, '$.docket_budget_stop') IS NOT NULL LIMIT 1`,
+          )
+          .get(item.id)
+      )
+        throw new ToolError(
+          'conflict',
+          `Keep budget-stopped ${item.id} In progress. Create replacement Build task(s) with split_from ${item.id}, then cancel it after successor custody.`,
+        );
       // Onboarding never makes anything Ready (decision 31; US15 scenario 3).
       if (to === 'ready' && activeSessionOf(w.db, w.actor, item.project_key)) {
         throw new ToolError(

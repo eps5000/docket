@@ -65,6 +65,8 @@ export const orchestratorInput = z.strictObject({
   dispatch_id: objectId.optional(),
   task_id: objectId.optional(),
   run_id: objectId.optional(),
+  /** Exact Orca processIncarnation for the worker assigned to this Dispatch. */
+  worker_session_id: text(128).optional(),
   /** Server-issued MCP session ID obtained by the coordinator from whoami. */
   session_id: text(64).optional(),
 });

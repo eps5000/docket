@@ -10,6 +10,17 @@ import type { Env, Hono } from 'hono';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 export function recoveryRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
+  defineRoute(api, 'runs.taskBudget', deps, ({ services, read, params }) =>
+    services.taskBudget.observe(read, params.runId),
+  );
+
+  defineRoute(api, 'runs.budgetStop', deps, ({ services, mutate, params, body }) => {
+    const { result, mutation_id } = mutate((w) =>
+      services.taskBudget.stop(w, { runId: params.runId, ...body }),
+    );
+    return { mutation_id, ...result };
+  });
+
   defineRoute(api, 'workspaces.list', deps, ({ services, read, query }) =>
     services.recovery.workspaces(read, query),
   );
