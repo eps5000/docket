@@ -176,7 +176,7 @@ const budgetPilot = z
   .refine((p) => p.successful_ref !== p.stopped_ref);
 type PilotKind = 'model_escalation_pilot' | 'model_pilot_pairing' | 'budget_calibration_pilot';
 
-/** A typed pilot record for this task class, with run provenance for agent pairing. */
+/** A typed pilot record for this task class, with source-run provenance for agents. */
 export function taskDecisionRecorded(
   db: Db,
   itemId: string,
@@ -199,7 +199,7 @@ export function taskDecisionRecorded(
                AND e.project_key = i.project_key
                AND (source_run.item_id = i.epic_id OR
                  (source_run.item_id = d.building_ticket_id AND pilot.epic_id = i.epic_id))
-           ) THEN 1 ELSE 0 END AS agent_pairing_provenance
+           ) THEN 1 ELSE 0 END AS agent_pilot_provenance
        FROM decision_records d JOIN items i ON i.id = ?
      WHERE d.id = ? AND d.status = 'active'
        AND d.project_key = i.project_key
@@ -211,14 +211,14 @@ export function taskDecisionRecorded(
         decision_md: string;
         authority: 'owner' | 'agent';
         split_from: string | null;
-        agent_pairing_provenance: number;
+        agent_pilot_provenance: number;
       }
     | undefined;
   if (!row) return false;
+  if (row.authority !== 'owner' && row.agent_pilot_provenance !== 1) return false;
   try {
     const value: unknown = JSON.parse(row.decision_md);
     if (kind === 'model_escalation_pilot') {
-      if (row.authority !== 'owner') return false;
       const parsed = modelPilot.safeParse(value);
       return parsed.success && parsed.data.task_class === taskClass;
     }
@@ -226,7 +226,6 @@ export function taskDecisionRecorded(
       // The pairing content immutably names its pilot ticket. A split replacement
       // needs the measured result even if someone pairs that new ticket afterward.
       if (row.split_from !== null) return false;
-      if (row.authority !== 'owner' && row.agent_pairing_provenance !== 1) return false;
       const parsed = modelPairing.safeParse(value);
       return (
         parsed.success &&
@@ -235,7 +234,6 @@ export function taskDecisionRecorded(
         parsed.data.contract_document_version_id === contractVersionId
       );
     }
-    if (row.authority !== 'owner') return false;
     const parsed = budgetPilot.safeParse(value);
     return (
       parsed.success &&

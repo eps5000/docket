@@ -407,7 +407,7 @@ describe('exact task stop and producer handoff', () => {
     expect(() => claimTask(document)).toThrow('Build ticket');
   });
 
-  it('accepts only an active owner policy decision on this ticket or epic', () => {
+  it('accepts only typed active policy decisions with valid scope and authority', () => {
     const insert = d.sql.prepare(
       `INSERT INTO decision_records
        (id, project_key, scope_kind, scope_id, title, decision_md, authority, author, status, created_at, updated_at)
@@ -485,6 +485,178 @@ describe('exact task stop and producer handoff', () => {
         'dec_pilot',
         'model_escalation_pilot',
         'api-route',
+      ),
+    ).toBe(false);
+  });
+
+  it.each(['producer', 'pilot_ticket'] as const)(
+    'accepts paired-result and budget-calibration decisions from the %s run',
+    (source) => {
+      const initial = task();
+      const actor = d.agent('codex', { session_id: `${source}-session` });
+      const runId =
+        source === 'producer'
+          ? d.write(actor, (w, s) => s.runs.claim(w, { id: 'RCP-1', agent_label: 'producer' }))
+              .run_id
+          : claimTask(initial.document, `${source}-session`).runId;
+      const evidenceActor = { ...actor, run_id: runId };
+      const common = {
+        project: 'RCP',
+        scope: { kind: 'epic' as const, id: 'RCP-1' },
+        building_ticket_id: 'RCP-17',
+        provenance: 'agent' as const,
+      };
+      const result = d.write(evidenceActor, (w, s) =>
+        s.decisions.publish(w, {
+          ...common,
+          title: 'Measured model result',
+          decision: JSON.stringify({
+            kind: 'model_escalation_pilot',
+            task_class: 'api-route',
+            baseline_ref: 'https://example.com/model-baseline',
+            candidate_ref: 'https://example.com/model-candidate',
+            quality: 'same_or_better',
+            metric: 'total_time_ms',
+            baseline_value: 100,
+            candidate_value: 70,
+            reason: 'Paired measurements support the higher model tier for this task class.',
+          }),
+        }),
+      );
+      const calibration = d.write(evidenceActor, (w, s) =>
+        s.decisions.publish(w, {
+          ...common,
+          title: 'Measured budget calibration',
+          decision: JSON.stringify({
+            kind: 'budget_calibration_pilot',
+            task_class: 'api-route',
+            successful_ref: 'https://example.com/successful-run',
+            stopped_ref: 'https://example.com/stopped-run',
+            collector_lag_ms: 500,
+            false_stop_rate: 0.05,
+            warning_multiplier: 0.75,
+            hard_multiplier: 1.25,
+            reason: 'Paired successful and stopped runs calibrate the budget multipliers.',
+          }),
+        }),
+      );
+      expect(
+        taskDecisionRecorded(
+          d.server.runtime.db,
+          'RCP-17',
+          result.id,
+          'model_escalation_pilot',
+          'api-route',
+        ),
+      ).toBe(true);
+      expect(
+        taskDecisionRecorded(
+          d.server.runtime.db,
+          'RCP-17',
+          calibration.id,
+          'budget_calibration_pilot',
+          'api-route',
+          {
+            warning_multiplier: 0.75,
+            hard_multiplier: 1.25,
+          },
+        ),
+      ).toBe(true);
+      if (source === 'pilot_ticket')
+        d.write(actor, (w, s) =>
+          s.runs.finish(w, {
+            run_id: runId,
+            result: 'finished',
+            summary: 'Pilot measurements complete.',
+          }),
+        );
+      const elevated = d.write(d.agent(), (w, s) =>
+        s.documents.put(w, {
+          item_id: 'RCP-17',
+          name: 'budget-task.json',
+          kind: 'other',
+          content_text: JSON.stringify({
+            ...initial.contract,
+            version: 2,
+            model_tier: 'quality',
+            task_class: 'api-route',
+            model_escalation_decision_id: result.id,
+            budget: {
+              ...budget,
+              warning_multiplier: 0.75,
+              hard_multiplier: 1.25,
+              policy_decision_id: calibration.id,
+            },
+          }),
+        }),
+      ).document_version_id;
+      expect(claimTask(elevated, 'elevated-session').runId).toMatch(/^run_/);
+    },
+  );
+
+  it('refuses paired-result and calibration records from a run other than the named pilot', () => {
+    const initial = task();
+    const { actor, runId } = claimTask(initial.document, 'unrelated-session');
+    const common = {
+      project: 'RCP',
+      scope: { kind: 'epic' as const, id: 'RCP-1' },
+      building_ticket_id: 'RCP-12',
+      provenance: 'agent' as const,
+    };
+    const result = d.write({ ...actor, run_id: runId }, (w, s) =>
+      s.decisions.publish(w, {
+        ...common,
+        title: 'Unrelated model result',
+        decision: JSON.stringify({
+          kind: 'model_escalation_pilot',
+          task_class: 'api-route',
+          baseline_ref: 'https://example.com/model-baseline',
+          candidate_ref: 'https://example.com/model-candidate',
+          quality: 'same_or_better',
+          metric: 'total_time_ms',
+          baseline_value: 100,
+          candidate_value: 70,
+          reason: 'This record was published from a run other than its named pilot.',
+        }),
+      }),
+    );
+    const calibration = d.write({ ...actor, run_id: runId }, (w, s) =>
+      s.decisions.publish(w, {
+        ...common,
+        title: 'Unrelated budget calibration',
+        decision: JSON.stringify({
+          kind: 'budget_calibration_pilot',
+          task_class: 'api-route',
+          successful_ref: 'https://example.com/successful-run',
+          stopped_ref: 'https://example.com/stopped-run',
+          collector_lag_ms: 500,
+          false_stop_rate: 0.05,
+          warning_multiplier: 0.75,
+          hard_multiplier: 1.25,
+          reason: 'This record was published from a run other than its named pilot.',
+        }),
+      }),
+    );
+    expect(
+      taskDecisionRecorded(
+        d.server.runtime.db,
+        'RCP-17',
+        result.id,
+        'model_escalation_pilot',
+        'api-route',
+      ),
+    ).toBe(false);
+    expect(
+      taskDecisionRecorded(
+        d.server.runtime.db,
+        'RCP-17',
+        calibration.id,
+        'budget_calibration_pilot',
+        'api-route',
+        {
+          warning_multiplier: 0.75,
+          hard_multiplier: 1.25,
+        },
       ),
     ).toBe(false);
   });
