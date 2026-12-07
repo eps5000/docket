@@ -1,0 +1,309 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readFile } from 'node:fs/promises';
+import { advance, docketProfileMatches, selectChecks } from './docket-deliver.mjs';
+
+const A = 'a'.repeat(40);
+const B = 'b'.repeat(40);
+const C = 'c'.repeat(40);
+const D = 'd'.repeat(40);
+const request = {
+  repo: 'eps5000/docket',
+  task: 'DKT-284',
+  worktree: 'fake-worktree',
+  branch: 'work',
+  head: A,
+  pr: 42,
+  reviewRound: 'review-1',
+  profile: { kind: 'mergify', queueChecks: ['build', 'e2e'], mergeCheck: 'full-suite' },
+};
+
+function fake(overrides = {}) {
+  const calls = [];
+  const port = {
+    local: async () => ({ repo: request.repo, branch: request.branch, head: A, clean: true }),
+    remote: async () => null,
+    push: async () => {
+      calls.push('push');
+    },
+    pull: async () => ({
+      number: 42,
+      head: A,
+      branch: 'work',
+      base: 'main',
+      state: 'OPEN',
+      draft: false,
+    }),
+    checks: async (sha) => ({
+      build: 'SUCCESS',
+      e2e: 'SUCCESS',
+      'full-suite': 'SUCCESS',
+      url: `https://github.test/${sha}`,
+    }),
+    queueComment: async () => false,
+    enqueue: async () => {
+      calls.push('enqueue');
+    },
+    batch: async () => null,
+    main: async () => ({ sha: C, tree: D }),
+    commit: async (sha) => ({ sha, tree: D }),
+    isOnMain: async () => true,
+    baseIsAncestor: async () => true,
+    ...overrides,
+  };
+  return { port, calls };
+}
+
+test('one push, replay, queue, exact batch suite and resulting main', async () => {
+  let remote = null;
+  let comment = false;
+  let merged = false;
+  let batch = null;
+  const { port, calls } = fake({
+    remote: async () => remote,
+    push: async () => {
+      calls.push('push');
+      remote = A;
+    },
+    queueComment: async () => comment,
+    enqueue: async () => {
+      calls.push('enqueue');
+      comment = true;
+    },
+    batch: async () => batch,
+    pull: async () => ({
+      number: 42,
+      head: A,
+      branch: 'work',
+      base: 'main',
+      state: merged ? 'MERGED' : 'OPEN',
+      draft: false,
+      mergeCommit: C,
+    }),
+  });
+  const ledger = {};
+  assert.equal((await advance(request, port, ledger)).state, 'waiting');
+  assert.deepEqual(calls, ['push']);
+  assert.equal((await advance(request, port, ledger)).state, 'waiting');
+  assert.deepEqual(calls, ['push', 'enqueue']);
+  assert.equal((await advance(request, port, ledger)).state, 'waiting');
+  assert.deepEqual(calls, ['push', 'enqueue']);
+  batch = { number: 99, head: B, state: 'OPEN', included: [42], base: 'main' };
+  assert.equal((await advance(request, port, ledger)).state, 'waiting');
+  merged = true;
+  batch.state = 'MERGED';
+  batch.mergeCommit = C;
+  const done = await advance(request, port, ledger);
+  assert.equal(done.state, 'done');
+  assert.equal(done.evidence.main.sha, C);
+  assert.equal(done.evidence.main.tree, D);
+  assert.equal(done.evidence.batch.head, B);
+  assert.deepEqual(calls, ['push', 'enqueue']);
+  assert.deepEqual(await advance(request, port, ledger), done);
+});
+
+test('changed local or remote head holds before push', async () => {
+  const local = fake({
+    local: async () => ({ repo: request.repo, branch: 'work', head: B, clean: true }),
+  });
+  assert.equal((await advance(request, local.port, {})).reason, 'changed_head');
+  assert.deepEqual(local.calls, []);
+  const remote = fake({ remote: async () => B });
+  assert.equal((await advance(request, remote.port, {})).reason, 'changed_remote_head');
+  assert.deepEqual(remote.calls, []);
+  const wrongPr = fake({
+    pull: async () => ({ number: 43, branch: 'work', base: 'main', state: 'OPEN' }),
+  });
+  assert.equal((await advance(request, wrongPr.port, {})).reason, 'pr_identity_changed');
+  assert.deepEqual(wrongPr.calls, []);
+});
+
+test('failed and canceled checks hold; pending waits', async () => {
+  for (const status of ['FAILURE', 'CANCELLED']) {
+    const { port } = fake({
+      remote: async () => A,
+      checks: async () => ({ build: status, e2e: 'SUCCESS' }),
+    });
+    assert.equal((await advance(request, port, {})).reason, 'required_check_failed');
+  }
+  const { port } = fake({
+    remote: async () => A,
+    checks: async () => ({ build: 'PENDING', e2e: 'SUCCESS' }),
+  });
+  assert.equal((await advance(request, port, {})).state, 'waiting');
+});
+
+test('dequeue, stale batch and uncertain merged identity hold', async () => {
+  const ledger = {
+    key: 'eps5000/docket:DKT-284:42:review-1',
+    pushed: true,
+    queued: true,
+    batchHead: B,
+    batchNumber: 99,
+  };
+  const missing = fake({ remote: async () => A });
+  assert.equal((await advance(request, missing.port, ledger)).reason, 'dequeued_or_batch_missing');
+  const stale = fake({
+    remote: async () => A,
+    batch: async () => ({ number: 99, head: C, state: 'OPEN', included: [42], base: 'main' }),
+  });
+  assert.equal((await advance(request, stale.port, { ...ledger })).reason, 'changed_batch_head');
+  const closed = fake({
+    remote: async () => A,
+    batch: async () => ({ number: 99, head: B, state: 'CLOSED', included: [42], base: 'main' }),
+  });
+  assert.equal(
+    (await advance(request, closed.port, { ...ledger })).reason,
+    'dequeued_or_batch_closed',
+  );
+  const uncertain = fake({
+    remote: async () => A,
+    batch: async () => ({ number: 99, head: B, state: 'MERGED', included: [42], base: 'main' }),
+    pull: async () => ({
+      number: 42,
+      head: A,
+      branch: 'work',
+      base: 'main',
+      state: 'MERGED',
+      mergeCommit: B,
+    }),
+  });
+  assert.equal(
+    (await advance(request, uncertain.port, { ...ledger })).reason,
+    'uncertain_merged_identity',
+  );
+});
+
+test('denied access holds without a mutation', async () => {
+  const { port, calls } = fake({
+    remote: async () => {
+      throw Object.assign(new Error('denied'), { code: 'denied' });
+    },
+  });
+  assert.equal((await advance(request, port, {})).reason, 'denied_access');
+  assert.deepEqual(calls, []);
+});
+
+test('same round cannot change head or merge profile', async () => {
+  const { port } = fake({ remote: async () => A });
+  const ledger = {};
+  await advance(request, port, ledger);
+  assert.equal((await advance({ ...request, head: B }, port, ledger)).reason, 'round_head_changed');
+  assert.equal(
+    (
+      await advance(
+        { ...request, profile: { ...request.profile, mergeCheck: 'weak' } },
+        port,
+        ledger,
+      )
+    ).reason,
+    'round_profile_changed',
+  );
+});
+
+test('queue comment replay recovers without a second enqueue', async () => {
+  const { port, calls } = fake({ remote: async () => A, queueComment: async () => true });
+  const ledger = {};
+  assert.equal((await advance(request, port, ledger)).reason, 'queued');
+  assert.deepEqual(calls, []);
+});
+
+test('failed combined suite, stale queue and changed main hold', async () => {
+  const ledger = {
+    key: 'eps5000/docket:DKT-284:42:review-1',
+    pushed: true,
+    queued: true,
+    queuedAt: '2020-01-01T00:00:00Z',
+  };
+  const stale = fake({ remote: async () => A });
+  assert.equal((await advance(request, stale.port, { ...ledger })).reason, 'stale_queue_proof');
+  const batch = { number: 99, head: B, state: 'OPEN', included: [42], base: 'main' };
+  const failed = fake({
+    remote: async () => A,
+    batch: async () => batch,
+    checks: async (sha) =>
+      sha === B ? { 'full-suite': 'CANCELLED' } : { build: 'SUCCESS', e2e: 'SUCCESS' },
+  });
+  assert.equal(
+    (await advance(request, failed.port, { ...ledger })).reason,
+    'combined_suite_failed',
+  );
+  batch.state = 'MERGED';
+  batch.mergeCommit = C;
+  const changed = fake({
+    remote: async () => A,
+    batch: async () => batch,
+    pull: async () => ({
+      number: 42,
+      head: A,
+      branch: 'work',
+      base: 'main',
+      state: 'MERGED',
+      mergeCommit: C,
+    }),
+    commit: async (sha) => ({ sha, tree: sha === B ? D : A }),
+  });
+  assert.equal(
+    (await advance(request, changed.port, { ...ledger })).reason,
+    'resulting_main_unproven',
+  );
+});
+
+test('direct profile proves branch tree before merging and resulting main after', async () => {
+  const direct = {
+    ...request,
+    profile: {
+      kind: 'direct',
+      method: 'merge',
+      requiredChecks: ['build'],
+      baseSha: C,
+      combinedTree: D,
+    },
+  };
+  let merged = false;
+  const { port, calls } = fake({
+    remote: async () => A,
+    mergeDirect: async () => {
+      calls.push('merge');
+      merged = true;
+    },
+    pull: async () => ({
+      number: 42,
+      head: A,
+      branch: 'work',
+      base: 'main',
+      state: merged ? 'MERGED' : 'OPEN',
+      mergeCommit: B,
+    }),
+  });
+  const ledger = {};
+  assert.equal((await advance(direct, port, ledger)).reason, 'merge_requested');
+  assert.equal((await advance(direct, port, ledger)).state, 'done');
+  assert.deepEqual(calls, ['merge']);
+  const unproven = fake({ remote: async () => A, commit: async (sha) => ({ sha, tree: B }) });
+  assert.equal((await advance(direct, unproven.port, {})).reason, 'combined_tree_unproven');
+  const stale = fake({ remote: async () => A, baseIsAncestor: async () => false });
+  assert.equal((await advance(direct, stale.port, {})).reason, 'branch_not_based_on_main');
+});
+
+test('Docket profile is checked against repository queue conditions', () => {
+  const config = `queue_conditions:\n  - check-success=build\n  - check-success=e2e\nmerge_conditions:\n  - check-success=build\n  - check-success=e2e\n  - check-success=full-suite\nbatch_size: 3\nmerge_method: merge-batch\n`;
+  assert.equal(docketProfileMatches(config, request.profile), true);
+  assert.equal(docketProfileMatches(config, { ...request.profile, queueChecks: ['build'] }), false);
+});
+
+test('the repository Mergify gate matches the Docket profile', async () => {
+  const config = await readFile(new URL('../../.mergify.yml', import.meta.url), 'utf8');
+  assert.equal(docketProfileMatches(config, request.profile), true);
+});
+
+test('a same-head skipped run reuses exact successful proof, but a newer failure holds', () => {
+  const runs = [
+    { id: 2, name: 'full-suite', status: 'completed', conclusion: 'skipped', details_url: 'skip' },
+    { id: 1, name: 'full-suite', status: 'completed', conclusion: 'success', details_url: 'proof' },
+  ];
+  assert.equal(selectChecks(runs, A, request.repo)['full-suite'], 'SUCCESS');
+  assert.equal(selectChecks(runs, A, request.repo).proof['full-suite'].url, 'proof');
+  runs[0].conclusion = 'failure';
+  assert.equal(selectChecks(runs, A, request.repo)['full-suite'], 'FAILURE');
+});
