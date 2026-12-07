@@ -86,6 +86,19 @@ export interface EventInput {
 
 export type Row = Record<string, unknown>;
 
+type RoadmapEntry = {
+  rank: number;
+  promoted_inbox: number;
+  committed_at: string;
+  updated_at: string;
+};
+type RoadmapChange = {
+  before: RoadmapEntry | null;
+  after: RoadmapEntry | null;
+  revision: { old: number; new: number };
+  shifted_count: number;
+};
+
 // ---- Table metadata (row helpers only touch known tables and columns) ----
 
 interface TableMeta {
@@ -203,6 +216,7 @@ export interface WriteContext {
 class Context implements WriteContext {
   readonly seqs: number[] = [];
   readonly advisories: string[] = [];
+  private readonly roadmapChanges = new Map<string, RoadmapChange>();
 
   constructor(
     readonly db: Db,
@@ -211,7 +225,29 @@ class Context implements WriteContext {
     readonly mutationId: string,
     readonly idempotencyKey: string | null,
     private readonly onItemUpdate?: (w: WriteContext, before: Row, set: Row) => void,
+    private readonly undoOf?: string | null,
   ) {}
+
+  assertRoadmapUndoRevision(): void {
+    if (!this.undoOf) return;
+    const row = this.db.sqlite
+      .prepare(
+        `SELECT max(json_extract(data, '$.roadmap.revision.new')) AS revision
+      FROM events WHERE mutation_id = ? AND json_extract(data, '$.roadmap') IS NOT NULL`,
+      )
+      .get(this.undoOf) as { revision: number | null };
+    if (row.revision === null) return;
+    const current = (
+      this.db.sqlite.prepare('SELECT revision FROM roadmap_revision WHERE id = 1').get() as {
+        revision: number;
+      }
+    ).revision;
+    if (current !== row.revision)
+      throw new ToolError(
+        'conflict',
+        'The roadmap order changed since this action. Reload it before undoing.',
+      );
+  }
 
   warn(text: string): void {
     if (!this.advisories.includes(text)) this.advisories.push(text);
@@ -249,6 +285,8 @@ class Context implements WriteContext {
       throw new Error(`${table}: the key, version and timestamps are managed by the write path`);
     }
     const before = this.require(table, id);
+    const roadmapBefore =
+      table === 'items' && before.type === 'Epic' ? this.roadmapEntry(id) : null;
     const assignments = keys.map((k) => `"${k}" = ?`);
     if (meta.versioned) assignments.push(`"version" = "version" + 1`);
     if (meta.timestamped) assignments.push(`"updated_at" = ?`);
@@ -261,6 +299,8 @@ class Context implements WriteContext {
     }
     if (table === 'items' && (keys.includes('status') || keys.includes('epic_id')))
       this.onItemUpdate?.(this, before, set);
+    if (table === 'items' && (keys.includes('status') || keys.includes('archived_at')))
+      this.syncRoadmap(id, before, this.require(table, id), roadmapBefore);
     return { op: 'update', table, id, set: Object.fromEntries(keys.map((k) => [k, before[k]])) };
   }
 
@@ -272,18 +312,140 @@ class Context implements WriteContext {
     const id = full[meta.pk];
     if (typeof id !== 'string' || !id) throw new Error(`${table}: insert needs ${meta.pk}`);
     this.insertRow(table, meta, full);
+    if (table === 'items') this.syncRoadmap(String(id), null, full, null);
     return { op: 'delete', table, id };
   }
 
   remove(table: string, id: string): InverseOp {
     const meta = tableMeta(table);
     const before = this.require(table, id);
+    const roadmapBefore =
+      table === 'items' && before.type === 'Epic' ? this.roadmapEntry(id) : null;
     this.db.sqlite.prepare(`DELETE FROM "${table}" WHERE "${meta.pk}" = ?`).run(id);
+    if (table === 'items') this.syncRoadmap(id, before, null, roadmapBefore);
     return { op: 'insert', table, row: before };
   }
 
   restore(table: string, row: Row): void {
     this.insertRow(table, tableMeta(table), row);
+    if (table === 'items') this.syncRoadmap(String(row.id), null, row, null);
+  }
+
+  private roadmapEntry(id: string): RoadmapEntry | null {
+    return (
+      (this.db.sqlite
+        .prepare(
+          'SELECT rank, promoted_inbox, committed_at, updated_at FROM roadmap_entries WHERE epic_id = ?',
+        )
+        .get(id) as RoadmapEntry | undefined) ?? null
+    );
+  }
+
+  private roadmapUndoBefore(id: string): RoadmapEntry | null {
+    if (!this.undoOf) return null;
+    const row = this.db.sqlite
+      .prepare(
+        `SELECT json_extract(data, '$.roadmap.before') AS before
+      FROM events WHERE mutation_id = ? AND item_id = ?
+        AND json_extract(data, '$.roadmap') IS NOT NULL ORDER BY seq LIMIT 1`,
+      )
+      .get(this.undoOf, id) as { before: string | null } | undefined;
+    return row?.before ? (JSON.parse(row.before) as RoadmapEntry) : null;
+  }
+
+  /** Reconcile membership in the caller's BEGIN IMMEDIATE transaction, for every item writer. */
+  private syncRoadmap(
+    id: string,
+    before: Row | null,
+    after: Row | null,
+    previous: RoadmapEntry | null,
+  ): void {
+    if (before?.type !== 'Epic' && after?.type !== 'Epic') return;
+    const status = after?.status;
+    const undoBefore = this.roadmapUndoBefore(id);
+    const active =
+      after?.type === 'Epic' &&
+      !after.archived_at &&
+      (status === 'planning' || status === 'ready' || status === 'progress' || status === 'review');
+    const promotedInbox =
+      after?.type === 'Epic' &&
+      !after.archived_at &&
+      status === 'inbox' &&
+      (undoBefore?.promoted_inbox === 1 || (previous?.promoted_inbox === 1 && !this.undoOf));
+    let next: RoadmapEntry | null = previous;
+    let shiftedCount = 0;
+    if (!active && !promotedInbox && previous) {
+      // The item may already have cascaded away in remove(). Decrement in ascending order
+      // so the unique rank index never sees a temporary collision.
+      this.db.sqlite.prepare('DELETE FROM roadmap_entries WHERE epic_id = ?').run(id);
+      const higher = this.db.sqlite
+        .prepare('SELECT epic_id, rank FROM roadmap_entries WHERE rank > ? ORDER BY rank')
+        .all(previous.rank) as { epic_id: string; rank: number }[];
+      for (const row of higher) {
+        this.db.sqlite
+          .prepare('UPDATE roadmap_entries SET rank = rank - 1, updated_at = ? WHERE epic_id = ?')
+          .run(this.now, row.epic_id);
+        shiftedCount += 1;
+      }
+      next = null;
+    } else if ((active || promotedInbox) && !previous) {
+      const max = this.db.sqlite
+        .prepare('SELECT coalesce(max(rank), 0) AS rank FROM roadmap_entries')
+        .get() as { rank: number };
+      const rank = undoBefore?.rank ?? max.rank + 1;
+      if (rank < 1 || rank > max.rank + 1)
+        throw new ToolError(
+          'conflict',
+          'The roadmap order changed since this action. Reload it before undoing.',
+        );
+      const higher = this.db.sqlite
+        .prepare('SELECT epic_id, rank FROM roadmap_entries WHERE rank >= ? ORDER BY rank DESC')
+        .all(rank) as { epic_id: string; rank: number }[];
+      for (const row of higher) {
+        this.db.sqlite
+          .prepare('UPDATE roadmap_entries SET rank = rank + 1, updated_at = ? WHERE epic_id = ?')
+          .run(this.now, row.epic_id);
+        shiftedCount += 1;
+      }
+      next = {
+        rank,
+        promoted_inbox: promotedInbox ? 1 : 0,
+        committed_at: undoBefore?.committed_at ?? this.now,
+        updated_at: this.now,
+      };
+      this.db.sqlite
+        .prepare(
+          `INSERT INTO roadmap_entries
+        (epic_id, rank, promoted_inbox, committed_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(id, next.rank, next.promoted_inbox, next.committed_at, this.now);
+    } else if (
+      previous &&
+      ((active && previous.promoted_inbox === 1) ||
+        (promotedInbox && previous.promoted_inbox === 0))
+    ) {
+      const promoted = promotedInbox ? 1 : 0;
+      this.db.sqlite
+        .prepare('UPDATE roadmap_entries SET promoted_inbox = ?, updated_at = ? WHERE epic_id = ?')
+        .run(promoted, this.now, id);
+      next = { ...previous, promoted_inbox: promoted, updated_at: this.now };
+    }
+    if (previous?.rank === next?.rank && previous?.promoted_inbox === next?.promoted_inbox) return;
+    const oldRevision = (
+      this.db.sqlite.prepare('SELECT revision FROM roadmap_revision WHERE id = 1').get() as {
+        revision: number;
+      }
+    ).revision;
+    this.db.sqlite
+      .prepare('UPDATE roadmap_revision SET revision = revision + 1 WHERE id = 1')
+      .run();
+    const pending = this.roadmapChanges.get(id);
+    this.roadmapChanges.set(id, {
+      before: pending ? pending.before : previous,
+      after: next,
+      revision: { old: pending ? pending.revision.old : oldRevision, new: oldRevision + 1 },
+      shifted_count: (pending?.shifted_count ?? 0) + shiftedCount,
+    });
   }
 
   private insertRow(table: string, meta: TableMeta, row: Row): void {
@@ -313,8 +475,10 @@ class Context implements WriteContext {
         : null;
     // Decision 32: an owner event records how the owner made it (browser, or a script and its agent).
     const via = this.actor.kind === 'owner' ? this.actor.via : undefined;
+    const roadmap = input.item_id ? this.roadmapChanges.get(input.item_id) : undefined;
     const data = {
       ...(input.data ?? {}),
+      ...(roadmap ? { roadmap } : {}),
       ...(session ? { onboarding_session: session } : {}),
       ...(via ? { via: via.via, ...(via.via === 'script' ? { user_agent: via.agent } : {}) } : {}),
       objects,
@@ -341,6 +505,7 @@ class Context implements WriteContext {
         this.idempotencyKey,
       ) as { seq: number };
     this.seqs.push(row.seq);
+    if (roadmap && input.item_id) this.roadmapChanges.delete(input.item_id);
     return row.seq;
   }
 }
@@ -507,7 +672,11 @@ export class WritePath {
             newId('mut', now.getTime()),
             key,
             this.onItemUpdate,
+            opts.operation === 'undo' && typeof opts.args === 'object' && opts.args !== null
+              ? (opts.args as { mutation_id?: string }).mutation_id
+              : null,
           );
+          ctx.assertRoadmapUndoRevision();
           const changesBefore = this.totalChanges();
           const result = fn(ctx);
           // A mutation that changed nothing (an explicit no-op, such as reporting a commit
