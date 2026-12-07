@@ -418,6 +418,72 @@ test('Nothing needs you: no badge, and problems agents handle stay on one line',
   await expectAxeClean(page, 'Overview, nothing needs you');
 });
 
+test('DKT-296 scoped owner forms and older questions fit and pass axe in both themes', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await inScope(page, 'RCP');
+  const form = {
+    context: 'Confirm the planned work.',
+    why_it_matters: 'The build needs the owner outcome.',
+    recommendation_reason: 'The proposed outcome is complete.',
+    details: null,
+    options: [
+      {
+        label: 'Confirm outcomes',
+        description: 'Continue.',
+        consequences: 'Planning continues.',
+        recommended: true,
+      },
+      { label: 'Request changes', description: 'Revise.', consequences: 'Planning waits.' },
+    ],
+    form: { kind: 'confirm_outcomes', outcomes: 'Ship the result.' },
+  };
+  const current = {
+    kind: 'question',
+    item_id: 'GF-1',
+    title: 'GF planning',
+    project: 'GF',
+    question_id: 'q_gf',
+    run_id: 'run_gf',
+    asked_by: 'codex',
+    text: 'Confirm outcomes?',
+    asked_at: '2026-12-07T12:00:00Z',
+    form,
+  };
+  const old = {
+    ...current,
+    item_id: 'GF-25',
+    title: 'Old GF planning',
+    question_id: 'q_old',
+    run_id: null,
+  };
+  await mockGet(page, '/api/needs-you', {
+    ...emptyNeedsYou,
+    for_you_now: [old, current],
+    owner_actions: [
+      {
+        id: 'ticket:GF-1',
+        kind: 'question',
+        reason: 'Open owner form',
+        action_text: 'Confirm GF outcomes',
+        sources: ['q_gf'],
+        target: '/items/GF-1',
+        item_id: 'GF-1',
+      },
+    ],
+  } as NeedsYouResponse);
+  await open(page);
+  await expect(page.getByText('Older questions · 1')).toBeVisible();
+  await expect(page.locator('#needs-you [data-item="GF-1"]')).toBeVisible();
+  await expect(page.locator('#needs-you [data-item="GF-25"]')).not.toBeVisible();
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await expectNoSidewaysScroll(page);
+    await expectAxeClean(page, `DKT-296 ${theme} at 1440x900`);
+  }
+});
+
 for (const size of SIZES) {
   test(`axe and layout at ${size.name} px, busy and on the stress project`, async ({ page }) => {
     await page.setViewportSize({ width: size.width, height: size.height });

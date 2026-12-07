@@ -105,7 +105,12 @@ describe('DKT-181 computed owner routing', () => {
           id: epic.id,
           ...askForm('Confirm outcomes?'),
           options: [
-            { label: 'Confirm outcomes', description: 'Confirm.', consequences: 'Planning continues.', recommended: true },
+            {
+              label: 'Confirm outcomes',
+              description: 'Confirm.',
+              consequences: 'Planning continues.',
+              recommended: true,
+            },
             { label: 'Request changes', description: 'Revise.', consequences: 'Planning waits.' },
           ],
           form: { kind: 'confirm_outcomes', outcomes: 'Ship the planned result.' },
@@ -121,7 +126,9 @@ describe('DKT-181 computed owner routing', () => {
       );
       const page = d.services.views.needsYou(d.read(OWNER_ACTOR), { scope: 'RCP' });
       const owner = page.owner_actions ?? [];
-      expect(page.for_you_now.some((r) => r.kind === 'question' && r.question_id === asked.question_id)).toBe(true);
+      expect(
+        page.for_you_now.some((r) => r.kind === 'question' && r.question_id === asked.question_id),
+      ).toBe(true);
       expect(owner.some((r) => r.sources.includes(asked.question_id!))).toBe(true);
       expect(page.project_decisions?.some((r) => r.id === decision.id)).toBe(true);
       expect(owner.some((r) => r.sources.includes(decision.id))).toBe(true);
@@ -135,13 +142,15 @@ describe('DKT-181 computed owner routing', () => {
   it('does not turn GF-25 shaped tickets waiting for their epic into owner actions', () => {
     const state = {
       next_owner: 'owner',
-      next_action: 'Wait for epic GF-25 to be Ready',
-      substatus: 'shaping',
+      next_action: 'Wait for the epic verification and Ready move for GF-26',
+      substatus: 'shaped',
     } as unknown as WorkflowState;
     const routed = routeNeedsYou(
       {
         ...empty(),
-        planning_queue: [{ id: 'GF-26', type: 'Implementation', status: 'planning', updated_at: NOW }] as unknown as NeedsYouResponse['planning_queue'],
+        planning_queue: [
+          { id: 'GF-26', type: 'Implementation', status: 'planning', updated_at: NOW },
+        ] as unknown as NeedsYouResponse['planning_queue'],
       },
       db,
       'GF',

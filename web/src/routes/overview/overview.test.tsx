@@ -1239,14 +1239,22 @@ describe('computed owner actions', () => {
     needs = quiet({
       owner_actions: [
         {
-          id: 'ticket:GF-1', kind: 'question', reason: 'Open form',
-          action_text: 'Confirm GF outcomes', sources: ['q_gf'],
-          target: '/items/GF-1', item_id: 'GF-1',
+          id: 'ticket:GF-1',
+          kind: 'question',
+          reason: 'Open form',
+          action_text: 'Confirm GF outcomes',
+          sources: ['q_gf'],
+          target: '/items/GF-1',
+          item_id: 'GF-1',
         },
         {
-          id: 'decision:dcn_gf', kind: 'governance', reason: 'Pending decision',
-          action_text: 'Review GF decision', sources: ['dcn_gf'],
-          target: '/projects/GF/decisions', item_id: null,
+          id: 'decision:dcn_gf',
+          kind: 'governance',
+          reason: 'Pending decision',
+          action_text: 'Review GF decision',
+          sources: ['dcn_gf'],
+          target: '/projects/GF/decisions',
+          item_id: null,
         },
       ],
       project_decisions: [{ ...busy().project_decisions![0]!, id: 'dcn_gf', project: 'GF' }],

@@ -8,6 +8,9 @@ import { QuestionAnswer, RecommendedLine } from '../shared/QuestionAnswer';
 import { HelpLink } from '../../help/HelpLink';
 
 const rowKey = (r: ForYouRow) => `${r.kind}:${r.item_id}`;
+const planningForm = (r: ForYouRow) =>
+  r.kind === 'question' &&
+  (r.form?.form?.kind === 'approve_planning_set' || r.form?.form?.kind === 'confirm_outcomes');
 
 /**
  * For you now · N (UI_SPEC §6.1): packet rows (*Open packet*, and "out of
@@ -23,6 +26,10 @@ export function ForYouNow({ rows }: { rows: readonly ForYouRow[] }) {
   const visibleRows = rows.filter(
     (row, index) => rows.findIndex((candidate) => rowKey(candidate) === rowKey(row)) === index,
   );
+  const current = visibleRows
+    .filter((row) => row.kind === 'packet' || row.run_id)
+    .sort((a, b) => Number(planningForm(b)) - Number(planningForm(a)));
+  const older = visibleRows.filter((row) => row.kind === 'question' && !row.run_id);
   // Rows present on the first render are not new; later arrivals are (until the next change).
   const keys = visibleRows.map(rowKey);
   const joined = keys.join('|');
@@ -42,15 +49,25 @@ export function ForYouNow({ rows }: { rows: readonly ForYouRow[] }) {
   return (
     <Card data-card="for-you">
       <CardHeader
-        title={`For you now · ${visibleRows.length}`}
+        title={`For you now · ${current.length}`}
         extra={<HelpLink anchor="needs-you.for-you" />}
       />
-      {visibleRows.length === 0 ? (
+      {current.length === 0 && older.length === 0 ? (
         <EmptyState text="Nothing to verify. Agents will hand off when work is built." />
-      ) : (
-        visibleRows.map((r) => (
-          <ForYouRowView key={rowKey(r)} row={r} fresh={fresh.has(rowKey(r))} />
-        ))
+      ) : current.length > 0 ? (
+        <div data-testid="for-you-current">
+          {current.map((r) => (
+            <ForYouRowView key={rowKey(r)} row={r} fresh={fresh.has(rowKey(r))} />
+          ))}
+        </div>
+      ) : null}
+      {older.length > 0 && (
+        <details>
+          <summary>Older questions · {older.length}</summary>
+          {older.map((r) => (
+            <ForYouRowView key={rowKey(r)} row={r} fresh={false} />
+          ))}
+        </details>
       )}
     </Card>
   );
@@ -94,7 +111,9 @@ function ForYouRowView({ row, fresh }: { row: ForYouRow; fresh: boolean }) {
           <Link to={paths.item(row.item_id)} className="tt">
             {row.title}
           </Link>
-          <span className="mono muted">{row.item_id}</span>
+          <span className="mono muted">
+            {row.project} · {row.item_id}
+          </span>
         </div>
         <div className={form ? 'why' : 'why one'} title={full}>
           {line}

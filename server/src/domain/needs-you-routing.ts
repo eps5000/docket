@@ -811,6 +811,18 @@ export function routeNeedsYou(
       });
       continue;
     }
+    if (row.authority === 'agent' && !row.confirmed_at) {
+      addOwner({
+        id: `decision:${row.id}`,
+        kind: 'governance',
+        reason: `Unconfirmed decision ${row.id}`,
+        action_text: `Review ${row.project} decision: ${row.title}. Confirm, withdraw, or acknowledge it.`,
+        sources: [row.id],
+        target: `/projects/${encodeURIComponent(row.project)}/decisions?decision=${encodeURIComponent(row.id)}`,
+        item_id: null,
+      });
+      continue;
+    }
     addHandled(
       {
         id: `decision:${row.id}`,
@@ -863,7 +875,11 @@ export function routeNeedsYou(
     const state = workflowStates.get(row.id);
     if (!state) continue;
     if (owner.has(`ticket:${row.id}`)) continue;
-    if (state.next_owner === 'owner') {
+    // A shaped child waits for its epic; the wording is a workflow explanation,
+    // never a request for the owner to act on that child.
+    const waitsForEpic =
+      row.type !== 'Epic' && /^wait for (?:the )?epic\b/i.test(state.next_action ?? '');
+    if (state.next_owner === 'owner' && !waitsForEpic) {
       addOwner({
         id: `ticket:${row.id}`,
         kind: 'review',
@@ -883,7 +899,7 @@ export function routeNeedsYou(
         id: `ticket:${row.id}`,
         kind: 'planning',
         reason: state.substatus,
-        resolver: state.next_owner ?? 'docket',
+        resolver: state.next_owner === 'owner' ? 'producer' : (state.next_owner ?? 'docket'),
         next_step: state.next_action ?? '',
         target: target(row.id),
         item_id: row.id,

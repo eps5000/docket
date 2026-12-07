@@ -1957,14 +1957,27 @@ export function createViewsService(
       deps.config,
     );
     const states = new Map([...planningStates, ...otherStates]);
+    // Owner attention is global even while the surrounding work lists follow
+    // the selected project. Reuse the all-project route so digest and page
+    // report the same identities and ordering.
+    const globalOwnerView = scope === 'all' ? null : needsYou(r, 'all');
     return {
       ...view,
-      owner_actions: routed.owner_actions?.map((row) => ({
-        ...row,
-        ...(row.item_id && states.has(row.item_id)
-          ? { workflow_state: states.get(row.item_id)! }
-          : {}),
-      })),
+      ...(globalOwnerView
+        ? {
+            for_you_now: globalOwnerView.for_you_now,
+            project_decisions: globalOwnerView.project_decisions,
+            project_decision_groups: globalOwnerView.project_decision_groups,
+          }
+        : {}),
+      owner_actions:
+        globalOwnerView?.owner_actions ??
+        routed.owner_actions?.map((row) => ({
+          ...row,
+          ...(row.item_id && states.has(row.item_id)
+            ? { workflow_state: states.get(row.item_id)! }
+            : {}),
+        })),
       handled_by_others: routed.handled_by_others?.map((row) => ({
         ...row,
         ...(row.item_id && states.has(row.item_id)
