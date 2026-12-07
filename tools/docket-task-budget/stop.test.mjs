@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { runBudgetStop } from './stop.mjs';
+import { inventoryAcrossRuns, runBudgetStop } from './stop.mjs';
 
 const target = () => ({
   state: 'stop',
   run_id: 'run_1',
   item_id: 'DKT-1',
   dispatch_id: 'ctx_1',
+  orca_run_id: 'run_orca',
+  orca_task_id: 'task_1',
+  orca_session_id: 'structured:session_1',
   path: 'C:/work/dkt-1',
   contract_document_version_id: 'dv_1',
   sample: {
@@ -23,9 +26,11 @@ const target = () => ({
 const worker = (stopped = false) => ({
   dispatch: {
     id: 'ctx_1',
-    runId: 'orca-run',
+    runId: 'run_orca',
     taskId: 'task_1',
     assigneeHandle: 'agent_1',
+    processIncarnation: 'structured:session_1',
+    creatorDispatchId: 'ctx_coordinator',
     hostScope: { kind: 'local' },
     status: stopped ? 'failed' : 'running',
     completedAt: stopped ? '2026-12-07T00:00:01.000Z' : null,
@@ -33,7 +38,9 @@ const worker = (stopped = false) => ({
   projection: {
     id: 'ctx_1',
     dispatchId: 'ctx_1',
-    runId: 'orca-run',
+    runId: 'run_orca',
+    taskId: 'task_1',
+    parent: { taskId: 'task_coordinator' },
     workspace: { id: 'repo::C:/work/dkt-1' },
     host: { kind: 'local' },
     liveness: { verdict: stopped ? 'not_live' : 'live' },
@@ -45,9 +52,16 @@ const worker = (stopped = false) => ({
     residualResources: [],
   },
   observation: { status: stopped ? 'ended' : 'live', exactWorker: true, addressable: !stopped },
+  terminalResource: {
+    ownerDispatchId: 'ctx_1',
+    endpointIncarnation: 'structured:session_1',
+    terminalHandle: 'agent_1',
+    worktreeId: 'repo::C:/work/dkt-1',
+  },
 });
 const inventory = async () => ({
   complete: true,
+  scope: 'all',
   workers: [
     {
       dispatchId: 'ctx_1',
@@ -57,6 +71,112 @@ const inventory = async () => ({
       resource: { worktreeId: 'repo::C:/work/dkt-1' },
     },
   ],
+});
+
+test('the Orca inventory queries all nonreleased terminals across Runs', async () => {
+  const calls = [];
+  const self = (await inventory()).workers[0];
+  const other = {
+    dispatchId: 'ctx_other',
+    taskId: 'task_other',
+    runId: 'run_elsewhere',
+    terminalState: 'retained',
+    agentTerminalHandle: 'agent_other',
+    resource: { worktreeId: 'repo::C:/work/dkt-1' },
+    projection: { workspace: { id: 'repo::C:/work/dkt-1' }, parent: null },
+  };
+  const result = await inventoryAcrossRuns('run_orca', async (args) => {
+    calls.push(args);
+    if (args.includes('--run'))
+      return { scope: { run: 'run_orca' }, workers: [self], page: { total: 1, hasMore: false } };
+    const state = args[args.indexOf('--terminal-state') + 1];
+    return {
+      scope: { source: 'all' },
+      workers: state === 'retained' ? [other] : [],
+      page: { total: state === 'retained' ? 1 : 0, hasMore: false },
+    };
+  });
+  assert.equal(result.complete, true);
+  assert.equal(
+    result.workers.some((row) => row.dispatchId === 'ctx_other'),
+    true,
+  );
+  assert.equal(calls.filter((args) => args.includes('--terminal-state')).length, 5);
+  assert.equal(
+    calls
+      .filter((args) => args.includes('--terminal-state'))
+      .every((args) => !args.includes('--run')),
+    true,
+  );
+  const bad = await inventoryAcrossRuns('run_orca', async (args) =>
+    args.includes('--run')
+      ? { scope: { run: 'run_orca' }, workers: [self], page: { total: 1, hasMore: false } }
+      : { scope: { source: 'bound' }, workers: [], page: { total: 0, hasMore: false } },
+  );
+  assert.equal(bad.complete, false);
+});
+
+test('a Docket task aimed at an idle producer Dispatch cannot stop it', async () => {
+  let stops = 0;
+  const result = await runBudgetStop('run_1', {
+    readBudget: async () => ({
+      ...target(),
+      orca_task_id: 'task_producer',
+      orca_session_id: 'structured:producer',
+    }),
+    workerShow: async () => worker(),
+    workerList: inventory,
+    workerStop: async () => {
+      stops++;
+      return { processAction: 'closed_agent_terminal' };
+    },
+  });
+  assert.equal(result.state, 'hold');
+  assert.equal(stops, 0);
+});
+
+test('a root coordinator Dispatch cannot be treated as a task worker', async () => {
+  let stops = 0;
+  const root = worker();
+  root.dispatch.creatorDispatchId = null;
+  root.projection.parent = null;
+  const result = await runBudgetStop('run_1', {
+    readBudget: async () => target(),
+    workerShow: async () => root,
+    workerList: inventory,
+    workerStop: async () => {
+      stops++;
+    },
+  });
+  assert.equal(result.state, 'hold');
+  assert.equal(stops, 0);
+});
+
+test('a worker from another Orca Run on the same worktree blocks the stop', async () => {
+  let stops = 0;
+  const other = {
+    dispatchId: 'ctx_other',
+    taskId: 'task_other',
+    runId: 'run_other',
+    terminalState: 'retained',
+    agentTerminalHandle: 'agent_other',
+    resource: { worktreeId: 'repo::C:/work/dkt-1' },
+    projection: { workspace: { id: 'repo::C:/work/dkt-1' }, parent: null },
+  };
+  const result = await runBudgetStop('run_1', {
+    readBudget: async () => target(),
+    workerShow: async () => worker(),
+    workerList: async (_runId, acrossRuns) =>
+      !acrossRuns
+        ? inventory()
+        : { ...(await inventory()), workers: [...(await inventory()).workers, other] },
+    workerStop: async () => {
+      stops++;
+      return { processAction: 'closed_agent_terminal' };
+    },
+  });
+  assert.equal(result.state, 'hold');
+  assert.equal(stops, 0);
 });
 
 test('one exact stop and handoff; replay performs no second command', async () => {

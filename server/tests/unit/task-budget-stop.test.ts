@@ -63,6 +63,13 @@ const base = 'a'.repeat(40);
 const head = 'b'.repeat(40);
 const branch = 'eps5000/rcp-17-budget';
 const path = 'C:/work/rcp-17-budget';
+const orcaRef = {
+  name: 'orca',
+  dispatch_id: 'ctx_exact',
+  task_id: 'task_exact',
+  run_id: 'run_exact',
+  worker_session_id: 'structured:session_exact',
+};
 let d: Domain;
 beforeEach(() => {
   d = startDomain();
@@ -71,7 +78,12 @@ afterEach(async () => {
   await d.cleanup();
 });
 
-function task(version = 1, model_tier: 'economy' | 'quality' = 'economy', resliced = false) {
+function task(
+  version = 1,
+  model_tier: 'economy' | 'quality' = 'economy',
+  resliced = false,
+  budgetOnly = false,
+) {
   const contract = {
     contract_id: 'rcp-17-budget',
     version,
@@ -96,7 +108,7 @@ function task(version = 1, model_tier: 'economy' | 'quality' = 'economy', reslic
     spec_sections: [{ document: 'docs/BUILD_SPEC.md' as const, section: '§5.3' }],
     workspace: { branch, base_ref: 'origin/main', base_sha: base },
     model_tier,
-    budget,
+    budget: budgetOnly ? { ...budget, output_tokens: budget.output_tokens + 10 } : budget,
     stop_action: 'Stop and re-slice.',
     handoff_recipients: ['RCP-17'],
   };
@@ -111,12 +123,13 @@ function task(version = 1, model_tier: 'economy' | 'quality' = 'economy', reslic
   return { contract, document };
 }
 
-function claimTask(document: string, session = 'task-session-1') {
+function claimTask(document: string, session = 'task-session-1', orchestrator?: typeof orcaRef) {
   const actor = d.agent('codex', { session_id: session });
   const input = {
     id: 'RCP-17',
     agent_label: 'task-worker',
     branch,
+    ...(orchestrator ? { orchestrator } : {}),
     workspace: { path, branch, base_sha: base },
     external: {
       docket_task: {
@@ -301,7 +314,7 @@ describe('exact task stop and producer handoff', () => {
     const { runId } = claimTask(document);
     d.sql
       .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
-      .run(JSON.stringify({ name: 'orca', dispatch_id: 'ctx_exact', run_id: 'orca-run' }), runId);
+      .run(JSON.stringify(orcaRef), runId);
     expect(attributedSample(runId, 125)).toMatchObject({
       state: 'stop',
       limits: { warning_multiplier: 0.7, hard_multiplier: 1.25 },
@@ -310,15 +323,7 @@ describe('exact task stop and producer handoff', () => {
 
   it('records one partial exit with exact counters and producer note, then replays safely', () => {
     const { document } = task();
-    const { runId } = claimTask(document);
-    d.sql.prepare('UPDATE runs SET orchestrator = ? WHERE id = ?').run(
-      JSON.stringify({
-        name: 'orca',
-        dispatch_id: 'ctx_exact',
-        run_id: 'orca-run',
-      }),
-      runId,
-    );
+    const { runId } = claimTask(document, 'task-session-1', orcaRef);
     const before = attributedSample(runId);
     expect(before).toMatchObject({
       state: 'stop',
@@ -355,18 +360,26 @@ describe('exact task stop and producer handoff', () => {
     expect(note).toContain('Re-slice');
   });
 
+  it('holds when the Docket task lacks a complete recorded Orca identity', () => {
+    const { document } = task();
+    const { runId } = claimTask(document);
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(JSON.stringify({ name: 'orca', dispatch_id: 'ctx_exact', run_id: 'run_exact' }), runId);
+    expect(attributedSample(runId).state).toBe('unknown');
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(JSON.stringify({ ...orcaRef, worker_session_id: null }), runId);
+    expect(d.services.taskBudget.observe(d.read(), runId).state).toBe('unknown');
+  });
+
   it('refuses unowned custody, stale coverage, wrong dispatch, and a concurrent finish', () => {
     const { document } = task();
     const { runId, actor } = claimTask(document);
     expect(d.services.taskBudget.observe(d.read(), runId).state).toBe('unknown');
-    d.sql.prepare('UPDATE runs SET orchestrator = ? WHERE id = ?').run(
-      JSON.stringify({
-        name: 'orca',
-        dispatch_id: 'ctx_exact',
-        run_id: 'orca-run',
-      }),
-      runId,
-    );
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(JSON.stringify(orcaRef), runId);
     const before = attributedSample(runId);
     const input = {
       runId,
@@ -405,7 +418,7 @@ describe('exact task stop and producer handoff', () => {
     const { runId } = claimTask(document);
     d.sql
       .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
-      .run(JSON.stringify({ name: 'orca', dispatch_id: 'ctx_exact', run_id: 'orca-run' }), runId);
+      .run(JSON.stringify(orcaRef), runId);
     attributedSample(runId);
     if (mode === 'epic') d.sql.prepare("UPDATE items SET type = 'Epic' WHERE id = 'RCP-17'").run();
     else
@@ -423,14 +436,9 @@ describe('exact task stop and producer handoff', () => {
   it('requires a newly versioned contract and a fresh session after the stop', () => {
     const { document } = task();
     const { runId, input } = claimTask(document);
-    d.sql.prepare('UPDATE runs SET orchestrator = ? WHERE id = ?').run(
-      JSON.stringify({
-        name: 'orca',
-        dispatch_id: 'ctx_exact',
-        run_id: 'orca-run',
-      }),
-      runId,
-    );
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(JSON.stringify(orcaRef), runId);
     const before = attributedSample(runId);
     d.write(SYSTEM_ACTOR, (w, s) =>
       s.taskBudget.stop(w, {
@@ -467,7 +475,21 @@ describe('exact task stop and producer handoff', () => {
         }),
       ),
     ).toThrow('Re-slice');
-    const revised = task(3, 'economy', true);
+    const budgetOnly = task(3, 'economy', false, true);
+    expect(() =>
+      d.write(next, (w, s) =>
+        s.runs.claim(w, {
+          ...input,
+          external: {
+            docket_task: {
+              ...input.external.docket_task,
+              contract_document_version_id: budgetOnly.document,
+            },
+          },
+        }),
+      ),
+    ).toThrow('Re-slice');
+    const revised = task(4, 'economy', true);
     const successor = d.write(next, (w, s) =>
       s.runs.claim(w, {
         ...input,
@@ -485,14 +507,9 @@ describe('exact task stop and producer handoff', () => {
   it('does not silently escalate a stopped task to a higher model tier', () => {
     const first = task();
     const { runId, input } = claimTask(first.document);
-    d.sql.prepare('UPDATE runs SET orchestrator = ? WHERE id = ?').run(
-      JSON.stringify({
-        name: 'orca',
-        dispatch_id: 'ctx_exact',
-        run_id: 'orca-run',
-      }),
-      runId,
-    );
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(JSON.stringify(orcaRef), runId);
     const before = attributedSample(runId);
     d.write(SYSTEM_ACTOR, (w, s) =>
       s.taskBudget.stop(w, {

@@ -26,6 +26,9 @@ const same = (a, b) =>
   a?.run_id === b?.run_id &&
   a?.item_id === b?.item_id &&
   a?.dispatch_id === b?.dispatch_id &&
+  a?.orca_run_id === b?.orca_run_id &&
+  a?.orca_task_id === b?.orca_task_id &&
+  a?.orca_session_id === b?.orca_session_id &&
   a?.path === b?.path &&
   a?.contract_document_version_id === b?.contract_document_version_id &&
   sampleKey(a?.sample) === sampleKey(b?.sample) &&
@@ -39,8 +42,21 @@ const noOwnedHelpers = (worker) =>
   ) &&
   (worker.worker?.helpers === undefined ||
     (Array.isArray(worker.worker.helpers) && worker.worker.helpers.length === 0));
+const exactOrcaIdentity = (target, worker) =>
+  worker.dispatch?.runId === target.orca_run_id &&
+  worker.dispatch?.taskId === target.orca_task_id &&
+  worker.dispatch?.processIncarnation === target.orca_session_id &&
+  worker.projection?.runId === target.orca_run_id &&
+  worker.projection?.taskId === target.orca_task_id &&
+  worker.terminalResource?.endpointIncarnation === target.orca_session_id &&
+  worker.terminalResource?.ownerDispatchId === target.dispatch_id &&
+  worker.terminalResource?.terminalHandle === worker.dispatch?.assigneeHandle;
 const liveCustody = (target, worker) =>
   verifiedCustody(target, worker) &&
+  exactOrcaIdentity(target, worker) &&
+  DISPATCH.test(worker.dispatch?.creatorDispatchId ?? '') &&
+  /^task_[A-Za-z0-9_-]{1,96}$/.test(worker.projection?.parent?.taskId ?? '') &&
+  worker.projection.parent.taskId !== target.orca_task_id &&
   noOwnedHelpers(worker) &&
   worker.dispatch?.hostScope?.kind === 'local' &&
   worker.dispatch?.completedAt === null &&
@@ -50,7 +66,12 @@ const liveCustody = (target, worker) =>
   worker.observation?.exactWorker === true &&
   worker.observation?.addressable === true;
 const isolatedDispatch = (worker, inventory) => {
-  if (inventory?.complete !== true || !Array.isArray(inventory.workers)) return false;
+  if (
+    inventory?.complete !== true ||
+    inventory.scope !== 'all' ||
+    !Array.isArray(inventory.workers)
+  )
+    return false;
   const ownId = worker.dispatch?.id;
   const ownTask = worker.dispatch?.taskId;
   const ownWorktree = worker.worker?.worktreeId;
@@ -124,6 +145,10 @@ export async function runBudgetStop(runId, ports) {
   if (
     target.run_id !== runId ||
     !DISPATCH.test(target.dispatch_id ?? '') ||
+    !RUN.test(target.orca_run_id ?? '') ||
+    !/^task_[A-Za-z0-9_-]{1,96}$/.test(target.orca_task_id ?? '') ||
+    typeof target.orca_session_id !== 'string' ||
+    !target.orca_session_id ||
     !DOCUMENT_VERSION.test(target.contract_document_version_id ?? '') ||
     typeof target.path !== 'string' ||
     !target.path
@@ -133,7 +158,7 @@ export async function runBudgetStop(runId, ports) {
   let inventory;
   try {
     worker = await ports.workerShow(target.dispatch_id);
-    inventory = await ports.workerList(worker.dispatch?.runId);
+    inventory = await ports.workerList(target.orca_run_id, true);
   } catch {
     return hold('orca_unavailable');
   }
@@ -144,7 +169,7 @@ export async function runBudgetStop(runId, ports) {
   try {
     fresh = await ports.readBudget(runId);
     worker = await ports.workerShow(target.dispatch_id);
-    inventory = await ports.workerList(worker.dispatch?.runId);
+    inventory = await ports.workerList(fresh.orca_run_id, true);
   } catch {
     return hold('pre_stop_read_unavailable');
   }
@@ -165,6 +190,7 @@ export async function runBudgetStop(runId, ports) {
   }
   if (
     !verifiedCustody(target, worker) ||
+    !exactOrcaIdentity(target, worker) ||
     !['completed', 'failed'].includes(worker.dispatch?.status) ||
     !['succeeded', 'failed'].includes(worker.worker?.state)
   )
@@ -218,6 +244,64 @@ function orcaCall(exe, args) {
   );
 }
 
+/** Complete bounded inventory for one Orca Run or one global terminal state. */
+async function workerPages(listPage, filters, scopeOk) {
+  const workers = [];
+  let cursor;
+  let total = null;
+  for (let pageNo = 0; pageNo < 10; pageNo++) {
+    const args = ['orchestration', 'worker-list', ...filters, '--limit', '100', '--full', '--json'];
+    if (cursor) args.push('--cursor', cursor);
+    const page = await listPage(args);
+    if (
+      !scopeOk(page?.scope) ||
+      !Array.isArray(page?.workers) ||
+      !Number.isSafeInteger(page?.page?.total) ||
+      page.page.total < 0 ||
+      (total !== null && total !== page.page.total)
+    )
+      return null;
+    total = page.page.total;
+    workers.push(...page.workers);
+    if (page.page.hasMore === false) return workers.length === total ? workers : null;
+    cursor = page.page.nextCursor;
+    if (typeof cursor !== 'string' || !cursor) return null;
+  }
+  return null;
+}
+
+/** The target Run's ancestry plus every nonreleased terminal across Orca Runs. */
+export async function inventoryAcrossRuns(orcaRunId, listPage) {
+  const uncertain = { complete: false, scope: 'unknown', workers: [] };
+  if (!RUN.test(orcaRunId ?? '')) return uncertain;
+  const ownRun = await workerPages(
+    listPage,
+    ['--run', orcaRunId],
+    (scope) => scope?.run === orcaRunId,
+  );
+  if (!ownRun) return uncertain;
+  const byDispatch = new Map(ownRun.map((row) => [row.dispatchId, row]));
+  if (byDispatch.size !== ownRun.length) return uncertain;
+  for (const state of ['active', 'reclaimable', 'retained', 'release_pending', 'release_unknown']) {
+    const rows = await workerPages(
+      listPage,
+      ['--terminal-state', state],
+      (scope) => scope?.source === 'all',
+    );
+    if (!rows || rows.some((row) => row.terminalState !== state)) return uncertain;
+    for (const row of rows) {
+      const prior = byDispatch.get(row.dispatchId);
+      if (
+        prior &&
+        (prior.taskId !== row.taskId || prior.agentTerminalHandle !== row.agentTerminalHandle)
+      )
+        return uncertain;
+      byDispatch.set(row.dispatchId, row);
+    }
+  }
+  return { complete: true, scope: 'all', workers: [...byDispatch.values()] };
+}
+
 async function main() {
   const runId = process.argv[2];
   const exe = orcaExecutable();
@@ -265,33 +349,10 @@ async function main() {
     readBudget: (id) => docket.reader().get(`/api/runs/${id}/task-budget`, { host: true }),
     workerShow: (id) =>
       orcaCall(exe, ['orchestration', 'worker-show', '--dispatch', id, '--full', '--json']),
-    workerList: async (orcaRunId) => {
-      if (typeof orcaRunId !== 'string' || !/^run_[A-Za-z0-9_-]{1,96}$/.test(orcaRunId))
-        return { complete: false, workers: [] };
-      const workers = [];
-      let cursor;
-      for (let pageNo = 0; pageNo < 10; pageNo++) {
-        const args = [
-          'orchestration',
-          'worker-list',
-          '--run',
-          orcaRunId,
-          '--limit',
-          '100',
-          '--full',
-          '--json',
-        ];
-        if (cursor) args.push('--cursor', cursor);
-        const page = await orcaCall(exe, args);
-        if (page?.scope?.run !== orcaRunId || !Array.isArray(page.workers))
-          return { complete: false, workers };
-        workers.push(...page.workers);
-        if (page.page?.hasMore === false) return { complete: true, workers };
-        cursor = page.page?.nextCursor;
-        if (typeof cursor !== 'string' || !cursor) break;
-      }
-      return { complete: false, workers };
-    },
+    workerList: (orcaRunId, acrossRuns) =>
+      acrossRuns
+        ? inventoryAcrossRuns(orcaRunId, (args) => orcaCall(exe, args))
+        : Promise.resolve({ complete: false, scope: 'unknown', workers: [] }),
     workerStop: (id) =>
       orcaCall(exe, ['orchestration', 'worker-stop', '--dispatch', id, '--full', '--json']),
     recordStop: (id, body) => host(`/api/runs/${id}/budget-stop`, body),

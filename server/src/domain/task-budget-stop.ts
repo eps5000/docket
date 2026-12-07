@@ -116,6 +116,9 @@ export interface TaskBudgetSnapshot {
   run_id: string;
   item_id: string | null;
   dispatch_id: string | null;
+  orca_run_id: string | null;
+  orca_task_id: string | null;
+  orca_session_id: string | null;
   path: string | null;
   contract_document_version_id: string | null;
   contract_id: string | null;
@@ -195,7 +198,7 @@ export function taskDecisionRecorded(
   }
 }
 
-/** A version-only edit or reordered list is not an actual re-slice. */
+/** A budget-only increase, version edit or reordered list is not an actual re-slice. */
 export function taskScopeFingerprint(contract: TaskContract): string {
   const value = {
     acceptance: [...contract.acceptance].sort(),
@@ -204,14 +207,6 @@ export function taskScopeFingerprint(contract: TaskContract): string {
       .sort((a, b) => a.path.localeCompare(b.path)),
     input: contract.input,
     output: contract.output,
-    budget: {
-      fresh_input_tokens: contract.budget.fresh_input_tokens,
-      cached_input_tokens: contract.budget.cached_input_tokens,
-      output_tokens: contract.budget.output_tokens,
-      active_minutes: contract.budget.active_minutes,
-      warning_multiplier: contract.budget.warning_multiplier ?? 0.8,
-      hard_multiplier: contract.budget.hard_multiplier ?? 1.5,
-    },
   };
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
@@ -270,10 +265,23 @@ function snapshot(db: Db, docsRoot: string, runId: string, now: string): TaskBud
   const orchestrator = parse(run.orchestrator);
   const workspace = parse(run.workspace);
   const contract = taskContract(db, docsRoot, run);
+  const orcaRunId = typeof orchestrator.run_id === 'string' ? orchestrator.run_id : null;
+  const orcaTaskId = typeof orchestrator.task_id === 'string' ? orchestrator.task_id : null;
+  const orcaSessionId =
+    typeof orchestrator.worker_session_id === 'string' ? orchestrator.worker_session_id : null;
+  const exactOrcaIdentity =
+    orchestrator.name === 'orca' &&
+    /^ctx_[A-Za-z0-9_-]{1,96}$/.test(String(orchestrator.dispatch_id ?? '')) &&
+    /^run_[A-Za-z0-9_-]{1,96}$/.test(orcaRunId ?? '') &&
+    /^task_[A-Za-z0-9_-]{1,96}$/.test(orcaTaskId ?? '') &&
+    /^[A-Za-z][A-Za-z0-9:_-]{1,127}$/.test(orcaSessionId ?? '');
   const base = {
     run_id: run.id,
     item_id: run.item_id,
     dispatch_id: typeof orchestrator.dispatch_id === 'string' ? orchestrator.dispatch_id : null,
+    orca_run_id: orcaRunId,
+    orca_task_id: orcaTaskId,
+    orca_session_id: orcaSessionId,
     path: typeof workspace.path === 'string' ? workspace.path : null,
     contract_document_version_id: contract?.versionId ?? null,
     contract_id: contract?.contract.contract_id ?? null,
@@ -315,7 +323,7 @@ function snapshot(db: Db, docsRoot: string, runId: string, now: string): TaskBud
       limits: null,
       next_actor: 'producer',
     };
-  if (!contract || !base.dispatch_id || !base.path)
+  if (!contract || !exactOrcaIdentity || !base.path)
     return {
       ...base,
       state: 'unknown',
@@ -384,6 +392,9 @@ export function createTaskBudgetStopService(deps: ServiceDeps) {
         model_tier: current.model_tier,
         scope_fingerprint: taskScopeFingerprint(contract.contract),
         dispatch_id: input.dispatch_id,
+        orca_run_id: current.orca_run_id,
+        orca_task_id: current.orca_task_id,
+        orca_session_id: current.orca_session_id,
         stop_request_id: input.stop_request_id,
         stop_latency_ms: input.stop_latency_ms,
       };
