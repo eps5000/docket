@@ -213,10 +213,9 @@ function snapshot(db: Db, docsRoot: string, runId: string, now: string): TaskBud
 
 /** Indexed exact-run reads only; the host adapter must also prove Orca Dispatch custody. */
 export function createTaskBudgetStopService(deps: ServiceDeps) {
-  const docsRoot = deps.config.paths.docs;
   return {
     observe(read: ReadContext, runId: string): TaskBudgetSnapshot {
-      return snapshot(read.db, docsRoot, runId, read.now);
+      return snapshot(read.db, deps.config.paths.docs, runId, read.now);
     },
     stop(
       w: WriteContext,
@@ -229,7 +228,7 @@ export function createTaskBudgetStopService(deps: ServiceDeps) {
         stop_latency_ms: number;
       },
     ): TaskBudgetSnapshot {
-      const current = snapshot(w.db, docsRoot, input.runId, w.now);
+      const current = snapshot(w.db, deps.config.paths.docs, input.runId, w.now);
       if (current.state === 'stopped') return current;
       if (
         current.state !== 'stop' ||
@@ -279,7 +278,7 @@ export function createTaskBudgetStopService(deps: ServiceDeps) {
         to: 'producer',
         text: `Budget stop ${input.runId}: ${reason}; fresh ${counts.fresh_input}, cached ${counts.cached_input}, output ${counts.output}, turns ${counts.turns}; coverage ${counts.status} at ${counts.observed_at}, age ${counts.source_age_ms} ms, lag ${counts.collection_lag_ms} ms; stop latency ${input.stop_latency_ms} ms. Dispatch ${input.dispatch_id} fenced; branch/worktree retained. Re-slice unfinished outcome, version the contract, and start a fresh session before any model change.`,
       });
-      return snapshot(w.db, docsRoot, input.runId, w.now);
+      return snapshot(w.db, deps.config.paths.docs, input.runId, w.now);
     },
   };
 }
