@@ -6,6 +6,7 @@ import {
   docketProfileMatches,
   pushArgs,
   queueStateFromChecks,
+  selectBatch,
   selectChecks,
 } from './docket-deliver.mjs';
 
@@ -14,6 +15,84 @@ const B = 'b'.repeat(40);
 const C = 'c'.repeat(40);
 const D = 'd'.repeat(40);
 const MERGED_AT = '2026-12-07T09:04:21Z';
+
+test('PR #603 selects its merged #604 batch, not the stacked #605 title mention', async () => {
+  const prHead = '2fc534af2e5cd5105f78c98455da77cdde8abef7';
+  const batchHead = '38d02692d8b2884dad5bc2b691156e4389f237e8';
+  const mainHead = 'fd72004119297a4e111c4ebfc7251ba2b1213775';
+  const tree = '811968af2fdf29f5b08a5153105a352b54a5f87d';
+  // Titles and identities observed from the bounded GitHub #603 batch search.
+  const candidates = [
+    {
+      number: 605,
+      title: 'merge queue: checking #602 on main (bd90904), stacked on #603',
+      author: { login: 'app/mergify' },
+      headRefName: 'mergify/merge-queue/6000eedfff',
+      headRefOid: '92ad514b010f35f72182585fbb50248207064d01',
+      baseRefName: 'main',
+      state: 'OPEN',
+    },
+    {
+      number: 604,
+      title:
+        'merge queue: merged #603: DKT-298: Keep merged batch proof across duplicate check runs',
+      author: { login: 'app/mergify' },
+      headRefName: 'mergify/merge-queue/a96066ade1',
+      headRefOid: batchHead,
+      baseRefName: 'main',
+      state: 'MERGED',
+      mergeCommit: { oid: mainHead },
+      mergedAt: '2026-12-07T15:20:06Z',
+    },
+  ];
+  const batch = selectBatch(candidates, 603);
+  assert.equal(batch.number, 604);
+  assert.deepEqual(batch.included, [603]);
+  const replay = {
+    ...request,
+    task: 'DKT-299',
+    branch: 'eps5000/dkt-298-implementer',
+    head: prHead,
+    pr: 603,
+  };
+  const { port } = fake({
+    local: async () => ({ repo: replay.repo, branch: replay.branch, head: prHead, clean: true }),
+    remote: async () => prHead,
+    pull: async () => ({
+      number: 603,
+      head: prHead,
+      branch: replay.branch,
+      base: 'main',
+      state: 'MERGED',
+      draft: false,
+      mergeCommit: batchHead,
+    }),
+    batch: async () => batch,
+    checks: async () => ({ build: 'SUCCESS', e2e: 'SUCCESS', 'full-suite': 'SUCCESS' }),
+    main: async () => ({ sha: mainHead, tree }),
+    commit: async (sha) => ({ sha, tree }),
+  });
+  const outcome = await advance(replay, port, { queued: true });
+  assert.equal(outcome.state, 'done');
+  assert.equal(outcome.evidence.batch.number, 604);
+  assert.equal(outcome.evidence.main.sha, mainHead);
+});
+
+test('two batches actually containing the same PR remain ambiguous', () => {
+  const actual = {
+    title: 'merge queue: merged #603: DKT-298',
+    author: { login: 'app/mergify' },
+    headRefName: 'mergify/merge-queue/a96066ade1',
+  };
+  assert.throws(
+    () =>
+      selectBatch(
+        [actual, { ...actual, title: 'merge queue: checking #602, #603 on main (bd90904)' }],
+        603,
+      ),
+    /ambiguous_batch/,
+  );
+});
 const request = {
   repo: 'eps5000/docket',
   task: 'DKT-284',
