@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
-import { advance, docketProfileMatches, selectChecks } from './docket-deliver.mjs';
+import {
+  advance,
+  docketProfileMatches,
+  pushArgs,
+  queueStateFromChecks,
+  selectChecks,
+} from './docket-deliver.mjs';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -45,6 +51,8 @@ function fake(overrides = {}) {
       calls.push('enqueue');
     },
     batch: async () => null,
+    queueState: async () => 'queued',
+    remoteIsAncestor: async () => true,
     main: async () => ({ sha: C, tree: D }),
     commit: async (sha) => ({ sha, tree: D }),
     isOnMain: async () => true,
@@ -78,7 +86,7 @@ test('one push, replay, queue, exact batch suite and resulting main', async () =
       base: 'main',
       state: merged ? 'MERGED' : 'OPEN',
       draft: false,
-      mergeCommit: C,
+      mergeCommit: B,
     }),
   });
   const ledger = {};
@@ -118,6 +126,54 @@ test('changed local or remote head holds before push', async () => {
   assert.deepEqual(wrongPr.calls, []);
 });
 
+test('push carries an exact remote lease and a raced remote cannot be overwritten', async () => {
+  assert.deepEqual(pushArgs(request, B), [
+    'push',
+    '--force-with-lease=refs/heads/work:' + B,
+    'origin',
+    `${A}:refs/heads/work`,
+  ]);
+  let remote = B;
+  const { port, calls } = fake({
+    remote: async () => remote,
+    pull: async () => ({
+      number: 42,
+      head: B,
+      branch: 'work',
+      base: 'main',
+      state: 'OPEN',
+      draft: false,
+    }),
+    push: async (expected) => {
+      calls.push('push');
+      remote = C;
+      if (remote !== expected)
+        throw Object.assign(new Error('lease mismatch'), { code: 'lease_mismatch' });
+    },
+  });
+  const outcome = await advance({ ...request, remoteBefore: B }, port, {});
+  assert.equal(outcome.reason, 'changed_remote_head');
+  assert.equal(remote, C);
+  assert.deepEqual(calls, ['push']);
+  const nonFastForward = fake({
+    remote: async () => B,
+    remoteIsAncestor: async () => false,
+    pull: async () => ({
+      number: 42,
+      head: B,
+      branch: 'work',
+      base: 'main',
+      state: 'OPEN',
+      draft: false,
+    }),
+  });
+  assert.equal(
+    (await advance({ ...request, remoteBefore: B }, nonFastForward.port, {})).reason,
+    'non_fast_forward_push',
+  );
+  assert.deepEqual(nonFastForward.calls, []);
+});
+
 test('failed and canceled checks hold; pending waits', async () => {
   for (const status of ['FAILURE', 'CANCELLED']) {
     const { port } = fake({
@@ -131,6 +187,8 @@ test('failed and canceled checks hold; pending waits', async () => {
     checks: async () => ({ build: 'PENDING', e2e: 'SUCCESS' }),
   });
   assert.equal((await advance(request, port, {})).state, 'waiting');
+  const missing = fake({ remote: async () => A, checks: async () => ({ build: 'SUCCESS' }) });
+  assert.equal((await advance(request, missing.port, {})).reason, 'required_check_missing');
 });
 
 test('dequeue, stale batch and uncertain merged identity hold', async () => {
@@ -143,6 +201,11 @@ test('dequeue, stale batch and uncertain merged identity hold', async () => {
   };
   const missing = fake({ remote: async () => A });
   assert.equal((await advance(request, missing.port, ledger)).reason, 'dequeued_or_batch_missing');
+  const beforeBatch = fake({ remote: async () => A, queueState: async () => 'dequeued' });
+  assert.equal(
+    (await advance(request, beforeBatch.port, { ...ledger, batchHead: undefined })).reason,
+    'dequeued_before_batch',
+  );
   const stale = fake({
     remote: async () => A,
     batch: async () => ({ number: 99, head: C, state: 'OPEN', included: [42], base: 'main' }),
@@ -170,6 +233,29 @@ test('dequeue, stale batch and uncertain merged identity hold', async () => {
   });
   assert.equal(
     (await advance(request, uncertain.port, { ...ledger })).reason,
+    'uncertain_merged_identity',
+  );
+  const mismatch = fake({
+    remote: async () => A,
+    batch: async () => ({
+      number: 99,
+      head: B,
+      state: 'MERGED',
+      included: [42],
+      base: 'main',
+      mergeCommit: C,
+    }),
+    pull: async () => ({
+      number: 42,
+      head: A,
+      branch: 'work',
+      base: 'main',
+      state: 'MERGED',
+      mergeCommit: D,
+    }),
+  });
+  assert.equal(
+    (await advance(request, mismatch.port, { ...ledger })).reason,
     'uncertain_merged_identity',
   );
 });
@@ -239,7 +325,7 @@ test('failed combined suite, stale queue and changed main hold', async () => {
       branch: 'work',
       base: 'main',
       state: 'MERGED',
-      mergeCommit: C,
+      mergeCommit: B,
     }),
     commit: async (sha) => ({ sha, tree: sha === B ? D : A }),
   });
@@ -295,6 +381,21 @@ test('Docket profile is checked against repository queue conditions', () => {
 test('the repository Mergify gate matches the Docket profile', async () => {
   const config = await readFile(new URL('../../.mergify.yml', import.meta.url), 'utf8');
   assert.equal(docketProfileMatches(config, request.profile), true);
+});
+
+test('queue check metadata distinguishes queued from dequeued before a batch', () => {
+  const meta = (state) => ({
+    id: 10,
+    name: 'Mergify Merge Queue',
+    status: 'completed',
+    conclusion: 'neutral',
+    output: {
+      summary: `<span itemprop="mergify.v1.${Buffer.from(JSON.stringify({ state })).toString('base64url')}"></span>`,
+    },
+  });
+  assert.equal(queueStateFromChecks([meta('queued')]), 'queued');
+  assert.equal(queueStateFromChecks([meta('dequeued')]), 'dequeued');
+  assert.equal(queueStateFromChecks([meta('waiting')]), 'waiting');
 });
 
 test('a same-head skipped run reuses exact successful proof, but a newer failure holds', () => {

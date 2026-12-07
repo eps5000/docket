@@ -76,6 +76,7 @@ const wait = (reason, evidence = {}) =>
 const keyFor = (r) => `${r.repo}:${r.task}:${r.pr}:${r.reviewRound}`;
 const statusOf = (checks, names) => {
   for (const name of names) if (failed.has(checks?.[name])) return 'failed';
+  for (const name of names) if (checks?.[name] == null) return 'missing';
   for (const name of names) if (checks?.[name] !== 'SUCCESS') return 'pending';
   return 'success';
 };
@@ -112,9 +113,18 @@ export async function advance(request, port, ledger) {
         return hold('pr_identity_changed', { head: before.head ?? null });
       if (ledger.pushAttempted && (!r.recovery || ledger.recoveryUsed))
         return hold('push_outcome_uncertain');
+      if (remote && !(await port.remoteIsAncestor(remote, r.head)))
+        return hold('non_fast_forward_push');
       if (ledger.pushAttempted) ledger.recoveryUsed = r.recovery;
       ledger.pushAttempted = true;
-      await port.push(r.remoteBefore ?? null);
+      try {
+        await port.push(remote);
+      } catch (error) {
+        const now = await port.remote();
+        if (now !== remote)
+          return hold('changed_remote_head', { expectedRemote: remote, remoteHead: now });
+        throw error;
+      }
       if ((await port.remote()) !== r.head) return hold('push_not_observed');
       ledger.pushed = true;
       return wait('pushed', { head: r.head, reviewRound: r.reviewRound });
@@ -137,6 +147,8 @@ async function mergify(r, port, ledger, pr) {
   const headState = statusOf(headChecks, r.profile.queueChecks);
   if (headState === 'failed')
     return hold('required_check_failed', { head: r.head, checks: headChecks });
+  if (headState === 'missing')
+    return hold('required_check_missing', { head: r.head, checks: headChecks });
   if (headState === 'pending')
     return wait('required_checks_pending', { head: r.head, checks: headChecks });
   if (!ledger.queued) {
@@ -150,9 +162,13 @@ async function mergify(r, port, ledger, pr) {
   const batch = await port.batch();
   if (!batch) {
     if (ledger.batchHead || pr.state === 'MERGED') return hold('dequeued_or_batch_missing');
+    const queueState = await port.queueState();
+    if (queueState === 'dequeued') return hold('dequeued_before_batch');
+    if (queueState !== 'queued' && Date.now() - Date.parse(ledger.queuedAt ?? '') > 2 * 60_000)
+      return hold('dequeued_before_batch', { queueState });
     if (Date.now() - Date.parse(ledger.queuedAt ?? '') > 30 * 60_000)
       return hold('stale_queue_proof');
-    return wait('awaiting_batch', { head: r.head });
+    return wait('awaiting_batch', { head: r.head, queueState });
   }
   if (!batch.included?.includes(r.pr) || batch.base !== 'main' || !SHA.test(batch.head ?? ''))
     return hold('uncertain_batch_identity');
@@ -166,6 +182,8 @@ async function mergify(r, port, ledger, pr) {
   const combined = statusOf(checks, [r.profile.mergeCheck]);
   if (combined === 'failed')
     return hold('combined_suite_failed', { batchHead: batch.head, checks });
+  if (combined === 'missing')
+    return hold('combined_check_missing', { batchHead: batch.head, checks });
   if (combined === 'pending')
     return wait('combined_suite_pending', { batchHead: batch.head, checks });
   if (
@@ -176,7 +194,7 @@ async function mergify(r, port, ledger, pr) {
     return hold('uncertain_merged_identity');
   if (batch.state !== 'MERGED' || pr.state !== 'MERGED')
     return wait('awaiting_merge', { batchHead: batch.head, checks });
-  if (!SHA.test(batch.mergeCommit ?? '') || !SHA.test(pr.mergeCommit ?? ''))
+  if (!SHA.test(batch.mergeCommit ?? '') || pr.mergeCommit !== batch.head)
     return hold('uncertain_merged_identity');
   const [main, draft, landed, onMain] = await Promise.all([
     port.main(),
@@ -217,6 +235,7 @@ async function direct(r, port, ledger, pr) {
   const checks = await port.checks(r.head);
   const state = statusOf(checks, r.profile.requiredChecks);
   if (state === 'failed') return hold('required_check_failed', { head: r.head, checks });
+  if (state === 'missing') return hold('required_check_missing', { head: r.head, checks });
   if (state === 'pending') return wait('required_checks_pending', { head: r.head, checks });
   const main = await port.main();
   if (pr.state === 'OPEN') {
@@ -329,6 +348,36 @@ export function selectChecks(checkRuns, sha, repo) {
   return out;
 }
 
+export function pushArgs(r, expectedRemote) {
+  return [
+    'push',
+    `--force-with-lease=refs/heads/${r.branch}:${expectedRemote ?? ''}`,
+    'origin',
+    `${r.head}:refs/heads/${r.branch}`,
+  ];
+}
+
+export function queueStateFromChecks(checkRuns) {
+  const check = checkRuns
+    .filter((x) => x.name === 'Mergify Merge Queue')
+    .sort((a, b) => Number(b.id) - Number(a.id))[0];
+  if (!check) return 'unknown';
+  if (['failure', 'cancelled', 'timed_out'].includes(check.conclusion)) return 'dequeued';
+  const summary = String(check.output?.summary ?? '');
+  const encoded = /itemprop="mergify\.v1\.([A-Za-z0-9_-]{1,8192})"/.exec(summary)?.[1];
+  if (encoded) {
+    try {
+      const state = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')).state;
+      if (['queued', 'waiting', 'merged', 'dequeued'].includes(state)) return state;
+    } catch {
+      /* Unrecognized Mergify metadata is an unknown state. */
+    }
+  }
+  if (/dequeue|removed|failed/i.test(check.output?.title ?? '')) return 'dequeued';
+  if (/merged via merge queue/i.test(check.output?.title ?? '')) return 'merged';
+  return 'unknown';
+}
+
 /** The live adapter makes bounded exact-identity reads, never a repository-wide scan. */
 export function livePort(r) {
   const gh = async (...args) => JSON.parse(await command('gh', args, r.worktree));
@@ -347,8 +396,11 @@ export function livePort(r) {
     },
     remote: async () =>
       (await git('ls-remote', '--heads', 'origin', r.branch)).split(/\s/)[0] || null,
-    push: async () => {
-      await git('push', 'origin', `${r.head}:refs/heads/${r.branch}`);
+    remoteIsAncestor: async (before, head) => {
+      return (await git('merge-base', before, head)) === before;
+    },
+    push: async (expectedRemote) => {
+      await git(...pushArgs(r, expectedRemote));
     },
     pull: async () => {
       const x = await gh(
@@ -379,6 +431,11 @@ export function livePort(r) {
       const x = await gh('api', endpoint(`issues/${r.pr}/comments?per_page=100`));
       if (x.length === 100) throw new Error('comments_not_bounded');
       return x.some((c) => c.body?.includes(`<!-- docket-deliver:${key} -->`));
+    },
+    queueState: async () => {
+      const x = await gh('api', endpoint(`commits/${r.head}/check-runs?per_page=100`));
+      if (x.total_count > 100) throw new Error('checks_not_bounded');
+      return queueStateFromChecks(x.check_runs ?? []);
     },
     enqueue: async (key) => {
       await command(
