@@ -85,8 +85,10 @@ function generate(): void {
   const day = (offset: number) =>
     new Date(now.getTime() + offset * 86_400_000).toISOString().slice(0, 10);
   const all: string[] = [];
-  for (const [pi, key] of keys.entries()) {
+  let previousProjectEpic: string | undefined;
+  for (const key of keys) {
     const epics: string[] = [];
+    const projectTickets: string[] = [];
     for (let e = 0; e < 6 && all.length < ITEMS; e++) {
       const { id } = write<{ id: string }>((w) =>
         runtime.services.items.create(w, {
@@ -96,12 +98,15 @@ function generate(): void {
           priority: 2,
           status: 'planning',
           outcome_md: 'Users can do the thing this epic delivers.',
+          acceptance: ['The deliverable works for the owner.'],
         } as never),
       );
       epics.push(id);
     }
+    const ticketsByEpic: string[][] = epics.map(() => []);
     for (let i = epics.length; i < perProject && count('items') < ITEMS; i++) {
       const dated = i % 4 === 0;
+      const epicIndex = i % epics.length;
       const { id } = write<{ id: string }>((w) =>
         runtime.services.items.create(w, {
           project: key,
@@ -109,32 +114,54 @@ function generate(): void {
           title: `Item ${i} in ${key}: implement part ${i} of the feature`,
           priority: ((i % 3) + 1) as 1 | 2 | 3,
           status: 'planning',
-          epic: epics[i % epics.length],
+          epic: epics[epicIndex],
           labels: [`area-${i % 5}`, ...(i % 7 === 0 ? ['ui-refresh'] : [])],
           effort: (i % 8) + 1,
           description_md: `Detailed description for item ${i}. `.repeat(4),
+          outcome_md: `Part ${i} of the feature works.`,
           acceptance: ['It works as described', 'Tests cover it'],
           ...(dated ? { planned_start: day((i % 30) - 10), planned_end: day((i % 30) - 3) } : {}),
         } as never),
       );
       all.push(id);
+      projectTickets.push(id);
+      ticketsByEpic[epicIndex]!.push(id);
     }
-    // Chains of `blocks` links inside the project, and a few across projects.
-    const items = all.slice(-(perProject - epics.length));
-    for (let i = 1; i < items.length; i += 3) {
-      write((w) =>
-        runtime.services.links.link(w, { from: items[i - 1]!, to: items[i]!, type: 'blocks' }),
-      );
+    // Ticket blockers stay inside an epic. Epic-to-ticket blockers model
+    // cross-epic dependencies without blocking an epic's own claim.
+    for (const tickets of ticketsByEpic) {
+      for (let i = 1; i < tickets.length; i += 3) {
+        write((w) =>
+          runtime.services.links.link(w, {
+            from: tickets[i - 1]!,
+            to: tickets[i]!,
+            type: 'blocks',
+          }),
+        );
+      }
     }
-    if (pi > 0) {
+    for (let i = 1; i < epics.length; i++) {
+      const target = ticketsByEpic[i]![0];
+      if (!target) continue;
       write((w) =>
         runtime.services.links.link(w, {
-          from: all[pi * 10]!,
-          to: items[items.length - 1]!,
+          from: epics[i - 1]!,
+          to: target,
           type: 'blocks',
         }),
       );
     }
+    const source = previousProjectEpic;
+    if (source && projectTickets.length) {
+      write((w) =>
+        runtime.services.links.link(w, {
+          from: source,
+          to: projectTickets[0]!,
+          type: 'blocks',
+        }),
+      );
+    }
+    previousProjectEpic = epics[epics.length - 1];
   }
 
   // Spread statuses: 35% done, 10% review, 15% in progress, 25% ready, the rest planning.
@@ -147,6 +174,14 @@ function generate(): void {
   );
   const yearAgo = now.getTime() - 365 * 86_400_000;
   sql().transaction(() => {
+    // Ready tickets need a ready parent epic before the claim write loop can run.
+    for (const key of keys) {
+      sql()
+        .prepare(
+          "UPDATE items SET status = 'ready', version = version + 1 WHERE project_key = ? AND type = 'Epic'",
+        )
+        .run(key);
+    }
     all.forEach((id, i) => {
       const r = i % 20;
       const status =
@@ -241,8 +276,18 @@ afterAll(async () => {
 describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () => {
   it('has the data set', () => {
     expect(count('projects')).toBe(PROJECTS);
-    expect(count('items')).toBeGreaterThanOrEqual(ITEMS);
-    expect(count('events')).toBeGreaterThanOrEqual(EVENTS);
+    expect(count('items')).toBe(ITEMS);
+    expect(count('events')).toBe(EVENTS);
+    const crossProjectEpicLinks = sql()
+      .prepare(
+        `SELECT count(*) AS n FROM links l
+         JOIN items source ON source.id = l.from_id
+         JOIN items target ON target.id = l.to_id
+         WHERE l.type = 'blocks' AND source.project_key <> target.project_key
+           AND source.type = 'Epic' AND target.type <> 'Epic'`,
+      )
+      .get() as { n: number };
+    expect(crossProjectEpicLinks.n).toBeGreaterThan(0);
   });
 
   const someEpic = () =>
