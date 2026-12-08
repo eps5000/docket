@@ -23,8 +23,8 @@ A producer owns the **outcome of one epic** and gets it finished through other a
 **Critical: keep tickets moving.** Never accept an idle wait of any length on a ticket held by another claimant, a parked run or a stale lease:
 
 1. **Verify the hold:** the holder, since when, and its last signal.
-2. **Your epic's ticket?** `release_lead { id, run_id, reason, take_over: true }`, and follow its result.
-3. **Otherwise, escalate to the owner at once,** naming the exact claim (ticket, holder label, run), and ask the owner to release it. Keep other work moving; the blocker-verification reference has the details.
+2. **Your epic or its ticket?** `release_lead { id, run_id, reason, take_over: true }` with your own live run. A replacement first records itself on the epic; see the takeover reference.
+3. **Follow the result.** Triage `takeover_needs_triage`; escalate only `takeover_risky` to the owner with its reasons. Keep other work moving; the blocker-verification reference has the details.
 
 Rare paths live in reference files: read one only when the table at the end says so.
 

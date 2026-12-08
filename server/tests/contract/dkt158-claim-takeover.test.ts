@@ -194,6 +194,158 @@ function expectRefused(
 }
 
 describe('a safe takeover (DKT-158)', () => {
+  it('lets a replacement producer recover the parked epic and its ticket, then claim the epic (GF-538/GF-350)', async () => {
+    h = await startHarness();
+    sql().prepare("DELETE FROM links WHERE to_id = 'RCP-16' AND type = 'blocks'").run();
+    sql().prepare("UPDATE items SET status = 'ready' WHERE id = 'RCP-16'").run();
+    expectOk(
+      await h.call(
+        'update_item',
+        { id: 'RCP-1', expected_version: version('RCP-1'), producer: 'old-producer' },
+        h.b,
+      ),
+    );
+    const oldEpicLead = runIdOf(
+      await h.call(
+        'claim_lead',
+        {
+          id: 'RCP-1',
+          agent_label: 'old-producer',
+          branch: BRANCH,
+          workspace: { path: PATH, branch: BRANCH, base_ref: 'origin/main' },
+        },
+        h.b,
+      ),
+    );
+    expectOk(
+      await h.call(
+        'report_commit',
+        { id: 'RCP-1', sha: SHA, branch: BRANCH, pushed: true, run_id: oldEpicLead },
+        h.b,
+      ),
+    );
+    expectOk(
+      await h.call('park_run', { run_id: oldEpicLead, reason: 'Old producer stopped.' }, h.b),
+    );
+    const oldTicketLead = runIdOf(
+      await h.call(
+        'claim_lead',
+        {
+          id: 'RCP-16',
+          agent_label: 'old-worker',
+          branch: BRANCH,
+          workspace: { path: PATH, branch: BRANCH, base_ref: 'origin/main' },
+        },
+        h.b,
+      ),
+    );
+    expectOk(
+      await h.call(
+        'report_commit',
+        { id: 'RCP-16', sha: SHA, branch: BRANCH, pushed: true, run_id: oldTicketLead },
+        h.b,
+      ),
+    );
+    expectOk(await h.call('park_run', { run_id: oldTicketLead, reason: 'Worker stopped.' }, h.b));
+    h.server.clock.advance(2 * HOUR + MIN);
+    hostFacts(0, 0);
+    const replacement = runIdOf(
+      await h.call('claim_lead', { id: 'RCP-2', agent_label: 'new-producer' }),
+    );
+    expectOk(
+      await h.call('update_item', {
+        id: 'RCP-1',
+        expected_version: version('RCP-1'),
+        producer: 'new-producer',
+        run_id: replacement,
+      }),
+    );
+    const random = runIdOf(
+      await h.call(
+        'start_run',
+        { id: 'RCP-2', parent_run_id: replacement, agent_label: 'random-agent' },
+        h.b,
+      ),
+    );
+    const child = runIdOf(
+      await h.call(
+        'start_run',
+        { id: 'RCP-2', parent_run_id: replacement, agent_label: 'new-producer-child' },
+        h.b,
+      ),
+    );
+    expectOk(
+      await h.call(
+        'update_item',
+        { id: 'RCP-2', expected_version: version('RCP-2'), producer: 'other-epic-producer' },
+        h.b,
+      ),
+    );
+    const otherEpicProducer = runIdOf(
+      await h.call(
+        'start_run',
+        { id: 'RCP-2', parent_run_id: replacement, agent_label: 'other-epic-producer' },
+        h.b,
+      ),
+    );
+    for (const run_id of [random, child, otherEpicProducer]) {
+      const refusal = expectToolError(
+        await h.call(
+          'release_lead',
+          { id: 'RCP-1', run_id, reason: 'Unrelated run.', take_over: true },
+          h.b,
+        ),
+        'takeover_risky',
+      );
+      expect(refusal.details?.failed).toEqual(['not_epic_producer']);
+    }
+    sql().prepare("UPDATE runs SET state = 'open' WHERE id = ?").run(oldEpicLead);
+    const live = expectToolError(
+      await h.call('release_lead', {
+        id: 'RCP-1',
+        run_id: replacement,
+        reason: 'Still live.',
+        take_over: true,
+      }),
+      'takeover_risky',
+    );
+    expect(live.details?.failed).toContain('live_holder');
+    sql().prepare("UPDATE runs SET state = 'parked' WHERE id = ?").run(oldEpicLead);
+    sql().prepare("UPDATE items SET status = 'review' WHERE id = 'RCP-1'").run();
+    const review = expectToolError(
+      await h.call('release_lead', {
+        id: 'RCP-1',
+        run_id: replacement,
+        reason: 'In review.',
+        take_over: true,
+      }),
+      'takeover_risky',
+    );
+    expect(review.details?.failed).toContain('in_review');
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-1'").run();
+    expectOk(
+      await h.call('release_lead', {
+        id: 'RCP-1',
+        run_id: replacement,
+        reason: 'Recover parked epic.',
+        take_over: true,
+      }),
+    );
+    expectOk(
+      await h.call('release_lead', {
+        id: 'RCP-16',
+        run_id: replacement,
+        reason: 'Recover parked ticket.',
+        take_over: true,
+      }),
+    );
+    expect(run(oldEpicLead).state).toBe('interrupted');
+    expect(run(oldTicketLead).state).toBe('interrupted');
+    expect(status('RCP-16')).toBe('ready');
+    expectOk(await h.call('claim_lead', { id: 'RCP-1', agent_label: 'new-producer' }));
+    expectOk(await h.call('claim_lead', { id: 'RCP-16', agent_label: 'replacement-worker' }, h.b));
+  });
+
   it('ends a parked, silent holder with a clean pushed worktree (host facts), returns the ticket to Ready and notes the checks', async () => {
     const s = await setup();
     h!.server.clock.advance(2 * HOUR + MIN);

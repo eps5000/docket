@@ -1797,7 +1797,7 @@
   },
   {
     "name": "release_lead",
-    "description": "Give up the lead without finishing; pass exit. The item returns to Ready with your plan; under a producer it waits for the next worker unless you pass release_story. Producers: take_over frees your epic ticket from a stale holder; follow any refusal.",
+    "description": "Give up the lead without finishing; pass exit. The item returns to Ready with your plan; under a producer it waits for the next worker unless you pass release_story. Producers: take_over frees your epic or its ticket from a stale holder; follow any refusal.",
     "inputSchema": {
       "type": "object",
       "properties": {
