@@ -138,6 +138,7 @@
   color: var(--ink);
 }
 .tl .rm-meta {
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   gap: 2px 14px;
@@ -147,7 +148,12 @@
 }
 .tl .rm-meta > * {
   min-width: 0;
+  max-width: 100%;
   overflow-wrap: anywhere;
+}
+/* A long chip ("Paused · status pinned by you") wraps rather than widening the row on narrow screens. */
+.tl .rm-meta .chip {
+  white-space: normal;
 }
 .tl .rm-state {
   color: var(--ink);

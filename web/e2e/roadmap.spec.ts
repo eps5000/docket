@@ -1201,10 +1201,19 @@ test.describe('frozen fixture journeys', () => {
     for (const width of [700, 375]) {
       await page.setViewportSize({ width, height: 900 });
       await open(page);
-      const spill = await page.evaluate(
-        () => document.documentElement.scrollWidth - window.innerWidth,
-      );
-      expect(spill, `sideways spill at ${width}px`).toBeLessThanOrEqual(0);
+      // Anything past the window's right edge, named, so a failure says what spilled.
+      const spill = await page.evaluate(() => {
+        const w = window.innerWidth;
+        const past = [...document.querySelectorAll('body *')]
+          .map((el) => ({ el, r: el.getBoundingClientRect() }))
+          .filter(({ r }) => r.width > 0 && r.right > w + 0.5)
+          .slice(0, 8)
+          .map(
+            ({ el, r }) => `${el.tagName.toLowerCase()}.${el.className} → ${Math.round(r.right)}px`,
+          );
+        return { by: document.documentElement.scrollWidth - w, past };
+      });
+      expect(spill, `sideways spill at ${width}px`).toEqual({ by: 0, past: [] });
       for (const name of ['Move earlier', 'Move later', 'Move to…']) {
         await expect(rowOf(page, 'GF-1').getByRole('button', { name })).toBeVisible();
       }
