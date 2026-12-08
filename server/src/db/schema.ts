@@ -1693,7 +1693,8 @@ const jsonArray = (column: string, max: number): SQL =>
 
 /**
  * The project's registry of shared parts (FR-158). `key` is kind-prefixed
- * and normalised (`normaliseSharedPartKey`); `paths` are repo-relative globs.
+ * and normalised (`normaliseSharedPartKey`), including DKT-305's five typed
+ * kinds; `paths` are repo-relative globs. The kind CHECK follows the enum.
  * Agents register parts through declare_shared_changes, never single-writer;
  * the owner edits, marks single-writer and archives (the remove).
  */

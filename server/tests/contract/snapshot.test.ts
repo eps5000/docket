@@ -1047,6 +1047,11 @@ describe('shared changes follow MCP_SPEC §5.15 (decision 36; B38)', () => {
       'endpoint',
       'file',
       'other',
+      'agent_file',
+      'workflow',
+      'tool',
+      'budget',
+      'doc',
     ]);
     expect((parts.items!.properties!.paths as Limits).maxItems).toBe(20);
   });

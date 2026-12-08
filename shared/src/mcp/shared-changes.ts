@@ -45,6 +45,23 @@ const statusSchema = z.enum(STATUSES);
 // ---- Keys and paths ----
 
 const ENDPOINT_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as const;
+const PROJECT = /^[A-Za-z][A-Za-z0-9_-]*$/;
+const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+
+/** New typed names use stable slash segments; never silently collapse an ambiguous path. */
+function typedSegments(name: string): boolean {
+  return (
+    !name.includes('\\') &&
+    name.split('/').every((segment) => SEGMENT.test(segment) && segment !== '..')
+  );
+}
+
+function scopedName(name: string): { scope: string; rest: string } | null {
+  if (name.startsWith('global/')) return { scope: 'global', rest: name.slice(7) };
+  const match = /^project\/([^/]+)\/(.+)$/.exec(name);
+  if (!match || !PROJECT.test(match[1]!)) return null;
+  return { scope: `project/${match[1]!.toUpperCase()}`, rest: match[2]! };
+}
 
 /** A repo-relative path: forward slashes, no leading `./` or `/`, no `..` segment. Null when invalid. */
 export function normaliseRepoPath(raw: string): string | null {
@@ -119,6 +136,52 @@ export function normaliseSharedPartKey(raw: string): SharedPartKeyResult {
         return { ok: false, error: 'an other part is a slug: a-z, 0-9 and -' };
       }
       name = slug;
+      break;
+    }
+    case 'agent_file': {
+      const scoped = scopedName(name);
+      if (!scoped || !typedSegments(scoped.rest))
+        return { ok: false, error: 'an agent file is global/<key> or project/<PROJECT>/<key>' };
+      name = `${scoped.scope}/${scoped.rest}`;
+      break;
+    }
+    case 'workflow':
+      if (!PROJECT.test(name)) return { ok: false, error: 'a workflow is one project key' };
+      name = name.toUpperCase();
+      break;
+    case 'tool':
+      if (!/^[a-z][a-z0-9_]*$/.test(name))
+        return { ok: false, error: 'a tool is a registered snake_case MCP name' };
+      break;
+    case 'budget': {
+      if (name === 'tool-list') break;
+      const scoped = name.startsWith('project/') ? scopedName(name) : { scope: '', rest: name };
+      if (!scoped || !/^skill:[a-z0-9][a-z0-9-]*$/.test(scoped.rest))
+        return {
+          ok: false,
+          error: 'a budget is tool-list or skill:<key>, optionally project-scoped',
+        };
+      name = scoped.scope ? `${scoped.scope}/${scoped.rest}` : scoped.rest;
+      break;
+    }
+    case 'doc': {
+      const scoped = scopedName(name);
+      const hash = scoped?.rest.lastIndexOf('#') ?? -1;
+      const path = scoped?.rest.slice(0, hash);
+      const section = scoped?.rest.slice(hash + 1);
+      if (
+        !scoped ||
+        hash < 1 ||
+        !path ||
+        !section ||
+        !typedSegments(path) ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(section)
+      )
+        return {
+          ok: false,
+          error: 'a document is global/<path>#<section> or project/<PROJECT>/<path>#<section>',
+        };
+      name = `${scoped.scope}/${path}#${section}`;
       break;
     }
   }
@@ -535,3 +598,40 @@ export const contextSharedSchema = z.object({
   truncated: z.boolean(),
 });
 export type ContextShared = z.infer<typeof contextSharedSchema>;
+
+/** DKT-305: pure catalog result until DKT-309/310 wire runtime matching and Ready gates. */
+export const knockOnResultSchema = z
+  .object({
+    rule_version: z.number().int().positive(),
+    runtime: z.enum(['pending', 'computed']),
+    /** Non-Docket migration classification needs DKT-309's registered-part projection. */
+    migration_detection: z.enum(['pending_registry', 'catalogued']),
+    state: z.enum(['complete', 'missing', 'mapping_needed', 'unknown_files']),
+    missing: z
+      .array(
+        z.object({
+          trigger: z.string().max(LIMITS.shared_part_key),
+          required: z.string().max(LIMITS.shared_part_key),
+          reason: z.string().min(1).max(500),
+          declare: z.string().min(1).max(300),
+        }),
+      )
+      .max(20),
+    unmapped: z.array(z.string().max(LIMITS.shared_part_key)).max(20),
+    /** Includes unmapped targets as well as missing declarations. */
+    total_missing: z.number().int().nonnegative(),
+    shown: z.number().int().min(0).max(20),
+    next_action: z.string().min(1).max(300),
+  })
+  .superRefine((result, ctx) => {
+    if (
+      result.shown !== result.missing.length + result.unmapped.length ||
+      result.total_missing < result.shown
+    )
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'shown must equal displayed requirements and mappings, and not exceed total_missing',
+      });
+  });
+export type KnockOnResult = z.infer<typeof knockOnResultSchema>;
