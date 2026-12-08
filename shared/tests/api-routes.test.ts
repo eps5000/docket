@@ -237,6 +237,9 @@ const EXPECTED = [
   'POST /api/updater/acknowledge',
   'GET /api/updater/next',
   'POST /api/updater/report',
+  // DKT-303: the owner's roadmap reorder and promote (BUILD_SPEC §5.65).
+  'POST /api/roadmap/reorder',
+  'POST /api/roadmap/promote',
 ];
 
 const keysOf = (schema: z.ZodType): string[] => {
@@ -252,7 +255,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(169);
+    expect(labels).toHaveLength(171);
   });
 
   it('puts each route in a known group, and every group has a route', () => {

@@ -35,6 +35,20 @@ export function planningRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): vo
     return { mutation_id, item: result };
   });
 
+  /**
+   * DKT-303 (BUILD_SPEC §5.65): the owner's roadmap writes. Browser only: the service refuses a
+   * script, an agent and an MCP session, and the body carries no actor to forge.
+   */
+  defineRoute(api, 'roadmap.reorder', deps, ({ services, mutate, body }) => {
+    const { result, mutation_id } = mutate((w) => services.roadmap.reorder(w, body));
+    return { mutation_id, ...result };
+  });
+
+  defineRoute(api, 'roadmap.promote', deps, ({ services, mutate, body }) => {
+    const { result, mutation_id } = mutate((w) => services.roadmap.promote(w, body));
+    return { mutation_id, ...result };
+  });
+
   defineRoute(api, 'items.clearStatusPin', deps, ({ services, mutate, params }) => {
     const { result, mutation_id } = mutate((w) => services.items.clearStatusPin(w, params));
     return { mutation_id, item: result };

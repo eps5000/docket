@@ -255,6 +255,9 @@ const B2_ROUTES: readonly RouteId[] = [
   // DKT-153: the owner's planning request on an epic (content in dkt151-planning-request.test.ts).
   'items.planningRequest',
   'items.planningWithdraw',
+  // DKT-303: the owner's roadmap reorder and promote (content in contract/roadmap-write.test.ts).
+  'roadmap.reorder',
+  'roadmap.promote',
 ];
 
 interface Req {
@@ -420,6 +423,8 @@ const VALID: Record<RouteId, Req> = {
   'items.cancel': { params: { id: 'RCP-31' }, body: { expected_version: 1 } },
   'items.planningRequest': { params: { id: 'RCP-2' }, body: { expected_version: 1 } },
   'items.planningWithdraw': { params: { id: 'RCP-2' }, body: { expected_version: 1 } },
+  'roadmap.reorder': { body: { expected_revision: 1, epic_id: 'RCP-2', before_id: 'RCP-1' } },
+  'roadmap.promote': { body: { expected_revision: 1, epic_id: 'RCP-2' } },
   'labels.get': { params: { project: 'RCP', name: 'ui-refresh' } },
   'labels.moveToReady': { params: { project: 'RCP', name: 'ui-refresh' }, body: {} },
   'documents.content': { params: { versionId: 'dv_1' } },
@@ -902,6 +907,15 @@ describe.each(ROUTE_IDS)('%s', (id) => {
         expect((await errorOf(res)).message).not.toMatch(/^Invalid arguments/);
         record(id, 'exists', 'yes');
         record(id, 'valid', '400 (implemented: no release reported)');
+        return;
+      }
+      // DKT-303: the seed has no ranked epic or Inbox candidate named here, so the service
+      // refuses a well-formed write as validation (not the schema); content is in roadmap-write.test.ts.
+      if (id === 'roadmap.reorder' || id === 'roadmap.promote') {
+        expect(res.status, label).toBe(400);
+        expect((await errorOf(res)).message).not.toMatch(/^Invalid arguments/);
+        record(id, 'exists', 'yes');
+        record(id, 'valid', '400 (implemented: epic not on the roadmap)');
         return;
       }
       expect(res.status, label).not.toBe(400);

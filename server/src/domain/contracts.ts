@@ -106,6 +106,8 @@ import {
   type Question,
   type Resource,
   type ReviewResponse,
+  type RoadmapPromoteBody,
+  type RoadmapReorderBody,
   type ReviewMoveDecideResponse,
   type ReviewMovesApproveAllResponse,
   type RouteBody,
@@ -1301,6 +1303,21 @@ export interface EpicPlanningService {
   withdraw(w: WriteContext, input: { id: string; expected_version: number }): ItemSummary;
 }
 
+/** What an owner roadmap write returns; the route adds the `mutation_id` (roadmap-write.ts). */
+export interface RoadmapWriteResult {
+  revision: number;
+  order: { epic_id: string; rank: number }[];
+}
+
+/**
+ * The owner's roadmap writes (DKT-303; BUILD_SPEC §5.65; roadmap-write.ts): reorder a ranked
+ * epic and promote an Inbox candidate, browser only. Revision-checked and atomic; both undoable.
+ */
+export interface RoadmapWriteService {
+  reorder(w: WriteContext, input: RoadmapReorderBody): RoadmapWriteResult;
+  promote(w: WriteContext, input: RoadmapPromoteBody): RoadmapWriteResult;
+}
+
 /** Every service. Adapters reach the domain only through this. */
 export interface Services {
   known: ReturnType<typeof createKnownService>;
@@ -1345,6 +1362,8 @@ export interface Services {
   updater: UpdaterService;
   /** DKT-153: the owner's planning request on an epic (epic-planning.ts). */
   epicPlanning: EpicPlanningService;
+  /** DKT-303: the owner's roadmap reorder and promote (roadmap-write.ts). */
+  roadmap: RoadmapWriteService;
   /** Decision 48 (B63): token use from the local agent logs (usage.ts). */
   usage: UsageService;
   delivery: ReturnType<typeof createDeliveryService>;

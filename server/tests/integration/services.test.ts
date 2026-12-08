@@ -87,6 +87,7 @@ describe('the service stubs', () => {
         'recovery',
         'resourceRegister',
         'reviewDecisions',
+        'roadmap',
         'runs',
         'search',
         'sharedChanges',
@@ -337,6 +338,8 @@ describe('the service stubs', () => {
     updater: ['status', 'next', 'request', 'cancel', 'acknowledge', 'report'],
     // DKT-153: the owner's planning request on an epic.
     epicPlanning: ['request', 'withdraw'],
+    // DKT-303: the owner's roadmap reorder and promote (content in contract/roadmap-write.test.ts).
+    roadmap: ['reorder', 'promote'],
     // US15 (B30, T164): onboarding.
     onboarding: ['start', 'finish', 'guide', 'list', 'markReviewed', 'approveKit'],
     // Decision 36 (B38, T182; B39, T183–T184; B40, B41: the owner's branches): all of it.
