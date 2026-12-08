@@ -1,0 +1,61 @@
+/*
+ * Roadmap pointer styles (DKT-302; UI_SPEC §6.1f): the drag handle, the drop
+ * line on the half of a row a drop would land on, and the end slot shown
+ * while dragging. The drop line is a solid edge, not a colour alone: the end
+ * slot also says what a drop there does.
+ */
+.tl .rm-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 28px;
+  border-radius: 4px;
+  color: var(--ink-3);
+  cursor: grab;
+  user-select: none;
+}
+.tl .rm-handle:hover {
+  background: var(--panel-2);
+  color: var(--ink);
+}
+.tl .rm-handle[draggable='false'] {
+  cursor: default;
+}
+.tl .rm-handle:active {
+  cursor: grabbing;
+}
+.tl .rm-row[data-drop='before']::before,
+.tl .rm-row[data-drop='after']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--brand);
+  pointer-events: none;
+}
+.tl .rm-row[data-drop='before']::before {
+  top: -2px;
+}
+.tl .rm-row[data-drop='after']::after {
+  bottom: -2px;
+}
+.tl .rm-endslot {
+  margin-top: 6px;
+  padding: 10px;
+  border: 2px dashed var(--line-2);
+  border-radius: 8px;
+  color: var(--ink-2);
+  text-align: center;
+}
+.tl .rm-endslot[data-drop='end'] {
+  border-style: solid;
+  border-color: var(--brand);
+  color: var(--ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tl .rm-endslot {
+    transition: border-color 120ms ease;
+  }
+}

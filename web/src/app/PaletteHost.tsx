@@ -12,6 +12,7 @@ import { useShell } from './ShellState';
 export const GO_TO_VIEWS = [
   { key: 'overview', label: 'Overview', path: paths.overview() },
   { key: 'needs-you', label: 'Needs you', path: '/#needs-you' },
+  { key: 'roadmap', label: 'Roadmap: the global order of committed epics', path: paths.roadmap() },
   { key: 'work', label: 'Work', path: paths.work() },
   { key: 'timeline', label: 'Timeline (Work)', path: paths.work({ layout: 'timeline' }) },
   { key: 'agents', label: 'Agents', path: paths.agents() },

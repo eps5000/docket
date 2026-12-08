@@ -1,0 +1,1096 @@
+/**
+ * Roadmap (`/roadmap`; DKT-292 S3, DKT-302; UI_SPEC §6.1f; BUILD_SPEC §5.65):
+ * the one global order of committed epics across every project, the Inbox
+ * candidates below it, and the owner's two gestures: reorder a ranked epic
+ * and promote a candidate into a chosen slot.
+ *
+ * - The project filter is the shell scope. It narrows both lists but never
+ *   renumbers them: every number on the page is the global position.
+ * - The two lists page independently (`GET /api/roadmap` cursors, one lane
+ *   each). A cursor is bound to the roadmap revision, so after any write a
+ *   lane walks back to its place from the first page; a cursor another
+ *   owner's write made stale is refused by the server and the page says so.
+ * - Every move is reachable without a pointer: Move earlier, Move later and
+ *   Move to… on a ranked row, Add to roadmap… on a candidate. Dragging
+ *   (useRoadmapPointer) asks for the same moves.
+ * - A move names a global neighbour (the nearest visible row under a
+ *   filter), sends the revision it was read at, announces the epic's new
+ *   global position politely, keeps focus on the moved row and offers Undo
+ *   only when the order changed. A stale revision refreshes the order, keeps
+ *   the owner's choice and focus, and asks them to try again: nothing is
+ *   written twice.
+ */
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
+import {
+  NEXT_TO_START_NONE,
+  PROJECT_KEY_RE,
+  ROADMAP_PAGE_DEFAULT,
+  ROADMAP_PAGE_MAX,
+  type RoadmapCandidate,
+  type RoadmapMutationResult,
+  type RoadmapRead,
+  type RoadmapRow,
+} from '@docket/shared';
+import { Button, Callout, Dialog, DialogCancel, ErrorState, Skeleton } from '../../components/kit';
+import { apiClient } from '../../app/queryClient';
+import { useShell } from '../../app/ShellState';
+import { useBootstrap } from '../../app/useBootstrap';
+import { ApiError, isConflict, queryKeys } from '../../lib/api';
+import { paths } from '../../lib/paths';
+import { toasts, undoMutation } from '../../lib/undo';
+import { useRoadmapPointer, type PointerMove, type RoadmapLane } from './useRoadmapPointer';
+import '../screens.css';
+import './roadmap.css';
+import './roadmap-pointer.css';
+
+// ---- Copy (UI_SPEC §6.1f; the approved DKT-292 prototype) ----
+
+export const ROADMAP_COPY = {
+  emptyRanked: 'No committed epics yet.',
+  emptyCandidates: 'No Inbox epics to add.',
+  conflict: 'The order changed. Review the current list and try again.',
+  stalePage: 'The order changed while you were paging. Showing the current order from here.',
+  noBlockers: 'No open epic blockers',
+  promoted: 'Committed · Planning not started',
+  stateUnknown: 'Workflow state unknown',
+  progressUnknown: 'Progress unknown',
+};
+
+export const moved = (id: string, rank: number) => `${id} moved to global position ${rank}.`;
+export const added = (id: string, rank: number) =>
+  `${id} added to the roadmap at global position ${rank}.`;
+export const unchangedText = (id: string, rank: number) =>
+  `${id} is already at global position ${rank}. Nothing changed.`;
+
+// ---- Lanes: independent pages over revision-bound cursors ----
+
+/** The project of an epic ID (`GF-12` → `GF`). */
+export const projectOf = (id: string) => id.slice(0, id.lastIndexOf('-'));
+
+type Memo = Map<number, string>;
+/** Cursors by lane and filter: the cursor that starts the page at each offset. */
+const cursorMemo = new Map<string, Memo>();
+const memoFor = (lane: RoadmapLane, project: string): Memo => {
+  const key = `${lane}|${project}`;
+  let m = cursorMemo.get(key);
+  if (!m) cursorMemo.set(key, (m = new Map()));
+  return m;
+};
+/** After the owner's own write every cursor is stale: walk instead of asking twice. */
+const forgetCursors = () => cursorMemo.clear();
+
+export interface LanePage {
+  read: RoadmapRead;
+  /** The offset of the first row shown (clamped to the last page). */
+  offset: number;
+  /** True when a stale cursor was refused and the lane walked back from the start. */
+  restarted: boolean;
+}
+
+/** A refused cursor: from another revision (`conflict`) or another filter (`validation`). */
+function isStaleCursor(err: unknown): boolean {
+  if (isConflict(err)) return true;
+  if (err instanceof ApiError && err.code === 'validation') {
+    const d = err.details ?? {};
+    return 'cursor_project' in d || d.field === 'cursor' || d.field === 'candidate_cursor';
+  }
+  return false;
+}
+
+function laneOf(read: RoadmapRead, lane: RoadmapLane) {
+  return lane === 'ranked' ? read.ranked : read.candidates;
+}
+
+/**
+ * One lane's page at `offset`. The other lane is read with a limit of 1 and
+ * ignored, so paging one list never moves the other.
+ */
+export async function fetchLane(
+  lane: RoadmapLane,
+  project: string,
+  offset: number,
+  size: number,
+): Promise<LanePage> {
+  const memo = memoFor(lane, project);
+  const read = (cursor: string | undefined, limit: number) =>
+    apiClient['roadmap.get']({
+      query:
+        lane === 'ranked'
+          ? { project, limit, candidate_limit: 1, ...(cursor ? { cursor } : {}) }
+          : {
+              project,
+              limit: 1,
+              candidate_limit: limit,
+              ...(cursor ? { candidate_cursor: cursor } : {}),
+            },
+    });
+  const finish = (r: RoadmapRead, at: number, restarted: boolean): LanePage => {
+    const l = laneOf(r, lane);
+    if (l.next_cursor) memo.set(at + l.rows.length, l.next_cursor);
+    return { read: r, offset: at, restarted };
+  };
+
+  let restarted = false;
+  const known = offset === 0 ? undefined : memo.get(offset);
+  if (offset === 0 || known) {
+    try {
+      return finish(await read(known, size), offset, false);
+    } catch (err) {
+      if (!isStaleCursor(err)) throw err;
+      restarted = true;
+      memo.clear();
+    }
+  }
+  // Walk from the first page in chunks of up to ROADMAP_PAGE_MAX to reach `offset`.
+  let target = offset;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let pos = 0;
+    let cursor: string | undefined;
+    let ended = false;
+    while (pos < target) {
+      const l = laneOf(await read(cursor, Math.min(ROADMAP_PAGE_MAX, target - pos)), lane);
+      if (!l.next_cursor) {
+        // The list ends before `offset`: clamp to its last page and walk again.
+        target = Math.floor(Math.max(0, l.total - 1) / size) * size;
+        ended = true;
+        break;
+      }
+      pos += l.rows.length;
+      cursor = l.next_cursor;
+      memo.set(pos, cursor);
+    }
+    if (ended) continue;
+    return finish(await read(target === 0 ? undefined : memo.get(target), size), target, restarted);
+  }
+  return finish(await read(undefined, size), 0, restarted);
+}
+
+/** `per_page` (1–100, default 20): rows per page in each list. */
+function pageSize(raw: string | null): number {
+  const n = raw && /^\d+$/.test(raw) ? Number(raw) : ROADMAP_PAGE_DEFAULT;
+  return Math.min(ROADMAP_PAGE_MAX, Math.max(1, n));
+}
+
+const laneKey = (lane: RoadmapLane, project: string, offset: number, size: number) =>
+  [...queryKeys.family('work'), 'roadmap', lane, project, offset, size] as const;
+const pickerKey = [...queryKeys.family('work'), 'roadmap', 'picker'] as const;
+const roadmapKey = [...queryKeys.family('work'), 'roadmap'] as const;
+
+// ---- Moves ----
+
+type MoveKind = 'reorder' | 'promote';
+/** Which control keeps focus after the move: the same one on the moved row. */
+type FocusControl = 'earlier' | 'later' | 'move' | 'row';
+
+interface MoveRequest {
+  kind: MoveKind;
+  epic_id: string;
+  before_id?: string;
+  after_id?: string;
+  focus: FocusControl;
+  /** The epic's global rank before the move; null for a candidate. */
+  fromRank: number | null;
+}
+
+/** The order before a move, from the order after it (for Undo's focus and announcement). */
+function priorOrder(order: readonly string[], epic: string, fromRank: number | null): string[] {
+  const rest = order.filter((id) => id !== epic);
+  if (fromRank === null) return rest;
+  rest.splice(fromRank - 1, 0, epic);
+  return rest;
+}
+
+/** The offset of the page that shows `epic`, in a lane filtered to `project`. */
+function offsetFor(order: readonly string[], epic: string, project: string, size: number): number {
+  const visible = project === 'all' ? order : order.filter((id) => projectOf(id) === project);
+  const i = visible.indexOf(epic);
+  return i < 0 ? 0 : Math.floor(i / size) * size;
+}
+
+// ---- The page ----
+
+export function Roadmap() {
+  const { scope, setScope } = useShell();
+  const boot = useBootstrap();
+  const queryClient = useQueryClient();
+  const [params] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const size = pageSize(params.get('per_page'));
+
+  // `?project=` switches the scope, then drops out of the URL (as Agent files does).
+  const rawProject = params.get('project');
+  const fromUrl =
+    rawProject === 'all' || (rawProject && PROJECT_KEY_RE.test(rawProject)) ? rawProject : null;
+  useEffect(() => {
+    if (!fromUrl) return;
+    if (fromUrl !== scope) setScope(fromUrl);
+    const next = new URLSearchParams(params);
+    next.delete('project');
+    const search = next.toString();
+    void navigate({ search: search ? `?${search}` : '', hash: location.hash }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fromUrl]);
+  const project = fromUrl ?? scope;
+  const projects = boot.data?.projects ?? [];
+
+  // Each lane's offset, per filter: changing the filter starts both lists again.
+  const [offsets, setOffsets] = useState({ project, ranked: 0, candidates: 0 });
+  const rankedOffset = offsets.project === project ? offsets.ranked : 0;
+  const candidateOffset = offsets.project === project ? offsets.candidates : 0;
+  const setOffset = useCallback(
+    (lane: RoadmapLane, offset: number) =>
+      setOffsets((o) => ({
+        ...(o.project === project ? o : { project, ranked: 0, candidates: 0 }),
+        [lane]: offset,
+      })),
+    [project],
+  );
+
+  const ranked = useQuery({
+    queryKey: laneKey('ranked', project, rankedOffset, size),
+    queryFn: () => fetchLane('ranked', project, rankedOffset, size),
+    placeholderData: keepPreviousData,
+  });
+  const candidates = useQuery({
+    queryKey: laneKey('candidates', project, candidateOffset, size),
+    queryFn: () => fetchLane('candidates', project, candidateOffset, size),
+    placeholderData: keepPreviousData,
+  });
+  // A clamped page (the list got shorter) shows from `page.offset`; paging moves from there.
+
+  const [live, setLive] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [picker, setPicker] = useState<{
+    kind: MoveKind;
+    epic: RoadmapRow | RoadmapCandidate;
+  } | null>(null);
+  const [pickerNotice, setPickerNotice] = useState<string | null>(null);
+  const focusNext = useRef<{ id: string; control: FocusControl } | null>(null);
+
+  const revision = ranked.data?.read.revision;
+  const rows = useMemo(() => ranked.data?.read.ranked.rows ?? [], [ranked.data]);
+  const visibleIds = useMemo(() => rows.map((r) => r.id), [rows]);
+
+  // Keep focus on the moved row (or the row a refused move named) once it is on screen.
+  useEffect(() => {
+    const want = focusNext.current;
+    if (!want || picker) return;
+    const row = document.querySelector<HTMLElement>(`[data-roadmap-row="${want.id}"]`);
+    if (!row) return;
+    const control = row.querySelector<HTMLElement>(`[data-control="${want.control}"]`);
+    (control ?? row).focus();
+    focusNext.current = null;
+  }, [ranked.data, picker]);
+
+  const refresh = useCallback(async () => {
+    forgetCursors();
+    await queryClient.invalidateQueries({ queryKey: roadmapKey });
+  }, [queryClient]);
+
+  const undo = useCallback(
+    async (result: RoadmapMutationResult, req: MoveRequest) => {
+      const ok = await undoMutation(result.mutation_id!);
+      forgetCursors();
+      await queryClient.invalidateQueries({ queryKey: roadmapKey });
+      if (!ok) return;
+      const before = priorOrder(result.order, req.epic_id, req.fromRank);
+      if (req.fromRank === null) {
+        setLive(`Undone. ${req.epic_id} is back in the candidates.`);
+      } else {
+        setOffset('ranked', offsetFor(before, req.epic_id, project, size));
+        focusNext.current = { id: req.epic_id, control: req.focus };
+        setLive(`Undone. ${req.epic_id} is back at global position ${req.fromRank}.`);
+      }
+    },
+    [project, queryClient, setOffset, size],
+  );
+
+  const runMove = useCallback(
+    async (req: MoveRequest): Promise<'done' | 'conflict' | 'failed'> => {
+      if (revision === undefined || busy) return 'failed';
+      setBusy(true);
+      setNotice(null);
+      const body = {
+        expected_revision: revision,
+        epic_id: req.epic_id,
+        ...(req.before_id ? { before_id: req.before_id } : {}),
+        ...(req.after_id ? { after_id: req.after_id } : {}),
+      };
+      try {
+        const result =
+          req.kind === 'reorder'
+            ? await apiClient['roadmap.reorder']({ body })
+            : await apiClient['roadmap.promote']({ body });
+        if (result.unchanged) {
+          const text = unchangedText(result.epic_id, result.rank);
+          setLive(text);
+          toasts.show(text);
+          focusNext.current = { id: req.epic_id, control: req.focus };
+          return 'done';
+        }
+        const text =
+          req.kind === 'reorder'
+            ? moved(result.epic_id, result.rank)
+            : added(result.epic_id, result.rank);
+        const warned =
+          result.warnings && result.warnings.length > 0
+            ? `${text} ${result.warnings.map((w) => `! ${w}`).join(' ')}`
+            : text;
+        forgetCursors();
+        setOffset('ranked', offsetFor(result.order, result.epic_id, project, size));
+        focusNext.current = { id: result.epic_id, control: req.focus };
+        setLive(text);
+        toasts.show(warned, result.mutation_id ? { onUndo: () => void undo(result, req) } : {});
+        await queryClient.invalidateQueries({ queryKey: roadmapKey });
+        return 'done';
+      } catch (err) {
+        // Stale revision, or the candidate was ranked meanwhile: show the current order, keep the choice.
+        const conflict = isConflict(err);
+        const message = conflict
+          ? ROADMAP_COPY.conflict
+          : err instanceof ApiError
+            ? `${err.message} The current order is shown.`
+            : 'The move failed. Try again.';
+        setNotice(message);
+        setLive(message);
+        focusNext.current = { id: req.epic_id, control: req.focus };
+        await refresh();
+        return conflict ? 'conflict' : 'failed';
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, project, queryClient, refresh, revision, setOffset, size, undo],
+  );
+
+  /**
+   * Move earlier or later: past the nearest visible row, a global anchor. A
+   * page's first or last row reads its neighbour from the page before or after.
+   */
+  const step = useCallback(
+    async (row: RoadmapRow, dir: 'earlier' | 'later', page: LanePage, i: number) => {
+      const near = page.read.ranked.rows[dir === 'earlier' ? i - 1 : i + 1];
+      let id = near?.id ?? null;
+      if (!id) {
+        try {
+          id =
+            dir === 'earlier'
+              ? await neighbour(project, page.offset - 1)
+              : await neighbour(project, page.offset + i + 1, page.read.ranked.next_cursor);
+        } catch {
+          setNotice(ROADMAP_COPY.conflict);
+          setLive(ROADMAP_COPY.conflict);
+          focusNext.current = { id: row.id, control: dir };
+          await refresh();
+          return;
+        }
+      }
+      if (!id) return;
+      await runMove({
+        kind: 'reorder',
+        epic_id: row.id,
+        ...(dir === 'earlier' ? { before_id: id } : { after_id: id }),
+        focus: dir,
+        fromRank: row.rank,
+      });
+    },
+    [project, refresh, runMove],
+  );
+
+  const pointer = useRoadmapPointer({
+    enabled: !busy && revision !== undefined,
+    visibleRanked: visibleIds,
+    onMove: (m: PointerMove) => {
+      const row = rows.find((r) => r.id === m.epic_id);
+      void runMove({
+        ...m,
+        focus: 'row',
+        fromRank: m.kind === 'reorder' ? (row?.rank ?? null) : null,
+      });
+    },
+  });
+
+  const read = ranked.data?.read;
+  const paused = projects.filter((p) => p.paused);
+  const filterId = useId();
+
+  return (
+    <div className="roadmap" data-roadmap={project}>
+      <div className="rm-head">
+        <h1>Roadmap</h1>
+        <div className="rm-filter">
+          <label htmlFor={filterId}>Project</label>
+          <select id={filterId} value={project} onChange={(e) => setScope(e.target.value)}>
+            <option value="all">All projects</option>
+            {projects.map((p) => (
+              <option key={p.key} value={p.key}>
+                {p.short_name} ({p.key}){p.paused ? ' · Paused' : ''}
+              </option>
+            ))}
+          </select>
+          <span className="rm-scopechip" data-roadmap-scope={project}>
+            {project === 'all'
+              ? 'One order across every project'
+              : `Showing ${project} only · positions stay global`}
+          </span>
+        </div>
+      </div>
+      <p className="rm-lede muted">
+        The order you want committed epics started in. It is an order, not a timeline: no dates.
+        Only you change it; agents read it.
+      </p>
+
+      {read && <NextToStart next={read.next_to_start} />}
+
+      {(project === 'all' ? paused : paused.filter((p) => p.key === project)).map((p) => (
+        <Callout key={p.key} tone="warn" className="rm-paused">
+          <span data-roadmap-paused={p.key}>
+            {p.short_name} ({p.key}) is paused: agents don’t start its work. You can still change
+            its epics’ positions.
+          </span>
+        </Callout>
+      ))}
+
+      <p className="sr" role="status" aria-live="polite" data-roadmap-live="">
+        {live}
+      </p>
+      {notice && (
+        <Callout tone="warn" role="status" className="rm-notice">
+          <span data-roadmap-notice="">{notice}</span>
+        </Callout>
+      )}
+
+      <section className="rm-lane" aria-labelledby="rm-ranked-h" data-roadmap-lane="ranked">
+        <h2 id="rm-ranked-h">
+          Committed · <span data-roadmap-total="ranked">{read ? read.ranked.total : '…'}</span>
+        </h2>
+        <LaneBody query={ranked}>
+          {(page) => (
+            <>
+              {page.restarted && <p className="rm-stale muted">{ROADMAP_COPY.stalePage}</p>}
+              {page.read.ranked.rows.length === 0 ? (
+                <p className="rm-empty muted" data-roadmap-empty="ranked">
+                  {ROADMAP_COPY.emptyRanked}
+                </p>
+              ) : (
+                <ol
+                  className={`rm-list${pointer.dragging ? ' rm-dragging' : ''}`}
+                  aria-label="Committed epics in global order"
+                >
+                  {page.read.ranked.rows.map((row, i) => (
+                    <RankedRow
+                      key={row.id}
+                      row={row}
+                      first={page.offset + i === 0}
+                      last={page.offset + i === page.read.ranked.total - 1}
+                      busy={busy}
+                      pointer={pointer}
+                      onEarlier={() => void step(row, 'earlier', page, i)}
+                      onLater={() => void step(row, 'later', page, i)}
+                      onPick={() => {
+                        setPickerNotice(null);
+                        setPicker({ kind: 'reorder', epic: row });
+                      }}
+                    />
+                  ))}
+                </ol>
+              )}
+              {pointer.dragging && (
+                <div className="rm-endslot" {...pointer.endTargetProps()} data-roadmap-endslot="">
+                  {pointer.dragging.lane === 'candidates'
+                    ? 'Drop here to add it at the end of the roadmap'
+                    : 'Drop here to move it after the last row shown'}
+                </div>
+              )}
+              <Pager
+                lane="ranked"
+                label="Committed"
+                offset={page.offset}
+                shown={page.read.ranked.rows.length}
+                total={page.read.ranked.total}
+                hasNext={!!page.read.ranked.next_cursor}
+                size={size}
+                onPage={(o) => setOffset('ranked', o)}
+              />
+            </>
+          )}
+        </LaneBody>
+      </section>
+
+      <section className="rm-lane" aria-labelledby="rm-cand-h" data-roadmap-lane="candidates">
+        <h2 id="rm-cand-h">
+          Candidates ·{' '}
+          <span data-roadmap-total="candidates">
+            {candidates.data ? candidates.data.read.candidates.total : '…'}
+          </span>
+        </h2>
+        <p className="muted rm-sub">
+          Inbox epics, not on the roadmap. Adding one leaves it in Inbox.
+        </p>
+        <LaneBody query={candidates}>
+          {(page) => (
+            <>
+              {page.restarted && <p className="rm-stale muted">{ROADMAP_COPY.stalePage}</p>}
+              {page.read.candidates.rows.length === 0 ? (
+                <p className="rm-empty muted" data-roadmap-empty="candidates">
+                  {ROADMAP_COPY.emptyCandidates}
+                </p>
+              ) : (
+                <ul className="rm-cands" aria-label="Candidates: Inbox epics not on the roadmap">
+                  {page.read.candidates.rows.map((c) => (
+                    <li key={c.id} className="rm-cand" data-roadmap-candidate={c.id} tabIndex={-1}>
+                      <span
+                        className="rm-handle"
+                        data-control="handle"
+                        role="img"
+                        aria-label={`Drag ${c.id} into the order`}
+                        title="Drag into the order, or use Add to roadmap…"
+                        {...pointer.handleProps(c.id, 'candidates')}
+                      >
+                        ⠿
+                      </span>
+                      <span className="rm-key">{c.project}</span>
+                      <Link to={paths.item(c.id)} className="mono">
+                        {c.id}
+                      </Link>
+                      <span className="rm-title">{c.title}</span>
+                      <span className="rm-cand-state muted">Inbox · not on the roadmap</span>
+                      <Button
+                        size="sm"
+                        data-control="add"
+                        aria-disabled={busy || undefined}
+                        onClick={() => {
+                          if (busy) return;
+                          setPickerNotice(null);
+                          setPicker({ kind: 'promote', epic: c });
+                        }}
+                      >
+                        Add to roadmap…
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <Pager
+                lane="candidates"
+                label="Candidates"
+                offset={page.offset}
+                shown={page.read.candidates.rows.length}
+                total={page.read.candidates.total}
+                hasNext={!!page.read.candidates.next_cursor}
+                size={size}
+                onPage={(o) => setOffset('candidates', o)}
+              />
+            </>
+          )}
+        </LaneBody>
+      </section>
+
+      {picker && (
+        <MoveDialog
+          kind={picker.kind}
+          epic={picker.epic}
+          busy={busy}
+          notice={pickerNotice}
+          onClose={() => setPicker(null)}
+          onSubmit={async (choice, order) => {
+            const fromRank = picker.kind === 'reorder' ? (picker.epic as RoadmapRow).rank : null;
+            const anchor = anchorFor(picker.kind, picker.epic.id, choice, order);
+            if (!anchor) return;
+            const outcome = await runMove({
+              kind: picker.kind,
+              epic_id: picker.epic.id,
+              ...anchor,
+              focus: 'move',
+              fromRank,
+            });
+            if (outcome === 'done') {
+              setPicker(null);
+            } else {
+              setPickerNotice(ROADMAP_COPY.conflict);
+              await queryClient.resetQueries({ queryKey: pickerKey });
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * The visible row at `index` of a filtered lane that is not on this page: the
+ * neighbour of a page's first or last row. `cursor` (the page's next cursor)
+ * reads the row after the page directly; otherwise the lane walks to it.
+ */
+async function neighbour(
+  project: string,
+  index: number,
+  cursor?: string | null,
+): Promise<string | null> {
+  if (index < 0) return null;
+  if (cursor) {
+    const r = await apiClient['roadmap.get']({
+      query: { project, cursor, limit: 1, candidate_limit: 1 },
+    });
+    return r.ranked.rows[0]?.id ?? null;
+  }
+  const page = await fetchLane('ranked', project, index, 1);
+  if (page.restarted || page.offset !== index) throw new Error('The order changed.');
+  return page.read.ranked.rows[0]?.id ?? null;
+}
+
+/** The global anchor for "place at the position of `choice`" (or `end`). */
+export function anchorFor(
+  kind: MoveKind,
+  epic: string,
+  choice: string,
+  order: readonly { id: string; rank: number }[],
+): { before_id?: string; after_id?: string } | null {
+  if (choice === END) return kind === 'promote' ? {} : null;
+  const target = order.find((o) => o.id === choice);
+  if (!target || choice === epic) return null;
+  if (kind === 'promote') return { before_id: target.id };
+  const self = order.find((o) => o.id === epic);
+  // Moving later takes the target's place by going after it; moving earlier, before it.
+  return self && self.rank < target.rank ? { after_id: target.id } : { before_id: target.id };
+}
+
+const END = '__end';
+
+// ---- Pieces ----
+
+function LaneBody({
+  query,
+  children,
+}: {
+  query: { data?: LanePage; error: unknown; isError: boolean; refetch: () => unknown };
+  children: (page: LanePage) => ReactNode;
+}) {
+  if (query.isError && !query.data) {
+    return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  }
+  if (!query.data) return <Skeleton lines={3} />;
+  return <>{children(query.data)}</>;
+}
+
+function NextToStart({ next }: { next: RoadmapRead['next_to_start'] }) {
+  return (
+    <p className="rm-next" data-roadmap-next={next ? next.id : 'none'}>
+      <span className="rm-next-label">Next to start</span>
+      {next ? (
+        <>
+          <Link to={paths.item(next.id)}>{next.id}</Link>
+          {` · global position ${next.rank} · ${next.reason}`}
+        </>
+      ) : (
+        <>None. {NEXT_TO_START_NONE}</>
+      )}
+    </p>
+  );
+}
+
+const PHASES: Record<string, string> = {
+  inbox: 'Inbox',
+  planning: 'Planning',
+  build: 'Build',
+  release: 'Release',
+  closed: 'Closed',
+};
+
+/** Phase, step and who acts next, in words; unknown is said, never guessed. */
+export function workflowText(row: RoadmapRow): string {
+  if (row.status === 'inbox') return ROADMAP_COPY.promoted;
+  const ws = row.workflow_state;
+  if (!ws || row.unknown.includes('workflow_state')) return ROADMAP_COPY.stateUnknown;
+  const parts = [PHASES[ws.phase] ?? ws.phase];
+  if (ws.substatus) parts.push(ws.substatus.replace(/_/g, ' '));
+  if (ws.next_owner) parts.push(`${ws.next_owner} next`);
+  return parts.join(' · ');
+}
+
+function producerText(p: RoadmapRow['producer']): string {
+  switch (p.state) {
+    case 'none':
+      return 'No producer yet';
+    case 'recorded':
+      return `Producer: ${p.label ?? 'recorded'}`;
+    case 'epic_lead':
+      return `Producer: ${p.label ?? 'an agent'} (epic lead)`;
+    case 'ticket_run':
+      return `Producer: ${p.label ?? 'an agent'} (on a ticket run)`;
+  }
+}
+
+function Progress({ row }: { row: RoadmapRow }) {
+  if (row.unknown.includes('progress')) {
+    return <span className="rm-progress">{ROADMAP_COPY.progressUnknown}</span>;
+  }
+  const { done, total, active, blocked } = row.progress;
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  const extra = [
+    active > 0 ? `${active} in progress` : null,
+    blocked > 0 ? `${blocked} blocked` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <span className="rm-progress">
+      <span className="rm-bar" aria-hidden="true">
+        <span style={{ width: `${pct}%` }} />
+      </span>
+      {`${done}/${total} tickets done`}
+      {extra ? ` · ${extra}` : ''}
+    </span>
+  );
+}
+
+function Blockers({ row }: { row: RoadmapRow }) {
+  const { total, items } = row.blockers;
+  if (total === 0) return <span className="rm-blockers">{ROADMAP_COPY.noBlockers}</span>;
+  return (
+    <span className="rm-blockers" data-roadmap-blockers={total}>
+      Waits on:{' '}
+      {items.map((b, i) => (
+        <span key={b.id}>
+          {i > 0 && ', '}
+          <Link to={paths.item(b.id)} className="mono">
+            {b.id}
+          </Link>{' '}
+          <span className="muted">(until {b.satisfied_when})</span>
+        </span>
+      ))}
+      {total > items.length && ` and ${total - items.length} more`}
+    </span>
+  );
+}
+
+/** A move control that explains, in text, why it can't be used (never colour alone). */
+function MoveButton({
+  control,
+  label,
+  disabledReason,
+  onClick,
+}: {
+  control: FocusControl;
+  label: string;
+  disabledReason: string | null;
+  onClick: () => void;
+}) {
+  const reasonId = useId();
+  return (
+    <>
+      <Button
+        size="sm"
+        data-control={control}
+        aria-disabled={disabledReason ? true : undefined}
+        aria-describedby={disabledReason ? reasonId : undefined}
+        title={disabledReason ?? undefined}
+        onClick={() => {
+          if (!disabledReason) onClick();
+        }}
+      >
+        {label}
+      </Button>
+      {disabledReason && (
+        <span id={reasonId} className="sr">
+          {disabledReason}
+        </span>
+      )}
+    </>
+  );
+}
+
+function RankedRow({
+  row,
+  first,
+  last,
+  busy,
+  pointer,
+  onEarlier,
+  onLater,
+  onPick,
+}: {
+  row: RoadmapRow;
+  first: boolean;
+  last: boolean;
+  busy: boolean;
+  pointer: ReturnType<typeof useRoadmapPointer>;
+  onEarlier: () => void;
+  onLater: () => void;
+  onPick: () => void;
+}) {
+  const busyReason = busy ? 'A move is being saved.' : null;
+  return (
+    <li
+      className="rm-row"
+      data-roadmap-row={row.id}
+      data-rank={row.rank}
+      tabIndex={-1}
+      {...pointer.rowTargetProps(row.id)}
+    >
+      <span
+        className="rm-handle"
+        data-control="handle"
+        role="img"
+        aria-label={`Drag ${row.id} to reorder`}
+        title="Drag to reorder, or use Move earlier, Move later or Move to…"
+        {...pointer.handleProps(row.id, 'ranked')}
+      >
+        ⠿
+      </span>
+      <span className="rm-rank" title={`Global position ${row.rank}`}>
+        <span className="sr">Global position </span>
+        {row.rank}
+      </span>
+      <div className="rm-main">
+        <div className="rm-line">
+          <span className="rm-key">{row.project}</span>
+          <Link to={paths.item(row.id)} className="mono">
+            {row.id}
+          </Link>
+          <span className="rm-title">{row.title}</span>
+        </div>
+        <div className="rm-meta">
+          <span
+            className="rm-state"
+            data-roadmap-state={row.unknown.includes('workflow_state') ? 'unknown' : 'known'}
+          >
+            {workflowText(row)}
+          </span>
+          <Blockers row={row} />
+          <Progress row={row} />
+          <span className="rm-producer">{producerText(row.producer)}</span>
+          {row.paused && (
+            <span className="chip c-warn" data-roadmap-row-paused="">
+              {row.held ? 'Paused · status pinned by you' : 'Paused · project paused'}
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="rm-actions" role="group" aria-label={`Move ${row.id}`}>
+        <MoveButton
+          control="earlier"
+          label="Move earlier"
+          disabledReason={
+            busyReason ??
+            (first
+              ? `${row.id} is first in this view. Use Move to… to place it among other projects.`
+              : null)
+          }
+          onClick={onEarlier}
+        />
+        <MoveButton
+          control="later"
+          label="Move later"
+          disabledReason={
+            busyReason ??
+            (last
+              ? `${row.id} is last in this view. Use Move to… to place it among other projects.`
+              : null)
+          }
+          onClick={onLater}
+        />
+        <MoveButton control="move" label="Move to…" disabledReason={busyReason} onClick={onPick} />
+      </div>
+    </li>
+  );
+}
+
+function Pager({
+  lane,
+  label,
+  offset,
+  shown,
+  total,
+  hasNext,
+  size,
+  onPage,
+}: {
+  lane: RoadmapLane;
+  label: string;
+  offset: number;
+  shown: number;
+  total: number;
+  hasNext: boolean;
+  size: number;
+  onPage: (offset: number) => void;
+}) {
+  if (total <= shown && offset === 0) return null;
+  const prevReason = offset === 0 ? 'This is the first page.' : null;
+  const nextReason = hasNext ? null : 'This is the last page.';
+  return (
+    <nav className="rm-pager" aria-label={`${label} pages`} data-roadmap-pager={lane}>
+      <span className="muted">
+        {shown === 0 ? `None of ${total}` : `${offset + 1}–${offset + shown} of ${total}`}
+      </span>
+      <PagerButton
+        label={`Previous ${label.toLowerCase()} page`}
+        text="Previous"
+        reason={prevReason}
+        onClick={() => onPage(Math.max(0, offset - size))}
+      />
+      <PagerButton
+        label={`Next ${label.toLowerCase()} page`}
+        text="Next"
+        reason={nextReason}
+        onClick={() => onPage(offset + size)}
+      />
+    </nav>
+  );
+}
+
+function PagerButton({
+  label,
+  text,
+  reason,
+  onClick,
+}: {
+  label: string;
+  text: string;
+  reason: string | null;
+  onClick: () => void;
+}) {
+  const id = useId();
+  return (
+    <>
+      <Button
+        size="sm"
+        aria-label={label}
+        aria-disabled={reason ? true : undefined}
+        aria-describedby={reason ? id : undefined}
+        onClick={() => {
+          if (!reason) onClick();
+        }}
+      >
+        {text}
+      </Button>
+      {reason && (
+        <span id={id} className="sr">
+          {reason}
+        </span>
+      )}
+    </>
+  );
+}
+
+/**
+ * The destination picker: place an epic at any global position, across
+ * projects and past the page, by keyboard. It lists the whole global order
+ * (100 positions at a time). After a refused move it shows the current order
+ * and keeps the choice, so the owner retries from the current revision.
+ */
+function MoveDialog({
+  kind,
+  epic,
+  busy,
+  notice,
+  onClose,
+  onSubmit,
+}: {
+  kind: MoveKind;
+  epic: RoadmapRow | RoadmapCandidate;
+  busy: boolean;
+  notice: string | null;
+  onClose: () => void;
+  onSubmit: (choice: string, order: { id: string; rank: number }[]) => Promise<void>;
+}) {
+  const [choice, setChoice] = useState('');
+  const selectId = useId();
+  const order = useInfiniteQuery({
+    queryKey: pickerKey,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      apiClient['roadmap.get']({
+        query: {
+          project: 'all',
+          limit: ROADMAP_PAGE_MAX,
+          candidate_limit: 1,
+          ...(pageParam ? { cursor: pageParam } : {}),
+        },
+      }),
+    getNextPageParam: (last) => last.ranked.next_cursor ?? undefined,
+  });
+  const all = useMemo(() => (order.data?.pages ?? []).flatMap((p) => p.ranked.rows), [order.data]);
+  const total = order.data?.pages[0]?.ranked.total ?? 0;
+  const title = kind === 'reorder' ? `Move ${epic.id}` : `Add ${epic.id} to the roadmap`;
+  const selfRank = kind === 'reorder' ? (epic as RoadmapRow).rank : null;
+  const anchor = choice ? anchorFor(kind, epic.id, choice, all) : null;
+  return (
+    <Dialog
+      title={title}
+      onClose={onClose}
+      footer={
+        <>
+          <DialogCancel onClick={onClose}>Cancel</DialogCancel>
+          <Button
+            variant="primary"
+            data-roadmap-submit=""
+            aria-disabled={!anchor || busy ? true : undefined}
+            onClick={() => {
+              if (anchor && !busy) void onSubmit(choice, all);
+            }}
+          >
+            {kind === 'reorder' ? 'Move here' : 'Add here'}
+          </Button>
+        </>
+      }
+    >
+      <p className="muted rm-dlg-lede">
+        {epic.id} · {epic.title}
+        {selfRank !== null
+          ? ` · now at global position ${selfRank}`
+          : ' · Inbox, not on the roadmap'}
+      </p>
+      {notice && (
+        <Callout tone="warn" role="status">
+          <span data-roadmap-picker-notice="">{notice}</span>
+        </Callout>
+      )}
+      {order.isError ? (
+        <ErrorState error={order.error} onRetry={() => void order.refetch()} />
+      ) : (
+        <div className="field">
+          <label htmlFor={selectId}>Global position (all projects)</label>
+          <select
+            id={selectId}
+            value={choice}
+            onChange={(e) => setChoice(e.target.value)}
+            data-roadmap-destination=""
+          >
+            <option value="" disabled>
+              {order.isPending ? 'Loading the order…' : 'Choose a position'}
+            </option>
+            {all.map((o) => (
+              <option key={o.id} value={o.id} disabled={o.id === epic.id}>
+                {o.id === epic.id
+                  ? `${o.rank} · ${o.id} (its current position)`
+                  : `${o.rank} · take ${o.id}’s place · ${o.title}`}
+              </option>
+            ))}
+            {kind === 'promote' && !order.isPending && !order.hasNextPage && (
+              <option value={END}>{`${total + 1} · the end of the roadmap`}</option>
+            )}
+          </select>
+          {order.hasNextPage && (
+            <Button
+              size="sm"
+              onClick={() => void order.fetchNextPage()}
+              aria-disabled={order.isFetchingNextPage || undefined}
+            >
+              Show more positions ({all.length} of {total} loaded)
+            </Button>
+          )}
+        </div>
+      )}
+    </Dialog>
+  );
+}
