@@ -447,7 +447,10 @@ export function assertEpicPlanningReady(w: WriteContext, epic: ItemRow): void {
 }
 
 /** The last Planning-to-Ready transition freezes what the owner approved. */
-function completedPlanningSteps(db: Db, epic: string): EpicPlanningStep[] | null {
+function completedPlanningSteps(
+  db: Db,
+  epic: string,
+): { steps: EpicPlanningStep[]; readiness: EpicReadinessResult } | null {
   const ready = db.sqlite
     .prepare(
       `SELECT seq FROM events WHERE item_id = ? AND type = 'item.status_changed'
@@ -495,18 +498,32 @@ function completedPlanningSteps(db: Db, epic: string): EpicPlanningStep[] | null
     `${version('spec.md')}; clarified at Ready`,
     `${version('plan.md')}; approved at Ready`,
     `${pass.length} shaped ticket${pass.length === 1 ? '' : 's'} at Ready`,
-    `Passed by ${first.label} · ${first.run_id ?? 'run unavailable'} · ${first.created_at} · ${pass.map((ticket) => `${ticket.item_id} v${ticket.item_version}`).join(', ')}`,
+    `Passed by ${first.label} · ${first.run_id ?? 'run unavailable'} · ${new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short' }).format(new Date(first.created_at))} · ${pass.length} ticket version${pass.length === 1 ? '' : 's'} checked`,
   ];
-  return (Object.entries(PLANNING_TITLES) as [EpicPlanningStep['key'], string][]).map(
-    ([key, title], index) => ({
-      key,
-      title,
-      state: 'done',
-      evidence: evidence[index]!,
-      reason: null,
-      by: null,
-    }),
-  );
+  return {
+    steps: (Object.entries(PLANNING_TITLES) as [EpicPlanningStep['key'], string][]).map(
+      ([key, title], index) => ({
+        key,
+        title,
+        state: 'done',
+        evidence: evidence[index]!,
+        reason: null,
+        by: null,
+      }),
+    ),
+    readiness: {
+      result: 'pass',
+      label: first.label,
+      at: first.created_at,
+      tickets: pass.map((ticket) => ({
+        id: ticket.item_id,
+        version: ticket.item_version,
+        current:
+          passSeq.seq! > lastShapeChange(db, ticket.item_id) &&
+          crossEpicTicketLinksForTicket(db, ticket.item_id).length === 0,
+      })),
+    },
+  };
 }
 
 /** `epic_planning` on an epic's item detail; undefined for any other item or a canceled epic. */
@@ -537,14 +554,13 @@ export function epicPlanningOf(db: Db, row: ItemRow): EpicPlanning | undefined {
         : 'unplanned';
   const approval = planningApprovalFacts(db, row.id);
   const legacyBridge = !approval.has_rows && usesLegacyPlanningBridge(db, row.id);
-  const steps =
-    (!plannable && completedPlanningSteps(db, row.id)) ||
-    planningStepsOf(db, row, approval, legacyBridge, !legacyBridge);
+  const completed = !PLANNABLE.has(row.status) ? completedPlanningSteps(db, row.id) : null;
+  const steps = completed?.steps ?? planningStepsOf(db, row, approval, legacyBridge, !legacyBridge);
   return {
     state,
     request,
     can_request: plannable && !lead && !waits,
-    readiness: latestReadiness(db, row.id),
+    readiness: completed?.readiness ?? latestReadiness(db, row.id),
     steps,
     tickets: { ready: counts.ready, total: counts.total },
   };

@@ -156,9 +156,32 @@ describe('DKT-188 fixed epic planning', () => {
     ]);
     const verification = planning(epic).steps[3]!;
     expect(verification.evidence).toContain(verifier);
-    expect(verification.evidence).toContain(checked.at);
-    expect(verification.evidence).toContain(`${ticket} v${checked.tickets[0]!.version}`);
+    expect(verification.evidence).toContain(
+      new Intl.DateTimeFormat('en-US', {
+        timeZone: 'UTC',
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        second: '2-digit',
+        timeZoneName: 'short',
+      }).format(new Date(checked.at)),
+    );
+    expect(verification.evidence).toContain('1 ticket version checked');
+    expect(verification.evidence).not.toContain(`${ticket} v${checked.tickets[0]!.version}`);
+    expect(planning(epic).readiness!.tickets[0]).toMatchObject({
+      id: ticket,
+      version: checked.tickets[0]!.version,
+      current: false,
+    });
     expect(planning(epic).steps[1]!.evidence).toContain('plan.md v1');
+
+    // A move back to Planning must restore live currency even if archived.
+    sql()
+      .prepare("UPDATE items SET status = 'planning', archived_at = ? WHERE id = ?")
+      .run(new Date().toISOString(), epic);
+    expect(planning(epic).steps[3]!.state).toBe('blocked');
   });
 
   it('uses substantive ticket changes, and ignores a relates reason, in epic Verification', async () => {

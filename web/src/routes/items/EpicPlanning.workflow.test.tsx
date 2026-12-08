@@ -161,7 +161,10 @@ describe('epic Planning workflow', () => {
         result: 'pass',
         label: 'verifier',
         at: '2026-12-07T22:43:00.000Z',
-        tickets: [{ id: 'TST-6', version: 4, current: false }],
+        tickets: [
+          { id: 'TST-6', version: 4, current: false },
+          { id: 'TST-7', version: 5, current: false },
+        ],
       };
       data.epic_planning!.steps = [
         { ...steps[0]!, state: 'done', evidence: 'spec.md v2; clarified at Ready' },
@@ -171,7 +174,7 @@ describe('epic Planning workflow', () => {
           ...steps[3]!,
           state: 'done',
           evidence:
-            'Passed by verifier · run_ready · 2026-12-07T22:43:00.000Z · TST-6 v4, TST-7 v5',
+            'Passed by verifier · run_ready · Dec 7, 2026, 10:43:00 PM UTC · 2 ticket versions checked',
         },
       ] as NonNullable<ItemDetailResponse['epic_planning']>['steps'];
       data.planning_set = {
@@ -188,9 +191,12 @@ describe('epic Planning workflow', () => {
     expect(screen.queryByRole('button', { name: 'Approve set' })).toBeNull();
     expect(screen.getByText(/spec\.md.*dv_spec1/)).toBeTruthy();
     const recorded = screen.getByText('Recorded planning steps').nextElementSibling!;
-    expect(recorded.querySelectorAll('li')).toHaveLength(4);
+    expect(recorded.querySelectorAll(':scope > li')).toHaveLength(4);
     expect(recorded.textContent).toContain(
-      'Done: Verify · Passed by verifier · run_ready · 2026-12-07T22:43:00.000Z · TST-6 v4, TST-7 v5',
+      'Done: Verify · Passed by verifier · run_ready · Dec 7, 2026, 10:43:00 PM UTC · 2 ticket versions checked',
     );
+    expect(screen.getByText('Ticket versions (2)')).toBeTruthy();
+    expect(recorded.textContent).toContain('TST-6 v4');
+    expect(recorded.textContent).toContain('TST-7 v5');
   });
 });
