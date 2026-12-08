@@ -140,8 +140,27 @@ export function knownDelta(
  * (DKT-301; BUILD_SPEC §5.65). The roadmap is one global order, so a reorder
  * written under another project renumbers this project's ranks without an event
  * of its own; the revision (one primary-key read) makes the old token stale.
+ *
+ * A blocker that lives in another project is the same kind of outside change: its
+ * status moves under that project's events, yet it can unblock a ranked epic here
+ * and change `next_to_start`. So the token also carries `.b<newest event of those
+ * blockers>`, left off while the project has none. It is compared for equality only,
+ * so a link that goes away (the number falls or vanishes) still reads as changed.
  */
-const REVISION_SUFFIX = /^(.*)\.r(0|[1-9]\d*)$/;
+const REVISION_SUFFIX = /^(.*)\.r(0|[1-9]\d*)(?:\.b(0|[1-9]\d*))?$/;
+
+/**
+ * The newest event on any item in another project that blocks one of this project's
+ * ranked epics, or 0. One indexed read per such blocker (`links_to`, `events_item`);
+ * bounded by the project's roadmap entries, never by events.
+ */
+const OUTSIDE_BLOCKER_SEQ_SQL = `SELECT coalesce(max(
+    (SELECT coalesce(max(e.seq), 0) FROM events e WHERE e.item_id = l.from_id)
+  ), 0) AS seq
+  FROM roadmap_entries re
+  JOIN items epic ON epic.id = re.epic_id AND epic.project_key = ?
+  JOIN links l INDEXED BY links_to ON l.to_id = re.epic_id AND l.type = 'blocks'
+  JOIN items blocker ON blocker.id = l.from_id AND blocker.project_key != ?`;
 
 export function digestKnown(r: ReadContext, project: string, known?: string): KnownState {
   const exists = r.db.sqlite
@@ -161,11 +180,19 @@ export function digestKnown(r: ReadContext, project: string, known?: string): Kn
     r.db.sqlite.prepare('SELECT revision FROM roadmap_revision WHERE id = 1').get() as
       { revision: number } | undefined
   )?.revision;
-  const token = `${tokenFor(project, version, latest)}.r${revision ?? 0}`;
+  const outside = (
+    r.db.sqlite.prepare(OUTSIDE_BLOCKER_SEQ_SQL).get(project, project) as { seq: number }
+  ).seq;
+  const token = `${tokenFor(project, version, latest)}.r${revision ?? 0}${
+    outside > 0 ? `.b${outside}` : ''
+  }`;
   if (known === undefined) return { kind: 'full', token };
   // A token without the suffix (from before the roadmap) can't prove the ranks are current.
   const suffixed = REVISION_SUFFIX.exec(known);
-  const sameRevision = suffixed !== null && Number(suffixed[2]) === (revision ?? 0);
+  const sameRevision =
+    suffixed !== null &&
+    Number(suffixed[2]) === (revision ?? 0) &&
+    Number(suffixed[3] ?? 0) === outside;
   const parsed = parseKnown(
     suffixed ? suffixed[1]! : known,
     project,

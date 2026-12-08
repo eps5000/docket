@@ -56,13 +56,17 @@ type ProducerState = RoadmapRow['producer'];
 
 // ---- Cursors ----
 
-/** `r.<revision>.<last rank>` and `c.<revision>.<created_at>.<id>`, base64url JSON. */
-type Cursor = ['r', number, number] | ['c', number, string, string];
+/**
+ * `['r', revision, last rank, project]` and `['c', revision, created_at, id, project]`,
+ * base64url JSON. The project is the filter the page was read under: a cursor cut under
+ * one filter would skip or repeat rows under another.
+ */
+type Cursor = ['r', number, number, string] | ['c', number, string, string, string];
 
 const encode = (cursor: Cursor): string =>
   Buffer.from(JSON.stringify(cursor)).toString('base64url');
 
-function decode(raw: string, kind: Cursor[0], field: string): Cursor {
+function decode(raw: string, kind: Cursor[0], field: string, project: string): Cursor {
   const bad = () =>
     new ToolError('validation', `${field} isn't a roadmap cursor; start again without it.`, {
       details: { field },
@@ -75,10 +79,19 @@ function decode(raw: string, kind: Cursor[0], field: string): Cursor {
   }
   if (!Array.isArray(value) || value[0] !== kind || !Number.isInteger(value[1])) throw bad();
   if (kind === 'r') {
-    if (value.length !== 3 || !Number.isInteger(value[2]) || (value[2] as number) < 0) throw bad();
-  } else if (value.length !== 4 || typeof value[2] !== 'string' || typeof value[3] !== 'string') {
+    if (value.length !== 4 || !Number.isInteger(value[2]) || (value[2] as number) < 0) throw bad();
+  } else if (value.length !== 5 || typeof value[2] !== 'string' || typeof value[3] !== 'string') {
     throw bad();
   }
+  const scope = value[value.length - 1];
+  if (typeof scope !== 'string') throw bad();
+  // Review X2: refuse a cursor read under another filter, never resume it silently.
+  if (scope !== project)
+    throw new ToolError(
+      'validation',
+      `${field} was issued for project ${scope}, not ${project}; start again without it.`,
+      { details: { field, cursor_project: scope, project } },
+    );
   return value as Cursor;
 }
 
@@ -281,7 +294,8 @@ function rowsOf(
       },
       progress: progress.get(e.id)!,
       producer: producers.get(e.id) ?? { state: 'none' },
-      paused: pauses.has(e.project_key),
+      // The one pause fact the selector uses: a project pause or an owner status pin.
+      paused: pauses.has(e.project_key) || e.status_pin !== null,
       held: e.status_pin !== null,
       unknown: state ? [] : ['workflow_state'],
     };
@@ -391,11 +405,25 @@ function candidatePage(
       status: 'inbox',
       rank: null,
     })),
-    next_cursor: more && last ? encode(['c', revision, last.created_at, last.id]) : null,
+    next_cursor: more && last ? encode(['c', revision, last.created_at, last.id, project]) : null,
   };
 }
 
 // ---- The read ----
+
+/**
+ * Review X3: a filter naming no live project is `not_found`, never an authoritative
+ * empty roadmap. The route and the service call this; Needs You and the digest pass a
+ * scope they already resolved and keep their own answers.
+ */
+export function requireRoadmapProject(db: Db, project: string): void {
+  if (project === 'all') return;
+  const row = db.sqlite
+    .prepare('SELECT 1 FROM projects WHERE key = ? AND deleted_at IS NULL')
+    .get(project);
+  if (!row)
+    throw new ToolError('not_found', `No project ${project}. Check the key with list_projects.`);
+}
 
 /**
  * `GET /api/roadmap`: the ranked page, the candidates page and the suggestion,
@@ -405,16 +433,16 @@ function candidatePage(
 export function readRoadmap(r: ReadContext, query: RoadmapQuery, config?: Config): RoadmapRead {
   const db = r.db;
   const revision = revisionOf(db);
-  const rankedCursor = query.cursor ? decode(query.cursor, 'r', 'cursor') : null;
+  const project = query.project;
+  const rankedCursor = query.cursor ? decode(query.cursor, 'r', 'cursor', project) : null;
   const candidateCursor = query.candidate_cursor
-    ? decode(query.candidate_cursor, 'c', 'candidate_cursor')
+    ? decode(query.candidate_cursor, 'c', 'candidate_cursor', project)
     : null;
   if (rankedCursor) checkRevision(rankedCursor, revision);
   if (candidateCursor) checkRevision(candidateCursor, revision);
 
   const index = new BlockIndex(db);
   const pauses = projectPauses(db);
-  const project = query.project;
 
   const total = (
     db.sqlite
@@ -439,7 +467,8 @@ export function readRoadmap(r: ReadContext, query: RoadmapQuery, config?: Config
     ranked: {
       total,
       rows: rowsOf(r, config, page, index, pauses),
-      next_cursor: fetched.length > query.limit && last ? encode(['r', revision, last.rank]) : null,
+      next_cursor:
+        fetched.length > query.limit && last ? encode(['r', revision, last.rank, project]) : null,
     },
     candidates: candidatePage(
       db,

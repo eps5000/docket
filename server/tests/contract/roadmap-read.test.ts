@@ -209,6 +209,22 @@ describe('global ranked read (FR-004)', () => {
     expect(row('GF-2').producer).toEqual({ state: 'recorded', label: 'gf-producer' });
   });
 
+  it('shows an owner status pin as paused, with the project pause and the hold (review X1)', async () => {
+    const paused = await ok();
+    const row = (body: J, id: string) => body.ranked.rows.find((r: J) => r.id === id);
+    // DKT-1 is the frozen "paused" epic: the owner pinned its status. The row says what the
+    // selector used, so a reader never sees `paused: false` beside a skipped epic.
+    expect(row(paused, 'DKT-1')).toMatchObject({ paused: true, held: true });
+    for (const id of ['GF-1', 'DKT-2', 'GF-2', 'DKT-3', 'GF-3'])
+      expect(row(paused, id), id).toMatchObject({ paused: false, held: false });
+    sql()
+      .prepare(
+        'UPDATE items SET status_pin = NULL, status_pin_at = NULL, status_pin_by = NULL WHERE id = ?',
+      )
+      .run('DKT-1');
+    expect(row(await ok(), 'DKT-1')).toMatchObject({ paused: false, held: false });
+  });
+
   it('lists the one unranked Inbox candidate with no rank and a null cursor', async () => {
     const body = await ok();
     expect(body.candidates).toEqual({
@@ -240,6 +256,17 @@ describe('global ranked read (FR-004)', () => {
     expect(dkt.ranked.rows.map((r: J) => r.rank)).toEqual([1, 3, 5]);
     expect(dkt.candidates).toMatchObject({ total: 0, rows: [] });
     expect(dkt.next_to_start).toEqual(F.expected_next_global);
+  });
+
+  it('says not_found for a project that does not exist, never an empty roadmap (review X3)', async () => {
+    const res = await get('?project=ZZ');
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('not_found');
+    // An existing project with nothing ranked is still an explicit, empty 200.
+    insertProject(s.runtime.db, 'ZZ');
+    const empty = await ok('?project=ZZ');
+    expect(empty.ranked).toMatchObject({ total: 0, rows: [] });
+    expect(empty.next_to_start).toBeNull();
   });
 
   it('is a plain read: no write, no event, no revision change', async () => {
@@ -400,6 +427,57 @@ describe('independent bounded cursors (FR-004)', () => {
     );
     expect(stale.status).toBe(409);
     expect(stale.body.error.code).toBe('conflict');
+  });
+
+  it('refuses a ranked cursor reused under another project filter, both ways (review X2)', async () => {
+    const q = (project: string, cursor: string) =>
+      `?${project ? `project=${project}&` : ''}limit=1&cursor=${encodeURIComponent(cursor)}`;
+    const global = (await ok('?limit=1')).ranked.next_cursor as string;
+    const gf = (await ok('?project=GF&limit=1')).ranked.next_cursor as string;
+    const dkt = (await ok('?project=DKT&limit=1')).ranked.next_cursor as string;
+    for (const [project, cursor] of [
+      ['GF', global],
+      ['DKT', global],
+      ['', gf],
+      ['DKT', gf],
+      ['GF', dkt],
+    ] as const) {
+      const res = await get(q(project, cursor));
+      expect(res.status, `${project || 'all'}`).toBe(400);
+      expect(res.body.error).toMatchObject({ code: 'validation', details: { field: 'cursor' } });
+    }
+    // The same filter still resumes, keeping global ranks.
+    const next = await ok(q('GF', gf));
+    expect(ids(next.ranked.rows)).toEqual(['GF-2']);
+    expect(next.ranked.rows.map((r: J) => r.rank)).toEqual([4]);
+  });
+
+  it('refuses a candidates cursor reused under another project filter, both ways (review X2)', async () => {
+    createEpic(s.runtime.write, 'GF-5', { status: 'inbox' });
+    createEpic(s.runtime.write, 'DKT-4', { status: 'inbox' });
+    createEpic(s.runtime.write, 'DKT-5', { status: 'inbox' });
+    const q = (project: string, cursor: string) =>
+      `?${project ? `project=${project}&` : ''}candidate_limit=1&candidate_cursor=${encodeURIComponent(cursor)}`;
+    const global = (await ok('?candidate_limit=1')).candidates.next_cursor as string;
+    const gf = (await ok('?project=GF&candidate_limit=1')).candidates.next_cursor as string;
+    const dkt = (await ok('?project=DKT&candidate_limit=1')).candidates.next_cursor as string;
+    for (const [project, cursor] of [
+      ['GF', global],
+      ['DKT', global],
+      ['', gf],
+      ['DKT', gf],
+      ['GF', dkt],
+    ] as const) {
+      const res = await get(q(project, cursor));
+      expect(res.status, `${project || 'all'}`).toBe(400);
+      expect(res.body.error).toMatchObject({
+        code: 'validation',
+        details: { field: 'candidate_cursor' },
+      });
+    }
+    // The same filter still resumes.
+    const next = await ok(q('DKT', dkt));
+    expect(ids(next.candidates.rows)).toEqual(['DKT-5']);
   });
 
   it('is read-only for rank: query parameters cannot set order', async () => {

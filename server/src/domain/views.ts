@@ -34,7 +34,7 @@ import { COMPAT_SURFACES, resultMode } from './compat.js';
 import { readdirSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pageWorkflowStates } from './workflow/page-states.js';
-import { readRoadmap } from './roadmap-read.js';
+import { readRoadmap, requireRoadmapProject } from './roadmap-read.js';
 import { planningApprovalFacts } from './workflow/planning-approval.js';
 import {
   END_REASON_LABELS,
@@ -2187,6 +2187,7 @@ export function createViewsService(
     },
 
     roadmap(r, input) {
+      requireRoadmapProject(r.db, input.project);
       return readRoadmap(r, input, deps.config);
     },
 

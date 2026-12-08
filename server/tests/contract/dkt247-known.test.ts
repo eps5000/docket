@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { manualStatusMove } from '../../src/domain/workflow/transitions.js';
 import { STATE_SEQS_SQL, stateToken } from '../../src/domain/workflow/token.js';
 import { insertProject } from '../helpers.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
@@ -375,6 +376,80 @@ describe('DKT-301 digest known token follows the roadmap', () => {
     expect(gfAfter.next_to_start).toEqual({ id: 'GF-3', rank: 5, reason: 'needs a producer' });
     // The new token is current again.
     expect((await digestOf('DKT', dktAfter.token)).unchanged).toBe(true);
+  });
+
+  it('does not answer unchanged when a blocker in another project changes the suggestion (review)', async () => {
+    // GF-4 (an Inbox epic in GF) blocks DKT-3, so DKT has no eligible epic: DKT-1 is pinned,
+    // DKT-2 waits on the owner, DKT-3 is blocked. The link and every event below belong to
+    // GF or to nobody, so DKT's own project events and the roadmap revision never move.
+    h.server.runtime.db.sqlite
+      .prepare(
+        `INSERT INTO links (id, from_id, to_id, type, satisfied_when, created_by, version, created_at, updated_at)
+         VALUES ('lnk_x', 'GF-4', 'DKT-3', 'blocks', 'done', 'owner', 1, ?, ?)`,
+      )
+      .run(T0, T0);
+    const needsYouNext = async (scope: string) =>
+      (
+        (await (await h.server.request(`/api/needs-you?scope=${scope}`)).json()) as {
+          next_to_start?: unknown;
+        }
+      ).next_to_start;
+    const first = await digestOf('DKT');
+    expect(first.next_to_start).toBeNull();
+    expect(await needsYouNext('DKT')).toBeNull();
+    expect((await digestOf('DKT', first.token)).unchanged).toBe(true);
+
+    const eventsOf = (key: string) =>
+      (
+        h.server.runtime.db.sqlite
+          .prepare('SELECT coalesce(max(seq), 0) AS n FROM events WHERE project_key = ?')
+          .get(key) as { n: number }
+      ).n;
+    const dktSeq = eventsOf('DKT');
+    const revision = (
+      h.server.runtime.db.sqlite
+        .prepare('SELECT revision FROM roadmap_revision WHERE id = 1')
+        .get() as {
+        revision: number;
+      }
+    ).revision;
+    h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'fixture.move', args: { id: 'GF-4' } },
+      (w) => {
+        const inverse = manualStatusMove(w, 'GF-4', 'done');
+        w.event({
+          type: 'item.status_changed',
+          item_id: 'GF-4',
+          project_key: 'GF',
+          summary: 'GF-4 moved to done',
+          inverse: [inverse],
+        });
+      },
+    );
+    expect(eventsOf('DKT')).toBe(dktSeq);
+    expect(
+      (
+        h.server.runtime.db.sqlite
+          .prepare('SELECT revision FROM roadmap_revision WHERE id = 1')
+          .get() as {
+          revision: number;
+        }
+      ).revision,
+    ).toBe(revision);
+
+    const after = await digestOf('DKT', first.token);
+    expect(after.unchanged).not.toBe(true);
+    expect(after.known_rejected).toBeUndefined();
+    expect(after.token).not.toBe(first.token);
+    expect(after.next_to_start).toEqual({ id: 'DKT-3', rank: 5, reason: 'needs a producer' });
+    // Digest and Needs You agree, and the new token is current again.
+    expect(await needsYouNext('DKT')).toEqual(after.next_to_start);
+    expect((await digestOf('DKT', after.token)).unchanged).toBe(true);
+    // The token stays valid across the link going away, and does not read as a rejection.
+    h.server.runtime.db.sqlite.prepare("DELETE FROM links WHERE id = 'lnk_x'").run();
+    const unlinked = await digestOf('DKT', after.token);
+    expect(unlinked.known_rejected).toBeUndefined();
+    expect(unlinked.unchanged).not.toBe(true);
   });
 
   it('cannot prove a token from before the revision suffix unchanged, and rejects nothing', async () => {
