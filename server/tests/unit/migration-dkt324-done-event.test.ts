@@ -16,9 +16,8 @@ it('backfills only current Done items with a latest Done event, preserving exist
     const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
       entries: { idx: number; tag: string }[];
     };
-    journal.entries = journal.entries.filter(
-      (entry) => entry.tag !== '0057_dkt324_done_event_time',
-    );
+    // A pre-DKT-324 database cannot include this migration or any later one.
+    journal.entries = journal.entries.filter((entry) => entry.idx < 57);
     for (const entry of journal.entries)
       copyFileSync(join(source, `${entry.tag}.sql`), join(folder, `${entry.tag}.sql`));
     writeFileSync(join(folder, 'meta', '_journal.json'), JSON.stringify(journal));

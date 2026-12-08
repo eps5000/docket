@@ -2,8 +2,8 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 /**
- * On-demand performance check at scale (tasks.md T143; SC-013):
- * `pnpm --filter @docket/server perf`. Not part of `pnpm test` or CI.
+ * Performance check at scale (tasks.md T143; SC-013):
+ * `pnpm --filter @docket/server perf`. The owner-view test also runs in CI.
  */
 export default defineConfig({
   resolve: {

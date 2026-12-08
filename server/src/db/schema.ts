@@ -2119,6 +2119,7 @@ export const events = sqliteTable(
   (t) => [
     index('events_mutation').on(t.mutation_id),
     index('events_item').on(t.item_id, t.seq),
+    index('events_item_at').on(t.item_id, sql`${t.at} DESC`),
     index('events_item_type_seq').on(t.item_id, t.type, t.seq),
     index('events_done_at')
       .on(t.at, t.seq)

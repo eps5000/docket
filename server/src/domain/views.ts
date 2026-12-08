@@ -2270,10 +2270,13 @@ export function createViewsService(
         const ids = summaries.map((i) => i.id);
         for (const e of r.db.sqlite
           .prepare(
-            `SELECT item_id, max(at) AS at FROM events WHERE item_id IN ${placeholders(ids.length)} AND ${workEventSql('events')} GROUP BY item_id`,
+            `SELECT wanted.value AS item_id,
+                    (SELECT e.at FROM events e WHERE e.item_id = wanted.value
+                       AND ${workEventSql('e')} ORDER BY e.at DESC LIMIT 1) AS at
+             FROM json_each(?) AS wanted`,
           )
-          .all(...ids) as { item_id: string; at: string }[]) {
-          lastActivity.set(e.item_id, e.at);
+          .all(JSON.stringify(ids)) as { item_id: string; at: string | null }[]) {
+          if (e.at) lastActivity.set(e.item_id, e.at);
         }
       }
       const parked = leadParkedOf(s.db, summaries, s.now, s.index);
@@ -2285,6 +2288,7 @@ export function createViewsService(
       const producers = producersByItem(r.db);
       // Decision 57: an open blocker is Queued, Blocked or Held, by the one classification.
       const kinds = waitKindsOf(r.db, s.now, s.index, deps.config);
+      kinds.reader.primeLeads([...s.items.keys()]);
       // Decision 48: Ready, split into what can start and what waits, and on what.
       const ready = readyStates(
         r.db,
