@@ -15,10 +15,53 @@
  * and TanStack Query, as the owner moves between views). Both must be
  * under 1 s, until the view's own content is on screen.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { unlock } from './fixtures/unlock';
 
 const BUDGET_MS = 1_000;
+/** The Roadmap is timed with this many committed epics, built from the data set's Inbox epics. */
+const ROADMAP_RANKED = 60;
+
+interface RoadmapRead {
+  revision: number;
+  ranked: { total: number };
+  candidates: { rows: { id: string }[] };
+}
+
+/**
+ * The generated data set has Inbox epics and no committed ones (it writes rows
+ * directly), so the Roadmap is first given a committed list through the owner's
+ * own route: the first ROADMAP_RANKED candidates are promoted, then the read
+ * itself is sampled. Idempotent: it tops up to the count, never past it.
+ */
+async function ensureRoadmap(context: BrowserContext): Promise<string[]> {
+  const api = context.request;
+  const boot = await api.get('/api/bootstrap');
+  const cookie = boot.headers()['x-docket-csrf-cookie'] ?? 'docket_csrf';
+  const csrf = (await context.cookies()).find((c) => c.name === cookie)?.value ?? '';
+  const read = async (): Promise<RoadmapRead> =>
+    (await (await api.get('/api/roadmap?limit=1&candidate_limit=100')).json()) as RoadmapRead;
+  let now = await read();
+  const need = ROADMAP_RANKED - now.ranked.total;
+  for (const c of now.candidates.rows.slice(0, Math.max(0, need))) {
+    const res = await api.post('/api/roadmap/promote', {
+      headers: { 'X-Docket-CSRF': csrf, Origin: new URL(boot.url()).origin },
+      data: { expected_revision: now.revision, epic_id: c.id },
+    });
+    expect(res.status(), await res.text()).toBe(200);
+    now = { ...now, revision: ((await res.json()) as { revision: number }).revision };
+  }
+  const samples: string[] = [];
+  for (const query of ['', '?limit=100', '?project=PXA']) {
+    const t = Date.now();
+    const res = await api.get(`/api/roadmap${query}`);
+    expect(res.status()).toBe(200);
+    samples.push(`GET /api/roadmap${query}: ${Date.now() - t} ms`);
+  }
+  const total = (await read()).ranked.total;
+  samples.push(`committed epics: ${total}`);
+  return samples;
+}
 
 test.describe('owner views at scale (T143)', () => {
   test.skip(!process.env.DOCKET_E2E_PERF, 'Set DOCKET_E2E_PERF=1 against the scale data set.');
@@ -65,6 +108,15 @@ test.describe('owner views at scale (T143)', () => {
       ready: (p) => expect(p.getByRole('heading', { level: 1 })).toBeVisible(),
     },
     {
+      // DKT-302: the global order (BUILD_SPEC §5.65) with committed epics and Inbox candidates.
+      name: 'Roadmap (60 committed, candidates)',
+      path: '/roadmap',
+      ready: async (p) => {
+        await expect(p.getByRole('heading', { level: 2, name: /^Committed · \d+/ })).toBeVisible();
+        await expect(p.locator('[data-roadmap-row]').first()).toBeVisible();
+      },
+    },
+    {
       name: 'Agents',
       path: '/agents',
       ready: (p) => expect(p.getByRole('heading', { level: 1 })).toBeVisible(),
@@ -81,6 +133,8 @@ test.describe('owner views at scale (T143)', () => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await context.addInitScript(() => localStorage.setItem('docket.notifications', 'off'));
     await unlock(context);
+    const samples = await ensureRoadmap(context);
+    console.log(['Roadmap fixture and query samples:', ...samples].join('\n'));
     const rows: string[] = ['| View | Cold load ms | In-app switch ms |', '|---|---|---|'];
     const slow: string[] = [];
     // Warm the browser's cache of the bundle once, as a returning owner has it.

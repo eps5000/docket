@@ -12,7 +12,10 @@
   color: var(--ink);
 }
 .tl .rm-row:has(> .rm-handle[data-dragging='true']) {
-  opacity: 0.55;
+  /* Marked, not faded: the carried row's text keeps its full contrast. */
+  outline: 2px dashed var(--line-2);
+  outline-offset: -2px;
+  background: var(--panel-2);
 }
 
 /* While a drag is on, the page doesn't select text and the pointer says it is carrying something. */

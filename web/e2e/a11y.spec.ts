@@ -125,6 +125,17 @@ const ROUTES: { name: string; path: string; ready: (p: Page) => Locator }[] = [
     path: '/help/run-states',
     ready: (p) => p.getByRole('region', { name: 'Related' }),
   },
+  // DKT-302: the Roadmap, with nothing committed and one Inbox candidate (the seed's), and filtered.
+  {
+    name: 'Roadmap',
+    path: '/roadmap',
+    ready: (p) => p.getByRole('heading', { level: 2, name: /^Committed/ }),
+  },
+  {
+    name: 'Roadmap, filtered to one project',
+    path: '/roadmap?project=STR',
+    ready: (p) => p.getByRole('heading', { level: 2, name: /^Candidates/ }),
+  },
   { name: 'Not found', path: '/no-such-page', ready: (p) => p.getByRole('heading', { level: 1 }) },
 ];
 
@@ -171,6 +182,58 @@ test.describe('axe on every route, both themes (T142)', () => {
     expect(await card.evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
     expect(await card.evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe('dashed');
     await expectAxeClean(page, 'archived cards', { include: '[data-layout="board"]' });
+  });
+});
+
+/**
+ * Give the Roadmap rows to show (DKT-302): the sample seed has none committed. Two
+ * projects' epics are put in Planning through the owner routes, in order.
+ */
+async function seedRoadmapRows(page: Page): Promise<void> {
+  const boot = await page.request.get('/api/bootstrap');
+  const cookie = boot.headers()['x-docket-csrf-cookie'] ?? 'docket_csrf';
+  const csrf = (await page.context().cookies()).find((c) => c.name === cookie)?.value ?? '';
+  const headers = { 'X-Docket-CSRF': csrf, Origin: new URL(boot.url()).origin };
+  for (const [project, title] of [
+    ['RCP', 'Roadmap row one'],
+    ['STR', 'Roadmap row two'],
+    ['RCP', 'Roadmap row three'],
+  ] as const) {
+    const made = await page.request.post('/api/items', {
+      headers,
+      data: { project, type: 'Epic', title },
+    });
+    expect(made.status(), await made.text()).toBe(200);
+    const { item } = (await made.json()) as { item: { id: string; version: number } };
+    const moved = await page.request.patch(`/api/items/${item.id}`, {
+      headers,
+      data: { expected_version: item.version, status: 'planning' },
+    });
+    expect(moved.status(), await moved.text()).toBe(200);
+  }
+}
+
+test.describe('the Roadmap with rows: axe in both themes, at three widths (DKT-302)', () => {
+  test('rows, the destination picker and narrow windows', async ({ page }) => {
+    await page.goto('/roadmap');
+    await expect(page.getByRole('heading', { level: 2, name: /^Committed/ })).toBeVisible();
+    await seedRoadmapRows(page);
+    await page.goto('/roadmap');
+    await expect(page.locator('[data-roadmap-row]').first()).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await expectAxeClean(page, 'Roadmap with rows');
+    await page
+      .getByRole('button', { name: /^Move to/ })
+      .first()
+      .click();
+    await expect(page.getByRole('group', { name: /^Move / })).toBeVisible();
+    await expectAxeClean(page, 'Roadmap with the destination picker open');
+    await page.keyboard.press('Escape');
+    for (const width of [700, 375]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(page.locator('[data-roadmap-row]').first()).toBeVisible();
+      await expectAxeClean(page, `Roadmap at ${width} px`);
+    }
   });
 });
 

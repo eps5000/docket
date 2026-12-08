@@ -57,6 +57,8 @@ export const VIEWPORTS = [
 export const SCREENS = [
   ['Overview', '/'],
   // Decision 43: the list behind a number, on whatever the instance holds.
+  // DKT-292: the Roadmap (read-only here: the sweep never drags or moves a row).
+  ['Roadmap', '/roadmap'],
   ['Overview list', '/overview/in_flight'],
   // Decision 48: the daily brief.
   ['Daily brief', '/brief'],

@@ -138,7 +138,31 @@ async function currentOrder(): Promise<string[]> {
 
 // ---- The page ----
 
+/** Put the fixture's four epics back in their order, as any earlier test may have moved them. */
+async function restoreOrder(): Promise<void> {
+  const want = [F.a, F.b, F.c, F.d];
+  const o = await ownerApi();
+  try {
+    const move = async (epic_id: string, anchor: { before_id: string } | { after_id: string }) =>
+      o.send('post', '/api/roadmap/reorder', {
+        expected_revision: (await readRoadmap(o)).revision,
+        epic_id,
+        ...anchor,
+      });
+    const now = await order(o);
+    if (now.join() === want.join()) return;
+    if (now[0] !== want[0]) await move(want[0]!, { before_id: now[0]! });
+    for (const [i, id] of want.entries()) {
+      if (i > 0) await move(id, { after_id: want[i - 1]! });
+    }
+    expect(await order(o)).toEqual(want);
+  } finally {
+    await o.dispose();
+  }
+}
+
 test.beforeEach(async ({ page }) => {
+  if (F.a) await restoreOrder();
   await unlock(page.context());
   await page.context().addInitScript(() => localStorage.setItem('docket.notifications', 'off'));
 });
@@ -147,12 +171,30 @@ const rowOf = (page: Page, id: string) => page.locator(`[data-roadmap-row="${id}
 const candOf = (page: Page, id: string) => page.locator(`[data-roadmap-candidate="${id}"]`);
 const handleOf = (row: Locator, id: string) => row.getByRole('button', { name: `Drag ${id}` });
 const live = (page: Page) => page.locator('[data-roadmap-live]');
-const undo = (page: Page) => page.getByRole('button', { name: 'Undo' });
+const undo = (page: Page) => page.getByRole('button', { name: 'Undo' }).last();
 const shownOrder = (page: Page) =>
   page
     .locator('[data-roadmap-row]')
     .evaluateAll((els) => els.map((e) => e.getAttribute('data-roadmap-row')));
 const rankText = (page: Page, id: string) => rowOf(page, id).locator('[data-roadmap-rank]');
+
+/**
+ * The page follows live updates, so it rarely holds a stale revision for long. To meet the race the
+ * owner can lose by a moment, the next write goes out naming the revision before the current one;
+ * the server answers it for what it is, a real 409.
+ */
+async function staleOnce(page: Page): Promise<void> {
+  await page.route(
+    '**/api/roadmap/reorder',
+    async (route) => {
+      const body = route.request().postDataJSON() as { expected_revision: number };
+      await route.continue({
+        postData: JSON.stringify({ ...body, expected_revision: body.expected_revision - 1 }),
+      });
+    },
+    { times: 1 },
+  );
+}
 
 async function openRoadmap(page: Page, query = ''): Promise<void> {
   await page.goto(`/roadmap${query}`);
@@ -383,16 +425,16 @@ test.describe('Roadmap journeys', () => {
     const row = rowOf(page, F.b);
     await row.getByRole('button', { name: new RegExp(`^Move earlier ${F.b}`) }).focus();
     await page.keyboard.press('Enter');
-    await expect(live(page)).toHaveText(`${F.b} moved to global position 2.`);
+    await expect(live(page)).toHaveText(`${F.b} moved to global position 1.`);
     await expect(rowOf(page, F.b)).toBeFocused();
     await expect(undo(page)).toBeVisible();
     await rowOf(page, F.b)
       .getByRole('button', { name: new RegExp(`^Move later ${F.b}`) })
       .click();
-    await expect(live(page)).toHaveText(`${F.b} moved to global position 3.`);
+    await expect(live(page)).toHaveText(`${F.b} moved to global position 2.`);
     await expect(rowOf(page, F.b)).toBeFocused();
     await undo(page).click();
-    await expect(live(page)).toContainText(`Undone. ${F.b} is back at global position`);
+    await expect(live(page)).toHaveText(`Undone. ${F.b} is back at global position 1.`);
     // disabled-explanation: the first row can't move earlier, and says why.
     const first = (await shownOrder(page))[0]!;
     const earlier = rowOf(page, first).getByRole('button', { name: new RegExp(`^Move earlier`) });
@@ -428,7 +470,7 @@ test.describe('Roadmap journeys', () => {
     expect(await currentOrder()).toEqual(start);
 
     // Add to roadmap… for a candidate, with the keyboard only.
-    await openRoadmap(page);
+    await openRoadmap(page, '?project=all');
     await candOf(page, F.cand2)
       .getByRole('button', { name: /^Add to roadmap/ })
       .focus();
@@ -459,6 +501,7 @@ test.describe('Roadmap journeys', () => {
     await select.selectOption(`after:${F.c}`);
     const start = await currentOrder();
     const theirs = await elsewhereMoves(F.d, start[0]!);
+    await staleOnce(page);
     await picker.getByRole('button', { name: 'Move here' }).click();
     await expect(live(page)).toHaveText(
       'The order changed. Review the current list and try again.',
@@ -551,6 +594,7 @@ test.describe('Roadmap journeys', () => {
       .getByRole('button', { name: /^Move earlier/ })
       .focus();
     await elsewhereMoves(F.d, (await currentOrder())[0]!);
+    await staleOnce(page);
     await page.keyboard.press('Enter');
     await expect(live(page)).toHaveText(
       'The order changed. Review the current list and try again.',

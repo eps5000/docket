@@ -40,6 +40,7 @@ const SCREENS: [string, string][] = [
   ['Label page', '/labels/RCP/ui-refresh'],
   ['Agents', '/agents'],
   ['Settings', '/settings'],
+  ['Roadmap', '/roadmap'],
 ];
 
 /** The stress project's screens (B35), opened in its scope. */
@@ -217,4 +218,63 @@ test.describe('1024×900 (T144)', () => {
       expect(flat, 'progress fills with no height').toBe(0);
     });
   }
+});
+
+/**
+ * Give the Roadmap rows to show (DKT-302): the sample seed has none committed. Two
+ * projects' epics are put in Planning through the owner routes, in order.
+ */
+async function seedRoadmapRows(page: Page): Promise<void> {
+  const boot = await page.request.get('/api/bootstrap');
+  const cookie = boot.headers()['x-docket-csrf-cookie'] ?? 'docket_csrf';
+  const csrf = (await page.context().cookies()).find((c) => c.name === cookie)?.value ?? '';
+  const headers = { 'X-Docket-CSRF': csrf, Origin: new URL(boot.url()).origin };
+  for (const [project, title] of [
+    ['RCP', 'Roadmap row one'],
+    ['STR', 'Roadmap row two'],
+    ['RCP', 'Roadmap row three'],
+  ] as const) {
+    const made = await page.request.post('/api/items', {
+      headers,
+      data: { project, type: 'Epic', title },
+    });
+    expect(made.status(), await made.text()).toBe(200);
+    const { item } = (await made.json()) as { item: { id: string; version: number } };
+    const moved = await page.request.patch(`/api/items/${item.id}`, {
+      headers,
+      data: { expected_version: item.version, status: 'planning' },
+    });
+    expect(moved.status(), await moved.text()).toBe(200);
+  }
+}
+
+test.describe('Roadmap with rows (DKT-302)', () => {
+  test('1024, 700 and 375 wide: no sideways scroll; 1440×900 fits in both themes', async ({
+    page,
+  }, testInfo) => {
+    await page.goto('/roadmap');
+    await expect(page.getByRole('heading', { level: 2, name: /^Committed/ })).toBeVisible();
+    await seedRoadmapRows(page);
+    for (const width of [1024, 700, 375]) {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, '/roadmap');
+      await expect(page.locator('[data-roadmap-row]').first()).toBeVisible();
+      await expectNoSpill(page);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, '/roadmap');
+    await expect(page.locator('[data-roadmap-row]').first()).toBeVisible();
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.evaluate((t) => (document.body.dataset.theme = t), theme);
+      await expectNoSpill(page);
+      for (const row of await page.locator('[data-roadmap-row]').all()) {
+        await expect(row).toBeInViewport();
+      }
+      await testInfo.attach(`roadmap-1440x900-${theme}.png`, {
+        body: await page.screenshot(),
+        contentType: 'image/png',
+      });
+    }
+  });
 });
