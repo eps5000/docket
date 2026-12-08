@@ -64,14 +64,14 @@ const PATCH_FIELDS = [
 export const patchItemBody = input({
   expected_version: expectedVersion,
   priority: prioritySchema.optional(),
-  status: z.enum(['planning', 'ready']).optional(),
+  status: z.enum(['planning', 'ready', 'done']).optional(),
   title: text(TEXT_LIMITS.title).optional(),
   description_md: longText(TEXT_LIMITS.markdown).optional(),
   outcome_md: longText(TEXT_LIMITS.markdown).optional(),
   acceptance: z.array(text(TEXT_LIMITS.step)).optional(),
   /**
-   * Decision 36 (BUILD_SPEC §5.21 Ready gate): moving an item that hasn't
-   * declared its shared changes to Ready needs a reason, recorded in Activity.
+   * Owner reason for an undeclared shared-change move to Ready (decision 36)
+   * or a Bug regression override at Ready or Done (DKT-328), recorded in Activity.
    */
   override_reason: text(LIMITS.shared_decision_note).optional(),
   /**
@@ -116,11 +116,11 @@ export const patchItemBody = input({
       message: 'Approving known gaps goes with status ready.',
     });
   }
-  if (v.override_reason !== undefined && v.status !== 'ready') {
+  if (v.override_reason !== undefined && v.status !== 'ready' && v.status !== 'done') {
     ctx.addIssue({
       code: 'custom',
       path: ['override_reason'],
-      message: 'An override reason goes with status ready.',
+      message: 'An override reason goes with status ready or done.',
     });
   }
   if (!PATCH_FIELDS.some((f) => v[f] !== undefined)) {

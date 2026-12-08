@@ -485,23 +485,33 @@ describe('DKT-260 planning writer', () => {
         );
     }
     const tickets: string[] = [];
-    for (const type of ['Implementation', 'Bug', 'Implementation'])
-      tickets.push(
-        (
-          expectOk(
-            await h.call('create_item', {
-              project: 'RCP',
-              type,
-              title: `${type} child`,
-              status: 'planning',
-              epic,
-              outcome_md: 'A build outcome.',
-              acceptance: ['The outcome is proven.'],
-              shared: 'none',
-            }),
-          ).structured.item as { id: string }
-        ).id,
-      );
+    for (const type of ['Implementation', 'Bug', 'Implementation']) {
+      const ticket = (
+        expectOk(
+          await h.call('create_item', {
+            project: 'RCP',
+            type,
+            title: `${type} child`,
+            status: 'planning',
+            epic,
+            outcome_md: 'A build outcome.',
+            acceptance:
+              type === 'Bug'
+                ? ['The outcome is proven.', 'Regression test: planning-bug.test.ts']
+                : ['The outcome is proven.'],
+            shared: 'none',
+          }),
+        ).structured.item as { id: string }
+      ).id;
+      tickets.push(ticket);
+      if (type === 'Bug')
+        expectOk(
+          await h.call('set_checks', {
+            id: ticket,
+            checks: [{ text: 'Regression test: planning-bug.test.ts' }],
+          }),
+        );
+    }
     const early = await h.call('claim_lead', { id: tickets[0], agent_label: 'early' }, h.b);
     expect(early.isError).toBe(true);
     expect(early.structuredContent).toMatchObject({ code: 'epic_not_ready' });

@@ -692,6 +692,7 @@ export const EVENT_TYPES = [
   'item.created',
   'item.updated',
   'item.status_changed',
+  'item.regression_override',
   'item.archived',
   'item.unarchived',
   // Decision 48 (B61): a ticket was split; recorded on the original

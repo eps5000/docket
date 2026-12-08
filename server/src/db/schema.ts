@@ -282,6 +282,8 @@ export const items = sqliteTable(
     description_md: text('description_md').notNull().default(''),
     outcome_md: text('outcome_md').notNull().default(''),
     status: text('status', { enum: STATUSES }).notNull(),
+    /** DKT-328: pre-Ready Bugs and new Bugs require regression evidence; older in-flight Bugs are grandfathered. */
+    regression_gate: integer('regression_gate', { mode: 'boolean' }).notNull().default(false),
     status_pin: text('status_pin', { enum: STATUSES }),
     status_pin_at: text('status_pin_at'),
     status_pin_by: text('status_pin_by'),

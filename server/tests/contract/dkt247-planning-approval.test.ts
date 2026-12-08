@@ -159,22 +159,31 @@ async function verifiedPlanningEpic(
   const { id, runId } = prepared;
   const tickets: string[] = [];
   for (const type of ['Implementation', 'Bug']) {
-    tickets.push(
-      (
-        expectOk(
-          await h.call('create_item', {
-            project: 'RCP',
-            epic: id,
-            type,
-            title: `${type} planning child`,
-            status: 'planning',
-            outcome_md: 'Deliver a bounded result.',
-            acceptance: ['The result is proven.'],
-            shared: 'none',
-          }),
-        ).structured.item as { id: string }
-      ).id,
-    );
+    const ticket = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          epic: id,
+          type,
+          title: `${type} planning child`,
+          status: 'planning',
+          outcome_md: 'Deliver a bounded result.',
+          acceptance:
+            type === 'Bug'
+              ? ['The result is proven.', 'Regression test: planning-bug.test.ts']
+              : ['The result is proven.'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    tickets.push(ticket);
+    if (type === 'Bug')
+      expectOk(
+        await h.call('set_checks', {
+          id: ticket,
+          checks: [{ text: 'Regression test: planning-bug.test.ts' }],
+        }),
+      );
   }
   await beforePass?.(id, runId);
   const verifier = expectOk(
@@ -465,23 +474,33 @@ describe('DKT-304 legacy planning verification exit', () => {
       });
     }
     const tickets: string[] = [];
-    for (const type of ['Implementation', 'Bug'])
-      tickets.push(
-        (
-          expectOk(
-            await h.call('create_item', {
-              project: 'RCP',
-              epic: id,
-              type,
-              title: `Legacy ${type} child`,
-              status: 'planning',
-              outcome_md: 'Deliver the approved scope.',
-              acceptance: ['The result is proven.'],
-              shared: 'none',
-            }),
-          ).structured.item as { id: string }
-        ).id,
-      );
+    for (const type of ['Implementation', 'Bug']) {
+      const ticket = (
+        expectOk(
+          await h.call('create_item', {
+            project: 'RCP',
+            epic: id,
+            type,
+            title: `Legacy ${type} child`,
+            status: 'planning',
+            outcome_md: 'Deliver the approved scope.',
+            acceptance:
+              type === 'Bug'
+                ? ['The result is proven.', 'Regression test: legacy-bug.test.ts']
+                : ['The result is proven.'],
+            shared: 'none',
+          }),
+        ).structured.item as { id: string }
+      ).id;
+      tickets.push(ticket);
+      if (type === 'Bug')
+        expectOk(
+          await h.call('set_checks', {
+            id: ticket,
+            checks: [{ text: 'Regression test: legacy-bug.test.ts' }],
+          }),
+        );
+    }
     expect(
       db.prepare('SELECT count(*) AS n FROM planning_approvals WHERE epic_id = ?').get(id),
     ).toEqual({ n: 0 });

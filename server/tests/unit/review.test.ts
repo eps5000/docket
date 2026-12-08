@@ -483,7 +483,7 @@ describe('decision outcomes', () => {
     expect(item.checklist!.work[0]!.from_review).toEqual({ round: 1, hr_item_id: hr[0]!.id });
   });
 
-  it('changes into a bug: a Bug in Ready with the parent project, epic and priority, a 70-character title and a relates link', () => {
+  it('changes into a bug: a Bug in Planning with the parent project, epic and priority, a 70-character title and a relates link', () => {
     const { t, hr } = handedOff(TWO, { epic: 'RCP-1', priority: 1 });
     const note =
       'Keyboard works, but after a reload the planner jumps back to the current week, every single time.';
@@ -505,7 +505,7 @@ describe('decision outcomes', () => {
     }>('SELECT * FROM items WHERE id = ?', bugId);
     expect(bug).toMatchObject({
       type: 'Bug',
-      status: 'ready',
+      status: 'planning',
       project_key: 'RCP',
       epic_id: 'RCP-1',
       priority: 1,

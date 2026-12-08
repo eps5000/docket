@@ -5,6 +5,7 @@ const WORK_EVENT: Record<EventType, boolean> = {
   'item.created': true,
   'item.updated': true,
   'item.status_changed': true,
+  'item.regression_override': true,
   'item.archived': true,
   'item.unarchived': true,
   'item.split': true,

@@ -601,6 +601,31 @@ describe('DKT-267 Release writer', () => {
     expect(sql().prepare('SELECT midflight_reason FROM items WHERE id = ?').get(bug)).toEqual({
       midflight_reason: 'defect',
     });
+    expect(status(bug)).toBe('planning');
+    const bugVersion = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(bug) as { version: number }
+    ).version;
+    expectOk(
+      await h.call('update_item', {
+        id: bug,
+        expected_version: bugVersion,
+        outcome_md: 'Restore the broken release journey.',
+        acceptance: [
+          'The journey works after the fix.',
+          'Regression test: release-journey.test.ts',
+        ],
+      }),
+    );
+    expectOk(await h.call('declare_shared_changes', { id: bug, none: true }));
+    expectOk(
+      await h.call('set_checks', {
+        id: bug,
+        checks: [{ text: 'Regression test: release-journey.test.ts' }],
+      }),
+    );
+    h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
+      h.server.runtime.services.items.setStatus(w, { id: bug, status: 'ready' }),
+    );
     expect(state(bug)).toMatchObject({
       status: 'ready',
       substatus: 'claimable',
