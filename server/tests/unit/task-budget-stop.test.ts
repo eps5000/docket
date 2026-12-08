@@ -131,8 +131,13 @@ function task(
   return { contract, document };
 }
 
-function claimTask(document: string, session = 'task-session-1', orchestrator?: typeof orcaRef) {
-  const actor = d.agent('codex', { session_id: session });
+function claimTask(
+  document: string,
+  session = 'task-session-1',
+  orchestrator?: typeof orcaRef,
+  client = 'codex',
+) {
+  const actor = d.agent(client, { session_id: session });
   const input = {
     id: 'RCP-17',
     agent_label: 'task-worker',
@@ -322,6 +327,68 @@ describe('exact task stop and producer handoff', () => {
     );
   });
 
+  it('stops from a real Claude collector turn with a separate MCP session', async () => {
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.usage.setSettings(w, { enabled: true, coordinator_folders: [] }),
+    );
+    expect((await usagePass()).status).toBe(200);
+    const { document } = task();
+    const { runId } = claimTask(document, 'mcp-claude-session', undefined, 'claude-code');
+    const root = mkdtempSync(join(tmpdir(), 'dkt-322-claude-'));
+    try {
+      const claude = join(root, 'claude');
+      mkdirSync(claude);
+      const logSession = '66fa439c-b509-4634-aad8-82019ea6d4e5';
+      writeFileSync(
+        join(claude, 'session.jsonl'),
+        `${JSON.stringify({
+          timestamp: d.clock.now().toISOString(),
+          sessionId: logSession,
+          cwd: path,
+          message: {
+            id: 'msg_claude_budget_1',
+            model: 'claude-sonnet-4-5',
+            usage: { input_tokens: 150, cache_read_input_tokens: 0, output_tokens: 0 },
+          },
+        })}\n`,
+      );
+      const { collect } = await import(
+        /* @vite-ignore */ pathToFileURL(
+          join(process.cwd(), '..', 'tools', 'docket-sync', 'sources', 'usage.mjs'),
+        ).href
+      );
+      const collected = await collect(
+        { state: null, settings: { enabled: true, workspaces: [path] } },
+        {
+          roots: { codex: join(root, 'codex'), claude },
+          now: Date.now(),
+          limits: { maxBytes: 4096, maxMs: 1000, maxRecords: 10, maxFiles: 10 },
+        },
+      );
+      expect(collected.records).toHaveLength(1);
+      expect(collected.records[0]).toMatchObject({
+        client: 'claude-code',
+        session_id: logSession,
+        fresh_input: 150,
+      });
+      expect(logSession).not.toBe('mcp-claude-session');
+      const response = await d.server.request('/api/sync/usage', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          records: collected.records,
+          run: { ok: true, interval_ms: 300_000, coverage_complete: true, backlog_files: 0 },
+        }),
+      });
+      expect(response.status).toBe(200);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+    expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
+      'finished',
+    );
+  });
+
   it('does not inspect an untouched over-budget run on an empty pass', async () => {
     const { document } = task();
     const { runId } = claimTask(document);
@@ -465,6 +532,32 @@ describe('exact task stop and producer handoff', () => {
       );
     },
   );
+
+  it('reevaluates a pinned over-budget task after the owner clears its pin', async () => {
+    const { document } = task();
+    const { runId } = claimTask(document);
+    attributedSample(runId);
+    d.sql
+      .prepare(
+        "UPDATE items SET status_pin = 'progress', status_pin_by = 'owner' WHERE id = 'RCP-17'",
+      )
+      .run();
+    expect((await usagePass()).status).toBe(200);
+    expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
+      'open',
+    );
+    expect(
+      d.row<{ state: string; reason: string }>(
+        'SELECT state, reason FROM usage_budget_pending WHERE run_id = ?',
+        runId,
+      ),
+    ).toEqual({ state: 'released', reason: 'owner_pin' });
+    d.write(OWNER_ACTOR, (w, s) => s.items.clearStatusPin(w, { id: 'RCP-17' }));
+    expect((await usagePass()).status).toBe(200);
+    expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
+      'finished',
+    );
+  });
 
   it('stops an over-budget task child while its ordinary ticket lead stays open', async () => {
     const { document } = task();
