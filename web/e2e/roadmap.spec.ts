@@ -472,7 +472,7 @@ const MATRIX: Record<string, string> = {
   'fit-1440': 'layout.spec.ts: Roadmap fits 1440x900 with 20 projects, both themes',
   'scale-render': 'perf-scale.spec.ts: /roadmap cold and in-app on 20/5,000/100,000',
   'scale-rank-1001':
-    'web/src/routes/roadmap/roadmap.test.tsx: scale-rank-1001 (pages to 1001, moves, Undo)',
+    'roadmap.test.tsx: scale-rank-1001 and scale-conflict-undo; real server: rank 1001 conflict, retry and Undo follow the restored rank',
   'browser-replay': 'this file: every frozen journey replays the same fixture in the browser',
   'owner-only': 'real server: owner gestures, conflict, Undo and owner-only refusals',
   'stale-refusal': 'real server: owner gestures, conflict, Undo and owner-only refusals',
@@ -1411,4 +1411,117 @@ test('real server: owner gestures, conflict, Undo and owner-only refusals @prote
   agent,
 }) => {
   await realJourney(page, agent);
+});
+
+// scale-conflict-undo on the real server: rank 1001, past the 100 rows the picker loads. Another
+// owner moves it to 1000, the owner's move to 1 is refused and retried, then Undo: the page names,
+// shows and focuses the rank the server restores, never the one the dialog opened with.
+test('real server: rank 1001 conflict, retry and Undo follow the restored rank @protected', async ({
+  page,
+  agent,
+}) => {
+  test.setTimeout(600_000);
+  await unlock(page.context());
+  await page.context().addInitScript(() => localStorage.setItem('docket.notifications', 'off'));
+  const api = page.context().request;
+  /** The whole global order, 100 rows a page. */
+  const order = async () => {
+    const ids: string[] = [];
+    let cursor = '';
+    for (;;) {
+      const r = await api.get(
+        `/api/roadmap?project=all&limit=100&candidate_limit=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+      );
+      expect(r.status(), await r.text()).toBe(200);
+      const body = (await r.json()) as {
+        ranked: { rows: { id: string }[]; next_cursor: string | null };
+      };
+      ids.push(...body.ranked.rows.map((row) => row.id));
+      if (!body.ranked.next_cursor) return ids;
+      cursor = body.ranked.next_cursor;
+    }
+  };
+  // Committed epics an agent creates until the order holds 1,003 (agents create, never rank).
+  const started = Date.now();
+  const have = (await order()).length;
+  for (let i = have; i < 1003; i += 20) {
+    const batch = Array.from({ length: Math.min(20, 1003 - i) }, (_, k) =>
+      agent.call('create_item', {
+        project: 'RCP',
+        type: 'Epic',
+        title: `Roadmap scale epic ${i + k + 1}`,
+        status: 'planning',
+      }),
+    );
+    for (const r of await Promise.all(batch)) expect(r.isError, r.text).toBe(false);
+  }
+  const before = await order();
+  expect(before.length).toBeGreaterThanOrEqual(1003);
+  console.log(`rank-1001 setup: ${before.length - have} epics in ${Date.now() - started} ms`);
+  const target = before[1000]!;
+  const boot = await api.get('/api/bootstrap');
+  const csrfName = boot.headers()['x-docket-csrf-cookie'] ?? 'docket_csrf';
+  const csrf = (await page.context().cookies()).find((k) => k.name === csrfName)?.value ?? '';
+
+  // The live stream is held back, so the other owner's write lands unseen, as in a real race.
+  await page.route(/\/api\/stream/, (route) => route.abort());
+  await open(page, '/roadmap?per_page=100');
+  const next = page.getByRole('button', { name: 'Next committed page' });
+  for (let p = 1; p <= 10; p++) {
+    await next.click();
+    await expect(page.locator('[data-roadmap-row]').first()).toHaveAttribute(
+      'data-rank',
+      String(p * 100 + 1),
+    );
+  }
+  await expect(rowOf(page, target)).toHaveAttribute('data-rank', '1001');
+  const moveTarget = rowOf(page, target).getByRole('button', { name: 'Move to…' });
+  await moveTarget.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: `Move ${target}` });
+  await expect(dialog).toContainText('now at global position 1001');
+  const select = dialog.getByLabel('Global position (all projects)');
+  await expect(select.locator(`option[value="${before[0]}"]`)).toHaveCount(1);
+  await expect(select.locator(`option[value="${target}"]`)).toHaveCount(0);
+  await select.selectOption(before[0]!);
+
+  // Another owner moves it from 1001 to 1000.
+  const rev = (
+    (await (await api.get('/api/roadmap?project=all&limit=1&candidate_limit=1')).json()) as {
+      revision: number;
+    }
+  ).revision;
+  const race = await api.post('/api/roadmap/reorder', {
+    data: { expected_revision: rev, epic_id: target, before_id: before[999] },
+    headers: { 'x-docket-csrf': csrf, origin: baseURL },
+  });
+  expect(race.status(), await race.text()).toBe(200);
+
+  const moveHere = dialog.getByRole('button', { name: 'Move here' });
+  await moveHere.focus();
+  await page.keyboard.press('Enter');
+  await expect(dialog.locator('[data-roadmap-picker-notice]')).toHaveText(
+    'The order changed. Review the current list and try again.',
+  );
+  await expect(dialog).toContainText('now at global position 1000');
+  await expect(select).toHaveValue(before[0]!);
+  await moveHere.focus();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeHidden();
+  await expect(live(page)).toHaveText(`${target} moved to global position 1.`);
+  // Undo while its toast is up (6 s); the server's order is checked after.
+  await toastUndo(page).click();
+  await expect(live(page)).toHaveText(`Undone. ${target} is back at global position 1000.`);
+  expect((await order()).indexOf(target)).toBe(999);
+  // The page that shows rank 1000, and focus back on its Move to…, not the page body. Reaching
+  // that page walks 900 rows of cursors after the write, so these allow for it.
+  const settled = { timeout: 20_000 };
+  await expect(rowOf(page, target)).toHaveAttribute('data-rank', '1000', settled);
+  await expect(page.locator('[data-roadmap-row]').first()).toHaveAttribute(
+    'data-rank',
+    '901',
+    settled,
+  );
+  await expect(rowOf(page, target).getByRole('button', { name: 'Move to…' })).toBeFocused(settled);
+  expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
 });

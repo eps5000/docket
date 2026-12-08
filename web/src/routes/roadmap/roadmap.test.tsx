@@ -111,6 +111,8 @@ function baseState(): State {
 let state: State;
 let requests: { method: string; path: string; body?: Record<string, unknown> }[];
 let nextMutation = 1;
+/** A refused write that names only the current revision, not the order. */
+let conflictOmitsOrder = false;
 
 const projectOf = (id: string) => id.slice(0, id.lastIndexOf('-'));
 
@@ -224,7 +226,9 @@ function write(kind: 'reorder' | 'promote', body: Record<string, unknown>): Resp
   };
   if (b.expected_revision !== state.revision) {
     return err(409, 'conflict', 'The roadmap changed since you read it.', {
-      current: { revision: state.revision, order: state.order },
+      current: conflictOmitsOrder
+        ? { revision: state.revision }
+        : { revision: state.revision, order: state.order },
     });
   }
   if (kind === 'promote' && !state.candidates.includes(b.epic_id)) {
@@ -285,6 +289,7 @@ beforeEach(() => {
   state = baseState();
   requests = [];
   nextMutation = 1;
+  conflictOmitsOrder = false;
   sessionStorage.clear();
   localStorage.clear();
   toasts.reset();
@@ -830,6 +835,70 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
     await act(async () => toasts.snapshot().at(-1)!.onUndo!());
     await waitFor(() => expect(live()).toBe(`Undone. ${target} is back at global position 1001.`));
     await waitFor(() => expect(rowEl(target).getAttribute('data-rank')).toBe('1001'));
+  }, 60_000);
+
+  /**
+   * Rank 1001 of 1,005, beyond the 100 rows the picker loads: another owner
+   * moves it to 1000, the owner's move to 1 is refused and retried, then Undo.
+   */
+  async function scaleConflictUndo(orderOnConflict = true) {
+    const user = userEvent.setup();
+    const ids = Array.from(
+      { length: 1005 },
+      (_, i) => `PX${String.fromCharCode(65 + (i % 20))}-${i + 1}`,
+    );
+    state = { ...baseState(), order: ids, candidates: [], next: null };
+    for (const id of ids) state.epics[id] = epic(id);
+    renderAt('/roadmap?per_page=100');
+    await waitFor(() => expect(rankedIds()).toHaveLength(100));
+    for (let p = 0; p < 10; p++) {
+      await user.click(screen.getByRole('button', { name: 'Next committed page' }));
+      await waitFor(() => expect(ranks()[0]).toBe(String(p * 100 + 101)));
+    }
+    const target = ids[1000]!;
+    await user.click(control(target, 'Move to…'));
+    const dialog = await screen.findByRole('dialog', { name: `Move ${target}` });
+    const select = within(dialog).getByLabelText('Global position (all projects)');
+    await waitFor(() => expect(within(select).getAllByRole('option').length).toBeGreaterThan(100));
+    await user.selectOptions(select, ids[0]!);
+    // Another owner moves it from 1001 to 1000, beyond the 100 rows the picker has loaded.
+    state.order = place(state.order, { epic_id: target, before_id: ids[999] });
+    state.revision += 1;
+    await user.click(within(dialog).getByRole('button', { name: 'Move here' }));
+    await waitFor(() =>
+      expect(
+        within(dialog).getByText('The order changed. Review the current list and try again.'),
+      ).toBeTruthy(),
+    );
+    if (orderOnConflict) {
+      await waitFor(() => expect(dialog.textContent).toContain('now at global position 1000'));
+    }
+    // Never the rank it had when the dialog opened.
+    expect(dialog.textContent).not.toContain('now at global position 1001');
+    await user.click(within(dialog).getByRole('button', { name: 'Move here' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(live()).toBe(`${target} moved to global position 1.`));
+    await act(async () => toasts.snapshot().at(-1)!.onUndo!());
+    expect(state.order.indexOf(target)).toBe(999);
+    await waitFor(() => expect(live()).toBe(`Undone. ${target} is back at global position 1000.`));
+    await waitFor(() => expect(rowEl(target).getAttribute('data-rank')).toBe('1000'));
+    await waitFor(() => expect(document.activeElement).toBe(control(target, 'Move to…')));
+    return target;
+  }
+
+  it('scale-conflict-undo: past the picker rows, Undo after a retried move follows the rank the server restores', async () => {
+    await scaleConflictUndo();
+  }, 60_000);
+
+  it('scale-conflict-undo-located: with no order read at the move revision, Undo reads where the epic is', async () => {
+    conflictOmitsOrder = true;
+    const target = await scaleConflictUndo(false);
+    // The restored rank was read from the server: the epic's project list, 100 rows a page.
+    expect(
+      requests.some((r) =>
+        r.path.startsWith(`/api/roadmap?project=${target.slice(0, 3)}&limit=100&candidate_limit=1`),
+      ),
+    ).toBe(true);
   }, 60_000);
 });
 

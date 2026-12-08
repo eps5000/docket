@@ -27,6 +27,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import {
   NEXT_TO_START_NONE,
@@ -214,8 +215,14 @@ interface MoveRequest {
   before_id?: string;
   after_id?: string;
   focus: FocusControl;
-  /** The epic's global rank before the move; null for a candidate. */
-  fromRank: number | null;
+  /** Ranked rows the caller read, with the revision they were read at (the picker's order). */
+  seen?: { revision: number; rows: readonly { id: string; rank: number }[] };
+}
+
+/** A whole global order the server handed back, with its revision. */
+interface KnownOrder {
+  revision: number;
+  order: readonly string[];
 }
 
 /** The order before a move, from the order after it (for Undo's focus and announcement). */
@@ -224,6 +231,59 @@ function priorOrder(order: readonly string[], epic: string, fromRank: number | n
   if (fromRank === null) return rest;
   rest.splice(fromRank - 1, 0, epic);
   return rest;
+}
+
+/**
+ * An epic's global rank at `revision`, from a source read at exactly that
+ * revision: a whole order the server returned, or rows read at it. Null when
+ * none was; never a rank read at another revision.
+ */
+function rankAt(
+  epic: string,
+  revision: number,
+  known: KnownOrder | null,
+  ...reads: (
+    { revision: number | undefined; rows: readonly { id: string; rank: number }[] } | undefined
+  )[]
+): number | null {
+  if (known?.revision === revision) {
+    const i = known.order.indexOf(epic);
+    if (i >= 0) return i + 1;
+  }
+  for (const r of reads) {
+    if (r?.revision !== revision) continue;
+    const hit = r.rows.find((o) => o.id === epic);
+    if (hit) return hit.rank;
+  }
+  return null;
+}
+
+/**
+ * An epic's current global rank, read from the server: its project's ranked
+ * list, a page of up to 100 at a time. Null when it isn't ranked or the order
+ * changed while reading.
+ */
+async function locateRank(epic: string): Promise<number | null> {
+  const project = projectOf(epic);
+  let cursor: string | undefined;
+  try {
+    for (;;) {
+      const r = await apiClient['roadmap.get']({
+        query: {
+          project,
+          limit: ROADMAP_PAGE_MAX,
+          candidate_limit: 1,
+          ...(cursor ? { cursor } : {}),
+        },
+      });
+      const hit = r.ranked.rows.find((o) => o.id === epic);
+      if (hit) return hit.rank;
+      if (!r.ranked.next_cursor) return null;
+      cursor = r.ranked.next_cursor;
+    }
+  } catch {
+    return null;
+  }
 }
 
 /** The offset of the page that shows `epic`, in a lane filtered to `project`. */
@@ -291,17 +351,25 @@ export function Roadmap() {
   const [picker, setPicker] = useState<{
     kind: MoveKind;
     epic: RoadmapRow | RoadmapCandidate;
+    /** The revision the epic's row was read at. */
+    revision: number | undefined;
   } | null>(null);
   const [pickerNotice, setPickerNotice] = useState<string | null>(null);
-  const focusNext = useRef<{ id: string; control: FocusControl; lane: RoadmapLane } | null>(null);
+  const focusNext = useRef<{
+    id: string;
+    control: FocusControl;
+    lane: RoadmapLane;
+    /** When focus was asked for: a ranked row is only given up on after a read since then. */
+    since: number;
+  } | null>(null);
   const [focusTick, setFocusTick] = useState(0);
   /**
-   * Ask for focus on a row's control once its lane has settled. A candidate
-   * that isn't on the settled page falls back to the Candidates heading.
+   * Ask for focus on a row's control once its lane has settled. A row that
+   * isn't on the settled page falls back to its list's heading.
    */
   const wantFocus = useCallback(
     (id: string, control: FocusControl, lane: RoadmapLane = 'ranked') => {
-      focusNext.current = { id, control, lane };
+      focusNext.current = { id, control, lane, since: Date.now() };
       setFocusTick((t) => t + 1);
     },
     [],
@@ -310,9 +378,15 @@ export function Roadmap() {
   const revision = ranked.data?.read.revision;
   const rows = useMemo(() => ranked.data?.read.ranked.rows ?? [], [ranked.data]);
   const visibleIds = useMemo(() => rows.map((r) => r.id), [rows]);
+  /**
+   * The latest whole order the server returned (a move's result, or a refused
+   * move's `current`): the authority for an epic's rank at that revision,
+   * however few of its rows the page or the picker has loaded.
+   */
+  const [known, setKnown] = useState<KnownOrder | null>(null);
 
   // Keep focus on the moved row (or the row a refused move named) once it is on screen.
-  const rankedSettling = ranked.isFetching;
+  const rankedSettling = ranked.isFetching || ranked.isPlaceholderData;
   const candidatesSettling = candidates.isFetching;
   useEffect(() => {
     const want = focusNext.current;
@@ -322,11 +396,21 @@ export function Roadmap() {
     const row = document.querySelector<HTMLElement>(
       cand ? `[data-roadmap-candidate="${want.id}"]` : `[data-roadmap-row="${want.id}"]`,
     );
-    if (!row && !cand) return;
+    // Not on the page yet: wait for a ranked read made after the request before giving up on it.
+    if (!row && !cand && ranked.dataUpdatedAt < want.since) return;
     const control = row?.querySelector<HTMLElement>(`[data-control="${want.control}"]`);
-    (control ?? row ?? document.getElementById('rm-cand-h'))?.focus();
+    // A row not on the settled page: its list's heading, never the page body.
+    (control ?? row ?? document.getElementById(cand ? 'rm-cand-h' : 'rm-ranked-h'))?.focus();
     focusNext.current = null;
-  }, [ranked.data, candidates.data, rankedSettling, candidatesSettling, picker, focusTick]);
+  }, [
+    ranked.data,
+    ranked.dataUpdatedAt,
+    candidates.data,
+    rankedSettling,
+    candidatesSettling,
+    picker,
+    focusTick,
+  ]);
 
   const refresh = useCallback(async () => {
     forgetCursors();
@@ -334,22 +418,43 @@ export function Roadmap() {
   }, [queryClient]);
 
   const undo = useCallback(
-    async (result: RoadmapMutationResult, req: MoveRequest, candidatesAt: number) => {
+    async (
+      result: RoadmapMutationResult,
+      req: MoveRequest,
+      candidatesAt: number,
+      fromRank: number | null,
+    ) => {
       const ok = await undoMutation(result.mutation_id!);
       forgetCursors();
-      await queryClient.invalidateQueries({ queryKey: roadmapKey });
-      if (!ok) return;
-      const before = priorOrder(result.order, req.epic_id, req.fromRank);
-      if (req.fromRank === null) {
+      if (!ok) {
+        await queryClient.invalidateQueries({ queryKey: roadmapKey });
+        return;
+      }
+      if (req.kind === 'promote') {
+        await queryClient.invalidateQueries({ queryKey: roadmapKey });
         // Back in the candidates: show the page it was promoted from and focus its Add control.
         setOffset('candidates', candidatesAt);
         wantFocus(req.epic_id, 'add', 'candidates');
         setLive(`Undone. ${req.epic_id} is back in the candidates.`);
-      } else {
-        setOffset('ranked', offsetFor(before, req.epic_id, project, size));
-        wantFocus(req.epic_id, req.focus);
-        setLive(`Undone. ${req.epic_id} is back at global position ${req.fromRank}.`);
+        return;
       }
+      // Undo restores the order the move was made on. With no source read at that
+      // revision, ask the server where the epic is now rather than guess.
+      const rank = fromRank ?? (await locateRank(req.epic_id));
+      // Turn to the page first, so the refresh reads that page and not the one left behind.
+      flushSync(() => {
+        if (rank !== null) {
+          const before = priorOrder(result.order, req.epic_id, rank);
+          setOffset('ranked', offsetFor(before, req.epic_id, project, size));
+        }
+        wantFocus(req.epic_id, req.focus);
+        setLive(
+          rank === null
+            ? `Undone. ${req.epic_id} is back where it was.`
+            : `Undone. ${req.epic_id} is back at global position ${rank}.`,
+        );
+      });
+      await queryClient.invalidateQueries({ queryKey: roadmapKey });
     },
     [project, queryClient, setOffset, size, wantFocus],
   );
@@ -358,6 +463,11 @@ export function Roadmap() {
     async (req: MoveRequest): Promise<'done' | 'conflict' | 'failed'> => {
       if (revision === undefined || busy) return 'failed';
       const candidatesAt = candidateOffset;
+      // The rank Undo restores: the epic's rank in the order this move is checked against.
+      const fromRank =
+        req.kind === 'reorder'
+          ? rankAt(req.epic_id, revision, known, { revision, rows }, req.seen)
+          : null;
       setBusy(true);
       setNotice(null);
       const body = {
@@ -371,6 +481,7 @@ export function Roadmap() {
           req.kind === 'reorder'
             ? await apiClient['roadmap.reorder']({ body })
             : await apiClient['roadmap.promote']({ body });
+        setKnown({ revision: result.revision, order: result.order });
         if (result.unchanged) {
           const text = unchangedText(result.epic_id, result.rank);
           setLive(text);
@@ -387,18 +498,27 @@ export function Roadmap() {
             ? `${text} ${result.warnings.map((w) => `! ${w}`).join(' ')}`
             : text;
         forgetCursors();
-        setOffset('ranked', offsetFor(result.order, result.epic_id, project, size));
-        wantFocus(result.epic_id, req.focus);
+        // Turn to the page first, so the refresh reads that page and not the one left behind.
+        flushSync(() => {
+          setOffset('ranked', offsetFor(result.order, result.epic_id, project, size));
+          wantFocus(result.epic_id, req.focus);
+        });
         setLive(text);
         toasts.show(
           warned,
-          result.mutation_id ? { onUndo: () => void undo(result, req, candidatesAt) } : {},
+          result.mutation_id
+            ? { onUndo: () => void undo(result, req, candidatesAt, fromRank) }
+            : {},
         );
         await queryClient.invalidateQueries({ queryKey: roadmapKey });
         return 'done';
       } catch (err) {
         // Stale revision, or the candidate was ranked meanwhile: show the current order, keep the choice.
         const conflict = isConflict(err);
+        const current = conflict ? (err.current as Partial<KnownOrder> | undefined) : undefined;
+        if (typeof current?.revision === 'number' && Array.isArray(current.order)) {
+          setKnown({ revision: current.revision, order: current.order });
+        }
         const message = conflict
           ? ROADMAP_COPY.conflict
           : err instanceof ApiError
@@ -416,10 +536,12 @@ export function Roadmap() {
     [
       busy,
       candidateOffset,
+      known,
       project,
       queryClient,
       refresh,
       revision,
+      rows,
       setOffset,
       size,
       undo,
@@ -455,7 +577,6 @@ export function Roadmap() {
         epic_id: row.id,
         ...(dir === 'earlier' ? { before_id: id } : { after_id: id }),
         focus: dir,
-        fromRank: row.rank,
       });
     },
     [project, refresh, runMove, wantFocus],
@@ -464,14 +585,7 @@ export function Roadmap() {
   const pointer = useRoadmapPointer({
     enabled: !busy && revision !== undefined,
     visibleRanked: visibleIds,
-    onMove: (m: PointerMove) => {
-      const row = rows.find((r) => r.id === m.epic_id);
-      void runMove({
-        ...m,
-        focus: 'row',
-        fromRank: m.kind === 'reorder' ? (row?.rank ?? null) : null,
-      });
-    },
+    onMove: (m: PointerMove) => void runMove({ ...m, focus: 'row' }),
   });
 
   const read = ranked.data?.read;
@@ -525,7 +639,7 @@ export function Roadmap() {
       )}
 
       <section className="rm-lane" aria-labelledby="rm-ranked-h" data-roadmap-lane="ranked">
-        <h2 id="rm-ranked-h">
+        <h2 id="rm-ranked-h" tabIndex={-1}>
           Committed · <span data-roadmap-total="ranked">{read ? read.ranked.total : '…'}</span>
         </h2>
         <LaneBody query={ranked}>
@@ -553,7 +667,7 @@ export function Roadmap() {
                       onLater={() => void step(row, 'later', page, i)}
                       onPick={() => {
                         setPickerNotice(null);
-                        setPicker({ kind: 'reorder', epic: row });
+                        setPicker({ kind: 'reorder', epic: row, revision });
                       }}
                     />
                   ))}
@@ -626,7 +740,7 @@ export function Roadmap() {
                         onClick={() => {
                           if (busy) return;
                           setPickerNotice(null);
-                          setPicker({ kind: 'promote', epic: c });
+                          setPicker({ kind: 'promote', epic: c, revision });
                         }}
                       >
                         Add to roadmap…
@@ -656,22 +770,34 @@ export function Roadmap() {
           epic={picker.epic}
           busy={busy}
           notice={pickerNotice}
+          knownRank={
+            picker.kind === 'reorder' && revision !== undefined
+              ? rankAt(
+                  picker.epic.id,
+                  revision,
+                  known,
+                  { revision, rows },
+                  {
+                    revision: picker.revision,
+                    rows: [picker.epic as RoadmapRow],
+                  },
+                )
+              : null
+          }
           onClose={() => setPicker(null)}
-          onSubmit={async (choice, order) => {
-            // The prior rank comes from the order the anchor uses: after a refused move
-            // `picker.epic` is the row as first opened, so its rank may be stale.
-            const fromRank =
-              picker.kind === 'reorder'
-                ? (currentRank(order, picker.epic.id) ?? (picker.epic as RoadmapRow).rank)
-                : null;
+          onSubmit={async (choice, order, orderRevision) => {
             const anchor = anchorFor(picker.kind, picker.epic.id, choice, order);
             if (!anchor) return;
+            // Undo's rank comes from a source read at the revision the move is sent at
+            // (runMove), never from the row as the dialog first opened it.
             const outcome = await runMove({
               kind: picker.kind,
               epic_id: picker.epic.id,
               ...anchor,
               focus: 'move',
-              fromRank,
+              ...(orderRevision !== undefined
+                ? { seen: { revision: orderRevision, rows: order } }
+                : {}),
             });
             if (outcome === 'done') {
               setPicker(null);
@@ -1058,6 +1184,7 @@ function MoveDialog({
   epic,
   busy,
   notice,
+  knownRank,
   onClose,
   onSubmit,
 }: {
@@ -1065,8 +1192,14 @@ function MoveDialog({
   epic: RoadmapRow | RoadmapCandidate;
   busy: boolean;
   notice: string | null;
+  /** The epic's rank in the page's current order, when known beyond the rows loaded here. */
+  knownRank: number | null;
   onClose: () => void;
-  onSubmit: (choice: string, order: { id: string; rank: number }[]) => Promise<void>;
+  onSubmit: (
+    choice: string,
+    order: { id: string; rank: number }[],
+    revision: number | undefined,
+  ) => Promise<void>;
 }) {
   const [choice, setChoice] = useState('');
   const selectId = useId();
@@ -1088,8 +1221,7 @@ function MoveDialog({
   const total = order.data?.pages[0]?.ranked.total ?? 0;
   const title = kind === 'reorder' ? `Move ${epic.id}` : `Add ${epic.id} to the roadmap`;
   // After a refused move the order is re-read: say where the epic is now, not where it was.
-  const selfRank =
-    kind === 'reorder' ? (currentRank(all, epic.id) ?? (epic as RoadmapRow).rank) : null;
+  const selfRank = kind === 'reorder' ? (currentRank(all, epic.id) ?? knownRank) : null;
   const anchor = choice ? anchorFor(kind, epic.id, choice, all) : null;
   return (
     <Dialog
@@ -1103,7 +1235,7 @@ function MoveDialog({
             data-roadmap-submit=""
             aria-disabled={!anchor || busy ? true : undefined}
             onClick={() => {
-              if (anchor && !busy) void onSubmit(choice, all);
+              if (anchor && !busy) void onSubmit(choice, all, order.data?.pages[0]?.revision);
             }}
           >
             {kind === 'reorder' ? 'Move here' : 'Add here'}
@@ -1113,9 +1245,11 @@ function MoveDialog({
     >
       <p className="muted rm-dlg-lede">
         {epic.id} · {epic.title}
-        {selfRank !== null
-          ? ` · now at global position ${selfRank}`
-          : ' · Inbox, not on the roadmap'}
+        {kind === 'promote'
+          ? ' · Inbox, not on the roadmap'
+          : selfRank !== null
+            ? ` · now at global position ${selfRank}`
+            : ''}
       </p>
       {notice && (
         <Callout tone="warn" role="status">
