@@ -60,7 +60,6 @@ const planningExited = any(
   'grandfathered',
   'epic_past_planning',
   all('approval_current', 'verifier_pass_current'),
-  all('legacy_planning_engine', 'verifier_pass_current'),
 );
 
 /**
@@ -214,7 +213,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'approved',
       status: 'ready',
       phase: 'build',
-      when: all('verifier_pass_current', any('approval_current', 'legacy_planning_engine')),
+      when: all('verifier_pass_current', 'approval_current'),
       next_owner: 'implementer',
       next_action: 'Dispatch a claimable Build ticket for {id}',
     },
@@ -254,7 +253,10 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'shaping',
       status: 'planning',
       phase: 'planning',
-      when: any('owner_outcomes_confirmed', 'legacy_planning_cohort'),
+      when: any(
+        'owner_outcomes_confirmed',
+        all('legacy_planning_cohort', not('legacy_planning_engine')),
+      ),
       next_owner: { if: 'owner_question_open', then: 'owner', else: 'planner' },
       next_action: 'Resolve questions and prepare the spec, plan and prototype for {id}',
     },

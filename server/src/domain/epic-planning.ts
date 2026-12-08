@@ -219,7 +219,7 @@ export function planningStepsOf(
   const unshaped = missing.filter(({ ticket, parts }) => ticket.status === 'inbox' || parts.length);
   const undeclared = missing.filter(({ parts }) => parts.includes('shared_changes'));
   const notReady = tickets.filter((t) => t.status === 'inbox' || t.status === 'planning');
-  const approvalRequired = approval.has_rows || !legacyBridge;
+  const approvalRequired = enginePlanning || approval.has_rows || !legacyBridge;
   const approvedPlan = !approvalRequired || approval.approval_current;
   const breakdownDone = !!plan && approvedPlan && tickets.length > 0 && unshaped.length === 0;
   const readiness = latestReadiness(db, epic.id);
@@ -449,7 +449,11 @@ export function assertEpicPlanningReady(w: WriteContext, epic: ItemRow): void {
 }
 
 /** `epic_planning` on an epic's item detail; undefined for any other item or a canceled epic. */
-export function epicPlanningOf(db: Db, row: ItemRow): EpicPlanning | undefined {
+export function epicPlanningOf(
+  db: Db,
+  row: ItemRow,
+  config?: ServiceDeps['config'],
+): EpicPlanning | undefined {
   if (row.type !== 'Epic' || row.status === 'canceled') return undefined;
   const request = planningRequestOf(row);
   const plannable = PLANNABLE.has(row.status) && !row.archived_at;
@@ -476,7 +480,13 @@ export function epicPlanningOf(db: Db, row: ItemRow): EpicPlanning | undefined {
         : 'unplanned';
   const approval = planningApprovalFacts(db, row.id);
   const legacyBridge = !approval.has_rows && usesLegacyPlanningBridge(db, row.id);
-  const steps = planningStepsOf(db, row, approval, legacyBridge, !legacyBridge);
+  const steps = planningStepsOf(
+    db,
+    row,
+    approval,
+    legacyBridge,
+    !legacyBridge || !!config?.engineWrites.includes('planning'),
+  );
   return {
     state,
     request,

@@ -443,13 +443,14 @@ describe('DKT-289 planning verification exit', () => {
 });
 
 describe('DKT-304 legacy planning verification exit', () => {
-  it('readies a pre-engine approved epic and its shaped Build tickets from one current verifier pass', async () => {
+  it('does not ready a legacy-marked epic without an owner approval record', async () => {
     const id = await epic();
     const db = h.server.runtime.db.sqlite;
     db.prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)').run(id);
     const runId = await lead(id);
-    for (const name of ['spec.md', 'plan.md'])
-      expectOk(
+    const documents: { name: string; document_version_id: string }[] = [];
+    for (const name of ['spec.md', 'plan.md']) {
+      const result = expectOk(
         await h.call('put_document', {
           item_id: id,
           name,
@@ -458,6 +459,11 @@ describe('DKT-304 legacy planning verification exit', () => {
           run_id: runId,
         }),
       );
+      documents.push({
+        name,
+        document_version_id: result.structured.document_version_id as string,
+      });
+    }
     const tickets: string[] = [];
     for (const type of ['Implementation', 'Bug'])
       tickets.push(
@@ -482,6 +488,10 @@ describe('DKT-304 legacy planning verification exit', () => {
     const before = expectOk(await h.call('get_context', { id, budget: 'large' })).structured
       .context as { planning_steps: { reason: string | null }[] };
     expect(before.planning_steps[3]?.reason).not.toContain('Move these shaped tickets');
+    const page = (await (await h.server.request(`/api/items/${id}`)).json()) as {
+      epic_planning: { steps: { reason: string | null }[] };
+    };
+    expect(page.epic_planning.steps[3]?.reason).not.toContain('Move these shaped tickets');
     expect(
       personWaitNextStep(
         h.server.runtime.db,
@@ -506,16 +516,98 @@ describe('DKT-304 legacy planning verification exit', () => {
         h.b,
       ),
     );
-    expect(
+    const statuses = () =>
       db
+        .prepare(
+          'SELECT id, status FROM items WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id',
+        )
+        .all(JSON.stringify([id, ...tickets]));
+    expect(statuses()).toEqual(
+      [id, ...tickets].sort().map((ticket) => ({ id: ticket, status: 'planning' })),
+    );
+    expect(
+      db.prepare('SELECT count(*) AS n FROM planning_approvals WHERE epic_id = ?').get(id),
+    ).toEqual({ n: 0 });
+    const state = evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString(), {
+      config: h.server.runtime.config,
+    });
+    expect(state.substatus).toBe('clarify');
+    expect(state.next_action).toContain('Confirm outcomes');
+    const afterPass = expectOk(await h.call('get_context', { id, budget: 'large' })).structured
+      .context as { planning_steps: { reason: string | null }[] };
+    expect(afterPass.planning_steps[0]?.reason).toContain('confirm the outcomes');
+    expect(afterPass.planning_steps[3]?.reason).not.toContain('Move these shaped tickets');
+    const owner = await ownerApi();
+    const outcomesQuestion = await ask(
+      id,
+      runId,
+      { kind: 'confirm_outcomes', outcomes: 'Deliver the approved scope.' },
+      'Confirm outcomes',
+    );
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString(), {
+        config: h.server.runtime.config,
+      }).next_owner,
+    ).toBe('owner');
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: outcomesQuestion,
+          option: 'Confirm outcomes',
+        })
+      ).status,
+    ).toBe(200);
+    expectOk(await h.call('get_item', { id, run_id: runId }));
+    const setQuestion = await ask(
+      id,
+      runId,
+      { kind: 'approve_planning_set', documents },
+      'Approve planning set',
+    );
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: setQuestion,
+          option: 'Approve planning set',
+        })
+      ).status,
+    ).toBe(200);
+    expect(facts(id).approval_current).toBe(true);
+    expect(statuses()).toEqual(
+      [id, ...tickets].sort().map((ticket) => ({ id: ticket, status: 'planning' })),
+    );
+    expectOk(
+      await h.call(
+        'add_note',
+        {
+          id,
+          run_id: verifier,
+          text: 'Rechecked current approved plan and both Build tickets.',
+          readiness: 'pass',
+          tickets,
+        },
+        h.b,
+      ),
+    );
+    expect(statuses()).toEqual(
+      [id, ...tickets].sort().map((ticket) => ({ id: ticket, status: 'ready' })),
+    );
+  });
+
+  it('readies a legacy-marked epic with current engine approval rows from one verifier pass', async () => {
+    const { id, tickets } = await verifiedPlanningEpic(true, async (epicId) => {
+      h.server.runtime.db.sqlite
+        .prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)')
+        .run(epicId);
+    });
+    expect(facts(id).approval_current).toBe(true);
+    expect(
+      h.server.runtime.db.sqlite
         .prepare(
           'SELECT id, status FROM items WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id',
         )
         .all(JSON.stringify([id, ...tickets])),
     ).toEqual([id, ...tickets].sort().map((ticket) => ({ id: ticket, status: 'ready' })));
-    expect(
-      db.prepare('SELECT count(*) AS n FROM planning_approvals WHERE epic_id = ?').get(id),
-    ).toEqual({ n: 0 });
   });
 });
 

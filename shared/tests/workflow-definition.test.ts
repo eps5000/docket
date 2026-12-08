@@ -239,12 +239,25 @@ describe('Docket default workflow definition', () => {
     expect(winners).toEqual(new Set(epicRows.map(([substatus]) => substatus)));
   }, 20_000);
 
-  it('readies verified legacy Planning only when the planning writer is enabled', () => {
+  it('requires current owner approvals for the legacy Planning engine path', () => {
     const selected = (facts: FactName[]) =>
       DOCKET_DEFAULT.epic.find((step) => matches(step.when, new Set(facts)))?.substatus;
     expect(selected(['legacy_planning_cohort', 'verifier_pass_current'])).toBe('awaiting_approval');
     expect(
-      selected(['legacy_planning_cohort', 'legacy_planning_engine', 'verifier_pass_current']),
+      selected([
+        'legacy_planning_cohort',
+        'legacy_planning_engine',
+        'verifier_pass_current',
+        'lead_claimed',
+      ]),
+    ).toBe('clarify');
+    expect(
+      selected([
+        'legacy_planning_cohort',
+        'legacy_planning_engine',
+        'verifier_pass_current',
+        'approval_current',
+      ]),
     ).toBe('approved');
   });
 

@@ -374,7 +374,7 @@ describe('DKT-247 read-only workflow engine', () => {
       ).structured.item as { id: string }
     ).id;
     const before = evaluate(db, shaped, now, { config: h.server.runtime.config });
-    expect([before.substatus, before.next_owner]).toEqual(['shaped', 'planner']);
+    expect([before.substatus, before.next_owner]).toEqual(['shaped', 'owner']);
     const blocker = (
       expectOk(
         await h.call('create_item', {
