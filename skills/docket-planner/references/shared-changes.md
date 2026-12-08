@@ -5,13 +5,14 @@
 
 ## Declare
 
-- **`list_shared_parts { project }` first,** and name parts by their registered keys (`model:Token`, `table:decks`, `endpoint:POST /decks/{id}/export`, `file:src/…/Snapshot.cs`).
+- **`list_shared_parts { project }` first,** and name parts by their registered keys (`model:Token`, `table:decks`, `endpoint:POST /decks/{id}/export`, `file:src/…/Snapshot.cs`). The merged contract also accepts `agent_file:global/<key>` or `agent_file:project/<PROJECT>/<key>`, `workflow:<PROJECT>`, `tool:<name>`, `budget:tool-list` or a skill budget, and `doc:<scope>/<path>#<section>`; old keys stay valid.
 - **`declare_shared_changes { id, changes: [{ part, change, note }] }`,** with `change` one of `add`, `change` or `remove` and a one-line note. Each call replaces the declaration.
 - **Name the member when you can** (`model:Token.expiresAt`, `table:decks.title`): adding different members runs in parallel, while a bare part means "could touch anything in it" and is sequenced.
 - **Register a missing part** in the same call with `new_parts: [{ key, paths }]`, giving the repo paths that belong to it.
 - **An item that changes no shared part** declares `none: true`.
 - **When the item already has branches** (work in progress, or a backfill), pass them as `branches` (or one as `branch`), so the conflict radar checks each.
 - **Creating a ticket?** `shared` on `create_item` declares part keys (or `"none"`) in the same call. A key that isn't registered is registered with it; members, notes and `add` or `remove` go through `declare_shared_changes` afterwards.
+- **Check required knock-ons:** once runtime wiring puts the computed result in context and Ready, follow its `next_action` and add each missing key. Until then, read project rules in `get_context` and registered parts in `list_shared_parts`; confirm each changed file and agent-facing contract is covered by a registered shared-part declaration (or explicitly none). A missing declaration is a breakdown fix, with no new owner approval. The rule table stays in the spec and code.
 
 ## An approved design
 

@@ -9,6 +9,8 @@ You are read-only. Change no ticket, document, check, link or status. Report to 
 
 **Read:** `get_context` on the epic; `spec.md` and `plan.md`; `search_items { epic }` and `get_item` for each ticket; `list_decisions`; the constitution; `dependency_subgraph { id: <epic>, depth: 3 }`; `list_shared_parts`.
 
+For deterministic knock-ons, read the computed result on each ticket when available. Until then, read project rules in `get_context` and registered parts in `list_shared_parts`; confirm each changed file and agent-facing contract has a declaration (or explicitly none). A missing declaration is a breakdown fix and blocks Ready without new owner approval. Verify judgment the catalog cannot make: outcome, scope, evidence, size, human-review placement and ownership. Do not copy the rule table into the readiness note.
+
 **Each ticket.**
 
 - Outcome stated.
@@ -38,12 +40,11 @@ An Exploration needs only its question, time box and the decision it feeds. The 
 - I. **Graph:** no needless link, no long chain that a seam would break.
 - J. **Scope:** every ticket is inside the owner's boundary.
 - K. **Epic release:** it covers the integrated journeys, on the epic or active legacy Release ticket.
-- L. **Knock-on changes:** for each behaviour, rule, status, field or tool the epic changes, check `list_shared_parts` for what else describes or depends on it: agent files, Workflow notes, constitution, specs and docs, tool descriptions, data and migrations, fixtures, CI and deploy. Each knock-on must be a declared shared change on an owning ticket. An undeclared one is an undeclared shared change (HIGH); declaring it is a breakdown fix, with no re-approval.
 
 **Severity and ownership.** The verifier reports; the planner who shaped the epic fixes planning gaps (missing evidence, ownership collision, coverage or unclear wording) using existing records. The producer takes unresolved decisions, contradictions between owner decisions and out-of-boundary scope to the owner; affected tickets stay in Planning while other work continues.
 
 - **CRITICAL** blocks every Ready in the epic: a MUST violated; spec or plan missing where required; a build requirement with no ticket; a file owned by two unordered tickets; a ticket outside the boundary; review reason present with no declared item.
-- **HIGH** blocks the tickets it names until fixed, or until it becomes an owner-approved known gap: an acceptance line not finishable here; an untestable criterion; missing closing evidence; an undeclared shared change, including a knock-on.
+- **HIGH** blocks the tickets it names until fixed, or until it becomes an owner-approved known gap: an acceptance line not finishable here; an untestable criterion; missing closing evidence; an undeclared shared change. A computed missing knock-on is corrected as a breakdown fix.
 - **MEDIUM** and **LOW** don't block Ready, but none is dropped: the planner fixes each, or records it as a known gap on the ticket with why it's acceptable or when it will be settled. A finding judged not real is recorded with the reason. The re-check confirms each was fixed or recorded.
 
 **Report:** one `add_note { id: <epic>, readiness: "pass" | "gaps", tickets: [...] }` covering the ticket versions checked. First line: `Readiness check: pass` or `Readiness check: N blocking`, with the spec, plan and ticket versions you read. Then one line per finding: ID, severity, ticket, problem, suggested fix. No files, no repeated receipts. After fixes, re-check only what changed. If the same finding fails a second re-check, the producer escalates the verifier's finding and planner's view to the owner instead of looping again. The producer readies only tickets with a pass on their current version, according to the Workflow notes' Ready authority switch.

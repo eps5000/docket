@@ -233,6 +233,19 @@ export class WaitReader {
     return this.leads.get(id)!;
   }
 
+  /** Fill the lead cache in one indexed read for a page of items. */
+  primeLeads(ids: readonly string[]): void {
+    if (ids.length === 0) return;
+    for (const id of ids) this.leads.set(id, null);
+    for (const row of this.db.sqlite
+      .prepare(
+        "SELECT * FROM runs WHERE item_id IN (SELECT value FROM json_each(?)) AND is_lead = 1 AND state IN ('open', 'needs_input', 'parked')",
+      )
+      .all(JSON.stringify(ids)) as RunRow[]) {
+      if (!leaseExpired(row, this.now)) this.leads.set(row.item_id, row);
+    }
+  }
+
   /** The last real activity on an item, never earlier than its creation. */
   lastActivity(id: string): string {
     const known = this.activity.get(id);

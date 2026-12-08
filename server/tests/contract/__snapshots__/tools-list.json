@@ -5570,7 +5570,7 @@
   },
   {
     "name": "declare_shared_changes",
-    "description": "Declare the shared parts this item will change (add, change or remove, with a note), or none: true. Required before Ready; each call replaces it. design_impact pauses the item for the owner. Details: docket-worker reference shared-parts.",
+    "description": "Declare this item's shared parts (add, change or remove) using typed keys, or none: true. Required before Ready; each call replaces it. design_impact pauses for the owner. Details: docket-worker reference shared-parts.",
     "inputSchema": {
       "type": "object",
       "properties": {
