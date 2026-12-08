@@ -21,6 +21,10 @@ const checkedInputs = [
     markers: ['checks.updated', 'check.updated'],
   },
   {
+    line: 'A Bug names its automated regression test (fails before, passes after) or a known gap says why none is possible.',
+    markers: ['$.changed.acceptance', '$.changed.known_gaps'],
+  },
+  {
     line: 'Human review only for what the owner does personally.',
     markers: ['human_review.declared', 'human_review.updated', 'human_review.removed'],
   },
