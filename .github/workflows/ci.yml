@@ -141,7 +141,7 @@ jobs:
 
       # DKT-320: keep the canonical owner-view red line visible on hosted CI.
       - name: Canonical owner-view performance
-        run: pnpm --filter @docket/server perf -- -t 'owner views answer in under 1 s'
+        run: pnpm --filter @docket/server exec vitest run --config vitest.perf.config.ts -t 'owner views answer in under 1 s'
 
   contract:
     name: API and MCP contract
