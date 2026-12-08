@@ -138,8 +138,14 @@ export function applyTransitions(
   if ('manual' in cause) {
     const { id, to, otherFields } = cause.manual;
     const from = requireItem(w.db, id).status;
+    const closure =
+      to === 'done' && from !== 'done'
+        ? { closed_at: now, closed_by: w.actor.kind === 'owner' ? 'owner' : 'agent' }
+        : from === 'done' && to !== 'done'
+          ? { closed_at: null, closed_by: null }
+          : {};
     const inverse = withWorkflowStatusWrite(w.db.sqlite, () =>
-      w.update('items', id, { ...otherFields, status: to }),
+      w.update('items', id, { ...closure, ...otherFields, status: to }),
     );
     return { moved: [{ id, from, to }], inverse };
   }
@@ -170,7 +176,12 @@ export function applyTransitions(
               : 'release';
     if (!engineWrites(config, group)) continue;
     const inverse = withWorkflowStatusWrite(w.db.sqlite, () =>
-      w.update('items', id, { status: to }),
+      w.update('items', id, {
+        status: to,
+        ...(to === 'done'
+          ? { closed_at: now, closed_by: w.actor.kind === 'owner' ? 'owner' : 'agent' }
+          : {}),
+      }),
     );
     w.event({
       type: 'item.status_changed',

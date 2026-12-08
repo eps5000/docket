@@ -35,7 +35,7 @@ export function mergedNote(flow: Flow): string {
   const base =
     'Merged counts only work PRs an agent recorded in Docket; merge queue batches are excluded.';
   if (flow.finished_without_merge === 0) return base;
-  return `${base} ${flow.finished_without_merge} of ${plural(flow.finished, 'item')} entered Done ${flow.finished_without_merge === 1 ? 'has' : 'have'} none recorded, so the real number may be higher.`;
+  return `${base} ${plural(flow.finished_without_merge, 'finished ticket')} ${flow.finished_without_merge === 1 ? 'has' : 'have'} none recorded, so the real number may be higher.`;
 }
 
 export const bucketText = (b: Bucket) =>

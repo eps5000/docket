@@ -162,6 +162,12 @@ describe('Completed', () => {
     expect(overview().completed.count).toBe(1);
     move(id, 'progress');
     expect(overview().completed.count).toBe(1);
+    expect(
+      d.row<{ closed_at: string | null; closed_by: string | null }>(
+        'SELECT closed_at, closed_by FROM items WHERE id = ?',
+        id,
+      ),
+    ).toEqual({ closed_at: null, closed_by: null });
     d.clock.advance(HOUR);
     move(id, 'done');
     expect(overview().completed.count).toBe(1);

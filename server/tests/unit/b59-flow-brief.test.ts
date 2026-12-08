@@ -180,6 +180,13 @@ describe('flow trends', () => {
     expect(flow().merged).toBe(1);
   });
 
+  it('keeps a real PR whose title only mentions a merge queue batch', () => {
+    start();
+    const id = ticket('A', 'progress');
+    pr(id, 'PR #627: Explain merge queue: merged #623 in docs', 'merged');
+    expect(flow().merged).toBe(1);
+  });
+
   it('says how many finished tickets have no merge on record, and never estimates', () => {
     start();
     const withPr = ticket('With a PR', 'progress');
@@ -188,6 +195,15 @@ describe('flow trends', () => {
     finished('No PR recorded');
     finished('No PR either');
     expect(flow()).toMatchObject({ finished: 3, merged: 1, finished_without_merge: 2 });
+  });
+
+  it('leaves completed epics out of the no-merge ticket divergence', () => {
+    start();
+    finished('Ticket without PR');
+    const epic = ticket('Epic without PR', 'progress', { type: 'Epic' });
+    emptyPostmortem(d, epic);
+    close(epic);
+    expect(flow()).toMatchObject({ finished: 2, finished_without_merge: 1 });
   });
 
   it('puts a slot on the local day in the configured timezone', () => {
@@ -214,7 +230,7 @@ describe('the divergence note', () => {
   const to = Date.parse('2026-11-23T12:00:00.000Z');
   const at = (hoursAgo: number, n = 1) => Array.from({ length: n }, () => to - hoursAgo * HOUR);
 
-  it('says parking is up while finished tickets are down', () => {
+  it('says parking is up while items entering Done are down', () => {
     const note = flowNote(
       {
         finished: [...at(40, 8), ...at(5, 2)],
@@ -224,16 +240,16 @@ describe('the divergence note', () => {
       to,
     );
     expect(note).toBe(
-      'Parking is up while finished tickets are down (parked 15 to 45, finished 8 to 2, first half of this period against the second).',
+      'Parking is up while items entering Done are down (parked 15 to 45, finished 8 to 2, first half of this period against the second).',
     );
   });
 
-  it('says PRs are still merging while finished tickets are down', () => {
+  it('says PRs are still merging while items entering Done are down', () => {
     const note = flowNote(
       { finished: [...at(40, 8), ...at(5, 2)], merged: [...at(40, 7), ...at(5, 7)], parked: [] },
       to,
     );
-    expect(note).toContain('PRs are still merging while finished tickets are down');
+    expect(note).toContain('PRs are still merging while items entering Done are down');
   });
 
   it('stays quiet when nothing diverges', () => {

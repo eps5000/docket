@@ -49,10 +49,10 @@ describe('the words', () => {
       'Merged counts only work PRs an agent recorded in Docket; merge queue batches are excluded.',
     );
     expect(mergedNote(flow({ finished_without_merge: 4 }))).toBe(
-      'Merged counts only work PRs an agent recorded in Docket; merge queue batches are excluded. 4 of 13 items entered Done have none recorded, so the real number may be higher.',
+      'Merged counts only work PRs an agent recorded in Docket; merge queue batches are excluded. 4 finished tickets have none recorded, so the real number may be higher.',
     );
     expect(mergedNote(flow({ finished: 1, finished_without_merge: 1 }))).toContain(
-      '1 of 1 item entered Done has none recorded',
+      '1 finished ticket has none recorded',
     );
   });
 });
@@ -63,7 +63,7 @@ describe('the chart', () => {
   it('shows the divergence note only when there is one', () => {
     const { rerender } = render(<FlowChart flow={flow()} />);
     expect(document.querySelector('[data-flow-note]')).toBeNull();
-    const note = 'Parking is up while finished tickets are down.';
+    const note = 'Parking is up while items entering Done are down.';
     rerender(<FlowChart flow={flow({ note })} />);
     expect(document.querySelector('[data-flow-note]')?.textContent).toBe(note);
   });

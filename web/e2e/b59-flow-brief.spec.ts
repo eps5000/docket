@@ -28,7 +28,8 @@ const flowCard = (page: Page) => page.locator('[data-card="flow-chart"]');
 const tip = (page: Page) => page.locator('[data-flow-tip]');
 const section = (page: Page, id: string) => page.locator(`[data-brief-section="${id}"]`);
 
-const NOTE = 'Parking is up while finished tickets are down (parked 15 to 116, finished 8 to 2).';
+const NOTE =
+  'Parking is up while items entering Done are down (parked 15 to 116, finished 8 to 2).';
 
 /** The slide the pilot saw, as synthetic numbers on the real response. */
 async function withTrend(page: Page) {
