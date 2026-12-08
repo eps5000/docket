@@ -314,7 +314,6 @@ describe('bounded task handoff', () => {
     const stale = contractVersionId;
     contractVersionId = putContractOn('RCP-17', 'task-contract-next.json', {
       ...contract(),
-      contract_id: 'rcp-17-replacement',
       version: 3,
     });
     const actor = d.agent('codex', { session_id: 'cross-document-session' });

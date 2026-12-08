@@ -825,18 +825,6 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     input: RecoveryFields,
   ): (runId: string) => Record<string, unknown> {
     const task = taskHandoffOf(input.external);
-    const stopped = w.db.sqlite
-      .prepare(
-        `SELECT json_extract(external, '$.docket_budget_stop') AS marker FROM runs
-       WHERE item_id = ? AND json_type(external, '$.docket_budget_stop') IS NOT NULL
-       ORDER BY created_at DESC LIMIT 1`,
-      )
-      .get(item.id) as { marker: string } | undefined;
-    if (stopped)
-      throw new ToolError(
-        'conflict',
-        'Re-slice the unfinished outcome into replacement Build tickets with new task IDs and contracts. This budget-stopped ticket cannot run again.',
-      );
     let taskBrief: string | null = null;
     if (task) {
       const document = w.db.sqlite
@@ -874,6 +862,28 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           'Task contract document does not satisfy the versioned task contract. Correct and version the document before dispatch.',
         );
       const contract = parsed.data;
+      const stopped = w.db.sqlite
+        .prepare(
+          `SELECT 1 FROM runs WHERE item_id = ?
+           AND json_type(external, '$.docket_budget_stop') IS NOT NULL
+           AND (json_extract(external, '$.docket_budget_stop.contract_id') = ?
+             OR (json_extract(external, '$.docket_budget_stop.task_id') IS NOT NULL
+               AND json_extract(external, '$.docket_budget_stop.task_id') = ?)
+             OR (json_extract(external, '$.docket_budget_stop.orca_task_id') IS NOT NULL
+               AND json_extract(external, '$.docket_budget_stop.orca_task_id') = ?))
+           LIMIT 1`,
+        )
+        .get(
+          item.id,
+          contract.contract_id,
+          input.orchestrator?.task_id ?? null,
+          input.orchestrator?.task_id ?? null,
+        );
+      if (stopped)
+        throw new ToolError(
+          'conflict',
+          'This task or contract was budget-stopped. Re-slice the unfinished outcome under a new task ID and contract before claiming.',
+        );
       if (
         !['Implementation', 'Bug'].includes(item.type) ||
         !item.epic_id ||
@@ -957,6 +967,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         if (
           other.success &&
           other.data.task_id === contract.task_id &&
+          other.data.contract_id === contract.contract_id &&
           other.data.version > contract.version
         )
           throw new ToolError(

@@ -297,6 +297,24 @@ class Context implements WriteContext {
         .prepare(`UPDATE "${table}" SET ${assignments.join(', ')} WHERE "${meta.pk}" = ?`)
         .run(...params, id);
     }
+    // Every owner status-pin clear, including workflow review and Undo, passes
+    // through this row write. Reconsider a held task on the next complete usage
+    // pass without scanning other items or runs.
+    if (
+      table === 'items' &&
+      before.status_pin != null &&
+      keys.includes('status_pin') &&
+      set.status_pin === null
+    ) {
+      this.db.sqlite
+        .prepare(
+          `UPDATE usage_budget_pending SET state = 'pending', reason = NULL
+         WHERE state = 'released' AND reason = 'owner_pin'
+           AND run_id IN (SELECT id FROM runs WHERE item_id = ?
+             AND state IN ('open', 'needs_input', 'parked'))`,
+        )
+        .run(id);
+    }
     if (table === 'items' && (keys.includes('status') || keys.includes('epic_id')))
       this.onItemUpdate?.(this, before, set);
     if (table === 'items' && (keys.includes('status') || keys.includes('archived_at')))
