@@ -7,7 +7,9 @@ import { expectOk, expectToolError, startHarness, type ContractHarness } from '.
 
 let h: ContractHarness;
 beforeEach(async () => {
-  h = await startHarness();
+  // These pre-cutover person-wait journeys exercise the legacy manual Ready
+  // gate; the default planning writer now readies verified legacy epics itself.
+  h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
 });
 afterEach(() => h.close());
 

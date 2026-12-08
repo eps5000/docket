@@ -544,15 +544,25 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       .prepare('SELECT 1 FROM workflow_grandfathered WHERE epic_id = ?')
       .get(itemId);
     facts.epic_past_planning = ['ready', 'progress', 'review', 'done'].includes(item.status);
-    facts.legacy_planning_cohort =
-      item.status === 'planning' && usesLegacyPlanningBridge(db, itemId);
+    const legacyCohort = usesLegacyPlanningBridge(db, itemId);
+    facts.legacy_planning_cohort = item.status === 'planning' && legacyCohort;
     facts.planning_requested = !!planningRequestOf(item);
     facts.lead_claimed = !!db.sqlite
       .prepare('SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 LIMIT 1')
       .get(itemId);
     const approval = planningApprovalFacts(db, itemId);
-    const legacyBridge = !approval.has_rows && usesLegacyPlanningBridge(db, itemId);
-    const planning = planningStepsOf(db, item, approval, legacyBridge, !legacyBridge);
+    const legacyBridge = !approval.has_rows && legacyCohort;
+    facts.legacy_planning_engine =
+      item.status === 'planning' &&
+      legacyBridge &&
+      !!opts.config?.engineWrites.includes('planning');
+    const planning = planningStepsOf(
+      db,
+      item,
+      approval,
+      legacyBridge,
+      !legacyBridge || facts.legacy_planning_engine,
+    );
     if (approval.has_rows) {
       facts.owner_outcomes_confirmed = approval.owner_outcomes_confirmed;
       facts.planning_set_submitted = approval.planning_set_submitted;

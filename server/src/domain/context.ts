@@ -434,7 +434,13 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
       ? (() => {
           const approval = planningApprovalFacts(db, row.id);
           const legacyBridge = !approval.has_rows && usesLegacyPlanningBridge(db, row.id);
-          const planning_steps = planningStepsOf(db, row, approval, legacyBridge, !legacyBridge);
+          const planning_steps = planningStepsOf(
+            db,
+            row,
+            approval,
+            legacyBridge,
+            !legacyBridge || deps.config.engineWrites.includes('planning'),
+          );
           return { planning_steps };
         })()
       : {}),

@@ -69,7 +69,7 @@ const planningExited = any(
  */
 export const DOCKET_DEFAULT: WorkflowDefinition = {
   id: 'docket-default',
-  version: 4,
+  version: 5,
   switches: { review_env: 'docket-dev', promote_command: null, smoke_command: null },
   epic: [
     {
@@ -221,7 +221,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'awaiting_approval',
       status: 'planning',
       phase: 'planning',
-      when: all('legacy_planning_cohort', 'verifier_pass_current'),
+      when: all('legacy_planning_cohort', 'verifier_pass_current', not('legacy_planning_engine')),
       next_owner: 'owner',
       next_action: 'Review the existing planning verification for {id}',
     },
@@ -253,7 +253,10 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'shaping',
       status: 'planning',
       phase: 'planning',
-      when: any('owner_outcomes_confirmed', 'legacy_planning_cohort'),
+      when: any(
+        'owner_outcomes_confirmed',
+        all('legacy_planning_cohort', not('legacy_planning_engine')),
+      ),
       next_owner: { if: 'owner_question_open', then: 'owner', else: 'planner' },
       next_action: 'Resolve questions and prepare the spec, plan and prototype for {id}',
     },
@@ -261,7 +264,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'clarify',
       status: 'planning',
       phase: 'planning',
-      when: 'lead_claimed',
+      when: any('lead_claimed', 'legacy_planning_engine'),
       next_owner: { if: 'owner_question_open', then: 'owner', else: 'planner' },
       next_action: 'Confirm outcomes, scope, red lines and risks with the owner for {id}',
     },
