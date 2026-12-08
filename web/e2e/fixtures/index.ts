@@ -34,7 +34,15 @@ export const test = base.extend<Fixtures>({
     if (testInfo.project.name === 'chromium') {
       await page.route('**/api/needs-you**', async (route) => {
         try {
-          const response = await route.fetch();
+          // DKT-326: the context's request pool can reuse a keep-alive socket just as the
+          // server closes it ("socket hang up"); this GET is safe to send once more.
+          const response = await route
+            .fetch()
+            .catch((error) =>
+              /ECONNRESET|socket hang up/.test(String(error))
+                ? route.fetch()
+                : Promise.reject(error),
+            );
           if (!response.ok()) return route.fulfill({ response });
           const body = await response.json();
           delete body.owner_actions;
