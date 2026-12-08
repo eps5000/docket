@@ -35,6 +35,11 @@ test.describe('owner views at scale (T143)', () => {
       ready: (p) => expect(p.locator('.board .tcard').first()).toBeVisible(),
     },
     {
+      name: 'Roadmap',
+      path: '/roadmap',
+      ready: (p) => expect(p.getByRole('heading', { name: /^Committed/ })).toBeVisible(),
+    },
+    {
       name: 'Work list (all)',
       path: '/work?layout=list',
       ready: (p) => expect(p.getByRole('table').first()).toBeVisible(),
@@ -111,5 +116,99 @@ test.describe('owner views at scale (T143)', () => {
     console.log(rows.join('\n'));
     await context.close();
     expect(slow).toEqual([]);
+  });
+
+  test('Roadmap cold and attributable render share one browser timing window', async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const samples: { cold: number; roadmap: number; api: number; shell: number; inApp: number }[] =
+      [];
+    for (let i = 0; i < 7; i++) {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      await unlock(context);
+      const page = await context.newPage();
+      await page.addInitScript(() => {
+        const observer = new MutationObserver(() => {
+          if (document.querySelector('[data-roadmap-id]')) {
+            (window as Window & { roadmapReadyAt?: number }).roadmapReadyAt = performance.now();
+            observer.disconnect();
+          }
+        });
+        observer.observe(document, { childList: true, subtree: true });
+      });
+      const start = Date.now();
+      await page.goto('/roadmap', { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('[data-roadmap-id]').first()).toBeVisible();
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            performance
+              .getEntriesByType('resource')
+              .some((entry) => entry.name.endsWith('/api/bootstrap')),
+          ),
+        )
+        .toBe(true);
+      const timing = await page.evaluate(() => {
+        const resources = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
+        const api = resources.find((entry) => entry.name.includes('/api/roadmap?'));
+        const shell = resources.find((entry) => entry.name.endsWith('/api/bootstrap'));
+        const ready = (window as Window & { roadmapReadyAt?: number }).roadmapReadyAt;
+        if (!api || !shell || ready === undefined)
+          throw Error(
+            `Missing shared-window roadmap timing: ${JSON.stringify({ ready, api: api?.name, shell: shell?.name, resources: resources.map((r) => r.name).filter((n) => n.includes('/api/')) })}`,
+          );
+        return {
+          readyEpoch: Math.round(performance.timeOrigin + ready),
+          roadmap: Math.round(api.duration + ready - api.responseEnd),
+          api: Math.round(api.duration),
+          shell: Math.round(shell.duration),
+        };
+      });
+      const cold = timing.readyEpoch - start;
+      if (i === 0)
+        await test.info().attach('roadmap-1440x900.png', {
+          body: await page.screenshot(),
+          contentType: 'image/png',
+        });
+      await page.close();
+      const switched = await context.newPage();
+      await switched.goto('/');
+      await expect(switched.getByRole('heading', { name: 'Overview' })).toBeVisible();
+      await switched.evaluate(() => {
+        const link = document.querySelector('a[href="/roadmap"]');
+        if (!link) throw Error('Roadmap navigation missing');
+        link.addEventListener(
+          'click',
+          () => {
+            (window as Window & { roadmapNavAt?: number }).roadmapNavAt = performance.now();
+          },
+          { once: true },
+        );
+        const observer = new MutationObserver(() => {
+          if (document.querySelector('[data-roadmap-id]')) {
+            (window as Window & { roadmapInAppAt?: number }).roadmapInAppAt = performance.now();
+            observer.disconnect();
+          }
+        });
+        observer.observe(document, { childList: true, subtree: true });
+      });
+      await switched.getByRole('link', { name: 'Roadmap', exact: true }).click();
+      await expect(switched.locator('[data-roadmap-id]').first()).toBeVisible();
+      const inApp = await switched.evaluate(() => {
+        const times = window as Window & { roadmapInAppAt?: number; roadmapNavAt?: number };
+        if (times.roadmapInAppAt === undefined || times.roadmapNavAt === undefined)
+          throw Error('Missing in-app Roadmap timing');
+        return Math.round(times.roadmapInAppAt - times.roadmapNavAt);
+      });
+      samples.push({ cold, roadmap: timing.roadmap, api: timing.api, shell: timing.shell, inApp });
+      await context.close();
+    }
+    console.log('Roadmap scale timing 20/5000/100000:', JSON.stringify(samples));
+    expect(
+      samples.every(
+        (row) => row.cold < BUDGET_MS && row.roadmap < BUDGET_MS && row.inApp < BUDGET_MS,
+      ),
+    ).toBe(true);
   });
 });

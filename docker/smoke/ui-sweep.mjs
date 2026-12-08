@@ -61,6 +61,7 @@ export const SCREENS = [
   // Decision 48: the daily brief.
   ['Daily brief', '/brief'],
   ['Work board', '/work'],
+  ['Roadmap', '/roadmap'],
   ['Work list', '/work?layout=list'],
   ['Work map', '/work?layout=map'],
   ['Work timeline', '/work?layout=timeline'],

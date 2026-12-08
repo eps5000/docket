@@ -28,6 +28,7 @@ import { Settings } from '../routes/settings/Settings';
 import { SharedPartsPage } from '../routes/settings/SharedPartsPage';
 import { Unlock } from '../routes/unlock/Unlock';
 import { PickEpicPage } from '../routes/work/PickEpicPage';
+import { Roadmap } from '../routes/roadmap/Roadmap';
 import { Work } from '../routes/work/Work';
 import { paths } from '../lib/paths';
 import { AppShell } from './AppShell';
@@ -50,6 +51,7 @@ export const shellRoutes: RouteObject[] = [
   // Decision 43: Needs you is a section of Overview now; old links land on it.
   { path: 'needs-you', element: <LegacyNeedsYou /> },
   { path: 'work', element: <Work /> },
+  { path: 'roadmap', element: <Roadmap /> },
   { path: 'items/:id', element: <ItemPage /> },
   { path: 'review/:id', element: <PacketScreen /> },
   { path: 'labels/:project/:name', element: <LabelPage /> },

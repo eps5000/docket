@@ -13,6 +13,7 @@ export const GO_TO_VIEWS = [
   { key: 'overview', label: 'Overview', path: paths.overview() },
   { key: 'needs-you', label: 'Needs you', path: '/#needs-you' },
   { key: 'work', label: 'Work', path: paths.work() },
+  { key: 'roadmap', label: 'Roadmap', path: paths.roadmap() },
   { key: 'timeline', label: 'Timeline (Work)', path: paths.work({ layout: 'timeline' }) },
   { key: 'agents', label: 'Agents', path: paths.agents() },
   { key: 'agent-files', label: 'Agent files and Workflow notes', path: paths.agentFiles() },

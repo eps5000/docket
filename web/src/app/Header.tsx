@@ -8,6 +8,7 @@ import { useBootstrap, useNoProjects } from './useBootstrap';
 const PAGE_TITLES = {
   overview: 'Overview',
   work: 'Work',
+  roadmap: 'Roadmap',
   agents: 'Agents',
   'agent-files': 'Agent files',
   settings: 'Settings',

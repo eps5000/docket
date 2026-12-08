@@ -509,6 +509,29 @@
   }
 }
 
+@media (max-width: 600px) {
+  .tl header.top {
+    flex-wrap: wrap;
+  }
+  .tl header.top .crumbs {
+    flex: 0 0 100%;
+  }
+  .tl header.top .search {
+    width: auto;
+    min-width: 0;
+    flex: 1;
+  }
+  .tl header.top .search .grow {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tl header.top .search kbd {
+    display: none;
+  }
+}
+
 /* ---------- Unlock ---------- */
 .tl .unlock {
   min-height: 100vh;

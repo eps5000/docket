@@ -61,6 +61,7 @@ test('the sweep is clean on the seeded instance, at 1024 dark and 1440 light', a
       'Overview',
       'Overview list',
       'Work board',
+      'Roadmap',
       'Work list',
       'Work map',
       'Work timeline',

@@ -32,6 +32,7 @@ export const paths = {
   overview: () => '/',
   deliveryReport: () => '/reports/delivery',
   needsYou: () => '/',
+  roadmap: (project?: string) => withQuery('/roadmap', { project }),
   /** The list behind an Overview number that no Work filter can show. */
   overviewList: (metric: OverviewMetric, window?: OverviewWindow) =>
     withQuery(`/overview/${metric}`, { window }),

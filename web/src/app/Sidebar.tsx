@@ -9,7 +9,7 @@ import { VersionIndicator } from './VersionIndicator';
 /** Which nav item a path belongs to (UI_SPEC §2, §6.4: the packet keeps Overview active). */
 export function navSection(
   pathname: string,
-): 'overview' | 'work' | 'agents' | 'agent-files' | 'settings' | 'help' | null {
+): 'overview' | 'work' | 'roadmap' | 'agents' | 'agent-files' | 'settings' | 'help' | null {
   if (
     pathname === '/' ||
     pathname === '/brief' ||
@@ -23,6 +23,7 @@ export function navSection(
     pathname.startsWith('/labels/')
   )
     return 'work';
+  if (pathname === '/roadmap') return 'roadmap';
   if (pathname.startsWith('/agents')) return 'agents';
   if (pathname.startsWith('/agent-files')) return 'agent-files';
   if (pathname.startsWith('/settings')) return 'settings';
@@ -305,6 +306,7 @@ export function Sidebar({ updatesEnabled = true }: { updatesEnabled?: boolean })
         badge={{ n: forYou ?? 0, tone: 'red', sr: 'for you' }}
       />
       <NavItem to={paths.work()} icon="work" label="Work" section="work" />
+      <NavItem to={paths.roadmap()} icon="promote" label="Roadmap" section="roadmap" />
       <NavItem
         to={paths.agents()}
         icon="agents"

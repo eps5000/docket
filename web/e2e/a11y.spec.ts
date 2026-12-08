@@ -28,6 +28,7 @@ test.beforeEach(async ({ page }) => {
 const ROUTES: { name: string; path: string; ready: (p: Page) => Locator }[] = [
   { name: 'Overview', path: '/', ready: (p) => p.getByRole('heading', { name: /^For you now/ }) },
   { name: 'Work board', path: '/work', ready: (p) => p.locator('[data-layout="board"]') },
+  { name: 'Roadmap', path: '/roadmap', ready: (p) => p.locator('[data-roadmap-page]') },
   { name: 'Work list', path: '/work?layout=list', ready: (p) => p.locator('[data-layout="list"]') },
   { name: 'Work map', path: '/work?layout=map', ready: (p) => p.locator('.pm-node').first() },
   {

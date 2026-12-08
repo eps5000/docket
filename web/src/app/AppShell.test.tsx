@@ -140,6 +140,15 @@ describe('the Needs you count (owner decision 41)', () => {
 });
 
 describe('app shell', () => {
+  it('opens Roadmap from primary navigation with its own breadcrumb', async () => {
+    bootProjects = [];
+    renderAt('/roadmap');
+    expect(screen.getByRole('link', { name: 'Roadmap' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' }).textContent).toBe(
+      'All projects / Roadmap',
+    );
+    expect(screen.getByRole('heading', { level: 1, name: 'Roadmap' })).toBeTruthy();
+  });
   it('renders the sidebar, header and a clean "not built yet" state for 501', async () => {
     renderAt('/');
     expect(screen.getByRole('navigation', { name: 'Primary' })).toBeTruthy();

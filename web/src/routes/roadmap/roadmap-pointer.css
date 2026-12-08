@@ -1,0 +1,15 @@
+.tl .roadmap-drop {
+  border-top: 2px solid transparent;
+  min-height: 16px;
+}
+.tl .roadmap-drop[data-drop-active='true'] {
+  border-top-color: var(--brand);
+  background: var(--brand-soft);
+}
+.tl .roadmap-handle {
+  cursor: grab;
+  touch-action: none;
+}
+.tl .roadmap-handle:active {
+  cursor: grabbing;
+}

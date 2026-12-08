@@ -75,6 +75,7 @@ test.describe('shell navigation', () => {
     await page.goto('/');
     for (const [name, path, title] of [
       ['Work', '/work', 'Work'],
+      ['Roadmap', '/roadmap', 'Roadmap'],
       ['Agents', '/agents', 'Agents'],
       ['Settings', '/settings', 'Settings'],
       ['Overview', '/', 'Overview'],
@@ -101,6 +102,7 @@ test.describe('shell navigation', () => {
     await page.goto('/');
     for (const [label, url, title] of [
       ['Work', /\/work$/, 'Work'],
+      ['Roadmap', /\/roadmap$/, 'Roadmap'],
       ['Timeline (Work)', /\/work\?layout=timeline$/, 'Work'],
       ['Agents', /\/agents$/, 'Agents'],
       ['Settings: projects and connections', /\/settings$/, 'Settings'],
