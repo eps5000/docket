@@ -1,5 +1,5 @@
 /**
- * A producer's takeover of a stale ticket claim (DKT-158; BUILD_SPEC §5.48;
+ * A producer's takeover of a stale epic or ticket claim (DKT-158; BUILD_SPEC §5.48;
  * MCP_SPEC §5.4; decisions dec_01M8SDQ4H995NCV5AVSBDG1QKP and
  * dec_01M8SDZKYJECK8N419FGH967YE).
  *
@@ -148,7 +148,7 @@ function worktreeOf(w: WriteContext, holder: RunRow, item: ItemRow, lastSignal: 
 }
 
 /** The holder's newest sign of its own: a signal, its park, or an event it wrote. */
-function lastSignalOf(w: WriteContext, holder: RunRow): string {
+export function lastSignalOf(w: WriteContext, holder: RunRow): string {
   const event = w.db.sqlite
     .prepare('SELECT max(at) AS at FROM events WHERE run_id = ?')
     .get(holder.id) as { at: string | null };
@@ -158,7 +158,7 @@ function lastSignalOf(w: WriteContext, holder: RunRow): string {
 }
 
 /** A fresh Orca audit of this very run saying its worker is lost. */
-function orcaSaysGone(holder: RunRow, now: string): boolean {
+export function orcaSaysGone(holder: RunRow, now: string): boolean {
   const audit = parseJson<OrcaAuditRecord>(holder.resource_observation);
   const dispatch = parseJson<{ dispatch_id?: string }>(holder.orchestrator)?.dispatch_id;
   return (
@@ -172,7 +172,7 @@ function orcaSaysGone(holder: RunRow, now: string): boolean {
 
 /** Is the requesting run the epic's recorded producer? By its label, normalised, or its session. */
 function isRecordedProducer(w: WriteContext, epicId: string | null, requester: RunRow): boolean {
-  if (!epicId) return false;
+  if (!epicId || !requester.is_lead || requester.parent_run_id) return false;
   const producer = epicProducer(w.db, epicId);
   if (!producer || producer.source !== 'recorded') return false;
   if (requester.label && normaliseLabel(requester.label) === normaliseLabel(producer.name)) {
@@ -278,10 +278,11 @@ export function takeOver(
   const waitMs = gone ? 0 : opts.takeoverAfterMs;
   const live = holder.state !== 'parked' && !leaseExpired(holder, w.now);
   const tree = worktreeOf(w, holder, item, lastSignal);
+  const producerScope = item.type === 'Epic' ? item.id : item.epic_id;
   const failed = TAKEOVER_FAILURES.filter((f) => {
     switch (f) {
       case 'not_epic_producer':
-        return !isRecordedProducer(w, item.epic_id, requester);
+        return !isRecordedProducer(w, producerScope, requester);
       case 'live_holder':
         return live;
       case 'in_review':
@@ -363,7 +364,7 @@ export function takeOver(
     });
   } else w.update('items', item.id, {});
   const text = [
-    `Takeover checks passed for ${item.id}: ${who} is ${item.epic_id}'s recorded producer;`,
+    `Takeover checks passed for ${item.id}: ${who} is ${producerScope}'s recorded producer;`,
     `${holderName} was ${state}${stateSince ? ` since ${utcTime(stateSince, w.now)}` : ''}, silent since ${utcTime(lastSignal, w.now)}`,
     gone ? '(Orca reported its worker lost);' : `(at least ${Math.round(waitMs / 60_000)} min);`,
     `worktree ${tree.path ?? '?'} on ${tree.branch ?? '?'} clean and pushed at ${tree.head_sha?.slice(0, 7) ?? '?'} (${tree.source === 'host' ? 'host check' : 'workspace record'});`,

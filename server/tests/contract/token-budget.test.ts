@@ -112,7 +112,7 @@ const PER_TOOL_CAP = 750;
  * structured 17,024 → 17,020 against the previous main measurement. */
 /** DKT-269: two named terminal facts add 3 catalog tokens: text 12,615 →
  * 12,618, structured 17,020 → 17,023; both existing caps still hold. */
-/** DKT-301 (S2 task 2; BUILD_SPEC §14 T64): the get_digest `next_to_start` output field, measured
+/** DKT-301 (S2 task 2; BUILD_SPEC §14 T65): the get_digest `next_to_start` output field, measured
  * from the tools/list catalogs before and after: text-only 12,605 → 12,605 (+0, outputs are
  * not sent to text-only clients), structured 17,000 → 17,005 (+5); the get_digest tool alone
  * 99 → 99 text, 386 → 391 structured. Neither cap rises. The digest text itself grows by one

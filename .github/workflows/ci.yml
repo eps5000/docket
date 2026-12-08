@@ -80,7 +80,7 @@ jobs:
       - uses: ./.github/actions/setup
 
       - name: CI planner and gates
-        run: node --test .github/ci/ci.test.mjs docker/smoke/smoke.test.mjs docker/smoke/auth-route.test.mjs docker/smoke/task-auth-broker.test.mjs tools/docket-deploy/restore-copy.test.mjs
+        run: node --test .github/ci/ci.test.mjs docker/smoke/smoke.test.mjs docker/smoke/auth-route.test.mjs docker/smoke/task-auth-broker.test.mjs tools/docket-deploy/restore-copy.test.mjs tools/docket-producer-replace.test.mjs
 
       - name: Lint
         run: |
@@ -156,7 +156,7 @@ jobs:
         run: pnpm --filter @docket/server exec vitest run tests/contract
 
       - name: Task budget stop (fake commands)
-        run: node --test tools/docket-task-budget/stop.test.mjs
+        run: node --test tools/docket-task-budget/stop.test.mjs tools/docket-producer-replace.test.mjs
 
       # FR-106 (T145): the contract and integration suites again, in a container with no
       # network at all, with every outbound attempt recorded by the egress audit. Any

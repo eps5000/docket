@@ -8,6 +8,7 @@ import { allowedOriginsFor, bearerAuth, hostGuard, originGuard } from './api/gua
 import { ensureLocalCsrfCookie, sessionCookieValue } from './api/session.js';
 import { changesWait } from './api/agent-wait.js';
 import { hostPromoteAuthorized, promoteConfig, promoteResult } from './api/agent-promote.js';
+import { producerReplace } from './api/producer-replace.js';
 import { agentUpdate, agentUpdateScript } from './api/agent-update.js';
 import { installRoutes } from './api/routes/install.js';
 import { uploadRoutes } from './api/routes/upload.js';
@@ -121,7 +122,11 @@ export function createApp(runtime: Runtime, { webRoot }: AppOptions): Hono {
   // Agents: wait on the change feed (decision 40), behind the same rule as /mcp.
   if (config.protectedMode) {
     app.use('/agent/*', async (c, next) => {
-      if (c.req.path === '/agent/promote-result' || c.req.path === '/agent/promote-config')
+      if (
+        c.req.path === '/agent/promote-result' ||
+        c.req.path === '/agent/promote-config' ||
+        c.req.path === '/agent/producer-replace'
+      )
         return next();
       if (c.req.path === '/agent/changes/wait' && c.req.header('x-docket-host-capability')) {
         if (!hostPromoteAuthorized(runtime, c))
@@ -137,6 +142,7 @@ export function createApp(runtime: Runtime, { webRoot }: AppOptions): Hono {
   app.get('/agent/changes/wait', (c) => changesWait(runtime, c));
   app.get('/agent/promote-config', (c) => promoteConfig(runtime, c));
   app.post('/agent/promote-result', (c) => promoteResult(runtime, c));
+  app.post('/agent/producer-replace', (c) => producerReplace(runtime, c));
   // Decision 56: a project takes its own update, behind the same guards.
   app.get('/agent/update/:script', (c) => agentUpdateScript(c));
   app.post('/agent/update', (c) => agentUpdate(runtime, c));
