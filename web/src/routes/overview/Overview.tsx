@@ -169,6 +169,8 @@ export function Overview() {
           </Button>
         </p>
       )}
+      {/* DKT-301: advisory, outside Needs you; it adds nothing to the count or badge. */}
+      {needs.data && <NextToStart suggestion={needs.data.next_to_start} />}
       {needs.data ? (
         <div className="ov-main">
           <NeedsYouSection data={needs.data} workspaces={workspaces} />
@@ -194,6 +196,29 @@ export function Overview() {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * DKT-301 (UI_SPEC §6.1): the roadmap's advisory "Next to start", the epic
+ * the one selector chose for this scope, or an explicit none. It is a quiet
+ * line, not an owner action: no badge, no red, no count. Older servers send no
+ * field, and then nothing renders.
+ */
+export function NextToStart({ suggestion }: { suggestion: NeedsYouResponse['next_to_start'] }) {
+  if (suggestion === undefined) return null;
+  return (
+    <p className="ov-next-start" data-next-to-start={suggestion?.id ?? 'none'}>
+      <span className="ov-next-start-label">Next to start</span>
+      {suggestion ? (
+        <span>
+          <Link to={paths.item(suggestion.id)}>{suggestion.id}</Link>
+          {` · rank ${suggestion.rank} · ${suggestion.reason}`}
+        </span>
+      ) : (
+        <span>No committed epic needs a producer.</span>
+      )}
+    </p>
   );
 }
 

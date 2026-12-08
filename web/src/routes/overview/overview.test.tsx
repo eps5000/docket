@@ -224,6 +224,8 @@ const busy = (): NeedsYouResponse =>
         decisions: [{ id: 'dcn_2', title: 'An older decision', author: 'claude' }],
       },
     ],
+    // DKT-301: the advisory roadmap suggestion rides along; it is no owner action.
+    next_to_start: { id: 'RCP-30', rank: 3, reason: 'needs a producer' },
   }) as unknown as NeedsYouResponse;
 
 const quiet = (over: Partial<NeedsYouResponse> = {}): NeedsYouResponse => ({
@@ -863,6 +865,40 @@ describe('the badge', () => {
     ).toBe(String(n));
     expect(screen.getByRole('heading', { level: 2, name: `Needs you · ${n}` })).toBeTruthy();
     expect(within(stat('needs-you')).getByRole('link', { name: `${n} to act on` })).toBeTruthy();
+  });
+
+  it('shows Next to start outside Needs you, adding nothing to the badge, title or count (DKT-301)', async () => {
+    renderAt();
+    const needsYou = await section();
+    const n = needsYouCount(needs);
+    const row = (await waitFor(() => {
+      const el = document.querySelector('[data-next-to-start]');
+      expect(el).toBeTruthy();
+      return el;
+    })) as HTMLElement;
+    expect(row.getAttribute('data-next-to-start')).toBe('RCP-30');
+    expect(within(row).getByRole('link', { name: 'RCP-30' })).toBeTruthy();
+    expect(needsYou.contains(row)).toBe(false);
+    expect(document.querySelector('[data-owner-actions]')?.contains(row) ?? false).toBe(false);
+    await waitFor(() => expect(nav().querySelector('.badge')?.textContent).toContain(String(n)));
+    expect(document.title).toBe(`(${n}) Docket`);
+    expect(
+      document.querySelector('[data-needs-you-count]')?.getAttribute('data-needs-you-count'),
+    ).toBe(String(n));
+  });
+
+  it('keeps "Nothing needs you" and no badge beside a suggestion or an explicit none (DKT-301)', async () => {
+    needs = quiet({ next_to_start: { id: 'RCP-30', rank: 3, reason: 'needs a producer' } });
+    renderAt();
+    expect(await screen.findByText('Nothing needs you')).toBeTruthy();
+    expect(document.querySelector('[data-next-to-start="RCP-30"]')).toBeTruthy();
+    expect(nav().querySelector('.badge')).toBeNull();
+    expect(document.title).toBe('Docket');
+    cleanup();
+    needs = quiet({ next_to_start: null });
+    renderAt();
+    expect(await screen.findByText('No committed epic needs a producer.')).toBeTruthy();
+    expect(nav().querySelector('.badge')).toBeNull();
   });
 
   it('disappears with "Nothing needs you"; agent problems stay on one collapsed line', async () => {

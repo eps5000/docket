@@ -73,6 +73,20 @@
 .tl .ov-metrics-error {
   margin: 0 0 12px;
 }
+/* DKT-301: the advisory roadmap line; quiet text, never the action or danger colours. */
+.tl .ov-next-start {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.tl .ov-next-start-label {
+  font-weight: 650;
+  color: var(--ink);
+}
 .tl .ov-main {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
