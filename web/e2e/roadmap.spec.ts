@@ -11,9 +11,11 @@
  * The sample seed has no committed epics and one Inbox epic (STR-6), which is
  * the empty state the first test reads. `seedRoadmap` then builds the fixture's
  * shape through the owner routes: four committed epics across two projects, one
- * of them promoted from Inbox, and two candidates. Tagged `@protected`: the
+ * of them promoted from Inbox, and two candidates. The journeys are tagged `@protected`: the
  * gestures are the owner's, so they run against `DOCKET_PROTECTED_MODE=on`
- * (decision 32), where the unlock helper gives the browser its owner session.
+ * (decision 32), where the unlock helper gives the browser its owner session. The first test,
+ * the empty state, is untagged so the shards (local trust) run this spec too, as CI's coverage gate
+ * requires of every planned spec.
  */
 import { request, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { layoutReport } from '../../docker/smoke/ui-sweep.mjs';
@@ -245,7 +247,7 @@ async function dragTo(
 // ---- Journeys ----
 
 test.describe('Roadmap journeys', () => {
-  test('empty-none-paused: with nothing committed the page says so, and is accessible in both themes @protected', async ({
+  test('empty-none-paused: with nothing committed the page says so, and is accessible in both themes', async ({
     page,
   }) => {
     await openRoadmap(page);
