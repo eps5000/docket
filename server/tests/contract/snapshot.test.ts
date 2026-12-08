@@ -1087,6 +1087,7 @@ describe('shared changes follow MCP_SPEC §5.15 (decision 36; B38)', () => {
       'declaration',
       'design_hold',
       'in_flight',
+      'knock_on_check',
       'leases',
       'outcomes',
       'overlapping',

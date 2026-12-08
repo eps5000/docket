@@ -1120,6 +1120,16 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
         ])}`,
       );
     }
+    const knockOn = sh.knock_on_check;
+    if (knockOn) {
+      lines.push(
+        `${I1}knock-ons: ${knockOn.state} (rule v${knockOn.rule_version}; ${knockOn.shown} of ${knockOn.total_missing} shown)`,
+      );
+      for (const missing of knockOn.missing)
+        lines.push(`${I1}- ${missing.required}: ${missing.reason}; ${missing.declare}`);
+      for (const key of knockOn.unmapped) lines.push(`${I1}- mapping needed: ${key}`);
+      if (knockOn.state !== 'complete') lines.push(`${I1}${knockOn.next_action}`);
+    }
     // Decision 39: the owner's review pauses this item, and only this item.
     if (sh.design_hold) {
       lines.push(
