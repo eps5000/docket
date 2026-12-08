@@ -11,7 +11,12 @@ import { definitionFor } from './definition-for.js';
 import { withWorkflowStatusWrite } from './status-write-marker.js';
 import { midflightTicketOf } from '../midflight.js';
 import { keepsCutoverStatus } from './cutover.js';
-import { acceptedNoTestGap, bugRegressionOf, assertBugRegressionDone, assertBugRegressionReady } from '../bug-regression.js';
+import {
+  acceptedNoTestGap,
+  bugRegressionOf,
+  assertBugRegressionDone,
+  assertBugRegressionReady,
+} from '../bug-regression.js';
 import { storedGaps } from '../epic-readiness.js';
 
 type Move = `${Status}->${Status}`;

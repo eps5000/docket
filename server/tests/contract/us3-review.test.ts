@@ -249,11 +249,11 @@ describe('§7.3 with human review: packet, changes, second round', () => {
     )) as { round: number; item: S };
     expect(r2.round).toBe(2);
     expect(r2.item.status).toBe('review');
-    // The bug is a Bug in Ready, linked back.
+    // The Bug stays in Planning until its regression check is declared.
     const bugItem = ok(await h.call('get_item', { id: bug.id })) as {
       item: S & { links: { relates: { id: string }[] } };
     };
-    expect(bugItem.item).toMatchObject({ type: 'Bug', status: 'ready', epic: 'RCP-1' });
+    expect(bugItem.item).toMatchObject({ type: 'Bug', status: 'planning', epic: 'RCP-1' });
     expect(bugItem.item.links.relates.map((x) => x.id)).toEqual(['RCP-17']);
   });
 

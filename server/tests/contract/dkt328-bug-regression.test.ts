@@ -32,6 +32,13 @@ async function bug() {
 }
 
 async function declareTest(id: string, name = 'server/tests/bug.test.ts') {
+  expectOk(
+    await h.call('update_item', {
+      id,
+      expected_version: version(id),
+      acceptance: ['The defect stays fixed.', `Regression test: ${name}`],
+    }),
+  );
   expectOk(await h.call('set_checks', { id, checks: [{ text: `Regression test: ${name}` }] }));
 }
 
@@ -64,6 +71,15 @@ describe('DKT-328 Bug regression gate', () => {
     await ownerMove(id, 'ready');
   });
 
+  it('refuses Ready when only the check names a test but acceptance does not', async () => {
+    const id = await bug();
+    expectOk(
+      await h.call('set_checks', { id, checks: [{ text: 'Regression test: bug.test.ts' }] }),
+    );
+    expect(() => ownerMove(id, 'ready')).toThrow(/acceptance/);
+    expect(status(id)).toBe('planning');
+  });
+
   it('refuses Done until the declared test has distinct RED and GREEN commits', async () => {
     const id = await bug();
     await declareTest(id);
@@ -80,7 +96,9 @@ describe('DKT-328 Bug regression gate', () => {
     const id = await bug();
     await declareTest(id);
     const run_id = await start(id);
-    const check = db().prepare('SELECT id FROM agent_checks WHERE item_id = ?').get(id) as { id: string };
+    const check = db().prepare('SELECT id FROM agent_checks WHERE item_id = ?').get(id) as {
+      id: string;
+    };
     expectOk(
       await h.call('update_check', {
         id,
@@ -94,13 +112,37 @@ describe('DKT-328 Bug regression gate', () => {
     expect(status(id)).toBe('done');
   });
 
+  it('rejects the same commit for RED and GREEN', async () => {
+    const id = await bug();
+    await declareTest(id);
+    const run_id = await start(id);
+    const check = db().prepare('SELECT id FROM agent_checks WHERE item_id = ?').get(id) as {
+      id: string;
+    };
+    expectOk(
+      await h.call('update_check', {
+        id,
+        check_id: check.id,
+        state: 'pass',
+        evidence: 'RED 1234567; GREEN 1234567',
+        run_id,
+      }),
+    );
+    expectToolError(await h.call('set_status', { id, status: 'done', run_id }), 'validation');
+    expect(status(id)).toBe('progress');
+  });
+
   it('accepts a typed no-automated-test gap with reason and process fix', async () => {
     const id = await bug();
     expectOk(
       await h.call('update_item', {
         id,
         expected_version: version(id),
-        known_gaps: [{ gap: 'no automated test: planning error; process fix: add a planning review checklist' }],
+        known_gaps: [
+          {
+            gap: 'no automated test: planning error; process fix: add a planning review checklist',
+          },
+        ],
       }),
     );
     expect(() => ownerMove(id, 'ready')).toThrow(/known gap/);
@@ -110,6 +152,19 @@ describe('DKT-328 Bug regression gate', () => {
       .run_id as string;
     expectOk(await h.call('set_status', { id, status: 'done', run_id }));
     expect(status(id)).toBe('done');
+  });
+
+  it('does not accept an approved gap without a process fix', async () => {
+    const id = await bug();
+    expectOk(
+      await h.call('update_item', {
+        id,
+        expected_version: version(id),
+        known_gaps: [{ gap: 'no automated test: planning error' }],
+      }),
+    );
+    expect(() => ownerMove(id, 'ready', true)).toThrow(/Regression test/);
+    expect(status(id)).toBe('planning');
   });
 
   it('does not interrupt a Bug already past Ready at rollout', async () => {

@@ -9,7 +9,13 @@ import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { planningRequestOf, planningStepsOf } from '../epic-planning.js';
 import { gapsCleared, gapsOf, storedGaps } from '../epic-readiness.js';
-import { acceptedNoTestGap, bugRegressionOf, regressionComplete, regressionTest } from '../bug-regression.js';
+import {
+  acceptedNoTestGap,
+  bugRegressionOf,
+  regressionComplete,
+  regressionTest,
+  type RegressionCheck,
+} from '../bug-regression.js';
 import { epicStartedAt, unclassifiedOf } from '../midflight.js';
 import {
   BlockIndex,
@@ -122,12 +128,26 @@ export function pageTicketFacts(
     checks_evidenced: number;
     no_undecided_review: number;
   })[];
-  const bugChecks = new Map<string, { text: string; state: 'todo' | 'pass' | 'fail' | 'skipped'; evidence: string | null }[]>();
-  for (const check of db.sqlite
-    .prepare(`SELECT item_id, text, state, evidence FROM agent_checks
-      WHERE item_id IN (SELECT value FROM json_each(?))`)
-    .all(JSON.stringify(rows.filter((row) => row.type === 'Bug' && row.regression_gate).map((row) => row.id))) as {
-    item_id: string; text: string; state: 'todo' | 'pass' | 'fail' | 'skipped'; evidence: string | null;
+  const bugChecks = new Map<string, RegressionCheck[]>();
+  const gatedBugs = rows
+    .filter((row) => row.type === 'Bug' && row.regression_gate)
+    .map((row) => row.id);
+  for (const check of (gatedBugs.length
+    ? db.sqlite
+        .prepare(
+          `SELECT c.item_id, c.text, c.state, c.evidence,
+            EXISTS (SELECT 1 FROM acceptance_criteria a WHERE a.item_id = c.item_id
+              AND trim(a.text) = trim(c.text)) AS declared
+            FROM agent_checks c
+      WHERE item_id IN (SELECT value FROM json_each(?))`,
+        )
+        .all(JSON.stringify(gatedBugs))
+    : []) as {
+    item_id: string;
+    text: string;
+    state: 'todo' | 'pass' | 'fail' | 'skipped';
+    evidence: string | null;
+    declared: number;
   }[]) {
     const checks = bugChecks.get(check.item_id) ?? [];
     checks.push(check);
@@ -287,9 +307,14 @@ export function pageTicketFacts(
     facts.standalone_ready = !row.epic_id && row.status === 'ready';
     const regressionChecks = bugChecks.get(row.id) ?? [];
     const regressionGaps = storedGaps(row.known_gaps);
-    const regressionReady = row.type !== 'Bug' || !row.regression_gate ||
-      !!regressionTest(regressionChecks) || acceptedNoTestGap(regressionGaps);
-    const regressionDone = row.type !== 'Bug' || !row.regression_gate ||
+    const regressionReady =
+      row.type !== 'Bug' ||
+      !row.regression_gate ||
+      !!regressionTest(regressionChecks) ||
+      acceptedNoTestGap(regressionGaps);
+    const regressionDone =
+      row.type !== 'Bug' ||
+      !row.regression_gate ||
       regressionComplete(regressionChecks, regressionGaps);
     facts.ticket_shaped =
       !!row.outcome_md.trim() &&
@@ -533,9 +558,12 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
         )
         .get(itemId);
     if (regression.required) {
-      const noChecks = !db.sqlite.prepare('SELECT 1 FROM agent_checks WHERE item_id = ? LIMIT 1').get(itemId);
+      const noChecks = !db.sqlite
+        .prepare('SELECT 1 FROM agent_checks WHERE item_id = ? LIMIT 1')
+        .get(itemId);
       const gap = acceptedNoTestGap(gapsOf(db, itemId));
-      facts.agent_checks_evidenced = (facts.agent_checks_evidenced || (gap && noChecks)) && regression.done;
+      facts.agent_checks_evidenced =
+        (facts.agent_checks_evidenced || (gap && noChecks)) && regression.done;
     }
     facts.no_undecided_human_review = !db.sqlite
       .prepare(
