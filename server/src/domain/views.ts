@@ -2186,6 +2186,10 @@ export function createViewsService(
       };
     },
 
+    roadmap(r, input) {
+      return readRoadmap(r, input, deps.config);
+    },
+
     needsYou(r, input, options) {
       return needsYou(r, input.scope, options?.workflowStates !== false);
     },
