@@ -205,6 +205,7 @@ describe('a safe takeover (DKT-158)', () => {
         h.b,
       ),
     );
+    const coordinatorSession = String(expectOk(await h.call('whoami')).structured.session_id);
     const oldEpicLead = runIdOf(
       await h.call(
         'claim_lead',
@@ -213,6 +214,7 @@ describe('a safe takeover (DKT-158)', () => {
           agent_label: 'old-producer',
           branch: BRANCH,
           workspace: { path: PATH, branch: BRANCH, base_ref: 'origin/main' },
+          orchestrator: { name: 'replacement-coordinator', session_id: coordinatorSession },
         },
         h.b,
       ),
@@ -248,7 +250,17 @@ describe('a safe takeover (DKT-158)', () => {
     );
     expectOk(await h.call('park_run', { run_id: oldTicketLead, reason: 'Worker stopped.' }, h.b));
     h.server.clock.advance(2 * HOUR + MIN);
-    hostFacts(0, 0);
+    expectToolError(
+      await h.call(
+        'update_item',
+        { id: 'RCP-1', expected_version: version('RCP-1'), producer: 'intruder' },
+        h.b,
+      ),
+      'forbidden',
+    );
+    expect(sql().prepare('SELECT producer FROM items WHERE id = ?').get('RCP-1')).toEqual({
+      producer: 'old-producer',
+    });
     const replacement = runIdOf(
       await h.call('claim_lead', { id: 'RCP-2', agent_label: 'new-producer' }),
     );
@@ -268,11 +280,11 @@ describe('a safe takeover (DKT-158)', () => {
       ),
     );
     const child = runIdOf(
-      await h.call(
-        'start_run',
-        { id: 'RCP-2', parent_run_id: replacement, agent_label: 'new-producer-child' },
-        h.b,
-      ),
+      await h.call('start_run', {
+        id: 'RCP-2',
+        parent_run_id: replacement,
+        agent_label: 'new-producer-child',
+      }),
     );
     expectOk(
       await h.call(
@@ -288,17 +300,30 @@ describe('a safe takeover (DKT-158)', () => {
         h.b,
       ),
     );
-    for (const run_id of [random, child, otherEpicProducer]) {
+    for (const [run_id, client] of [
+      [random, h.b],
+      [child, h.a],
+      [otherEpicProducer, h.b],
+    ] as const) {
       const refusal = expectToolError(
         await h.call(
           'release_lead',
           { id: 'RCP-1', run_id, reason: 'Unrelated run.', take_over: true },
-          h.b,
+          client,
         ),
         'takeover_risky',
       );
-      expect(refusal.details?.failed).toEqual(['not_epic_producer']);
+      expect(refusal.details?.failed).toContain('not_epic_producer');
     }
+    const otherTicket = expectToolError(
+      await h.call(
+        'release_lead',
+        { id: 'RCP-16', run_id: otherEpicProducer, reason: 'Wrong epic.', take_over: true },
+        h.b,
+      ),
+      'takeover_risky',
+    );
+    expect(otherTicket.details?.failed).toContain('not_epic_producer');
     sql().prepare("UPDATE runs SET state = 'open' WHERE id = ?").run(oldEpicLead);
     const live = expectToolError(
       await h.call('release_lead', {
@@ -323,6 +348,78 @@ describe('a safe takeover (DKT-158)', () => {
     );
     expect(review.details?.failed).toContain('in_review');
     sql().prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-1'").run();
+    sql()
+      .prepare(
+        "INSERT INTO packets (id, item_id, round, content_hash, created_by, state, created_at, updated_at) VALUES ('pkt_epic', 'RCP-1', 1, 'abc', 'codex', 'open', ?, ?)",
+      )
+      .run(rt().clock().toISOString(), rt().clock().toISOString());
+    const packet = expectToolError(
+      await h.call('release_lead', {
+        id: 'RCP-1',
+        run_id: replacement,
+        reason: 'Open packet.',
+        take_over: true,
+      }),
+      'takeover_risky',
+    );
+    expect(packet.details?.failed).toContain('open_packet');
+    sql().prepare("DELETE FROM packets WHERE id = 'pkt_epic'").run();
+    const unknown = expectToolError(
+      await h.call('release_lead', {
+        id: 'RCP-1',
+        run_id: replacement,
+        reason: 'Unknown worktree.',
+        take_over: true,
+      }),
+      'takeover_needs_triage',
+    );
+    expect(unknown.details?.failed).toEqual(['unknown_worktree']);
+    hostFacts(0, 0);
+    const priorSignal = (
+      sql().prepare('SELECT last_signal_at FROM runs WHERE id = ?').get(oldEpicLead) as {
+        last_signal_at: string;
+      }
+    ).last_signal_at;
+    sql()
+      .prepare('UPDATE runs SET last_signal_at = ? WHERE id = ?')
+      .run(rt().clock().toISOString(), oldEpicLead);
+    const recent = expectToolError(
+      await h.call('release_lead', {
+        id: 'RCP-1',
+        run_id: replacement,
+        reason: 'Recently active.',
+        take_over: true,
+      }),
+      'takeover_risky',
+    );
+    expect(recent.details?.failed).toEqual(['recent_activity']);
+    sql().prepare('UPDATE runs SET last_signal_at = ? WHERE id = ?').run(priorSignal, oldEpicLead);
+    h.server.clock.advance(3 * MIN);
+    hostFacts(2, 0);
+    const dirty = expectToolError(
+      await h.call('release_lead', {
+        id: 'RCP-1',
+        run_id: replacement,
+        reason: 'Dirty worktree.',
+        take_over: true,
+      }),
+      'takeover_needs_triage',
+    );
+    expect(dirty.details?.failed).toEqual(['dirty_worktree']);
+    h.server.clock.advance(3 * MIN);
+    hostFacts(0, 2);
+    const unpushed = expectToolError(
+      await h.call('release_lead', {
+        id: 'RCP-1',
+        run_id: replacement,
+        reason: 'Unpushed worktree.',
+        take_over: true,
+      }),
+      'takeover_needs_triage',
+    );
+    expect(unpushed.details?.failed).toEqual(['unpushed_worktree']);
+    h.server.clock.advance(3 * MIN);
+    hostFacts(0, 0);
     expectOk(
       await h.call('release_lead', {
         id: 'RCP-1',
@@ -339,7 +436,20 @@ describe('a safe takeover (DKT-158)', () => {
         take_over: true,
       }),
     );
-    expect(run(oldEpicLead).state).toBe('interrupted');
+    expect(run(oldEpicLead)).toMatchObject({
+      state: 'interrupted',
+      end_reason: 'released',
+      summary: 'Ended: taken over by claude · new-producer: Recover parked epic.',
+    });
+    expect(status('RCP-1')).toBe('ready');
+    expect(JSON.parse(events('claim.released', 'RCP-1').at(-1)!.data)).toMatchObject({
+      takeover: true,
+      run_id: oldEpicLead,
+      by_run_id: replacement,
+    });
+    expect(events('note.added', 'RCP-1').at(-1)!.summary).toContain(
+      "new-producer is RCP-1's recorded producer",
+    );
     expect(run(oldTicketLead).state).toBe('interrupted');
     expect(status('RCP-16')).toBe('ready');
     expectOk(await h.call('claim_lead', { id: 'RCP-1', agent_label: 'new-producer' }));

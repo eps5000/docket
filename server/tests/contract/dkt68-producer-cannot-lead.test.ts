@@ -4,9 +4,8 @@
  * mode off the producer of an open epic doesn't lead its project's tickets.
  *
  * - `update_item producer` records the name, the time and a session
- *   fingerprint; the same name refreshes, another agent gets `conflict` until
- *   the recorded producer has been silent past the producer grace, and the
- *   owner can always set or clear it.
+ *   fingerprint; the same name refreshes, a replacement waits for the grace,
+ *   and then only the recorded coordinator or owner can replace the name.
  * - Fallbacks: an open lead run's label on the epic, then the newest
  *   `producer` on its tickets' runs.
  * - `claim_lead` is refused with `producer_cannot_lead` by label (normalised)
@@ -127,7 +126,7 @@ describe('recording an epic producer (FR-112)', () => {
     expect(producerOf('RCP-1').producer).toBeNull();
   });
 
-  it('G1 test 10: a second agent gets conflict while the producer is live, takes over after the grace; the owner always can', async () => {
+  it('G1 test 10: a recorded coordinator replaces a silent producer, a stranger cannot, and the owner always can', async () => {
     h = await startHarness();
     expectOk(await record('RCP-1', 'rcp-1-producer'));
     h.server.clock.advance(10 * MIN);
@@ -136,8 +135,18 @@ describe('recording an epic producer (FR-112)', () => {
     expect(err.current).toMatchObject({ epic: 'RCP-1', producer: 'rcp-1-producer' });
     expect(producerOf('RCP-1').producer).toBe('rcp-1-producer');
 
-    // A labelled call by the producer counts as a sign of life.
-    expectOk(await claim({ id: 'RCP-1', agent_label: 'rcp-1-producer' }));
+    // A labelled call by the producer counts as a sign of life. The replacement
+    // coordinator has a pinned live session on this epic's held run.
+    const coordinatorSession = String(
+      expectOk(await h.call('whoami', {}, h.b)).structured.session_id,
+    );
+    expectOk(
+      await claim({
+        id: 'RCP-1',
+        agent_label: 'rcp-1-producer',
+        orchestrator: { name: 'replacement-coordinator', session_id: coordinatorSession },
+      }),
+    );
     h.server.clock.advance(rt().config.producerGraceMs - MIN);
     expectConflict(await record('RCP-1', 'other-producer', h.b));
     // Its lead run keeps signalling while it works.
@@ -147,6 +156,9 @@ describe('recording an epic producer (FR-112)', () => {
         "UPDATE runs SET last_signal_at = '2000-01-01T00:00:00.000Z' WHERE item_id = 'RCP-1'",
       )
       .run();
+    const stranger = await h.connect({ name: 'stranger', version: '1.0.0' });
+    expectToolError(await record('RCP-1', 'intruder', stranger), 'forbidden');
+    expect(producerOf('RCP-1').producer).toBe('rcp-1-producer');
     expectOk(await record('RCP-1', 'other-producer', h.b));
     expect(producerOf('RCP-1').producer).toBe('other-producer');
     expect(events('item.producer_recorded', 'RCP-1').at(-1)!.summary).toContain('took over');

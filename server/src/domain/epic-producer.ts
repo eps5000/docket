@@ -6,9 +6,9 @@
  * - **Recorded:** `update_item { id: <epic>, producer }` stores the name, the
  *   time and a fingerprint of the caller's MCP session in `items.producer`,
  *   `producer_at` and `producer_session`. An agent may set it while it is
- *   empty, when it names itself again (a refresh), or once the recorded
- *   producer has been silent past the producer grace (a takeover); otherwise
- *   `conflict` names the current producer. The owner may always set or clear it.
+ *   empty, when it names itself again (a refresh), or, for a recorded
+ *   coordinator on the epic's active run, once the producer has been silent
+ *   past the grace (a takeover). The owner may always set or clear it.
  * - **Fallbacks** when nothing is recorded: the label of an open lead run on
  *   the epic, then the newest `producer` on runs of the epic's tickets
  *   (decision 42 data).
@@ -192,6 +192,22 @@ export function producerPresence(
 }
 
 /** `update_item` `producer`, and the owner's set or clear (FR-112). Writes in the caller's transaction. */
+function isRecordedCoordinator(w: WriteContext, epicId: string): boolean {
+  if (!w.actor.session_id || !w.actor.client) return false;
+  // A worker's claim pins its orchestrator to a live MCP session and client.
+  // Keep that custody scoped to this epic and its tickets while the run is held.
+  return !!w.db.sqlite
+    .prepare(
+      `SELECT 1 FROM runs r JOIN items i ON i.id = r.item_id
+       WHERE (i.id = ? OR i.epic_id = ?) AND r.state IN ${OPEN_STORED_SQL}
+         AND r.session_id <> ?
+         AND json_extract(r.orchestrator, '$.session_id') = ?
+         AND json_extract(r.orchestrator, '$.session_client') = ?
+       LIMIT 1`,
+    )
+    .get(epicId, epicId, w.actor.session_id, w.actor.session_id, w.actor.client);
+}
+
 export function setEpicProducer(w: WriteContext, input: SetEpicProducerInput): void {
   const epic = requireItem(w.db, input.id) as unknown as ProducerColumns;
   if (epic.type !== 'Epic') {
@@ -249,6 +265,12 @@ export function setEpicProducer(w: WriteContext, input: SetEpicProducerInput): v
               takeover_after: new Date(ms(seen) + producerGraceMs).toISOString(),
             },
           },
+        );
+      }
+      if (!isRecordedCoordinator(w, epic.id)) {
+        throw new ToolError(
+          'forbidden',
+          `Only ${epic.id}'s recorded coordinator or the owner can replace its producer. Ask that coordinator to re-record the producer after the grace, or ask the owner.`,
         );
       }
       how = 'taken_over';

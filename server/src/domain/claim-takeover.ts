@@ -172,7 +172,7 @@ function orcaSaysGone(holder: RunRow, now: string): boolean {
 
 /** Is the requesting run the epic's recorded producer? By its label, normalised, or its session. */
 function isRecordedProducer(w: WriteContext, epicId: string | null, requester: RunRow): boolean {
-  if (!epicId) return false;
+  if (!epicId || !requester.is_lead || requester.parent_run_id) return false;
   const producer = epicProducer(w.db, epicId);
   if (!producer || producer.source !== 'recorded') return false;
   if (requester.label && normaliseLabel(requester.label) === normaliseLabel(producer.name)) {
