@@ -135,6 +135,14 @@ export function knownDelta(
   };
 }
 
+/**
+ * The digest token is the project's workflow token plus `.r<roadmap revision>`
+ * (DKT-301; BUILD_SPEC §5.65). The roadmap is one global order, so a reorder
+ * written under another project renumbers this project's ranks without an event
+ * of its own; the revision (one primary-key read) makes the old token stale.
+ */
+const REVISION_SUFFIX = /^(.*)\.r(0|[1-9]\d*)$/;
+
 export function digestKnown(r: ReadContext, project: string, known?: string): KnownState {
   const exists = r.db.sqlite
     .prepare('SELECT 1 FROM projects WHERE key = ? AND deleted_at IS NULL')
@@ -149,11 +157,27 @@ export function digestKnown(r: ReadContext, project: string, known?: string): Kn
       .prepare('SELECT coalesce(max(seq), 0) AS seq FROM events WHERE project_key = ?')
       .get(project) as { seq: number }
   ).seq;
-  const token = tokenFor(project, version, latest);
+  const revision = (
+    r.db.sqlite.prepare('SELECT revision FROM roadmap_revision WHERE id = 1').get() as
+      { revision: number } | undefined
+  )?.revision;
+  const token = `${tokenFor(project, version, latest)}.r${revision ?? 0}`;
   if (known === undefined) return { kind: 'full', token };
-  const parsed = parseKnown(known, project, version, latest, prunedThrough(r));
+  // A token without the suffix (from before the roadmap) can't prove the ranks are current.
+  const suffixed = REVISION_SUFFIX.exec(known);
+  const sameRevision = suffixed !== null && Number(suffixed[2]) === (revision ?? 0);
+  const parsed = parseKnown(
+    suffixed ? suffixed[1]! : known,
+    project,
+    version,
+    latest,
+    prunedThrough(r),
+  );
   if (parsed.rejected) return { kind: 'full', token, rejected: parsed.rejected };
-  if (parsed.seq === latest) return { kind: 'unchanged', token };
+  if (parsed.seq === latest)
+    return sameRevision
+      ? { kind: 'unchanged', token }
+      : { kind: 'delta', token, ids: [], since: parsed.seq };
   const bounded = r.db.sqlite
     .prepare('SELECT seq FROM events WHERE project_key = ? AND seq > ? ORDER BY seq LIMIT ?')
     .all(project, parsed.seq, CHANGE_LIMIT + 1) as { seq: number }[];

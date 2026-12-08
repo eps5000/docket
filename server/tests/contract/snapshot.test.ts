@@ -518,6 +518,7 @@ const OPTIONAL_OUTPUTS: Record<string, string[]> = {
     'planning_requested',
     'workflow_state',
     'cross_epic_links',
+    'next_to_start', // DKT-301: null is the explicit none; absent only on an unchanged answer
     'known_rejected',
     'unchanged',
   ], // decisions 53, 56, 58, 61, 62, 64, 65; DKT-60, DKT-153: only while they apply

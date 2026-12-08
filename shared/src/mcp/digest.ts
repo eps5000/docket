@@ -242,6 +242,19 @@ export const digestProducerNoteSchema = z.object({
   at: z.string(),
 });
 
+/**
+ * DKT-301 (DKT-292 S2; BUILD_SPEC §5.65): the one advisory suggestion, the
+ * first eligible ranked epic that needs a producer in this project's filtered
+ * view of the global order, or null (rendered as "none"). The same value
+ * Needs You carries for the same scope. Read-only: nothing is dispatched.
+ */
+export const digestNextToStartSchema = z.object({
+  id: z.string(),
+  /** The global rank, not renumbered by the project filter. */
+  rank: z.number().int().min(1),
+  reason: z.string(),
+});
+
 export const getDigestInput = readInput({
   project: projectKey,
   known: z.string().optional(),
@@ -300,6 +313,8 @@ const digestBundleOutput = readOutput({
     .optional(),
   conflicts: section(digestConflictSchema),
   changed: section(digestChangeSchema),
+  /** DKT-301: the advisory next epic to start, or null for an explicit none; on every digest. */
+  next_to_start: digestNextToStartSchema.nullable(),
   /** DKT-114: only explicit `add_note to: producer` rows; newest first. */
   producer_notes: z
     .object({
