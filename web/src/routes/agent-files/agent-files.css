@@ -416,6 +416,11 @@
   border-left: 3px solid var(--line-2);
   color: var(--ink);
   max-width: 80ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tl .afproposal {
+  scroll-margin-top: 16px;
 }
 .tl .afpthree {
   display: grid;

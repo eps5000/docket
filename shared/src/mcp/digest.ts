@@ -122,6 +122,8 @@ export const digestOwnerSchema = z.object({
   kind: z.string(),
   item_id: z.string().nullable(),
   text: z.string(),
+  /** Full owner action, including agent-file proposals, lives at this route. */
+  target: z.string().optional(),
 });
 
 export const digestProblemSchema = z.object({
@@ -129,6 +131,7 @@ export const digestProblemSchema = z.object({
   kind: z.string(),
   item_id: z.string().nullable(),
   fix: z.string(),
+  target: z.string().optional(),
 });
 
 export const digestLeaseSchema = z.object({

@@ -194,7 +194,8 @@ describe('tool definition budgets (decision 40)', () => {
       };
       const fullText = full.content[0]!.text;
       expect(fullText).toContain('next to start: none');
-      expect(tokens(fullText)).toBeLessThanOrEqual(805);
+      // DKT-227: 805 → 813 on STR when bounded owner targets enter digest text.
+      expect(tokens(fullText)).toBeLessThanOrEqual(813);
       const cursor = String(
         (
           stress.server.runtime.db.sqlite.prepare('SELECT max(seq) AS m FROM events').get() as {
