@@ -30,6 +30,12 @@ function withQuery(path: string, query: Record<string, string | number | undefin
 export const paths = {
   /** Overview (decision 43), which holds the Needs you section. */
   overview: () => '/',
+  /**
+   * DKT-302: the one global roadmap order (UI_SPEC §6.1f). `project` (a key, or
+   * `all`) switches the shell scope first and then drops out of the URL, as on
+   * Agent files: the filter is the scope, and ranks stay global under it.
+   */
+  roadmap: (q: { project?: string } = {}) => withQuery('/roadmap', q),
   deliveryReport: () => '/reports/delivery',
   needsYou: () => '/',
   /** The list behind an Overview number that no Work filter can show. */
