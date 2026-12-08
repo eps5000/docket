@@ -264,7 +264,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'clarify',
       status: 'planning',
       phase: 'planning',
-      when: 'lead_claimed',
+      when: any('lead_claimed', 'legacy_planning_engine'),
       next_owner: { if: 'owner_question_open', then: 'owner', else: 'planner' },
       next_action: 'Confirm outcomes, scope, red lines and risks with the owner for {id}',
     },

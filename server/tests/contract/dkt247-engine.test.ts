@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FACT_NAMES, type FactName } from '@docket/shared';
 import { computeFacts } from '../../src/domain/workflow/facts.js';
 import { evaluate, evaluateFacts } from '../../src/domain/workflow/engine.js';
+import { applyTransitions } from '../../src/domain/workflow/transitions.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
@@ -323,6 +325,69 @@ describe('DKT-247 read-only workflow engine', () => {
     expect(state.substatus).toBe('idea');
   });
 
+  it('keeps a lead-less legacy epic in Planning clarify without approval rows', async () => {
+    const id = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'Lead-less legacy Planning',
+          status: 'planning',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const db = h.server.runtime.db;
+    db.sqlite.prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)').run(id);
+    expect(
+      computeFacts(db, id, h.server.runtime.clock().toISOString(), {
+        config: h.server.runtime.config,
+      }).approval_current,
+    ).toBe(false);
+    const state = evaluate(db, id, h.server.runtime.clock().toISOString(), {
+      config: h.server.runtime.config,
+    });
+    expect([state.status, state.substatus]).toEqual(['planning', 'clarify']);
+  });
+
+  it('never writes Planning to Inbox when reconciling an unapproved legacy epic', async () => {
+    const id = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'Legacy Planning reconciliation',
+          status: 'planning',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const db = h.server.runtime.db;
+    db.sqlite.prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)').run(id);
+    h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'reconcile lead-less legacy epic', args: {} },
+      (w) => {
+        const seq = w.event({
+          type: 'note.added',
+          summary: 'Reconcile legacy Planning',
+          item_id: id,
+          project_key: 'RCP',
+        });
+        expect(
+          applyTransitions(w, [id], { event_seq: seq }, w.now, h.server.runtime.config).moved,
+        ).toEqual([]);
+      },
+    );
+    expect(db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'planning',
+    });
+    expect(
+      db.sqlite
+        .prepare(
+          "SELECT count(*) AS n FROM events WHERE item_id = ? AND type = 'item.status_changed' AND summary LIKE '%planning to inbox%'",
+        )
+        .get(id),
+    ).toEqual({ n: 0 });
+  });
+
   it('routes a parked ticket to the named person or coordinator', async () => {
     const id = (
       expectOk(
@@ -374,7 +439,7 @@ describe('DKT-247 read-only workflow engine', () => {
       ).structured.item as { id: string }
     ).id;
     const before = evaluate(db, shaped, now, { config: h.server.runtime.config });
-    expect([before.substatus, before.next_owner]).toEqual(['shaped', 'owner']);
+    expect([before.substatus, before.next_owner]).toEqual(['shaped', 'planner']);
     const blocker = (
       expectOk(
         await h.call('create_item', {

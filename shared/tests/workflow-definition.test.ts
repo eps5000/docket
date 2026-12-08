@@ -251,6 +251,7 @@ describe('Docket default workflow definition', () => {
         'lead_claimed',
       ]),
     ).toBe('clarify');
+    expect(selected(['legacy_planning_cohort', 'legacy_planning_engine'])).toBe('clarify');
     expect(
       selected([
         'legacy_planning_cohort',
