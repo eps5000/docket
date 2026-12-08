@@ -677,6 +677,104 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
     await waitFor(() => expect(document.activeElement).toBe(control('DKT-2', 'Move earlier')));
   });
 
+  it('undo-promote-focus: Undo of a promotion pages the candidates back to it, announces it and focuses its Add control', async () => {
+    const user = userEvent.setup();
+    // One row per page: DKT-3 is the second candidate, on the candidates' second page.
+    renderAt('/roadmap?per_page=1');
+    await waitFor(() => expect(candidateIds()).toEqual(['GF-3']));
+    await user.click(screen.getByRole('button', { name: 'Next candidates page' }));
+    await waitFor(() => expect(candidateIds()).toEqual(['DKT-3']));
+    await user.click(
+      within(document.querySelector('[data-roadmap-candidate="DKT-3"]')!).getByRole('button', {
+        name: 'Add to roadmap…',
+      }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Add DKT-3 to the roadmap' });
+    const select = within(dialog).getByLabelText('Global position (all projects)');
+    await waitFor(() => expect(within(select).getAllByRole('option').length).toBeGreaterThan(4));
+    await user.selectOptions(select, 'GF-1');
+    await user.click(within(dialog).getByRole('button', { name: 'Add here' }));
+    await waitFor(() => expect(live()).toBe('DKT-3 added to the roadmap at global position 2.'));
+    // One candidate is left, so the lane shows its first page.
+    await waitFor(() => expect(candidateIds()).toEqual(['GF-3']));
+    await act(async () => toasts.snapshot().at(-1)!.onUndo!());
+    await waitFor(() => expect(live()).toBe('Undone. DKT-3 is back in the candidates.'));
+    expect(state.candidates).toEqual(['GF-3', 'DKT-3']);
+    await waitFor(() => expect(candidateIds()).toEqual(['DKT-3']));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(document.querySelector('[data-roadmap-candidate="DKT-3"]')!).getByRole('button', {
+          name: 'Add to roadmap…',
+        }),
+      ),
+    );
+  });
+
+  it('undo-promote-fallback: when the restored candidate is not where it was, focus lands on the Candidates heading', async () => {
+    const user = userEvent.setup();
+    state.epics['GF-9'] = epic('GF-9', { status: 'inbox', phase: 'inbox' });
+    renderAt('/roadmap?per_page=1');
+    await waitFor(() => expect(candidateIds()).toEqual(['GF-3']));
+    await user.click(
+      within(document.querySelector('[data-roadmap-candidate="GF-3"]')!).getByRole('button', {
+        name: 'Add to roadmap…',
+      }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Add GF-3 to the roadmap' });
+    const select = within(dialog).getByLabelText('Global position (all projects)');
+    await waitFor(() => expect(within(select).getAllByRole('option').length).toBeGreaterThan(4));
+    await user.selectOptions(select, 'DKT-1');
+    await user.click(within(dialog).getByRole('button', { name: 'Add here' }));
+    await waitFor(() => expect(live()).toBe('GF-3 added to the roadmap at global position 1.'));
+    // Meanwhile a newer Inbox epic sorts ahead of it, so it comes back on the next page.
+    state.undo.get('mut_1')!.candidates = ['GF-9', 'GF-3', 'DKT-3'];
+    await act(async () => toasts.snapshot().at(-1)!.onUndo!());
+    await waitFor(() => expect(live()).toBe('Undone. GF-3 is back in the candidates.'));
+    await waitFor(() => expect(candidateIds()).toEqual(['GF-9']));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('heading', { level: 2, name: /^Candidates · / }),
+      ),
+    );
+  });
+
+  it('undo-after-conflict-retry: Undo after a retried move announces and pages to the rank the epic had after the conflict', async () => {
+    const user = userEvent.setup();
+    renderAt('/roadmap?per_page=2');
+    await loaded(['DKT-1', 'GF-1']);
+    await user.click(control('DKT-1', 'Move to…'));
+    const dialog = await screen.findByRole('dialog', { name: 'Move DKT-1' });
+    expect(dialog.textContent).toContain('now at global position 1');
+    const select = within(dialog).getByLabelText('Global position (all projects)');
+    await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(5));
+    await user.selectOptions(select, 'DKT-2');
+    // Another owner moves DKT-1 to global position 4.
+    state.order = ['GF-1', 'DKT-2', 'GF-2', 'DKT-1'];
+    state.revision += 1;
+    await user.click(within(dialog).getByRole('button', { name: 'Move here' }));
+    await waitFor(() =>
+      expect(
+        within(dialog).getByText('The order changed. Review the current list and try again.'),
+      ).toBeTruthy(),
+    );
+    await waitFor(() => expect(dialog.textContent).toContain('now at global position 4'));
+    // The retry takes DKT-2's place (now global position 2).
+    await user.click(within(dialog).getByRole('button', { name: 'Move here' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(writes()[1]!.body).toEqual({
+      expected_revision: 2,
+      epic_id: 'DKT-1',
+      before_id: 'DKT-2',
+    });
+    expect(state.order).toEqual(['GF-1', 'DKT-1', 'DKT-2', 'GF-2']);
+    await waitFor(() => expect(live()).toBe('DKT-1 moved to global position 2.'));
+    await act(async () => toasts.snapshot().at(-1)!.onUndo!());
+    expect(state.order).toEqual(['GF-1', 'DKT-2', 'GF-2', 'DKT-1']);
+    await waitFor(() => expect(live()).toBe('Undone. DKT-1 is back at global position 4.'));
+    await loaded(['GF-2', 'DKT-1']);
+    await waitFor(() => expect(document.activeElement).toBe(control('DKT-1', 'Move to…')));
+  });
+
   it('already-ranked-refusal: promoting a candidate ranked meanwhile is refused, refreshed, with no Undo', async () => {
     const user = userEvent.setup();
     renderAt('/roadmap');

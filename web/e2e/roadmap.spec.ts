@@ -1306,6 +1306,35 @@ async function realJourney(page: Page, agent: McpAgent) {
 
   // Pointer: promote the Inbox candidate into A's slot; it stays Inbox.
   await expect(candidateOf(page, c)).toBeVisible();
+  const addC = candidateOf(page, c).getByRole('button', { name: 'Add to roadmap…' });
+  await drag(page, handleOf(candidateOf(page, c)), rowOf(page, a), 'before');
+  await expect(live(page)).toHaveText(`${c} added to the roadmap at global position ${rankA}.`);
+  expect((await ids()).slice(-3)).toEqual([c, a, b]);
+  // undo-promote-focus, pointer: Undo puts it back in the candidates, says so and focuses its Add.
+  await toastUndo(page).click();
+  await expect(live(page)).toHaveText(`Undone. ${c} is back in the candidates.`);
+  await expect(addC).toBeFocused();
+  expect((await ids()).slice(-2)).toEqual([a, b]);
+  // The same by keyboard: Enter on the focused Add, A's place, Add here; then Undo by keyboard.
+  await page.keyboard.press('Enter');
+  const addDialog = page.getByRole('dialog', { name: `Add ${c} to the roadmap` });
+  const addSelect = addDialog.getByLabel('Global position (all projects)');
+  await expect(addSelect).toBeFocused();
+  await expect(addSelect.locator(`option[value="${a}"]`)).toHaveCount(1);
+  await addSelect.selectOption(a);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(addDialog.getByRole('button', { name: 'Add here' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(addDialog).toBeHidden();
+  await expect(live(page)).toHaveText(`${c} added to the roadmap at global position ${rankA}.`);
+  await expect(rowOf(page, c).getByRole('button', { name: 'Move to…' })).toBeFocused();
+  await toastUndo(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(live(page)).toHaveText(`Undone. ${c} is back in the candidates.`);
+  await expect(addC).toBeFocused();
+  expect((await ids()).slice(-2)).toEqual([a, b]);
+  // Promote it again by pointer for the rest of the journey.
   await drag(page, handleOf(candidateOf(page, c)), rowOf(page, a), 'before');
   await expect(live(page)).toHaveText(`${c} added to the roadmap at global position ${rankA}.`);
   expect((await ids()).slice(-3)).toEqual([c, a, b]);
@@ -1330,6 +1359,43 @@ async function realJourney(page: Page, agent: McpAgent) {
   await later.click();
   await expect(live(page)).toHaveText(`${c} moved to global position ${rankA + 2}.`);
   expect((await ids()).slice(-3)).toEqual([a, b, c]);
+
+  // undo-after-conflict-retry: the picker opens with C last; another owner moves C before B; the
+  // first submit is refused, the retry takes A's place, and Undo names (and shows) the rank C had
+  // after the other owner's move, not the one the picker opened with.
+  const moveC = rowOf(page, c).getByRole('button', { name: 'Move to…' });
+  await tabTo(page, moveC);
+  await page.keyboard.press('Enter');
+  const moveDialog = page.getByRole('dialog', { name: `Move ${c}` });
+  await expect(moveDialog).toContainText(`now at global position ${rankA + 2}`);
+  const moveSelect = moveDialog.getByLabel('Global position (all projects)');
+  await expect(moveSelect.locator(`option[value="${a}"]`)).toHaveCount(1);
+  await moveSelect.selectOption(a);
+  const r3 = await read();
+  const race = await api.post('/api/roadmap/reorder', {
+    data: { expected_revision: r3.revision, epic_id: c, before_id: b },
+    headers: { 'x-docket-csrf': csrf, origin: baseURL },
+  });
+  expect(race.status(), await race.text()).toBe(200);
+  expect((await ids()).slice(-3)).toEqual([a, c, b]);
+  const moveHere = moveDialog.getByRole('button', { name: 'Move here' });
+  await moveHere.focus();
+  await page.keyboard.press('Enter');
+  await expect(moveDialog.locator('[data-roadmap-picker-notice]')).toHaveText(
+    'The order changed. Review the current list and try again.',
+  );
+  await expect(moveDialog).toContainText(`now at global position ${rankA + 1}`);
+  await expect(moveSelect).toHaveValue(a);
+  await moveHere.focus();
+  await page.keyboard.press('Enter');
+  await expect(moveDialog).toBeHidden();
+  await expect(live(page)).toHaveText(`${c} moved to global position ${rankA}.`);
+  expect((await ids()).slice(-3)).toEqual([c, a, b]);
+  await toastUndo(page).click();
+  await expect(live(page)).toHaveText(`Undone. ${c} is back at global position ${rankA + 1}.`);
+  expect((await ids()).slice(-3)).toEqual([a, c, b]);
+  await expect(rowOf(page, c)).toHaveAttribute('data-rank', String(rankA + 1));
+  await expect(moveC).toBeFocused();
   await expectAxeClean(page, 'Roadmap on the real server');
 }
 
