@@ -186,19 +186,6 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
   const summary = (w: { db: WriteContext['db']; now: string }, id: string): ItemSummary =>
     summaryOf({ db: w.db, windows: windows(), now: w.now }, id);
 
-  /** A pin held the budget decision; clearing it makes that stored sample eligible again. */
-  function requeueBudgetAfterUnpin(w: WriteContext, id: string, wasPinned: boolean): void {
-    if (!wasPinned || requireItem(w.db, id).status_pin !== null) return;
-    w.db.sqlite
-      .prepare(
-        `UPDATE usage_budget_pending SET state = 'pending', reason = NULL
-         WHERE state = 'released' AND reason = 'owner_pin'
-           AND run_id IN (SELECT id FROM runs WHERE item_id = ?
-             AND state IN ('open', 'needs_input', 'parked'))`,
-      )
-      .run(id);
-  }
-
   // ---- Labels and acceptance ----
 
   function labelId(w: WriteContext, project: string, name: string, created: string[]): string {
@@ -1001,7 +988,6 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       inverse.push(
         move ? manualStatusMove(w, before.id, move.to, set) : w.update('items', before.id, set),
       );
-      requeueBudgetAfterUnpin(w, before.id, before.status_pin !== null);
       if (edited) {
         const parts: string[] = [];
         if (texts.length > 0) parts.push(`edited the ${joinWords(texts)}`);
@@ -1076,7 +1062,6 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         status_pin_at: null,
         status_pin_by: null,
       });
-      requeueBudgetAfterUnpin(w, item.id, true);
       // Clearing the pin explicitly hands a historical disagreement back to
       // the engine. Keep the snapshot deletion in this event so Undo restores it.
       const cutoverInverse = w.get('workflow_cutover_disagreements', item.id)
@@ -1345,7 +1330,6 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       }
       if (w.actor.kind === 'owner') ownerManualStatusMove(w, item.id, to, deps.config, set);
       else manualStatusMove(w, item.id, to, set);
-      requeueBudgetAfterUnpin(w, item.id, item.status_pin !== null);
       w.event({
         type: 'item.status_changed',
         summary: `${who} moved ${item.id} from ${from} to ${to}${input.reason ? `: ${input.reason}` : ''}`,

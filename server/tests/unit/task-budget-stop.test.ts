@@ -9,6 +9,7 @@ import {
   taskDecisionRecorded,
 } from '../../src/domain/task-budget-stop.js';
 import type { TaskUsageObservation } from '../../src/domain/usage.js';
+import { ownerManualStatusMove } from '../../src/domain/workflow/transitions.js';
 import { OWNER_ACTOR, SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { minutes, startDomain, type Domain } from '../us1-helpers.js';
 
@@ -553,6 +554,79 @@ describe('exact task stop and producer handoff', () => {
       ),
     ).toEqual({ state: 'released', reason: 'owner_pin' });
     d.write(OWNER_ACTOR, (w, s) => s.items.clearStatusPin(w, { id: 'RCP-17' }));
+    expect((await usagePass()).status).toBe(200);
+    expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
+      'finished',
+    );
+  });
+
+  it.each(['review decision', 'packet withdrawal', 'design review return'])(
+    'requeues a held task through the shared %s owner status move',
+    async (route) => {
+      const { document } = task();
+      const { runId } = claimTask(document);
+      attributedSample(runId);
+      d.sql
+        .prepare(
+          "UPDATE items SET status_pin = 'progress', status_pin_by = 'owner' WHERE id = 'RCP-17'",
+        )
+        .run();
+      expect((await usagePass()).status).toBe(200);
+      expect(
+        d.row<{ reason: string }>('SELECT reason FROM usage_budget_pending WHERE run_id = ?', runId)
+          .reason,
+      ).toBe('owner_pin');
+
+      // All three owner recovery routes call ownerManualStatusMove, which
+      // decides and writes the replacement pin in the same transaction.
+      d.write(OWNER_ACTOR, (w) => {
+        const inverse = ownerManualStatusMove(w, 'RCP-17', 'progress', d.server.runtime.config);
+        w.event({
+          type: 'item.status_changed',
+          item_id: 'RCP-17',
+          project_key: 'RCP',
+          summary: `Owner ${route} resumed RCP-17`,
+          inverse,
+        });
+      });
+      expect(
+        d.row<{ status_pin: string | null }>("SELECT status_pin FROM items WHERE id = 'RCP-17'")
+          .status_pin,
+      ).toBeNull();
+      expect((await usagePass()).status).toBe(200);
+      expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
+        'finished',
+      );
+    },
+  );
+
+  it('requeues a held task when Undo reverses an owner pin', async () => {
+    const { document } = task();
+    const { runId } = claimTask(document);
+    attributedSample(runId);
+    const mutation = d.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'test-owner-pin', args: {} },
+      (w) => {
+        const inverse = w.update('items', 'RCP-17', {
+          status_pin: 'progress',
+          status_pin_at: w.now,
+          status_pin_by: 'owner',
+        });
+        w.event({
+          type: 'item.updated',
+          item_id: 'RCP-17',
+          project_key: 'RCP',
+          summary: 'Owner pinned RCP-17',
+          inverse: [inverse],
+        });
+      },
+    ).mutation_id;
+    expect((await usagePass()).status).toBe(200);
+    expect(
+      d.row<{ reason: string }>('SELECT reason FROM usage_budget_pending WHERE run_id = ?', runId)
+        .reason,
+    ).toBe('owner_pin');
+    d.write(OWNER_ACTOR, (w, s) => s.undo.undo(w, { mutation_id: mutation }));
     expect((await usagePass()).status).toBe(200);
     expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
       'finished',
