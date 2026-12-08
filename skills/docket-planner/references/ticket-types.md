@@ -3,14 +3,14 @@
 **Read when:** You choose a ticket type, shape epic release checks, or find a shared-environment rollout in acceptance.
 **Don't read when:** You only edit the checklist of an already typed ticket.
 
-| Type           | Use it for                                                                                                                                                                                             |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Epic           | One outcome for its users; planning and release live here.                                                                                                                                             |
-| Exploration    | Time-boxed research after the epic is Ready. Record findings and a recommendation, and link tickets that use them. Before Ready, use a child run of the epic run; no shared-changes declaration or PR. |
-| Design         | Product, UX, technical or data design, contracts, specs and documentation.                                                                                                                             |
-| Implementation | Code, configuration, tooling, migration or a spike whose code will remain.                                                                                                                             |
-| Bug            | Behavior that is broken and needs a fix.                                                                                                                                                               |
-| Release        | Legacy ticket for an existing epic's final integrated checks, deploy and release decision. New Release tickets are refused.                                                                            |
+| Type           | Use it for                                                                                                                                                                                                                                    |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Epic           | One outcome for its users; planning and release live here.                                                                                                                                                                                    |
+| Exploration    | Time-boxed research after the epic is Ready. Record findings and a recommendation, and link tickets that use them. Before Ready, use a child run of the epic run; no shared-changes declaration or PR.                                        |
+| Design         | Product, UX, technical or data design, contracts, specs and documentation.                                                                                                                                                                    |
+| Implementation | Code, configuration, tooling, migration or a spike whose code will remain.                                                                                                                                                                    |
+| Bug            | Behavior that is broken and needs a fix. One acceptance line names the automated regression test that fails before the fix and passes after; if none is possible (a planning or process bug), a known gap says why and names the process fix. |
+| Release        | Legacy ticket for an existing epic's final integrated checks, deploy and release decision. New Release tickets are refused.                                                                                                                   |
 
 Shape release checks during epic planning on the epic itself, or on its active legacy Release ticket. Cover integrated journeys, flag-on checks, deployment, smoke tests and evidence as appropriate. The release path waits automatically for every other ticket, including later bugs; no manual links are needed. Two releases to real users require two epics.
 
