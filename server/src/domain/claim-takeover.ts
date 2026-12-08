@@ -148,7 +148,7 @@ function worktreeOf(w: WriteContext, holder: RunRow, item: ItemRow, lastSignal: 
 }
 
 /** The holder's newest sign of its own: a signal, its park, or an event it wrote. */
-function lastSignalOf(w: WriteContext, holder: RunRow): string {
+export function lastSignalOf(w: WriteContext, holder: RunRow): string {
   const event = w.db.sqlite
     .prepare('SELECT max(at) AS at FROM events WHERE run_id = ?')
     .get(holder.id) as { at: string | null };
@@ -158,7 +158,7 @@ function lastSignalOf(w: WriteContext, holder: RunRow): string {
 }
 
 /** A fresh Orca audit of this very run saying its worker is lost. */
-function orcaSaysGone(holder: RunRow, now: string): boolean {
+export function orcaSaysGone(holder: RunRow, now: string): boolean {
   const audit = parseJson<OrcaAuditRecord>(holder.resource_observation);
   const dispatch = parseJson<{ dispatch_id?: string }>(holder.orchestrator)?.dispatch_id;
   return (
