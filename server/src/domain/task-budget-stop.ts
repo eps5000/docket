@@ -226,9 +226,18 @@ export function taskDecisionRecorded(
       return parsed.success && parsed.data.task_class === taskClass;
     }
     if (kind === 'model_pilot_pairing') {
-      // The pairing content immutably names its pilot ticket. A split replacement
-      // needs the measured result even if someone pairs that new ticket afterward.
-      if (row.split_from !== null) return false;
+      // Planning splits can be pilots. Only a split from a budget-stopped task
+      // needs a measured result even if someone pairs the replacement afterward.
+      if (
+        row.split_from !== null &&
+        db.sqlite
+          .prepare(
+            `SELECT 1 FROM runs WHERE item_id = ?
+             AND json_type(external, '$.docket_budget_stop') IS NOT NULL LIMIT 1`,
+          )
+          .get(row.split_from)
+      )
+        return false;
       const parsed = modelPairing.safeParse(value);
       return (
         parsed.success &&

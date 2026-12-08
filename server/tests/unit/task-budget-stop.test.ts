@@ -183,6 +183,117 @@ function attributedSample(runId: string, tokens = 150) {
 }
 
 describe('exact task stop and producer handoff', () => {
+  function splitPilotPairing(stoppedSource: boolean) {
+    d.sql.prepare("UPDATE items SET split_from = 'RCP-12' WHERE id = 'RCP-17'").run();
+    if (stoppedSource) {
+      const now = d.clock.now().toISOString();
+      d.sql
+        .prepare(
+          `INSERT INTO runs
+           (id, item_id, client, is_lead, state, last_signal_at, last_signal_kind,
+            external, created_at, updated_at)
+           VALUES ('run_stopped_source', 'RCP-12', 'codex', 1, 'finished', ?, 'report', ?, ?, ?)`,
+        )
+        .run(
+          now,
+          JSON.stringify({ docket_budget_stop: { stop_request_id: 'recorded-stop' } }),
+          now,
+          now,
+        );
+    }
+    const initial = task();
+    const contract = {
+      ...initial.contract,
+      version: 2,
+      model_tier: 'quality' as const,
+      task_class: 'api-route',
+      trial_arm: 'B' as const,
+    };
+    const document = d.write(d.agent(), (w, s) =>
+      s.documents.put(w, {
+        item_id: 'RCP-17',
+        name: 'budget-task.json',
+        kind: 'other',
+        content_text: JSON.stringify(contract),
+      }),
+    ).document_version_id;
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        `INSERT INTO decision_records
+         (id, project_key, scope_kind, scope_id, title, decision_md,
+          authority, author, status, created_at, updated_at)
+         VALUES ('dec_split_pairing', 'RCP', 'item', 'RCP-17', 'Split pilot pairing', ?,
+                 'owner', 'owner', 'active', ?, ?)`,
+      )
+      .run(
+        JSON.stringify({
+          kind: 'model_pilot_pairing',
+          arm: 'B',
+          pilot_task_id: 'RCP-17',
+          contract_document_version_id: document,
+          task_class: 'api-route',
+          contract_ref: 'https://example.com/frozen-contract',
+          baseline_ref: 'https://example.com/arm-a',
+          candidate_ref: 'https://example.com/arm-b',
+          reason: 'The owner paired this exact split pilot contract for arm B.',
+        }),
+        now,
+        now,
+      );
+    return { contract, document };
+  }
+
+  it('allows an exact-version arm B pairing after a planning split without a budget stop', () => {
+    const { document } = splitPilotPairing(false);
+    expect(pilotPairingRecorded(d.server.runtime.db, 'RCP-17', 'api-route', document)).toBe(true);
+    expect(claimTask(document).runId).toMatch(/^run_/);
+  });
+
+  it('requires a measured paired result after a budget-stopped source is split', () => {
+    const { contract, document } = splitPilotPairing(true);
+    expect(pilotPairingRecorded(d.server.runtime.db, 'RCP-17', 'api-route', document)).toBe(false);
+    expect(() => claimTask(document)).toThrow('paired model evidence');
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        `INSERT INTO decision_records
+         (id, project_key, scope_kind, scope_id, title, decision_md,
+          authority, author, status, created_at, updated_at)
+         VALUES ('dec_measured_split', 'RCP', 'item', 'RCP-17', 'Measured split result', ?,
+                 'owner', 'owner', 'active', ?, ?)`,
+      )
+      .run(
+        JSON.stringify({
+          kind: 'model_escalation_pilot',
+          task_class: 'api-route',
+          baseline_ref: 'https://example.com/measured-baseline',
+          candidate_ref: 'https://example.com/measured-candidate',
+          quality: 'same_or_better',
+          metric: 'total_time_ms',
+          baseline_value: 100,
+          candidate_value: 70,
+          reason: 'Measured paired result authorizes the replacement model tier.',
+        }),
+        now,
+        now,
+      );
+    const measuredDocument = d.write(d.agent(), (w, s) =>
+      s.documents.put(w, {
+        item_id: 'RCP-17',
+        name: 'budget-task.json',
+        kind: 'other',
+        content_text: JSON.stringify({
+          ...contract,
+          version: 3,
+          trial_arm: undefined,
+          model_escalation_decision_id: 'dec_measured_split',
+        }),
+      }),
+    ).document_version_id;
+    expect(claimTask(measuredDocument).runId).toMatch(/^run_/);
+  });
+
   it.each(['balanced', 'quality'] as const)(
     'requires paired evidence for every %s task contract, without split_from',
     (tier) => {
