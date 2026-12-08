@@ -8,6 +8,7 @@
  * `layout=timeline` takes its `timeline` section from the forecast service (US8).
  */
 import type { Env, Hono } from 'hono';
+import { readRoadmap } from '../../domain/roadmap-read.js';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 export function readRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
@@ -57,6 +58,9 @@ export function readRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
   defineRoute(api, 'projects.pickEpic', deps, ({ services, read, params }) =>
     services.subgraph.pickEpic(read, params),
   );
+
+  // DKT-301 (DKT-292 S2): the bounded ranked and candidate pages, and next to start.
+  defineRoute(api, 'roadmap.get', deps, ({ read, query }) => readRoadmap(read, query));
 
   defineRoute(api, 'agents.list', deps, ({ services, read, query }) =>
     services.views.agents(read, query),
