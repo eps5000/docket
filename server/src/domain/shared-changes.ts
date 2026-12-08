@@ -140,6 +140,15 @@ import { explain, graceText } from './problems.js';
 import { alsoMissing, shapingMissing } from './shaping.js';
 import { idleTickets } from './idle.js';
 import { midflightTicketOf } from './midflight.js';
+import {
+  isGlobalTarget,
+  matchChangedFiles,
+  pathPattern,
+  targetPaths,
+  targetsOverlap,
+  type RegisteredTarget,
+} from './knock-on-matching.js';
+import { evaluateKnockOns } from './knock-on-rules.js';
 
 // ---- Rows ----
 
@@ -219,13 +228,13 @@ function inFlightFor(
     .prepare(
       `SELECT i.id, i.title, i.status, c.change, c.note, c.member
        FROM item_shared_changes c JOIN items i ON i.id = c.item_id
-       WHERE i.project_key = @project
+       WHERE (i.project_key = @project OR @global = 1)
          AND (c.part_key = @key OR (c.member IS NOT NULL AND c.part_key = @key || '.' || c.member))
          AND i.status IN ${statusSql(statuses)}
          AND i.archived_at IS NULL AND i.id <> @except
        ORDER BY length(i.id), i.id, c.part_key`,
     )
-    .all({ project, key, except: except ?? '' }) as {
+    .all({ project, key, global: isGlobalTarget(key) ? 1 : 0, except: except ?? '' }) as {
     id: string;
     title: string;
     status: Status;
@@ -245,6 +254,7 @@ function inFlightFor(
 
 /** An item's declared changes, as the classification reads them (decision 39). */
 function policyChanges(db: Db, itemId: string): PolicyChange[] {
+  const item = requireItem(db, itemId);
   return (
     db.sqlite
       .prepare('SELECT * FROM item_shared_changes WHERE item_id = ? ORDER BY part_key')
@@ -258,6 +268,11 @@ function policyChanges(db: Db, itemId: string): PolicyChange[] {
     design_impact: r.design_impact,
     design_note: r.design_note,
     disputed: !!r.disputed,
+    project: item.project_key,
+    paths: (() => {
+      const p = partByKey(db, item.project_key, baseOf(r));
+      return p ? targetPaths({ key: p.key, kind: p.kind, paths: parseList(p.paths) }) : [];
+    })(),
   }));
 }
 
@@ -376,6 +391,18 @@ function sequenced(db: Db, a: string, b: string): boolean {
     .get(a, b, b, a);
 }
 
+/** Cross-epic/project waits live in part_overlaps, never a forbidden ticket link. */
+function canLinkPair(db: Db, a: string, b: string): boolean {
+  const rows = db.sqlite
+    .prepare('SELECT project_key, epic_id FROM items WHERE id IN (?, ?)')
+    .all(a, b) as { project_key: string; epic_id: string | null }[];
+  return (
+    rows.length === 2 &&
+    rows[0]!.project_key === rows[1]!.project_key &&
+    rows[0]!.epic_id === rows[1]!.epic_id
+  );
+}
+
 /** An overlap with its classification and what it rests on (decision 39). */
 export type ClassifiedOverlap = OverlapFound & {
   outcome: OverlapOutcome;
@@ -401,16 +428,31 @@ export function overlapsFor(
   if (mine.length === 0) return [];
   const mode = overlapHandling(db, project);
   const peers = new Map<string, InFlightChange>();
-  for (const key of new Set(mine.map((c) => c.base))) {
-    for (const other of inFlightFor(db, project, key, itemId, statuses, now)) {
-      if (!peers.has(other.id)) peers.set(other.id, other);
-    }
+  const registered = db.sqlite
+    .prepare('SELECT project_key, key, kind, paths FROM shared_parts WHERE archived_at IS NULL')
+    .all() as PartRow[];
+  const ownTargets: RegisteredTarget[] = mine.map((change) => ({
+    key: change.base,
+    kind: change.kind,
+    paths: change.paths ?? [],
+    project: change.project,
+  }));
+  for (const row of registered) {
+    const target: RegisteredTarget = {
+      key: row.key,
+      kind: row.kind,
+      paths: parseList(row.paths),
+      project: row.project_key,
+    };
+    if (!ownTargets.some((own) => targetsOverlap(own, target))) continue;
+    for (const other of inFlightFor(db, row.project_key, row.key, itemId, statuses, now))
+      peers.set(other.id, other);
   }
   const out: ClassifiedOverlap[] = [];
   for (const other of peers.values()) {
     const live = liveOverlapRow(db, itemId, other.id);
     if (live?.decided_by === 'owner') continue;
-    const ours = live?.decided_by === 'docket' && live.link_id !== null;
+    const ours = live?.decided_by === 'docket' && live.state === 'sequenced';
     if (sequenced(db, itemId, other.id) && !(docketLinks && ours)) continue;
     const c = classifyPair(itemId, mine, other.id, policyChanges(db, other.id), mode);
     if (!c) continue;
@@ -461,6 +503,19 @@ function insertPart(
   part: { key: string; paths?: string[]; note?: string | null; single_writer?: boolean },
   createdBy: string,
 ): { id: string; inverse: InverseOp } {
+  if (isGlobalTarget(part.key)) {
+    const others = w.db.sqlite
+      .prepare(
+        'SELECT paths FROM shared_parts WHERE key = ? AND project_key <> ? AND archived_at IS NULL',
+      )
+      .all(part.key, project) as { paths: string }[];
+    const paths = JSON.stringify([...(part.paths ?? [])].sort());
+    if (others.some((row) => JSON.stringify(parseList(row.paths).sort()) !== paths))
+      throw new ToolError(
+        'validation',
+        `${part.key} has a different global path mapping. Use the existing mapping.`,
+      );
+  }
   const id = newId('spt', ms(w.now));
   const inverse = w.insert('shared_parts', {
     id,
@@ -951,7 +1006,7 @@ function applyOutcome(
 
   const docket = asDocket(w);
   let linkId = hadLink;
-  if (outcome === 'sequence' && !linkId) {
+  if (outcome === 'sequence' && !linkId && canLinkPair(w.db, first, other)) {
     linkId = links.link(docket, {
       from: first,
       to: other,
@@ -1005,7 +1060,7 @@ function applyOutcome(
                   : `${both}: ${other} waits until you decide`
                 : `Now overlaps ${peer} on ${partsText(parts)}: you've been asked whether they can run together`,
       item_id: self,
-      project_key: project,
+      project_key: requireItem(w.db, self).project_key,
       data: {
         overlap_id: id,
         with: peer,
@@ -1035,7 +1090,7 @@ function applyOutcome(
       type: 'owner_note.added',
       summary: text,
       item_id: other,
-      project_key: project,
+      project_key: requireItem(w.db, other).project_key,
       data: { note_id: noteId, text, from: 'docket' },
       inverse: [noteInverse],
     });
@@ -1080,11 +1135,23 @@ export function resolveOverlaps(w: WriteContext, itemId: string, links?: Overlap
   for (const row of rows) {
     const a = itemRef(w.db, row.item_a as string);
     const b = itemRef(w.db, row.item_b as string);
-    const closed = [a.status, b.status].some((s) => s === 'done' || s === 'canceled');
+    const first = row.claimed_first as string;
+    const firstMerged = new BlockIndex(w.db, first).hasMergedPr(first);
+    const closed =
+      [a.status, b.status].includes('canceled') ||
+      [a, b].some(
+        (item) =>
+          item.status === 'done' && (row.state !== 'sequenced' || item.id !== first || firstMerged),
+      );
     let stale = closed;
     if (!stale && (row.state === 'open' || row.decided_by === 'docket')) {
-      const mine = new Set(declaredKeys(w.db, a.id));
-      stale = !declaredKeys(w.db, b.id).some((k) => mine.has(k));
+      stale = !classifyPair(
+        a.id,
+        policyChanges(w.db, a.id),
+        b.id,
+        policyChanges(w.db, b.id),
+        'agents_resolve',
+      );
     }
     if (!stale) continue;
     if (!closed && row.decided_by === 'docket') {
@@ -1457,22 +1524,7 @@ function releaseDocketBlockers(w: WriteContext, itemId: string): void {
  * wildcard also matches everything under it, as a folder.
  */
 export function globToRegExp(glob: string): RegExp {
-  let re = '';
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i]!;
-    if (c === '*') {
-      if (glob[i + 1] === '*') {
-        i++;
-        if (glob[i + 1] === '/') {
-          i++;
-          re += '(?:.*/)?';
-        } else re += '.*';
-      } else re += '[^/]*';
-    } else if (c === '?') re += '[^/]';
-    else re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  }
-  const folder = /[*?]/.test(glob) ? '' : '(?:/.*)?';
-  return new RegExp(`^${re}${folder}$`);
+  return pathPattern(glob);
 }
 
 /**
@@ -1498,6 +1550,21 @@ export function partsForFiles(db: Db, project: string, files: string[]): Map<str
   return hits;
 }
 
+function registeredTargets(db: Db, project: string): RegisteredTarget[] {
+  return (
+    db.sqlite
+      .prepare(
+        'SELECT key, kind, paths, project_key FROM shared_parts WHERE project_key = ? AND archived_at IS NULL',
+      )
+      .all(project) as PartRow[]
+  ).map((row) => ({
+    key: row.key,
+    kind: row.kind,
+    paths: parseList(row.paths),
+    project: row.project_key,
+  }));
+}
+
 /** The parts the changed files touch that the item didn't declare, with those files. */
 export function undeclaredChanges(
   db: Db,
@@ -1505,16 +1572,12 @@ export function undeclaredChanges(
   files: string[],
 ): { parts: string[]; files: string[] } {
   if (files.length === 0) return { parts: [], files: [] };
-  const declared = new Set(declaredKeys(db, item.id));
-  const parts: string[] = [];
-  const hit = new Set<string>();
-  for (const [key, matched] of partsForFiles(db, item.project_key, files)) {
-    if (declared.has(key)) continue;
-    parts.push(key);
-    for (const f of matched) hit.add(f);
-  }
-  parts.sort();
-  return { parts, files: files.filter((f) => hit.has(f)) };
+  const found = matchChangedFiles(
+    files,
+    registeredTargets(db, item.project_key),
+    declaredKeys(db, item.id),
+  );
+  return { parts: found.parts, files: found.files };
 }
 
 /**
@@ -1547,6 +1610,13 @@ export function settleUndeclared(
       design_impact: 'none',
       design_note: null,
       disputed: false,
+      project: item.project_key,
+      paths: (() => {
+        const row = partByKey(w.db, item.project_key, part);
+        return row
+          ? targetPaths({ key: row.key, kind: row.kind, paths: parseList(row.paths) })
+          : [];
+      })(),
     };
     const peers = new Set(
       inFlightFor(w.db, item.project_key, part, item.id, CLAIMED_STATUSES, w.now).map((p) => p.id),
@@ -2015,6 +2085,32 @@ function contextShared(r: ReadContext, id: string): ContextShared {
     first: o.claimed_first as string,
     parts: parseList(o.parts as string),
   }));
+  const registered = registeredTargets(db, item.project_key);
+  const declared = declaredKeys(db, item.id);
+  const byKey = new Map(registered.map((target) => [target.key, target]));
+  const migrations = registered.filter(
+    (target) =>
+      target.kind === 'file' &&
+      targetPaths(target).some((path) => /(?:^|\/)migrations\/[^/]+\.sql$/.test(path)),
+  );
+  const packet = db.sqlite
+    .prepare('SELECT changed_files FROM packets WHERE item_id = ? ORDER BY created_at DESC LIMIT 1')
+    .get(item.id) as { changed_files: string | null } | undefined;
+  const knockOn =
+    decl.state === 'declared'
+      ? evaluateKnockOns({
+          declared,
+          registeredMigrationParts: migrations.map((target) => target.key),
+          filesKnown: packet?.changed_files != null,
+          isDeclared: (required) => {
+            const target = byKey.get(required);
+            if (!target) return false;
+            return registered.some(
+              (alias) => declared.includes(alias.key) && targetsOverlap(alias, target),
+            );
+          },
+        })
+      : null;
   return {
     declaration: { state: decl.state, changes: decl.changes },
     overlapping,
@@ -2023,6 +2119,7 @@ function contextShared(r: ReadContext, id: string): ContextShared {
     radar,
     ...(outcomes.length > 0 ? { outcomes } : {}),
     ...(hold ? { design_hold: hold } : {}),
+    ...(knockOn ? { knock_on_check: { ...knockOn, runtime: 'computed' as const } } : {}),
     truncated: others.length > LIMITS.context_in_flight_max,
   };
 }
@@ -2297,14 +2394,16 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
       let summary: string;
       if (input.decision === 'sequence') {
         // *Run one after the other*: `first` blocks `other` until it is merged.
-        const link = deps.services().links.link(w, {
-          from: first,
-          to: other,
-          type: 'blocks',
-          satisfied_when: 'merged',
-        });
+        const link = canLinkPair(w.db, first, other)
+          ? deps.services().links.link(w, {
+              from: first,
+              to: other,
+              type: 'blocks',
+              satisfied_when: 'merged',
+            })
+          : null;
         set.state = 'sequenced';
-        set.link_id = link.link_id;
+        set.link_id = link?.link_id ?? null;
         summary = `You chose to run ${first} and ${other} one after the other: ${other} waits until ${first} is merged`;
       } else {
         set.state = 'compatible';
@@ -2357,7 +2456,7 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
       const other = first === row.item_a ? (row.item_b as string) : (row.item_a as string);
       const parts = parseList(row.parts as string);
       let linkId = row.link_id as string | null;
-      if (input.decision === 'order' && !linkId) {
+      if (input.decision === 'order' && !linkId && canLinkPair(w.db, first, other)) {
         linkId = links.link(w, {
           from: first,
           to: other,

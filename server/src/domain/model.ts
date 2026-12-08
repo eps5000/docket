@@ -435,6 +435,9 @@ export class BlockIndex {
       .all() as LinkRow[]) {
       this.addBlocker(link);
     }
+    // DKT-309: a global shared-part sequence may cross epics or projects. It is
+    // a Docket-internal merged wait, never a human-authored cross-epic link.
+    for (const link of this.globalPartWaits(db)) this.addBlocker(link);
     // Decision 67: every Release waits for every other open ticket in its epic, with no link row.
     for (const a of automaticBlockers(db)) {
       const link: LinkRow = {
@@ -472,8 +475,9 @@ export class BlockIndex {
       type: 'blocks',
       satisfied_when: 'done',
     }));
-    for (const link of [...links, ...automatic]) this.addBlocker(link);
-    const ids = [...new Set([...links, ...automatic].map((link) => link.from_id))];
+    const global = this.globalPartWaits(db, itemId);
+    for (const link of [...links, ...automatic, ...global]) this.addBlocker(link);
+    const ids = [...new Set([...links, ...automatic, ...global].map((link) => link.from_id))];
     const item = db.sqlite.prepare('SELECT id, project_key, status, type FROM items WHERE id = ?');
     const artifact = db.sqlite.prepare(
       "SELECT 1 FROM artifacts WHERE item_id = ? AND kind = 'pr' AND lower(state) = 'merged' LIMIT 1",
@@ -491,6 +495,27 @@ export class BlockIndex {
       const count = review.get(id) as { total: number; approved: number | null };
       if (count.total) this.review.set(id, { total: count.total, approved: count.approved ?? 0 });
     }
+  }
+
+  private globalPartWaits(db: Db, itemId?: string): LinkRow[] {
+    const rows = db.sqlite
+      .prepare(
+        `SELECT id, claimed_first, item_a, item_b FROM part_overlaps
+       WHERE state = 'sequenced' AND link_id IS NULL${itemId ? ' AND (item_a = ? OR item_b = ?)' : ''}`,
+      )
+      .all(...(itemId ? [itemId, itemId] : [])) as {
+      id: string;
+      claimed_first: string;
+      item_a: string;
+      item_b: string;
+    }[];
+    return rows.map((row) => ({
+      id: `part-overlap:${row.id}`,
+      from_id: row.claimed_first,
+      to_id: row.claimed_first === row.item_a ? row.item_b : row.item_a,
+      type: 'blocks',
+      satisfied_when: 'merged',
+    }));
   }
 
   private addBlocker(link: LinkRow): void {

@@ -4604,6 +4604,106 @@
                 ],
                 "additionalProperties": false
               },
+              "knock_on_check": {
+                "type": "object",
+                "properties": {
+                  "rule_version": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
+                  },
+                  "runtime": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "computed"
+                    ]
+                  },
+                  "migration_detection": {
+                    "type": "string",
+                    "enum": [
+                      "pending_registry",
+                      "catalogued"
+                    ]
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "complete",
+                      "missing",
+                      "mapping_needed",
+                      "unknown_files"
+                    ]
+                  },
+                  "missing": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "trigger": {
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        "required": {
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        "reason": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 500
+                        },
+                        "declare": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 300
+                        }
+                      },
+                      "required": [
+                        "trigger",
+                        "required",
+                        "reason",
+                        "declare"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "unmapped": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "total_missing": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "shown": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 20
+                  },
+                  "next_action": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "rule_version",
+                  "runtime",
+                  "migration_detection",
+                  "state",
+                  "missing",
+                  "unmapped",
+                  "total_missing",
+                  "shown",
+                  "next_action"
+                ],
+                "additionalProperties": false
+              },
               "truncated": {
                 "type": "boolean"
               }

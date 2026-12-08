@@ -595,6 +595,8 @@ export const contextSharedSchema = z.object({
     .optional(),
   /** Decision 39: present while the owner's review of a design change pauses this item. */
   design_hold: designHoldSchema.optional(),
+  /** DKT-305: bounded catalog result; file evidence remains unknown until supplied. */
+  knock_on_check: z.lazy(() => knockOnResultSchema).optional(),
   truncated: z.boolean(),
 });
 export type ContextShared = z.infer<typeof contextSharedSchema>;
