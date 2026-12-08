@@ -159,7 +159,8 @@ test.describe('owner views at scale (T143)', () => {
             `Missing shared-window roadmap timing: ${JSON.stringify({ ready, api: api?.name, shell: shell?.name, resources: resources.map((r) => r.name).filter((n) => n.includes('/api/')) })}`,
           );
         return {
-          readyEpoch: Math.round(performance.timeOrigin + ready),
+          // The complete cold page waits for both the Roadmap row and shared shell bootstrap.
+          readyEpoch: Math.round(performance.timeOrigin + Math.max(ready, shell.responseEnd)),
           roadmap: Math.round(api.duration + ready - api.responseEnd),
           api: Math.round(api.duration),
           shell: Math.round(shell.duration),
