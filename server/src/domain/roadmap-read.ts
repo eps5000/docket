@@ -21,18 +21,25 @@ import {
   type RoadmapRead,
   type RoadmapRow,
   type Status,
+  type WorkflowState,
 } from '@docket/shared';
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import type { ReadContext } from './contracts.js';
 import { BlockIndex, OPEN_STORED_SQL } from './model.js';
 import { projectPauses } from './project-pause.js';
-import { pageWorkflowStates } from './workflow/page-states.js';
+import { definitionFor } from './workflow/definition-for.js';
+import { evaluate, workflowPageDb } from './workflow/engine.js';
+import { pageTicketFacts } from './workflow/facts.js';
+import { primeParentOwnerPage } from './workflow/page-states.js';
+import { primePlanningApprovalPage } from './workflow/planning-approval.js';
 
-type WorkflowStates = ReturnType<typeof pageWorkflowStates>;
+type WorkflowStates = Map<string, WorkflowState>;
 
 /** Ranked epics the selector examines per batch before it stops at the first eligible one. */
 const SELECTOR_CHUNK = 50;
+/** Epics whose workflow state the selector evaluates together after the cheap exclusions. */
+const SELECTOR_EVALUATE = 4;
 
 interface EpicRow {
   id: string;
@@ -141,24 +148,51 @@ function producersOf(db: Db, epics: readonly EpicRow[]): Map<string, ProducerSta
   return out;
 }
 
+/**
+ * The engine's state of each epic, over the batched page readers
+ * (`pageTicketFacts`, the approval prime, one prepared-statement cache). It is
+ * the page evaluator of workflow/page-states.ts without the state token: the
+ * token sums event sequences over every ticket of the epic, which this read
+ * never returns, so it isn't computed.
+ */
 function statesOf(
   r: ReadContext,
   config: Config | undefined,
   epics: readonly EpicRow[],
 ): WorkflowStates {
-  if (!epics.length) return new Map();
+  const states: WorkflowStates = new Map();
+  if (!epics.length) return states;
+  const ids = epics.map((e) => e.id);
   try {
-    // `config` only gates Release-phase facts; without it those read as unmet, never as met.
-    return pageWorkflowStates(
-      r.db,
-      epics.map((e) => e.id),
-      r.now,
-      config as Config,
-    );
+    const pageDb = workflowPageDb(r.db);
+    primePlanningApprovalPage(pageDb, ids);
+    const snapshots = pageTicketFacts(r.db, ids);
+    const owners = new Map<string, WorkflowState['next_owner']>();
+    primeParentOwnerPage(pageDb, snapshots, owners);
+    const definitions = new Map<string, ReturnType<typeof definitionFor>>();
+    for (const e of epics) {
+      let definition = definitions.get(e.project_key);
+      if (!definition) {
+        definition = definitionFor(pageDb, e.project_key);
+        definitions.set(e.project_key, definition);
+      }
+      // `config` only gates Release-phase facts; without it those read as unmet, never as met.
+      states.set(
+        e.id,
+        evaluate(pageDb, e.id, r.now, {
+          config: config as Config,
+          snapshot: snapshots.get(e.id),
+          token_seq: 0,
+          owner_cache: owners,
+          definition,
+        }),
+      );
+    }
   } catch {
     // An epic the engine can't evaluate is unknown, never guessed.
     return new Map();
   }
+  return states;
 }
 
 // ---- Rows ----
@@ -286,16 +320,21 @@ function selectNext(
     );
     const producers = producersOf(r.db, open);
     const free = open.filter((e) => !producers.has(e.id));
-    const states = statesOf(r, config, free);
-    for (const e of free) {
-      const s = states.get(e.id);
-      if (
-        s &&
-        (s.phase === 'planning' || s.phase === 'build') &&
-        s.next_owner === 'producer' &&
-        s.flags.owner_waits === 0
-      ) {
-        return { id: e.id, rank: e.rank, reason: NEXT_TO_START_REASON };
+    // Evaluate a few at a time: the first eligible epic ends the walk, and an
+    // epic's workflow state costs more than every cheap exclusion above.
+    for (let at = 0; at < free.length; at += SELECTOR_EVALUATE) {
+      const batch = free.slice(at, at + SELECTOR_EVALUATE);
+      const states = statesOf(r, config, batch);
+      for (const e of batch) {
+        const s = states.get(e.id);
+        if (
+          s &&
+          (s.phase === 'planning' || s.phase === 'build') &&
+          s.next_owner === 'producer' &&
+          s.flags.owner_waits === 0
+        ) {
+          return { id: e.id, rank: e.rank, reason: NEXT_TO_START_REASON };
+        }
       }
     }
   }
