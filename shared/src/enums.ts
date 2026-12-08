@@ -521,7 +521,18 @@ export type OnboardingChange = (typeof ONBOARDING_CHANGES)[number];
 // ---- Shared changes (decision 36; BUILD_SPEC §5.21; MCP_SPEC §5.15) ----
 
 /** What a shared part is: the prefix of its key (`model:Token`). */
-export const SHARED_PART_KINDS = ['table', 'model', 'endpoint', 'file', 'other'] as const;
+export const SHARED_PART_KINDS = [
+  'table',
+  'model',
+  'endpoint',
+  'file',
+  'other',
+  'agent_file',
+  'workflow',
+  'tool',
+  'budget',
+  'doc',
+] as const;
 export type SharedPartKind = (typeof SHARED_PART_KINDS)[number];
 
 /** What an item does to a part it declares. */

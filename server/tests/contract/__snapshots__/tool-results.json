@@ -4288,7 +4288,12 @@
                             "model",
                             "endpoint",
                             "file",
-                            "other"
+                            "other",
+                            "agent_file",
+                            "workflow",
+                            "tool",
+                            "budget",
+                            "doc"
                           ]
                         },
                         "change": {
@@ -18824,7 +18829,12 @@
                     "model",
                     "endpoint",
                     "file",
-                    "other"
+                    "other",
+                    "agent_file",
+                    "workflow",
+                    "tool",
+                    "budget",
+                    "doc"
                   ]
                 },
                 "change": {
@@ -19046,7 +19056,12 @@
                 "model",
                 "endpoint",
                 "file",
-                "other"
+                "other",
+                "agent_file",
+                "workflow",
+                "tool",
+                "budget",
+                "doc"
               ]
             },
             "paths": {
