@@ -235,6 +235,23 @@ test.describe('frozen Roadmap owner journeys', () => {
     await expect(page.locator('[data-roadmap-id="DKT-3"]')).toBeVisible();
   });
 
+  test('ranked and candidate pages advance independently @protected', async ({ page }) => {
+    await mockRoadmap(page);
+    await page.goto('/roadmap?limit=1&candidate_limit=1');
+    await expect(page.getByRole('heading', { name: 'Committed · 4' })).toBeVisible();
+    await expect(page.locator('[data-roadmap-id="DKT-1"]')).toBeVisible();
+    await expect(page.locator('[data-roadmap-id="GF-3"]')).toBeVisible();
+    await page.getByRole('button', { name: 'Next committed page' }).click();
+    await expect(page.locator('[data-roadmap-id="GF-1"] .roadmap-rank')).toHaveText('2');
+    await expect(page.locator('[data-roadmap-id="GF-3"]')).toBeVisible();
+    await page.getByRole('button', { name: 'Next candidates page' }).click();
+    await expect(page.locator('[data-roadmap-id="DKT-3"]')).toBeVisible();
+    await expect(page.locator('[data-roadmap-id="GF-1"]')).toBeVisible();
+    await page.getByRole('button', { name: 'Previous committed page' }).click();
+    await expect(page.locator('[data-roadmap-id="DKT-1"]')).toBeVisible();
+    await expect(page.locator('[data-roadmap-id="DKT-3"]')).toBeVisible();
+  });
+
   test('keyboard earlier, destination, promote, conflict and Undo @protected', async ({ page }) => {
     const fixture = await mockRoadmap(page);
     await page.goto('/roadmap');
@@ -287,6 +304,35 @@ test.describe('frozen Roadmap owner journeys', () => {
     await expect.poll(() => fixture.writes.length).toBe(2);
     expect(fixture.writes[1]?.route).toBe('/api/roadmap/promote');
     expect(fixture.writes[1]?.body).toMatchObject({ epic_id: 'GF-3', before_id: 'DKT-2' });
+  });
+
+  test('keyboard later and a stale pointer drop keep one owner write each @protected', async ({
+    page,
+  }) => {
+    const fixture = await mockRoadmap(page);
+    await page.goto('/roadmap');
+    await expect(page.getByRole('heading', { name: 'Committed · 4' })).toBeVisible();
+    await page
+      .locator('[data-roadmap-id="DKT-1"]')
+      .getByRole('button', { name: 'Move later' })
+      .click();
+    await expect.poll(() => fixture.writes.length).toBe(1);
+    expect(fixture.writes[0]?.body).toMatchObject({
+      epic_id: 'DKT-1',
+      expected_revision: 1,
+      after_id: 'GF-1',
+    });
+    await expect(page.locator('[data-roadmap-id="DKT-1"] [data-roadmap-focus]')).toBeFocused();
+    fixture.stale();
+    await page
+      .getByRole('button', { name: 'Drag GF-3 to add to roadmap' })
+      .dragTo(
+        page.locator('[data-roadmap-id="GF-2"]').locator('..').locator('.roadmap-drop').first(),
+      );
+    await expect.poll(() => fixture.writes.length).toBe(2);
+    expect(fixture.writes[1]?.route).toBe('/api/roadmap/promote');
+    await expect(page.locator('[data-roadmap-status]')).toContainText('The order changed');
+    await expect(page.locator('[data-roadmap-id="GF-3"]')).toBeVisible();
   });
 
   test('dark theme pointer and keyboard moves preserve focus and announcement @protected', async ({
