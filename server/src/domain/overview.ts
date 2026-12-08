@@ -7,10 +7,10 @@
  * and block state come from `scoped`, the agents from one query on active and
  * held lead runs.
  *
- * - **Completed:** tickets that entered Done in the window and are still Done.
- *   `closed_at` is the latest entry into Done, and reopening clears it, so a
- *   reopened ticket drops out and one closed twice counts once. Epics, canceled
- *   tickets and imports (they arrived Done; no work happened here) don't count.
+ * - **Completed:** items with a status transition into Done in the window.
+ *   The event time is authoritative because workflow-driven transitions do not
+ *   write `closed_at`. Each item counts once, at its latest Done event in the
+ *   window, including a later-reopened item.
  * - **Agents working:** open tickets whose lead is current (live or reported,
  *   lease not expired), or held for their producer between workers. Counted
  *   per story, so child runs and handoffs never inflate it.
@@ -58,17 +58,27 @@ const isOpen = (status: string) => (OPEN_STATUSES as readonly string[]).includes
 export const isOpenTicket = (i: ItemRow) =>
   i.type !== 'Epic' && i.archived_at === null && isOpen(i.status);
 
-/** Entered Done in `(from, to]`, still Done. Epics and imports are never completed work. */
-export function completedIn(items: Iterable<ItemRow>, fromMs: number, toMs: number): ItemRow[] {
-  const out: ItemRow[] = [];
-  for (const i of items) {
-    if (i.type === 'Epic' || i.status !== 'done' || !i.closed_at || i.closed_by === 'imported') {
-      continue;
-    }
-    const at = ms(i.closed_at);
-    if (at > fromMs && at <= toMs) out.push(i);
+/** Distinct items entering Done in `(from, to]`, at their latest event in that window. */
+export function completedIn(s: Scoped, fromMs: number, toMs: number): ItemRow[] {
+  const rows = s.db.sqlite
+    .prepare(
+      `SELECT item_id, at FROM events
+       WHERE type = 'item.status_changed'
+         AND json_extract(data, '$.status.new') = 'done'
+         AND at > ? AND at <= ?
+       ORDER BY at DESC, seq DESC`,
+    )
+    .all(new Date(fromMs).toISOString(), new Date(toMs).toISOString()) as {
+    item_id: string | null;
+    at: string;
+  }[];
+  const done = new Map<string, ItemRow>();
+  for (const row of rows) {
+    if (!row.item_id || done.has(row.item_id)) continue;
+    const item = s.items.get(row.item_id);
+    if (item) done.set(row.item_id, { ...item, closed_at: row.at });
   }
-  return out;
+  return [...done.values()];
 }
 
 // ---- Agents, per story ----
@@ -218,7 +228,7 @@ export function overviewOf(
   const fromMs = toMs - span;
   const priorMs = fromMs - span;
   const items = [...s.items.values()];
-  const done = completedIn(items, fromMs, toMs);
+  const done = completedIn(s, fromMs, toMs);
   const open = items.filter(isOpenTicket);
   const progress = open.filter((i) => i.status === 'progress').length;
   const review = open.filter((i) => i.status === 'review').length;
@@ -236,7 +246,7 @@ export function overviewOf(
     prior_from: new Date(priorMs).toISOString(),
     completed: {
       count: done.length,
-      prior: completedIn(items, priorMs, fromMs).length,
+      prior: completedIn(s, priorMs, fromMs).length,
       granularity: window === '24h' ? 'hour' : 'day',
       buckets: completedBuckets(done, window, fromMs, toMs, extra.tz),
     },
@@ -266,7 +276,7 @@ export function overviewItemsOf(
   let picked: ItemRow[];
   switch (metric) {
     case 'completed':
-      picked = completedIn(items, toMs - OVERVIEW_WINDOW_MS[window], toMs).sort(
+      picked = completedIn(s, toMs - OVERVIEW_WINDOW_MS[window], toMs).sort(
         (a, b) => ms(b.closed_at!) - ms(a.closed_at!) || compareIds(a.id, b.id),
       );
       break;

@@ -113,7 +113,7 @@ export function recordedMerges(
   const items = new Set<string>();
   const at: string[] = [];
   for (const row of rows) {
-    if (!s.items.has(row.item_id)) continue;
+    if (!s.items.has(row.item_id) || /merge queue:/i.test(row.label)) continue;
     items.add(row.item_id);
     const key = prKey(row);
     if (seen.has(key)) continue;

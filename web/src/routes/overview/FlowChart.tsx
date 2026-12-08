@@ -19,9 +19,9 @@ const hasData = (b: Bucket) => b.finished + b.merged + b.parked > 0;
 /** What the three panels say, in one sentence. */
 export function flowSummary(flow: Flow): string {
   if (flow.finished + flow.merged + flow.parked === 0) {
-    return 'Nothing finished, merged or parked in this window.';
+    return 'No items entered Done, work PRs merged, or park events recorded in this window.';
   }
-  return `${plural(flow.finished, 'ticket')} finished, ${plural(flow.merged, 'PR')} merged, parked ${plural(flow.parked, 'time')}.`;
+  return `${plural(flow.finished, 'item')} (${flow.finished === 1 ? 'ticket or epic' : 'tickets and epics'}) entered Done, ${plural(flow.merged, 'work PR')} merged, parked ${plural(flow.parked, 'time')}.`;
 }
 
 /** Where Merged came from (decision 49), and how much to trust it. */
@@ -29,12 +29,13 @@ export function mergedNote(flow: Flow): string {
   if (flow.merged_source === 'github' || flow.merged_source === 'github_stale') {
     const ago = flow.merged_synced_at ? formatAgo(flow.merged_synced_at) : 'a while ago';
     return flow.merged_source === 'github'
-      ? `Merged counts PRs from GitHub, last synced ${ago}.`
-      : `Merged counts PRs from GitHub, but the last sync was ${ago}, so recent merges may be missing.`;
+      ? `Merged counts work PRs from GitHub, excluding merge queue batches; last synced ${ago}.`
+      : `Merged counts work PRs from GitHub, excluding merge queue batches; the last sync was ${ago}, so recent merges may be missing.`;
   }
-  const base = 'Merged counts only PRs an agent recorded in Docket.';
+  const base =
+    'Merged counts only work PRs an agent recorded in Docket; merge queue batches are excluded.';
   if (flow.finished_without_merge === 0) return base;
-  return `${base} ${flow.finished_without_merge} of ${plural(flow.finished, 'finished ticket')} ${flow.finished_without_merge === 1 ? 'has' : 'have'} none recorded, so the real number may be higher.`;
+  return `${base} ${flow.finished_without_merge} of ${plural(flow.finished, 'item')} entered Done ${flow.finished_without_merge === 1 ? 'has' : 'have'} none recorded, so the real number may be higher.`;
 }
 
 export const bucketText = (b: Bucket) =>
@@ -142,7 +143,7 @@ export function FlowChart({ flow }: { flow: Flow }) {
         {/* In a wrapper: a table ignores the clipping `.sr` relies on. */}
         <div className="sr">
           <table>
-            <caption>Tickets finished, PRs merged and times parked per {unit}</caption>
+            <caption>Items entering Done, work PRs merged and times parked per {unit}</caption>
             <thead>
               <tr>
                 <th scope="col">{unit === 'hour' ? 'Hour' : 'Day'}</th>

@@ -172,6 +172,14 @@ describe('flow trends', () => {
     expect(flow().merged).toBe(0);
   });
 
+  it('does not count a recorded Mergify batch as a work PR', () => {
+    start();
+    const id = ticket('A', 'progress');
+    pr(id, 'PR #623: work change', 'merged', 'https://github.com/acme/app/pull/623');
+    pr(id, 'PR #626: merge queue: merged #623', 'merged', 'https://github.com/acme/app/pull/626');
+    expect(flow().merged).toBe(1);
+  });
+
   it('says how many finished tickets have no merge on record, and never estimates', () => {
     start();
     const withPr = ticket('With a PR', 'progress');

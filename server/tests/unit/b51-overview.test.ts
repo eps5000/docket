@@ -79,6 +79,54 @@ const park = (run_id: string, waiting_on: Record<string, unknown>) =>
   );
 
 describe('Completed', () => {
+  it('uses a time-bounded Done-event index instead of a full event scan', () => {
+    const plan = d.sql
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT item_id, at FROM events
+         WHERE type = 'item.status_changed'
+           AND json_extract(data, '$.status.new') = 'done'
+           AND at > ? AND at <= ?
+         ORDER BY at DESC, seq DESC`,
+      )
+      .all('2026-12-07T00:00:00.000Z', '2026-12-08T00:00:00.000Z') as { detail: string }[];
+    expect(plan.some((step) => step.detail.includes('events_done_at'))).toBe(true);
+    expect(plan.some((step) => step.detail.includes('SCAN events'))).toBe(false);
+  });
+
+  it('counts the seven 2026-12-08 Done events even when workflow closure left closed_at empty', () => {
+    const times = [
+      '2026-12-08T07:50:00.000Z',
+      '2026-12-08T07:56:00.000Z',
+      '2026-12-08T08:29:00.000Z',
+      '2026-12-08T08:49:00.000Z',
+      '2026-12-08T15:22:00.000Z',
+      '2026-12-08T15:28:00.000Z',
+      '2026-12-08T15:57:00.000Z',
+    ];
+    const ids = times.map((at, n) => {
+      const id = ticket(`Night change ${n + 1}`);
+      forceStatus(d, id, 'done');
+      d.sql
+        .prepare(
+          `INSERT INTO events (at, actor_kind, project_key, item_id, type, summary, data, mutation_id)
+           VALUES (?, 'system', 'OV', ?, 'item.status_changed', 'Workflow moved to done', ?, ?)`,
+        )
+        .run(
+          at,
+          id,
+          JSON.stringify({ status: { old: 'progress', new: 'done' }, engine: true }),
+          `done-${n}`,
+        );
+      return id;
+    });
+    d.clock.advance(Math.max(0, Date.parse('2026-12-08T17:00:00.000Z') - d.clock.now().getTime()));
+    const o = overview('OV', '24h');
+    expect(o.completed.count).toBe(7);
+    expect(o.flow.finished).toBe(7);
+    expect(o.completed.buckets.reduce((sum, bucket) => sum + bucket.count, 0)).toBe(7);
+    expect(o.flow.buckets.reduce((sum, bucket) => sum + bucket.finished, 0)).toBe(7);
+    expect(list('completed').rows.map((row) => row.id)).toEqual(ids.reverse());
+  });
   it('counts tickets that entered Done in the window, and the window before it', () => {
     closed('Before the prior window');
     d.clock.advance(8 * DAY);
@@ -93,26 +141,27 @@ describe('Completed', () => {
     expect(ids('completed')).toEqual([b, a]);
   });
 
-  it('leaves out epics, canceled tickets and imports', () => {
+  it('counts epic Done transitions and leaves out canceled items and imports without a Done event', () => {
     const epic = ticket('An epic', 'progress', { type: 'Epic' });
     // DKT-151: the epic releases on itself; with nothing to report, it closes.
     emptyPostmortem(d, epic);
     move(epic, 'done');
     move(ticket('Canceled', 'progress'), 'canceled');
-    const imported = closed('Imported as done');
+    const imported = ticket('Imported as done');
+    forceStatus(d, imported, 'done');
     d.sql
       .prepare("UPDATE items SET closed_by = 'imported', imported = 1 WHERE id = ?")
       .run(imported);
     const real = closed('Real work');
-    expect(overview().completed.count).toBe(1);
-    expect(ids('completed')).toEqual([real]);
+    expect(overview().completed.count).toBe(2);
+    expect(ids('completed')).toEqual([epic, real]);
   });
 
-  it('drops a reopened ticket, and counts it once when it closes again', () => {
+  it('keeps a Done event after reopening, and counts the item once if it closes again', () => {
     const id = closed('Reopened');
     expect(overview().completed.count).toBe(1);
     move(id, 'progress');
-    expect(overview().completed.count).toBe(0);
+    expect(overview().completed.count).toBe(1);
     d.clock.advance(HOUR);
     move(id, 'done');
     expect(overview().completed.count).toBe(1);

@@ -166,7 +166,7 @@ test('Overview shows the three trends, the note and what merged really counts', 
   await expect(card.getByRole('heading', { name: 'Flow per day' })).toBeVisible();
   await expect(card.locator('[data-flow-note]')).toHaveText(NOTE);
   await expect(card.locator('[data-flow-merged]')).toContainText(
-    'Merged counts only PRs an agent recorded in Docket.',
+    'Merged counts only work PRs an agent recorded in Docket; merge queue batches are excluded.',
   );
   await expect(card.locator('[data-flow-merged]')).toContainText('may be higher');
   // The text alternative has the same numbers.
