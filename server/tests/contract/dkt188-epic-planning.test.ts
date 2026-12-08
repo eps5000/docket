@@ -93,6 +93,98 @@ describe('DKT-188 fixed epic planning', () => {
     expect(planning(epic).steps[3]).toMatchObject({ state: 'done' });
   });
 
+  it('keeps the Ready pass as historical Planning evidence after DKT-292 build changes', async () => {
+    const epic = await create('Epic');
+    const lead = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
+      .structured.run_id as string;
+    for (const name of ['spec.md', 'plan.md'])
+      expectOk(
+        await h.call('put_document', {
+          item_id: epic,
+          name,
+          kind: 'planning',
+          content_text: `# ${name}`,
+          run_id: lead,
+        }),
+      );
+    const ticket = await create('Implementation', { epic });
+    owner(ticket, 'ready');
+    const verifier = expectOk(
+      await h.call('start_run', { id: epic, parent_run_id: lead, agent_label: 'verifier' }, h.b),
+    ).structured.run_id as string;
+    expectOk(
+      await h.call(
+        'add_note',
+        { id: epic, run_id: verifier, text: 'Ready pass.', readiness: 'pass', tickets: [ticket] },
+        h.b,
+      ),
+    );
+    const checked = planning(epic).readiness!;
+    owner(epic, 'ready');
+    expectOk(
+      await h.call('update_item', {
+        id: ticket,
+        expected_version: (
+          sql().prepare('SELECT version FROM items WHERE id = ?').get(ticket) as { version: number }
+        ).version,
+        outcome_md: 'Build contract revised after Ready.',
+      }),
+    );
+    expectOk(
+      await h.call('put_document', {
+        item_id: ticket,
+        name: 'build.md',
+        kind: 'planning',
+        content_text: '# Build-time document',
+      }),
+    );
+    expectOk(
+      await h.call('put_document', {
+        item_id: epic,
+        name: 'plan.md',
+        kind: 'planning',
+        content_text: '# Revised after Ready',
+        run_id: lead,
+      }),
+    );
+    expect(planning(epic).readiness!.tickets[0]!.current).toBe(false);
+    expect(planning(epic).steps.map((step) => step.state)).toEqual([
+      'done',
+      'done',
+      'done',
+      'done',
+    ]);
+    const verification = planning(epic).steps[3]!;
+    expect(verification.evidence).toContain(verifier);
+    expect(verification.evidence).toContain(
+      new Intl.DateTimeFormat('en-US', {
+        timeZone: 'UTC',
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        second: '2-digit',
+        timeZoneName: 'short',
+      }).format(new Date(checked.at)),
+    );
+    expect(verification.evidence).toContain('1 ticket version checked');
+    expect(verification.evidence).not.toContain(`${ticket} v${checked.tickets[0]!.version}`);
+    expect(planning(epic).readiness!.tickets[0]).toMatchObject({
+      id: ticket,
+      version: checked.tickets[0]!.version,
+      current: false,
+    });
+    expect(planning(epic).steps[1]!.evidence).toContain('plan.md v1');
+    expect(planning(epic).steps[1]!.evidence).toContain('recorded at Ready');
+
+    // A move back to Planning must restore live currency even if archived.
+    sql()
+      .prepare("UPDATE items SET status = 'planning', archived_at = ? WHERE id = ?")
+      .run(new Date().toISOString(), epic);
+    expect(planning(epic).steps[3]!.state).toBe('blocked');
+  });
+
   it('uses substantive ticket changes, and ignores a relates reason, in epic Verification', async () => {
     const epic = await create('Epic');
     const lead = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))

@@ -480,9 +480,10 @@ describe('DKT-247 workflow facts', () => {
     expect(flips(before, after)).toEqual(['all_tickets_shaped']);
   });
 
-  it('flips any_build_ticket_claimed from an observed child lead run', async () => {
+  it('retains a historical child lead run once Build has started', async () => {
     const epic = await create('Epic');
     const ticket = await buildTicket(epic);
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
     const before = facts(epic);
     sql()
       .prepare(

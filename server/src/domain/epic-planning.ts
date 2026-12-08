@@ -446,6 +446,86 @@ export function assertEpicPlanningReady(w: WriteContext, epic: ItemRow): void {
   );
 }
 
+/** The last Planning-to-Ready transition freezes what the owner approved. */
+function completedPlanningSteps(
+  db: Db,
+  epic: string,
+): { steps: EpicPlanningStep[]; readiness: EpicReadinessResult } | null {
+  const ready = db.sqlite
+    .prepare(
+      `SELECT seq FROM events WHERE item_id = ? AND type = 'item.status_changed'
+       AND json_extract(data, '$.status.old') = 'planning'
+       AND json_extract(data, '$.status.new') = 'ready' ORDER BY seq DESC LIMIT 1`,
+    )
+    .get(epic) as { seq: number } | undefined;
+  if (!ready) return null;
+  const passSeq = db.sqlite
+    .prepare(
+      `SELECT max(note_event_seq) AS seq FROM readiness_results
+       WHERE note_item_id = ? AND result = 'pass' AND note_event_seq < ?`,
+    )
+    .get(epic, ready.seq) as { seq: number | null };
+  if (passSeq.seq === null) return null;
+  const pass = db.sqlite
+    .prepare(
+      `SELECT item_id, item_version, label, run_id, created_at FROM readiness_results
+       WHERE note_item_id = ? AND note_event_seq = ?
+       ORDER BY CAST(substr(item_id, instr(item_id, '-') + 1) AS INTEGER)`,
+    )
+    .all(epic, passSeq.seq) as {
+    item_id: string;
+    item_version: number;
+    label: string;
+    run_id: string | null;
+    created_at: string;
+  }[];
+  const first = pass[0];
+  if (!first) return null;
+  const documents = db.sqlite
+    .prepare(
+      `SELECT d.name, max(v.version_no) AS version_no FROM events e INDEXED BY events_item_type_seq
+       JOIN document_versions v ON v.id = json_extract(e.data, '$.document_version_id')
+       JOIN documents d ON d.id = v.document_id
+       WHERE e.item_id = ? AND e.type = 'document.added' AND e.seq < ?
+         AND d.kind = 'planning' AND d.name IN ('spec.md', 'plan.md') GROUP BY d.name`,
+    )
+    .all(epic, ready.seq) as { name: string; version_no: number }[];
+  const version = (name: string) => {
+    const doc = documents.find((entry) => entry.name === name);
+    return doc ? `${name} v${doc.version_no}` : `${name} at Ready`;
+  };
+  const evidence = [
+    `${version('spec.md')}; clarified at Ready`,
+    `${version('plan.md')}; recorded at Ready`,
+    `${pass.length} shaped ticket${pass.length === 1 ? '' : 's'} at Ready`,
+    `Passed by ${first.label} · ${first.run_id ?? 'run unavailable'} · ${new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short' }).format(new Date(first.created_at))} · ${pass.length} ticket version${pass.length === 1 ? '' : 's'} checked`,
+  ];
+  return {
+    steps: (Object.entries(PLANNING_TITLES) as [EpicPlanningStep['key'], string][]).map(
+      ([key, title], index) => ({
+        key,
+        title,
+        state: 'done',
+        evidence: evidence[index]!,
+        reason: null,
+        by: null,
+      }),
+    ),
+    readiness: {
+      result: 'pass',
+      label: first.label,
+      at: first.created_at,
+      tickets: pass.map((ticket) => ({
+        id: ticket.item_id,
+        version: ticket.item_version,
+        current:
+          passSeq.seq! > lastShapeChange(db, ticket.item_id) &&
+          crossEpicTicketLinksForTicket(db, ticket.item_id).length === 0,
+      })),
+    },
+  };
+}
+
 /** `epic_planning` on an epic's item detail; undefined for any other item or a canceled epic. */
 export function epicPlanningOf(db: Db, row: ItemRow): EpicPlanning | undefined {
   if (row.type !== 'Epic' || row.status === 'canceled') return undefined;
@@ -474,12 +554,13 @@ export function epicPlanningOf(db: Db, row: ItemRow): EpicPlanning | undefined {
         : 'unplanned';
   const approval = planningApprovalFacts(db, row.id);
   const legacyBridge = !approval.has_rows && usesLegacyPlanningBridge(db, row.id);
-  const steps = planningStepsOf(db, row, approval, legacyBridge, !legacyBridge);
+  const completed = !PLANNABLE.has(row.status) ? completedPlanningSteps(db, row.id) : null;
+  const steps = completed?.steps ?? planningStepsOf(db, row, approval, legacyBridge, !legacyBridge);
   return {
     state,
     request,
     can_request: plannable && !lead && !waits,
-    readiness: latestReadiness(db, row.id),
+    readiness: completed?.readiness ?? latestReadiness(db, row.id),
     steps,
     tickets: { ready: counts.ready, total: counts.total },
   };
