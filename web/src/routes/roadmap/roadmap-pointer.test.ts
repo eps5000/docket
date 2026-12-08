@@ -144,13 +144,13 @@ function box(el: Element, top: number, height: number) {
 function mount(over: Partial<Props> = {}) {
   const move = vi.fn(async (req: RoadmapMoveRequest) => void req);
   const announce = vi.fn();
-  render(h(Harness, { move, announce, ...over }));
+  const view = render(h(Harness, { move, announce, ...over }));
   RANKED.forEach((r, i) => {
     const el = document.querySelector(`[data-roadmap-row="${r.id}"]`);
     if (el) box(el, i * 100, 100);
   });
   box(lane('ranked'), 0, 520);
-  return { move, announce };
+  return { move, announce, view };
 }
 
 /** Press a handle, then carry it over `over` at (x, y) and release. */
@@ -341,6 +341,23 @@ describe('Roadmap pointer drag (A2, P2, P3)', () => {
     ptr('pointerup', row('GF-1'), 40, 175);
     expect(move).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(document.activeElement).toBe(handle('DKT-1')));
+  });
+
+  it('conflict-pointer: if the list changed under the pointer mid-drag, the drop writes nothing and says the order changed', async () => {
+    const { move, announce, view } = mount();
+    drag('DKT-1', row('GF-1'), 40, 175, { drop: false });
+    // Another owner's move arrives as a refresh: the same rows, in a new order.
+    const moved = [RANKED[1]!, RANKED[0]!, ...RANKED.slice(2)].map((r, i) => ({
+      ...r,
+      rank: i + 1,
+    }));
+    view.rerender(h(Harness, { move, announce, ranked: moved as unknown as RoadmapRow[] }));
+    ptr('pointerup', row('GF-1'), 40, 175);
+    expect(move).not.toHaveBeenCalled();
+    expect(announce).toHaveBeenLastCalledWith(
+      'The order changed. Review the current list and try again.',
+    );
+    expect(pointer.draggingId).toBeNull();
   });
 
   it('conflict-pointer: a drop that throws says nothing moved and keeps the handle focused', async () => {

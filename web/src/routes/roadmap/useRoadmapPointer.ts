@@ -99,12 +99,20 @@ interface Drag {
   startY: number;
   started: boolean;
   target: Target | null;
+  /** The page as it was when the drag began. */
+  seen: string;
   x: number;
   y: number;
   frame: number | null;
 }
 
 const MARK = 'data-roadmap-drop';
+
+/** What is on the page, in order, with global ranks: if it changes mid-drag the drop's place is stale. */
+const signature = (i: RoadmapPointerInput) =>
+  `${i.ranked.map((r) => `${r.id}:${r.rank}`).join(',')}|${i.candidates.map((c) => c.id).join(',')}`;
+
+export const ORDER_CHANGED_TEXT = 'The order changed. Review the current list and try again.';
 
 function clearMarks() {
   document.querySelectorAll(`[${MARK}]`).forEach((el) => el.removeAttribute(MARK));
@@ -227,6 +235,7 @@ export function useRoadmapPointer(input: RoadmapPointerInput): RoadmapPointer {
         startY: e.clientY,
         started: false,
         target: null,
+        seen: signature(latest.current),
         x: e.clientX,
         y: e.clientY,
         frame: null,
@@ -279,6 +288,13 @@ export function useRoadmapPointer(input: RoadmapPointerInput): RoadmapPointer {
         finish(d);
         if (!started) return;
         const { announce, move } = latest.current;
+        if (signature(latest.current) !== d.seen) {
+          // Another owner's change reached the page mid-drag: the place the pointer chose
+          // is no longer the place the owner saw. Nothing is written; the list is current.
+          announce(ORDER_CHANGED_TEXT);
+          void settle();
+          return;
+        }
         if (!target?.placement) {
           announce(`Nothing moved. ${where(d)}${target?.refusal ? ` ${target.refusal}` : ''}`);
           return;
