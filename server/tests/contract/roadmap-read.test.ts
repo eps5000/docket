@@ -312,6 +312,24 @@ describe('selector eligibility (frozen variants)', () => {
     expect((await ok()).next_to_start).toMatchObject({ id: 'DKT-1', rank: 1 });
   });
 
+  it('skips an epic with an open lead run and names that lead as its producer', async () => {
+    const lead = (id: string, state: string) =>
+      sql()
+        .prepare(
+          `INSERT INTO runs (id, item_id, client, label, is_lead, state, last_signal_at, last_signal_kind, created_at, updated_at)
+           VALUES (?, 'DKT-3', 'codex', 'dkt-3-lead', 1, ?, ?, 'report', ?, ?)`,
+        )
+        .run(id, state, NOW, NOW, NOW);
+    expect((await ok()).next_to_start).toEqual(F.expected_next_global);
+    lead('run_lead_open', 'open');
+    const body = await ok();
+    expect(body.ranked.rows.find((r: J) => r.id === 'DKT-3').producer).toEqual({
+      state: 'epic_lead',
+      label: 'dkt-3-lead',
+    });
+    expect(body.next_to_start).toEqual({ id: 'GF-3', rank: 6, reason: 'needs a producer' });
+  });
+
   it('skips every epic of a paused project (decision 53)', async () => {
     s.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
       s.runtime.services.projects.pause(w, { key: 'DKT', reason: 'Waiting on an answer' }),

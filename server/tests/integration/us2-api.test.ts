@@ -655,6 +655,22 @@ describe('GET /api/stream', () => {
 });
 
 describe('GET /api/roadmap', () => {
+  // The sample loader writes items as rows, so it adds no roadmap entries: give each
+  // committed (Planning to Review) epic its global rank in id order, as the migration does.
+  beforeEach(() => {
+    const epics = sql()
+      .prepare(
+        `SELECT id FROM items WHERE type = 'Epic' AND archived_at IS NULL
+         AND status IN ('planning', 'ready', 'progress', 'review') ORDER BY id`,
+      )
+      .all() as { id: string }[];
+    const at = s.clock.now().toISOString();
+    const add = sql().prepare(
+      'INSERT INTO roadmap_entries (epic_id, rank, promoted_inbox, committed_at, updated_at) VALUES (?, ?, 0, ?, ?)',
+    );
+    epics.forEach((e, i) => add.run(e.id, i + 1, at, at));
+  });
+
   it('answers the typed global order, keeps global ranks under a project filter and pages on a cursor', async () => {
     const ranked = (
       sql().prepare('SELECT epic_id, rank FROM roadmap_entries ORDER BY rank').all() as {
