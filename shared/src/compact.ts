@@ -1040,6 +1040,11 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
       );
     if (st.truncated) lines.push(`${I1}…truncated; read it with get_step ${it.id} ${st.id}`);
   }
+  if (ctx.pending_proposals?.rows.length) {
+    lines.push('pending agent-file proposals:');
+    for (const proposal of ctx.pending_proposals.rows)
+      lines.push(`${I1}- ${proposal.summary} → ${proposal.target}`);
+  }
   // Section 5 (decision 29): the project's Workflow notes, after the briefs and links.
   const wf = ctx.workflow;
   if (wf) {
@@ -1249,6 +1254,16 @@ function partList(parts: string[], max = 3): string {
  */
 function renderDigest(d: Digest, now: Date): string {
   const clip = (t: string, max: number = DIGEST_TEXT_CHARS) => truncate(t, max);
+  const rowText = (t: string, max: number = DIGEST_TEXT_CHARS) =>
+    clip(
+      t
+        .replace(/\\[nr]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/(^|\s)#{1,6}\s+/g, '$1')
+        .replace(/`{3,}|~{3,}/g, '')
+        .trim(),
+      max,
+    );
   const states = new Map(d.workflow_state?.rows.map(({ id, state }) => [id, state]) ?? []);
   const workflowSuffix = (id: string) => {
     const state = states.get(id);
@@ -1339,7 +1354,17 @@ function renderDigest(d: Digest, now: Date): string {
   const owner = {
     title: 'owner',
     total: d.owner.total,
-    rows: d.owner.rows.map((x) => join([x.item_id, x.kind, clip(x.text)])),
+    rows: d.owner.rows.map((x) =>
+      join([
+        x.item_id,
+        x.kind,
+        rowText(
+          x.text,
+          x.kind === 'agent_file' || x.kind === 'governance' ? 160 : DIGEST_TEXT_CHARS,
+        ),
+        x.target,
+      ]),
+    ),
   };
   const producerNotes = {
     title: 'producer notes',
@@ -1351,7 +1376,9 @@ function renderDigest(d: Digest, now: Date): string {
   const problems = {
     title: 'problems',
     total: d.problems.total,
-    rows: d.problems.rows.map((x) => join([x.item_id ?? clip(x.id, 24), x.kind, clip(x.fix)])),
+    rows: d.problems.rows.map((x) =>
+      join([x.item_id ?? clip(x.id, 24), x.kind, rowText(x.fix), x.target]),
+    ),
   };
   const leases = {
     title: 'leases',

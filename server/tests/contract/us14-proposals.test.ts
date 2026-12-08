@@ -147,6 +147,46 @@ describe('get_agent_files (MCP_SPEC §5.10)', () => {
 });
 
 describe('propose_agent_file_change (FR-128)', () => {
+  it('keeps a long Workflow replacement out of Needs You, digest and get_context text', async () => {
+    await start();
+    const run = await claim();
+    const files = expectOk(await h!.call('get_agent_files', { project: 'RCP', file: 'workflow' }))
+      .structured.files as S[];
+    const before = files[0]!;
+    const content = `${before.content as string}\n${Array.from({ length: 20 }, (_, n) => `## Handoff ${n}\nKeep the exact decision.`).join('\n')}\n`;
+    const { proposal_id } = expectOk(
+      await h!.call('propose_agent_file_change', {
+        project: 'RCP',
+        file: 'workflow',
+        content,
+        reason: 'Clarify the handoff after review\n## More detail',
+        based_on_version_id: before.version_id,
+        run_id: run,
+      }),
+    ).structured as { proposal_id: string };
+    const target = `/agent-files?project=RCP&file=workflow#${proposal_id}`;
+    const owner = await ownerApi();
+    const needs = await owner('GET', '/api/needs-you?scope=RCP');
+    const action = (needs.body.owner_actions as S[]).find((row) =>
+      (row.sources as string[]).includes(proposal_id),
+    )!;
+    expect(action.action_text).toContain('Workflow notes');
+    expect((action.action_text as string).length).toBeLessThanOrEqual(200);
+    expect(action.action_text).not.toMatch(/\\n|## |```|\n/);
+    expect(action.target).toBe(target);
+
+    const digest = expectOk(await h!.call('get_digest', { project: 'RCP' }));
+    expect(digest.text).toContain(target);
+    expect(digest.text).not.toContain('\\n');
+    expect(tokens(digest.text)).toBeLessThanOrEqual(1_000);
+    const context = expectOk(await h!.call('get_context', { id: 'RCP-17', budget: 'medium' }));
+    expect(context.text).toContain(target);
+    expect(context.text).toContain('pending agent-file proposals:');
+    expect(context.text).not.toContain('\\n');
+    expect(context.text).not.toContain('## Handoff 19');
+    expect(tokens(context.text)).toBeLessThanOrEqual(3_000);
+  });
+
   it('stores a pending proposal and changes nothing else; Needs you counts it', async () => {
     await start();
     const owner = await ownerApi();

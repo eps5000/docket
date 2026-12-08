@@ -113,12 +113,13 @@ function waitingText(on: WaitingOn): string | null {
 }
 
 /** What waits on the owner, as one list: packets and questions first. */
-function ownerRows(view: NeedsYouResponse, now: string): Digest['owner']['rows'] {
+export function ownerRows(view: NeedsYouResponse, now: string): Digest['owner']['rows'] {
   if (view.owner_actions)
     return view.owner_actions.map((x) => ({
       kind: x.kind,
       item_id: x.item_id,
       text: x.action_text,
+      target: x.target,
     }));
   const rows: Digest['owner']['rows'] = view.for_you_now.map((x) =>
     x.kind === 'packet'
@@ -229,6 +230,7 @@ export function problemRows(view: NeedsYouResponse): Digest['problems']['rows'] 
         kind: x.kind,
         item_id: x.item_id,
         fix: x.next_step,
+        target: x.target,
       }));
   }
   const open = [...(view.agent_problems ?? []), ...view.problems];

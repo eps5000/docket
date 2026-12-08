@@ -4215,6 +4215,43 @@
               }
             ]
           },
+          "pending_proposals": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer"
+              },
+              "rows": {
+                "maxItems": 5,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "summary": {
+                      "type": "string"
+                    },
+                    "target": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "summary",
+                    "target"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "total",
+              "rows"
+            ],
+            "additionalProperties": false
+          },
           "workflow": {
             "anyOf": [
               {
@@ -7157,6 +7194,9 @@
                 },
                 "text": {
                   "type": "string"
+                },
+                "target": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -7198,6 +7238,9 @@
                   ]
                 },
                 "fix": {
+                  "type": "string"
+                },
+                "target": {
                   "type": "string"
                 }
               },
