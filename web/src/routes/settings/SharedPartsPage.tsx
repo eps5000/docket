@@ -323,7 +323,10 @@ function PartDialog({
             value={key}
             onChange={(e) => setKey(e.target.value)}
           />
-          <div className="src">kind:name, where kind is table, model, endpoint, file or other.</div>
+          <div className="src">
+            kind:name, where kind is table, model, endpoint, file, other, agent_file, workflow,
+            tool, budget or doc.
+          </div>
         </>
       )}
       <label className="f" htmlFor={ids.paths} style={{ marginTop: 10 }}>

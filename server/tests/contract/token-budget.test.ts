@@ -122,6 +122,10 @@ const DIGEST_TOOL_STRUCTURED_MAX = 391;
 /** DKT-308: five shared-part kinds in existing input/output enums change the
  * reviewed 59-tool catalogs from 12,606 to 12,618 text-only (+12) and 17,006
  * to 17,018 structured (+12). Caps remain 12,719 / 17,038. */
+/** DKT-311 (BUILD_SPEC §14 T70): concise typed-key copy changes the reviewed
+ * 59-tool catalogs from 12,618 to 12,613 text-only (-5) and 17,018 to 17,013
+ * structured (-5), measured as ceil(JSON.stringify(tools/list).length / 4).
+ * The 12,719 / 17,038 caps and 750 per-tool cap do not rise. */
 
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));
 
