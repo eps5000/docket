@@ -69,7 +69,7 @@ const planningExited = any(
  */
 export const DOCKET_DEFAULT: WorkflowDefinition = {
   id: 'docket-default',
-  version: 5,
+  version: 6,
   switches: { review_env: 'docket-dev', promote_command: null, smoke_command: null },
   epic: [
     {
