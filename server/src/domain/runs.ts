@@ -1324,14 +1324,19 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       });
       // B41: the claim's branch (or its workspace's) joins the item's reported branches.
       addReportedBranch(w, item.id, input.branch ?? input.workspace?.branch);
-      if (status === 'ready' && item.type !== 'Epic') {
-        applyTransitions(
+      const parentReady = item.epic_id && requireItem(w.db, item.epic_id).status === 'ready';
+      if (item.type !== 'Epic' && (status === 'ready' || parentReady || phaseBuild)) {
+        const { moved } = applyTransitions(
           w,
           item.epic_id ? [item.epic_id, item.id] : [item.id],
           { event_seq: claimSeq },
           w.now,
           deps.config,
         );
+        // A resumed child still needs its version bumped when its status did
+        // not change. Its claim may nevertheless start a Ready parent.
+        if (status !== 'ready' && !moved.some((move) => move.id === item.id))
+          w.update('items', item.id, {});
       } else w.update('items', item.id, {});
       // Decision 30: the installed docket-check report, stored on the run in this
       // write; it raises or updates drift against its install's manifest.
