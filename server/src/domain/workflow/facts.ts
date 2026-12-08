@@ -574,7 +574,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
         .prepare(
           `SELECT 1 FROM items i JOIN runs r ON r.item_id = i.id
            WHERE i.epic_id = ? AND i.type NOT IN ('Epic', 'Release') AND r.is_lead = 1
-             AND (? IN ('progress', 'review', 'done') OR r.state IN ('open', 'needs_input', 'parked'))
+             AND (? IN ('progress', 'review', 'done', 'canceled') OR r.state IN ('open', 'needs_input', 'parked'))
            LIMIT 1`,
         )
         .get(itemId, item.status);

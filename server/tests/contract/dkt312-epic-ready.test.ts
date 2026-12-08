@@ -210,19 +210,63 @@ async function confirmedPlanning(caseName: string) {
       h.b,
     ),
   );
-  return epic;
+  return { epic, ticket };
 }
 
 describe('DKT-312 epic Ready boundary', () => {
   it.each(['legacy Release already Ready (GF-230)', 'open child PRs (GF-483)'])(
     'stores Ready after a confirming pass with %s',
     async (caseName) => {
-      const epic = await confirmedPlanning(caseName);
+      const { epic } = await confirmedPlanning(caseName);
       expect(
         h.server.runtime.db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(epic),
       ).toEqual({ status: 'ready' });
     },
   );
+
+  it('starts a Ready epic when an in-progress child with an open PR is claimed', async () => {
+    const { epic, ticket } = await confirmedPlanning('open child PRs (GF-483)');
+    const sql = h.server.runtime.db.sqlite;
+    expect(sql.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
+      status: 'ready',
+    });
+    expect(sql.prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'progress',
+    });
+    expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b));
+    expect(sql.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
+      status: 'progress',
+    });
+  });
+
+  it('starts a Ready epic when a Planning child is claimed through its Build phase', async () => {
+    const { epic, ticket } = await confirmedPlanning('legacy Release already Ready (GF-230)');
+    const sql = h.server.runtime.db.sqlite;
+    sql.prepare("UPDATE items SET status = 'planning' WHERE id = ?").run(ticket);
+    expect(sql.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
+      status: 'ready',
+    });
+    expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b));
+    expect(sql.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
+      status: 'progress',
+    });
+    expect(sql.prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'progress',
+    });
+  });
+
+  it('retains claim history for a canceled epic', async () => {
+    const epic = await item('Epic');
+    const ticket = await item('Implementation', epic);
+    historicalClaim(ticket);
+    h.server.runtime.db.sqlite
+      .prepare("UPDATE items SET status = 'canceled' WHERE id = ?")
+      .run(epic);
+    expect(
+      computeFacts(h.server.runtime.db, epic, h.server.runtime.clock().toISOString())
+        .any_build_ticket_claimed,
+    ).toBe(true);
+  });
 
   it.each(['legacy Release already Ready (GF-230)', 'open child PRs (GF-483)'])(
     'lands on Ready after confirmation with %s',
