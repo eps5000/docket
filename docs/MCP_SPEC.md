@@ -1212,7 +1212,7 @@ B38 implemented the registry, `declare_shared_changes` and `list_shared_parts`. 
 **Hand-off** means `submit_packet` (a packet for human review) or `set_status` to `done` (closing an item with no human review). Earlier drafts named `submit_for_review` and `handoff`, which aren't Docket tools (B38 correction, agreed with the coordinator).
 
 **B38 resolutions** (agreed with the coordinator, or settled in the build and listed in the PR):
-- **Keys** are `<kind>:<name>`, where kind is `table`, `model`, `endpoint`, `file` or `other`, normalised so one part has one key:
+- **Keys** are `<kind>:<name>`, where kind is `table`, `model`, `endpoint`, `file`, `other`, `agent_file`, `workflow`, `tool`, `budget` or `doc`, normalised so one part has one key:
   - `table` lowercases the name;
   - `model` keeps it as written;
   - `endpoint` is `METHOD /path`, with the method uppercased, one space, and no trailing slash;

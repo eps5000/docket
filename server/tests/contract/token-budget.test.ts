@@ -119,6 +119,9 @@ const PER_TOOL_CAP = 750;
  * line, `next to start: none` or `next to start: DKT-3 · rank 5 · needs a producer`: on the 300-item
  * STR project 796 → 801 of its 1,000 tokens (full), 47 → 52 (quiet delta). */
 const DIGEST_TOOL_STRUCTURED_MAX = 391;
+/** DKT-308: five shared-part kinds in existing input/output enums change the
+ * reviewed 59-tool catalogs from 12,606 to 12,618 text-only (+12) and 17,006
+ * to 17,018 structured (+12). Caps remain 12,719 / 17,038. */
 
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));
 
