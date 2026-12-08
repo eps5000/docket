@@ -28,4 +28,5 @@ export * from './sync.js';
 export * from './usage.js';
 export * from './delivery-metrics.js';
 export * from './updater.js';
+export * from './roadmap.js';
 export * from './routes.js';

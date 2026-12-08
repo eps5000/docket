@@ -28,6 +28,7 @@ import { readRoutes } from './read.js';
 import { recoveryRoutes } from './recovery.js';
 import { resourceRegisterRoutes } from './resource-register.js';
 import { reviewRoutes } from './review.js';
+import { roadmapRoutes } from './roadmap.js';
 import type { ApiGroup, ApiRouteDef } from './route.js';
 import { sessionRoutes } from './session.js';
 import { settingsRoutes } from './settings.js';
@@ -66,6 +67,7 @@ export const API_ROUTES = {
   ...usageRoutes,
   ...deliveryRoutes,
   ...updaterRoutes,
+  ...roadmapRoutes,
   ...undoRoutes,
   ...uploadRoutes,
 } as const;

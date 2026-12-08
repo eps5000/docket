@@ -243,6 +243,7 @@ RCP-14 Generate shopping list from week plan
 **Search results** use one line per item: `RCP-17 Planner jumps back to the current week after reload · bug · P1 · ready · unblocks 2 · v4`.
 
 ### 3.2 Lean reads
+- **Roadmap rank is not an MCP write (DKT-292, DKT-303; BUILD_SPEC §5.65):** no tool, field or batch operation reorders the global roadmap or promotes an Inbox epic. `get_digest` stays read-only: it reports the order and never sets it. The owner reorders and promotes only through `POST /api/roadmap/reorder` and `POST /api/roadmap/promote` in the browser; an agent credential, MCP session or script is refused there.
 - **Workflow read contract (DKT-247):** `get_context`, `get_item` and `get_digest` accept optional `known: string`. Item tokens are `ws1.<definition version>.<item id>.<event seq>`; digest tokens use the project key as the identity. The sequence is the newest indexed event on the item and its open children, with a closing transition retained after a child leaves the open set. A current token returns only `{ unchanged: true, token }`, rendered `unchanged since <token>` (under 20 tokens). A token followed only by status transitions returns `{ workflow_state, changed_tickets, token }`; other changes return the full bundle and `token`. Malformed, foreign, old-definition, future and pruned tokens return the full bundle with `known_rejected` naming the reason, never `unchanged`. `get_digest` uses the token sequence as its existing section cursor. Per-section deltas for other context material remain a measured follow-up. The read uses indexed, bounded event queries.
 - `get_item` takes `view`:
   - `summary`: the ItemSummary, checklist counts, and whether a question or unread notes exist, without delivering them;
@@ -608,6 +609,8 @@ The format for each tool below:
 - **Output:** `{ projects: [{ key, name, counts: { open, ready_to_start, in_progress, review, blocked } }] }`.
 
 ### 5.2 Finding work
+
+No tool in this section, or elsewhere, writes a roadmap rank. The digest reports the order read-only (DKT-292); promoting an Inbox epic and reordering ranked epics are owner browser routes (§3.2), absent from MCP.
 
 #### `search_items`
 **Description:** "Find paginated items by project, text or filter. ready_to_start finds claimable work; resumable finds yours."
