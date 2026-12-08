@@ -214,6 +214,17 @@ describe('roadmap owner page', () => {
     expect(document.querySelector('[data-roadmap-id="DKT-3"]')).not.toBeNull();
   });
 
+  it('can select all projects when the shell scope is a project', async () => {
+    sessionStorage.setItem('docket.scope', 'DKT');
+    const router = open();
+    await screen.findByText('Committed · 2');
+    await userEvent
+      .setup()
+      .selectOptions(screen.getByRole('combobox', { name: 'Roadmap project' }), 'all');
+    await screen.findByText('Committed · 4');
+    expect(router.state.location.search).toBe('?project=all');
+  });
+
   it('pages ranked and candidates independently', async () => {
     open('/roadmap?limit=1&candidate_limit=1');
     await screen.findByText('Committed · 4');

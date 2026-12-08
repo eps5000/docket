@@ -299,7 +299,7 @@ function RoadmapContent({ project }: { project: string }) {
             aria-label="Roadmap project"
             value={project}
             onChange={(event) => {
-              setParams(event.target.value === 'all' ? {} : { project: event.target.value });
+              setParams({ project: event.target.value });
             }}
           >
             <option value="all">All projects</option>
