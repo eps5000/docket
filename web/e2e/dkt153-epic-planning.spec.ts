@@ -185,7 +185,7 @@ test('Start planning on an unplanned epic, then follow it to Ready tickets on th
     await expect(section).toContainText('Your planning request was picked up by rcp-producer');
     await expect(section).toContainText('rcp-producer leads this epic’s planning.');
     await expect(section.locator('[data-document]')).toHaveCount(2);
-    await expect(section.locator('[data-planning-steps] li')).toHaveCount(4);
+    await expect(section.locator('[data-planning-steps] > li')).toHaveCount(4);
     await expect(page.locator('[data-section="header"]')).toContainText('next: implementer');
     await expect(section.locator('[data-planning-step="verification"]')).toContainText(
       'Passed by rcp-verifier',
@@ -206,7 +206,7 @@ test('Start planning on an unplanned epic, then follow it to Ready tickets on th
     await page.goto(`/items/${epic}?tab=planning`);
     await expect(section).toContainText('Planning complete');
     await expect(section).toContainText('Your planning request was picked up by rcp-producer');
-    await expect(section.locator('[data-planning-steps] li')).toHaveCount(4);
+    await expect(section.locator('[data-planning-steps] > li')).toHaveCount(4);
     await expect(section).not.toContainText('Current:');
     await expect(section.getByRole('button', { name: 'Approve set' })).toHaveCount(0);
     await shots(page, `post-approved-${vp.name}`);
