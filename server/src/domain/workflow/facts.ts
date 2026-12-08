@@ -49,7 +49,6 @@ export interface TicketFactSnapshot {
   blocker_id?: string;
   blocker_snapshot?: TicketFactSnapshot;
   parked_owner?: WorkflowState['next_owner'];
-  budget_stopped?: boolean;
 }
 
 /** Batch all ticket inputs for one visible page; the shared definition still
@@ -73,8 +72,6 @@ export function pageTicketFacts(
       EXISTS (SELECT 1 FROM item_shared_changes c WHERE c.item_id = i.id) AS has_shared,
       (SELECT r.state FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_state,
       (SELECT r.waiting_on FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_waiting_on,
-      EXISTS (SELECT 1 FROM runs r WHERE r.item_id = i.id
-        AND json_type(r.external, '$.docket_budget_stop') IS NOT NULL LIMIT 1) AS budget_stopped,
       (SELECT count(*) FROM questions q WHERE q.item_id = i.id AND q.answered_at IS NULL AND q.withdrawn_at IS NULL) AS owner_waits,
       EXISTS (SELECT 1 FROM links l WHERE l.to_id = i.id AND l.type = 'blocks') AS has_link,
       (SELECT p.state FROM github_pr_links l JOIN github_prs p ON p.id = l.pr_id
@@ -113,7 +110,6 @@ export function pageTicketFacts(
     has_shared: number;
     lead_state: string | null;
     lead_waiting_on: string | null;
-    budget_stopped: number;
     owner_waits: number;
     has_link: number;
     pr_state: string | null;
@@ -341,7 +337,6 @@ export function pageTicketFacts(
         project_key: row.project_key,
       },
       facts,
-      budget_stopped: row.budget_stopped === 1,
       owner_waits: row.owner_waits,
       problems: 0,
       ...(blockerId ? { blocker_id: blockerId } : {}),

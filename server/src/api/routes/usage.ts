@@ -29,7 +29,12 @@ export function usageSyncRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): v
   defineRoute(api, 'usageSync.config', deps, ({ services, read }) =>
     services.usage.syncConfig(read),
   );
-  defineRoute(api, 'usageSync.post', deps, ({ services, read, body }) =>
-    services.usage.ingest(read, body),
-  );
+  defineRoute(api, 'usageSync.post', deps, ({ services, read, body, mutateSystem }) => {
+    const result = services.usage.ingest(read, body);
+    // The completed pass is the deterministic trigger. The server, not the
+    // owner-authenticated host collector, authors any resulting stop event.
+    const { result: budget } = mutateSystem((w) => services.taskBudget.stopFromUsage(w));
+    services.taskBudget.clearBudgetPending(read, budget.evaluated);
+    return result;
+  });
 }

@@ -169,7 +169,7 @@ describe('the service stubs', () => {
       'ownerHandoffEpic',
       'returnToReady',
     ],
-    taskBudget: ['observe', 'stop'],
+    taskBudget: ['observe', 'stop', 'stopFromUsage', 'clearBudgetPending'],
     checklist: [
       'setPlan',
       'updateStep',

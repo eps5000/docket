@@ -16,9 +16,9 @@
  * A run's workspace can be recorded after its first turns arrive, so each sync
  * looks again at recent unlinked turns.
  *
- * Advisory and read-only for everything else: no gate, no event per turn, and
- * no effect on Needs you. Tokens are measured; dollars are an API-equivalent
- * estimate from the dated price table (`usage-prices.ts`).
+ * A complete pass also queues touched task runs for the server-owned budget
+ * stop. It adds no event per turn or effect on Needs you. Tokens are measured;
+ * dollars are an API-equivalent estimate from the dated price table.
  */
 import {
   LONG_CONTEXT_THRESHOLDS,
@@ -216,6 +216,24 @@ export function knownWorkspaces(a: Attribution): string[] {
   return [...new Set([...a.windows.keys(), ...a.coordinators.keys()])].sort();
 }
 
+/** A handoff in the same millisecond cannot assign the old task's boundary turn to its successor. */
+function hasBoundaryPredecessor(
+  db: Db,
+  run: { id: string; item_id: string; created_at: string; workspace: string },
+): boolean {
+  const rows = db.sqlite
+    .prepare(
+      `SELECT r.workspace FROM events e JOIN runs r ON r.id = json_extract(e.data, '$.run_id')
+       WHERE e.item_id = ? AND e.type IN ('run.ended', 'claim.released')
+       AND e.at = ? AND r.item_id = ? AND r.id <> ?`,
+    )
+    .all(run.item_id, run.created_at, run.item_id, run.id) as { workspace: string | null }[];
+  return rows.some((row) => {
+    const path = parseJson<{ path?: string }>(row.workspace)?.path;
+    return !!path && normalizeWorkspace(path) === run.workspace;
+  });
+}
+
 /**
  * DKT-282's internal input to the budget stop task. A complete sample covers
  * the run from its start through `observed_at`, never the live instant. Every
@@ -245,8 +263,8 @@ export function observeTaskUsage(
 ): TaskUsageObservation {
   const now = ms(input.now);
   const run = db.sqlite
-    .prepare('SELECT item_id, workspace, created_at FROM runs WHERE id = ?')
-    .get(input.run_id) as Pick<RunRow, 'item_id' | 'workspace' | 'created_at'> | undefined;
+    .prepare('SELECT id, item_id, workspace, created_at FROM runs WHERE id = ?')
+    .get(input.run_id) as Pick<RunRow, 'id' | 'item_id' | 'workspace' | 'created_at'> | undefined;
   const path = run && parseJson<{ path?: string }>(run.workspace)?.path;
   const base: TaskUsageObservation = {
     status: 'unmatched',
@@ -287,6 +305,14 @@ export function observeTaskUsage(
   }
   const workspace = normalizeWorkspace(path);
   // The workspace index bounds this aggregation to one task's local source.
+  // Collector session IDs and MCP session IDs have different namespaces.
+  // A same-millisecond predecessor makes the boundary ambiguous for the successor.
+  const includeBoundary = !hasBoundaryPredecessor(db, {
+    id: run.id,
+    item_id: run.item_id,
+    created_at: run.created_at,
+    workspace,
+  });
   const row = db.sqlite
     .prepare(
       `SELECT COUNT(*) AS source_turns,
@@ -296,9 +322,16 @@ export function observeTaskUsage(
          SUM(CASE WHEN link = 'ticket' AND item_id = @task THEN output ELSE 0 END) AS output,
          MAX(CASE WHEN link = 'ticket' AND item_id = @task
            THEN (julianday(received_at) - julianday(at)) * 86400000 END) AS lag_ms
-       FROM usage_turns WHERE workspace = @workspace AND at >= @start AND at <= @observed`,
+       FROM usage_turns WHERE workspace = @workspace AND at <= @observed
+         AND (at > @start OR (at = @start AND @include_boundary = 1))`,
     )
-    .get({ task: run.item_id, workspace, start: run.created_at, observed: observedAt }) as {
+    .get({
+      task: run.item_id,
+      workspace,
+      start: run.created_at,
+      include_boundary: includeBoundary ? 1 : 0,
+      observed: observedAt,
+    }) as {
     source_turns: number;
     matched_turns: number;
     fresh_input: number;
@@ -307,7 +340,7 @@ export function observeTaskUsage(
     lag_ms: number | null;
   };
   if (row.source_turns === 0) return { ...base, status: 'zero_turn' };
-  if (row.matched_turns === 0 || row.matched_turns !== row.source_turns) {
+  if (row.matched_turns === 0) {
     return { ...base, status: 'unmatched' };
   }
   if (
@@ -520,13 +553,23 @@ function settingsView(db: Db, now: string): UsageSettingsResponse {
 }
 
 /** Look again at turns the owner's folders or a late-recorded workspace may now explain. */
-function relink(db: Db, a: Attribution, where: string, ...params: unknown[]): void {
+function relink(
+  db: Db,
+  a: Attribution,
+  where: string,
+  params: unknown[] = [],
+  touched?: (link: TurnLink, workspace: string, at: string) => void,
+): void {
   const rows = db.sqlite
     .prepare(
       `SELECT key, workspace, at, project_key, item_id, link FROM usage_turns
        WHERE ${where} ORDER BY at DESC LIMIT ${RELINK_LIMIT}`,
     )
-    .all(...params) as ({ key: string; workspace: string; at: string } & TurnLink)[];
+    .all(...params) as ({
+    key: string;
+    workspace: string;
+    at: string;
+  } & TurnLink)[];
   const update = db.sqlite.prepare(
     'UPDATE usage_turns SET project_key = ?, item_id = ?, link = ? WHERE key = ?',
   );
@@ -539,6 +582,7 @@ function relink(db: Db, a: Attribution, where: string, ...params: unknown[]): vo
       next.project_key !== row.project_key
     ) {
       update.run(next.project_key, next.item_id, next.link, row.key);
+      touched?.(next, row.workspace, row.at);
     }
   }
 }
@@ -757,12 +801,9 @@ export function createUsageService(deps: ServiceDeps): UsageService {
           ...was.coordinator_folders.map((f) => normalizeWorkspace(f.path)),
           ...next.coordinator_folders.map((f) => f.path),
         ];
-        relink(
-          w.db,
-          attributionOf(w.db),
-          'workspace IN (SELECT value FROM json_each(?))',
+        relink(w.db, attributionOf(w.db), 'workspace IN (SELECT value FROM json_each(?))', [
           JSON.stringify(paths),
-        );
+        ]);
       }
       // Paths aren't in the event: the activity log has no need of them.
       w.event({
@@ -809,6 +850,43 @@ export function createUsageService(deps: ServiceDeps): UsageService {
       // Checked here too: turning the source off stops storage even if a pass is in flight.
       if (!usageSetting(db).enabled) return { ...out, ignored: records.length };
       const attribution = attributionOf(db);
+      const enqueue = db.sqlite.prepare(
+        `INSERT INTO usage_budget_pending (run_id) VALUES (?)
+         ON CONFLICT (run_id) DO UPDATE SET state = 'pending', reason = NULL`,
+      );
+      const activeRuns = db.sqlite.prepare(
+        `SELECT id, workspace, created_at FROM runs WHERE item_id = ?
+         AND state IN ('open', 'needs_input', 'parked')
+         AND json_type(external, '$.docket_task') IS NOT NULL`,
+      );
+      type ActiveRun = { id: string; workspace: string | null; created_at: string };
+      const byItem = new Map<string, ActiveRun[]>();
+      const touch = (link: TurnLink, workspace: string, at: string) => {
+        if (link.link !== 'ticket' || !link.item_id) return;
+        const timestamp = ms(at);
+        let candidates = byItem.get(link.item_id);
+        if (candidates === undefined) {
+          candidates = activeRuns.all(link.item_id) as ActiveRun[];
+          byItem.set(link.item_id, candidates);
+        }
+        for (const run of candidates) {
+          const path = parseJson<{ path?: string }>(run.workspace)?.path;
+          if (!path || normalizeWorkspace(path) !== workspace) continue;
+          const start = ms(run.created_at);
+          if (timestamp < start) continue;
+          if (
+            timestamp === start &&
+            hasBoundaryPredecessor(db, {
+              id: run.id,
+              item_id: link.item_id,
+              created_at: run.created_at,
+              workspace,
+            })
+          )
+            continue;
+          enqueue.run(run.id);
+        }
+      };
       const upsert = db.sqlite.prepare(
         `INSERT INTO usage_turns (key, project_key, item_id, link, client, session_id, at,
            workspace, model, fresh_input, cached_input, cache_write, cache_write_1h, output,
@@ -845,9 +923,12 @@ export function createUsageService(deps: ServiceDeps): UsageService {
               received_at: r.now,
             });
             out.accepted += 1;
-            if (changes > 0) out.changed += 1;
+            if (changes > 0) {
+              out.changed += 1;
+              touch(link, workspace, at);
+            }
           }
-          relink(db, attribution, "link = 'unlinked'");
+          relink(db, attribution, "link = 'unlinked'", [], touch);
           // "Last read" is the last pass that finished, so a failing helper can't look healthy.
           if (run.ok && !run.partial) writeSettingValue(db, SEEN_KEY, r.now, r.now);
           const previousPass = readSettingValue(db, PASS_KEY) as {
