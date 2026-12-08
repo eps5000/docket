@@ -1,2 +1,68 @@
-/* Roadmap pointer drag (DKT-292): handle, insertion-slot and drop-target styles.
-   Inert until the drag implementation fills them in; the handle's base look is in roadmap.css. */
+/* Roadmap pointer drag (DKT-292; UI_SPEC §6.1f): handle, insertion-slot and drop-target styles.
+   Tokens only. Every cue is also in words: the live region announces the pick-up, the move and
+   a cancel, and the end zone says "Drop here". Colour is never the only signal. */
+.tl .rm-handle:not([aria-disabled='true']) {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.tl .rm-handle[data-dragging='true'] {
+  cursor: grabbing;
+  border-color: var(--brand);
+  color: var(--ink);
+}
+.tl .rm-row:has(> .rm-handle[data-dragging='true']) {
+  opacity: 0.55;
+}
+
+/* While a drag is on, the page doesn't select text and the pointer says it is carrying something. */
+.tl [data-roadmap-drag] {
+  user-select: none;
+  cursor: grabbing;
+}
+
+/* The insertion slot is the band straddling the line above a ranked row. It takes the pointer
+   only during a drag, so it never gets in the way of the row's links and buttons. */
+.tl .rm-slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -8px;
+  height: 16px;
+  z-index: 1;
+  pointer-events: none;
+}
+.tl [data-roadmap-drag] .rm-slot {
+  pointer-events: auto;
+}
+
+/* Where the drop will land: a bar on the row's top or bottom edge, thick enough to see in both themes. */
+.tl .rm-row[data-roadmap-drop='before'] {
+  box-shadow: inset 0 3px 0 0 var(--brand);
+}
+.tl .rm-row[data-roadmap-drop='after'] {
+  box-shadow: inset 0 -3px 0 0 var(--brand);
+}
+
+/* The end of the committed list: a labelled zone below the last row, on the last page only. */
+.tl [data-roadmap-drag][data-roadmap-append='on'] [data-roadmap-lane='ranked']::after {
+  order: 1;
+  display: block;
+  padding: 10px 12px;
+  border: 2px dashed var(--line-2);
+  border-radius: 8px;
+  color: var(--ink-2);
+  text-align: center;
+  content: 'Drop here to put it last';
+}
+.tl [data-roadmap-drag='candidates'][data-roadmap-append='on'] [data-roadmap-lane='ranked']::after {
+  content: 'Drop here to add it last';
+}
+.tl [data-roadmap-over-end][data-roadmap-append='on'] [data-roadmap-lane='ranked']::after {
+  border-style: solid;
+  border-color: var(--brand);
+  color: var(--ink);
+}
+.tl [data-roadmap-lane='ranked'] > .rm-pager {
+  order: 2;
+}

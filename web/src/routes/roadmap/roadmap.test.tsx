@@ -9,7 +9,7 @@
  * one (revision, global anchors, unchanged moves, revision-bound cursors).
  */
 import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +17,7 @@ import { createAppQueryClient } from '../../app/queryClient';
 import { appRoutes } from '../../app/router';
 import { ShellStateProvider } from '../../app/ShellState';
 import { toasts } from '../../lib/undo';
-import { POINTER_UNAVAILABLE, useRoadmapPointer } from './useRoadmapPointer';
+import { POINTER_HINT } from './useRoadmapPointer';
 
 // ---- The frozen fixture (dkt-302-s3-frozen-v1): ranked rows, candidates, and the facts each carries ----
 
@@ -772,36 +772,107 @@ describe('Roadmap keyboard owner path (A3, P2, P3)', () => {
   });
 });
 
-describe('Roadmap pointer seam (A4, P6)', () => {
-  it('shows a named handle per row that is unavailable in words, and renders no insertion slots', async () => {
+describe('Roadmap pointer drag on the page (A2, P2, P3)', () => {
+  const box = (el: Element, top: number, height: number) =>
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+      top,
+      bottom: top + height,
+      left: 0,
+      right: 900,
+      width: 900,
+      height,
+      x: 0,
+      y: top,
+      toJSON: () => ({}),
+    });
+  const mouse = (type: string, target: Element | Window, x: number, y: number) =>
+    fireEvent(
+      target,
+      new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }),
+    );
+  /** A mouse drag from `handle` to the point (40, y) over `over`. */
+  function dragTo(handle: Element, over: Element, y: number) {
+    mouse('pointerdown', handle, 5, 5);
+    mouse('pointermove', over, 5, 40);
+    mouse('pointermove', over, 40, y);
+    mouse('pointerup', over, 40, y);
+  }
+
+  it('shows a named, described handle per row and an insertion slot before each ranked row', async () => {
     renderRoadmap();
     await ready();
     for (const id of ['DKT-1', 'GF-1', 'DKT-2', 'GF-2']) {
       const handle = within(rowEl(id)!).getByRole('button', { name: new RegExp(`^Drag ${id}`) });
-      expect(handle.getAttribute('aria-disabled')).toBe('true');
+      expect(handle.getAttribute('aria-disabled')).toBeNull();
       expect(document.getElementById(handle.getAttribute('aria-describedby')!)!.textContent).toBe(
-        POINTER_UNAVAILABLE,
+        POINTER_HINT,
       );
+      expect(rowEl(id)!.querySelector('[data-roadmap-slot]')).toBeTruthy();
     }
     expect(within(candEl('GF-3')!).getByRole('button', { name: /^Drag GF-3/ })).toBeTruthy();
-    expect(document.querySelector('[data-roadmap-slot]')).toBeNull();
+    expect(document.querySelectorAll('[data-roadmap-slot]')).toHaveLength(4);
   });
 
-  it('the disabled hook is inert and typed for the drag implementation to replace', () => {
-    const { result } = renderHook(() =>
-      useRoadmapPointer({
-        ranked: [],
-        candidates: [],
-        rankedComplete: true,
-        move: async () => {},
-        announce: () => {},
-      }),
+  it('pointer-reorder and undo-pointer: a drop sends the owner reorder, announces, refocuses the row and offers Undo', async () => {
+    const user = userEvent.setup();
+    renderRoadmap();
+    await ready();
+    box(rowEl('GF-1')!, 100, 100);
+    dragTo(
+      within(rowEl('DKT-1')!).getByRole('button', { name: /^Drag DKT-1/ }),
+      rowEl('GF-1')!,
+      190,
     );
-    expect(result.current.enabled).toBe(false);
-    expect(result.current.unavailableReason).toBe(POINTER_UNAVAILABLE);
-    expect(result.current.draggingId).toBeNull();
-    expect(result.current.activeSlot).toBeNull();
-    expect(result.current.handleProps('ranked', 'DKT-1')).toEqual({});
-    expect(result.current.slotProps({ kind: 'end' })).toEqual({});
+    await waitFor(() => expect(live()).toBe('DKT-1 moved to global position 2.'));
+    expect(lastPost()).toEqual({
+      path: 'reorder',
+      body: { expected_revision: 1, epic_id: 'DKT-1', after_id: 'GF-1' },
+    });
+    expect(rankedIds()).toEqual(['GF-1', 'DKT-1', 'DKT-2', 'GF-2']);
+    await waitFor(() => expect(document.activeElement).toBe(rowEl('DKT-1')));
+    await user.click(toastUndo()!);
+    await waitFor(() => expect(rankedIds()).toEqual(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']));
+    await waitFor(() => expect(live()).toBe('Undone. DKT-1 is back at global position 1.'));
+  });
+
+  it('pointer-promote-slot and pointer-promote-append: a candidate lands on a slot or at the end, staying in Inbox', async () => {
+    renderRoadmap();
+    await ready();
+    const slot = rowEl('DKT-2')!.querySelector('[data-roadmap-slot]')!;
+    dragTo(within(candEl('GF-3')!).getByRole('button', { name: /^Drag GF-3/ }), slot, 2);
+    await waitFor(() => expect(live()).toBe('GF-3 added to the roadmap at global position 3.'));
+    expect(lastPost()).toEqual({
+      path: 'promote',
+      body: { expected_revision: 1, epic_id: 'GF-3', before_id: 'DKT-2' },
+    });
+    expect(rankedIds()).toEqual(['DKT-1', 'GF-1', 'GF-3', 'DKT-2', 'GF-2']);
+    await waitFor(() => expect(candEl('GF-3')).toBeNull());
+
+    const lane = document.querySelector('[data-roadmap-lane="ranked"]')!;
+    box(lane, 0, 800);
+    rankedIds().forEach((id, i) => box(rowEl(id!)!, i * 100, 100));
+    dragTo(within(candEl('DKT-3')!).getByRole('button', { name: /^Drag DKT-3/ }), lane, 700);
+    await waitFor(() => expect(live()).toBe('DKT-3 added to the roadmap at global position 6.'));
+    expect(lastPost().body).toEqual({ expected_revision: 2, epic_id: 'DKT-3' });
+    expect(server.order.at(-1)).toBe('DKT-3');
+  });
+
+  it('conflict-pointer: a drop after another owner moved on refreshes the order, keeps the row and writes once', async () => {
+    renderRoadmap();
+    await ready();
+    box(rowEl('GF-1')!, 100, 100);
+    elsewhereMoves();
+    dragTo(
+      within(rowEl('DKT-1')!).getByRole('button', { name: /^Drag DKT-1/ }),
+      rowEl('GF-1')!,
+      190,
+    );
+    await waitFor(() =>
+      expect(live()).toBe('The order changed. Review the current list and try again.'),
+    );
+    expect(server.posts).toHaveLength(1);
+    await waitFor(() => expect(rankedIds()).toEqual(['GF-1', 'DKT-2', 'GF-2', 'DKT-1']));
+    expect(rowEl('DKT-1')).toBeTruthy();
+    expect(toastUndo()).toBeNull();
   });
 });
