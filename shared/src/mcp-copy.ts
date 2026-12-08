@@ -65,7 +65,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   claim_lead:
     "Claim an item as its lead before working. Pass workspace, branch, brief and docket-check's output as instructions. Returns run_id: pass it on every call. Errors: conflict, seam_conflict, design_review, producer_cannot_lead: take other work.",
   release_lead:
-    'Give up the lead without finishing; pass exit. The item returns to Ready with your plan; under a producer it waits for the next worker unless you pass release_story. Producers: take_over frees your epic ticket from a stale holder; follow any refusal.',
+    'Give up the lead without finishing; pass exit. The item returns to Ready with your plan; under a producer it waits for the next worker unless you pass release_story. Producers: take_over frees your epic or its ticket from a stale holder; follow any refusal.',
   start_run:
     'Start a child run under your lead run for a subagent with its own Docket connection; it passes the child run_id. Without a connection, use log_subagent.',
   recover_run_session:
