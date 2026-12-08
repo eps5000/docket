@@ -1,0 +1,75 @@
+- generic [ref=e2]:
+  - link "Skip to content" [ref=e3] [cursor=pointer]:
+    - /url: "#main"
+  - generic [ref=e4]:
+    - navigation "Primary" [ref=e5]:
+      - generic [ref=e6]: Docket
+      - button "Project All projects" [ref=e10] [cursor=pointer]:
+        - generic [ref=e13]:
+          - generic [ref=e14]: Project
+          - generic [ref=e15]: All projects
+      - link "Overview" [ref=e19] [cursor=pointer]:
+        - /url: /
+      - link "Work" [ref=e24] [cursor=pointer]:
+        - /url: /work
+      - link "Agents" [ref=e30] [cursor=pointer]:
+        - /url: /agents
+      - link "Agent files" [ref=e35] [cursor=pointer]:
+        - /url: /agent-files
+      - generic [aria-hidden] [ref=e40]: Service-wide
+      - link "Settings" [ref=e41] [cursor=pointer]:
+        - /url: /settings
+      - link "Help" [ref=e45] [cursor=pointer]:
+        - /url: /help
+      - link "Health not reported yet" [ref=e50] [cursor=pointer]:
+        - /url: /settings
+        - generic [ref=e51]:
+          - generic [aria-hidden] [ref=e52]: "?"
+          - generic [ref=e53]: Health not reported yet
+    - generic [ref=e54]:
+      - banner [ref=e55]:
+        - navigation "Breadcrumb" [ref=e56]:
+          - generic [ref=e57]: All projects
+          - generic [ref=e58]:
+            - text: /
+            - generic [ref=e59]: Overview
+        - generic [ref=e60]:
+          - button "+ New item" [ref=e61] [cursor=pointer]
+          - button "More to create" [ref=e62] [cursor=pointer]
+        - button "Search or jump to… Ctrl K" [ref=e65] [cursor=pointer]:
+          - generic [aria-hidden] [ref=e66]: ⌕
+          - generic [ref=e67]: Search or jump to…
+          - generic [ref=e68]: Ctrl K
+        - 'button "Theme: system. Switch theme" [ref=e69] [cursor=pointer]'
+      - main [ref=e73]:
+        - group [ref=e74]:
+          - generic [ref=e75]:
+            - generic [ref=e76]:
+              - generic [ref=e77]:
+                - heading "Overview" [level=1] [ref=e78]
+                - 'button "Help: Your first look around" [ref=e79] [cursor=pointer]'
+              - generic [ref=e83]:
+                - link "Daily brief" [ref=e84] [cursor=pointer]:
+                  - /url: /brief
+                - group "Time window" [ref=e85]:
+                  - button "24h" [ref=e86] [cursor=pointer]
+                  - button "7d" [pressed] [ref=e87] [cursor=pointer]
+                  - button "30d" [ref=e88] [cursor=pointer]
+            - generic [ref=e89]:
+              - generic [ref=e90]: Get a desktop notification when something needs you.
+              - button "Turn on" [ref=e91] [cursor=pointer]
+              - button "Not now" [ref=e92] [cursor=pointer]
+            - generic [ref=e93]:
+              - group "Completed" [ref=e94]:
+                - generic [ref=e96]: …
+              - group "Tickets with agents" [ref=e97]:
+                - generic [ref=e98]:
+                  - text: Tickets with agents
+                  - 'button "Help: Run states: live, parked, stale and more" [ref=e99] [cursor=pointer]'
+                - generic [ref=e103]: …
+              - group "In flight" [ref=e104]:
+                - generic [ref=e106]: …
+              - group "Needs you" [ref=e107]:
+                - generic [ref=e109]: …
+            - paragraph [ref=e110]: "Tickets with agents: Counts tickets in Docket, not agent sessions. Orca can show more sessions, because coordinators and helpers don’t each hold a ticket."
+  - status

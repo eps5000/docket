@@ -1,0 +1,17 @@
+import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { Client } from 'file:///C:/Users/erics/orca/workspaces/task-lite/dkt-19-needs-you/server/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
+import { StreamableHTTPClientTransport } from 'file:///C:/Users/erics/orca/workspaces/task-lite/dkt-19-needs-you/server/node_modules/@modelcontextprotocol/sdk/dist/esm/client/streamableHttp.js';
+const path='C:/Users/erics/AppData/Local/Temp/dkt40-fourth-quiet-actual-20261128.md';
+const bytes=await readFile(path);
+const sha=createHash('sha256').update(bytes).digest('hex').toUpperCase();
+if(bytes.length!==5264||sha!=='C54F0277BA876C7F3950EADAAD38BCD36D5AA40B952B88057666CE5FC11603BD')throw new Error('fourth receipt changed');
+async function roster(){const r=await fetch('http://127.0.0.1:7420/api/agents');if(!r.ok)throw new Error(`agents ${r.status}`);return (await r.json()).rows?.find(x=>x.run_id==='run_01M8HJMPFY0BJ78RQ6VZA6FTB0');}
+const before=await roster();if(before?.item_id!=='DKT-40'||before.run_state!=='parked'||before.lead_parked?.resume_ready!==false||before.lead_parked?.waiting_on?.wake?.due_at!=='2026-11-28T22:00:00Z')throw new Error('DKT40 same park drift');
+const client=new Client({name:'codex-dkt1-producer',version:'1.0'});await client.connect(new StreamableHTTPClientTransport(new URL('http://127.0.0.1:7420/mcp')));
+try{
+ const response=await client.callTool({name:'add_note',arguments:{id:'DKT-40',text:`DKT3 froze fourth-quiet ACTUAL receipt C:\\Users\\erics\\AppData\\Local\\Temp\\dkt40-fourth-quiet-actual-20261128.md, 5,264B SHA256 ${sha}; DKT1 producer read and locally rehashed exact bytes after explicit RELEASE21:27:45Z. Mandatory prebackup two-read durable checksums passed before ONE backup: protected 415B SHA DDC4A77812533031F8B24B42B9FC6322FF57431B0D80A330B5F7116B7286C4E1; postbackup third read matched. Protected F archive7,763,466B SHA DD9D454E1C1889BF47ACD6DB68B126FC7790E4FAB3EE6C7CAA6877076191D131, roster78->79/no prune. Isolated a7 F restore once matched protected 517 items/18,930 events/384 docs/4,182,453B aggregates; independent ACTUAL F recovery/privacy/writer PASS ctx_a7a4c009b268. Operator wrapper then wrongly queried State.RestartCount (null) instead of top-level Docker RestartCount0; STOP/no retry and G+5:45 checkpoint missed. G NEVER CREATED, Phase B SKIPPED, no source baseline/soak or f778 export start/archive. Same original Relay/Sync restarted once under limited root GO, process/app-hash/cursor/Sync continuity and a7/dev health verified; explicit RELEASE. A/C/B/D/F retained, E/G reserved absent, DKT40 SAME Progress/self-parked run/wake22:00. Fifth attempt requires corrected top-level RestartCount proof, revised timing, FULL independent route and typed producer review, fresh custody and separate exact START/Phase B GO; no host/export/cleanup authority from this receipt.`}});
+ const result=response.structuredContent??response;if(response.isError||result.code)throw new Error(JSON.stringify(result));
+ const after=await roster();if(after?.run_state!=='parked'||after.lead_parked?.resume_ready!==false||after.lead_parked?.waiting_on?.wake?.due_at!=='2026-11-28T22:00:00Z')throw new Error('postnote park drift');
+ console.log(JSON.stringify({at:new Date().toISOString(),bytes:bytes.length,sha256:sha,cursor:result.event?.cursor,run_id:after.run_id,run_state:after.run_state,resume_ready:after.lead_parked.resume_ready,wake:after.lead_parked.waiting_on.wake.due_at}));
+}finally{await client.close();}
