@@ -446,7 +446,8 @@ export function Roadmap() {
       candidatesAt: number,
       fromRank: number | null,
     ) => {
-      const ok = await undoMutation(result.mutation_id!);
+      // Refresh and announce here without waiting on unrelated queries' refetches (DKT-326).
+      const ok = await undoMutation(result.mutation_id!, { background: true });
       forgetCursors();
       if (!ok) {
         await queryClient.invalidateQueries({ queryKey: roadmapKey });
