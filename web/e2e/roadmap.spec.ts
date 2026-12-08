@@ -859,6 +859,31 @@ async function drag(
 }
 
 const handleOf = (row: Locator) => row.locator('.rm-handle');
+/** A ranked row's one compact Move menu button (DKT-323), and an entry of its open menu. */
+const moveBtn = (page: Page, id: string) =>
+  rowOf(page, id).getByRole('button', { name: `Move ${id}` });
+const menuEntry = (page: Page, name: string) => page.getByRole('menuitem', { name });
+/** Open a row's Move menu with the mouse and choose an entry. */
+async function chooseMove(page: Page, id: string, entry: string) {
+  await moveBtn(page, id).click();
+  await menuEntry(page, entry).click();
+}
+
+/** Anything past the window's left or right edge, named, so a failure says what spilled. */
+async function spill(page: Page) {
+  return page.evaluate(() => {
+    const w = window.innerWidth;
+    const past = [...document.querySelectorAll('body *')]
+      .map((el) => ({ el, r: el.getBoundingClientRect() }))
+      .filter(({ r }) => r.width > 0 && (r.right > w + 0.5 || r.left < -0.5))
+      .slice(0, 8)
+      .map(
+        ({ el, r }) =>
+          `${el.tagName.toLowerCase()}.${el.className} → ${Math.round(r.left)}–${Math.round(r.right)}px`,
+      );
+    return { by: document.documentElement.scrollWidth - w, past };
+  });
+}
 
 // ---- Frozen fixture journeys ----
 
@@ -989,9 +1014,21 @@ test.describe('frozen fixture journeys', () => {
 
   test('frozen: keyboard earlier, later, filtered anchor and destination', async ({ page }) => {
     await open(page);
-    // keyboard-earlier-later: Tab to DKT-2's Move earlier, Enter, focus stays.
-    const earlier = rowOf(page, 'DKT-2').getByRole('button', { name: 'Move earlier' });
-    await tabTo(page, earlier);
+    // keyboard-earlier-later (DKT-323): Tab to DKT-2's Move menu, Enter, Down to Move up, Enter;
+    // focus stays on the row's Move button.
+    const move2 = moveBtn(page, 'DKT-2');
+    await tabTo(page, move2);
+    await page.keyboard.press('Enter');
+    const menu = page.getByRole('menu', { name: 'Move DKT-2' });
+    await expect(menu.getByRole('menuitem')).toHaveText([
+      'Move to top',
+      'Move up',
+      'Move down',
+      'Move to position…',
+    ]);
+    await expect(menuEntry(page, 'Move to top')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(menuEntry(page, 'Move up')).toBeFocused();
     await page.keyboard.press('Enter');
     await expectOrder(page, ['DKT-1', 'DKT-2', 'GF-1', 'GF-2']);
     expect(server.writes.at(-1)!.body).toEqual({
@@ -1000,10 +1037,10 @@ test.describe('frozen fixture journeys', () => {
       before_id: 'GF-1',
     });
     await expect(live(page)).toHaveText('DKT-2 moved to global position 2.');
-    await expect(earlier).toBeFocused();
-    await page.keyboard.press('Tab');
-    await expect(rowOf(page, 'DKT-2').getByRole('button', { name: 'Move later' })).toBeFocused();
-    await page.keyboard.press('Enter');
+    await expect(menu).toBeHidden();
+    await expect(move2).toBeFocused();
+    // Alt+Down on the focused row: one place later, the same route, focus kept.
+    await page.keyboard.press('Alt+ArrowDown');
     await expectOrder(page, ['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
     expect(server.writes.at(-1)!.body).toEqual({
       expected_revision: 2,
@@ -1011,13 +1048,14 @@ test.describe('frozen fixture journeys', () => {
       after_id: 'GF-1',
     });
     await expect(live(page)).toHaveText('DKT-2 moved to global position 3.');
-    await expect(rowOf(page, 'DKT-2').getByRole('button', { name: 'Move later' })).toBeFocused();
-    // filtered-move-global-anchor: under DKT, rank 3 moves before rank 1 (DKT-1 named, GF-1 untouched).
+    await expect(move2).toBeFocused();
+    // filtered-move-global-anchor: under DKT, Alt+Up on rank 3 moves it before rank 1 (DKT-1
+    // named, GF-1 untouched).
     await open(page, '/roadmap?project=DKT');
     await expectOrder(page, ['DKT-1', 'DKT-2'], [1, 3]);
-    const e2 = rowOf(page, 'DKT-2').getByRole('button', { name: 'Move earlier' });
+    const e2 = moveBtn(page, 'DKT-2');
     await tabTo(page, e2);
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('Alt+ArrowUp');
     await expectOrder(page, ['DKT-2', 'DKT-1'], [1, 2]);
     expect(server.writes.at(-1)!.body).toEqual({
       expected_revision: 3,
@@ -1026,15 +1064,28 @@ test.describe('frozen fixture journeys', () => {
     });
     expect(server.order).toEqual(['DKT-2', 'DKT-1', 'GF-1', 'GF-2']);
     await expect(live(page)).toHaveText('DKT-2 moved to global position 1.');
-    // disabled-explanation: first now, so the focused control explains itself in text.
+    // disabled-explanation: first now, so Alt+Up says why in the live region and writes nothing,
+    // and the menu's Move up explains itself in text.
     await expect(e2).toBeFocused();
-    await expect(e2).toHaveAttribute('aria-disabled', 'true');
-    await expect(e2).toHaveAccessibleDescription(
-      'DKT-2 is first in this view. Use Move to… to place it among other projects.',
+    await page.keyboard.press('Alt+ArrowUp');
+    await expect(live(page)).toHaveText(
+      'DKT-2 is first in this view. Use Move to position… to place it among other projects.',
     );
-    // keyboard-destination: DKT-1 to hidden GF-1's place, through the picker, by keyboard.
-    const moveTo = rowOf(page, 'DKT-1').getByRole('button', { name: 'Move to…' });
+    expect(server.writes).toHaveLength(3);
+    await page.keyboard.press('Enter');
+    const up = menuEntry(page, 'Move up');
+    await expect(up).toHaveAttribute('aria-disabled', 'true');
+    await expect(up).toHaveAccessibleDescription(
+      'DKT-2 is first in this view. Use Move to position… to place it among other projects.',
+    );
+    await page.keyboard.press('Escape');
+    await expect(e2).toBeFocused();
+    // keyboard-destination: DKT-1 to hidden GF-1's place, through Move to position…, by keyboard
+    // (Up on the closed menu button opens it on its last entry).
+    const moveTo = moveBtn(page, 'DKT-1');
     await tabTo(page, moveTo);
+    await page.keyboard.press('ArrowUp');
+    await expect(menuEntry(page, 'Move to position…')).toBeFocused();
     await page.keyboard.press('Enter');
     const dialog = page.getByRole('dialog', { name: 'Move DKT-1' });
     await expect(dialog).toBeVisible();
@@ -1055,6 +1106,22 @@ test.describe('frozen fixture journeys', () => {
     expect(server.order).toEqual(['DKT-2', 'GF-1', 'DKT-1', 'GF-2']);
     await expectOrder(page, ['DKT-2', 'DKT-1'], [1, 3]);
     await expect(live(page)).toHaveText('DKT-1 moved to global position 3.');
+    await expect(moveTo).toBeFocused();
+    // Move to top under DKT: before the global first epic (DKT-2), then Undo back to 3.
+    await page.keyboard.press('Enter');
+    await expect(menuEntry(page, 'Move to top')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expectOrder(page, ['DKT-1', 'DKT-2'], [1, 2]);
+    expect(server.writes.at(-1)!.body).toEqual({
+      expected_revision: 5,
+      epic_id: 'DKT-1',
+      before_id: 'DKT-2',
+    });
+    await expect(live(page)).toHaveText('DKT-1 moved to global position 1.');
+    await expect(moveTo).toBeFocused();
+    await toastUndo(page).click();
+    await expectOrder(page, ['DKT-2', 'DKT-1'], [1, 3]);
+    await expect(live(page)).toHaveText('Undone. DKT-1 is back at global position 3.');
     await expect(moveTo).toBeFocused();
   });
 
@@ -1088,7 +1155,7 @@ test.describe('frozen fixture journeys', () => {
     });
     await expectOrder(page, ['DKT-1', 'GF-1', 'GF-3', 'DKT-2', 'GF-2']);
     await expect(live(page)).toHaveText('GF-3 added to the roadmap at global position 3.');
-    await expect(rowOf(page, 'GF-3').getByRole('button', { name: 'Move to…' })).toBeFocused();
+    await expect(moveBtn(page, 'GF-3')).toBeFocused();
     // already-ranked-refusal: DKT-3 gets ranked elsewhere while this list still offers it.
     await candidateOf(page, 'DKT-3').getByRole('button', { name: 'Add to roadmap…' }).click();
     dialog = page.getByRole('dialog', { name: 'Add DKT-3 to the roadmap' });
@@ -1113,20 +1180,24 @@ test.describe('frozen fixture journeys', () => {
     await open(page);
     await expect(rowOf(page, 'GF-1')).toContainText('Workflow state unknown');
     await expect(rowOf(page, 'GF-1')).not.toContainText('Build');
-    await expect(
-      rowOf(page, 'GF-1').getByRole('button', { name: 'Move later' }),
-    ).not.toHaveAttribute('aria-disabled');
-    // disabled-explanation: the first and last rows.
-    await expect(
-      rowOf(page, 'DKT-1').getByRole('button', { name: 'Move earlier' }),
-    ).toHaveAccessibleDescription(
-      'DKT-1 is first in this view. Use Move to… to place it among other projects.',
+    await moveBtn(page, 'GF-1').click();
+    await expect(menuEntry(page, 'Move down')).not.toHaveAttribute('aria-disabled');
+    await page.keyboard.press('Escape');
+    // disabled-explanation: the first and last rows' menu entries say why in text.
+    await moveBtn(page, 'DKT-1').click();
+    await expect(menuEntry(page, 'Move up')).toHaveAccessibleDescription(
+      'DKT-1 is first in this view. Use Move to position… to place it among other projects.',
     );
-    await expect(
-      rowOf(page, 'GF-2').getByRole('button', { name: 'Move later' }),
-    ).toHaveAccessibleDescription(
-      'GF-2 is last in this view. Use Move to… to place it among other projects.',
+    await expect(menuEntry(page, 'Move to top')).toHaveAccessibleDescription(
+      'DKT-1 is already at global position 1.',
     );
+    await page.keyboard.press('Escape');
+    await moveBtn(page, 'GF-2').click();
+    await expect(menuEntry(page, 'Move down')).toHaveAccessibleDescription(
+      'GF-2 is last in this view. Use Move to position… to place it among other projects.',
+    );
+    await page.keyboard.press('Escape');
+    expect(server.writes).toEqual([]);
     // already-produced-none: DKT-1 has a recorded producer, the next eligible one is a ticket-run producer → none.
     server.unknown.clear();
     server.producers.set('DKT-1', { state: 'recorded', label: 'dkt-1-producer' });
@@ -1191,32 +1262,15 @@ test.describe('frozen fixture journeys', () => {
   });
 
   test('frozen: axe light and dark, wide and narrow, every state', async ({ page }) => {
-    await open(page);
-    await expectAxeClean(page, 'Roadmap');
-    await rowOf(page, 'DKT-1').getByRole('button', { name: 'Move to…' }).click();
-    await expect(page.getByRole('dialog', { name: 'Move DKT-1' })).toBeVisible();
-    await expectAxeClean(page, 'Roadmap destination picker');
-    await page.keyboard.press('Escape');
-    // narrow-stack: 700 and 375 wide, metadata stacks, controls keep their names, no sideways spill.
-    for (const width of [700, 375]) {
+    // axe-themes and narrow-stack (DKT-323): 1440×900, 700 and 375 wide, light and dark (each
+    // expectAxeClean runs both), with the Move menu closed and open; metadata stacks, the one
+    // Move control keeps its name, its menu opens inside the window, nothing spills sideways.
+    for (const width of [1440, 700, 375]) {
       await page.setViewportSize({ width, height: 900 });
       await open(page);
-      // Anything past the window's right edge, named, so a failure says what spilled.
-      const spill = await page.evaluate(() => {
-        const w = window.innerWidth;
-        const past = [...document.querySelectorAll('body *')]
-          .map((el) => ({ el, r: el.getBoundingClientRect() }))
-          .filter(({ r }) => r.width > 0 && r.right > w + 0.5)
-          .slice(0, 8)
-          .map(
-            ({ el, r }) => `${el.tagName.toLowerCase()}.${el.className} → ${Math.round(r.right)}px`,
-          );
-        return { by: document.documentElement.scrollWidth - w, past };
-      });
-      expect(spill, `sideways spill at ${width}px`).toEqual({ by: 0, past: [] });
-      for (const name of ['Move earlier', 'Move later', 'Move to…']) {
-        await expect(rowOf(page, 'GF-1').getByRole('button', { name })).toBeVisible();
-      }
+      expect(await spill(page), `sideways spill at ${width}px`).toEqual({ by: 0, past: [] });
+      await expect(moveBtn(page, 'GF-1')).toBeVisible();
+      await expect(rowOf(page, 'GF-1').getByRole('button')).toHaveCount(1);
       const actions = (await rowOf(page, 'GF-1').locator('.rm-actions').boundingBox())!;
       const main = (await rowOf(page, 'GF-1').locator('.rm-main').boundingBox())!;
       if (width <= 700)
@@ -1224,13 +1278,32 @@ test.describe('frozen fixture journeys', () => {
           main.y + main.height - 1,
         );
       await expectAxeClean(page, `Roadmap at ${width}px`);
-      // A keyboard move still works at this width.
-      const later = rowOf(page, 'DKT-1').getByRole('button', { name: 'Move later' });
-      await tabTo(page, later);
+      // The menu opens by keyboard inside the window, and a move from it still works.
+      const move = moveBtn(page, 'DKT-1');
+      await tabTo(page, move);
+      await page.keyboard.press('Enter');
+      const menu = page.getByRole('menu', { name: 'Move DKT-1' });
+      await expect(menu).toBeInViewport({ ratio: 1 });
+      expect(await spill(page), `sideways spill at ${width}px, menu open`).toEqual({
+        by: 0,
+        past: [],
+      });
+      await expectAxeClean(page, `Roadmap at ${width}px, Move menu open`);
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('ArrowDown');
+      await expect(menuEntry(page, 'Move down')).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(live(page)).toHaveText('DKT-1 moved to global position 2.');
+      await expect(move).toBeFocused();
       await toastUndo(page).click();
       await expect(live(page)).toHaveText('Undone. DKT-1 is back at global position 1.');
+      await expect(move).toBeFocused();
+      // The destination picker from the menu.
+      await chooseMove(page, 'DKT-1', 'Move to position…');
+      await expect(page.getByRole('dialog', { name: 'Move DKT-1' })).toBeVisible();
+      await expectAxeClean(page, `Roadmap destination picker at ${width}px`);
+      await page.keyboard.press('Escape');
+      await expect(move).toBeFocused();
     }
   });
 });
@@ -1287,22 +1360,59 @@ async function realJourney(page: Page, agent: McpAgent) {
   expect(await ids()).toEqual(before);
   expect((await read()).revision).toBe(rev);
 
-  // Keyboard: B earlier on the real route, announced, focused, then Undo. The live stream is held
-  // back for this page, so another owner's write below lands unseen, as in a real race.
+  // Keyboard, Move menu (DKT-323): B up on the real route, announced, focused, then Undo. The live
+  // stream is held back for this page, so another owner's write below lands unseen, as in a real race.
   await page.route(/\/api\/stream/, (route) => route.abort());
   await page.goto('/roadmap');
   const rowB = rowOf(page, b);
   await expect(rowB).toBeVisible();
-  const earlier = rowB.getByRole('button', { name: 'Move earlier' });
-  await tabTo(page, earlier);
+  await expect(rowB.getByRole('button')).toHaveCount(1);
+  const moveB = moveBtn(page, b);
+  await tabTo(page, moveB);
+  await page.keyboard.press('Enter');
+  await expect(menuEntry(page, 'Move to top')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(menuEntry(page, 'Move up')).toBeFocused();
   await page.keyboard.press('Enter');
   const rankA = before.indexOf(a) + 1;
   await expect(live(page)).toHaveText(`${b} moved to global position ${rankA}.`);
-  await expect(earlier).toBeFocused();
+  await expect(moveB).toBeFocused();
   expect((await ids()).slice(-2)).toEqual([b, a]);
   await toastUndo(page).click();
   await expect(live(page)).toHaveText(`Undone. ${b} is back at global position ${rankA + 1}.`);
   expect((await ids()).slice(-2)).toEqual([a, b]);
+  await expect(moveB).toBeFocused();
+  // Keyboard, Alt+Up on the focused row: the same move, focus kept; Undo by keyboard.
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(live(page)).toHaveText(`${b} moved to global position ${rankA}.`);
+  await expect(moveB).toBeFocused();
+  expect((await ids()).slice(-2)).toEqual([b, a]);
+  await toastUndo(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(live(page)).toHaveText(`Undone. ${b} is back at global position ${rankA + 1}.`);
+  expect((await ids()).slice(-2)).toEqual([a, b]);
+  await expect(moveB).toBeFocused();
+  // Alt+Down from A's ID link moves A after B; focus stays on the link; Undo.
+  const linkA = rowOf(page, a).getByRole('link', { name: a });
+  await linkA.focus();
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(live(page)).toHaveText(`${a} moved to global position ${rankA + 1}.`);
+  await expect(linkA).toBeFocused();
+  expect((await ids()).slice(-2)).toEqual([b, a]);
+  await toastUndo(page).click();
+  await expect(live(page)).toHaveText(`Undone. ${a} is back at global position ${rankA}.`);
+  expect((await ids()).slice(-2)).toEqual([a, b]);
+  await expect(linkA).toBeFocused();
+
+  // Pointer: drag B's handle onto A's upper half; the row keeps focus; Undo.
+  await drag(page, handleOf(rowB), rowOf(page, a), 'before');
+  await expect(live(page)).toHaveText(`${b} moved to global position ${rankA}.`);
+  await expect(rowB).toBeFocused();
+  expect((await ids()).slice(-2)).toEqual([b, a]);
+  await toastUndo(page).click();
+  await expect(live(page)).toHaveText(`Undone. ${b} is back at global position ${rankA + 1}.`);
+  expect((await ids()).slice(-2)).toEqual([a, b]);
+  await expect(rowB).toBeFocused();
 
   // Pointer: promote the Inbox candidate into A's slot; it stays Inbox.
   await expect(candidateOf(page, c)).toBeVisible();
@@ -1328,7 +1438,7 @@ async function realJourney(page: Page, agent: McpAgent) {
   await page.keyboard.press('Enter');
   await expect(addDialog).toBeHidden();
   await expect(live(page)).toHaveText(`${c} added to the roadmap at global position ${rankA}.`);
-  await expect(rowOf(page, c).getByRole('button', { name: 'Move to…' })).toBeFocused();
+  await expect(moveBtn(page, c)).toBeFocused();
   await toastUndo(page).focus();
   await page.keyboard.press('Enter');
   await expect(live(page)).toHaveText(`Undone. ${c} is back in the candidates.`);
@@ -1349,22 +1459,24 @@ async function realJourney(page: Page, agent: McpAgent) {
     headers: { 'x-docket-csrf': csrf, origin: baseURL },
   });
   expect(other.status(), await other.text()).toBe(200);
-  const later = rowOf(page, c).getByRole('button', { name: 'Move later' });
-  await later.click();
+  await chooseMove(page, c, 'Move down');
   await expect(notice(page)).toHaveText(
     'The order changed. Review the current list and try again.',
   );
-  await expect(later).toBeFocused();
+  await expect(moveBtn(page, c)).toBeFocused();
   expect((await ids()).slice(-3)).toEqual([a, c, b]);
-  await later.click();
+  await chooseMove(page, c, 'Move down');
   await expect(live(page)).toHaveText(`${c} moved to global position ${rankA + 2}.`);
   expect((await ids()).slice(-3)).toEqual([a, b, c]);
 
   // undo-after-conflict-retry: the picker opens with C last; another owner moves C before B; the
   // first submit is refused, the retry takes A's place, and Undo names (and shows) the rank C had
   // after the other owner's move, not the one the picker opened with.
-  const moveC = rowOf(page, c).getByRole('button', { name: 'Move to…' });
+  const moveC = moveBtn(page, c);
   await tabTo(page, moveC);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('End');
+  await expect(menuEntry(page, 'Move to position…')).toBeFocused();
   await page.keyboard.press('Enter');
   const moveDialog = page.getByRole('dialog', { name: `Move ${c}` });
   await expect(moveDialog).toContainText(`now at global position ${rankA + 2}`);
@@ -1475,8 +1587,10 @@ test('real server: rank 1001 conflict, retry and Undo follow the restored rank @
     );
   }
   await expect(rowOf(page, target)).toHaveAttribute('data-rank', '1001');
-  const moveTarget = rowOf(page, target).getByRole('button', { name: 'Move to…' });
+  const moveTarget = moveBtn(page, target);
   await moveTarget.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(menuEntry(page, 'Move to position…')).toBeFocused();
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: `Move ${target}` });
   await expect(dialog).toContainText('now at global position 1001');
@@ -1515,7 +1629,7 @@ test('real server: rank 1001 conflict, retry and Undo follow the restored rank @
   await toastUndo(page).click();
   await expect(live(page)).toHaveText(`Undone. ${target} is back at global position 1000.`);
   expect((await order()).indexOf(target)).toBe(999);
-  // The page that shows rank 1000, and focus back on its Move to…, not the page body. Reaching
+  // The page that shows rank 1000, and focus back on its Move button, not the page body. Reaching
   // that page walks 900 rows of cursors after the write, so these allow for it.
   const settled = { timeout: 30_000 };
   await expect(rowOf(page, target)).toHaveAttribute('data-rank', '1000', settled);
@@ -1524,6 +1638,6 @@ test('real server: rank 1001 conflict, retry and Undo follow the restored rank @
     '901',
     settled,
   );
-  await expect(rowOf(page, target).getByRole('button', { name: 'Move to…' })).toBeFocused(settled);
+  await expect(moveBtn(page, target)).toBeFocused(settled);
   expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
 });

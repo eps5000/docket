@@ -373,6 +373,16 @@ const live = () => document.querySelector('[data-roadmap-live]')!.textContent;
 const writes = () => requests.filter((r) => r.method === 'POST');
 const control = (id: string, name: RegExp | string) =>
   within(rowEl(id)).getByRole('button', { name });
+/** A ranked row's one compact Move button (DKT-323). */
+const moveButton = (id: string) => control(id, `Move ${id}`);
+const menuItem = (name: string) => screen.getByRole('menuitem', { name });
+/** Open a row's Move menu with the pointer and choose an entry. */
+async function chooseMove(user: ReturnType<typeof userEvent.setup>, id: string, entry: string) {
+  await user.click(moveButton(id));
+  await user.click(menuItem(entry));
+}
+const described = (el: HTMLElement) =>
+  document.getElementById(el.getAttribute('aria-describedby')!)!.textContent;
 
 async function loaded(ids: string[]) {
   await waitFor(() => expect(rankedIds()).toEqual(ids));
@@ -404,7 +414,25 @@ describe('Roadmap read (A1, P1, P4)', () => {
     // The handles and controls are named; the rank says it is global.
     expect(within(rowEl('GF-1')).getByRole('img', { name: 'Drag GF-1 to reorder' })).toBeTruthy();
     expect(rowEl('GF-1').querySelector('.rm-rank')!.textContent).toBe('Global position 2');
-    expect(within(rowEl('GF-1')).getByRole('group', { name: 'Move GF-1' })).toBeTruthy();
+    // DKT-323: one compact Move menu button per ranked row, no visible per-row order buttons.
+    const move = moveButton('GF-1');
+    expect(move.getAttribute('aria-haspopup')).toBe('menu');
+    expect(move.getAttribute('aria-expanded')).toBe('false');
+    expect(move.getAttribute('aria-keyshortcuts')).toBe('Alt+ArrowUp Alt+ArrowDown');
+    expect(within(rowEl('GF-1')).getAllByRole('button')).toEqual([move]);
+    expect(screen.queryAllByRole('button', { name: /^Move (earlier|later|to…)$/ })).toEqual([]);
+    // Candidates keep a single Add to roadmap… control.
+    const cand = document.querySelector<HTMLElement>('[data-roadmap-candidate="GF-3"]')!;
+    expect(
+      within(cand)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Add to roadmap…']);
+    // The page help lists the menu and the shortcuts.
+    const help = document.querySelector('[data-roadmap-help]')!.textContent;
+    expect(help).toContain('Move to top, Move up, Move down or Move to position…');
+    expect(help).toContain('Alt+Up');
+    expect(help).toContain('Alt+Down');
   });
 
   it('filtered-read: DKT shows ranks 1 and 3, GF shows 2 and 4, candidates filter independently, nothing renumbers', async () => {
@@ -460,7 +488,8 @@ describe('Roadmap read (A1, P1, P4)', () => {
     expect(rowEl('GF-1').textContent).toContain('Workflow state unknown');
     expect(rowEl('GF-1').textContent).not.toContain('Build');
     expect(rowEl('DKT-1').textContent).toContain('Planning · shaping · producer next');
-    expect(control('GF-1', 'Move later').getAttribute('aria-disabled')).toBeNull();
+    await userEvent.setup().click(moveButton('GF-1'));
+    expect(menuItem('Move down').getAttribute('aria-disabled')).toBeNull();
   });
 
   it('stale-cursor: a cursor another write made stale is refused; the lane says so and shows the current order', async () => {
@@ -505,29 +534,53 @@ describe('Roadmap read (A1, P1, P4)', () => {
   });
 
   it('disabled-explanation: the first and last rows explain their unavailable moves in text', async () => {
+    const user = userEvent.setup();
     renderAt('/roadmap');
     await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
-    const earlier = control('DKT-1', 'Move earlier');
-    expect(earlier.getAttribute('aria-disabled')).toBe('true');
-    expect(document.getElementById(earlier.getAttribute('aria-describedby')!)!.textContent).toBe(
-      'DKT-1 is first in this view. Use Move to… to place it among other projects.',
+    await user.click(moveButton('DKT-1'));
+    const up = menuItem('Move up');
+    expect(up.getAttribute('aria-disabled')).toBe('true');
+    expect(described(up)).toBe(
+      'DKT-1 is first in this view. Use Move to position… to place it among other projects.',
     );
-    const later = control('GF-2', 'Move later');
-    expect(later.getAttribute('aria-disabled')).toBe('true');
-    expect(document.getElementById(later.getAttribute('aria-describedby')!)!.textContent).toContain(
-      'GF-2 is last in this view',
-    );
-    await userEvent.setup().click(earlier);
+    const top = menuItem('Move to top');
+    expect(top.getAttribute('aria-disabled')).toBe('true');
+    expect(described(top)).toBe('DKT-1 is already at global position 1.');
+    expect(menuItem('Move down').getAttribute('aria-disabled')).toBeNull();
+    // Choosing an unavailable entry writes nothing and keeps the menu open.
+    await user.click(up);
+    await user.click(top);
     expect(writes()).toEqual([]);
+    expect(screen.getByRole('menu', { name: 'Move DKT-1' })).toBeTruthy();
+    await user.keyboard('{Escape}');
+    await user.click(moveButton('GF-2'));
+    const down = menuItem('Move down');
+    expect(down.getAttribute('aria-disabled')).toBe('true');
+    expect(described(down)).toBe(
+      'GF-2 is last in this view. Use Move to position… to place it among other projects.',
+    );
   });
 });
 
 describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
-  it('keyboard-earlier-later: same owner route, global neighbour anchor, polite position, focus kept, Undo', async () => {
+  it('keyboard-move-menu: Move up and Move down by keyboard, global neighbour anchor, polite position, focus kept, Undo', async () => {
     const user = userEvent.setup();
     renderAt('/roadmap');
     await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
-    control('DKT-2', 'Move earlier').focus();
+    const move = moveButton('DKT-2');
+    move.focus();
+    await user.keyboard('{Enter}');
+    // The menu opens on its first entry, in this order.
+    const menu = screen.getByRole('menu', { name: 'Move DKT-2' });
+    expect(move.getAttribute('aria-expanded')).toBe('true');
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((m) => m.textContent),
+    ).toEqual(['Move to top', 'Move up', 'Move down', 'Move to position…']);
+    expect(document.activeElement).toBe(menuItem('Move to top'));
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(menuItem('Move up'));
     await user.keyboard('{Enter}');
     await loaded(['DKT-1', 'DKT-2', 'GF-1', 'GF-2']);
     expect(writes()).toEqual([
@@ -537,25 +590,124 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
         body: { expected_revision: 1, epic_id: 'DKT-2', before_id: 'GF-1' },
       },
     ]);
+    expect(screen.queryByRole('menu')).toBeNull();
     expect(live()).toBe('DKT-2 moved to global position 2.');
-    expect(document.activeElement).toBe(control('DKT-2', 'Move earlier'));
+    await waitFor(() => expect(document.activeElement).toBe(moveButton('DKT-2')));
     expect(toasts.snapshot().at(-1)).toMatchObject({
       message: 'DKT-2 moved to global position 2.',
     });
     expect(toasts.snapshot().at(-1)!.onUndo).toBeTypeOf('function');
-    control('DKT-2', 'Move later').focus();
+    // Space opens it too; ArrowUp wraps to the last entry, then up again to Move down.
+    await user.keyboard(' ');
+    expect(document.activeElement).toBe(menuItem('Move to top'));
+    await user.keyboard('{ArrowUp}{ArrowUp}');
+    expect(document.activeElement).toBe(menuItem('Move down'));
     await user.keyboard('{Enter}');
     await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
     expect(writes()[1]!.body).toEqual({ expected_revision: 2, epic_id: 'DKT-2', after_id: 'GF-1' });
     expect(live()).toBe('DKT-2 moved to global position 3.');
-    expect(document.activeElement).toBe(control('DKT-2', 'Move later'));
+    await waitFor(() => expect(document.activeElement).toBe(moveButton('DKT-2')));
   });
 
-  it('filtered-move-global-anchor: under DKT, Move earlier on rank 3 names DKT-1 and announces the global rank', async () => {
+  it('menu-keyboard: ArrowDown/ArrowUp open it at either end, Home and End move, Escape and Tab close it', async () => {
+    const user = userEvent.setup();
+    renderAt('/roadmap');
+    await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
+    const move = moveButton('GF-1');
+    move.focus();
+    await user.keyboard('{ArrowUp}');
+    expect(document.activeElement).toBe(menuItem('Move to position…'));
+    await user.keyboard('{Home}');
+    expect(document.activeElement).toBe(menuItem('Move to top'));
+    await user.keyboard('{End}');
+    expect(document.activeElement).toBe(menuItem('Move to position…'));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(move);
+    expect(move.getAttribute('aria-expanded')).toBe('false');
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(menuItem('Move to top'));
+    await user.tab();
+    expect(screen.queryByRole('menu')).toBeNull();
+    // A click outside closes it too; nothing was written.
+    await user.click(move);
+    expect(screen.getByRole('menu', { name: 'Move GF-1' })).toBeTruthy();
+    await user.click(screen.getByRole('heading', { level: 1, name: 'Roadmap' }));
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(writes()).toEqual([]);
+  });
+
+  it('alt-shortcuts: Alt+Up and Alt+Down move the focused row, announce, keep focus on the same control and offer Undo', async () => {
+    const user = userEvent.setup();
+    renderAt('/roadmap');
+    await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
+    moveButton('DKT-2').focus();
+    await user.keyboard('{Alt>}{ArrowUp}{/Alt}');
+    await loaded(['DKT-1', 'DKT-2', 'GF-1', 'GF-2']);
+    expect(writes()[0]!.body).toEqual({
+      expected_revision: 1,
+      epic_id: 'DKT-2',
+      before_id: 'GF-1',
+    });
+    expect(live()).toBe('DKT-2 moved to global position 2.');
+    await waitFor(() => expect(document.activeElement).toBe(moveButton('DKT-2')));
+    expect(toasts.snapshot().at(-1)!.onUndo).toBeTypeOf('function');
+    // From the row's ID link: focus stays on the link.
+    const link = () => within(rowEl('DKT-2')).getByRole('link', { name: 'DKT-2' });
+    link().focus();
+    await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
+    await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
+    expect(writes()[1]!.body).toEqual({ expected_revision: 2, epic_id: 'DKT-2', after_id: 'GF-1' });
+    expect(live()).toBe('DKT-2 moved to global position 3.');
+    await waitFor(() => expect(document.activeElement).toBe(link()));
+    // Undo puts it back and refocuses the same control.
+    await act(async () => toasts.snapshot().at(-1)!.onUndo!());
+    await loaded(['DKT-1', 'DKT-2', 'GF-1', 'GF-2']);
+    await waitFor(() => expect(live()).toBe('Undone. DKT-2 is back at global position 2.'));
+    await waitFor(() => expect(document.activeElement).toBe(link()));
+    // The first row can't go up: it says why, writes nothing and keeps focus.
+    moveButton('DKT-1').focus();
+    await user.keyboard('{Alt>}{ArrowUp}{/Alt}');
+    expect(live()).toBe(
+      'DKT-1 is first in this view. Use Move to position… to place it among other projects.',
+    );
+    // Two moves and one Undo so far: nothing more.
+    expect(writes()).toHaveLength(3);
+    expect(document.activeElement).toBe(moveButton('DKT-1'));
+    // Plain arrows and other modifiers don't move a row.
+    within(rowEl('GF-1')).getByRole('link', { name: 'GF-1' }).focus();
+    await user.keyboard(
+      '{ArrowDown}{Control>}{ArrowDown}{/Control}{Shift>}{Alt>}{ArrowDown}{/Alt}{/Shift}',
+    );
+    expect(writes()).toHaveLength(3);
+  });
+
+  it('move-to-top: under GF, Move to top names the hidden global first epic and announces position 1; Undo restores', async () => {
+    const user = userEvent.setup();
+    renderAt('/roadmap?project=GF');
+    await loaded(['GF-1', 'GF-2']);
+    await chooseMove(user, 'GF-2', 'Move to top');
+    await waitFor(() => expect(live()).toBe('GF-2 moved to global position 1.'));
+    expect(writes()[0]!.body).toEqual({
+      expected_revision: 1,
+      epic_id: 'GF-2',
+      before_id: 'DKT-1',
+    });
+    expect(state.order).toEqual(['GF-2', 'DKT-1', 'GF-1', 'DKT-2']);
+    await loaded(['GF-2', 'GF-1']);
+    expect(ranks()).toEqual(['1', '3']);
+    await waitFor(() => expect(document.activeElement).toBe(moveButton('GF-2')));
+    await act(async () => toasts.snapshot().at(-1)!.onUndo!());
+    await waitFor(() => expect(live()).toBe('Undone. GF-2 is back at global position 4.'));
+    await loaded(['GF-1', 'GF-2']);
+    await waitFor(() => expect(document.activeElement).toBe(moveButton('GF-2')));
+  });
+
+  it('filtered-move-global-anchor: under DKT, Move up on rank 3 names DKT-1 and announces the global rank', async () => {
     const user = userEvent.setup();
     renderAt('/roadmap?project=DKT');
     await loaded(['DKT-1', 'DKT-2']);
-    await user.click(control('DKT-2', 'Move earlier'));
+    await chooseMove(user, 'DKT-2', 'Move up');
     await loaded(['DKT-2', 'DKT-1']);
     expect(writes()[0]!.body).toEqual({
       expected_revision: 1,
@@ -565,17 +717,17 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
     expect(state.order).toEqual(['DKT-2', 'DKT-1', 'GF-1', 'GF-2']);
     expect(ranks()).toEqual(['1', '2']);
     expect(live()).toBe('DKT-2 moved to global position 1.');
-    // First now: the focused control stays focused and explains why it is unavailable.
-    expect(document.activeElement).toBe(control('DKT-2', 'Move earlier'));
-    expect(control('DKT-2', 'Move earlier').getAttribute('aria-disabled')).toBe('true');
+    // First now: focus stays on its Move button, whose Move up explains why it is unavailable.
+    await waitFor(() => expect(document.activeElement).toBe(moveButton('DKT-2')));
+    await user.keyboard('{Enter}');
+    expect(menuItem('Move up').getAttribute('aria-disabled')).toBe('true');
   });
 
   it('keyboard-destination: under DKT, choosing hidden GF-1 for DKT-1 sends a global anchor and keeps focus', async () => {
     const user = userEvent.setup();
     renderAt('/roadmap?project=DKT');
     await loaded(['DKT-1', 'DKT-2']);
-    const trigger = control('DKT-1', 'Move to…');
-    await user.click(trigger);
+    await chooseMove(user, 'DKT-1', 'Move to position…');
     const dialog = await screen.findByRole('dialog', { name: 'Move DKT-1' });
     const select = within(dialog).getByLabelText('Global position (all projects)');
     await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(5));
@@ -589,7 +741,21 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
     expect(state.order).toEqual(['GF-1', 'DKT-1', 'DKT-2', 'GF-2']);
     await waitFor(() => expect(ranks()).toEqual(['2', '3']));
     expect(live()).toBe('DKT-1 moved to global position 2.');
-    await waitFor(() => expect(document.activeElement).toBe(control('DKT-1', 'Move to…')));
+    await waitFor(() => expect(document.activeElement).toBe(moveButton('DKT-1')));
+  });
+
+  it('dialog-cancel-focus: cancelling Move to position… returns focus to the row’s Move button', async () => {
+    const user = userEvent.setup();
+    renderAt('/roadmap');
+    await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
+    moveButton('GF-1').focus();
+    await user.keyboard('{ArrowUp}{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: 'Move GF-1' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(moveButton('GF-1'));
+    expect(writes()).toEqual([]);
   });
 
   it('keyboard-promote: Add to roadmap… places GF-3 at a chosen slot (before_id) and offers Undo; the end appends', async () => {
@@ -618,7 +784,7 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
     });
     expect(candidateIds()).toEqual(['DKT-3']);
     expect(live()).toBe('GF-3 added to the roadmap at global position 3.');
-    await waitFor(() => expect(document.activeElement).toBe(control('GF-3', 'Move to…')));
+    await waitFor(() => expect(document.activeElement).toBe(moveButton('GF-3')));
     expect(toasts.snapshot().at(-1)!.onUndo).toBeTypeOf('function');
     // pointer-promote-append, by keyboard: the end sends no anchor.
     await user.click(
@@ -642,7 +808,7 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
     const user = userEvent.setup();
     renderAt('/roadmap');
     await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
-    await user.click(control('GF-2', 'Move to…'));
+    await chooseMove(user, 'GF-2', 'Move to position…');
     const dialog = await screen.findByRole('dialog', { name: 'Move GF-2' });
     const select = within(dialog).getByLabelText('Global position (all projects)');
     await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(5));
@@ -671,7 +837,7 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
     const user = userEvent.setup();
     renderAt('/roadmap');
     await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
-    await user.click(control('DKT-2', 'Move earlier'));
+    await chooseMove(user, 'DKT-2', 'Move up');
     await loaded(['DKT-1', 'DKT-2', 'GF-1', 'GF-2']);
     await act(async () => toasts.snapshot().at(-1)!.onUndo!());
     await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
@@ -679,7 +845,7 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
       requests.some((r) => r.method === 'POST' && r.path === '/api/mutations/mut_1/undo'),
     ).toBe(true);
     await waitFor(() => expect(live()).toBe('Undone. DKT-2 is back at global position 3.'));
-    await waitFor(() => expect(document.activeElement).toBe(control('DKT-2', 'Move earlier')));
+    await waitFor(() => expect(document.activeElement).toBe(moveButton('DKT-2')));
   });
 
   it('undo-promote-focus: Undo of a promotion pages the candidates back to it, announces it and focuses its Add control', async () => {
@@ -747,7 +913,7 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
     const user = userEvent.setup();
     renderAt('/roadmap?per_page=2');
     await loaded(['DKT-1', 'GF-1']);
-    await user.click(control('DKT-1', 'Move to…'));
+    await chooseMove(user, 'DKT-1', 'Move to position…');
     const dialog = await screen.findByRole('dialog', { name: 'Move DKT-1' });
     expect(dialog.textContent).toContain('now at global position 1');
     const select = within(dialog).getByLabelText('Global position (all projects)');
@@ -777,7 +943,7 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
     expect(state.order).toEqual(['GF-1', 'DKT-2', 'GF-2', 'DKT-1']);
     await waitFor(() => expect(live()).toBe('Undone. DKT-1 is back at global position 4.'));
     await loaded(['GF-2', 'DKT-1']);
-    await waitFor(() => expect(document.activeElement).toBe(control('DKT-1', 'Move to…')));
+    await waitFor(() => expect(document.activeElement).toBe(moveButton('DKT-1')));
   });
 
   it('already-ranked-refusal: promoting a candidate ranked meanwhile is refused, refreshed, with no Undo', async () => {
@@ -822,7 +988,7 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
     }
     expect(ranks()).toEqual(['1001', '1002', '1003', '1004', '1005']);
     const target = ids[1000]!;
-    await user.click(control(target, 'Move earlier'));
+    await chooseMove(user, target, 'Move up');
     await waitFor(() => expect(live()).toBe(`${target} moved to global position 1000.`));
     expect(writes()[0]!.body).toEqual({
       expected_revision: 1,
@@ -830,7 +996,7 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
       before_id: ids[999],
     });
     // It is on the previous page now, focused there.
-    await waitFor(() => expect(document.activeElement).toBe(control(target, 'Move earlier')));
+    await waitFor(() => expect(document.activeElement).toBe(moveButton(target)));
     expect(rowEl(target).getAttribute('data-rank')).toBe('1000');
     await act(async () => toasts.snapshot().at(-1)!.onUndo!());
     await waitFor(() => expect(live()).toBe(`Undone. ${target} is back at global position 1001.`));
@@ -856,7 +1022,7 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
       await waitFor(() => expect(ranks()[0]).toBe(String(p * 100 + 101)));
     }
     const target = ids[1000]!;
-    await user.click(control(target, 'Move to…'));
+    await chooseMove(user, target, 'Move to position…');
     const dialog = await screen.findByRole('dialog', { name: `Move ${target}` });
     const select = within(dialog).getByLabelText('Global position (all projects)');
     await waitFor(() => expect(within(select).getAllByRole('option').length).toBeGreaterThan(100));
@@ -882,7 +1048,7 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
     expect(state.order.indexOf(target)).toBe(999);
     await waitFor(() => expect(live()).toBe(`Undone. ${target} is back at global position 1000.`));
     await waitFor(() => expect(rowEl(target).getAttribute('data-rank')).toBe('1000'));
-    await waitFor(() => expect(document.activeElement).toBe(control(target, 'Move to…')));
+    await waitFor(() => expect(document.activeElement).toBe(moveButton(target)));
     return target;
   }
 

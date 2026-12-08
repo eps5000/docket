@@ -10,9 +10,10 @@
  *   each). A cursor is bound to the roadmap revision, so after any write a
  *   lane walks back to its place from the first page; a cursor another
  *   owner's write made stale is refused by the server and the page says so.
- * - Every move is reachable without a pointer: Move earlier, Move later and
- *   Move to… on a ranked row, Add to roadmap… on a candidate. Dragging
- *   (useRoadmapPointer) asks for the same moves.
+ * - Every move is reachable without a pointer (DKT-323): one compact Move
+ *   menu on a ranked row (Move to top, Move up, Move down, Move to
+ *   position…), Alt+Up and Alt+Down on the focused row, and Add to roadmap…
+ *   on a candidate. Dragging (useRoadmapPointer) asks for the same moves.
  * - A move names a global neighbour (the nearest visible row under a
  *   filter), sends the revision it was read at, announces the epic's new
  *   global position politely, keeps focus on the moved row and offers Undo
@@ -26,7 +27,16 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import {
@@ -39,7 +49,15 @@ import {
   type RoadmapRead,
   type RoadmapRow,
 } from '@docket/shared';
-import { Button, Callout, Dialog, DialogCancel, ErrorState, Skeleton } from '../../components/kit';
+import {
+  Button,
+  Callout,
+  Dialog,
+  DialogCancel,
+  ErrorState,
+  Icon,
+  Skeleton,
+} from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { useShell } from '../../app/ShellState';
 import { useBootstrap } from '../../app/useBootstrap';
@@ -54,6 +72,7 @@ import './roadmap-pointer.css';
 // ---- Copy (UI_SPEC §6.1f; the approved DKT-292 prototype) ----
 
 export const ROADMAP_COPY = {
+  help: 'Drag a row by its handle, or use its Move menu (Move to top, Move up, Move down or Move to position…). Shortcuts: Alt+Up and Alt+Down move the focused row up or down one place.',
   emptyRanked: 'No committed epics yet.',
   emptyCandidates: 'No Inbox epics to add.',
   conflict: 'The order changed. Review the current list and try again.',
@@ -204,10 +223,13 @@ const roadmapKey = [...queryKeys.family('work'), 'roadmap'] as const;
 
 type MoveKind = 'reorder' | 'promote';
 /**
- * Which control keeps focus after the move: the same one on the moved row, or
- * a restored candidate's Add to roadmap… after Undo of a promotion.
+ * Which control keeps focus after the move: the same one on the moved row (its
+ * Move menu button, its ID link, or the row itself), or a restored candidate's
+ * Add to roadmap… after Undo of a promotion.
  */
-type FocusControl = 'earlier' | 'later' | 'move' | 'row' | 'add';
+type FocusControl = 'menu' | 'link' | 'row' | 'add';
+/** A one-place move on a ranked row: up (earlier) or down (later) past the nearest visible row. */
+type StepDir = 'up' | 'down';
 
 interface MoveRequest {
   kind: MoveKind;
@@ -551,25 +573,33 @@ export function Roadmap() {
     ],
   );
 
+  /** A neighbour read failed because the order changed: say so and show the current order. */
+  const neighbourChanged = useCallback(
+    async (row: RoadmapRow, focus: FocusControl) => {
+      setNotice(ROADMAP_COPY.conflict);
+      setLive(ROADMAP_COPY.conflict);
+      wantFocus(row.id, focus);
+      await refresh();
+    },
+    [refresh, wantFocus],
+  );
+
   /**
-   * Move earlier or later: past the nearest visible row, a global anchor. A
-   * page's first or last row reads its neighbour from the page before or after.
+   * Move up or down: past the nearest visible row, a global anchor. A page's
+   * first or last row reads its neighbour from the page before or after.
    */
   const step = useCallback(
-    async (row: RoadmapRow, dir: 'earlier' | 'later', page: LanePage, i: number) => {
-      const near = page.read.ranked.rows[dir === 'earlier' ? i - 1 : i + 1];
+    async (row: RoadmapRow, dir: StepDir, page: LanePage, i: number, focus: FocusControl) => {
+      const near = page.read.ranked.rows[dir === 'up' ? i - 1 : i + 1];
       let id = near?.id ?? null;
       if (!id) {
         try {
           id =
-            dir === 'earlier'
+            dir === 'up'
               ? await neighbour(project, page.offset - 1)
               : await neighbour(project, page.offset + i + 1, page.read.ranked.next_cursor);
         } catch {
-          setNotice(ROADMAP_COPY.conflict);
-          setLive(ROADMAP_COPY.conflict);
-          wantFocus(row.id, dir);
-          await refresh();
+          await neighbourChanged(row, focus);
           return;
         }
       }
@@ -577,11 +607,30 @@ export function Roadmap() {
       await runMove({
         kind: 'reorder',
         epic_id: row.id,
-        ...(dir === 'earlier' ? { before_id: id } : { after_id: id }),
-        focus: dir,
+        ...(dir === 'up' ? { before_id: id } : { after_id: id }),
+        focus,
       });
     },
-    [project, refresh, runMove, wantFocus],
+    [neighbourChanged, project, runMove],
+  );
+
+  /** Move to top: before the epic at global position 1, whichever project it is in. */
+  const toTop = useCallback(
+    async (row: RoadmapRow, page: LanePage, focus: FocusControl) => {
+      let first: string | null =
+        project === 'all' && page.offset === 0 ? (page.read.ranked.rows[0]?.id ?? null) : null;
+      if (!first) {
+        try {
+          first = await neighbour('all', 0);
+        } catch {
+          await neighbourChanged(row, focus);
+          return;
+        }
+      }
+      if (!first || first === row.id) return;
+      await runMove({ kind: 'reorder', epic_id: row.id, before_id: first, focus });
+    },
+    [neighbourChanged, project, runMove],
   );
 
   const pointer = useRoadmapPointer({
@@ -618,6 +667,9 @@ export function Roadmap() {
       <p className="rm-lede muted">
         The order you want committed epics started in. It is an order, not a timeline: no dates.
         Only you change it; agents read it.
+      </p>
+      <p className="rm-help muted" data-roadmap-help="">
+        {ROADMAP_COPY.help}
       </p>
 
       {read && <NextToStart next={read.next_to_start} />}
@@ -665,12 +717,13 @@ export function Roadmap() {
                       last={page.offset + i === page.read.ranked.total - 1}
                       busy={busy}
                       pointer={pointer}
-                      onEarlier={() => void step(row, 'earlier', page, i)}
-                      onLater={() => void step(row, 'later', page, i)}
+                      onStep={(dir, focus) => void step(row, dir, page, i, focus)}
+                      onTop={(focus) => void toTop(row, page, focus)}
                       onPick={() => {
                         setPickerNotice(null);
                         setPicker({ kind: 'reorder', epic: row, revision });
                       }}
+                      onUnavailable={setLive}
                     />
                   ))}
                 </ol>
@@ -797,7 +850,7 @@ export function Roadmap() {
               kind: picker.kind,
               epic_id: picker.epic.id,
               ...anchor,
-              focus: 'move',
+              focus: 'menu',
               ...(orderRevision !== undefined
                 ? { seen: { revision: orderRevision, rows: order } }
                 : {}),
@@ -967,39 +1020,157 @@ function Blockers({ row }: { row: RoadmapRow }) {
   );
 }
 
-/** A move control that explains, in text, why it can't be used (never colour alone). */
-function MoveButton({
-  control,
-  label,
-  disabledReason,
-  onClick,
+/** Which entry of a row's Move menu. */
+type MenuEntry = 'top' | 'up' | 'down' | 'position';
+
+/**
+ * A ranked row's one compact Move control (DKT-323; ARIA menu button): a
+ * button named "Move GF-1" with `aria-haspopup="menu"` and a `menu` of Move
+ * to top, Move up, Move down and Move to position…. Enter, Space or Down
+ * opens it on the first entry (Up: the last); Up, Down, Home and End move;
+ * Enter or Space chooses; Escape closes it and returns to the button; Tab or a
+ * click outside closes it. An unavailable entry stays focusable with
+ * `aria-disabled` and says why in text. Choosing an entry closes the menu and
+ * puts focus back on the button before the move, so focus stays on the row.
+ */
+function MoveMenu({
+  id,
+  busyReason,
+  reasons,
+  onChoose,
 }: {
-  control: FocusControl;
-  label: string;
-  disabledReason: string | null;
-  onClick: () => void;
+  id: string;
+  busyReason: string | null;
+  reasons: Record<MenuEntry, string | null>;
+  onChoose: (entry: MenuEntry) => void;
 }) {
+  const [open, setOpen] = useState<false | 'first' | 'last'>(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const menuId = useId();
   const reasonId = useId();
+  const items = () =>
+    Array.from(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+
+  useEffect(() => {
+    if (!open) return;
+    const all = items();
+    (open === 'last' ? all[all.length - 1] : all[0])?.focus();
+    const onDown = (e: MouseEvent) => {
+      if (!menu.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node))
+        setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [open]);
+
+  const close = (focusButton = true) => {
+    setOpen(false);
+    if (focusButton) button.current?.focus();
+  };
+  const choose = (entry: MenuEntry) => {
+    if (reasons[entry]) return;
+    flushSync(() => setOpen(false));
+    button.current?.focus();
+    onChoose(entry);
+  };
+  const onButtonKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || busyReason) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      setOpen(e.key === 'ArrowUp' ? 'last' : 'first');
+    }
+  };
+  const onMenuKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const all = items();
+    const i = all.indexOf(document.activeElement as HTMLElement);
+    const go = (to: number) => {
+      e.preventDefault();
+      all[(to + all.length) % all.length]?.focus();
+    };
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    } else if (e.key === 'ArrowDown') go(i + 1);
+    else if (e.key === 'ArrowUp') go(i - 1);
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(all.length - 1);
+    else if (e.key === 'Tab') close(false);
+  };
+  const entries: [MenuEntry, string][] = [
+    ['top', 'Move to top'],
+    ['up', 'Move up'],
+    ['down', 'Move down'],
+    ['position', 'Move to position…'],
+  ];
+
   return (
-    <>
+    <span className="rm-menuwrap">
       <Button
+        ref={button}
         size="sm"
-        data-control={control}
-        aria-disabled={disabledReason ? true : undefined}
-        aria-describedby={disabledReason ? reasonId : undefined}
-        title={disabledReason ?? undefined}
+        className="rm-movebtn"
+        data-control="menu"
+        aria-label={`Move ${id}`}
+        aria-haspopup="menu"
+        aria-expanded={!!open}
+        aria-controls={open ? menuId : undefined}
+        aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+        aria-disabled={busyReason ? true : undefined}
+        aria-describedby={busyReason ? reasonId : undefined}
+        title={busyReason ?? undefined}
         onClick={() => {
-          if (!disabledReason) onClick();
+          if (busyReason) return;
+          if (open) close(false);
+          else setOpen('first');
         }}
+        onKeyDown={onButtonKey}
       >
-        {label}
+        Move
+        <Icon name="chev" small />
       </Button>
-      {disabledReason && (
+      {busyReason && (
         <span id={reasonId} className="sr">
-          {disabledReason}
+          {busyReason}
         </span>
       )}
-    </>
+      {open && (
+        <div
+          ref={menu}
+          id={menuId}
+          className="menu rm-menu"
+          role="menu"
+          aria-label={`Move ${id}`}
+          onKeyDown={onMenuKey}
+        >
+          {entries.map(([entry, label]) => (
+            <button
+              key={entry}
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              data-move={entry}
+              aria-disabled={reasons[entry] ? true : undefined}
+              aria-describedby={reasons[entry] ? `${reasonId}-${entry}` : undefined}
+              title={reasons[entry] ?? undefined}
+              onClick={() => choose(entry)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {/* Outside the menu: a menu owns only its entries. */}
+      {open &&
+        entries.map(([entry]) =>
+          reasons[entry] ? (
+            <span key={entry} id={`${reasonId}-${entry}`} className="sr">
+              {reasons[entry]}
+            </span>
+          ) : null,
+        )}
+    </span>
   );
 }
 
@@ -1009,26 +1180,60 @@ function RankedRow({
   last,
   busy,
   pointer,
-  onEarlier,
-  onLater,
+  onStep,
+  onTop,
   onPick,
+  onUnavailable,
 }: {
   row: RoadmapRow;
   first: boolean;
   last: boolean;
   busy: boolean;
   pointer: ReturnType<typeof useRoadmapPointer>;
-  onEarlier: () => void;
-  onLater: () => void;
+  onStep: (dir: StepDir, focus: FocusControl) => void;
+  onTop: (focus: FocusControl) => void;
   onPick: () => void;
+  /** Say, politely, why a shortcut did nothing. */
+  onUnavailable: (reason: string) => void;
 }) {
   const busyReason = busy ? 'A move is being saved.' : null;
+  const reasons: Record<MenuEntry, string | null> = {
+    top: busyReason ?? (row.rank === 1 ? `${row.id} is already at global position 1.` : null),
+    up:
+      busyReason ??
+      (first
+        ? `${row.id} is first in this view. Use Move to position… to place it among other projects.`
+        : null),
+    down:
+      busyReason ??
+      (last
+        ? `${row.id} is last in this view. Use Move to position… to place it among other projects.`
+        : null),
+    position: busyReason,
+  };
+  /** Alt+Up and Alt+Down on the focused row (any control in it, or the row itself). */
+  const onKeyDown = (e: KeyboardEvent<HTMLLIElement>) => {
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    const target = e.target as HTMLElement;
+    if (target.closest('[role="menu"]')) return;
+    e.preventDefault();
+    const dir: StepDir = e.key === 'ArrowUp' ? 'up' : 'down';
+    const reason = reasons[dir];
+    if (reason) {
+      onUnavailable(reason);
+      return;
+    }
+    const used = target.closest('[data-control]')?.getAttribute('data-control');
+    onStep(dir, used === 'menu' || used === 'link' ? used : 'row');
+  };
   return (
     <li
       className="rm-row"
       data-roadmap-row={row.id}
       data-rank={row.rank}
       tabIndex={-1}
+      onKeyDown={onKeyDown}
       {...pointer.rowTargetProps(row.id)}
     >
       <span
@@ -1036,7 +1241,7 @@ function RankedRow({
         data-control="handle"
         role="img"
         aria-label={`Drag ${row.id} to reorder`}
-        title="Drag to reorder, or use Move earlier, Move later or Move to…"
+        title="Drag to reorder, or use the Move menu"
         {...pointer.handleProps(row.id, 'ranked')}
       >
         ⠿
@@ -1048,7 +1253,7 @@ function RankedRow({
       <div className="rm-main">
         <div className="rm-line">
           <span className="rm-key">{row.project}</span>
-          <Link to={paths.item(row.id)} className="mono">
+          <Link to={paths.item(row.id)} className="mono" data-control="link">
             {row.id}
           </Link>
           <span className="rm-title">{row.title}</span>
@@ -1070,30 +1275,17 @@ function RankedRow({
           )}
         </div>
       </div>
-      <div className="rm-actions" role="group" aria-label={`Move ${row.id}`}>
-        <MoveButton
-          control="earlier"
-          label="Move earlier"
-          disabledReason={
-            busyReason ??
-            (first
-              ? `${row.id} is first in this view. Use Move to… to place it among other projects.`
-              : null)
-          }
-          onClick={onEarlier}
+      <div className="rm-actions">
+        <MoveMenu
+          id={row.id}
+          busyReason={busyReason}
+          reasons={reasons}
+          onChoose={(entry) => {
+            if (entry === 'position') onPick();
+            else if (entry === 'top') onTop('menu');
+            else onStep(entry, 'menu');
+          }}
         />
-        <MoveButton
-          control="later"
-          label="Move later"
-          disabledReason={
-            busyReason ??
-            (last
-              ? `${row.id} is last in this view. Use Move to… to place it among other projects.`
-              : null)
-          }
-          onClick={onLater}
-        />
-        <MoveButton control="move" label="Move to…" disabledReason={busyReason} onClick={onPick} />
       </div>
     </li>
   );
