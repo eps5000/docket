@@ -229,7 +229,7 @@ export function briefOf(
   const toMs = Math.min(ms(s.now), dayStart(nextDay(day), tz) - 1);
   const from = new Date(fromMs).toISOString();
   const to = new Date(toMs).toISOString();
-  const finished = completedIn(s.items.values(), fromMs, toMs).sort(
+  const finished = completedIn(s, fromMs, toMs).sort(
     (a, b) => ms(b.closed_at!) - ms(a.closed_at!) || a.id.localeCompare(b.id),
   );
   return {

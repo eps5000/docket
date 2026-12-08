@@ -27,7 +27,8 @@ const TITLES: Record<OverviewMetric, string> = {
 };
 
 const MEANING: Record<OverviewMetric, (w: OverviewWindow) => string> = {
-  completed: (w) => `Tickets that entered Done in the last ${WINDOW_WORDS[w]} and are still Done.`,
+  completed: (w) =>
+    `Items (tickets and epics) that entered Done in the last ${WINDOW_WORDS[w]}, including any reopened later.`,
   agents_working: () =>
     'Tickets with live, current work. A ticket counts once, however many runs or sessions it has.',
   agents_waiting: () => 'Tickets whose producer is parked on a dependency that hasn’t cleared.',
@@ -74,11 +75,11 @@ function MetricList({ metric }: { metric: OverviewMetric }) {
                 <table aria-label={TITLES[metric]}>
                   <thead>
                     <tr>
-                      <th scope="col">Ticket</th>
+                      <th scope="col">{metric === 'completed' ? 'Item' : 'Ticket'}</th>
                       <th scope="col">Title</th>
                       <th scope="col">Status</th>
                       <th scope="col">Epic</th>
-                      {metric === 'completed' && <th scope="col">Completed</th>}
+                      {metric === 'completed' && <th scope="col">Entered Done</th>}
                       {metric.startsWith('agents_') && <th scope="col">Producer</th>}
                     </tr>
                   </thead>

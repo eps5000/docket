@@ -920,10 +920,12 @@ describe('every number links to what is behind it', () => {
   it('the stat cards and the workload', async () => {
     renderAt();
     await section();
-    await screen.findByRole('link', { name: '18 tickets' });
+    await screen.findByRole('link', { name: '18 items (tickets and epics)' });
     const href = (root: HTMLElement, name: string | RegExp) =>
       within(root).getByRole('link', { name }).getAttribute('href');
-    expect(href(stat('completed'), '18 tickets')).toBe('/overview/completed?window=7d');
+    expect(href(stat('completed'), '18 items (tickets and epics)')).toBe(
+      '/overview/completed?window=7d',
+    );
     expect(href(stat('agents'), '4 being worked')).toBe('/overview/agents_working');
     expect(href(stat('agents'), '3 parked/waiting')).toBe('/overview/agents_waiting');
     expect(href(stat('in-flight'), '23 tickets')).toBe('/overview/in_flight');
@@ -1055,7 +1057,7 @@ describe('the Completed chart (B56)', () => {
   const tip = () => document.querySelector('[data-chart-tip]') as HTMLElement | null;
   const chart = async () => {
     renderAt();
-    await screen.findByRole('table', { name: /Tickets completed per day/ });
+    await screen.findByRole('table', { name: /Items entering Done per day/ });
   };
 
   it.each([
@@ -1098,7 +1100,7 @@ describe('the Completed chart (B56)', () => {
     await user.hover(bar('2026-11-20'));
     const open = tip()!;
     expect(open.textContent).toContain('Nov 20');
-    expect(open.textContent).toContain('12 tickets completed');
+    expect(open.textContent).toContain('12 items entered Done');
     const links = within(open).getAllByRole('link');
     expect(links).toHaveLength(6);
     expect(links[0]!.getAttribute('href')).toBe('/items/RCP-41');
@@ -1114,7 +1116,7 @@ describe('the Completed chart (B56)', () => {
     await user.hover(bar('2026-11-19'));
     expect(tip()!.textContent).not.toContain('more');
     await user.hover(bar('2026-11-18'));
-    expect(tip()!.textContent).toContain('None completed');
+    expect(tip()!.textContent).toContain('None entered Done');
     expect(within(tip()!).queryByRole('link')).toBeNull();
   });
 
@@ -1187,7 +1189,7 @@ describe('the Completed chart (B56)', () => {
 
   it('the text alternative names the tickets, the overflow and an empty bucket', async () => {
     await chart();
-    const table = screen.getByRole('table', { name: /Tickets completed per day/ });
+    const table = screen.getByRole('table', { name: /Items entering Done per day/ });
     const row = (name: string) => within(table).getByRole('rowheader', { name }).closest('tr')!;
     expect(row('Nov 18').textContent).toContain('None');
     expect(row('Nov 19').textContent).toContain('RCP-31 Pantry screen');
@@ -1212,16 +1214,16 @@ describe('text equivalents', () => {
 
   it('the charts have a sentence, a table and a labelled bar', async () => {
     expect(completedSummary(metrics().completed)).toBe(
-      '18 tickets completed. Busiest: Nov 20, with 12.',
+      '18 items (tickets and epics) entered Done. Busiest: Nov 20, with 12.',
     );
     expect(completedSummary({ ...metrics().completed, count: 0, buckets: [] })).toBe(
-      'No tickets completed in this window.',
+      'No items (tickets or epics) entered Done in this window.',
     );
     expect(workloadText(metrics().workload[0]!)).toBe(
       'Visual: 1 Review, 3 In progress, 3 Ready, 2 Blocked',
     );
     renderAt();
-    expect(await screen.findByRole('table', { name: /Tickets completed per day/ })).toBeTruthy();
+    expect(await screen.findByRole('table', { name: /Items entering Done per day/ })).toBeTruthy();
     expect(
       screen.getByRole('img', { name: 'Visual: 1 Review, 3 In progress, 3 Ready, 2 Blocked' }),
     ).toBeTruthy();
@@ -1229,7 +1231,7 @@ describe('text equivalents', () => {
 
   it('shows no token use or estimated metric', async () => {
     renderAt();
-    await screen.findByRole('link', { name: '18 tickets' });
+    await screen.findByRole('link', { name: '18 items (tickets and epics)' });
     const stats = document.querySelector('.ov-stats')?.textContent ?? '';
     expect(stats).not.toMatch(/token|estimate/i);
   });
