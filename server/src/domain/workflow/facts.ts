@@ -575,19 +575,28 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.verifier_pass_current = planning.some(
       (step) => step.key === 'verification' && step.state === 'done',
     );
-    // A prior, ended Build run is history during Planning or Ready. It must
-    // not skip the epic's Ready boundary. Once Build has started, that history
-    // keeps the epic in progress after its first run ends.
+    // Re-planning resets the Build boundary: claims before the latest owner
+    // approval are history, even when the prior run was interrupted. Keep an
+    // ended post-approval claim as evidence that Build has started.
+    const latestSetApproval = db.sqlite
+      .prepare(
+        `SELECT approved_at FROM planning_approvals INDEXED BY planning_approvals_latest_approved_set
+         WHERE epic_id = ? AND kind = 'set' AND approved_at IS NOT NULL
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
+      )
+      .get(itemId) as { approved_at: string } | undefined;
     facts.any_build_ticket_claimed =
       item.status !== 'planning' &&
       !!db.sqlite
         .prepare(
-          `SELECT 1 FROM items i JOIN runs r ON r.item_id = i.id
+          `SELECT 1 FROM items i INDEXED BY items_epic
+           JOIN runs r INDEXED BY runs_item ON r.item_id = i.id
            WHERE i.epic_id = ? AND i.type NOT IN ('Epic', 'Release') AND r.is_lead = 1
              AND (? IN ('progress', 'review', 'done', 'canceled') OR r.state IN ('open', 'needs_input', 'parked'))
+             AND r.created_at >= ?
            LIMIT 1`,
         )
-        .get(itemId, item.status);
+        .get(itemId, item.status, latestSetApproval?.approved_at ?? '');
     const releaseWriter = !!opts.config?.engineWrites.includes('release');
     const currentPacket = latestPacketOf(db, itemId);
     // A decided findings round is not a fresh review packet. A new open round
