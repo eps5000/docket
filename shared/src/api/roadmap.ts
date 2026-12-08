@@ -9,7 +9,7 @@
  */
 import { z } from 'zod';
 import { itemId } from '../mcp/common.js';
-import { input, noInput, ownerMutationOutput } from './common.js';
+import { input, noInput } from './common.js';
 import { json, route } from './route.js';
 
 /**
@@ -26,12 +26,50 @@ const placement = {
   after_id: itemId.optional(),
 };
 
-/** `POST /api/roadmap/reorder`: move a ranked epic; exactly one anchor. */
-export const roadmapReorderBody = input(placement);
+/** The fields the anchor rule reads. */
+type Anchored = { epic_id: string; before_id?: string; after_id?: string };
+
+/** No anchor may be the epic itself, and at most one anchor is sent. */
+function checkAnchors(body: Anchored, ctx: z.core.$RefinementCtx<Anchored>, required: boolean) {
+  const both = body.before_id !== undefined && body.after_id !== undefined;
+  const none = body.before_id === undefined && body.after_id === undefined;
+  if (both) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['after_id'],
+      message: 'Send one of before_id or after_id, not both.',
+    });
+  } else if (none && required) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['before_id'],
+      message: 'Send before_id or after_id: the ranked epic to place this one next to.',
+    });
+  }
+  for (const field of ['before_id', 'after_id'] as const) {
+    if (body[field] === body.epic_id) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [field],
+        message: `${body.epic_id} can't be placed next to itself; choose a different neighbour.`,
+      });
+    }
+  }
+}
+
+/** `POST /api/roadmap/reorder`: move a ranked epic; exactly one anchor, not the epic itself. */
+export const roadmapReorderBody = input(placement).superRefine((body, ctx) =>
+  checkAnchors(body, ctx, true),
+);
 export type RoadmapReorderInput = z.output<typeof roadmapReorderBody>;
 
-/** `POST /api/roadmap/promote`: rank an unranked Inbox epic; no anchor appends. Status stays Inbox. */
-export const roadmapPromoteBody = input(placement);
+/**
+ * `POST /api/roadmap/promote`: rank an unranked Inbox epic; at most one anchor,
+ * not the epic itself; none appends. Status stays Inbox.
+ */
+export const roadmapPromoteBody = input(placement).superRefine((body, ctx) =>
+  checkAnchors(body, ctx, false),
+);
 export type RoadmapPromoteInput = z.output<typeof roadmapPromoteBody>;
 
 /** The whole global order: epic IDs by rank (rank = index + 1), and its revision. */
@@ -41,14 +79,28 @@ export const roadmapOrderSchema = z.object({
 });
 export type RoadmapOrder = z.infer<typeof roadmapOrderSchema>;
 
-/** The result of a gesture: the moved epic's new global rank and the new order. `mutation_id` is for Undo. */
-export const roadmapMutationResult = ownerMutationOutput({
-  epic_id: z.string(),
-  rank: z.number().int().min(1),
-  ...roadmapOrderSchema.shape,
-});
+/**
+ * The result of a gesture: the moved epic's global rank and the whole order.
+ * A change carries `mutation_id`, for Undo. A move to the epic's present
+ * position changes nothing (no event, same revision) and says `unchanged: true`
+ * instead, so nothing presents as undoable.
+ */
+export const roadmapMutationResult = z
+  .object({
+    mutation_id: z.string().optional(),
+    unchanged: z.literal(true).optional(),
+    /** Write-check warnings (MCP_SPEC §3.4); the UI shows them in the toast. */
+    warnings: z.array(z.string()).optional(),
+    epic_id: z.string(),
+    rank: z.number().int().min(1),
+    ...roadmapOrderSchema.shape,
+  })
+  .refine((r) => (r.mutation_id === undefined) !== (r.unchanged === undefined), {
+    message: 'A gesture result carries either mutation_id or unchanged: true.',
+    path: ['mutation_id'],
+  });
 export type RoadmapMutationResult = z.infer<typeof roadmapMutationResult>;
-/** What the domain returns inside the write; the route adds `mutation_id`. */
+/** What the domain returns inside the write; the route adds `mutation_id` unless unchanged. */
 export type RoadmapMutation = Omit<RoadmapMutationResult, 'mutation_id' | 'warnings'>;
 
 export const roadmapRoutes = {

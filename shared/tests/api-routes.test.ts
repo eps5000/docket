@@ -10,6 +10,9 @@ import {
   API_ROUTES,
   ROUTE_IDS,
   agentFileParams,
+  roadmapMutationResult,
+  roadmapPromoteBody,
+  roadmapReorderBody,
   approveProposalBody,
   createProjectBody,
   createSharedPartBody,
@@ -698,5 +701,39 @@ describe('field rules', () => {
     for (const id of ROUTE_IDS.filter((r) => API_ROUTES[r].group === 'shared')) {
       expect(API_ROUTES[id].undoable, id).toBe((undoable as readonly string[]).includes(id));
     }
+  });
+});
+
+describe('roadmap gesture bodies (DKT-303)', () => {
+  const base = { expected_revision: 3, epic_id: 'DKT-3' };
+  const ok = (schema: z.ZodType, body: object) => schema.safeParse({ ...base, ...body }).success;
+
+  it('reorder takes exactly one global-neighbour anchor, never the epic itself', () => {
+    expect(ok(roadmapReorderBody, { before_id: 'GF-1' })).toBe(true);
+    expect(ok(roadmapReorderBody, { after_id: 'GF-1' })).toBe(true);
+    expect(ok(roadmapReorderBody, {})).toBe(false);
+    expect(ok(roadmapReorderBody, { before_id: 'GF-1', after_id: 'DKT-1' })).toBe(false);
+    expect(ok(roadmapReorderBody, { before_id: 'DKT-3' })).toBe(false);
+    expect(ok(roadmapReorderBody, { after_id: 'DKT-3' })).toBe(false);
+  });
+
+  it('promote takes at most one anchor (none appends), never the epic itself', () => {
+    expect(ok(roadmapPromoteBody, {})).toBe(true);
+    expect(ok(roadmapPromoteBody, { before_id: 'GF-1' })).toBe(true);
+    expect(ok(roadmapPromoteBody, { after_id: 'GF-1' })).toBe(true);
+    expect(ok(roadmapPromoteBody, { before_id: 'GF-1', after_id: 'DKT-1' })).toBe(false);
+    expect(ok(roadmapPromoteBody, { before_id: 'DKT-3' })).toBe(false);
+    expect(ok(roadmapPromoteBody, { after_id: 'DKT-3' })).toBe(false);
+  });
+
+  it('a move that changes nothing answers unchanged, without a mutation_id to undo', () => {
+    const order = { epic_id: 'DKT-3', rank: 1, revision: 3, order: ['DKT-3'] };
+    expect(roadmapMutationResult.safeParse({ ...order, unchanged: true }).success).toBe(true);
+    expect(roadmapMutationResult.safeParse({ ...order, mutation_id: 'mut_1' }).success).toBe(true);
+    // Exactly one of the two: a change is undoable, an unchanged answer is not.
+    expect(roadmapMutationResult.safeParse(order).success).toBe(false);
+    expect(
+      roadmapMutationResult.safeParse({ ...order, mutation_id: 'mut_1', unchanged: true }).success,
+    ).toBe(false);
   });
 });

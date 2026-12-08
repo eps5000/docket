@@ -139,12 +139,26 @@ const promote = (body: J, headers?: Record<string, string>) =>
   post('/api/roadmap/promote', { expected_revision: revision(), ...body }, headers);
 const undo = (mutationId: string) => post(`/api/mutations/${mutationId}/undo`, {});
 
-/** A refused request changes no rank, revision, status or event. */
+/** Every item's status and version: the gestures and their Undo change neither. */
+const items = () =>
+  sql().prepare('SELECT id, status, version FROM items ORDER BY id').all() as {
+    id: string;
+    status: string;
+    version: number;
+  }[];
+
+/** A refused request changes no rank, revision, item status or version, or event. */
 async function expectNoChange(run: () => Promise<{ status: number; body: J }>, status: number) {
-  const before = { entries: entries(), revision: revision(), events: eventCount() };
+  const snap = () => ({
+    entries: entries(),
+    revision: revision(),
+    events: eventCount(),
+    items: items(),
+  });
+  const before = snap();
   const res = await run();
   expect(res.status, JSON.stringify(res.body)).toBe(status);
-  expect({ entries: entries(), revision: revision(), events: eventCount() }).toEqual(before);
+  expect(snap()).toEqual(before);
   return res.body;
 }
 
@@ -191,9 +205,19 @@ describe('owner reorder (FR-001)', () => {
     expectGapFree();
   });
 
-  it('answers a move to the same place without a new revision or event', async () => {
-    const body = await expectNoChange(() => reorder({ epic_id: 'GF-1', after_id: 'DKT-1' }), 200);
-    expect(body).toMatchObject({ rank: 2, order: BASE });
+  it('answers a move to the same place as unchanged, with no mutation to undo', async () => {
+    const rev = revision();
+    for (const anchor of [{ after_id: 'DKT-1' }, { before_id: 'DKT-2' }]) {
+      const body = await expectNoChange(() => reorder({ epic_id: 'GF-1', ...anchor }), 200);
+      // No mutation_id: the web client records an Undo only for a returned mutation_id.
+      expect(body).toEqual({
+        epic_id: 'GF-1',
+        rank: 2,
+        revision: rev,
+        order: BASE,
+        unchanged: true,
+      });
+    }
   });
 });
 
@@ -212,41 +236,54 @@ describe('owner promote (FR-001, FR-003)', () => {
 });
 
 describe('Undo through the ordinary owner route (FR-003)', () => {
-  it('restores a reorder with a new revision and the original commitment time', async () => {
+  it('restores a reorder with a new revision and the original commitment time, leaving every item version alone', async () => {
     const committed = entries().find((e) => e.epic_id === 'DKT-3')!.committed_at;
+    const before = items();
     const moved = await reorder({ epic_id: 'DKT-3', before_id: 'DKT-1' });
     const rev = revision();
+    const events = eventCount();
     const res = await undo(moved.body.mutation_id as string);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(order()).toEqual(BASE);
     expectGapFree();
-    expect(revision()).toBeGreaterThan(rev);
+    expect(revision()).toBe(rev + 1);
     expect(entries().find((e) => e.epic_id === 'DKT-3')!.committed_at).toBe(committed);
-    expect(item('DKT-3').status).toBe('planning');
-    // The undo is journaled on the epic with its own roadmap delta.
+    // No archive/unarchive trick: an item form holding the epic's version still saves.
+    expect(items()).toEqual(before);
+    // The undo is journaled once, on the epic, attributed to the owner.
+    expect(eventCount()).toBe(events + 1);
     const undoEvent = sql()
-      .prepare(`SELECT data FROM events WHERE json_extract(data, '$.undo_of') = ?`)
-      .get(moved.body.mutation_id) as { data: string };
-    expect(JSON.parse(undoEvent.data)).toMatchObject({
-      roadmap: { before: { rank: 1 }, after: { rank: 5 } },
+      .prepare(`SELECT * FROM events WHERE json_extract(data, '$.undo_of') = ?`)
+      .get(moved.body.mutation_id) as J;
+    expect(undoEvent).toMatchObject({
+      actor_kind: 'owner',
+      item_id: 'DKT-3',
+      type: 'item.updated',
     });
   });
 
   it('restores a promoted Inbox epic reorder with its marker', async () => {
     await promote({ epic_id: 'DKT-4' });
     const snapshot = entries();
+    const before = items();
     const moved = await reorder({ epic_id: 'DKT-4', before_id: 'DKT-1' });
     expect((await undo(moved.body.mutation_id as string)).status).toBe(200);
     expect(entries()).toEqual(snapshot);
+    expect(items()).toEqual(before);
   });
 
-  it('takes a promotion back out and compacts, leaving the epic an Inbox candidate', async () => {
+  it('takes a promotion back out and compacts, leaving the epic an Inbox candidate at its version', async () => {
+    const before = items();
     const promoted = await promote({ epic_id: 'GF-3', before_id: 'GF-1' });
     expect(order()).toEqual(['DKT-1', 'GF-3', 'GF-1', 'DKT-2', 'GF-2', 'DKT-3']);
+    const rev = revision();
     expect((await undo(promoted.body.mutation_id as string)).status).toBe(200);
     expect(order()).toEqual(BASE);
     expectGapFree();
-    expect(item('GF-3').status).toBe('inbox');
+    expect(revision()).toBe(rev + 1);
+    expect(items()).toEqual(before);
+    // Still a candidate: it can be promoted again.
+    expect((await promote({ epic_id: 'GF-3' })).status).toBe(200);
   });
 
   it('refuses once the roadmap revision moved on, without changing the order', async () => {
@@ -314,6 +351,152 @@ describe('stale, concurrent and invalid requests are refused atomically (FR-003)
       400,
     );
     expect(res.error.code).toBe('validation');
+  });
+});
+
+describe('the frozen contract fixture, end to end (FR-001, FR-003)', () => {
+  // DKT epic Planning rank 1, GF epic Ready rank 2, DKT epic Review rank 3, GF epic Inbox unranked.
+  const STATUSES = { 'DKT-1': 'planning', 'DKT-2': 'review', 'GF-1': 'ready', 'GF-2': 'inbox' };
+
+  beforeEach(() => {
+    s.cleanup();
+    s = createTestServer({ log: () => {} });
+    insertProject(s.runtime.db, 'DKT');
+    insertProject(s.runtime.db, 'GF');
+    for (const [id, status] of [
+      ['DKT-1', 'planning'],
+      ['GF-1', 'ready'],
+      ['DKT-2', 'review'],
+      ['GF-2', 'inbox'],
+    ] as const)
+      createItem(s.runtime.write, id, status);
+  });
+
+  const state = () => ({
+    order: order(),
+    revision: revision(),
+    events: eventCount(),
+    items: items(),
+  });
+
+  /** Accepted: unique contiguous ranks, revision +1, one attributed owner event, no item changed. */
+  function expectAccepted(before: ReturnType<typeof state>, mutationId: string, epicId: string) {
+    expectGapFree();
+    expect(new Set(order()).size).toBe(order().length);
+    expect(revision()).toBe(before.revision + 1);
+    expect(eventCount()).toBe(before.events + 1);
+    const events = sql()
+      .prepare('SELECT * FROM events WHERE mutation_id = ?')
+      .all(mutationId) as J[];
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ actor_kind: 'owner', item_id: epicId, type: 'item.updated' });
+    expect(JSON.parse(events[0]!.data as string)).toMatchObject({ via: 'browser' });
+    expect(items()).toEqual(before.items);
+    expect(Object.fromEntries(items().map((i) => [i.id, i.status]))).toEqual(STATUSES);
+  }
+
+  /** Refused: order, revision, every status and version, and the total event count unchanged. */
+  async function expectRefused(run: () => Promise<{ status: number; body: J }>, status: number) {
+    const before = state();
+    const res = await run();
+    expect(res.status, JSON.stringify(res.body)).toBe(status);
+    expect(state()).toEqual(before);
+    return res.body;
+  }
+
+  async function accepted(
+    run: () => Promise<{ status: number; body: J }>,
+    epicId: string,
+    expected: string[],
+  ) {
+    const before = state();
+    const res = await run();
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(typeof res.body.mutation_id).toBe('string');
+    expect(order()).toEqual(expected);
+    expectAccepted(before, res.body.mutation_id as string, epicId);
+    return res.body;
+  }
+
+  it('runs the contract journey with every invariant after every step', async () => {
+    expect(order()).toEqual(['DKT-1', 'GF-1', 'DKT-2']);
+    expect(Object.fromEntries(items().map((i) => [i.id, i.status]))).toEqual(STATUSES);
+    const start = revision();
+
+    // 1. Global reorder across projects.
+    await accepted(() => reorder({ epic_id: 'DKT-2', before_id: 'DKT-1' }), 'DKT-2', [
+      'DKT-2',
+      'DKT-1',
+      'GF-1',
+    ]);
+    // A stale revision is refused with nothing changed.
+    await expectRefused(
+      () =>
+        post('/api/roadmap/reorder', {
+          expected_revision: start,
+          epic_id: 'GF-1',
+          before_id: 'DKT-2',
+        }),
+      409,
+    );
+
+    // 2. The DKT-filtered view shows DKT-2, DKT-1; dropping DKT-2 below DKT-1 sends its
+    //    global neighbour, and the hidden GF-1 keeps its global position.
+    const filtered = await accepted(
+      () => reorder({ epic_id: 'DKT-2', after_id: 'DKT-1' }),
+      'DKT-2',
+      ['DKT-1', 'DKT-2', 'GF-1'],
+    );
+    expect(order().indexOf('GF-1')).toBe(2);
+
+    // 3. Undo the filtered move.
+    await accepted(() => undo(filtered.mutation_id as string), 'DKT-2', ['DKT-2', 'DKT-1', 'GF-1']);
+
+    // 4. Promote the GF Inbox epic at a slot, then Undo it back to a candidate.
+    const slotted = await accepted(() => promote({ epic_id: 'GF-2', before_id: 'GF-1' }), 'GF-2', [
+      'DKT-2',
+      'DKT-1',
+      'GF-2',
+      'GF-1',
+    ]);
+    await accepted(() => undo(slotted.mutation_id as string), 'GF-2', ['DKT-2', 'DKT-1', 'GF-1']);
+    // A second Undo of the same mutation is refused.
+    await expectRefused(() => undo(slotted.mutation_id as string), 409);
+
+    // 5. Promote appends with no anchor.
+    const appended = await accepted(() => promote({ epic_id: 'GF-2' }), 'GF-2', [
+      'DKT-2',
+      'DKT-1',
+      'GF-1',
+      'GF-2',
+    ]);
+    expect(appended.rank).toBe(4);
+
+    // 6. Two concurrent requests at the same revision: exactly one wins.
+    const rev = revision();
+    const before = state();
+    const [a, b] = await Promise.all([
+      post('/api/roadmap/reorder', { expected_revision: rev, epic_id: 'GF-1', before_id: 'DKT-2' }),
+      post('/api/roadmap/reorder', { expected_revision: rev, epic_id: 'DKT-1', after_id: 'GF-2' }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const [won, lost] = a.status === 200 ? [a, b] : [b, a];
+    expect(lost.body.error.code).toBe('conflict');
+    expect(order()).toEqual(
+      won === a ? ['GF-1', 'DKT-2', 'DKT-1', 'GF-2'] : ['DKT-2', 'GF-1', 'GF-2', 'DKT-1'],
+    );
+    expectAccepted(before, won.body.mutation_id as string, won === a ? 'GF-1' : 'DKT-1');
+    // The loser, retried at its stale revision, is refused with nothing changed.
+    await expectRefused(
+      () =>
+        post('/api/roadmap/reorder', {
+          expected_revision: rev,
+          ...(won === a
+            ? { epic_id: 'DKT-1', after_id: 'GF-2' }
+            : { epic_id: 'GF-1', before_id: 'DKT-2' }),
+        }),
+      409,
+    );
   });
 });
 

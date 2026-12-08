@@ -15,9 +15,14 @@
  *
  * One attributed `item.updated` event carries the usual
  * `roadmap: {before, after, revision, shifted_count}` and the Undo inverse.
+ * A move to the epic's present position changes nothing: no event, the same
+ * revision, and an `unchanged` result with no mutation to undo.
+ *
  * Undo is the ordinary owner Undo route: it refuses unless this revision is
- * still current (write.ts), then takes the epic out and puts it back through
- * the same lifecycle writer, which restores the recorded former position.
+ * still current (write.ts), then applies row operations on `roadmap_entries`
+ * alone: delete the rows this gesture moved or added, restore the moved ones
+ * as they were, and advance the revision. The epic's item row (and so its
+ * version) is never touched.
  */
 import { ToolError, type RoadmapMutation, type RoadmapReorderInput } from '@docket/shared';
 import type { RoadmapService, ServiceDeps } from './contracts.js';
@@ -118,8 +123,8 @@ function epicRow(
   return row;
 }
 
-/** Rewrite every changed rank collision-free: lift the changed rows above max, then settle them. Returns how many existing rows moved. */
-function rewrite(w: WriteContext, before: Entry[], next: string[], added?: Entry): number {
+/** Rewrite every changed rank collision-free: lift the changed rows above max, then settle them. Returns the existing rows that moved. */
+function rewrite(w: WriteContext, before: Entry[], next: string[], added?: Entry): string[] {
   const rankOf = new Map(before.map((e) => [e.epic_id, e.rank]));
   const changed = next
     .map((id, i) => ({ id, rank: i + 1 }))
@@ -139,7 +144,7 @@ function rewrite(w: WriteContext, before: Entry[], next: string[], added?: Entry
   }
   for (const e of changed) set.run(e.rank, w.now, e.id);
   w.db.sqlite.prepare('UPDATE roadmap_revision SET revision = revision + 1 WHERE id = 1').run();
-  return changed.length;
+  return changed.map((e) => e.id);
 }
 
 function place(order: string[], epicId: string, anchor: { id: string; side: string } | null) {
@@ -149,15 +154,30 @@ function place(order: string[], epicId: string, anchor: { id: string; side: stri
 }
 
 /**
- * Undo: archive then unarchive the epic in one write. The first removes it and
- * compacts; the second re-enters it through the lifecycle writer, which, inside
- * an Undo, takes the rank, marker and committed time from this event's
- * `roadmap.before`, or leaves it out when there was none. Applied newest first.
+ * Undo, as row operations on the roadmap tables only (applied newest first):
+ * delete every row this gesture moved or added, restore the moved rows exactly
+ * as they were (their old ranks are exactly the ones the deletes free), then
+ * advance the revision. The write path's revision guard has already checked
+ * the order is still the one this gesture left (revision `oldRevision + 1`),
+ * so `oldRevision + 2` is one more step. No item row changes.
  */
-function undoInverse(w: WriteContext, epicId: string, wasRanked: boolean): InverseOp[] {
-  const back: InverseOp = { op: 'update', table: 'items', id: epicId, set: { archived_at: null } };
-  if (!wasRanked) return [back];
-  return [back, { op: 'update', table: 'items', id: epicId, set: { archived_at: w.now } }];
+function undoInverse(before: Entry[], moved: string[], added: string | null, oldRevision: number) {
+  const touched = added ? [...moved, added] : moved;
+  const restore: InverseOp[] = before
+    .filter((e) => moved.includes(e.epic_id))
+    .map((e) => ({ op: 'insert', table: 'roadmap_entries', row: { ...e } }));
+  const remove: InverseOp[] = touched.map((id) => ({
+    op: 'delete',
+    table: 'roadmap_entries',
+    id,
+  }));
+  const bump: InverseOp = {
+    op: 'update',
+    table: 'roadmap_revision',
+    id: '1',
+    set: { revision: oldRevision + 2 },
+  };
+  return [bump, ...restore, ...remove];
 }
 
 function record(
@@ -167,7 +187,8 @@ function record(
   before: Entry | null,
   after: Entry,
   oldRevision: number,
-  shifted: number,
+  current: Entry[],
+  moved: string[],
   summary: string,
 ): void {
   const strip = (e: Entry) => ({
@@ -188,10 +209,11 @@ function record(
         before: before ? strip(before) : null,
         after: strip(after),
         revision: { old: oldRevision, new: oldRevision + 1 },
-        shifted_count: shifted,
+        // The rows besides this epic whose rank moved.
+        shifted_count: moved.filter((id) => id !== epicId).length,
       },
     },
-    inverse: undoInverse(w, epicId, before !== null),
+    inverse: undoInverse(current, moved, before ? null : epicId, oldRevision),
   });
 }
 
@@ -219,10 +241,12 @@ export function createRoadmapService(_deps: ServiceDeps): RoadmapService {
       }
       const anchor = anchorOf(input, order, false);
       const next = place(order, input.epic_id, anchor);
-      // Already there: nothing changes, and the revision stays.
-      if (next.every((id, i) => order[i] === id)) return result(w, input.epic_id);
+      // Already there: nothing changes, the revision stays, and there is nothing to undo.
+      if (next.every((id, i) => order[i] === id)) {
+        return { ...result(w, input.epic_id), unchanged: true };
+      }
       const rank = next.indexOf(input.epic_id) + 1;
-      const shifted = rewrite(w, current, next) - 1;
+      const moved = rewrite(w, current, next);
       record(
         w,
         epic,
@@ -230,7 +254,8 @@ export function createRoadmapService(_deps: ServiceDeps): RoadmapService {
         before,
         { ...before, rank, updated_at: w.now },
         oldRevision,
-        shifted,
+        current,
+        moved,
         `Moved ${input.epic_id} on the roadmap from position ${before.rank} to ${rank}`,
       );
       return result(w, input.epic_id);
@@ -261,7 +286,7 @@ export function createRoadmapService(_deps: ServiceDeps): RoadmapService {
         committed_at: w.now,
         updated_at: w.now,
       };
-      const shifted = rewrite(w, current, next, added);
+      const moved = rewrite(w, current, next, added);
       record(
         w,
         epic,
@@ -269,7 +294,8 @@ export function createRoadmapService(_deps: ServiceDeps): RoadmapService {
         null,
         added,
         oldRevision,
-        shifted,
+        current,
+        moved,
         `Added ${input.epic_id} to the roadmap at position ${rank}`,
       );
       return result(w, input.epic_id);
