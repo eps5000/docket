@@ -77,6 +77,17 @@ export function planningRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): vo
     return { mutation_id, item: result };
   });
 
+  /** DKT-303: the owner's roadmap gestures; the service refuses a script or an agent. */
+  defineRoute(api, 'roadmap.reorder', deps, ({ services, mutate, body }) => {
+    const { result, mutation_id } = mutate((w) => services.roadmap.reorder(w, body));
+    return { mutation_id, ...result };
+  });
+
+  defineRoute(api, 'roadmap.promote', deps, ({ services, mutate, body }) => {
+    const { result, mutation_id } = mutate((w) => services.roadmap.promote(w, body));
+    return { mutation_id, ...result };
+  });
+
   defineRoute(api, 'labels.get', deps, ({ services, read, params }) =>
     services.views.labelPage(read, params),
   );

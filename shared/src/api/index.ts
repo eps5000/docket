@@ -11,6 +11,7 @@ export * from './deps.js';
 export * from './decisions.js';
 export * from './steer.js';
 export * from './planning.js';
+export * from './roadmap.js';
 export * from './timeline.js';
 export * from './import.js';
 export * from './settings.js';

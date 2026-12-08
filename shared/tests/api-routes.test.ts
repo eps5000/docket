@@ -84,6 +84,9 @@ const EXPECTED = [
   // DKT-153: Start planning and Withdraw on an epic.
   'POST /api/items/:id/planning-request',
   'DELETE /api/items/:id/planning-request',
+  // DKT-303: the owner's roadmap gestures.
+  'POST /api/roadmap/reorder',
+  'POST /api/roadmap/promote',
   'DELETE /api/items/:id/status-pin',
   'POST /api/items/:id/work',
   'DELETE /api/items/:id/work/:stepId',
@@ -252,7 +255,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(169);
+    expect(labels).toHaveLength(171);
   });
 
   it('puts each route in a known group, and every group has a route', () => {

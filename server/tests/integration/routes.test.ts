@@ -255,6 +255,9 @@ const B2_ROUTES: readonly RouteId[] = [
   // DKT-153: the owner's planning request on an epic (content in dkt151-planning-request.test.ts).
   'items.planningRequest',
   'items.planningWithdraw',
+  // DKT-303: the owner's roadmap gestures (content in server/tests/contract/roadmap-write.test.ts).
+  'roadmap.reorder',
+  'roadmap.promote',
 ];
 
 interface Req {
@@ -420,6 +423,8 @@ const VALID: Record<RouteId, Req> = {
   'items.cancel': { params: { id: 'RCP-31' }, body: { expected_version: 1 } },
   'items.planningRequest': { params: { id: 'RCP-2' }, body: { expected_version: 1 } },
   'items.planningWithdraw': { params: { id: 'RCP-2' }, body: { expected_version: 1 } },
+  'roadmap.reorder': { body: { expected_revision: 999999, epic_id: 'RCP-2', before_id: 'RCP-1' } },
+  'roadmap.promote': { body: { expected_revision: 999999, epic_id: 'RCP-2' } },
   'labels.get': { params: { project: 'RCP', name: 'ui-refresh' } },
   'labels.moveToReady': { params: { project: 'RCP', name: 'ui-refresh' }, body: {} },
   'documents.content': { params: { versionId: 'dv_1' } },
@@ -913,6 +918,8 @@ describe.each(ROUTE_IDS)('%s', (id) => {
         id.startsWith('grants.') ||
           id.startsWith('updater.') ||
           id === 'items.acknowledgeSelfReady' ||
+          // DKT-303: a well-formed gesture against another roadmap revision is a valid conflict.
+          id.startsWith('roadmap.') ||
           id === 'resourceRegister.intent' ||
           id.startsWith('resourceRegister.host') ||
           id === 'resourceRegister.coverage'
