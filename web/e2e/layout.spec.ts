@@ -341,6 +341,14 @@ test.describe('1440×900: the Roadmap with 20 projects (DKT-302)', () => {
       console.log(
         `Roadmap 1440x900 ${theme}: sideways ${report.sideways}px, ${report.overflowCount} overflowing elements`,
       );
+      // DKT-323: each row has one compact Move button, and its menu opens inside the window.
+      const firstRow = page.locator('[data-roadmap-row]').first();
+      await expect(firstRow.getByRole('button')).toHaveCount(1);
+      await firstRow.getByRole('button', { name: /^Move / }).click();
+      await expect(page.getByRole('menu')).toBeInViewport({ ratio: 1 });
+      await expectNoSpill(page);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu')).toHaveCount(0);
     });
   }
 });
