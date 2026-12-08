@@ -1,0 +1,275 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { computeFacts } from '../../src/domain/workflow/facts.js';
+import { evaluate, evaluateFacts } from '../../src/domain/workflow/engine.js';
+import { expectOk, startHarness, type ContractHarness } from './harness.js';
+import { legacyRelease } from '../release-helpers.js';
+import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+
+let h: ContractHarness;
+beforeEach(async () => {
+  h = await startHarness();
+});
+afterEach(() => h.close());
+
+async function item(type: 'Epic' | 'Implementation', epic?: string) {
+  return (
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type,
+        epic,
+        title: `${type} for DKT-312`,
+        status: 'planning',
+        outcome_md: 'Deliver the approved work.',
+        acceptance: ['The result is verified.'],
+        ...(type === 'Epic' ? {} : { shared: 'none' }),
+      }),
+    ).structured.item as { id: string }
+  ).id;
+}
+
+function historicalClaim(ticket: string) {
+  const now = h.server.runtime.clock().toISOString();
+  h.server.runtime.db.sqlite
+    .prepare(
+      `INSERT INTO runs
+       (id, item_id, client, is_lead, state, last_signal_at, last_signal_kind, created_at, updated_at)
+       VALUES (?, ?, 'codex', 1, 'finished', ?, 'report', ?, ?)`,
+    )
+    .run(`run_prior_${ticket}`, ticket, now, now, now);
+}
+
+function epicState(epic: string) {
+  const db = h.server.runtime.db;
+  const status = (
+    db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(epic) as {
+      status: 'planning' | 'ready' | 'progress';
+    }
+  ).status;
+  const facts = computeFacts(db, epic, h.server.runtime.clock().toISOString());
+  // The confirming verifier pass and owner approval are the only planning
+  // facts supplied here; the claim fact comes from real run rows.
+  return evaluateFacts(epic, 'Epic', status, {
+    ...facts,
+    approval_current: true,
+    verifier_pass_current: true,
+  });
+}
+
+async function ownerApi() {
+  const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
+  });
+  const cookies = parseSetCookies(unlock);
+  const cookie = `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`;
+  return async (path: string, body: unknown) => {
+    const response = await h.server.app.request(`${ORIGIN}${path}`, {
+      method: 'POST',
+      headers: {
+        cookie,
+        'x-docket-csrf': cookies.docket_csrf!.value,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    expect(response.status).toBe(200);
+  };
+}
+
+async function confirm(
+  epic: string,
+  run_id: string,
+  form: Record<string, unknown>,
+  option: string,
+) {
+  const question = expectOk(
+    await h.call('ask_owner', {
+      id: epic,
+      run_id,
+      question: 'Do you approve this planning record?',
+      context: 'The producer has prepared the planning record.',
+      why_it_matters: 'The Build tickets need an approved plan.',
+      options: [
+        {
+          label: option,
+          description: 'Confirm this planning record.',
+          consequences: 'Planning can continue.',
+          recommended: true,
+        },
+        {
+          label: 'Request changes',
+          description: 'Send the planning record back.',
+          consequences: 'Planning stays open.',
+        },
+      ],
+      recommendation_reason: 'The record follows the confirmed outcome.',
+      gap: {
+        kind: 'non_action',
+        category: 'work_scope',
+        choice: 'Approve the planning record.',
+        boundary: 'Only the owner decides.',
+      },
+      form,
+    }),
+  ).structured.question_id as string;
+  await (
+    await ownerApi()
+  )(`/api/items/${epic}/answer`, {
+    question_id: question,
+    option,
+  });
+  expectOk(await h.call('get_item', { id: epic, run_id }));
+}
+
+async function confirmedPlanning(caseName: string) {
+  await h.close();
+  h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
+  const epic = await item('Epic');
+  const run_id = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
+    .structured.run_id as string;
+  await confirm(
+    epic,
+    run_id,
+    { kind: 'confirm_outcomes', outcomes: 'Ship the board.' },
+    'Confirm outcomes',
+  );
+  const documents: { name: string; document_version_id: string }[] = [];
+  for (const name of ['spec.md', 'plan.md', 'prototype.html']) {
+    const result = expectOk(
+      await h.call('put_document', {
+        item_id: epic,
+        name,
+        kind: 'planning',
+        content_text: `# ${name}\nApproved line`,
+        run_id,
+      }),
+    );
+    documents.push({ name, document_version_id: result.structured.document_version_id as string });
+  }
+  await confirm(epic, run_id, { kind: 'approve_planning_set', documents }, 'Approve planning set');
+  const ticket = await item('Implementation', epic);
+  historicalClaim(ticket);
+  const covered = [ticket];
+  if (caseName.startsWith('legacy')) {
+    const release = legacyRelease(h.server.runtime.write, epic, { status: 'ready' });
+    covered.push(release);
+    h.server.runtime.db.sqlite
+      .prepare(
+        "UPDATE items SET outcome_md = 'Ship the legacy release.', shared_none_at = ? WHERE id = ?",
+      )
+      .run(h.server.runtime.clock().toISOString(), release);
+    h.server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO acceptance_criteria (id, item_id, position, text, created_at, updated_at) VALUES (?, ?, 0, 'Release verified.', ?, ?)",
+      )
+      .run(
+        `acc_${release}`,
+        release,
+        h.server.runtime.clock().toISOString(),
+        h.server.runtime.clock().toISOString(),
+      );
+  } else {
+    expectOk(
+      await h.call('link_artifact', {
+        id: ticket,
+        kind: 'pr',
+        label: 'PR #925: open Build work',
+        url: 'https://github.com/example/repo/pull/925',
+        state: 'open',
+      }),
+    );
+    h.server.runtime.db.sqlite
+      .prepare("UPDATE artifacts SET run_id = ? WHERE item_id = ? AND kind = 'pr'")
+      .run(`run_prior_${ticket}`, ticket);
+    expect(
+      evaluate(h.server.runtime.db, ticket, h.server.runtime.clock().toISOString()).substatus,
+    ).toBe('in_merge');
+  }
+  expect(
+    (
+      h.server.runtime.db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(epic) as {
+        status: string;
+      }
+    ).status,
+  ).toBe('planning');
+  const verifier = expectOk(
+    await h.call('start_run', { id: epic, parent_run_id: run_id, agent_label: 'verifier' }, h.b),
+  ).structured.run_id as string;
+  expectOk(
+    await h.call(
+      'add_note',
+      {
+        id: epic,
+        run_id: verifier,
+        text: 'Current plan and Build ticket checked.',
+        readiness: 'pass',
+        tickets: covered,
+      },
+      h.b,
+    ),
+  );
+  return epic;
+}
+
+describe('DKT-312 epic Ready boundary', () => {
+  it.each(['legacy Release already Ready (GF-230)', 'open child PRs (GF-483)'])(
+    'stores Ready after a confirming pass with %s',
+    async (caseName) => {
+      const epic = await confirmedPlanning(caseName);
+      expect(
+        h.server.runtime.db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(epic),
+      ).toEqual({ status: 'ready' });
+    },
+  );
+
+  it.each(['legacy Release already Ready (GF-230)', 'open child PRs (GF-483)'])(
+    'lands on Ready after confirmation with %s',
+    async (caseName) => {
+      const epic = await item('Epic');
+      const ticket = await item('Implementation', epic);
+      historicalClaim(ticket);
+      if (caseName.startsWith('legacy')) {
+        legacyRelease(h.server.runtime.write, epic, { status: 'ready' });
+      } else {
+        expectOk(
+          await h.call('link_artifact', {
+            id: ticket,
+            kind: 'pr',
+            label: 'PR #925: open Build work',
+            url: 'https://github.com/example/repo/pull/925',
+            state: 'open',
+          }),
+        );
+      }
+      expect(epicState(epic)).toMatchObject({ status: 'ready', substatus: 'approved' });
+
+      // Once the Ready transition is stored, a later read must not treat the
+      // old child run as a fresh Build start.
+      h.server.runtime.db.sqlite
+        .prepare("UPDATE items SET status = 'ready' WHERE id = ?")
+        .run(epic);
+      expect(epicState(epic)).toMatchObject({ status: 'ready', substatus: 'approved' });
+    },
+  );
+
+  it('starts Build on a new child claim and keeps it started after that run ends', async () => {
+    const epic = await item('Epic');
+    const ticket = await item('Implementation', epic);
+    const db = h.server.runtime.db.sqlite;
+    db.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);
+    historicalClaim(ticket);
+    expect(epicState(epic).status).toBe('ready');
+    const now = h.server.runtime.clock().toISOString();
+    db.prepare(
+      `INSERT INTO runs
+       (id, item_id, client, is_lead, state, last_signal_at, last_signal_kind, created_at, updated_at)
+       VALUES (?, ?, 'codex', 1, 'open', ?, 'report', ?, ?)`,
+    ).run(`run_current_${ticket}`, ticket, now, now, now);
+    expect(epicState(epic).status).toBe('progress');
+    db.prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
+    db.prepare("UPDATE runs SET state = 'finished' WHERE id = ?").run(`run_current_${ticket}`);
+    expect(epicState(epic).status).toBe('progress');
+  });
+});
