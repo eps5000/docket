@@ -8,6 +8,7 @@ import {
   runOwnerMutation,
   toasts,
   toastSuccess,
+  undoMutation,
   UNDONE_MESSAGE,
 } from './undo';
 
@@ -124,6 +125,25 @@ describe('toast-with-undo plumbing', () => {
     expect(out).toBeNull();
     expect(rollback).toHaveBeenCalled();
     expect(toasts.snapshot()[0]?.message).toBe(conflictMessage(undefined));
+  });
+
+  it('by default waits for every refetch before Undone; background: true does not (DKT-326)', async () => {
+    const { invalidateQueries } = harness(() => json(200, { undone: true }));
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    invalidateQueries.mockImplementation(() => slow);
+    let settled = false;
+    const waiting = undoMutation('m-1').then((ok) => (settled = ok));
+    await vi.waitFor(() => expect(invalidateQueries).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    expect(toasts.snapshot()).toEqual([]);
+    expect(await undoMutation('m-2', { background: true })).toBe(true);
+    expect(invalidateQueries).toHaveBeenLastCalledWith({ queryKey: queryKeys.all });
+    expect(toasts.snapshot().map((t) => t.message)).toEqual([UNDONE_MESSAGE]);
+    release();
+    expect(await waiting).toBe(true);
+    expect(toasts.snapshot().map((t) => t.message)).toEqual([UNDONE_MESSAGE, UNDONE_MESSAGE]);
   });
 
   it('keeps at most three toasts', () => {
