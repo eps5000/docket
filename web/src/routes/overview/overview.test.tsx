@@ -224,6 +224,8 @@ const busy = (): NeedsYouResponse =>
         decisions: [{ id: 'dcn_2', title: 'An older decision', author: 'claude' }],
       },
     ],
+    // DKT-301: the advisory roadmap row rides along with every owner action below; it must change none of them.
+    next_to_start: { id: 'RCP-30', rank: 2, reason: 'needs a producer' },
   }) as unknown as NeedsYouResponse;
 
 const quiet = (over: Partial<NeedsYouResponse> = {}): NeedsYouResponse => ({
@@ -1431,6 +1433,33 @@ describe('computed owner actions', () => {
     expect(screen.getByRole('heading', { name: 'Handled by others · 1' })).toBeTruthy();
     expect(screen.getByText(/Verify exact custody/)).toBeTruthy();
     expect(screen.queryByText('Which way?')).toBeNull();
+  });
+
+  it('shows the roadmap suggestion beside the actions without changing the count or badge (DKT-301)', async () => {
+    needs = {
+      ...busy(),
+      owner_actions: [
+        {
+          id: 'ticket:RCP-1',
+          kind: 'review',
+          reason: 'Current human review packet',
+          action_text: 'Review RCP-1: 2 personal review steps. Approve, request changes, or defer.',
+          sources: ['pkt_1'],
+          target: '/items/RCP-1',
+          item_id: 'RCP-1',
+        },
+      ],
+    };
+    renderAt();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Needs you · 1' })).toBeTruthy();
+    const advice = document.querySelector('[data-roadmap-advice="suggestion"]');
+    expect(advice?.textContent).toContain('RCP-30 · rank 2 · needs a producer');
+    expect(advice?.querySelector('a')?.getAttribute('href')).toBe('/items/RCP-30');
+    expect(
+      document.querySelector('[data-needs-you-count]')?.getAttribute('data-needs-you-count'),
+    ).toBe('1');
+    expect(document.querySelector('[data-nav="overview"] .badge')?.textContent).toContain('1');
+    expect(document.getElementById('needs-you')?.textContent).not.toContain('RCP-30');
   });
 
   it('shows the exact stop and keep choices for a triaged held resource', async () => {

@@ -398,7 +398,7 @@ describe('the advisory next to start is never an owner action (DKT-301, FR-005)'
       badgeBefore,
     );
     // Dropping the field leaves the count unchanged: the count never read it.
-    const { next_to_start: _advice, ...without } = advised;
+    const without: NeedsYouResponse = { ...advised, next_to_start: undefined };
     expect(needsYouCount(without)).toBe(needsYouCount(advised));
     expect(ownerNeedsYouCount(without)).toBe(ownerNeedsYouCount(advised));
   });

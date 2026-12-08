@@ -120,7 +120,8 @@ describe('get_digest', () => {
     expect(next.d.ready.total).toBe(0);
     expect(next.d.blocked.rows.every((r) => r.id === target)).toBe(true);
     expect(next.text.split('\n')[1]).toMatch(/^admission:/);
-    expect(next.text.split('\n')[2]).toMatch(/^changed \d+:/);
+    expect(next.text.split('\n')[2]).toBe('next to start: none'); // DKT-301, right after admission
+    expect(next.text.split('\n')[3]).toMatch(/^changed \d+:/);
     expect(tokens(next.text)).toBeLessThan(tokens(first.text));
   });
 
@@ -134,6 +135,8 @@ describe('get_digest', () => {
       project: 'STR',
       cursor: '999999',
       since: null,
+      // The longest suggestion a digest can carry (DKT-301): a reason is a bounded phrase, never free text.
+      next_to_start: { id: 'STR-100000', rank: 99999, reason: long },
       next_work: many(
         { id: 'STR-1000', title: long, priority: 1, unlocks: 99, reason: long },
         DIGEST_CAPS.next_work,
