@@ -215,6 +215,54 @@ async function confirmedPlanning(caseName: string) {
 
 describe('DKT-312 epic Ready boundary', () => {
   it.each(['legacy Release already Ready (GF-230)', 'open child PRs (GF-483)'])(
+    'returns a re-planned epic to Ready when %s has only pre-approval claims',
+    async (caseName) => {
+      const { epic, ticket } = await confirmedPlanning(caseName);
+      const db = h.server.runtime.db.sqlite;
+      const claimAt = (
+        db.prepare('SELECT created_at FROM runs WHERE id = ?').get(`run_prior_${ticket}`) as {
+          created_at: string;
+        }
+      ).created_at;
+      const reapprovedAt = new Date(Date.parse(claimAt) + 1000).toISOString();
+      db.prepare(
+        `INSERT INTO planning_approvals
+         (id, epic_id, kind, documents_json, decision_id, approved_at, created_at, updated_at)
+         SELECT ?, epic_id, kind, documents_json, decision_id, ?, ?, ?
+         FROM planning_approvals WHERE epic_id = ? AND kind = 'set'
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
+      ).run(`pa_replan_${epic}`, reapprovedAt, reapprovedAt, reapprovedAt, epic);
+      db.prepare("UPDATE runs SET state = 'interrupted' WHERE id = ?").run(`run_prior_${ticket}`);
+      db.prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
+
+      expect(computeFacts(h.server.runtime.db, epic, reapprovedAt).any_build_ticket_claimed).toBe(
+        false,
+      );
+      expect(epicState(epic)).toMatchObject({ status: 'ready', substatus: 'approved' });
+      db.prepare("UPDATE runs SET state = 'open' WHERE id = ?").run(`run_prior_${ticket}`);
+      expect(computeFacts(h.server.runtime.db, epic, reapprovedAt).any_build_ticket_claimed).toBe(
+        false,
+      );
+      db.prepare("UPDATE runs SET state = 'interrupted' WHERE id = ?").run(`run_prior_${ticket}`);
+
+      const newClaimAt = new Date(Date.parse(reapprovedAt) + 1000).toISOString();
+      db.prepare(
+        `INSERT INTO runs
+         (id, item_id, client, is_lead, state, last_signal_at, last_signal_kind, created_at, updated_at)
+         VALUES (?, ?, 'codex', 1, 'open', ?, 'report', ?, ?)`,
+      ).run(`run_after_${ticket}`, ticket, newClaimAt, newClaimAt, newClaimAt);
+      expect(computeFacts(h.server.runtime.db, epic, newClaimAt).any_build_ticket_claimed).toBe(
+        true,
+      );
+      expect(epicState(epic)).toMatchObject({ status: 'progress', substatus: 'building' });
+      db.prepare("UPDATE runs SET state = 'finished' WHERE id = ?").run(`run_after_${ticket}`);
+      expect(computeFacts(h.server.runtime.db, epic, newClaimAt).any_build_ticket_claimed).toBe(
+        true,
+      );
+    },
+  );
+
+  it.each(['legacy Release already Ready (GF-230)', 'open child PRs (GF-483)'])(
     'stores Ready after a confirming pass with %s',
     async (caseName) => {
       const { epic } = await confirmedPlanning(caseName);

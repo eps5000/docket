@@ -30,25 +30,29 @@ afterEach(cleanup);
 
 describe('the words', () => {
   it('sums the window, with singular forms', () => {
-    expect(flowSummary(flow())).toBe('13 tickets finished, 15 PRs merged, parked 60 times.');
+    expect(flowSummary(flow())).toBe(
+      '13 items (tickets and epics) entered Done, 15 work PRs merged, parked 60 times.',
+    );
     expect(flowSummary(flow({ finished: 1, merged: 1, parked: 1 }))).toBe(
-      '1 ticket finished, 1 PR merged, parked 1 time.',
+      '1 item (ticket or epic) entered Done, 1 work PR merged, parked 1 time.',
     );
   });
 
   it('says so when the window is empty', () => {
     expect(flowSummary(flow({ finished: 0, merged: 0, parked: 0 }))).toBe(
-      'Nothing finished, merged or parked in this window.',
+      'No items entered Done, work PRs merged, or park events recorded in this window.',
     );
   });
 
   it('always says merged is only what was recorded, and says when it is partial', () => {
-    expect(mergedNote(flow())).toBe('Merged counts only PRs an agent recorded in Docket.');
+    expect(mergedNote(flow())).toBe(
+      'Merged counts only work PRs an agent recorded in Docket; merge queue batches are excluded.',
+    );
     expect(mergedNote(flow({ finished_without_merge: 4 }))).toBe(
-      'Merged counts only PRs an agent recorded in Docket. 4 of 13 finished tickets have none recorded, so the real number may be higher.',
+      'Merged counts only work PRs an agent recorded in Docket; merge queue batches are excluded. 4 finished tickets have none recorded, so the real number may be higher.',
     );
     expect(mergedNote(flow({ finished: 1, finished_without_merge: 1 }))).toContain(
-      '1 of 1 finished ticket has none recorded',
+      '1 finished ticket has none recorded',
     );
   });
 });
@@ -59,7 +63,7 @@ describe('the chart', () => {
   it('shows the divergence note only when there is one', () => {
     const { rerender } = render(<FlowChart flow={flow()} />);
     expect(document.querySelector('[data-flow-note]')).toBeNull();
-    const note = 'Parking is up while finished tickets are down.';
+    const note = 'Parking is up while items entering Done are down.';
     rerender(<FlowChart flow={flow({ note })} />);
     expect(document.querySelector('[data-flow-note]')?.textContent).toBe(note);
   });
@@ -95,7 +99,7 @@ describe('the chart', () => {
   it('has a table with the same values', () => {
     render(<FlowChart flow={flow()} />);
     const table = screen.getByRole('table', {
-      name: 'Tickets finished, PRs merged and times parked per day',
+      name: 'Items entering Done, work PRs merged and times parked per day',
     });
     const row = within(table).getByRole('row', { name: /Nov 21/ });
     expect(

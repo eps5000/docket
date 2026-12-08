@@ -157,7 +157,9 @@ test.describe.serial('the GitHub connection', () => {
     await connect(request);
     await post(request, [repoRecord(), pr(42, { state: 'merged', merged_at: at(30) })]);
     await page.goto('/');
-    await expect(page.locator('[data-flow-merged]')).toContainText('Merged counts PRs from GitHub');
+    await expect(page.locator('[data-flow-merged]')).toContainText(
+      'Merged counts work PRs from GitHub, excluding merge queue batches',
+    );
   });
 
   test('turning it off keeps Docket working and labels what is left', async ({ page, request }) => {

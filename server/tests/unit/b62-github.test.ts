@@ -859,6 +859,36 @@ describe('Merged on Overview', () => {
       merged_at: d.clock.now().toISOString(),
     });
 
+  it('counts seven work PRs once despite seven stored Mergify batch PRs', () => {
+    start();
+    const sourceNumbers = [623, 627, 628, 629, 633, 636, 638];
+    ingest(sourceNumbers.map((number) => merged(number, ticket(`Night change ${number}`))));
+    // Older syncs retained batch rows; a new ingest filter does not remove them.
+    const at = d.clock.now().toISOString();
+    const insert = d.sql.prepare(
+      `INSERT INTO github_prs
+       (id, repo, number, title, head_branch, state, draft, ci, opened_at,
+        remote_updated_at, merged_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'merged', 0, 'passed', ?, ?, ?, ?, ?)`,
+    );
+    for (const [index, number] of [626, 630, 631, 635, 637, 639, 640].entries()) {
+      insert.run(
+        `${REPO}#${number}`,
+        REPO,
+        number,
+        `merge queue: merged #${sourceNumbers[index]}: night work`,
+        `mergify/merge-queue/night-${index}`,
+        at,
+        at,
+        at,
+        at,
+        at,
+      );
+    }
+    expect(flow()).toMatchObject({ merged: 7, merged_source: 'github' });
+    expect(flow().buckets.reduce((sum, bucket) => sum + bucket.merged, 0)).toBe(7);
+  });
+
   it('uses recorded artifacts when GitHub is off', () => {
     start(false);
     const id = ticket('Recorded');

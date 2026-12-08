@@ -113,7 +113,11 @@ export function recordedMerges(
   const items = new Set<string>();
   const at: string[] = [];
   for (const row of rows) {
-    if (!s.items.has(row.item_id)) continue;
+    if (
+      !s.items.has(row.item_id) ||
+      /^(?:PR #\d+: )?merge queue: (?:merged|checking) #\d+\b/i.test(row.label)
+    )
+      continue;
     items.add(row.item_id);
     const key = prKey(row);
     if (seen.has(key)) continue;
@@ -193,11 +197,11 @@ export function flowNote(
   const compared = `first half of this period against the second`;
   const [parked0, parked1] = halves(times.parked);
   if (parked1 - parked0 >= NOTE_MIN_CHANGE) {
-    return `Parking is up while finished tickets are down (parked ${parked0} to ${parked1}, finished ${finished0} to ${finished1}, ${compared}).`;
+    return `Parking is up while items entering Done are down (parked ${parked0} to ${parked1}, finished ${finished0} to ${finished1}, ${compared}).`;
   }
   const [merged0, merged1] = halves(times.merged);
   if (merged1 >= merged0 && merged1 >= NOTE_MIN_CHANGE) {
-    return `PRs are still merging while finished tickets are down (merged ${merged0} to ${merged1}, finished ${finished0} to ${finished1}, ${compared}).`;
+    return `PRs are still merging while items entering Done are down (merged ${merged0} to ${merged1}, finished ${finished0} to ${finished1}, ${compared}).`;
   }
   return null;
 }
@@ -224,7 +228,7 @@ export function flowOf(
     finished: done.length,
     merged: merged.length,
     parked: parked.length,
-    finished_without_merge: done.filter((i) => !merges.items.has(i.id)).length,
+    finished_without_merge: done.filter((i) => i.type !== 'Epic' && !merges.items.has(i.id)).length,
     merged_source: merges.source,
     merged_synced_at: merges.synced_at,
     note: flowNote(
