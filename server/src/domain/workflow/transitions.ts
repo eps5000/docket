@@ -11,6 +11,7 @@ import { definitionFor } from './definition-for.js';
 import { withWorkflowStatusWrite } from './status-write-marker.js';
 import { midflightTicketOf } from '../midflight.js';
 import { keepsCutoverStatus } from './cutover.js';
+import { assertEpicTicketKnockOnsReady, assertKnockOnsReady } from '../readiness.js';
 
 type Move = `${Status}->${Status}`;
 type Group = Config['engineWrites'][number];
@@ -175,6 +176,10 @@ export function applyTransitions(
               ? 'build'
               : 'release';
     if (!engineWrites(config, group)) continue;
+    if (from === 'planning' && to === 'ready') {
+      if (item.type === 'Epic') assertEpicTicketKnockOnsReady(w.db, item.id);
+      else assertKnockOnsReady(w.db, [item]);
+    }
     const inverse = withWorkflowStatusWrite(w.db.sqlite, () =>
       w.update('items', id, {
         status: to,

@@ -23,7 +23,13 @@
  *   stored in Inbox for triage, so a producer can't skip triage by creating
  *   straight into Planning (`midflight.ts` defines "started").
  */
-import { ToolError, type ReadinessResult, type ReadinessWhy } from '@docket/shared';
+import {
+  ToolError,
+  type KnockOnResult,
+  type ReadinessResult,
+  type ReadinessWhy,
+  type SharedPartKind,
+} from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { normaliseLabel, sessionFingerprint } from './epic-producer.js';
 import { newId } from './ids.js';
@@ -32,7 +38,9 @@ import { epicStartedAt, midflightTicketOf } from './midflight.js';
 import type { ScopeReason } from '@docket/shared';
 import { getRun, ms, requireItem, type ItemRow } from './model.js';
 import { resolveSwitches } from './workflow-switches.js';
-import { hasDeclared } from './shared-changes.js';
+import { declaredKeys, hasDeclared } from './shared-changes.js';
+import { targetPaths, targetsOverlap, type RegisteredTarget } from './knock-on-matching.js';
+import { evaluateKnockOns } from './knock-on-rules.js';
 import type { WriteContext } from './write.js';
 
 /** What the reply says when a mid-flight agent create is stored in Inbox. */
@@ -113,6 +121,7 @@ export function readinessTargets(
     if (input.readiness === 'pass' && item.type !== 'Epic') {
       assertNoCrossEpicTicketLinks(w.db, item);
       assertDeclarations(w.db, [item]);
+      assertKnockOnsReady(w.db, [item], 'readiness');
     }
     return { result: input.readiness, label: label.slice(0, 40), tickets: [item] };
   }
@@ -138,6 +147,7 @@ export function readinessTargets(
   if (input.readiness === 'pass') {
     for (const ticket of tickets) assertNoCrossEpicTicketLinks(w.db, ticket);
     assertDeclarations(w.db, tickets);
+    assertKnockOnsReady(w.db, tickets, 'readiness');
   }
   return { result: input.readiness, label: label.slice(0, 40), tickets };
 }
@@ -223,6 +233,93 @@ function assertDeclarations(db: Db, tickets: ItemRow[]): void {
     `Cannot record readiness: pass: shared changes are not declared for ${undeclared.join(', ')}. Call declare_shared_changes for each ticket (or declare none), then check again.`,
     { details: { undeclared_tickets: undeclared } },
   );
+}
+
+/** Use B's catalog and alias semantics while treating absent packet files as
+ * expected during Planning. The packet's unknown_files state applies at hand-off. */
+export function knockOnsForReadiness(db: Db, ticket: ItemRow): KnockOnResult {
+  const registered = (
+    db.sqlite
+      .prepare(
+        'SELECT key, kind, paths, project_key FROM shared_parts WHERE project_key = ? AND archived_at IS NULL',
+      )
+      .all(ticket.project_key) as {
+      key: string;
+      kind: SharedPartKind;
+      paths: string | null;
+      project_key: string;
+    }[]
+  ).map((row): RegisteredTarget => ({
+    key: row.key,
+    kind: row.kind,
+    paths: row.paths ? (JSON.parse(row.paths) as string[]) : [],
+    project: row.project_key,
+  }));
+  const declared = declaredKeys(db, ticket.id);
+  const byKey = new Map(registered.map((part) => [part.key, part]));
+  const migrations = registered.filter(
+    (part) =>
+      part.kind === 'file' &&
+      targetPaths(part).some((path) => /(?:^|\/)migrations\/[^/]+\.sql$/.test(path)),
+  );
+  const migrationTests = Object.fromEntries(
+    ticket.project_key === 'DKT'
+      ? migrations.flatMap((part) => {
+          const path = targetPaths(part).find((candidate) =>
+            /^server\/src\/db\/migrations\/\d+_[^/]+\.sql$/.test(candidate),
+          );
+          if (!path) return [];
+          const tag = path.match(/\/\d+_([^/]+)\.sql$/)?.[1];
+          const fixture = tag
+            ? `file:server/tests/unit/migration-${tag.replaceAll('_', '-')}.test.ts`
+            : null;
+          return fixture && byKey.has(fixture) ? [[part.key, fixture]] : [];
+        })
+      : [],
+  );
+  return evaluateKnockOns({
+    declared,
+    registeredMigrationParts: migrations.map((part) => part.key),
+    migrationTests,
+    filesKnown: true,
+    isDeclared: (required) => {
+      const target = byKey.get(required);
+      return (
+        !!target &&
+        registered.some((alias) => declared.includes(alias.key) && targetsOverlap(alias, target))
+      );
+    },
+  });
+}
+
+/** Every caller runs within its mutation's BEGIN IMMEDIATE transaction. */
+export function assertKnockOnsReady(
+  db: Db,
+  tickets: ItemRow[],
+  action: 'readiness' | 'ready' = 'ready',
+): void {
+  const missing = tickets
+    .map((ticket) => ({ ticket: ticket.id, check: knockOnsForReadiness(db, ticket) }))
+    .filter(({ check }) => check.state === 'missing' || check.state === 'mapping_needed');
+  if (!missing.length) return;
+  const named = missing.map(({ ticket, check }) => {
+    const keys = [...check.unmapped, ...check.missing.map((row) => row.required)];
+    return `${ticket}: ${keys.slice(0, 3).join(', ') || 'catalog mapping needed'}`;
+  });
+  throw new ToolError(
+    action === 'readiness' ? 'validation' : 'not_declared',
+    `Missing computed knock-ons block ${action === 'readiness' ? 'readiness: pass' : 'Ready'} for ${named.join('; ')}. Declare the named keys with declare_shared_changes, then check again.`,
+    { details: { knock_on_tickets: missing } },
+  );
+}
+
+export function assertEpicTicketKnockOnsReady(db: Db, epicId: string): void {
+  const tickets = db.sqlite
+    .prepare(
+      "SELECT * FROM items WHERE epic_id = ? AND type <> 'Release' AND status <> 'canceled' AND archived_at IS NULL ORDER BY id",
+    )
+    .all(epicId) as ItemRow[];
+  assertKnockOnsReady(db, tickets);
 }
 
 /** FR-305: one result per ticket at its current version, pointing at the note. */
