@@ -71,13 +71,14 @@ describe('each chart bucket lists its tickets', () => {
     expect(o.completed.buckets.reduce((n, b) => n + b.count, 0)).toBe(o.completed.count);
   });
 
-  it('leaves out what Completed leaves out: epics, canceled, imported and reopened', () => {
+  it('lists Done events, including later reopened items but not direct imports', () => {
     start();
     const epic = ticket('An epic', 'Epic');
     // A Release normally closes its epic; force the completed state to test the chart filter.
     forceStatus(d, epic, 'done');
     move(ticket('Canceled'), 'canceled');
-    const imported = closed('Imported as done');
+    const imported = ticket('Imported as done');
+    forceStatus(d, imported, 'done');
     d.sql
       .prepare("UPDATE items SET closed_by = 'imported', imported = 1 WHERE id = ?")
       .run(imported);
@@ -85,7 +86,7 @@ describe('each chart bucket lists its tickets', () => {
     move(reopened, 'progress');
     const real = closed('Real work');
     for (const window of ['24h', '7d', '30d'] as const) {
-      expect(listed(overview(window)).map((t) => t.id)).toEqual([real]);
+      expect(listed(overview(window)).map((t) => t.id)).toEqual([reopened, real]);
     }
   });
 

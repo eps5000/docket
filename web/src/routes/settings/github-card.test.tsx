@@ -247,7 +247,7 @@ describe('where Merged came from', () => {
 
   it('names GitHub when connected', () => {
     expect(mergedNote(flow({ merged_source: 'github', merged_synced_at: ago }))).toMatch(
-      /^Merged counts PRs from GitHub, last synced/,
+      /^Merged counts work PRs from GitHub, excluding merge queue batches; last synced/,
     );
   });
 
@@ -259,8 +259,10 @@ describe('where Merged came from', () => {
 
   it('keeps the recorded wording otherwise', () => {
     expect(mergedNote(flow({ merged_source: 'recorded' }))).toBe(
-      'Merged counts only PRs an agent recorded in Docket.',
+      'Merged counts only work PRs an agent recorded in Docket; merge queue batches are excluded.',
     );
-    expect(mergedNote(flow({}))).toBe('Merged counts only PRs an agent recorded in Docket.');
+    expect(mergedNote(flow({}))).toBe(
+      'Merged counts only work PRs an agent recorded in Docket; merge queue batches are excluded.',
+    );
   });
 });

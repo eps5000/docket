@@ -2120,6 +2120,9 @@ export const events = sqliteTable(
     index('events_mutation').on(t.mutation_id),
     index('events_item').on(t.item_id, t.seq),
     index('events_item_type_seq').on(t.item_id, t.type, t.seq),
+    index('events_done_at')
+      .on(t.at, t.seq)
+      .where(sql`type = 'item.status_changed' AND json_extract(data, '$.status.new') = 'done'`),
     index('events_settle_accept')
       .on(t.item_id, t.seq)
       .where(sql`type = 'item.updated' AND json_extract(data, '$.changed.acceptance') IS NOT NULL`),

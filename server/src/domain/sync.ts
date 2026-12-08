@@ -463,7 +463,7 @@ function githubSettings(db: Db, now: string): GithubSettingsResponse {
 
 // ---- GitHub: ingest ----
 
-const isMergeQueuePr = (r: GithubPrRecord) =>
+const isMergeQueuePr = (r: Pick<GithubPrRecord, 'title' | 'head_branch'>) =>
   /^merge queue:/i.test(r.title) || /^mergify\/merge-queue\//i.test(r.head_branch);
 
 interface KeyTarget {
@@ -1553,13 +1553,21 @@ export function syncedMerges(
   const rows: SyncedMerges['rows'] = [];
   const linked = new Set<string>();
   const select = db.sqlite.prepare(
-    'SELECT id, number, merged_at FROM github_prs WHERE repo = ? AND merged_at IS NOT NULL',
+    `SELECT id, number, title, head_branch, merged_at FROM github_prs
+     WHERE repo = ? AND merged_at IS NOT NULL`,
   );
   const primary = db.sqlite.prepare(
     `SELECT item_id FROM github_pr_links WHERE pr_id = ? AND kind = 'primary'`,
   );
   for (const repo of repos) {
-    for (const pr of select.all(repo.repo) as { id: string; number: number; merged_at: string }[]) {
+    for (const pr of select.all(repo.repo) as {
+      id: string;
+      number: number;
+      title: string;
+      head_branch: string;
+      merged_at: string;
+    }[]) {
+      if (isMergeQueuePr(pr)) continue;
       const owner = primary.get(pr.id) as { item_id: string } | undefined;
       if (owner && !items.has(owner.item_id)) continue;
       if (owner) linked.add(owner.item_id);

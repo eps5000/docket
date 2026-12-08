@@ -9,9 +9,9 @@ type Bucket = OverviewResponse['completed']['buckets'][number];
 
 /** One sentence that says what the bars say. */
 export function completedSummary(completed: OverviewResponse['completed']): string {
-  if (completed.count === 0) return 'No tickets completed in this window.';
+  if (completed.count === 0) return 'No items (tickets or epics) entered Done in this window.';
   const peak = completed.buckets.reduce((a, b) => (b.count > a.count ? b : a));
-  return `${plural(completed.count, 'ticket')} completed. Busiest: ${peak.label}, with ${peak.count}.`;
+  return `${plural(completed.count, 'item')} (tickets and epics) entered Done. Busiest: ${peak.label}, with ${peak.count}.`;
 }
 
 const hasCount = (b: Bucket) => b.count > 0;
@@ -61,7 +61,7 @@ function BucketTip({
 }) {
   const more = bucket.count - bucket.tickets.length;
   const counted =
-    bucket.count === 0 ? 'None completed' : `${plural(bucket.count, 'ticket')} completed`;
+    bucket.count === 0 ? 'None entered Done' : `${plural(bucket.count, 'item')} entered Done`;
   return (
     <div
       id={id}
@@ -96,9 +96,9 @@ function BucketTip({
 /**
  * Completed per day (per hour for 24h). A single series, so no legend: the
  * title names it. Each bar is a button, one tab stop for the whole row (arrow
- * keys move along it), and opens a tooltip naming its tickets. Tab goes on into
+ * keys move along it), and opens a tooltip naming its items. Tab goes on into
  * the tooltip's links, and Esc closes it. Assistive tech also gets the summary
- * and a table of the same values and tickets.
+ * and a table of the same values and items.
  */
 export function CompletedChart({ completed }: { completed: OverviewResponse['completed'] }) {
   const unit = completed.granularity === 'hour' ? 'hour' : 'day';
@@ -134,7 +134,7 @@ export function CompletedChart({ completed }: { completed: OverviewResponse['com
             <div
               className="ov-bars"
               role="group"
-              aria-label={`Tickets completed, one bar per ${unit}`}
+              aria-label={`Items entering Done, one bar per ${unit}`}
               aria-describedby={hintId}
             >
               {buckets.map((b, index) => (
@@ -143,18 +143,18 @@ export function CompletedChart({ completed }: { completed: OverviewResponse['com
                   {...barProps(b, index)}
                   className="ov-bar"
                   data-bar={b.key}
-                  aria-label={`${b.label}: ${b.count === 0 ? 'none' : plural(b.count, 'ticket')} completed`}
+                  aria-label={`${b.label}: ${b.count === 0 ? 'none' : plural(b.count, 'item')} entered Done`}
                 >
                   {b.count > 0 && <i style={{ height: pct(b.count) }} />}
                 </button>
               ))}
             </div>
             <span id={hintId} className="sr">
-              Left and right arrow keys move between bars. Tab moves into the open bar’s tickets,
-              and Escape closes them.
+              Left and right arrow keys move between bars. Tab moves into the open bar’s items, and
+              Escape closes them.
             </span>
           </div>
-          {/* Straight after the bars, so Tab from a bar lands on its first ticket. */}
+          {/* Straight after the bars, so Tab from a bar lands on its first item. */}
           {open && (
             <BucketTip
               bucket={open}
@@ -173,12 +173,12 @@ export function CompletedChart({ completed }: { completed: OverviewResponse['com
         {/* In a wrapper: a table ignores the clipping `.sr` relies on. */}
         <div className="sr">
           <table>
-            <caption>Tickets completed per {unit}</caption>
+            <caption>Items entering Done per {unit}</caption>
             <thead>
               <tr>
                 <th scope="col">{unit === 'hour' ? 'Hour' : 'Day'}</th>
                 <th scope="col">Completed</th>
-                <th scope="col">Tickets</th>
+                <th scope="col">Items</th>
               </tr>
             </thead>
             <tbody>

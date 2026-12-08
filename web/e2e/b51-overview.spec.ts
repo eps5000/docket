@@ -79,13 +79,13 @@ async function expectNoSidewaysScroll(page: Page) {
   expect(over).toBeLessThanOrEqual(0);
 }
 
-test('the seed: each number opens a list of exactly that many tickets', async ({ page }) => {
+test('the seed: each number opens a list of exactly that many items', async ({ page }) => {
   await inScope(page, 'RCP');
   await open(page);
   const o = await overview(page, 'RCP');
   const agents = (await needsYou(page, 'RCP')).agents_now!;
   const lists: [string, string, OverviewMetric, number][] = [
-    ['completed', `${o.completed.count} ticket`, 'completed', o.completed.count],
+    ['completed', `${o.completed.count} item`, 'completed', o.completed.count],
     ['agents', `${agents.working} being worked`, 'agents_working', agents.working],
     ['agents', `${agents.waiting} parked/waiting`, 'agents_waiting', agents.waiting],
     ['in-flight', `${o.in_flight.count} ticket`, 'in_flight', o.in_flight.count],

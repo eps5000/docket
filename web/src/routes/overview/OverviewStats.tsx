@@ -89,8 +89,8 @@ export function OverviewStats({
         <Stat name="completed" label="Completed">
           {metrics ? (
             <Link className="ov-num" to={paths.overviewList('completed', window)}>
-              <b>{metrics.completed.count}</b>{' '}
-              {metrics.completed.count === 1 ? 'ticket' : 'tickets'}
+              <b>{metrics.completed.count}</b> {metrics.completed.count === 1 ? 'item' : 'items'}{' '}
+              (tickets and epics)
             </Link>
           ) : (
             <span className="ov-num">{WAITING}</span>

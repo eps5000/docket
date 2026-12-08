@@ -356,6 +356,15 @@ describe('DKT-266 Build writer', () => {
       engine: true,
       status: { old: 'progress', new: 'done' },
     });
+    const closure = sql()
+      .prepare('SELECT closed_at, closed_by FROM items WHERE id = ?')
+      .get(ticket) as { closed_at: string | null; closed_by: string | null };
+    const doneAt = sql()
+      .prepare(
+        "SELECT at FROM events WHERE item_id = ? AND type = 'item.status_changed' ORDER BY seq DESC LIMIT 1",
+      )
+      .get(ticket) as { at: string };
+    expect(closure).toEqual({ closed_at: doneAt.at, closed_by: 'agent' });
   });
 
   it('delivers a ticket from its run-reported merged PR without GitHub sync', async () => {

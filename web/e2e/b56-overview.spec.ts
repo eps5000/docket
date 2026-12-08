@@ -168,7 +168,7 @@ test('the chart: whole-number axis, and a tooltip by mouse and by keyboard', asy
   // Mouse, at the left edge.
   const first = buckets[0]!;
   await page.locator(`[data-bar="${first.key}"]`).hover();
-  await expect(tip(page)).toContainText('23 tickets completed');
+  await expect(tip(page)).toContainText('23 items entered Done');
   await expect(tip(page)).toContainText('and 17 more');
   await expect(tip(page).getByRole('link')).toHaveCount(6);
   await expectInViewport(page);
@@ -186,7 +186,7 @@ test('the chart: whole-number axis, and a tooltip by mouse and by keyboard', asy
   await expect(tip(page)).toHaveAttribute('data-chart-tip', last.key);
   await expectInViewport(page);
   await page.keyboard.press('ArrowLeft');
-  await expect(tip(page)).toContainText('None completed');
+  await expect(tip(page)).toContainText('None entered Done');
   await page.keyboard.press('End');
   await page.keyboard.press('Tab');
   await expect(tip(page).getByRole('link').first()).toBeFocused();
