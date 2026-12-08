@@ -115,7 +115,7 @@ const PER_TOOL_CAP = 750;
 /** DKT-301: get_digest's optional `next_to_start` output, measured on this
  * branch with the field absent/present (DOCKET_TOKEN_MEASURE=1): text-only
  * 12,605 → 12,605 (+0), structured 17,000 → 17,005 (+5). No description or
- * input changed; both caps stay 12,719 / 17,038 (BUILD_SPEC §14 T64). */
+ * input changed; both caps stay 12,719 / 17,038 (BUILD_SPEC §14 T65). */
 
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));
 
