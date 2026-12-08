@@ -189,6 +189,14 @@ export function Roadmap() {
   // ---- The one owner path: keyboard buttons, the picker and (later) a pointer drop ----
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ROADMAP_KEY });
+  /**
+   * A write (or its Undo) makes a new roadmap revision, so every cursor the pages hold is cut at the
+   * old one. Start both lists from their first pages before refreshing, so no stale cursor is fetched
+   * and the announcement of the move isn't replaced by the stale-page text (scale-rank-1001).
+   */
+  const restartPages = () => {
+    if (paging.ranked.length > 1 || paging.candidates.length > 1) setPaging(firstPages(project));
+  };
 
   async function gesture(
     lane: RoadmapLane,
@@ -208,6 +216,7 @@ export function Roadmap() {
           : await apiClient['roadmap.promote']({ body });
       setPicker(null);
       focusRequest.current = { id: epicId, since };
+      restartPages();
       await refresh();
       if (result.unchanged || !result.mutation_id) {
         setMessage(`${epicId} is already at global position ${result.rank}. Nothing changed.`);
@@ -223,6 +232,7 @@ export function Roadmap() {
         onUndo: () => {
           focusRequest.current = { id: epicId, since: Date.now() };
           void undoMutation(mutationId).then(async (ok) => {
+            if (ok) restartPages();
             await refresh();
             if (!ok) return;
             setMessage(

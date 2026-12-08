@@ -875,4 +875,45 @@ describe('Roadmap pointer drag on the page (A2, P2, P3)', () => {
     expect(rowEl('DKT-1')).toBeTruthy();
     expect(toastUndo()).toBeNull();
   });
+
+  it('scale-rank-1001: with more than a thousand committed epics, a move at rank 1001 announces its global rank and Undo restores it', async () => {
+    const ids = Array.from({ length: 1001 }, (_, i) => `${i % 2 ? 'GF' : 'DKT'}-${i + 1}`);
+    server.order = ids;
+    server.candidates = [];
+    server.rows = new Map(
+      ids.map((id) => [
+        id,
+        {
+          id,
+          project: id.split('-')[0]!,
+          status: 'planning',
+          phase: 'planning',
+          next_owner: 'producer',
+          blockers: 0,
+          progress: { done: 0, total: 0 },
+        },
+      ]),
+    );
+    renderRoadmap('/roadmap?project=all&limit=100');
+    await screen.findByRole('heading', { level: 2, name: 'Committed · 1001' });
+    // Page to the last page: ten pages of 100, then the one row at rank 1001.
+    for (let page = 1; page <= 10; page++) {
+      fireEvent.click(screen.getByRole('button', { name: 'Next committed page' }));
+      await waitFor(() => expect(rowEl(ids[page * 100]!)).toBeTruthy());
+    }
+    expect(rankedIds()).toEqual([ids[1000]]);
+    expect(rankOf(ids[1000]!)).toBe('1001');
+    fireEvent.click(btn(rowEl(ids[1000]!), /^Move earlier/));
+    await waitFor(() => expect(live()).toBe(`${ids[1000]} moved to global position 1000.`));
+    expect(lastPost()).toEqual({
+      path: 'reorder',
+      body: { expected_revision: 1, epic_id: ids[1000], before_id: ids[999] },
+    });
+    expect(server.order.indexOf(ids[1000]!) + 1).toBe(1000);
+    fireEvent.click(toastUndo()!);
+    await waitFor(() =>
+      expect(live()).toBe(`Undone. ${ids[1000]} is back at global position 1001.`),
+    );
+    expect(server.order).toEqual(ids);
+  }, 90_000);
 });
