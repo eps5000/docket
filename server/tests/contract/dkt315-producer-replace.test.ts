@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 import { ORIGIN } from '../integration/harness.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
 
 const KEY = 'test-host-capability-at-least-thirty-two-chars';
 const MIN = 60_000;
@@ -278,6 +279,66 @@ describe('host coordinator replaces an epic producer (DKT-315)', () => {
     expect(producer()).toBe('old-producer');
   });
 
+  it('refuses a live producer run on an epic planning ticket', async () => {
+    const old = await oldProducer();
+    h.server.clock.advance(121 * MIN);
+    const now = h.server.runtime.clock().toISOString();
+    const session = (
+      sql().prepare('SELECT session_id FROM runs WHERE id = ?').get(old) as {
+        session_id: string;
+      }
+    ).session_id;
+    sql().prepare("UPDATE items SET status = 'planning' WHERE id = 'RCP-16'").run();
+    sql()
+      .prepare(
+        `INSERT INTO runs
+      (id, item_id, client, label, session_id, is_lead, state, last_signal_at,
+       last_signal_kind, lease_expires_at, created_at, updated_at)
+      VALUES ('run_planning_producer', 'RCP-16', 'codex', 'old-producer', ?, 1,
+        'open', ?, 'report', ?, ?, ?)`,
+      )
+      .run(
+        session,
+        now,
+        new Date(h.server.runtime.clock().getTime() + 60 * MIN).toISOString(),
+        now,
+        now,
+      );
+    const response = await replace(KEY);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      error: {
+        details: {
+          holder: 'old-producer',
+          failed: ['live_holder', 'recent_activity'],
+          holders: [{ run_id: 'run_planning_producer' }],
+        },
+      },
+    });
+    expect(producer()).toBe('old-producer');
+  });
+
+  it('refuses a producer signal 60 minutes ago even after its run ended', async () => {
+    const old = await oldProducer();
+    h.server.clock.advance(61 * MIN);
+    const signal = h.server.runtime.clock().toISOString();
+    sql()
+      .prepare("UPDATE runs SET state = 'finished', last_signal_at = ? WHERE id = ?")
+      .run(signal, old);
+    h.server.clock.advance(60 * MIN);
+    const response = await replace(KEY);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      error: {
+        details: {
+          holder: 'old-producer',
+          failed: ['recent_activity'],
+        },
+      },
+    });
+    expect(producer()).toBe('old-producer');
+  });
+
   it('accepts a fresh exact Orca lost observation for a parked producer', async () => {
     const old = await oldProducer();
     sql()
@@ -304,5 +365,20 @@ describe('host coordinator replaces an epic producer (DKT-315)', () => {
     const response = await replace(KEY);
     expect(response.status).toBe(200);
     expect(producer()).toBe('new-producer');
+  });
+
+  it('leaves the owner free to set and clear the producer while the old run is live', async () => {
+    await oldProducer(false);
+    const rt = h.server.runtime;
+    for (const next of ['owner-pick', null]) {
+      rt.write.run({ actor: OWNER_ACTOR, operation: 'test_owner_producer', args: { next } }, (w) =>
+        rt.services.items.ownerPatch(w, {
+          id: 'RCP-1',
+          expected_version: version(),
+          producer: next,
+        }),
+      );
+      expect(producer()).toBe(next);
+    }
   });
 });

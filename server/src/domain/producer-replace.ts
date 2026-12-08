@@ -33,10 +33,11 @@ export function replaceEpicProducer(
   }
   const runs = w.db.sqlite
     .prepare(
-      `SELECT * FROM runs WHERE item_id = ? AND state IN ${OPEN_STORED_SQL}
-       ORDER BY created_at, id`,
+      `SELECT r.* FROM runs r JOIN items i ON i.id = r.item_id
+       WHERE (i.id = ? OR i.epic_id = ?) AND r.state IN ${OPEN_STORED_SQL}
+       ORDER BY r.created_at, r.id`,
     )
-    .all(input.epic) as RunRow[];
+    .all(input.epic, input.epic) as RunRow[];
   const producerRuns = runs.filter(
     (run) =>
       normaliseLabel(run.label ?? '') === normaliseLabel(current.producer!) ||
@@ -65,18 +66,22 @@ export function replaceEpicProducer(
       failed,
     };
   });
-  // A producer with no open run still has a recorded time and project activity.
-  if (producerRuns.length === 0) {
-    const seen = producerPresence(w.db, input.epic, w.now)?.last_seen;
-    if (seen && ms(w.now) - ms(seen) < takeoverAfterMs)
-      checked.push({
-        run_id: null,
-        holder: current.producer,
-        last_signal_at: seen,
-        orca_gone: false,
-        failed: ['recent_activity'],
-      });
-  }
+  // Labelled events, the recorded timestamp and signals from ended runs count too.
+  // A fresh exact Orca loss waives only activity covered by those lost runs.
+  const seen = producerPresence(w.db, input.epic, w.now, takeoverAfterMs)?.last_seen;
+  const newestRunSignal = checked.reduce(
+    (latest, check) => (check.last_signal_at > latest ? check.last_signal_at : latest),
+    '',
+  );
+  // Run-specific checks already account for a signal they cover, including Orca loss.
+  if (seen && ms(w.now) - ms(seen) < takeoverAfterMs && seen > newestRunSignal)
+    checked.push({
+      run_id: null,
+      holder: current.producer,
+      last_signal_at: seen,
+      orca_gone: false,
+      failed: ['recent_activity'],
+    });
   const blockers = checked.filter((check) => check.failed.length);
   if (blockers.length) {
     const failed = [...new Set(blockers.flatMap((check) => check.failed))];
@@ -95,7 +100,7 @@ export function replaceEpicProducer(
     run_id,
     last_signal_at,
     orca_gone,
-    state: 'parked_or_lease_expired_and_silent',
+    state: orca_gone ? 'orca_lost' : 'parked_or_lease_expired_and_silent',
   }));
   w.event({
     type: 'item.producer_recorded',
@@ -104,7 +109,7 @@ export function replaceEpicProducer(
     project_key: epic.project_key,
     data: { producer: { old: current.producer, new: next }, how: 'host_replaced', checks },
   });
-  const text = `Host coordinator replaced ${input.epic}'s producer ${current.producer} with ${next}: ${producerRuns.length} open producer run(s) checked; each parked or lease-expired and silent past the takeover threshold, or reported lost by Orca.`;
+  const text = `Host coordinator replaced ${input.epic}'s producer ${current.producer} with ${next}: ${producerRuns.length} open producer run(s) checked; ${checks.map((check) => `${check.run_id ?? 'record'} ${check.state} (last signal ${check.last_signal_at})`).join('; ') || 'no open producer runs and no recent activity'}.`;
   w.event({
     type: 'note.added',
     summary: text,
