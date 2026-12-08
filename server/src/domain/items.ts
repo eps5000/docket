@@ -31,6 +31,7 @@ import {
   ownerManualStatusMove,
 } from './workflow/transitions.js';
 import { manualStatusMove } from './workflow/transitions.js';
+import { assertBugRegressionDone, assertBugRegressionReady } from './bug-regression.js';
 import { assertDefinitionReleaseClear } from './workflow/release-refusal.js';
 import {
   type DeliveryReceipt,
@@ -376,6 +377,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       if (type === 'Release' && before.type !== 'Release') refuseNewRelease(before.id);
       if (type !== before.type || info?.inferred) {
         set.type = type;
+        if (type === 'Bug' && before.type !== 'Bug') set.regression_gate = true;
         set.type_info = info?.original ? { original: info.original } : null;
         changed.type = {
           old: info?.inferred ? `${before.type} (inferred)` : before.type,
@@ -598,6 +600,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         description_md: input.description_md ?? '',
         outcome_md: input.outcome_md ?? '',
         status,
+        regression_gate: type === 'Bug',
         priority: input.priority ?? 2,
         epic_id: input.epic ?? null,
         planned_start: input.planned_start ?? null,
@@ -871,6 +874,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           }
           approveGaps(w, deps, before, { via: 'item_page', move: false });
         }
+        if (to === 'ready') assertBugRegressionReady(w.db, before.id);
         if (to === 'planning') Object.assign(set, clearApproval(w.db, before.id));
         if (to === 'planning' && from !== 'inbox') {
           // The owner can reset an item in one write. The ended run retains its
@@ -1135,11 +1139,13 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         assertReadyGate(w.db, item);
         // Decision 58: open known gaps need the owner's approval; the refusal asks for it.
         if (w.actor.kind !== 'owner') assertGapsApproved(w, item);
+        assertBugRegressionReady(w.db, item.id);
         // DKT-60 FR-303, FR-304: the Ready switch, then a current pass by someone else.
         assertReadyAllowed(w, item);
       }
       // Decision 39: an unapproved change to an approved design pauses this item.
       if (to === 'done') assertDesignCleared(w.db, item, 'close', !agent);
+      if (to === 'done') assertBugRegressionDone(w.db, item.id);
       // Decision 67: a Release finishes only once its gates pass (64's open bugs among them).
       // An epic releasing on itself (DKT-151) runs them after its triage check, below.
       if (to === 'done' && item.type !== 'Epic')

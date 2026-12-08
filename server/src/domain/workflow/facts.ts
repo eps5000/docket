@@ -9,6 +9,7 @@ import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { planningRequestOf, planningStepsOf } from '../epic-planning.js';
 import { gapsCleared, gapsOf, storedGaps } from '../epic-readiness.js';
+import { acceptedNoTestGap, bugRegressionOf, regressionComplete, regressionTest } from '../bug-regression.js';
 import { epicStartedAt, unclassifiedOf } from '../midflight.js';
 import {
   BlockIndex,
@@ -64,7 +65,7 @@ export function pageTicketFacts(
   const rows = db.sqlite
     .prepare(
       `
-    SELECT i.id, i.type, i.status, i.epic_id, i.project_key, i.outcome_md,
+    SELECT i.id, i.type, i.status, i.epic_id, i.project_key, i.outcome_md, i.regression_gate,
       i.shared_none_at, i.archived_at, i.split_from, i.status_pin,
       i.midflight_reason, i.from_review, i.known_gaps,
       s.last_join_at, s.last_join_epic_id, s.last_shape_change_seq,
@@ -83,6 +84,7 @@ export function pageTicketFacts(
          AND a.state IN ('open', 'merged')
        ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS reported_pr_state,
       EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id) AS has_hr,
+      EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id) AS has_checks,
       EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id
         AND c.state = 'pass' AND c.evidence IS NOT NULL AND trim(c.evidence) <> '')
       AND NOT EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id
@@ -106,6 +108,7 @@ export function pageTicketFacts(
     midflight_reason: string | null;
     from_review: string | null;
     known_gaps: string | null;
+    regression_gate: number;
     has_acceptance: number;
     has_shared: number;
     lead_state: string | null;
@@ -115,9 +118,21 @@ export function pageTicketFacts(
     pr_state: string | null;
     reported_pr_state: string | null;
     has_hr: number;
+    has_checks: number;
     checks_evidenced: number;
     no_undecided_review: number;
   })[];
+  const bugChecks = new Map<string, { text: string; state: 'todo' | 'pass' | 'fail' | 'skipped'; evidence: string | null }[]>();
+  for (const check of db.sqlite
+    .prepare(`SELECT item_id, text, state, evidence FROM agent_checks
+      WHERE item_id IN (SELECT value FROM json_each(?))`)
+    .all(JSON.stringify(rows.filter((row) => row.type === 'Bug' && row.regression_gate).map((row) => row.id))) as {
+    item_id: string; text: string; state: 'todo' | 'pass' | 'fail' | 'skipped'; evidence: string | null;
+  }[]) {
+    const checks = bugChecks.get(check.item_id) ?? [];
+    checks.push(check);
+    bugChecks.set(check.item_id, checks);
+  }
   const epics = [...new Set(rows.map((r) => r.epic_id).filter((id): id is string => !!id))];
   const starts = new Map<string, string>();
   const pageReviewEnv = (project: string) => {
@@ -270,10 +285,17 @@ export function pageTicketFacts(
     facts.blocker_open = !!blockerId;
     facts.ticket_inbox = row.status === 'inbox';
     facts.standalone_ready = !row.epic_id && row.status === 'ready';
+    const regressionChecks = bugChecks.get(row.id) ?? [];
+    const regressionGaps = storedGaps(row.known_gaps);
+    const regressionReady = row.type !== 'Bug' || !row.regression_gate ||
+      !!regressionTest(regressionChecks) || acceptedNoTestGap(regressionGaps);
+    const regressionDone = row.type !== 'Bug' || !row.regression_gate ||
+      regressionComplete(regressionChecks, regressionGaps);
     facts.ticket_shaped =
       !!row.outcome_md.trim() &&
       !!row.has_acceptance &&
-      (row.type === 'Exploration' || !!row.shared_none_at || !!row.has_shared);
+      (row.type === 'Exploration' || !!row.shared_none_at || !!row.has_shared) &&
+      regressionReady;
     facts.known_gaps_cleared =
       ['ready', 'progress', 'review', 'done'].includes(row.status) ||
       gapsCleared(storedGaps(row.known_gaps));
@@ -282,7 +304,9 @@ export function pageTicketFacts(
     facts.pr_open = prState === 'open';
     facts.pr_merged = prState === 'merged';
     facts.reached_review_env = pageReviewEnv(row.project_key) === 'merge' && facts.pr_merged;
-    facts.agent_checks_evidenced = !!row.checks_evidenced;
+    facts.agent_checks_evidenced =
+      (!!row.checks_evidenced || (acceptedNoTestGap(regressionGaps) && !row.has_checks)) &&
+      regressionDone;
     facts.no_undecided_human_review = !!row.no_undecided_review;
     facts.checkpoint_named = !!row.has_hr;
     const packet = latestPackets.get(row.id);
@@ -414,7 +438,8 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.blocker_open = new BlockIndex(db, itemId).state(itemId).blocked;
     facts.ticket_inbox = item.status === 'inbox';
     facts.standalone_ready = !item.epic_id && item.status === 'ready';
-    facts.ticket_shaped = shapingMissing(db, itemId).length === 0;
+    const regression = bugRegressionOf(db, itemId);
+    facts.ticket_shaped = shapingMissing(db, itemId).length === 0 && regression.ready;
     facts.known_gaps_cleared =
       ['ready', 'progress', 'review', 'done'].includes(item.status) ||
       gapsCleared(gapsOf(db, itemId));
@@ -507,6 +532,11 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
           "SELECT 1 FROM agent_checks WHERE item_id = ? AND (state NOT IN ('pass', 'skipped') OR evidence IS NULL OR trim(evidence) = '') LIMIT 1",
         )
         .get(itemId);
+    if (regression.required) {
+      const noChecks = !db.sqlite.prepare('SELECT 1 FROM agent_checks WHERE item_id = ? LIMIT 1').get(itemId);
+      const gap = acceptedNoTestGap(gapsOf(db, itemId));
+      facts.agent_checks_evidenced = (facts.agent_checks_evidenced || (gap && noChecks)) && regression.done;
+    }
     facts.no_undecided_human_review = !db.sqlite
       .prepare(
         "SELECT 1 FROM hr_items WHERE item_id = ? AND state IN ('declared', 'ready') LIMIT 1",

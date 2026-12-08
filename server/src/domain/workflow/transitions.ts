@@ -11,6 +11,8 @@ import { definitionFor } from './definition-for.js';
 import { withWorkflowStatusWrite } from './status-write-marker.js';
 import { midflightTicketOf } from '../midflight.js';
 import { keepsCutoverStatus } from './cutover.js';
+import { acceptedNoTestGap, bugRegressionOf, assertBugRegressionDone, assertBugRegressionReady } from '../bug-regression.js';
+import { storedGaps } from '../epic-readiness.js';
 
 type Move = `${Status}->${Status}`;
 type Group = Config['engineWrites'][number];
@@ -138,6 +140,9 @@ export function applyTransitions(
   if ('manual' in cause) {
     const { id, to, otherFields } = cause.manual;
     const from = requireItem(w.db, id).status;
+    if (to === 'ready' && !acceptedNoTestGap(storedGaps(otherFields.known_gaps)))
+      assertBugRegressionReady(w.db, id);
+    if (to === 'done') assertBugRegressionDone(w.db, id);
     const closure =
       to === 'done' && from !== 'done'
         ? { closed_at: now, closed_by: w.actor.kind === 'owner' ? 'owner' : 'agent' }
@@ -175,6 +180,8 @@ export function applyTransitions(
               ? 'build'
               : 'release';
     if (!engineWrites(config, group)) continue;
+    if (item.type === 'Bug' && to === 'ready' && !bugRegressionOf(w.db, id).ready) continue;
+    if (item.type === 'Bug' && to === 'done' && !bugRegressionOf(w.db, id).done) continue;
     const inverse = withWorkflowStatusWrite(w.db.sqlite, () =>
       w.update('items', id, {
         status: to,
