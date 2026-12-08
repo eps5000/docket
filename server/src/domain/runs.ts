@@ -1810,7 +1810,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           [item.id, item.epic_id].filter((id): id is string => id !== null),
         );
         if (!ownerActionForWait(actions, item.id, item.epic_id)) {
-          const next = personWaitNextStep(w.db, item, undefined);
+          const next = personWaitNextStep(w.db, item, undefined, deps.config);
           throw new ToolError(
             'validation',
             `Cannot park ${item.id} waiting on a person: Needs You has no pending owner action for ${item.id}${item.epic_id ? ` or ${item.epic_id}` : ''}. Next: ${next} If another item or the coordinator actually holds this run, name that in waiting_on instead.`,

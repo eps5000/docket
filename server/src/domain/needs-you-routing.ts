@@ -1,5 +1,6 @@
 import type { NeedsYouResponse, Problem, WorkflowState } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import type { Config } from '../config.js';
 import { currentTarget, sha256 } from './agent-files.js';
 import { targetName } from './agent-proposals.js';
 import { ownerActionForWait, personWaitNextStep } from './person-wait.js';
@@ -284,6 +285,7 @@ export function routeNeedsYou(
   },
   workflowStates: ReadonlyMap<string, WorkflowState> = new Map(),
   sessionGraceMs = 120_000,
+  config?: Config,
 ): Pick<NeedsYouResponse, 'owner_actions' | 'handled_by_others'> {
   const owner = new Map<string, OwnerAction>();
   const handled = new Map<string, HandledRow>();
@@ -973,6 +975,7 @@ export function routeNeedsYou(
       db,
       { id: run.item_id, epic_id: run.epic_id, type: run.type, status: run.status },
       [...handled.values()],
+      config,
     );
     addHandled({
       id: `problem:person_wait_unmatched:${run.id}`,

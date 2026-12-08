@@ -214,6 +214,7 @@ describe('Docket default workflow definition', () => {
           'owner_bug_findings_since_packet',
           'epic_past_planning',
           'legacy_planning_cohort',
+          'legacy_planning_engine',
           'release_unsettled_none',
           'release_review_checklist_complete',
           'release_checklist_complete',
@@ -225,6 +226,7 @@ describe('Docket default workflow definition', () => {
     bitFor.set('owner_bug_findings_since_packet', bitFor.get('owner_bug_findings_open')!);
     bitFor.set('epic_past_planning', bitFor.get('grandfathered')!);
     bitFor.set('legacy_planning_cohort', bitFor.get('planning_set_submitted')!);
+    bitFor.set('legacy_planning_engine', bitFor.get('planning_set_submitted')!);
     bitFor.set('release_unsettled_none', bitFor.get('open_bugs_none')!);
     bitFor.set('release_review_checklist_complete', bitFor.get('open_bugs_none')!);
     bitFor.set('release_checklist_complete', bitFor.get('open_bugs_none')!);
@@ -236,6 +238,15 @@ describe('Docket default workflow definition', () => {
     }
     expect(winners).toEqual(new Set(epicRows.map(([substatus]) => substatus)));
   }, 20_000);
+
+  it('readies verified legacy Planning only when the planning writer is enabled', () => {
+    const selected = (facts: FactName[]) =>
+      DOCKET_DEFAULT.epic.find((step) => matches(step.when, new Set(facts)))?.substatus;
+    expect(selected(['legacy_planning_cohort', 'verifier_pass_current'])).toBe('awaiting_approval');
+    expect(
+      selected(['legacy_planning_cohort', 'legacy_planning_engine', 'verifier_pass_current']),
+    ).toBe('approved');
+  });
 
   it('keeps a promotion failure in Review even if a prior smoke pass remains recorded', () => {
     const facts = new Set<FactName>([

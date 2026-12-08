@@ -442,6 +442,83 @@ describe('DKT-289 planning verification exit', () => {
   });
 });
 
+describe('DKT-304 legacy planning verification exit', () => {
+  it('readies a pre-engine approved epic and its shaped Build tickets from one current verifier pass', async () => {
+    const id = await epic();
+    const db = h.server.runtime.db.sqlite;
+    db.prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)').run(id);
+    const runId = await lead(id);
+    for (const name of ['spec.md', 'plan.md'])
+      expectOk(
+        await h.call('put_document', {
+          item_id: id,
+          name,
+          kind: 'planning',
+          content_text: `# Legacy ${name}`,
+          run_id: runId,
+        }),
+      );
+    const tickets: string[] = [];
+    for (const type of ['Implementation', 'Bug'])
+      tickets.push(
+        (
+          expectOk(
+            await h.call('create_item', {
+              project: 'RCP',
+              epic: id,
+              type,
+              title: `Legacy ${type} child`,
+              status: 'planning',
+              outcome_md: 'Deliver the approved scope.',
+              acceptance: ['The result is proven.'],
+              shared: 'none',
+            }),
+          ).structured.item as { id: string }
+        ).id,
+      );
+    expect(
+      db.prepare('SELECT count(*) AS n FROM planning_approvals WHERE epic_id = ?').get(id),
+    ).toEqual({ n: 0 });
+    const before = expectOk(await h.call('get_context', { id, budget: 'large' })).structured
+      .context as { planning_steps: { reason: string | null }[] };
+    expect(before.planning_steps[3]?.reason).not.toContain('Move these shaped tickets');
+    expect(
+      personWaitNextStep(
+        h.server.runtime.db,
+        { id, type: 'Epic', status: 'planning', epic_id: null },
+        undefined,
+        h.server.runtime.config,
+      ),
+    ).not.toContain('Move these shaped tickets');
+    const verifier = expectOk(
+      await h.call('start_run', { id, parent_run_id: runId, agent_label: 'verifier' }, h.b),
+    ).structured.run_id as string;
+    expectOk(
+      await h.call(
+        'add_note',
+        {
+          id,
+          run_id: verifier,
+          text: 'Legacy plan and both Build tickets checked.',
+          readiness: 'pass',
+          tickets,
+        },
+        h.b,
+      ),
+    );
+    expect(
+      db
+        .prepare(
+          'SELECT id, status FROM items WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id',
+        )
+        .all(JSON.stringify([id, ...tickets])),
+    ).toEqual([id, ...tickets].sort().map((ticket) => ({ id: ticket, status: 'ready' })));
+    expect(
+      db.prepare('SELECT count(*) AS n FROM planning_approvals WHERE epic_id = ?').get(id),
+    ).toEqual({ n: 0 });
+  });
+});
+
 describe('DKT-258 planning approval records', () => {
   it('uses exact approved version pins without treating an older cohort marker as approval', async () => {
     const older = await epic();

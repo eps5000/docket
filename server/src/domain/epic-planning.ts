@@ -307,6 +307,8 @@ export function planningStepsOf(
     coversAll &&
     independent &&
     noteSeq > planningChangeSeq &&
+    // The planning writer readies shaped tickets with the epic. The legacy
+    // manual writer still requires their Ready moves before verification.
     (enginePlanning || notReady.length === 0);
   const verificationReason = !spec
     ? 'Write spec.md before verification.'

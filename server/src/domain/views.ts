@@ -2025,6 +2025,7 @@ export function createViewsService(
       undefined,
       planningStates,
       deps.config.liveWindowMs,
+      deps.config,
     );
     const visibleHandled =
       scope === 'all'
@@ -2117,6 +2118,7 @@ export function createViewsService(
         },
         planningStates,
         deps.config.liveWindowMs,
+        deps.config,
       ).owner_actions ?? []
     );
   }

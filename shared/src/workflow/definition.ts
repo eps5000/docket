@@ -60,6 +60,7 @@ const planningExited = any(
   'grandfathered',
   'epic_past_planning',
   all('approval_current', 'verifier_pass_current'),
+  all('legacy_planning_engine', 'verifier_pass_current'),
 );
 
 /**
@@ -69,7 +70,7 @@ const planningExited = any(
  */
 export const DOCKET_DEFAULT: WorkflowDefinition = {
   id: 'docket-default',
-  version: 4,
+  version: 5,
   switches: { review_env: 'docket-dev', promote_command: null, smoke_command: null },
   epic: [
     {
@@ -213,7 +214,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'approved',
       status: 'ready',
       phase: 'build',
-      when: all('verifier_pass_current', 'approval_current'),
+      when: all('verifier_pass_current', any('approval_current', 'legacy_planning_engine')),
       next_owner: 'implementer',
       next_action: 'Dispatch a claimable Build ticket for {id}',
     },
@@ -221,7 +222,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'awaiting_approval',
       status: 'planning',
       phase: 'planning',
-      when: all('legacy_planning_cohort', 'verifier_pass_current'),
+      when: all('legacy_planning_cohort', 'verifier_pass_current', not('legacy_planning_engine')),
       next_owner: 'owner',
       next_action: 'Review the existing planning verification for {id}',
     },
