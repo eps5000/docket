@@ -1,7 +1,7 @@
 import type { NeedsYouResponse, Problem, WorkflowState } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import type { Config } from '../config.js';
-import { currentTarget, sha256 } from './agent-files.js';
+import { currentTarget } from './agent-files.js';
 import { targetName } from './agent-proposals.js';
 import { ownerActionForWait, personWaitNextStep } from './person-wait.js';
 import { cleanupDetail, currentCleanupRecord } from './resource-cleanup.js';
@@ -13,6 +13,23 @@ import type { LiveQuestionSession } from './contracts.js';
 
 type OwnerAction = NonNullable<NeedsYouResponse['owner_actions']>[number];
 type HandledRow = NonNullable<NeedsYouResponse['handled_by_others']>[number];
+/** Non-problem kinds must be listed here, so the exhaustive row guard covers new ones. */
+export const HANDLED_ROW_EXTRAS = [
+  'packet',
+  'question',
+  'resource_triage',
+  'backup_recovery',
+  'held_resource',
+  'overlap',
+  'undeclared_hold',
+  'resolution',
+  'decision',
+  'self_readied',
+  'planning',
+  'agent_file',
+  'person_wait_unmatched',
+] as const;
+export type HandledKind = Problem['kind'] | (typeof HANDLED_ROW_EXTRAS)[number];
 /** The state index bounds legacy inspection to parked runs; tests assert the plan. */
 export const LEGACY_PERSON_WAIT_SQL = `SELECT r.id, r.item_id, r.parked_at, i.epic_id, i.type, i.status
        FROM runs r INDEXED BY runs_state JOIN items i ON i.id = r.item_id
@@ -150,18 +167,68 @@ function scopeChoice(
     : null;
 }
 
-/** A single exact replacement, with unchanged prefix/suffix implied by the
- * character offsets. JSON escaping keeps newlines and quotes unambiguous. */
-function exactDiff(before: string, after: string): string {
-  let start = 0;
-  while (start < before.length && start < after.length && before[start] === after[start]) start++;
-  let oldEnd = before.length;
-  let newEnd = after.length;
-  while (oldEnd > start && newEnd > start && before[oldEnd - 1] === after[newEnd - 1]) {
-    oldEnd--;
-    newEnd--;
-  }
-  return `at character ${start}, replace ${JSON.stringify(before.slice(start, oldEnd))} with ${JSON.stringify(after.slice(start, newEnd))}`;
+/** The row and digest keep only a preview; the linked screen owns full content. */
+export const NEEDS_YOU_ROW_TEXT_LIMIT = 300;
+
+export function rowPreview(text: string, limit = NEEDS_YOU_ROW_TEXT_LIMIT): string {
+  const flat = text
+    .replace(/\\[nr]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/(^|\s)#{1,6}\s+/g, '$1')
+    .replace(/`{3,}|~{3,}/g, '')
+    .trim();
+  return flat.length <= limit ? flat : `${flat.slice(0, limit - 1).trimEnd()}…`;
+}
+
+export function boundedOwnerAction(row: OwnerAction): OwnerAction {
+  return {
+    ...row,
+    reason: rowPreview(row.reason, 80),
+    action_text: rowPreview(row.action_text, 200),
+  };
+}
+
+export function boundedHandledRow(row: HandledRow): HandledRow {
+  return { ...row, reason: rowPreview(row.reason, 130), next_step: rowPreview(row.next_step, 130) };
+}
+
+/** Count changed line spans after the common head and tail are removed. */
+function proposalChange(before: string, after: string): string {
+  const lines = (text: string) =>
+    text ? text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n') : [];
+  const oldLines = lines(before);
+  const newLines = lines(after);
+  let head = 0;
+  while (head < oldLines.length && head < newLines.length && oldLines[head] === newLines[head])
+    head++;
+  let tail = 0;
+  while (
+    tail < oldLines.length - head &&
+    tail < newLines.length - head &&
+    oldLines[oldLines.length - 1 - tail] === newLines[newLines.length - 1 - tail]
+  )
+    tail++;
+  const added = newLines.length - head - tail;
+  const removed = oldLines.length - head - tail;
+  const net = after.length - before.length;
+  return `${added} ${added === 1 ? 'line' : 'lines'} added, ${removed} ${removed === 1 ? 'line' : 'lines'} removed · ${net >= 0 ? '+' : ''}${net} chars`;
+}
+
+export function proposalTarget(project: string, fileKey: string, proposalId: string): string {
+  return `/agent-files?project=${encodeURIComponent(project)}&file=${encodeURIComponent(fileKey)}#${encodeURIComponent(proposalId)}`;
+}
+
+export function proposalActionText(
+  project: string,
+  name: string,
+  reason: string,
+  before: string,
+  after: string,
+): string {
+  return rowPreview(
+    `Review ${project} ${name}: ${rowPreview(reason, 52)} · ${proposalChange(before, after)}. Open proposal to approve or send back.`,
+    200,
+  );
 }
 
 type DecisionEvidence =
@@ -304,7 +371,11 @@ export function routeNeedsYou(
     );
     handled.delete(row.id);
   };
-  const addHandled = (row: HandledRow, since?: string | null, limit = 24 * HOUR) => {
+  const addHandled = (
+    row: HandledRow & { kind: HandledKind },
+    since?: string | null,
+    limit = 24 * HOUR,
+  ) => {
     const escalated = overdue(since, now, limit);
     const routed = escalated ? { ...row, resolver: 'coordinator' as const, escalated } : row;
     if (owner.has(row.id)) return;
@@ -927,7 +998,7 @@ export function routeNeedsYou(
     const id = `install:${project}:${row.file_key}`;
     const current = currentTarget(db, row.file_key, row.project_key);
     const name = targetName(row.file_key);
-    const href = `/agent-files?project=${encodeURIComponent(project)}&file=${encodeURIComponent(row.file_key)}#proposals`;
+    const href = proposalTarget(project, row.file_key, row.id);
     if (current?.content === row.content) {
       addHandled(
         {
@@ -946,11 +1017,14 @@ export function routeNeedsYou(
       addOwner({
         id,
         kind: row.file_key === 'workflow' ? 'governance' : 'agent_file',
-        reason: `Pending managed-instruction proposal ${row.id}; current ${current?.sha256 ?? 'none'}, proposed ${sha256(row.content)}.`,
-        action_text:
-          row.file_key === 'workflow'
-            ? `Approve ${project} rule ${name}: ${exactDiff(current?.content ?? '', row.content)}; effect: ${row.reason}, or send it back.`
-            : `Review ${project} agent-file change: ${name} (${exactDiff(current?.content ?? '', row.content)}). Adopt Docket copy, restore it, or keep local.`,
+        reason: `Proposed change ${row.id}.`,
+        action_text: proposalActionText(
+          project,
+          name,
+          row.reason,
+          current?.content ?? '',
+          row.content,
+        ),
         sources: [row.id],
         target: href,
         item_id: null,
@@ -988,5 +1062,8 @@ export function routeNeedsYou(
       escalated: false,
     });
   }
-  return { owner_actions: [...owner.values()], handled_by_others: [...handled.values()] };
+  return {
+    owner_actions: [...owner.values()].map(boundedOwnerAction),
+    handled_by_others: [...handled.values()].map(boundedHandledRow),
+  };
 }

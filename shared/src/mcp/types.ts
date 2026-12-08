@@ -852,6 +852,13 @@ export const contextBundleSchema = z.object({
     })
     .nullable()
     .optional(),
+  /** Pending instruction proposals made from this item's runs, preview only. */
+  pending_proposals: z
+    .object({
+      total: z.number().int(),
+      rows: z.array(z.object({ id: z.string(), summary: z.string(), target: z.string() })).max(5),
+    })
+    .optional(),
   /**
    * The project's Workflow notes, current version (decision 29; BUILD_SPEC
    * §5.15 section 5, §5.17). Null when the project has none.

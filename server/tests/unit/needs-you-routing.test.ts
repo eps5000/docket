@@ -260,6 +260,7 @@ describe('DKT-181 computed owner routing', () => {
         kind: p.kind,
         item_id: p.item_id,
         fix: PROBLEM_RESOLVERS.dispatch_resources[1],
+        target: '/items/DKT-1?problem=dispatch_resources%3ADKT-1',
       },
     ]);
   });
@@ -467,31 +468,55 @@ describe('DKT-181 computed owner routing', () => {
     expect(routed.handled_by_others?.[0]?.next_step).toContain('Document concrete alternatives');
   });
 
-  it('uses the exact changed instruction bytes in the owner action', () => {
-    const proposalDb = {
-      sqlite: {
-        prepare: (sql: string) => ({
-          all: () =>
-            sql.includes('FROM agent_file_proposals')
-              ? [
-                  {
-                    id: 'afp_1',
-                    project_key: 'DKT',
-                    file_key: 'agents_block',
-                    content: 'Rule: approve\n',
-                    reason: 'Review changes',
-                    created_at: NOW,
-                  },
-                ]
-              : [],
-          get: () => undefined,
-        }),
-      },
-    } as unknown as Db;
-    const routed = routeNeedsYou(empty(), proposalDb, 'all', NOW);
-    expect(routed.owner_actions?.[0]?.kind).toBe('agent_file');
-    expect(routed.owner_actions?.[0]?.action_text).toBe(
-      'Review DKT agent-file change: AGENTS.md block (at character 0, replace "" with "Rule: approve\\n"). Adopt Docket copy, restore it, or keep local.',
-    );
-  });
+  it.each(['agents_block', 'workflow'])(
+    'summarizes a long %s replacement without putting file contents in Needs you',
+    (file_key) => {
+      const longNotes = [
+        '# Workflow',
+        ...Array.from(
+          { length: 150 },
+          (_, n) => `## Rule ${n}: keep the full Markdown in Agent Files`,
+        ),
+        '```shell',
+        'echo done',
+        '```',
+      ].join('\n');
+      const proposalDb = {
+        sqlite: {
+          prepare: (sql: string) => ({
+            all: () =>
+              sql.includes('FROM agent_file_proposals')
+                ? [
+                    {
+                      id: 'afp_01M9BQ1NS8X2659ZVPABKE46FX',
+                      project_key: 'DKT',
+                      file_key,
+                      content: longNotes,
+                      reason:
+                        'Clarify handoff steps\n## details ' +
+                        'and the effect on review '.repeat(30),
+                      created_at: NOW,
+                    },
+                  ]
+                : [],
+            get: () => undefined,
+          }),
+        },
+      } as unknown as Db;
+      const routed = routeNeedsYou(empty(), proposalDb, 'all', NOW);
+      const action = routed.owner_actions?.[0];
+      expect(action?.kind).toBe(file_key === 'workflow' ? 'governance' : 'agent_file');
+      expect(action?.action_text).toContain(
+        file_key === 'workflow' ? 'Workflow notes' : 'AGENTS.md block',
+      );
+      expect(action?.action_text).toContain('Clarify handoff steps');
+      expect(action?.action_text).toMatch(/\d+ lines? (added|removed)/);
+      expect(action?.action_text).toMatch(/[+-]\d+ chars/);
+      expect(action?.action_text.length).toBeLessThanOrEqual(200);
+      expect(action?.action_text).not.toMatch(/\\n|## |```|\n/);
+      expect(action?.target).toBe(
+        `/agent-files?project=DKT&file=${file_key}#afp_01M9BQ1NS8X2659ZVPABKE46FX`,
+      );
+    },
+  );
 });
