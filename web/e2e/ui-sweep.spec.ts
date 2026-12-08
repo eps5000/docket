@@ -60,6 +60,7 @@ test('the sweep is clean on the seeded instance, at 1024 dark and 1440 light', a
     for (const s of [
       'Overview',
       'Overview list',
+      'Roadmap',
       'Work board',
       'Work list',
       'Work map',

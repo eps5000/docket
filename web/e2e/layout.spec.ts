@@ -18,7 +18,7 @@
  */
 import type { Page } from '@playwright/test';
 import { layoutReport } from '../../docker/smoke/ui-sweep.mjs';
-import { expect, test, unlock, useSeededContainer } from './fixtures';
+import { expect, setTheme, test, THEMES, unlock, useSeededContainer } from './fixtures';
 
 useSeededContainer();
 
@@ -29,6 +29,7 @@ test.beforeEach(async ({ page }) => {
 
 const SCREENS: [string, string][] = [
   ['Overview', '/'],
+  ['Roadmap', '/roadmap'],
   ['Work board', '/work'],
   ['Work list', '/work?layout=list'],
   ['Work map', '/work?layout=map'],
@@ -215,6 +216,131 @@ test.describe('1024×900 (T144)', () => {
         (fills) => fills.filter((i) => i.getBoundingClientRect().height < 2).length,
       );
       expect(flat, 'progress fills with no height').toBe(0);
+    });
+  }
+});
+
+/**
+ * DKT-302 (fixture variant fit-1440; UI_SPEC §6.1f): the Roadmap with 20 projects and a
+ * full first page (20 ranked epics across them, long titles, blockers and candidates) fits
+ * 1440×900 in both themes: no sideways scroll, nothing spills, every row's move controls
+ * inside the window, and the primary navigation (one section longer) on screen without
+ * scrolling. A screenshot and the overflow report are attached for each theme.
+ */
+test.describe('1440×900: the Roadmap with 20 projects (DKT-302)', () => {
+  const keys = Array.from({ length: 20 }, (_, i) => `P${String.fromCharCode(65 + i)}${i}`);
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.route(/\/api\/bootstrap$/, async (route) => {
+      const res = await route.fetch();
+      const boot = (await res.json()) as { projects: Record<string, unknown>[] };
+      const have = boot.projects.length;
+      boot.projects.push(
+        ...keys.slice(0, Math.max(0, 20 - have)).map((key, i) => ({
+          key,
+          name: `Project ${key}`,
+          short_name: `Project ${key} with a longer short name`,
+          color: '#1971c2',
+          default_satisfied_when: 'done',
+          version: 1,
+          created_by: null,
+          paused: i === 3,
+        })),
+      );
+      await route.fulfill({ response: res, json: boot });
+    });
+    const ranked = keys.map((key, i) => ({
+      id: `${key}-${i + 1}`,
+      project: key,
+      title: `A committed epic with a long, realistic title that wraps on narrower windows ${i + 1}`,
+      rank: i + 1,
+      status: i % 3 === 0 ? 'planning' : 'ready',
+      workflow_state: {
+        phase: i % 3 === 0 ? 'planning' : 'build',
+        substatus: i % 3 === 0 ? 'shaping' : 'ready',
+        next_owner: i % 3 === 0 ? 'producer' : 'implementer',
+        next_action: null,
+      },
+      blockers:
+        i % 4 === 1
+          ? {
+              total: 5,
+              items: [0, 1, 2].map((n) => ({
+                id: `${keys[(i + n + 1) % 20]}-${n + 1}`,
+                title: 'Blocker',
+                status: 'planning',
+                satisfied_when: 'done',
+              })),
+            }
+          : { total: 0, items: [] },
+      progress: { done: i, total: 20 + i, active: i % 3, queued: 1, blocked: i % 2 },
+      producer:
+        i % 5 === 0
+          ? { state: 'epic_lead', label: `producer-${key.toLowerCase()}` }
+          : { state: 'none' },
+      paused: i === 3,
+      held: false,
+      unknown: [],
+    }));
+    await page.route(/\/api\/roadmap(\?.*)?$/, (route) =>
+      route.fulfill({
+        json: {
+          revision: 7,
+          project: 'all',
+          ranked: { total: 240, rows: ranked, next_cursor: 'r.7.20.all' },
+          candidates: {
+            total: 2,
+            rows: ['PB1-30', 'PC2-31'].map((id) => ({
+              id,
+              project: id.split('-')[0],
+              title: 'An Inbox epic that is not on the roadmap yet, with a long title',
+              status: 'inbox',
+              rank: null,
+            })),
+            next_cursor: null,
+          },
+          next_to_start: { id: ranked[0]!.id, rank: 1, reason: 'needs a producer' },
+        },
+      }),
+    );
+  });
+
+  for (const theme of THEMES) {
+    test(`${theme}: page content and active controls fit`, async ({ page }, testInfo) => {
+      await page.emulateMedia({ colorScheme: theme });
+      await open(page, '/roadmap');
+      await setTheme(page, theme);
+      await expect(page.locator('[data-roadmap-row]')).toHaveCount(20);
+      await expectNoSpill(page);
+      const width = page.viewportSize()!.width;
+      const actions = await page
+        .locator('[data-roadmap-row] .rm-actions')
+        .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right));
+      expect(
+        actions.filter((r) => r > width),
+        'move controls outside the window',
+      ).toEqual([]);
+      // The primary navigation, one section longer, still fits without scrolling.
+      const sections = ['overview', 'roadmap', 'work', 'agents', 'agent-files', 'settings', 'help'];
+      for (const section of sections) {
+        await expect(page.locator(`nav.side [data-nav="${section}"]`)).toBeInViewport({ ratio: 1 });
+      }
+      await expect(page.locator('nav.side .health')).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole('heading', { level: 1, name: 'Roadmap' })).toBeInViewport();
+      await expect(page.getByLabel('Project', { exact: true })).toBeInViewport();
+      await expect(page.locator('[data-roadmap-next]')).toBeInViewport();
+      const report = await layoutReport(page);
+      await testInfo.attach(`roadmap-1440x900-${theme}.png`, {
+        body: await page.screenshot({ fullPage: false }),
+        contentType: 'image/png',
+      });
+      await testInfo.attach(`roadmap-1440x900-${theme}-overflow.json`, {
+        body: JSON.stringify(report, null, 2),
+        contentType: 'application/json',
+      });
+      console.log(
+        `Roadmap 1440x900 ${theme}: sideways ${report.sideways}px, ${report.overflowCount} overflowing elements`,
+      );
     });
   }
 });

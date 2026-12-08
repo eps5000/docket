@@ -19,6 +19,9 @@ import { expect, test, type Page } from '@playwright/test';
 import { unlock } from './fixtures/unlock';
 
 const BUDGET_MS = 1_000;
+/** The Roadmap's first meaningful render: a ranked row and the candidates lane's content. */
+const ROADMAP_READY =
+  '[data-roadmap-lane="candidates"]:has([data-roadmap-candidate], [data-roadmap-empty]) >> xpath=preceding::*[@data-roadmap-row][1]';
 
 test.describe('owner views at scale (T143)', () => {
   test.skip(!process.env.DOCKET_E2E_PERF, 'Set DOCKET_E2E_PERF=1 against the scale data set.');
@@ -28,6 +31,12 @@ test.describe('owner views at scale (T143)', () => {
       name: 'Overview',
       path: '/',
       ready: (p) => expect(p.getByRole('heading', { name: /^For you now/ })).toBeVisible(),
+    },
+    {
+      // DKT-302: the global order and its candidates, all projects.
+      name: 'Roadmap (all)',
+      path: '/roadmap',
+      ready: (p) => expect(p.locator(ROADMAP_READY)).toBeVisible(),
     },
     {
       name: 'Work board (all, 5,000 items)',
@@ -111,5 +120,126 @@ test.describe('owner views at scale (T143)', () => {
     console.log(rows.join('\n'));
     await context.close();
     expect(slow).toEqual([]);
+  });
+
+  /**
+   * DKT-302 (fixture variant scale-render): /roadmap cold, split into the shared shell and
+   * the roadmap's own part, measured in the same load on the same host. Seven rounds of:
+   * - full: navigation start → a MutationObserver sees the first ranked row and the
+   *   candidates lane's content on screen;
+   * - shell bootstrap: navigation start → the shell's `/api/bootstrap` answered (HTML, bundle,
+   *   app start and the bootstrap read every page waits behind; the server answers it before
+   *   the roadmap read, which the page sends alongside);
+   * - roadmap-attributable: full − shell bootstrap (the roadmap API plus render);
+   * - the roadmap API in the page (its request → answer) and alone (the same read again once
+   *   the page is idle), and `/api/bootstrap`'s own duration;
+   * - in-app: Overview → /roadmap through the router.
+   * The medians of full, roadmap-attributable and in-app must be under 1 s.
+   */
+  test('Roadmap: full cold load and the roadmap-attributable part, under 1 s', async ({
+    browser,
+  }) => {
+    test.setTimeout(300_000);
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await context.addInitScript(() => {
+      localStorage.setItem('docket.notifications', 'off');
+      const w = window as unknown as { __roadmapReady?: number };
+      const check = () => {
+        if (w.__roadmapReady !== undefined) return;
+        const row = document.querySelector('[data-roadmap-row]');
+        const cands = document.querySelector(
+          '[data-roadmap-lane="candidates"] :is([data-roadmap-candidate], [data-roadmap-empty])',
+        );
+        if (row && cands) w.__roadmapReady = performance.now();
+      };
+      new MutationObserver(check).observe(document, { childList: true, subtree: true });
+    });
+    await unlock(context);
+    const warm = await context.newPage();
+    await warm.goto('/');
+    await views[0]!.ready(warm);
+    await warm.close();
+    const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
+    type Run = {
+      full: number;
+      shell: number;
+      roadmap: number;
+      inPage: number;
+      alone: number;
+      boot: number;
+      inApp: number;
+    };
+    const runs: Run[] = [];
+    let rows = 0;
+    for (let i = 0; i < 7; i++) {
+      const page = await context.newPage();
+      await page.goto('/roadmap');
+      await page.waitForFunction(
+        () => (window as unknown as { __roadmapReady?: number }).__roadmapReady,
+      );
+      const t = await page.evaluate(
+        ([roadmapPath, bootPath]) => {
+          const ready = (window as unknown as { __roadmapReady: number }).__roadmapReady;
+          const res = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
+          const roadmap = res.filter((r) => new URL(r.name).pathname === roadmapPath);
+          const boot = res.find((r) => new URL(r.name).pathname === bootPath);
+          const first = Math.min(...roadmap.map((r) => r.startTime));
+          return {
+            full: ready,
+            // The shared shell bootstrap: HTML, bundle, app start and the shell's /api/bootstrap.
+            shell: boot ? boot.responseEnd : first,
+            inPage: Math.max(...roadmap.map((r) => r.responseEnd)) - first,
+            boot: boot ? boot.responseEnd - boot.startTime : -1,
+          };
+        },
+        ['/api/roadmap', '/api/bootstrap'],
+      );
+      rows = await page.locator('[data-roadmap-row]').count();
+      await page.waitForLoadState('networkidle');
+      const alone = await page.evaluate(async () => {
+        const t0 = performance.now();
+        await (await fetch('/api/roadmap?project=all&limit=20&candidate_limit=20')).json();
+        return performance.now() - t0;
+      });
+      // In-app: from Overview, the router switches to /roadmap.
+      await page.evaluate(() => {
+        window.history.pushState({}, '', '/');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await views[0]!.ready(page);
+      const inApp = await page.evaluate(
+        () =>
+          new Promise<number>((resolve) => {
+            const w = window as unknown as { __roadmapReady?: number };
+            w.__roadmapReady = undefined;
+            const t0 = performance.now();
+            window.history.pushState({}, '', '/roadmap');
+            window.dispatchEvent(new PopStateEvent('popstate'));
+            const poll = () =>
+              w.__roadmapReady !== undefined
+                ? resolve(w.__roadmapReady - t0)
+                : requestAnimationFrame(poll);
+            poll();
+          }),
+      );
+      runs.push({ ...t, roadmap: t.full - t.shell, alone, inApp });
+      await page.close();
+    }
+    const r0 = (n: number) => Math.round(n);
+    const cols: (keyof Run)[] = ['full', 'shell', 'roadmap', 'inPage', 'alone', 'boot', 'inApp'];
+    console.log(
+      [
+        `Roadmap at scale: ${rows} ranked rows on the first page; 7 rounds (ms)`,
+        '| Round | Full cold /roadmap | Shell bootstrap | Roadmap-attributable | Roadmap API in page | Roadmap API alone | /api/bootstrap | In-app switch |',
+        '|---|---|---|---|---|---|---|---|',
+        ...runs.map((r, i) => `| ${i + 1} | ${cols.map((c) => r0(r[c])).join(' | ')} |`),
+        `| median | ${cols.map((c) => r0(median(runs.map((r) => r[c])))).join(' | ')} |`,
+      ].join('\n'),
+    );
+    await context.close();
+    expect(rows).toBeGreaterThan(0);
+    expect(median(runs.map((r) => r.full)), 'full cold /roadmap').toBeLessThan(BUDGET_MS);
+    expect(median(runs.map((r) => r.roadmap)), 'roadmap-attributable part').toBeLessThan(BUDGET_MS);
+    expect(median(runs.map((r) => r.inApp)), 'in-app switch to /roadmap').toBeLessThan(BUDGET_MS);
   });
 });

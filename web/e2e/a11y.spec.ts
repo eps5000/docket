@@ -25,8 +25,23 @@ test.beforeEach(async ({ page }) => {
 });
 
 /** Every route, and what says it has rendered. */
-const ROUTES: { name: string; path: string; ready: (p: Page) => Locator }[] = [
+/** `ready` may act first (open a dialog), then name what says the state has rendered. */
+const ROUTES: { name: string; path: string; ready: (p: Page) => Locator | Promise<Locator> }[] = [
   { name: 'Overview', path: '/', ready: (p) => p.getByRole('heading', { name: /^For you now/ }) },
+  // DKT-302: the Roadmap on the sample seed (its frozen-fixture states are in roadmap.spec.ts).
+  {
+    name: 'Roadmap',
+    path: '/roadmap',
+    ready: (p) => p.locator('[data-roadmap-lane="candidates"] [data-roadmap-candidate]').first(),
+  },
+  {
+    name: 'Roadmap: Add to roadmap picker open',
+    path: '/roadmap',
+    ready: async (p) => {
+      await p.getByRole('button', { name: 'Add to roadmap…' }).first().click();
+      return p.getByRole('dialog', { name: /to the roadmap$/ });
+    },
+  },
   { name: 'Work board', path: '/work', ready: (p) => p.locator('[data-layout="board"]') },
   { name: 'Work list', path: '/work?layout=list', ready: (p) => p.locator('[data-layout="list"]') },
   { name: 'Work map', path: '/work?layout=map', ready: (p) => p.locator('.pm-node').first() },
@@ -137,7 +152,7 @@ test.describe('axe on every route, both themes (T142)', () => {
         await page.addInitScript(() => sessionStorage.setItem('docket.scope', 'RCP'));
       }
       await page.goto(r.path);
-      await expect(r.ready(page)).toBeVisible();
+      await expect(await r.ready(page)).toBeVisible();
       if (r.name === 'Settings: shared parts') {
         await expect(
           page.getByText(/A Planning ticket’s declaration is on its own ticket page/),

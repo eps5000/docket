@@ -316,6 +316,43 @@ describe('app shell', () => {
     expect(screen.getByRole('dialog', { name: 'New project' })).toBeTruthy();
   });
 
+  it('DKT-302: Roadmap sits between Overview and Work, routes to /roadmap, and is in Go to', async () => {
+    const user = userEvent.setup();
+    const router = renderAt('/');
+    const nav = screen.getByRole('navigation', { name: 'Primary' });
+    const order = Array.from(nav.querySelectorAll('a.navbtn')).map((a) =>
+      a.getAttribute('data-nav'),
+    );
+    expect(order.slice(0, 3)).toEqual(['overview', 'roadmap', 'work']);
+    await user.click(screen.getByRole('link', { name: 'Roadmap' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Roadmap' })).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/roadmap');
+    expect(screen.getByRole('link', { name: 'Roadmap' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('link', { name: 'Overview' }).getAttribute('aria-current')).toBeNull();
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' }).textContent).toBe(
+      'All projects / Roadmap',
+    );
+    // The read is not built in this fake server: the page says so, not a blank screen.
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts[0]!.textContent).toContain('GET /api/roadmap');
+    await act(() => router.navigate('/'));
+    await user.keyboard('{Control>}k{/Control}');
+    await screen.findByRole('dialog', { name: 'Search or jump to' });
+    await user.keyboard('roadmap');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/roadmap'));
+  });
+
+  it('DKT-302: /roadmap?project= switches the scope, then drops out of the URL', async () => {
+    const router = renderAt('/roadmap?project=RCP');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(router.state.location.pathname).toBe('/roadmap');
+    expect(sessionStorage.getItem(STORAGE_KEYS.scope)).toBe('RCP');
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' }).textContent).toBe(
+      'RCP / Roadmap',
+    );
+  });
+
   it('keeps scope in sessionStorage and resets to All projects in a new session', () => {
     sessionStorage.setItem(STORAGE_KEYS.scope, 'RCP');
     renderAt('/');

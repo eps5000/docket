@@ -74,6 +74,7 @@ test.describe('shell navigation', () => {
   test('every sidebar item is reachable and marks itself current', async ({ page }) => {
     await page.goto('/');
     for (const [name, path, title] of [
+      ['Roadmap', '/roadmap', 'Roadmap'],
       ['Work', '/work', 'Work'],
       ['Agents', '/agents', 'Agents'],
       ['Settings', '/settings', 'Settings'],
@@ -100,6 +101,7 @@ test.describe('shell navigation', () => {
   test('every Go to view is reachable from the palette (Ctrl K and /)', async ({ page }) => {
     await page.goto('/');
     for (const [label, url, title] of [
+      ['Roadmap: the global order of committed epics', /\/roadmap$/, 'Roadmap'],
       ['Work', /\/work$/, 'Work'],
       ['Timeline (Work)', /\/work\?layout=timeline$/, 'Work'],
       ['Agents', /\/agents$/, 'Agents'],
@@ -271,6 +273,7 @@ test.describe('shell navigation', () => {
     const label = await nav(page).getByText('Overview', { exact: true }).boundingBox();
     expect(label!.width).toBeLessThanOrEqual(1);
     await expect(nav(page).getByRole('link', { name: 'Work', exact: true })).toBeVisible();
+    await expect(nav(page).getByRole('link', { name: 'Roadmap', exact: true })).toBeVisible();
     await expectAxeClean(page, 'rail (1100px)');
   });
 });
@@ -292,6 +295,7 @@ test.describe('axe: every shell in both themes', () => {
     ['Item activity', '/items/RCP-14?tab=activity'],
     ['Packet', '/review/RCP-12'],
     ['Label page', '/labels/RCP/ui-refresh'],
+    ['Roadmap', '/roadmap'],
     ['Agents', '/agents'],
     ['Settings', '/settings'],
     ['Not found', '/nope'],

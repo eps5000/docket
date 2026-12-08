@@ -1,0 +1,236 @@
+/*
+ * Roadmap (DKT-302; UI_SPEC §6.1f): the global order and its candidates.
+ * Tokens only; light and dark come from the token scope. Rows keep every
+ * control's name at narrow widths: metadata and actions stack, nothing
+ * spills sideways.
+ */
+.tl .roadmap {
+  position: relative;
+  min-width: 0;
+  max-width: 1180px;
+}
+.tl .rm-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.tl .rm-head h1 {
+  margin: 0;
+}
+.tl .rm-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.tl .rm-filter label {
+  font-weight: 600;
+}
+.tl .rm-scopechip {
+  padding: 2px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.tl .rm-lede {
+  margin: 6px 0 10px;
+}
+.tl .rm-next {
+  margin: 0 0 12px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.tl .rm-next-label {
+  margin-right: 8px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.tl .rm-next a {
+  color: var(--ink);
+  text-decoration: underline;
+}
+.tl .rm-paused,
+.tl .rm-notice {
+  margin: 0 0 10px;
+}
+.tl .rm-lane {
+  margin: 0 0 18px;
+  min-width: 0;
+}
+.tl .rm-lane h2 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.tl .rm-sub {
+  margin: -2px 0 8px;
+}
+.tl .rm-empty,
+.tl .rm-stale {
+  margin: 4px 0 8px;
+}
+.tl .rm-list,
+.tl .rm-cands {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.tl .rm-row,
+.tl .rm-cand {
+  position: relative;
+  display: grid;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.tl .rm-row:first-child,
+.tl .rm-cand:first-child {
+  border-top: 0;
+}
+.tl .rm-row {
+  grid-template-columns: auto 2.5em minmax(0, 1fr) auto;
+}
+.tl .rm-cand {
+  grid-template-columns: auto auto auto minmax(0, 1fr) auto auto;
+}
+.tl .rm-row:focus-visible,
+.tl .rm-cand:focus-visible,
+.tl .rm-row:focus,
+.tl .rm-cand:focus {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+.tl .rm-rank {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: right;
+  color: var(--ink);
+}
+.tl .rm-main {
+  min-width: 0;
+}
+.tl .rm-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.tl .rm-key {
+  padding: 0 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.tl .rm-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.tl .rm-meta {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.tl .rm-meta > * {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+/* A long chip ("Paused · status pinned by you") wraps rather than widening the row on narrow screens. */
+.tl .rm-meta .chip {
+  white-space: normal;
+}
+.tl .rm-state {
+  color: var(--ink);
+}
+.tl .rm-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tl .rm-bar {
+  display: inline-block;
+  width: 48px;
+  height: 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--panel-2);
+}
+.tl .rm-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+}
+.tl .rm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.tl .rm-cand-state {
+  font-size: 12.5px;
+}
+.tl .rm-actions [aria-disabled='true'],
+.tl .rm-pager [aria-disabled='true'],
+.tl .roadmap [data-control='add'][aria-disabled='true'],
+.tl .dlg [data-roadmap-submit][aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.tl .rm-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+.tl .rm-dlg-lede {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+.tl .dlg [data-roadmap-destination] {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin: 4px 0 8px;
+}
+
+/* UI_SPEC §6.1f: at 700px and below each row stacks: rank and title, then facts, then controls. */
+@media (max-width: 700px) {
+  .tl .rm-row {
+    grid-template-columns: auto 2em minmax(0, 1fr);
+  }
+  .tl .rm-row .rm-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+  .tl .rm-meta {
+    flex-direction: column;
+  }
+  .tl .rm-cand {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+  .tl .rm-cand .rm-title,
+  .tl .rm-cand .rm-cand-state,
+  .tl .rm-cand [data-control='add'] {
+    grid-column: 2 / -1;
+    justify-self: start;
+  }
+}
