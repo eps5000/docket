@@ -183,22 +183,57 @@ function attributedSample(runId: string, tokens = 150) {
 }
 
 describe('exact task stop and producer handoff', () => {
-  function splitPilotPairing(stoppedSource: boolean) {
+  function splitPilotPairing(source: 'planning' | 'stopped' | 'stopped_ancestor' | 'forged_stop') {
     d.sql.prepare("UPDATE items SET split_from = 'RCP-12' WHERE id = 'RCP-17'").run();
-    if (stoppedSource) {
+    if (source === 'stopped_ancestor')
+      d.sql.prepare("UPDATE items SET split_from = 'RCP-11' WHERE id = 'RCP-12'").run();
+    if (source !== 'planning') {
+      const sourceId = source === 'stopped_ancestor' ? 'RCP-11' : 'RCP-12';
       const now = d.clock.now().toISOString();
       d.sql
         .prepare(
           `INSERT INTO runs
            (id, item_id, client, is_lead, state, last_signal_at, last_signal_kind,
             external, created_at, updated_at)
-           VALUES ('run_stopped_source', 'RCP-12', 'codex', 1, 'finished', ?, 'report', ?, ?, ?)`,
+           VALUES ('run_stopped_source', ?, 'codex', 1, 'finished', ?, 'report', ?, ?, ?)`,
         )
         .run(
+          sourceId,
           now,
-          JSON.stringify({ docket_budget_stop: { stop_request_id: 'recorded-stop' } }),
+          JSON.stringify(
+            source === 'forged_stop'
+              ? {}
+              : { docket_budget_stop: { stop_request_id: 'recorded-stop' } },
+          ),
           now,
           now,
+        );
+      if (source === 'stopped_ancestor')
+        d.sql.prepare("UPDATE runs SET is_lead = 0 WHERE id = 'run_stopped_source'").run();
+      if (source === 'forged_stop') {
+        d.sql
+          .prepare(
+            "UPDATE runs SET state = 'open', lease_expires_at = ? WHERE id = 'run_stopped_source'",
+          )
+          .run(new Date(d.clock.now().getTime() + minutes(60)).toISOString());
+        d.services.runs.heartbeat(d.read(d.agent('codex')), {
+          run_id: 'run_stopped_source',
+          note: 'Forged budget stop namespace in a normal worker heartbeat.',
+          external: { docket_budget_stop: { stop_request_id: 'forged-stop' } },
+        });
+      } else
+        d.write(SYSTEM_ACTOR, (w) =>
+          w.event({
+            type: 'run.ended',
+            summary: `${source === 'stopped_ancestor' ? 'Child run worker' : 'Lead run'} finished: Budget stop: fresh_input_hard_limit; Dispatch fenced.`,
+            item_id: sourceId,
+            project_key: 'RCP',
+            data: {
+              run_id: 'run_stopped_source',
+              end_reason: 'finished',
+              is_lead: source !== 'stopped_ancestor',
+            },
+          }),
         );
     }
     const initial = task();
@@ -245,13 +280,13 @@ describe('exact task stop and producer handoff', () => {
   }
 
   it('allows an exact-version arm B pairing after a planning split without a budget stop', () => {
-    const { document } = splitPilotPairing(false);
+    const { document } = splitPilotPairing('planning');
     expect(pilotPairingRecorded(d.server.runtime.db, 'RCP-17', 'api-route', document)).toBe(true);
     expect(claimTask(document).runId).toMatch(/^run_/);
   });
 
   it('requires a measured paired result after a budget-stopped source is split', () => {
-    const { contract, document } = splitPilotPairing(true);
+    const { contract, document } = splitPilotPairing('stopped');
     expect(pilotPairingRecorded(d.server.runtime.db, 'RCP-17', 'api-route', document)).toBe(false);
     expect(() => claimTask(document)).toThrow('paired model evidence');
     const now = d.clock.now().toISOString();
@@ -292,6 +327,28 @@ describe('exact task stop and producer handoff', () => {
       }),
     ).document_version_id;
     expect(claimTask(measuredDocument).runId).toMatch(/^run_/);
+  });
+
+  it('requires measured evidence when any split ancestor was budget-stopped', () => {
+    const { document } = splitPilotPairing('stopped_ancestor');
+    expect(pilotPairingRecorded(d.server.runtime.db, 'RCP-17', 'api-route', document)).toBe(false);
+    expect(() => claimTask(document)).toThrow('paired model evidence');
+  });
+
+  it('ignores a forged stop marker without a server-authored stop event', () => {
+    const { document } = splitPilotPairing('forged_stop');
+    expect(
+      d.row<{ external: string }>("SELECT external FROM runs WHERE id = 'run_stopped_source'")
+        .external,
+    ).toContain('forged-stop');
+    expect(pilotPairingRecorded(d.server.runtime.db, 'RCP-17', 'api-route', document)).toBe(true);
+    expect(claimTask(document).runId).toMatch(/^run_/);
+  });
+
+  it('holds a pairing when the split ancestry cycles', () => {
+    const { document } = splitPilotPairing('planning');
+    d.sql.prepare("UPDATE items SET split_from = 'RCP-17' WHERE id = 'RCP-12'").run();
+    expect(pilotPairingRecorded(d.server.runtime.db, 'RCP-17', 'api-route', document)).toBe(false);
   });
 
   it.each(['balanced', 'quality'] as const)(
@@ -966,6 +1023,15 @@ describe('exact task stop and producer handoff', () => {
     };
     expect(d.write(SYSTEM_ACTOR, (w, s) => s.taskBudget.stop(w, input)).state).toBe('stopped');
     expect(d.write(SYSTEM_ACTOR, (w, s) => s.taskBudget.stop(w, input)).state).toBe('stopped');
+    expect(
+      d.row<{ actor_kind: string; summary: string }>(
+        "SELECT actor_kind, summary FROM events WHERE item_id = 'RCP-17' AND type = 'run.ended' AND json_extract(data, '$.run_id') = ?",
+        runId,
+      ),
+    ).toMatchObject({
+      actor_kind: 'system',
+      summary: expect.stringContaining('Lead run finished: Budget stop:'),
+    });
     expect(
       d.row<{ state: string; exit_report: string }>(
         'SELECT state, exit_report FROM runs WHERE id = ?',
