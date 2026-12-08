@@ -244,6 +244,7 @@ RCP-14 Generate shopping list from week plan
 
 ### 3.2 Lean reads
 - **Workflow read contract (DKT-247):** `get_context`, `get_item` and `get_digest` accept optional `known: string`. Item tokens are `ws1.<definition version>.<item id>.<event seq>`; digest tokens use the project key as the identity. The sequence is the newest indexed event on the item and its open children, with a closing transition retained after a child leaves the open set. A current token returns only `{ unchanged: true, token }`, rendered `unchanged since <token>` (under 20 tokens). A token followed only by status transitions returns `{ workflow_state, changed_tickets, token }`; other changes return the full bundle and `token`. Malformed, foreign, old-definition, future and pruned tokens return the full bundle with `known_rejected` naming the reason, never `unchanged`. `get_digest` uses the token sequence as its existing section cursor. Per-section deltas for other context material remain a measured follow-up. The read uses indexed, bounded event queries.
+- **Roadmap is read-only here (DKT-292, BUILD_SPEC §5.65):** agents may only read the owner's global epic order (its read-only digest output is DKT-301's); no MCP tool reorders, promotes or sets a rank, and no tool input takes `rank`, `expected_revision` or `promoted_inbox`. Those gestures are the owner's browser routes (`POST /api/roadmap/reorder`, `POST /api/roadmap/promote`), which refuse an MCP session or agent credential.
 - `get_item` takes `view`:
   - `summary`: the ItemSummary, checklist counts, and whether a question or unread notes exist, without delivering them;
   - `standard` (the default): everything an agent needs to work: the 5 latest events, the 3 latest commits, documents by name and version;
@@ -616,6 +617,7 @@ The format for each tool below:
 - **Errors:** `validation` (unknown filter or value).
 - **Note on sort order:** `ready_to_start` sorts by priority, then by the number of items it would unblock (most first), then by ID. Every other filter sorts by priority, then `updated_at` ascending.
 - **Note on `resumable`** (B7 resolution, PR #19): In progress with no lead. An **Epic** counts only if it has ever had a lead run (it was claimed, for example for an epic-level packet, then sent back or interrupted). Epic status is set by hand, so an epic stays In progress while its children are worked, and a literal rule would offer every active epic as resumable work. `claim_lead` still accepts any In progress item with no lead, so the owner can hand an epic to an agent deliberately.
+- **Roadmap (DKT-292):** finding work never reorders the owner's roadmap. The global epic order is read-only to agents (§3.2); an agent picks within it and asks the owner to change it.
 - **DKT-228:** `ready_to_start` omits a child whose epic has no held lead claim. The child waits for that epic to be claimed, even when both are Ready.
 - **Note on `mine`:** items where an open lead run belongs to the caller's client and `agent_label`. Pass `agent_label` to narrow it; otherwise every run from the client matches.
 

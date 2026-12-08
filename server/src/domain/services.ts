@@ -40,6 +40,7 @@ import { createEpicPlanningService } from './epic-planning.js';
 import { createUsageService } from './usage.js';
 import { createDeliveryService } from './delivery-metrics.js';
 import { createUndoService } from './undo.js';
+import { createRoadmapService } from './roadmap-write.js';
 import { createKnownService } from './workflow/known.js';
 import { createViewsService } from './views.js';
 import type { LiveQuestionSession } from './contracts.js';
@@ -142,6 +143,7 @@ export function createServices(
     epicPlanning: createEpicPlanningService(full),
     usage: createUsageService(full),
     delivery: createDeliveryService(full),
+    roadmap: createRoadmapService(full),
     undo: createUndoService(full),
   };
   for (const [name, methods] of Object.entries(overrides)) {
