@@ -39,6 +39,10 @@
 .tl .rm-lede {
   margin: 6px 0 10px;
 }
+.tl .rm-help {
+  margin: -6px 0 10px;
+  font-size: 12.5px;
+}
 .tl .rm-next {
   margin: 0 0 12px;
   color: var(--ink-2);
@@ -183,10 +187,19 @@
   justify-content: flex-end;
   gap: 4px;
 }
+/* DKT-323: one compact Move menu per ranked row (the kit's .menu look, anchored to its button). */
+.tl .rm-menuwrap {
+  position: relative;
+  display: inline-flex;
+}
+.tl .rm-menu {
+  min-width: 190px;
+}
 .tl .rm-cand-state {
   font-size: 12.5px;
 }
 .tl .rm-actions [aria-disabled='true'],
+.tl .rm-menu [aria-disabled='true'],
 .tl .rm-pager [aria-disabled='true'],
 .tl .roadmap [data-control='add'][aria-disabled='true'],
 .tl .dlg [data-roadmap-submit][aria-disabled='true'] {
@@ -220,6 +233,11 @@
   .tl .rm-row .rm-actions {
     grid-column: 1 / -1;
     justify-content: flex-start;
+  }
+  /* The button sits at the row's start here, so its menu opens rightwards, inside the window. */
+  .tl .rm-menu {
+    left: 0;
+    right: auto;
   }
   .tl .rm-meta {
     flex-direction: column;
