@@ -1,4 +1,5 @@
 import { type NeedsYouResponse } from '@docket/shared';
+import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import { planningStepsOf } from './epic-planning.js';
 import { planningApprovalFacts, usesLegacyPlanningBridge } from './workflow/planning-approval.js';
@@ -22,6 +23,7 @@ export function personWaitNextStep(
   db: Db,
   item: { id: string; type: string; status: string; epic_id: string | null },
   handled: Handled | undefined,
+  config?: Config,
 ): string {
   const epicId = item.type === 'Epic' ? item.id : item.epic_id;
   if (epicId) {
@@ -31,7 +33,13 @@ export function personWaitNextStep(
     if (epic && ['inbox', 'planning'].includes(epic.status)) {
       const approval = planningApprovalFacts(db, epic.id);
       const legacyBridge = !approval.has_rows && usesLegacyPlanningBridge(db, epic.id);
-      const steps = planningStepsOf(db, epic, approval, legacyBridge, !legacyBridge);
+      const steps = planningStepsOf(
+        db,
+        epic,
+        approval,
+        legacyBridge,
+        !legacyBridge || !!config?.engineWrites.includes('planning'),
+      );
       const incomplete = steps.find((step) => step.state !== 'done');
       if (incomplete)
         return `Finish ${epic.id} ${incomplete.title.toLowerCase()}: ${incomplete.reason ?? incomplete.evidence}.`;

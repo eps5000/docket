@@ -2025,6 +2025,7 @@ export function createViewsService(
       undefined,
       planningStates,
       deps.config.liveWindowMs,
+      deps.config,
     );
     const visibleHandled =
       scope === 'all'
@@ -2117,6 +2118,7 @@ export function createViewsService(
         },
         planningStates,
         deps.config.liveWindowMs,
+        deps.config,
       ).owner_actions ?? []
     );
   }
@@ -2697,7 +2699,7 @@ export function createViewsService(
       const epicRelease = epicReleaseState(r.db, deps.config, row);
       const releaseHold = releaseHoldOf(r.db, row);
       // DKT-153: the epic's Planning section.
-      const planning = epicPlanningOf(r.db, row);
+      const planning = epicPlanningOf(r.db, row, deps.config);
       const planningSet = row.type === 'Epic' ? planningApprovalFacts(r.db, row.id) : null;
       const pageStates = pageWorkflowStates(
         r.db,

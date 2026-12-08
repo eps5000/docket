@@ -219,7 +219,7 @@ export function planningStepsOf(
   const unshaped = missing.filter(({ ticket, parts }) => ticket.status === 'inbox' || parts.length);
   const undeclared = missing.filter(({ parts }) => parts.includes('shared_changes'));
   const notReady = tickets.filter((t) => t.status === 'inbox' || t.status === 'planning');
-  const approvalRequired = approval.has_rows || !legacyBridge;
+  const approvalRequired = enginePlanning || approval.has_rows || !legacyBridge;
   const approvedPlan = !approvalRequired || approval.approval_current;
   const breakdownDone = !!plan && approvedPlan && tickets.length > 0 && unshaped.length === 0;
   const readiness = latestReadiness(db, epic.id);
@@ -307,6 +307,8 @@ export function planningStepsOf(
     coversAll &&
     independent &&
     noteSeq > planningChangeSeq &&
+    // The planning writer readies shaped tickets with the epic. The legacy
+    // manual writer still requires their Ready moves before verification.
     (enginePlanning || notReady.length === 0);
   const verificationReason = !spec
     ? 'Write spec.md before verification.'
@@ -527,7 +529,11 @@ function completedPlanningSteps(
 }
 
 /** `epic_planning` on an epic's item detail; undefined for any other item or a canceled epic. */
-export function epicPlanningOf(db: Db, row: ItemRow): EpicPlanning | undefined {
+export function epicPlanningOf(
+  db: Db,
+  row: ItemRow,
+  config?: ServiceDeps['config'],
+): EpicPlanning | undefined {
   if (row.type !== 'Epic' || row.status === 'canceled') return undefined;
   const request = planningRequestOf(row);
   const plannable = PLANNABLE.has(row.status) && !row.archived_at;
@@ -555,7 +561,15 @@ export function epicPlanningOf(db: Db, row: ItemRow): EpicPlanning | undefined {
   const approval = planningApprovalFacts(db, row.id);
   const legacyBridge = !approval.has_rows && usesLegacyPlanningBridge(db, row.id);
   const completed = !PLANNABLE.has(row.status) ? completedPlanningSteps(db, row.id) : null;
-  const steps = completed?.steps ?? planningStepsOf(db, row, approval, legacyBridge, !legacyBridge);
+  const steps =
+    completed?.steps ??
+    planningStepsOf(
+      db,
+      row,
+      approval,
+      legacyBridge,
+      !legacyBridge || !!config?.engineWrites.includes('planning'),
+    );
   return {
     state,
     request,
