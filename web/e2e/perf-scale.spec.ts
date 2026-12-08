@@ -19,7 +19,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { unlock } from './fixtures/unlock';
 
 const BUDGET_MS = 1_000;
-/** The Roadmap is timed with this many committed epics, built from the data set's Inbox epics. */
+/** The Roadmap is timed with at least this many committed epics (the data set's own, else promoted from its Inbox epics). */
 const ROADMAP_RANKED = 60;
 
 interface RoadmapRead {
@@ -109,7 +109,7 @@ test.describe('owner views at scale (T143)', () => {
     },
     {
       // DKT-302: the global order (BUILD_SPEC §5.65) with committed epics and Inbox candidates.
-      name: 'Roadmap (60 committed, candidates)',
+      name: 'Roadmap (committed epics and candidates)',
       path: '/roadmap',
       ready: async (p) => {
         await expect(p.getByRole('heading', { level: 2, name: /^Committed · \d+/ })).toBeVisible();

@@ -18,6 +18,12 @@
   background: var(--panel-2);
 }
 
+/* The page's screen-reader-only lines (the handle's description and the live region) are anchored
+   here, so they can't reach out past the page's edge and widen a narrow window (B35). */
+.tl .roadmap {
+  position: relative;
+}
+
 /* While a drag is on, the page doesn't select text and the pointer says it is carrying something. */
 .tl [data-roadmap-drag] {
   user-select: none;
