@@ -168,7 +168,7 @@ describe('epic Planning workflow', () => {
       };
       data.epic_planning!.steps = [
         { ...steps[0]!, state: 'done', evidence: 'spec.md v2; clarified at Ready' },
-        { ...steps[1]!, state: 'done', evidence: 'plan.md v3; approved at Ready' },
+        { ...steps[1]!, state: 'done', evidence: 'plan.md v3; recorded at Ready' },
         { ...steps[2]!, state: 'done', evidence: '2 shaped tickets at Ready' },
         {
           ...steps[3]!,

@@ -176,6 +176,7 @@ describe('DKT-188 fixed epic planning', () => {
       current: false,
     });
     expect(planning(epic).steps[1]!.evidence).toContain('plan.md v1');
+    expect(planning(epic).steps[1]!.evidence).toContain('recorded at Ready');
 
     // A move back to Planning must restore live currency even if archived.
     sql()

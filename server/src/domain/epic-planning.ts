@@ -496,7 +496,7 @@ function completedPlanningSteps(
   };
   const evidence = [
     `${version('spec.md')}; clarified at Ready`,
-    `${version('plan.md')}; approved at Ready`,
+    `${version('plan.md')}; recorded at Ready`,
     `${pass.length} shaped ticket${pass.length === 1 ? '' : 's'} at Ready`,
     `Passed by ${first.label} · ${first.run_id ?? 'run unavailable'} · ${new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short' }).format(new Date(first.created_at))} · ${pass.length} ticket version${pass.length === 1 ? '' : 's'} checked`,
   ];
