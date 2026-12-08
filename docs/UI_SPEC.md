@@ -840,6 +840,7 @@ Not in the sidebar. It opens from *Open packet* (Needs you, the ticket banner, t
   - **Past rounds** show the decision provenance badge, the note, and "→ checklist item", "→ bug RCP-30" or "→ test ticket RCP-29". An approval's note reads "Note for later: “…”"; when it was kept for the epic or the project, "→ decision for the epic's future tickets" or "→ decision for all the project's work" links to the ticket's Details, whose Decisions list it (its *Why* reads "From your review of RCP-12, round 2: …"). The item's History row for the review adds "· See the decision".
 - **Right, decision:**
   - "Your decision · round n", "n of k items decided";
+  - On a Bug, an optional **Override regression evidence** reason is sent only with the owner's review decision. If approval closes the Bug without qualifying RED/GREEN evidence, History records the explicit owner override and its reason.
   - the primary button names the outcome:
 
     | Situation | Button label |

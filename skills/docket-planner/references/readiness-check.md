@@ -16,7 +16,7 @@ For deterministic knock-ons, read the computed result on each ticket when availa
 - Outcome stated.
 - 2-6 criteria, each finishable by this ticket.
 - Closing evidence named in agent checks.
-- A Bug names its automated regression test (fails before, passes after) or a known gap says why none is possible.
+- A Bug has a `Regression test: <test path or name>` acceptance line and a matching agent check, or an owner-approved `no automated test: <reason>; process fix: <fix>` known gap.
 - Human review only for what the owner does personally.
 - Shared changes declared.
 - Links real, with the right `satisfied_when`.

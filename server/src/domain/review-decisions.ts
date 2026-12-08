@@ -626,10 +626,18 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
             objects: [{ kind: 'run', id: lead.id }],
           });
         }
-        for (const op of ownerManualStatusMove(w, item.id, 'done', deps.config, {
-          closed_by: 'owner',
-          closed_at: w.now,
-        }))
+        for (const op of ownerManualStatusMove(
+          w,
+          item.id,
+          'done',
+          deps.config,
+          {
+            closed_by: 'owner',
+            closed_at: w.now,
+          },
+          undefined,
+          input.override_reason,
+        ))
           j.add(op);
         // Decision 36: Done ends the item's leases and its overlaps (not part of the undo).
         onItemClosed(w, item.id, 'done');

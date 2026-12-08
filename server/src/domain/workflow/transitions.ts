@@ -138,16 +138,33 @@ export function applyTransitions(
   itemIds: readonly string[],
   cause:
     | { event_seq: number; release_reset?: boolean }
-    | { manual: { id: string; to: Status; otherFields: Record<string, unknown> } },
+    | {
+        manual: {
+          id: string;
+          to: Status;
+          otherFields: Record<string, unknown>;
+          overrideReason?: string;
+        };
+      },
   now: string,
   config?: Config,
 ): { moved: { id: string; from: Status; to: Status }[]; inverse?: InverseOp } {
   if ('manual' in cause) {
-    const { id, to, otherFields } = cause.manual;
-    const from = requireItem(w.db, id).status;
-    if (to === 'ready' && !acceptedNoTestGap(storedGaps(otherFields.known_gaps)))
-      assertBugRegressionReady(w.db, id);
-    if (to === 'done') assertBugRegressionDone(w.db, id);
+    const { id, to, otherFields, overrideReason } = cause.manual;
+    const item = requireItem(w.db, id);
+    const from = item.status;
+    if (overrideReason && w.actor.kind !== 'owner')
+      throw new ToolError('forbidden', 'Only the owner may override the Bug regression gate.');
+    const regression = bugRegressionOf(w.db, id);
+    const approvedGap = acceptedNoTestGap(storedGaps(otherFields.known_gaps));
+    const regressionOverride =
+      to === 'ready' && !regression.ready && !approvedGap
+        ? overrideReason
+        : to === 'done' && !regression.done
+          ? overrideReason
+          : null;
+    if (to === 'ready' && !regressionOverride && !approvedGap) assertBugRegressionReady(w.db, id);
+    if (to === 'done' && !regressionOverride) assertBugRegressionDone(w.db, id);
     const closure =
       to === 'done' && from !== 'done'
         ? { closed_at: now, closed_by: w.actor.kind === 'owner' ? 'owner' : 'agent' }
@@ -157,6 +174,14 @@ export function applyTransitions(
     const inverse = withWorkflowStatusWrite(w.db.sqlite, () =>
       w.update('items', id, { ...closure, ...otherFields, status: to }),
     );
+    if (regressionOverride)
+      w.event({
+        type: 'item.regression_override',
+        summary: `You overrode the Bug regression gate for ${id} at ${to}: ${regressionOverride}`,
+        item_id: id,
+        project_key: item.project_key,
+        data: { transition: to, reason: regressionOverride },
+      });
     return { moved: [{ id, from, to }], inverse };
   }
   if (!config) throw new Error('Engine transition requires config');
@@ -215,9 +240,14 @@ export function manualStatusMove(
   id: string,
   to: string,
   otherFields: Record<string, unknown> = {},
+  overrideReason?: string,
 ): InverseOp {
-  return applyTransitions(w, [id], { manual: { id, to: to as Status, otherFields } }, w.now)
-    .inverse!;
+  return applyTransitions(
+    w,
+    [id],
+    { manual: { id, to: to as Status, otherFields, overrideReason } },
+    w.now,
+  ).inverse!;
 }
 
 /** Apply an owner move and decide its pin against the resulting facts in the
@@ -230,8 +260,9 @@ export function ownerManualStatusMove(
   config: Config,
   otherFields: Record<string, unknown> = {},
   group?: Group,
+  overrideReason?: string,
 ): InverseOp[] {
-  const moved = manualStatusMove(w, id, to, otherFields);
+  const moved = manualStatusMove(w, id, to, otherFields, overrideReason);
   const pin = ownerStatusPinFields(w, id, to, config, group);
   return pin ? [moved, w.update('items', id, pin)] : [moved];
 }

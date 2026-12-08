@@ -330,7 +330,11 @@ export function pageTicketFacts(
     facts.pr_merged = prState === 'merged';
     facts.reached_review_env = pageReviewEnv(row.project_key) === 'merge' && facts.pr_merged;
     facts.agent_checks_evidenced =
-      (!!row.checks_evidenced || (acceptedNoTestGap(regressionGaps) && !row.has_checks)) &&
+      (!!row.checks_evidenced ||
+        (row.type === 'Bug' &&
+          !!row.regression_gate &&
+          acceptedNoTestGap(regressionGaps) &&
+          !row.has_checks)) &&
       regressionDone;
     facts.no_undecided_human_review = !!row.no_undecided_review;
     facts.checkpoint_named = !!row.has_hr;
