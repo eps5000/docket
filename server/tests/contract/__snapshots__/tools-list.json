@@ -767,6 +767,7 @@
             "changed": {
               "type": "object"
             },
+            "next_to_start": {},
             "producer_notes": {
               "type": "object"
             },

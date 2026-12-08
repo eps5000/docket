@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { manualStatusMove } from '../../src/domain/workflow/transitions.js';
 import { STATE_SEQS_SQL, stateToken } from '../../src/domain/workflow/token.js';
+import { insertProject } from '../helpers.js';
+import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { expectOk, startHarness, tokens, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
@@ -165,7 +169,8 @@ describe('DKT-247 state tokens and known reads', () => {
     event(epic, 'note.added');
     const reply = expectOk(await h.call('get_digest', { project: 'RCP', known }));
     expect(reply.structured.unchanged).not.toBe(true);
-    expect(reply.structured.since).toBe(known.slice(known.lastIndexOf('.') + 1));
+    // The token is `ws1.<version>.<project>.<seq>.r<roadmap revision>` (DKT-301).
+    expect(reply.structured.since).toBe(/\.(\d+)\.r\d+$/.exec(known)![1]);
     expect(reply.structured.token).not.toBe(known);
   });
 
@@ -203,5 +208,269 @@ describe('DKT-247 state tokens and known reads', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+// ---- DKT-301 task 2: a roadmap change invalidates the digest token (FR-005) ----
+
+const T0 = '2026-12-08T00:00:00.000Z';
+
+/** The frozen `dkt-301-s2-frozen-v1` ranks: DKT-1, GF-1, DKT-2, GF-2, DKT-3, GF-3 (see digest.test.ts). */
+function buildRoadmapFixture() {
+  const db = h.server.runtime.db;
+  insertProject(db, 'DKT');
+  insertProject(db, 'GF');
+  const epic = (
+    id: string,
+    o: { status?: string; producer?: string; pin?: boolean; plan?: boolean } = {},
+  ) =>
+    h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'fixture.import', args: { id } },
+      (w) => {
+        const status = o.status ?? 'planning';
+        const inverse = w.insert('items', {
+          id,
+          project_key: id.split('-')[0],
+          type: 'Epic',
+          title: `Epic ${id}`,
+          description_md: '',
+          outcome_md: '',
+          status,
+          priority: 2,
+          imported: true,
+          version: 1,
+          ...(o.plan === false ? {} : { type_info: { planning_request: { at: T0 } } }),
+          ...(o.producer ? { producer: o.producer, producer_at: T0 } : {}),
+          ...(o.pin ? { status_pin: status, status_pin_at: T0, status_pin_by: 'owner' } : {}),
+        });
+        w.event({
+          type: 'item.created',
+          item_id: id,
+          project_key: id.split('-')[0],
+          summary: `${id} imported`,
+          inverse: [inverse],
+        });
+      },
+    );
+  epic('DKT-1', { pin: true });
+  epic('GF-1');
+  epic('DKT-2');
+  epic('GF-2', { producer: 'gf-producer' });
+  epic('DKT-3');
+  epic('GF-3');
+  epic('GF-4', { status: 'inbox', plan: false });
+  db.sqlite
+    .prepare(
+      `INSERT INTO links (id, from_id, to_id, type, satisfied_when, created_by, version, created_at, updated_at)
+       VALUES ('lnk_a', 'GF-2', 'GF-1', 'blocks', 'done', 'owner', 1, ?, ?)`,
+    )
+    .run(T0, T0);
+  db.sqlite
+    .prepare(
+      `INSERT INTO questions (id, item_id, text, asked_by, created_at, updated_at)
+       VALUES ('q_DKT-2', 'DKT-2', 'Which way?', 'agent', ?, ?)`,
+    )
+    .run(T0, T0);
+}
+
+/** An owner change to an epic, with the event the digest token follows. */
+function changeEpic(id: string, set: Record<string, unknown>) {
+  h.server.runtime.write.run(
+    { actor: OWNER_ACTOR, operation: 'fixture.change', args: { id } },
+    (w) => {
+      const inverse = w.update('items', id, set);
+      w.event({
+        type: 'item.updated',
+        item_id: id,
+        project_key: id.split('-')[0],
+        summary: `${id} changed`,
+        inverse: [inverse],
+      });
+    },
+  );
+}
+
+async function reorderBefore(epic: string, before: string) {
+  const boot = await h.server.request('/api/bootstrap');
+  const csrf = parseSetCookies(boot).docket_csrf!.value;
+  const headers = {
+    'content-type': 'application/json',
+    origin: ORIGIN,
+    'sec-fetch-site': 'same-origin',
+    cookie: `docket_csrf=${csrf}`,
+    'x-docket-csrf': csrf,
+  };
+  const now = (await (await h.server.request('/api/roadmap')).json()) as { revision: number };
+  const res = await h.server.request('/api/roadmap/reorder', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      expected_revision: now.revision,
+      epic_id: epic,
+      before_id: before,
+    }),
+  });
+  expect(res.status, await res.clone().text()).toBe(200);
+}
+
+const digestOf = async (project: string, known?: string) =>
+  expectOk(await h.call('get_digest', { project, ...(known ? { known } : {}) })).structured as {
+    unchanged?: true;
+    known_rejected?: string;
+    token: string;
+    since?: string | null;
+    next_to_start?: { id: string; rank: number; reason: string } | null;
+  };
+
+describe('DKT-301 digest known token follows the roadmap', () => {
+  beforeEach(async () => {
+    await h.close();
+    h = await startHarness({ seed: false });
+    buildRoadmapFixture();
+  });
+
+  it('carries the roadmap revision, and an untouched roadmap still answers unchanged', async () => {
+    const first = await digestOf('DKT');
+    expect(first.token).toMatch(/^ws1\.\d+\.DKT\.\d+\.r\d+$/);
+    expect(first.next_to_start).toEqual({ id: 'DKT-3', rank: 5, reason: 'needs a producer' });
+    const again = await digestOf('DKT', first.token);
+    expect(again.unchanged).toBe(true);
+    expect(again.token).toBe(first.token);
+  });
+
+  it.each([
+    ['a producer is added', 'DKT-3', { producer: 'dkt-producer', producer_at: T0 }, null],
+    ['an owner hold is lifted', 'DKT-1', { status_pin: null, status_pin_at: null }, 1],
+    ['an epic is archived', 'DKT-3', { archived_at: T0 }, null],
+  ])('does not answer unchanged after %s', async (_name, id, set, rank) => {
+    const first = await digestOf('DKT');
+    changeEpic(id, set);
+    const reply = await digestOf('DKT', first.token);
+    expect(reply.unchanged).not.toBe(true);
+    expect(reply.known_rejected).toBeUndefined();
+    expect(reply.token).not.toBe(first.token);
+    expect(reply.next_to_start?.rank ?? null).toBe(rank);
+  });
+
+  it('does not answer unchanged for either project after a reorder written under one', async () => {
+    const dkt = await digestOf('DKT');
+    const gf = await digestOf('GF');
+    expect(gf.next_to_start).toEqual({ id: 'GF-3', rank: 6, reason: 'needs a producer' });
+    // GF-3 before DKT-3: the order is now ... GF-2, GF-3, DKT-3. The event is the moved
+    // epic's (GF), so DKT's project events did not change at all.
+    const eventsOf = (key: string) =>
+      (
+        h.server.runtime.db.sqlite
+          .prepare('SELECT coalesce(max(seq), 0) AS n FROM events WHERE project_key = ?')
+          .get(key) as { n: number }
+      ).n;
+    const dktSeq = eventsOf('DKT');
+    await reorderBefore('GF-3', 'DKT-3');
+    expect(eventsOf('DKT')).toBe(dktSeq);
+    const dktAfter = await digestOf('DKT', dkt.token);
+    expect(dktAfter.unchanged).not.toBe(true);
+    expect(dktAfter.known_rejected).toBeUndefined();
+    expect(dktAfter.next_to_start).toEqual({ id: 'DKT-3', rank: 6, reason: 'needs a producer' });
+    const gfAfter = await digestOf('GF', gf.token);
+    expect(gfAfter.unchanged).not.toBe(true);
+    expect(gfAfter.next_to_start).toEqual({ id: 'GF-3', rank: 5, reason: 'needs a producer' });
+    // The new token is current again.
+    expect((await digestOf('DKT', dktAfter.token)).unchanged).toBe(true);
+  });
+
+  it('does not answer unchanged when a blocker in another project changes the suggestion (review)', async () => {
+    // GF-4 (an Inbox epic in GF) blocks DKT-3, so DKT has no eligible epic: DKT-1 is pinned,
+    // DKT-2 waits on the owner, DKT-3 is blocked. The link and every event below belong to
+    // GF or to nobody, so DKT's own project events and the roadmap revision never move.
+    h.server.runtime.db.sqlite
+      .prepare(
+        `INSERT INTO links (id, from_id, to_id, type, satisfied_when, created_by, version, created_at, updated_at)
+         VALUES ('lnk_x', 'GF-4', 'DKT-3', 'blocks', 'done', 'owner', 1, ?, ?)`,
+      )
+      .run(T0, T0);
+    const needsYouNext = async (scope: string) =>
+      (
+        (await (await h.server.request(`/api/needs-you?scope=${scope}`)).json()) as {
+          next_to_start?: unknown;
+        }
+      ).next_to_start;
+    const first = await digestOf('DKT');
+    expect(first.next_to_start).toBeNull();
+    expect(await needsYouNext('DKT')).toBeNull();
+    expect((await digestOf('DKT', first.token)).unchanged).toBe(true);
+
+    const eventsOf = (key: string) =>
+      (
+        h.server.runtime.db.sqlite
+          .prepare('SELECT coalesce(max(seq), 0) AS n FROM events WHERE project_key = ?')
+          .get(key) as { n: number }
+      ).n;
+    const dktSeq = eventsOf('DKT');
+    const revision = (
+      h.server.runtime.db.sqlite
+        .prepare('SELECT revision FROM roadmap_revision WHERE id = 1')
+        .get() as {
+        revision: number;
+      }
+    ).revision;
+    h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'fixture.move', args: { id: 'GF-4' } },
+      (w) => {
+        const inverse = manualStatusMove(w, 'GF-4', 'done');
+        w.event({
+          type: 'item.status_changed',
+          item_id: 'GF-4',
+          project_key: 'GF',
+          summary: 'GF-4 moved to done',
+          inverse: [inverse],
+        });
+      },
+    );
+    expect(eventsOf('DKT')).toBe(dktSeq);
+    expect(
+      (
+        h.server.runtime.db.sqlite
+          .prepare('SELECT revision FROM roadmap_revision WHERE id = 1')
+          .get() as {
+          revision: number;
+        }
+      ).revision,
+    ).toBe(revision);
+
+    const after = await digestOf('DKT', first.token);
+    expect(after.unchanged).not.toBe(true);
+    expect(after.known_rejected).toBeUndefined();
+    expect(after.token).not.toBe(first.token);
+    expect(after.next_to_start).toEqual({ id: 'DKT-3', rank: 5, reason: 'needs a producer' });
+    // Digest and Needs You agree, and the new token is current again.
+    expect(await needsYouNext('DKT')).toEqual(after.next_to_start);
+    expect((await digestOf('DKT', after.token)).unchanged).toBe(true);
+    // The token stays valid across the link going away, and does not read as a rejection.
+    h.server.runtime.db.sqlite.prepare("DELETE FROM links WHERE id = 'lnk_x'").run();
+    const unlinked = await digestOf('DKT', after.token);
+    expect(unlinked.known_rejected).toBeUndefined();
+    expect(unlinked.unchanged).not.toBe(true);
+  });
+
+  it('cannot prove a token from before the revision suffix unchanged, and rejects nothing', async () => {
+    const first = await digestOf('DKT');
+    const old = first.token.replace(/\.r\d+$/, '');
+    const reply = await digestOf('DKT', old);
+    expect(reply.unchanged).not.toBe(true);
+    expect(reply.known_rejected).toBeUndefined();
+    expect(reply.token).toBe(first.token);
+  });
+
+  it('still rejects a malformed, foreign or future suffixed token', async () => {
+    const first = await digestOf('DKT');
+    const seq = first.token.match(/\.(\d+)\.r\d+$/)![1]!;
+    expect((await digestOf('DKT', `${first.token}x`)).known_rejected).toBe('malformed');
+    expect((await digestOf('DKT', first.token.replace('.DKT.', '.GF.'))).known_rejected).toBe(
+      'foreign',
+    );
+    expect(
+      (await digestOf('DKT', first.token.replace(`.${seq}.`, `.${Number(seq) + 999}.`)))
+        .known_rejected,
+    ).toBe('future');
   });
 });

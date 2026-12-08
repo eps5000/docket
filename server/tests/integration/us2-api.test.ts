@@ -14,6 +14,7 @@ import {
   burndownResponse,
   itemDetailResponse,
   needsYouResponse,
+  roadmapResponse,
   searchResponse,
   workResponse,
   type AgentsResponse,
@@ -650,5 +651,51 @@ describe('GET /api/stream', () => {
     expect(claim!.objects).toEqual(expect.arrayContaining([{ kind: 'item', id: 'RCP-17' }]));
     expect(messages.find((m) => m.type === 'question.asked')).toMatchObject({ for_you: true });
     results.push({ route: 'GET /api/stream', result: '200 SSE, for_you only on question', ms: 0 });
+  });
+});
+
+describe('GET /api/roadmap', () => {
+  // The sample loader writes items as rows, so it adds no roadmap entries: give each
+  // committed (Planning to Review) epic its global rank in id order, as the migration does.
+  beforeEach(() => {
+    const epics = sql()
+      .prepare(
+        `SELECT id FROM items WHERE type = 'Epic' AND archived_at IS NULL
+         AND status IN ('planning', 'ready', 'progress', 'review') ORDER BY id`,
+      )
+      .all() as { id: string }[];
+    const at = s.clock.now().toISOString();
+    const add = sql().prepare(
+      'INSERT INTO roadmap_entries (epic_id, rank, promoted_inbox, committed_at, updated_at) VALUES (?, ?, 0, ?, ?)',
+    );
+    epics.forEach((e, i) => add.run(e.id, i + 1, at, at));
+  });
+
+  it('answers the typed global order, keeps global ranks under a project filter and pages on a cursor', async () => {
+    const ranked = (
+      sql().prepare('SELECT epic_id, rank FROM roadmap_entries ORDER BY rank').all() as {
+        epic_id: string;
+        rank: number;
+      }[]
+    ).map((r) => [r.epic_id, r.rank]);
+    expect(ranked.length).toBeGreaterThan(2);
+    const all = await get('/api/roadmap?limit=100', roadmapResponse);
+    expect(all.ranked.rows.map((r) => [r.id, r.rank])).toEqual(ranked);
+    expect(all.ranked.total).toBe(ranked.length);
+    expect(all.project).toBe('all');
+    const rcp = await get('/api/roadmap?project=RCP&limit=100', roadmapResponse);
+    const rcpRanks = rcp.ranked.rows.map((r) => r.rank);
+    expect(rcpRanks).toEqual([...rcpRanks].sort((a, b) => a - b));
+    expect(rcp.ranked.rows.every((r) => r.project === 'RCP')).toBe(true);
+    for (const row of rcp.ranked.rows) expect(ranked).toContainEqual([row.id, row.rank]);
+    // One row per page, then the cursor continues without repeating a row.
+    const first = await get('/api/roadmap?limit=1', roadmapResponse);
+    expect(first.ranked.rows).toHaveLength(1);
+    const second = await get(
+      `/api/roadmap?limit=1&cursor=${encodeURIComponent(first.ranked.next_cursor!)}`,
+      roadmapResponse,
+    );
+    expect(second.ranked.rows.map((r) => r.id)).toEqual([ranked[1]![0]]);
+    expect(second.ranked.rows[0]!.rank).toBe(ranked[1]![1]);
   });
 });

@@ -34,6 +34,7 @@ import { COMPAT_SURFACES, resultMode } from './compat.js';
 import { readdirSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pageWorkflowStates } from './workflow/page-states.js';
+import { readRoadmap, requireRoadmapProject } from './roadmap-read.js';
 import { planningApprovalFacts } from './workflow/planning-approval.js';
 import {
   END_REASON_LABELS,
@@ -2043,8 +2044,16 @@ export function createViewsService(
         )
       : new Map<string, WorkflowState>();
     const states = workflowStates ? new Map([...planningStates, ...otherStates]) : new Map();
+    // DKT-301: the one advisory suggestion for this scope, from the S2 selector. It is
+    // read after routing and added last, so it can never enter an owner action or a count.
+    const next_to_start = readRoadmap(
+      r,
+      { project: scope, limit: 1, candidate_limit: 1 },
+      deps.config,
+    ).next_to_start;
     const result: NeedsYouResponse = {
       ...view,
+      next_to_start,
       owner_actions: routed.owner_actions?.map((row) => ({
         ...row,
         ...(row.item_id && states.has(row.item_id)
@@ -2175,6 +2184,11 @@ export function createViewsService(
         },
         health: healthOf(r, deps),
       };
+    },
+
+    roadmap(r, input) {
+      requireRoadmapProject(r.db, input.project);
+      return readRoadmap(r, input, deps.config);
     },
 
     needsYou(r, input, options) {
