@@ -54,7 +54,11 @@ export function targetsOverlap(a: RegisteredTarget, b: RegisteredTarget): boolea
   const broad = a.kind === 'file' ? a : b;
   const narrow = a.kind === 'file' ? b : a;
   if (narrow.kind === 'file') return false; // Preserve legacy file-only policy.
-  if (broad.project !== narrow.project && !isGlobalTarget(narrow.key)) return false;
+  if (
+    broad.project !== narrow.project &&
+    !(isGlobalTarget(narrow.key) && ['agent_file', 'budget'].includes(narrow.kind))
+  )
+    return false;
   return targetPaths(broad).some((glob) =>
     targetPaths(narrow).some(
       (path) => pathPattern(glob).test(path) || pathPattern(path).test(glob),
@@ -90,18 +94,25 @@ export function matchChangedFiles(
     }
     if (hits.some((part) => declaredSet.has(part.key))) continue;
     const broad = hits.filter((part) => part.kind === 'file');
-    // Prefer the most specific registered file alias over a covering folder.
+    // The exact file key wins over named groups; otherwise rank only paths
+    // that actually matched this file and report every tied covering group.
+    const exactKey = broad.filter((part) => part.key === `file:${file}`);
     const specificity = (part: RegisteredTarget) =>
-      Math.max(...targetPaths(part).map((path) => path.length));
-    const mostSpecific = broad.length ? Math.max(...broad.map(specificity)) : 0;
-    const candidates = broad.length
-      ? broad.filter((part) => specificity(part) === mostSpecific)
+      Math.max(
+        ...targetPaths(part)
+          .filter((path) => pathPattern(path).test(file))
+          .map((path) => (path === file ? Number.MAX_SAFE_INTEGER : path.length)),
+      );
+    const ranked = exactKey.length ? exactKey : broad;
+    const mostSpecific = ranked.length ? Math.max(...ranked.map(specificity)) : 0;
+    const candidates = ranked.length
+      ? ranked.filter((part) => specificity(part) === mostSpecific)
       : hits;
-    if (candidates.length !== 1) {
+    if (!ranked.length && candidates.length !== 1) {
       ambiguous.push(file);
       continue;
     }
-    parts.add(candidates[0]!.key);
+    for (const candidate of candidates) parts.add(candidate.key);
     flagged.add(file);
   }
   return {

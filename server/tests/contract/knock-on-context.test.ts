@@ -123,6 +123,53 @@ describe('DKT-309 get_context.shared catalog result', () => {
       shown: 0,
     });
   });
+
+  it('accepts a registered broad file alias for a required spec section', async () => {
+    const id = await item('Tool and broad spec file');
+    const broad = 'file:docs/MCP_SPEC.md';
+    await declare(
+      id,
+      [
+        { part: 'tool:declare_shared_changes', change: 'change' },
+        { part: broad, change: 'change' },
+      ],
+      [
+        { key: 'tool:declare_shared_changes', paths: ['shared/src/mcp-copy.ts'] },
+        { key: broad, paths: ['docs/MCP_SPEC.md'] },
+        { key: 'doc:global/docs/MCP_SPEC.md#5.15', paths: ['docs/MCP_SPEC.md'] },
+      ],
+    );
+    const shared = (
+      (await context(id)).structured.context as {
+        shared: { knock_on_check: { missing: { required: string }[] } };
+      }
+    ).shared;
+    expect(shared.knock_on_check.missing.map((row) => row.required)).not.toContain(
+      'doc:global/docs/MCP_SPEC.md#5.15',
+    );
+  });
+
+  it('maps a registered Docket migration to its registered migration-tag test', async () => {
+    insertProject(h.server.runtime.db, 'DKT');
+    const id = await item('Docket migration', 'DKT');
+    const migration = 'file:server/src/db/migrations/0056_knock_on_parts.sql';
+    const fixture = 'file:server/tests/unit/migration-knock-on-parts.test.ts';
+    await declare(
+      id,
+      [{ part: migration, change: 'change' }],
+      [
+        { key: migration, paths: ['server/src/db/migrations/0056_knock_on_parts.sql'] },
+        { key: fixture, paths: ['server/tests/unit/migration-knock-on-parts.test.ts'] },
+      ],
+    );
+    const shared = (
+      (await context(id)).structured.context as {
+        shared: { knock_on_check: { missing: { required: string }[]; unmapped: string[] } };
+      }
+    ).shared;
+    expect(shared.knock_on_check.unmapped).not.toContain(migration);
+    expect(shared.knock_on_check.missing.map((row) => row.required)).toContain(fixture);
+  });
 });
 
 describe('DKT-309 global sequence and review files', () => {
@@ -134,17 +181,10 @@ describe('DKT-309 global sequence and review files', () => {
     expectOk(await h.call('declare_shared_changes', { id: second, none: true }));
     ownerReady(h.server.runtime, first);
     ownerReady(h.server.runtime, second);
-    expectOk(await h.call('claim_lead', { id: first }, h.a));
+    const run_id = expectOk(await h.call('claim_lead', { id: first }, h.a)).structured
+      .run_id as string;
     h.server.clock.advance(1000);
     expectOk(await h.call('claim_lead', { id: second }, h.b));
-    const epicA = expectOk(
-      await h.call('create_item', {
-        project: 'RCP',
-        type: 'Epic',
-        title: 'Epic A',
-        status: 'planning',
-      }),
-    ).structured.item as { id: string };
     const epicB = expectOk(
       await h.call('create_item', {
         project: 'RCP',
@@ -153,7 +193,6 @@ describe('DKT-309 global sequence and review files', () => {
         status: 'planning',
       }),
     ).structured.item as { id: string };
-    sql().prepare('UPDATE items SET epic_id = ? WHERE id = ?').run(epicA.id, first);
     sql().prepare('UPDATE items SET epic_id = ? WHERE id = ?').run(epicB.id, second);
     expectOk(
       await h.call(
@@ -177,6 +216,11 @@ describe('DKT-309 global sequence and review files', () => {
         )
         .get(first, second, second, first),
     ).toEqual({ n: 0 });
+    expectOk(await h.call('release_lead', { id: first, run_id, reason: 'Handing over.' }, h.a));
+    expectOk(await h.call('claim_lead', { id: first }, h.b));
+    expect(
+      sql().prepare('SELECT state, reason FROM part_overlaps WHERE id = ?').get(row.id),
+    ).toMatchObject({ state: 'sequenced' });
     const overrule = await ownerPost(`/api/overlaps/${row.id}/overrule`, { decision: 'parallel' });
     expect(overrule.status).toBe(200);
     expect(new BlockIndex(h.server.runtime.db, second).state(second).blocked_by).toEqual([]);
@@ -289,6 +333,175 @@ describe('DKT-309 global sequence and review files', () => {
         .prepare('SELECT part_key, declared_by FROM item_shared_changes WHERE item_id = ?')
         .all(id),
     ).toEqual([{ part_key: AGENT_KEY, declared_by: 'docket' }]);
+  });
+
+  it('done handoff chooses exact registered files and preserves tied snapshot groups', async () => {
+    const compact = 'shared/src/compact.ts';
+    const ci = '.github/workflows/ci.yml';
+    const snapshot = 'server/tests/contract/__snapshots__/tool-results.json';
+    const parts = [
+      { key: `file:${compact}`, paths: [compact] },
+      { key: `file:${ci}`, paths: [ci] },
+      { key: 'file:dkt292-s2-16', paths: [compact, snapshot, 'very/long/unrelated/path.ts'] },
+      { key: 'file:dkt-owner-grants-contract-compat', paths: [snapshot] },
+      { key: 'file:dkt-smoke-ci', paths: [ci] },
+    ];
+    const registry = await item('Registry for handoff');
+    await declare(
+      registry,
+      parts.map((p) => ({ part: p.key, change: 'change' as const })),
+      parts,
+    );
+    const id = await item('Handoff with registered paths');
+    expectOk(await h.call('declare_shared_changes', { id, none: true }));
+    ownerReady(h.server.runtime, id);
+    expectOk(await h.call('claim_lead', { id }));
+    expectOk(
+      await h.call('set_status', { id, status: 'done', changed_files: [compact, ci, snapshot] }),
+    );
+    expect(
+      (
+        sql().prepare('SELECT part_key FROM item_shared_changes WHERE item_id = ?').all(id) as {
+          part_key: string;
+        }[]
+      )
+        .map((row) => row.part_key)
+        .sort(),
+    ).toEqual(
+      [
+        `file:${compact}`,
+        `file:${ci}`,
+        'file:dkt292-s2-16',
+        'file:dkt-owner-grants-contract-compat',
+      ].sort(),
+    );
+  });
+
+  it('a global mapping cannot diverge across projects', async () => {
+    insertProject(h.server.runtime.db, 'ALT');
+    const first = await item('First global map');
+    const second = await item('Second global map', 'ALT');
+    const key = 'budget:tool-list';
+    await declare(
+      first,
+      [{ part: key, change: 'change' }],
+      [{ key, paths: ['server/tests/contract/token-budget.test.ts'] }],
+    );
+    const different = await h.call('declare_shared_changes', {
+      id: second,
+      changes: [{ part: key, change: 'change' }],
+      new_parts: [{ key, paths: ['different-budget.ts'] }],
+    });
+    expect(different.isError).toBe(true);
+    expect(JSON.stringify(different)).toContain('different global path mapping');
+  });
+
+  it('a new lead can re-claim the first cross-project sequenced ticket', async () => {
+    insertProject(h.server.runtime.db, 'ALT');
+    const first = await item('First global budget');
+    const second = await item('Second global budget', 'ALT');
+    const key = 'budget:tool-list';
+    const paths = ['server/tests/contract/token-budget.test.ts'];
+    await declare(first, [{ part: key, change: 'change' }], [{ key, paths }]);
+    await declare(second, [{ part: key, change: 'change' }], [{ key, paths }]);
+    ownerReady(h.server.runtime, first, second);
+    const run_id = expectOk(await h.call('claim_lead', { id: first }, h.a)).structured
+      .run_id as string;
+    h.server.clock.advance(1000);
+    expect((await h.call('claim_lead', { id: second }, h.b)).isError).toBe(true);
+    expectOk(await h.call('release_lead', { id: first, run_id, reason: 'Handing over.' }, h.a));
+    expectOk(await h.call('claim_lead', { id: first }, h.b));
+    expect(
+      sql().prepare("SELECT state, reason FROM part_overlaps WHERE state <> 'resolved'").get(),
+    ).toMatchObject({ state: 'sequenced' });
+  });
+
+  it('unlinking a same-epic Docket sequence does not recreate a hidden wait', async () => {
+    const first = await item('First linked sequence');
+    const second = await item('Second linked sequence');
+    const key = 'budget:tool-list';
+    await declare(first, [{ part: key, change: 'change' }], [{ key, paths: ['budget.ts'] }]);
+    await declare(second, [{ part: key, change: 'change' }]);
+    ownerReady(h.server.runtime, first, second);
+    expectOk(await h.call('claim_lead', { id: first }, h.a));
+    h.server.clock.advance(1000);
+    expect((await h.call('claim_lead', { id: second }, h.b)).isError).toBe(true);
+    const row = sql()
+      .prepare("SELECT link_id FROM part_overlaps WHERE state = 'sequenced'")
+      .get() as { link_id: string };
+    expect(row.link_id).toBeTruthy();
+    expectOk(await h.call('unlink_items', { link_id: row.link_id }));
+    expect(new BlockIndex(h.server.runtime.db, second).state(second).blocked_by).toEqual([]);
+  });
+
+  it('does not turn a legacy null-link sequence row into a hidden wait', async () => {
+    const first = await item('First legacy sequence');
+    const second = await item('Second legacy sequence');
+    const key = 'budget:tool-list';
+    await declare(first, [{ part: key, change: 'change' }], [{ key, paths: ['budget.ts'] }]);
+    await declare(second, [{ part: key, change: 'change' }]);
+    ownerReady(h.server.runtime, first, second);
+    expectOk(await h.call('claim_lead', { id: first }, h.a));
+    h.server.clock.advance(1000);
+    expect((await h.call('claim_lead', { id: second }, h.b)).isError).toBe(true);
+    const row = sql()
+      .prepare("SELECT link_id FROM part_overlaps WHERE state = 'sequenced'")
+      .get() as { link_id: string };
+    sql().prepare('DELETE FROM links WHERE id = ?').run(row.link_id);
+    expect(new BlockIndex(h.server.runtime.db, second).state(second).blocked_by).toEqual([]);
+  });
+
+  it('keeps a linkless sequence while the first item is done without merged PR proof', async () => {
+    insertProject(h.server.runtime.db, 'ALT');
+    const first = await item('First unmerged budget');
+    const second = await item('Second unmerged budget', 'ALT');
+    const key = 'budget:tool-list';
+    const paths = ['budget.ts'];
+    await declare(first, [{ part: key, change: 'change' }], [{ key, paths }]);
+    await declare(second, [{ part: key, change: 'change' }], [{ key, paths }]);
+    ownerReady(h.server.runtime, first, second);
+    expectOk(await h.call('claim_lead', { id: first }, h.a));
+    h.server.clock.advance(1000);
+    expect((await h.call('claim_lead', { id: second }, h.b)).isError).toBe(true);
+    sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(first);
+    await declare(second, [{ part: key, change: 'change' }]);
+    expect(new BlockIndex(h.server.runtime.db, second).state(second).blocked_by).toEqual([first]);
+  });
+
+  it('owner sequence across epics creates an internal wait without a link', async () => {
+    const first = await item('First owner sequence');
+    const second = await item('Second owner sequence');
+    const key = 'budget:tool-list';
+    await declare(first, [{ part: key, change: 'change' }], [{ key, paths: ['budget.ts'] }]);
+    expectOk(await h.call('declare_shared_changes', { id: second, none: true }));
+    ownerReady(h.server.runtime, first, second);
+    expectOk(await h.call('claim_lead', { id: first }, h.a));
+    h.server.clock.advance(1000);
+    expectOk(await h.call('claim_lead', { id: second }, h.b));
+    const epicA = await item('Epic A');
+    const epicB = await item('Epic B');
+    sql().prepare('UPDATE items SET epic_id = ? WHERE id = ?').run(epicA, first);
+    sql().prepare('UPDATE items SET epic_id = ? WHERE id = ?').run(epicB, second);
+    expectOk(
+      await h.call(
+        'declare_shared_changes',
+        {
+          id: second,
+          changes: [{ part: key, change: 'change', disputed: true }],
+        },
+        h.b,
+      ),
+    );
+    const row = sql().prepare("SELECT id FROM part_overlaps WHERE state = 'open'").get() as {
+      id: string;
+    };
+    expect(
+      (await ownerPost(`/api/overlaps/${row.id}/decide`, { decision: 'sequence' })).status,
+    ).toBe(200);
+    expect(new BlockIndex(h.server.runtime.db, second).state(second).blocked_by).toEqual([first]);
+    expect(sql().prepare('SELECT link_id FROM part_overlaps WHERE id = ?').get(row.id)).toEqual({
+      link_id: null,
+    });
   });
 
   it('submit_packet flags an undeclared registered file while a typed sibling declaration covers its file', async () => {

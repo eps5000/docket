@@ -501,7 +501,8 @@ export class BlockIndex {
     const rows = db.sqlite
       .prepare(
         `SELECT id, claimed_first, item_a, item_b FROM part_overlaps
-       WHERE state = 'sequenced' AND link_id IS NULL${itemId ? ' AND (item_a = ? OR item_b = ?)' : ''}`,
+       WHERE state <> 'resolved' AND state = 'sequenced' AND link_id IS NULL
+         AND json_extract(evidence, '$.internal_wait') = 1${itemId ? ' AND (item_a = ? OR item_b = ?)' : ''}`,
       )
       .all(...(itemId ? [itemId, itemId] : [])) as {
       id: string;

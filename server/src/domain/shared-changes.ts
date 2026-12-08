@@ -391,6 +391,16 @@ function sequenced(db: Db, a: string, b: string): boolean {
     .get(a, b, b, a);
 }
 
+/** Only new, explicit linkless global sequences have an internal wait. */
+function internalSequence(row: Record<string, unknown> | undefined): boolean {
+  return !!(
+    row?.state === 'sequenced' &&
+    row.link_id === null &&
+    row.evidence &&
+    (JSON.parse(row.evidence as string) as { internal_wait?: boolean }).internal_wait
+  );
+}
+
 /** Cross-epic/project waits live in part_overlaps, never a forbidden ticket link. */
 function canLinkPair(db: Db, a: string, b: string): boolean {
   const rows = db.sqlite
@@ -452,6 +462,7 @@ export function overlapsFor(
   for (const other of peers.values()) {
     const live = liveOverlapRow(db, itemId, other.id);
     if (live?.decided_by === 'owner') continue;
+    if (internalSequence(live) && live?.claimed_first === itemId) continue;
     const ours = live?.decided_by === 'docket' && live.state === 'sequenced';
     if (sequenced(db, itemId, other.id) && !(docketLinks && ours)) continue;
     const c = classifyPair(itemId, mine, other.id, policyChanges(db, other.id), mode);
@@ -982,8 +993,9 @@ function applyOutcome(
     live?.state === 'open'
       ? [...new Set([...parseList(live.parts as string), ...c.parts])].sort()
       : [...c.parts].sort();
-  const evidence: OverlapEvidence = {
+  const evidence: OverlapEvidence & { internal_wait?: boolean } = {
     ...c.evidence,
+    ...(outcome === 'sequence' && !canLinkPair(w.db, first, other) ? { internal_wait: true } : {}),
     text_conflict: live?.evidence
       ? (JSON.parse(live.evidence as string) as OverlapEvidence).text_conflict
       : [],
@@ -2093,6 +2105,21 @@ function contextShared(r: ReadContext, id: string): ContextShared {
       target.kind === 'file' &&
       targetPaths(target).some((path) => /(?:^|\/)migrations\/[^/]+\.sql$/.test(path)),
   );
+  const migrationTests = Object.fromEntries(
+    item.project_key === 'DKT'
+      ? migrations.flatMap((target) => {
+          const path = targetPaths(target).find((candidate) =>
+            /^server\/src\/db\/migrations\/\d+_[^/]+\.sql$/.test(candidate),
+          );
+          if (!path) return [];
+          const tag = path.match(/\/\d+_([^/]+)\.sql$/)?.[1];
+          const fixture = tag
+            ? `file:server/tests/unit/migration-${tag.replaceAll('_', '-')}.test.ts`
+            : null;
+          return fixture && byKey.has(fixture) ? [[target.key, fixture]] : [];
+        })
+      : [],
+  );
   const packet = db.sqlite
     .prepare('SELECT changed_files FROM packets WHERE item_id = ? ORDER BY created_at DESC LIMIT 1')
     .get(item.id) as { changed_files: string | null } | undefined;
@@ -2101,6 +2128,7 @@ function contextShared(r: ReadContext, id: string): ContextShared {
       ? evaluateKnockOns({
           declared,
           registeredMigrationParts: migrations.map((target) => target.key),
+          migrationTests,
           filesKnown: packet?.changed_files != null,
           isDeclared: (required) => {
             const target = byKey.get(required);
@@ -2404,6 +2432,11 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
           : null;
         set.state = 'sequenced';
         set.link_id = link?.link_id ?? null;
+        if (!link)
+          set.evidence = {
+            ...(row.evidence ? JSON.parse(row.evidence as string) : {}),
+            internal_wait: true,
+          };
         summary = `You chose to run ${first} and ${other} one after the other: ${other} waits until ${first} is merged`;
       } else {
         set.state = 'compatible';
@@ -2470,6 +2503,14 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
       const inverse = w.update('part_overlaps', row.id as string, {
         state: input.decision === 'order' ? 'sequenced' : 'compatible',
         link_id: linkId,
+        ...(input.decision === 'order' && !linkId
+          ? {
+              evidence: {
+                ...(row.evidence ? JSON.parse(row.evidence as string) : {}),
+                internal_wait: true,
+              },
+            }
+          : {}),
         decided_by: 'owner',
         decided_at: w.now,
       });

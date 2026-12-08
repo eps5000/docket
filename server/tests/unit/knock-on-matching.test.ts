@@ -120,4 +120,57 @@ describe('DKT-309 review path evidence', () => {
       unmatched: ['unregistered.txt'],
     });
   });
+
+  it('prefers exact registered file keys over long unrelated paths in a grouped part', () => {
+    const compact = 'shared/src/compact.ts';
+    const ci = '.github/workflows/ci.yml';
+    const snapshot = 'server/tests/contract/__snapshots__/tool-results.json';
+    const registry = [
+      { key: `file:${compact}`, kind: 'file' as const, paths: [compact], project: 'DKT' },
+      { key: `file:${ci}`, kind: 'file' as const, paths: [ci], project: 'DKT' },
+      {
+        key: 'file:dkt292-s2-16',
+        kind: 'file' as const,
+        paths: [compact, snapshot, 'server/tests/integration/an-unrelated-very-long-name.test.ts'],
+        project: 'DKT',
+      },
+      {
+        key: 'file:dkt-owner-grants-contract-compat',
+        kind: 'file' as const,
+        paths: [snapshot],
+        project: 'DKT',
+      },
+      { key: 'file:dkt-smoke-ci', kind: 'file' as const, paths: [ci], project: 'DKT' },
+    ];
+    const found = matchChangedFiles([compact, ci, snapshot], registry, []);
+    expect(found.parts).toEqual(
+      [
+        `file:${ci}`,
+        'file:dkt-owner-grants-contract-compat',
+        'file:dkt292-s2-16',
+        `file:${compact}`,
+      ].sort(),
+    );
+    expect(found.files).toEqual([compact, ci, snapshot]);
+    expect(found.ambiguous).toEqual([]);
+  });
+
+  it('keeps a legacy file alias in another project separate from a global document section', () => {
+    expect(
+      targetsOverlap(
+        {
+          key: 'file:docs/BUILD_SPEC.md',
+          kind: 'file',
+          paths: ['docs/BUILD_SPEC.md'],
+          project: 'ALT',
+        },
+        {
+          key: 'doc:global/docs/BUILD_SPEC.md#5.21',
+          kind: 'doc',
+          paths: ['docs/BUILD_SPEC.md'],
+          project: 'DKT',
+        },
+      ),
+    ).toBe(false);
+  });
 });
