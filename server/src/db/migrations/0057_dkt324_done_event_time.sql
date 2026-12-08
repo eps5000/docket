@@ -15,7 +15,7 @@ SET `closed_at` = (
       AND json_extract(e.`data`, '$.status.new') = 'done'
     ORDER BY e.`seq` DESC LIMIT 1
   ))
-WHERE `status` = 'done' AND `closed_at` IS NULL
+WHERE `status` IN ('done') AND `closed_at` IS NULL
   AND EXISTS (
     SELECT 1 FROM `events` e
     WHERE e.`item_id` = `items`.`id` AND e.`type` = 'item.status_changed'
