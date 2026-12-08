@@ -509,6 +509,18 @@
   }
 }
 
+/* DKT-302: at 700px and below the header wraps instead of spilling sideways (the Roadmap stacks to 375px). */
+@media (max-width: 700px) {
+  .tl header.top {
+    flex-wrap: wrap;
+  }
+  .tl .search {
+    width: auto;
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+}
+
 /* ---------- Unlock ---------- */
 .tl .unlock {
   min-height: 100vh;

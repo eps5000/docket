@@ -60,6 +60,8 @@ export const SCREENS = [
   ['Overview list', '/overview/in_flight'],
   // Decision 48: the daily brief.
   ['Daily brief', '/brief'],
+  // DKT-302: the global roadmap order (read-only here: the sweep moves nothing).
+  ['Roadmap', '/roadmap'],
   ['Work board', '/work'],
   ['Work list', '/work?layout=list'],
   ['Work map', '/work?layout=map'],

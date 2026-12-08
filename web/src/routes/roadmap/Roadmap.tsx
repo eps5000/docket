@@ -275,21 +275,28 @@ export function Roadmap() {
   } | null>(null);
   const [pickerNotice, setPickerNotice] = useState<string | null>(null);
   const focusNext = useRef<{ id: string; control: FocusControl } | null>(null);
+  const [focusTick, setFocusTick] = useState(0);
+  /** Ask for focus on a row's control once the order on screen has settled. */
+  const wantFocus = useCallback((id: string, control: FocusControl) => {
+    focusNext.current = { id, control };
+    setFocusTick((t) => t + 1);
+  }, []);
 
   const revision = ranked.data?.read.revision;
   const rows = useMemo(() => ranked.data?.read.ranked.rows ?? [], [ranked.data]);
   const visibleIds = useMemo(() => rows.map((r) => r.id), [rows]);
 
   // Keep focus on the moved row (or the row a refused move named) once it is on screen.
+  const settling = ranked.isFetching;
   useEffect(() => {
     const want = focusNext.current;
-    if (!want || picker) return;
+    if (!want || picker || settling) return;
     const row = document.querySelector<HTMLElement>(`[data-roadmap-row="${want.id}"]`);
     if (!row) return;
     const control = row.querySelector<HTMLElement>(`[data-control="${want.control}"]`);
     (control ?? row).focus();
     focusNext.current = null;
-  }, [ranked.data, picker]);
+  }, [ranked.data, settling, picker, focusTick]);
 
   const refresh = useCallback(async () => {
     forgetCursors();
@@ -307,11 +314,11 @@ export function Roadmap() {
         setLive(`Undone. ${req.epic_id} is back in the candidates.`);
       } else {
         setOffset('ranked', offsetFor(before, req.epic_id, project, size));
-        focusNext.current = { id: req.epic_id, control: req.focus };
+        wantFocus(req.epic_id, req.focus);
         setLive(`Undone. ${req.epic_id} is back at global position ${req.fromRank}.`);
       }
     },
-    [project, queryClient, setOffset, size],
+    [project, queryClient, setOffset, size, wantFocus],
   );
 
   const runMove = useCallback(
@@ -334,7 +341,7 @@ export function Roadmap() {
           const text = unchangedText(result.epic_id, result.rank);
           setLive(text);
           toasts.show(text);
-          focusNext.current = { id: req.epic_id, control: req.focus };
+          wantFocus(req.epic_id, req.focus);
           return 'done';
         }
         const text =
@@ -347,7 +354,7 @@ export function Roadmap() {
             : text;
         forgetCursors();
         setOffset('ranked', offsetFor(result.order, result.epic_id, project, size));
-        focusNext.current = { id: result.epic_id, control: req.focus };
+        wantFocus(result.epic_id, req.focus);
         setLive(text);
         toasts.show(warned, result.mutation_id ? { onUndo: () => void undo(result, req) } : {});
         await queryClient.invalidateQueries({ queryKey: roadmapKey });
@@ -362,14 +369,14 @@ export function Roadmap() {
             : 'The move failed. Try again.';
         setNotice(message);
         setLive(message);
-        focusNext.current = { id: req.epic_id, control: req.focus };
+        wantFocus(req.epic_id, req.focus);
         await refresh();
         return conflict ? 'conflict' : 'failed';
       } finally {
         setBusy(false);
       }
     },
-    [busy, project, queryClient, refresh, revision, setOffset, size, undo],
+    [busy, project, queryClient, refresh, revision, setOffset, size, undo, wantFocus],
   );
 
   /**
@@ -389,7 +396,7 @@ export function Roadmap() {
         } catch {
           setNotice(ROADMAP_COPY.conflict);
           setLive(ROADMAP_COPY.conflict);
-          focusNext.current = { id: row.id, control: dir };
+          wantFocus(row.id, dir);
           await refresh();
           return;
         }
@@ -403,7 +410,7 @@ export function Roadmap() {
         fromRank: row.rank,
       });
     },
-    [project, refresh, runMove],
+    [project, refresh, runMove, wantFocus],
   );
 
   const pointer = useRoadmapPointer({
