@@ -105,6 +105,18 @@ function HistoricalPlanning({ data, planning }: { data: ItemDetailResponse; plan
               <li key={step.key} data-planning-step={step.key} data-step-state="done">
                 <span className="src">Done:</span> <b>{step.title}</b>
                 <span className="src"> · {step.reason ?? step.evidence}</span>
+                {step.key === 'verification' && planning.readiness?.result === 'pass' && (
+                  <details>
+                    <summary>Ticket versions ({planning.readiness.tickets.length})</summary>
+                    <ul>
+                      {planning.readiness.tickets.map((ticket) => (
+                        <li key={ticket.id}>
+                          {ticket.id} v{ticket.version}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
               </li>
             ))}
           </ol>
