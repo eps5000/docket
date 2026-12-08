@@ -128,7 +128,7 @@ export function openEpicProducers(db: Db, project: string): EpicProducer[] {
  * The newest sign of life of a recorded producer: its record, a labelled
  * event in the project under its name, or a signal from a run of its session.
  */
-function lastSeen(db: Db, epic: ProducerColumns, now: string): string {
+function lastSeen(db: Db, epic: ProducerColumns, now: string, windowMs = producerGraceMs): string {
   const name = normaliseLabel(epic.producer!);
   let seen = epic.producer_at ?? '';
   const event = db.sqlite
@@ -138,7 +138,7 @@ function lastSeen(db: Db, epic: ProducerColumns, now: string): string {
     )
     .get(epic.project_key, name) as { at: string | null };
   if (event.at && event.at > seen) seen = event.at;
-  const since = new Date(ms(now) - producerGraceMs).toISOString();
+  const since = new Date(ms(now) - windowMs).toISOString();
   const runs = db.sqlite
     .prepare(
       `SELECT r.label, r.session_id, r.last_signal_at FROM runs r JOIN items i ON i.id = r.item_id
@@ -169,6 +169,7 @@ export function producerPresence(
   db: Db,
   epicId: string,
   now: string,
+  windowMs = producerGraceMs,
 ): { name: string; source: ProducerSource; last_seen: string | null } | null {
   const p = epicProducer(db, epicId);
   if (!p) return null;
@@ -187,6 +188,7 @@ export function producerPresence(
       producer_session: p.session,
     },
     now,
+    windowMs,
   );
   return { name: p.name, source: p.source, last_seen: seen || null };
 }
