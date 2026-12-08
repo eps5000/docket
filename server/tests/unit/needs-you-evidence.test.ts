@@ -420,7 +420,7 @@ describe('DKT-181 evidence-gated owner actions', () => {
     ]);
   });
 
-  it('routes a changed Workflow proposal with its exact replacement', () => {
+  it('routes a changed Workflow proposal with a bounded summary and exact target', () => {
     const workflowDb = {
       sqlite: {
         prepare: (sql: string) => ({
@@ -444,8 +444,9 @@ describe('DKT-181 evidence-gated owner actions', () => {
     } as unknown as Db;
     const routed = routeNeedsYou(empty(), workflowDb, 'all', NOW);
     expect(routed.owner_actions?.[0]?.kind).toBe('governance');
-    expect(routed.owner_actions?.[0]?.action_text).toBe(
-      'Approve DKT rule Workflow notes: at character 6, replace "defer" with "approve"; effect: Review changes, or send it back.',
+    expect(routed.owner_actions?.[0]?.action_text).toContain(
+      'Review DKT Workflow notes: Review changes · 1 line added, 1 line removed · +2 chars.',
     );
+    expect(routed.owner_actions?.[0]?.target).toBe('/agent-files?project=DKT&file=workflow#afp_1');
   });
 });

@@ -113,7 +113,7 @@ function waitingText(on: WaitingOn): string | null {
 }
 
 /** What waits on the owner, as one list: packets and questions first. */
-function ownerRows(view: NeedsYouResponse, now: string): Digest['owner']['rows'] {
+export function ownerRows(view: NeedsYouResponse, now: string): Digest['owner']['rows'] {
   if (view.owner_actions)
     return view.owner_actions.map((x) => ({
       kind: x.kind,

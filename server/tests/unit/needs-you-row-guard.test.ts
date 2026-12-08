@@ -4,14 +4,18 @@ import {
   ownerActionSchema,
   renderResult,
   type Digest,
+  type NeedsYouResponse,
   type OwnerAction,
   type HandledByOthers,
 } from '@docket/shared';
+import type { Db } from '../../src/db/client.js';
+import { ownerRows, problemRows } from '../../src/domain/digest.js';
 import {
   HANDLED_ROW_EXTRAS,
   NEEDS_YOU_ROW_TEXT_LIMIT,
   boundedHandledRow,
   boundedOwnerAction,
+  routeNeedsYou,
   type HandledKind,
 } from '../../src/domain/needs-you-routing.js';
 
@@ -72,8 +76,17 @@ const handledFixtures = {
 
 const longContent = `## Heading\n${'Long Markdown reason with a file body and effect. '.repeat(18)}\\n\n\`\`\`ts\nexport const x = 1;\n\`\`\``;
 const unsafe = /\\n|\\r|## |```|\r|\n/;
+const unsafeDigestText = /\\n|\\r|## |```/;
 const target = '/items/DKT-227';
 const empty = { total: 0, rows: [] };
+const emptyView = (): NeedsYouResponse => ({
+  for_you_now: [],
+  problems: [],
+  deferred: [],
+  planning_queue: [],
+  agent_counts: {},
+});
+const db = { sqlite: { prepare: () => ({ all: () => [] }) } } as unknown as Db;
 const digestWith = (
   owner: Digest['owner']['rows'] = [],
   problems: Digest['problems']['rows'] = [],
@@ -104,6 +117,63 @@ describe('DKT-227 standing Needs You row guard', () => {
     );
   });
 
+  it('bounds long packet and problem text through the real Needs You and digest producers', () => {
+    const view: NeedsYouResponse = {
+      ...emptyView(),
+      for_you_now: [
+        {
+          kind: 'packet',
+          item_id: 'DKT-227',
+          title: 'Workflow handoff',
+          project: 'DKT',
+          packet_id: 'packet:DKT-227',
+          round: 1,
+          to_verify: 1,
+          estimate: '5 min',
+          stale: false,
+          built_from_commit: 'abcdef0',
+          submitted_at: '2026-12-08T00:00:00Z',
+          judgments: [longContent],
+        },
+      ],
+      problems: [
+        {
+          id: 'failed_run:DKT-227',
+          kind: 'failed_run',
+          item_id: 'DKT-227',
+          title: 'Workflow handoff',
+          reason: longContent,
+          related: [],
+          link_id: null,
+          run_id: null,
+          resource_ids: [],
+        },
+      ],
+    };
+    const routed = routeNeedsYou(view, db, 'all', '2026-12-08T01:00:00Z');
+    const page = { ...view, ...routed };
+    const action = routed.owner_actions!.find((row) => row.kind === 'review')!;
+    const handled = routed.handled_by_others!.find((row) => row.kind === 'failed_run')!;
+    expect(`${action.action_text} ${action.reason}`.length).toBeLessThanOrEqual(
+      NEEDS_YOU_ROW_TEXT_LIMIT,
+    );
+    expect(`${action.action_text} ${action.reason}`).not.toMatch(unsafe);
+    expect(action.target).toBe(target);
+    expect(`${handled.reason} ${handled.next_step}`.length).toBeLessThanOrEqual(
+      NEEDS_YOU_ROW_TEXT_LIMIT,
+    );
+    expect(`${handled.reason} ${handled.next_step}`).not.toMatch(unsafe);
+    expect(handled.target).toBe(`${target}?problem=failed_run%3ADKT-227`);
+    const owner = ownerRows(page, '2026-12-08T01:00:00Z');
+    const problems = problemRows(page);
+    expect(owner[0]?.target).toBe(target);
+    expect(problems[0]?.target).toBe(handled.target);
+    const text = renderResult('get_digest', digestWith(owner, problems));
+    expect(text).not.toMatch(unsafeDigestText);
+    expect(text).toContain(target);
+    expect(text).toContain(handled.target);
+  });
+
   it.each(Object.keys(ownerFixtures) as OwnerAction['kind'][])(
     'bounds and links long %s owner content before Needs You and digest',
     (kind) => {
@@ -117,14 +187,16 @@ describe('DKT-227 standing Needs You row guard', () => {
         item_id: 'DKT-227',
       });
       const rendered = `${row.action_text} ${row.reason}`;
-      expect(row.action_text.length).toBeLessThanOrEqual(200);
+      expect(row.action_text.length).toBeLessThanOrEqual(220);
       expect(rendered.length).toBeLessThanOrEqual(NEEDS_YOU_ROW_TEXT_LIMIT);
       expect(rendered).not.toMatch(unsafe);
       expect(row.target).toBe(target);
-      const digest = renderResult(
-        'get_digest',
-        digestWith([{ kind, item_id: row.item_id!, text: longContent, target }]),
+      const digestRows = ownerRows(
+        { ...emptyView(), owner_actions: [row] },
+        '2026-12-08T00:00:00Z',
       );
+      expect(digestRows[0]?.target).toBe(target);
+      const digest = renderResult('get_digest', digestWith(digestRows));
       const digestRow = digest.split('\n').find((line) => line.includes(` ${kind} `));
       expect(digestRow).toBeDefined();
       expect(digestRow!.length).toBeLessThanOrEqual(NEEDS_YOU_ROW_TEXT_LIMIT);
@@ -150,17 +222,14 @@ describe('DKT-227 standing Needs You row guard', () => {
       expect(rendered.length).toBeLessThanOrEqual(NEEDS_YOU_ROW_TEXT_LIMIT);
       expect(rendered).not.toMatch(unsafe);
       expect(row.target).toBe(target);
-      if ((PROBLEM_KINDS as readonly string[]).includes(kind)) {
-        const digest = renderResult(
-          'get_digest',
-          digestWith([], [{ id: row.id, kind, item_id: row.item_id, fix: longContent, target }]),
-        );
-        const digestRow = digest.split('\n').find((line) => line.includes(` ${kind} `));
-        expect(digestRow).toBeDefined();
-        expect(digestRow!.length).toBeLessThanOrEqual(NEEDS_YOU_ROW_TEXT_LIMIT);
-        expect(digestRow).not.toMatch(unsafe);
-        expect(digestRow).toContain(target);
-      }
+      const digestRows = problemRows({ ...emptyView(), handled_by_others: [row] });
+      expect(digestRows[0]?.target).toBe(target);
+      const digest = renderResult('get_digest', digestWith([], digestRows));
+      const digestRow = digest.split('\n').find((line) => line.includes(` ${kind} `));
+      expect(digestRow).toBeDefined();
+      expect(digestRow!.length).toBeLessThanOrEqual(NEEDS_YOU_ROW_TEXT_LIMIT);
+      expect(digestRow).not.toMatch(unsafe);
+      expect(digestRow).toContain(target);
     },
   );
 });

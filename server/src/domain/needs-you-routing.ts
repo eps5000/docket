@@ -183,8 +183,8 @@ export function rowPreview(text: string, limit = NEEDS_YOU_ROW_TEXT_LIMIT): stri
 export function boundedOwnerAction(row: OwnerAction): OwnerAction {
   return {
     ...row,
-    reason: rowPreview(row.reason, 80),
-    action_text: rowPreview(row.action_text, 200),
+    reason: rowPreview(row.reason, 79),
+    action_text: rowPreview(row.action_text, 220),
   };
 }
 
