@@ -738,6 +738,8 @@ export function createDigestService(deps: ServiceDeps): DigestService {
         ...(planning.length > 0
           ? { planning_requested: section(planning, DIGEST_CAPS.planning_requested) }
           : {}),
+        // DKT-301: the same suggestion Needs You carries for this scope, or an explicit none.
+        next_to_start: view.next_to_start ?? null,
         workflow_state: {
           total: uniqueVisible.length,
           rows: uniqueVisible.map((id) => ({

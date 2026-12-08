@@ -31,6 +31,7 @@ import {
 } from '../mcp/types.js';
 import { input, jsonResponse, noInput, scopeSchema } from './common.js';
 import { onboardingSessionSchema } from './onboarding.js';
+import { nextToStartSchema } from './roadmap-read.js';
 import { WORK_CHECKS, WORK_QUICK, WORK_SHOWS, WORK_TYPES } from '../work-filter.js';
 import { itemWaitSchema } from '../wait-kind.js';
 import { epicReadinessSchema } from '../epic-readiness.js';
@@ -364,6 +365,12 @@ export const needsYouResponse = jsonResponse({
    * *Back to Planning* and *Cancel*, until the owner acknowledges them.
    */
   self_readied: z.array(selfReadiedRowSchema).optional(),
+  /**
+   * DKT-301 (DKT-292 S2; BUILD_SPEC §5.65; optional so older servers still parse): the
+   * advisory next epic to start in this scope, or null for an explicit none. Never an
+   * owner action: no row in owner_actions, no part of any count, no badge.
+   */
+  next_to_start: nextToStartSchema.nullable().optional(),
 });
 export type NeedsYouResponse = z.infer<typeof needsYouResponse>;
 

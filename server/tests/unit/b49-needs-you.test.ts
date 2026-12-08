@@ -3,7 +3,12 @@
  * §5.22): the six Problem shapes from the Gameflow pilot, routing to agents
  * first, *Keep for later* and *Safe to discard*, and the badge invariant.
  */
-import { needsYouCount, type NeedsYouResponse, type Problem } from '@docket/shared';
+import {
+  needsYouCount,
+  ownerNeedsYouCount,
+  type NeedsYouResponse,
+  type Problem,
+} from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { applyUndo } from '../../src/domain/undo.js';
 import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
@@ -327,5 +332,80 @@ describe('the badge equals what the owner can act on (invariant)', () => {
     expect(needsYouCount(empty)).toBe(0);
     // Deferred and Planning are lists to read, not actions waiting on the owner.
     expect(needsYouCount({ ...empty, agent_problems: view().problems })).toBe(0);
+  });
+});
+
+describe('the advisory next to start is never an owner action (DKT-301, FR-005)', () => {
+  const boot = () => d.services.views.bootstrap(d.read());
+  const epic = (id: string, producer?: string) =>
+    d.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'fixture.import', args: { id } },
+      (w) => {
+        const inverse = w.insert('items', {
+          id,
+          project_key: 'RCP',
+          type: 'Epic',
+          title: `Epic ${id}`,
+          description_md: '',
+          outcome_md: '',
+          status: 'planning',
+          priority: 2,
+          imported: true,
+          version: 1,
+          type_info: { planning_request: { at: d.clock.now().toISOString() } },
+          ...(producer ? { producer, producer_at: d.clock.now().toISOString() } : {}),
+        });
+        w.event({
+          type: 'item.created',
+          item_id: id,
+          project_key: 'RCP',
+          summary: `${id} imported`,
+          inverse: [inverse],
+        });
+      },
+    );
+  /** Every id an owner row points at. */
+  const ownerIds = (v: NeedsYouResponse) => [
+    ...(v.owner_actions ?? []).flatMap((a) => [a.id, a.item_id, ...a.sources]),
+    ...v.for_you_now.map((r) => r.item_id),
+  ];
+
+  it('is an explicit none when no committed epic needs a producer', () => {
+    expect(view('RCP').next_to_start ?? null).toBeNull();
+    expect('next_to_start' in view('RCP')).toBe(true);
+  });
+
+  it('adds no owner action, count or sidebar badge, and no row names it', () => {
+    const rowsBefore = view('all').owner_actions?.length ?? 0;
+    const badgeBefore = { for_you: boot().counts.for_you, problems: boot().counts.problems };
+    epic('RCP-9001', 'rcp-producer'); // ranked, but already produced: no suggestion
+    const quiet = view('all');
+    expect(quiet.next_to_start ?? null).toBeNull();
+    const quietOwner = ownerNeedsYouCount(quiet);
+    const quietAll = needsYouCount(quiet);
+    epic('RCP-9002'); // ranked, planning, producer next: the suggestion
+    const advised = view('all');
+    expect(advised.next_to_start).toMatchObject({ id: 'RCP-9002', reason: 'needs a producer' });
+    expect(advised.next_to_start!.rank).toBeGreaterThan(0);
+    // The suggestion changes none of the owner's counts or rows.
+    expect(ownerNeedsYouCount(advised)).toBe(quietOwner);
+    expect(needsYouCount(advised)).toBe(quietAll);
+    expect(advised.owner_actions?.length ?? 0).toBe(quiet.owner_actions?.length ?? 0);
+    expect(rowsBefore).toBe(quiet.owner_actions?.length ?? 0);
+    expect(ownerIds(advised)).not.toContain('RCP-9002');
+    // The sidebar badge is for_you + problems; the planning count may rise with new epics.
+    expect({ for_you: boot().counts.for_you, problems: boot().counts.problems }).toEqual(
+      badgeBefore,
+    );
+    // Dropping the field leaves the count unchanged: the count never read it.
+    const without: NeedsYouResponse = { ...advised, next_to_start: undefined };
+    expect(needsYouCount(without)).toBe(needsYouCount(advised));
+    expect(ownerNeedsYouCount(without)).toBe(ownerNeedsYouCount(advised));
+  });
+
+  it('is scoped like the view: another project does not see it', () => {
+    epic('RCP-9003');
+    expect(view('RCP').next_to_start).toMatchObject({ id: 'RCP-9003' });
+    expect(view('DOC').next_to_start ?? null).toBeNull();
   });
 });

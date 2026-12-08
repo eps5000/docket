@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import {
+  NEXT_TO_START_NONE,
   needsYouCount,
   ownerNeedsYouCount,
   OVERVIEW_WINDOWS,
@@ -143,6 +144,9 @@ export function Overview() {
         needs={needs.data}
         window={metrics.data?.window ?? window}
       />
+      {needs.data?.next_to_start !== undefined && (
+        <NextToStartRow next={needs.data.next_to_start} />
+      )}
       {metrics.isError && !metrics.data && (
         <p className="src ov-metrics-error" role="status">
           Couldn’t load the numbers.{' '}
@@ -194,6 +198,27 @@ export function Overview() {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * DKT-301 (UI_SPEC §6.1): the roadmap's one advisory suggestion. A quiet line, not a
+ * card: it is not an owner action, so it has no count, badge or red styling, and it
+ * says "none" outright when no committed epic needs a producer. Nothing is dispatched.
+ */
+function NextToStartRow({ next }: { next: NeedsYouResponse['next_to_start'] }) {
+  return (
+    <p className="src ov-advice" data-roadmap-advice={next ? 'suggestion' : 'none'}>
+      <span className="ov-advice-label">Next to start</span>
+      {next ? (
+        <>
+          <Link to={paths.item(next.id)}>{next.id}</Link>
+          {` · rank ${next.rank} · ${next.reason}`}
+        </>
+      ) : (
+        <>None. {NEXT_TO_START_NONE}</>
+      )}
+    </p>
   );
 }
 

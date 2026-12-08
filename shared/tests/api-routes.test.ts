@@ -11,6 +11,8 @@ import {
   ROUTE_IDS,
   agentFileParams,
   roadmapMutationResult,
+  roadmapQuery,
+  roadmapResponse,
   roadmapPromoteBody,
   roadmapReorderBody,
   approveProposalBody,
@@ -90,6 +92,8 @@ const EXPECTED = [
   // DKT-303: the owner's roadmap gestures.
   'POST /api/roadmap/reorder',
   'POST /api/roadmap/promote',
+  // DKT-301: the bounded ranked/candidate read and next to start.
+  'GET /api/roadmap',
   'DELETE /api/items/:id/status-pin',
   'POST /api/items/:id/work',
   'DELETE /api/items/:id/work/:stepId',
@@ -258,7 +262,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(171);
+    expect(labels).toHaveLength(172);
   });
 
   it('puts each route in a known group, and every group has a route', () => {
@@ -735,5 +739,39 @@ describe('roadmap gesture bodies (DKT-303)', () => {
     expect(
       roadmapMutationResult.safeParse({ ...order, mutation_id: 'mut_1', unchanged: true }).success,
     ).toBe(false);
+  });
+});
+
+describe('roadmap read (DKT-301)', () => {
+  const parse = (q: object) => roadmapQuery.safeParse(q);
+
+  it('is a strict read route with defaults and bounded limits', () => {
+    expect(API_ROUTES['roadmap.get']).toMatchObject({ method: 'GET', path: '/api/roadmap' });
+    expect(parse({})).toMatchObject({
+      success: true,
+      data: { project: 'all', limit: 20, candidate_limit: 20 },
+    });
+    expect(parse({ project: 'GF', limit: '1', candidate_limit: '2' })).toMatchObject({
+      success: true,
+      data: { project: 'GF', limit: 1, candidate_limit: 2 },
+    });
+    expect(parse({ limit: '0' }).success).toBe(false);
+    expect(parse({ limit: '101' }).success).toBe(false);
+    expect(parse({ candidate_limit: '0' }).success).toBe(false);
+    expect(parse({ rank: '1' }).success).toBe(false);
+    expect(parse({ cursor: '' }).success).toBe(false);
+  });
+
+  it('answers a typed page of two independent lists and one suggestion', () => {
+    const page = { total: 0, rows: [], next_cursor: null };
+    const res = { revision: 1, project: 'all', ranked: page, candidates: page };
+    expect(roadmapResponse.safeParse({ ...res, next_to_start: null }).success).toBe(true);
+    expect(
+      roadmapResponse.safeParse({
+        ...res,
+        next_to_start: { id: 'DKT-3', rank: 5, reason: 'needs a producer' },
+      }).success,
+    ).toBe(true);
+    expect(roadmapResponse.safeParse(res).success).toBe(false);
   });
 });

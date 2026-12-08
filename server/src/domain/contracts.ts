@@ -90,6 +90,7 @@ import {
   type JiraImport,
   type LabelPageResponse,
   type NeedsYouResponse,
+  type RoadmapRead,
   type BriefResponse,
   type OverviewItemsResponse,
   type InstallOverviewResponse,
@@ -1014,6 +1015,8 @@ export interface ViewsService {
     input: RouteQuery<'needsYou.get'>,
     options?: { workflowStates?: boolean },
   ): NeedsYouResponse;
+  /** DKT-301 (BUILD_SPEC §5.65): the bounded ranked and candidate roadmap pages and `next_to_start` (roadmap-read.ts). */
+  roadmap(r: ReadContext, input: RouteQuery<'roadmap.get'>): RoadmapRead;
   /** Focused use of Needs You's owner-action router for a run item and its epic. */
   ownerActionsForItems(
     r: ReadContext,

@@ -73,6 +73,21 @@
 .tl .ov-metrics-error {
   margin: 0 0 12px;
 }
+/* DKT-301: the roadmap suggestion is advice, not an owner action: ink-2 text on the page, no badge, no alert colour. */
+.tl .ov-advice {
+  margin: 0 0 12px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.tl .ov-advice-label {
+  margin-right: 8px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.tl .ov-advice a {
+  color: var(--ink);
+  text-decoration: underline;
+}
 .tl .ov-main {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);

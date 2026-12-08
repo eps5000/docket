@@ -258,6 +258,8 @@ const B2_ROUTES: readonly RouteId[] = [
   // DKT-303: the owner's roadmap gestures (content in server/tests/contract/roadmap-write.test.ts).
   'roadmap.reorder',
   'roadmap.promote',
+  // DKT-301: the ranked read (content in server/tests/contract/roadmap-read.test.ts).
+  'roadmap.get',
 ];
 
 interface Req {
@@ -425,6 +427,7 @@ const VALID: Record<RouteId, Req> = {
   'items.planningWithdraw': { params: { id: 'RCP-2' }, body: { expected_version: 1 } },
   'roadmap.reorder': { body: { expected_revision: 999999, epic_id: 'RCP-2', before_id: 'RCP-1' } },
   'roadmap.promote': { body: { expected_revision: 999999, epic_id: 'RCP-2' } },
+  'roadmap.get': { query: { project: 'RCP', limit: '5', candidate_limit: '5' } },
   'labels.get': { params: { project: 'RCP', name: 'ui-refresh' } },
   'labels.moveToReady': { params: { project: 'RCP', name: 'ui-refresh' }, body: {} },
   'documents.content': { params: { versionId: 'dv_1' } },
