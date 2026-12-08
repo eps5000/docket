@@ -176,6 +176,33 @@ const budgetPilot = z
   .refine((p) => p.successful_ref !== p.stopped_ref);
 type PilotKind = 'model_escalation_pilot' | 'model_pilot_pairing' | 'budget_calibration_pilot';
 
+/** Split chains are item-indexed; uncertain or excessive ancestry cannot grant a pilot tier. */
+function hasBudgetStopInSplitAncestry(db: Db, sourceId: string): boolean {
+  const read = db.sqlite.prepare(
+    `SELECT i.split_from,
+       EXISTS (
+         SELECT 1 FROM events e
+         JOIN runs r ON r.id = json_extract(e.data, '$.run_id')
+         WHERE e.item_id = i.id AND e.type = 'run.ended' AND e.actor_kind = 'system'
+           AND (e.summary LIKE 'Lead run finished: Budget stop:%'
+             OR e.summary LIKE 'Child run % finished: Budget stop:%')
+           AND r.item_id = i.id
+       ) AS budget_stopped
+     FROM items i WHERE i.id = ?`,
+  );
+  const seen = new Set<string>();
+  let itemId: string | null = sourceId;
+  for (let depth = 0; itemId !== null && depth < 32; depth++) {
+    if (seen.has(itemId)) return true;
+    seen.add(itemId);
+    const row = read.get(itemId) as
+      { split_from: string | null; budget_stopped: number } | undefined;
+    if (!row || row.budget_stopped === 1) return true;
+    itemId = row.split_from;
+  }
+  return itemId !== null;
+}
+
 /** A typed pilot record for this task class, with source-run provenance for agents. */
 export function taskDecisionRecorded(
   db: Db,
@@ -226,9 +253,9 @@ export function taskDecisionRecorded(
       return parsed.success && parsed.data.task_class === taskClass;
     }
     if (kind === 'model_pilot_pairing') {
-      // The pairing content immutably names its pilot ticket. A split replacement
-      // needs the measured result even if someone pairs that new ticket afterward.
-      if (row.split_from !== null) return false;
+      // The system-authored stop event, not agent-writable run.external, governs
+      // every ancestor of a replacement. Unknown ancestry refuses the pairing.
+      if (row.split_from !== null && hasBudgetStopInSplitAncestry(db, row.split_from)) return false;
       const parsed = modelPairing.safeParse(value);
       return (
         parsed.success &&
