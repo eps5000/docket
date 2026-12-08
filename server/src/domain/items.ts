@@ -816,6 +816,25 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
     ownerPatch(w, input) {
       const before = requireItem(w.db, input.id);
       if (before.version !== input.expected_version) staleEdit(w, before, input);
+      if (input.status === 'done') {
+        if (before.type !== 'Bug')
+          throw new ToolError(
+            'validation',
+            'Only a Bug can close through the item-page status move.',
+          );
+        const extra = Object.keys(input).filter(
+          (key) => !['id', 'expected_version', 'status', 'override_reason'].includes(key),
+        );
+        if (extra.length)
+          throw new ToolError('validation', 'Close the Bug separately from other item edits.');
+        deps.services().items.setStatus(w, {
+          id: before.id,
+          status: 'done',
+          expected_version: input.expected_version,
+          override_reason: input.override_reason,
+        });
+        return itemText(w, before.id);
+      }
       // DKT-60 FR-112 (contract DKT-63): the owner's set or clear is DKT-68's (epic-producer.ts).
       if (input.producer !== undefined)
         setEpicProducer(w, { id: input.id, producer: input.producer });

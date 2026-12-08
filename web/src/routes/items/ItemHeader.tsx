@@ -62,8 +62,15 @@ function ClosedProvenance({ item }: { item: ItemDetailResponse['item'] }) {
  */
 export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse }) {
   const prioId = useId();
+  const overrideId = useId();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
+  const [overrideReason, setOverrideReason] = useState('');
+  const [regressionRefusal, setRegressionRefusal] = useState<{
+    id: string;
+    target: 'ready' | 'done';
+    message: string;
+  } | null>(null);
   /** Decision 65: what a refused Move to Ready said the ticket lacks. */
   const [refused, setRefused] = useState<ShapingPart[] | null>(null);
   const item = data?.item;
@@ -87,16 +94,29 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
   const act = async <T extends { mutation_id: string; warnings?: string[] }>(
     fn: () => Promise<T>,
     success: string,
+    regressionTarget?: 'ready' | 'done',
   ) => {
     setBusy(true);
     try {
       const res = await runOwnerMutation(fn, { success, refetch: [queryKeys.item(item.id)] });
-      if (res) await queryClient.invalidateQueries({ queryKey: queryKeys.all });
+      if (res) {
+        setRegressionRefusal(null);
+        setOverrideReason('');
+        await queryClient.invalidateQueries({ queryKey: queryKeys.all });
+      }
     } catch (err) {
       // Decision 65: a refused Move to Ready shows what's missing and the ways forward.
       const missing =
         err instanceof ApiError && err.code === 'not_declared' ? refusedMissing(err.details) : null;
       if (missing) setRefused(missing);
+      else if (
+        regressionTarget &&
+        item.type === 'Bug' &&
+        err instanceof ApiError &&
+        err.code === 'validation' &&
+        err.message.includes(`${item.id} is a Bug:`)
+      )
+        setRegressionRefusal({ id: item.id, target: regressionTarget, message: err.message });
       else
         showToast(
           err instanceof Error && err.message ? err.message : 'That didn’t work. Try again.',
@@ -108,7 +128,7 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
   // Decision 58: open known gaps move to Ready only with your approval, recorded as a decision.
   const gapsToApprove =
     !!item.known_gaps && item.known_gaps.open > 0 && item.known_gaps.approved === null;
-  const move = (status: 'planning' | 'ready') =>
+  const move = (status: 'planning' | 'ready' | 'done', reason?: string) =>
     act(
       () =>
         apiClient['items.patch']({
@@ -117,11 +137,13 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
             expected_version: item.version,
             status,
             ...(status === 'ready' && gapsToApprove ? { approve_gaps: true as const } : {}),
+            ...(reason ? { override_reason: reason } : {}),
           },
         }),
       status === 'ready' && gapsToApprove
         ? `Approved ${item.id}'s known gaps and moved it to Ready.`
-        : `Moved ${item.id} to ${status === 'ready' ? 'Ready' : 'Planning'}.`,
+        : `Moved ${item.id} to ${status === 'ready' ? 'Ready' : status === 'done' ? 'Done' : 'Planning'}.`,
+      status === 'planning' ? undefined : status,
     );
   const setPriority = (priority: Priority) =>
     act(
@@ -276,6 +298,13 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
               </span>
             </>
           )}
+          {item.type === 'Bug' &&
+            ['ready', 'progress', 'review'].includes(item.status) &&
+            !data?.open_packet && (
+              <Button size="sm" disabled={busy} onClick={() => void move('done')}>
+                Close Bug
+              </Button>
+            )}
           {data && <BackToPlanning data={data} />}
           {item.status === 'done' &&
             (item.archived ? (
@@ -304,6 +333,33 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
         )}
         {refused && item.status === 'planning' && (
           <ReadyRefusal item={item} missing={refused} onClose={() => setRefused(null)} />
+        )}
+        {regressionRefusal?.id === item.id && item.type === 'Bug' && (
+          <div className="callout warn" role="group" aria-label="Bug regression override">
+            <b>{regressionRefusal.message}</b>
+            <label htmlFor={overrideId}>Owner override reason</label>
+            <textarea
+              id={overrideId}
+              className="input"
+              maxLength={1000}
+              value={overrideReason}
+              onChange={(event) => setOverrideReason(event.target.value)}
+            />
+            <div className="row wrap">
+              <Button
+                size="sm"
+                disabled={busy || !overrideReason.trim()}
+                onClick={() => void move(regressionRefusal.target, overrideReason.trim())}
+              >
+                {regressionRefusal.target === 'ready'
+                  ? 'Override and move to Ready'
+                  : 'Override and close Bug'}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setRegressionRefusal(null)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
         )}
         {epic && data?.epic_waits && <EpicDepsLine waits={data.epic_waits} />}
         {epic && data?.epic_readiness && <EpicReadinessLine readiness={data.epic_readiness} />}

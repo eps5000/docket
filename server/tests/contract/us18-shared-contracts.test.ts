@@ -569,7 +569,7 @@ describe('the owner API (UI_SPEC §6.3.6)', () => {
     }
   });
 
-  it('PATCH /api/items/:id takes override_reason only with status ready', async () => {
+  it('PATCH /api/items/:id takes override_reason only with a status move', async () => {
     h = await askEveryHarness();
     const api = await owner();
     const v = version('RCP-23');

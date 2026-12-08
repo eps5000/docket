@@ -233,7 +233,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
   ],
   set_status: [
     ['id', 'status'],
-    ['expected_version', 'reason', 'changed_files', 'branch'],
+    ['expected_version', 'reason', 'override_reason', 'changed_files', 'branch'],
   ],
   link_items: [
     ['from', 'to', 'type'],

@@ -82,6 +82,25 @@ function overrideEvents(id: string) {
     );
 }
 
+async function ownerHttpPatch(id: string, body: Record<string, unknown>) {
+  const unlock = await h.server.request('/api/session/unlock', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
+  });
+  const cookies = parseSetCookies(unlock);
+  const response = await h.server.request(`/api/items/${id}`, {
+    method: 'PATCH',
+    headers: {
+      cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`,
+      'x-docket-csrf': cookies.docket_csrf!.value,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  return { status: response.status, body: await response.text() };
+}
+
 describe('DKT-328 Bug regression gate', () => {
   it('refuses Ready until a named regression check exists', async () => {
     const id = await bug();
@@ -189,11 +208,26 @@ describe('DKT-328 Bug regression gate', () => {
 
   it('lets only the owner override Ready and records the reason', async () => {
     const id = await bug();
-    await ownerMove(id, 'ready', false, 'Manual reproduction is the accepted exception.');
+    const response = await ownerHttpPatch(id, {
+      expected_version: version(id),
+      status: 'ready',
+      override_reason: 'Manual reproduction is the accepted exception.',
+    });
+    expect(response.status, response.body).toBe(200);
     expect(status(id)).toBe('ready');
     expect(overrideEvents(id)).toMatchObject([
       { transition: 'ready', reason: 'Manual reproduction is the accepted exception.' },
     ]);
+  });
+
+  it('refuses an agent Ready override and records no override event', async () => {
+    const id = await bug();
+    expectToolError(
+      await h.call('set_status', { id, status: 'ready', override_reason: 'Agent bypass' }),
+      'forbidden',
+    );
+    expect(status(id)).toBe('planning');
+    expect(overrideEvents(id)).toEqual([]);
   });
 
   it('lets only the owner override Done and records the reason', async () => {
@@ -210,7 +244,12 @@ describe('DKT-328 Bug regression gate', () => {
       'forbidden',
     );
     expect(status(id)).toBe('progress');
-    ownerMove(id, 'done', false, 'Owner accepts the unautomated fix.');
+    const response = await ownerHttpPatch(id, {
+      expected_version: version(id),
+      status: 'done',
+      override_reason: 'Owner accepts the unautomated fix.',
+    });
+    expect(response.status, response.body).toBe(200);
     expect(status(id)).toBe('done');
     expect(overrideEvents(id)).toMatchObject([
       { transition: 'done', reason: 'Owner accepts the unautomated fix.' },

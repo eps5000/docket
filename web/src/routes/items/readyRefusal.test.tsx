@@ -124,6 +124,56 @@ describe('a refused Move to Ready (decision 65)', () => {
   });
 });
 
+describe('Bug regression owner override', () => {
+  const bugRefusal = () =>
+    new ApiError('items.patch', 400, {
+      code: 'validation',
+      message: 'TST-3 is a Bug: name its test in an acceptance line and agent check.',
+    });
+
+  it('asks for a reason only after Ready refuses the Bug', async () => {
+    api.patch
+      .mockRejectedValueOnce(bugRefusal())
+      .mockResolvedValueOnce({ mutation_id: 'mut_ready', item: ITEM });
+    show(data({ type: 'Bug' }));
+    expect(screen.queryByLabelText('Owner override reason')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Move to Ready' }));
+    const reason = await screen.findByLabelText('Owner override reason');
+    fireEvent.change(reason, { target: { value: 'Manual reproduction was reviewed.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Override and move to Ready' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
+    expect(api.patch.mock.calls[1]![0]).toEqual({
+      params: { id: 'TST-3' },
+      body: {
+        expected_version: 4,
+        status: 'ready',
+        override_reason: 'Manual reproduction was reviewed.',
+      },
+    });
+  });
+
+  it('offers a Done move without a packet and reveals the reason only on refusal', async () => {
+    api.patch
+      .mockRejectedValueOnce(bugRefusal())
+      .mockResolvedValueOnce({ mutation_id: 'mut_done', item: ITEM });
+    show(data({ type: 'Bug', status: 'progress', open_packet: null }));
+    expect(screen.queryByLabelText('Owner override reason')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Bug' }));
+    const reason = await screen.findByLabelText('Owner override reason');
+    fireEvent.change(reason, { target: { value: 'Owner accepted manual evidence.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Override and close Bug' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
+    expect(api.patch.mock.calls[1]![0]).toEqual({
+      params: { id: 'TST-3' },
+      body: {
+        expected_version: 4,
+        status: 'done',
+        override_reason: 'Owner accepted manual evidence.',
+      },
+    });
+  });
+});
+
 describe('Needs shaping on the ticket (decision 65)', () => {
   const asked = (over: Partial<NeedsShaping> = {}): NeedsShaping => ({
     missing: ['outcome', 'shared_changes'],
