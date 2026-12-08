@@ -58,12 +58,30 @@ describe('0056_knock_on_parts migration', () => {
         part.run(id, key, kind, paths, stamp, stamp);
         declaration.run(`isc_${id}`, key, stamp, stamp, stamp);
       }
+      db.sqlite
+        .prepare(
+          "UPDATE shared_parts SET single_writer = 1, note = 'serialized work' WHERE id = 'spt_model'",
+        )
+        .run();
+      db.sqlite
+        .prepare('UPDATE shared_parts SET archived_at = ? WHERE id = ?')
+        .run(stamp, 'spt_other');
       const before = {
         parts: rows(db, 'shared_parts'),
         declarations: rows(db, 'item_shared_changes'),
       };
       expect(before.parts).toHaveLength(5);
       expect(before.declarations).toHaveLength(5);
+      expect(
+        (before.parts as { id: string; single_writer: number; note: string | null }[]).find(
+          ({ id }) => id === 'spt_model',
+        ),
+      ).toMatchObject({ single_writer: 1, note: 'serialized work' });
+      expect(
+        (before.parts as { id: string; archived_at: string | null }[]).find(
+          ({ id }) => id === 'spt_other',
+        ),
+      ).toMatchObject({ archived_at: stamp });
       expect(
         (before.parts as { id: string; key: string; paths: string }[]).map(({ id, key, paths }) => [
           id,

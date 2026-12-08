@@ -49,11 +49,14 @@ const MCP_SPEC = 'doc:global/docs/MCP_SPEC.md#5.15';
 const BUILD_DECISION = 'doc:global/docs/BUILD_SPEC.md#14';
 const WORKER_SHARED = 'agent_file:global/skill:docket-worker--shared-parts';
 const PLANNER_SHARED = 'agent_file:global/skill:docket-planner--shared-changes';
+const PLANNER_READINESS = 'agent_file:global/skill:docket-planner--readiness-check';
+const PRODUCER_VERIFIER = 'agent_file:global/skill:docket-producer--verifier';
 
 /** Exact built-in tool mappings. Unknown tools need a catalog row before Ready. */
 export const TOOL_KNOCK_ONS: Readonly<Record<string, readonly string[]>> = {
   declare_shared_changes: [MCP_SPEC, 'budget:tool-list', WORKER_SHARED, PLANNER_SHARED],
   list_shared_parts: [MCP_SPEC, 'budget:tool-list', WORKER_SHARED, PLANNER_SHARED],
+  get_context: [MCP_SPEC, 'budget:tool-list', WORKER_SHARED, PLANNER_READINESS, PRODUCER_VERIFIER],
 };
 
 /** One project Workflow record, with the sections and role pointers it teaches. */
@@ -95,6 +98,9 @@ export interface KnockOnInput {
   raisedCaps?: readonly string[];
   /** Registry's exact migration-to-fixture key mapping. */
   migrationTests?: Readonly<Record<string, string>>;
+  /** DKT-309 supplies registered migration keys outside Docket's own path.
+   * Until supplied, result.migration_detection explicitly remains pending. */
+  registeredMigrationParts?: readonly string[];
   /** DKT-309 may supply additional exact tool or workflow mappings. */
   toolMappings?: Readonly<Record<string, readonly string[]>>;
   workflowMappings?: Readonly<Record<string, readonly string[]>>;
@@ -110,6 +116,7 @@ export interface KnockOnInput {
 export function evaluateKnockOns(input: KnockOnInput): KnockOnResult {
   const declared = new Set(input.declared);
   const raised = new Set(input.raisedCaps ?? []);
+  const registeredMigrations = new Set(input.registeredMigrationParts ?? []);
   const queue = [...declared];
   const visited = new Set<string>();
   const missing = new Map<string, KnockOnResult['missing'][number]>();
@@ -160,7 +167,10 @@ export function evaluateKnockOns(input: KnockOnInput): KnockOnResult {
       else for (const key of mapped) requireKey(trigger, key, KNOCK_ON_RULES[2].reason);
     } else if (trigger.startsWith('budget:') && raised.has(trigger)) {
       requireKey(trigger, BUILD_DECISION, KNOCK_ON_RULES[3].reason);
-    } else if (/^file:server\/src\/db\/migrations\/[^/]+\.sql$/.test(trigger)) {
+    } else if (
+      registeredMigrations.has(trigger) ||
+      /^file:server\/src\/db\/migrations\/[^/]+\.sql$/.test(trigger)
+    ) {
       const fixture = input.migrationTests?.[trigger];
       if (!fixture) unmapped.add(trigger);
       else requireKey(trigger, fixture, KNOCK_ON_RULES[4].reason);
@@ -170,9 +180,12 @@ export function evaluateKnockOns(input: KnockOnInput): KnockOnResult {
   const allMissing = [...missing.values()].sort(
     (a, b) => a.required.localeCompare(b.required) || a.trigger.localeCompare(b.trigger),
   );
-  const limit = Math.max(1, Math.min(20, Math.floor(input.limit ?? 20)));
+  const limit = Number.isInteger(input.limit) && input.limit! > 0 ? Math.min(20, input.limit!) : 20;
   const displayed = allMissing.slice(0, limit);
   const unknown = [...unmapped].sort();
+  const displayedUnmapped = unknown.slice(0, limit - displayed.length);
+  const totalMissing = allMissing.length + unknown.length;
+  const shown = displayed.length + displayedUnmapped.length;
   const state =
     unknown.length > 0
       ? 'mapping_needed'
@@ -184,16 +197,18 @@ export function evaluateKnockOns(input: KnockOnInput): KnockOnResult {
   return {
     rule_version: KNOCK_ON_RULE_VERSION,
     runtime: 'pending',
+    migration_detection:
+      input.registeredMigrationParts === undefined ? 'pending_registry' : 'catalogued',
     state,
     missing: displayed,
-    unmapped: unknown.slice(0, 20),
-    total_missing: allMissing.length,
-    shown: displayed.length,
+    unmapped: displayedUnmapped,
+    total_missing: totalMissing,
+    shown,
     next_action:
       state === 'mapping_needed'
-        ? 'Register the exact mapping, then rerun the knock-on check.'
+        ? `Register the exact mapping${totalMissing > shown ? ` (${shown} of ${totalMissing} shown; more remain)` : ''}, then rerun the knock-on check.`
         : state === 'missing'
-          ? 'Use declare_shared_changes to add the named keys, then rerun the check.'
+          ? `Use declare_shared_changes to add the named keys${totalMissing > shown ? ` (${shown} of ${totalMissing} shown; more remain)` : ''}, then rerun the check.`
           : state === 'unknown_files'
             ? 'Supply changed files, then rerun the check.'
             : 'No knock-on correction needed.',

@@ -604,6 +604,8 @@ export const knockOnResultSchema = z
   .object({
     rule_version: z.number().int().positive(),
     runtime: z.enum(['pending', 'computed']),
+    /** Non-Docket migration classification needs DKT-309's registered-part projection. */
+    migration_detection: z.enum(['pending_registry', 'catalogued']),
     state: z.enum(['complete', 'missing', 'mapping_needed', 'unknown_files']),
     missing: z
       .array(
@@ -616,15 +618,20 @@ export const knockOnResultSchema = z
       )
       .max(20),
     unmapped: z.array(z.string().max(LIMITS.shared_part_key)).max(20),
+    /** Includes unmapped targets as well as missing declarations. */
     total_missing: z.number().int().nonnegative(),
     shown: z.number().int().min(0).max(20),
     next_action: z.string().min(1).max(300),
   })
   .superRefine((result, ctx) => {
-    if (result.shown !== result.missing.length || result.total_missing < result.shown)
+    if (
+      result.shown !== result.missing.length + result.unmapped.length ||
+      result.total_missing < result.shown
+    )
       ctx.addIssue({
         code: 'custom',
-        message: 'shown must equal displayed rows and not exceed total_missing',
+        message:
+          'shown must equal displayed requirements and mappings, and not exceed total_missing',
       });
   });
 export type KnockOnResult = z.infer<typeof knockOnResultSchema>;

@@ -143,6 +143,12 @@ describe('fixed knock-on catalog', () => {
       true,
     );
     expect(knockOnResultSchema.parse(result)).toEqual(result);
+    const context = evaluateKnockOns({ declared: ['tool:get_context'] });
+    expect(context.state).toBe('missing');
+    expect(context.missing.map((row) => row.required)).toContain('budget:tool-list');
+    expect(context.missing.map((row) => row.required)).toContain(
+      'agent_file:global/skill:docket-producer--verifier',
+    );
   });
 
   it('K3 and K4 apply workflow mapping and cap-raise decision rows', () => {
@@ -168,6 +174,15 @@ describe('fixed knock-on catalog', () => {
     expect(mapped.missing.map((row) => row.required)).toContain(fixture);
     expect(evaluateKnockOns({ declared: [migration] }).state).toBe('mapping_needed');
     expect(evaluateKnockOns({ declared: ['tool:unmapped_tool'] }).state).toBe('mapping_needed');
+    const external = 'file:db/migrations/upgrade.sql';
+    const externalResult = evaluateKnockOns({
+      declared: [external],
+      registeredMigrationParts: [external],
+    });
+    expect(externalResult.state).toBe('mapping_needed');
+    expect(externalResult.unmapped).toContain(external);
+    expect(evaluateKnockOns({ declared: [external] }).migration_detection).toBe('pending_registry');
+    expect(externalResult.migration_detection).toBe('catalogued');
   });
 
   it('K6 leaves unrelated files and distinct sections alone; result is bounded', () => {
@@ -187,6 +202,16 @@ describe('fixed knock-on catalog', () => {
       knockOnResultSchema.parse({ ...result, missing: Array(21).fill(result.missing[0]) }),
     ).toThrow();
     expect(evaluateKnockOns({ declared: [], filesKnown: false }).state).toBe('unknown_files');
+    const unmapped = evaluateKnockOns({
+      declared: Array.from({ length: 25 }, (_, n) => `tool:unknown_${n}`),
+      limit: Number.NaN,
+    });
+    expect(unmapped.state).toBe('mapping_needed');
+    expect(unmapped.unmapped).toHaveLength(20);
+    expect(unmapped.total_missing).toBe(25);
+    expect(unmapped.shown).toBe(20);
+    expect(unmapped.next_action).toMatch(/more/i);
+    expect(knockOnResultSchema.parse(unmapped)).toEqual(unmapped);
     const legacyCovered = evaluateKnockOns({
       declared: ['tool:declare_shared_changes'],
       isDeclared: (key) => key === 'doc:global/docs/MCP_SPEC.md#5.15',
@@ -194,5 +219,14 @@ describe('fixed knock-on catalog', () => {
     expect(legacyCovered.missing.map((row) => row.required)).not.toContain(
       'doc:global/docs/MCP_SPEC.md#5.15',
     );
+  });
+
+  it('holds an unmapped Workflow record for an exact catalog mapping', () => {
+    const result = evaluateKnockOns({ declared: ['workflow:UNKNOWN'] });
+    expect(result.state).toBe('mapping_needed');
+    expect(result.unmapped).toEqual(['workflow:UNKNOWN']);
+    expect(result.total_missing).toBe(1);
+    expect(result.shown).toBe(1);
+    expect(knockOnResultSchema.parse(result)).toEqual(result);
   });
 });
