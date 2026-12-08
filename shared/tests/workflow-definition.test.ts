@@ -72,6 +72,10 @@ function matches(expr: FactExpr, facts: ReadonlySet<FactName>): boolean {
 }
 
 describe('Docket default workflow definition', () => {
+  it('invalidates known tokens when the post-approval Build claim fact changes', () => {
+    expect(DOCKET_DEFAULT.version).toBe(6);
+  });
+
   it('has plain-language blocker labels for every workflow fact', () => {
     expect(Object.keys(BLOCKING_FACT_LABELS).sort()).toEqual([...FACT_NAMES].sort());
     for (const name of FACT_NAMES) {
