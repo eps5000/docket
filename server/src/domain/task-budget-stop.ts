@@ -350,7 +350,13 @@ function taskContract(
   }
 }
 
-function snapshot(db: Db, docsRoot: string, runId: string, now: string): TaskBudgetSnapshot {
+function snapshot(
+  db: Db,
+  docsRoot: string,
+  runId: string,
+  now: string,
+  requireHostCustody = true,
+): TaskBudgetSnapshot {
   const run = db.sqlite
     .prepare(
       `SELECT r.id, r.item_id, r.state, r.external, r.orchestrator, r.workspace,
@@ -376,10 +382,10 @@ function snapshot(db: Db, docsRoot: string, runId: string, now: string): TaskBud
   const base = {
     run_id: run.id,
     item_id: run.item_id,
-    dispatch_id: typeof orchestrator.dispatch_id === 'string' ? orchestrator.dispatch_id : null,
-    orca_run_id: orcaRunId,
-    orca_task_id: orcaTaskId,
-    orca_session_id: orcaSessionId,
+    dispatch_id: exactOrcaIdentity ? String(orchestrator.dispatch_id) : null,
+    orca_run_id: exactOrcaIdentity ? orcaRunId : null,
+    orca_task_id: exactOrcaIdentity ? orcaTaskId : null,
+    orca_session_id: exactOrcaIdentity ? orcaSessionId : null,
     path: typeof workspace.path === 'string' ? workspace.path : null,
     contract_document_version_id: contract?.versionId ?? null,
     contract_id: contract?.contract.contract_id ?? null,
@@ -395,7 +401,10 @@ function snapshot(db: Db, docsRoot: string, runId: string, now: string): TaskBud
       limits: null,
       next_actor: 'producer',
     };
-  if (run.state !== 'open')
+  if (
+    run.state !== 'open' &&
+    (requireHostCustody || !['needs_input', 'parked'].includes(run.state))
+  )
     return {
       ...base,
       state:
@@ -421,7 +430,7 @@ function snapshot(db: Db, docsRoot: string, runId: string, now: string): TaskBud
       limits: null,
       next_actor: 'producer',
     };
-  if (!contract || !exactOrcaIdentity || !base.path)
+  if (!contract || (requireHostCustody && !exactOrcaIdentity) || !base.path)
     return {
       ...base,
       state: 'unknown',
@@ -442,9 +451,81 @@ function snapshot(db: Db, docsRoot: string, runId: string, now: string): TaskBud
 
 /** Indexed exact-run reads only; the host adapter must also prove Orca Dispatch custody. */
 export function createTaskBudgetStopService(deps: ServiceDeps) {
+  function recordStop(
+    w: WriteContext,
+    current: TaskBudgetSnapshot,
+    source: 'docket' | 'host',
+    latencyMs: number | null,
+  ): TaskBudgetSnapshot {
+    const run = w.db.sqlite
+      .prepare('SELECT external FROM runs WHERE id = ?')
+      .get(current.run_id) as { external: string | null };
+    const counts = current.sample!;
+    const marker = {
+      item_id: current.item_id,
+      task_id: current.orca_task_id ?? current.contract_id,
+      contract_document_version_id: current.contract_document_version_id,
+      contract_id: current.contract_id,
+      contract_version: current.contract_version,
+      model_tier: current.model_tier,
+      dispatch_id: current.dispatch_id,
+      orca_run_id: current.orca_run_id,
+      orca_task_id: current.orca_task_id,
+      orca_session_id: current.orca_session_id,
+      stop_request_id: `budget-stop-${current.run_id}`,
+      stop_latency_ms: latencyMs,
+      source,
+    };
+    w.update('runs', current.run_id, {
+      external: { ...parse(run.external), docket_budget_stop: marker },
+    });
+    const custody =
+      source === 'host' && current.dispatch_id
+        ? `Dispatch ${current.dispatch_id} fenced.`
+        : 'Docket run ended; host session stop is unverified.';
+    deps.services().runs.finish(w, {
+      run_id: current.run_id,
+      result: 'finished',
+      summary: `Budget stop: ${current.reason}; ${custody}`,
+      exit: {
+        outcome: 'partial',
+        left: [
+          {
+            text: 'Task outcome remains unfinished after budget stop.',
+            why: `${current.reason} at ${counts.observed_at}; fresh ${counts.fresh_input}, cached ${counts.cached_input}, output ${counts.output}, turns ${counts.turns}.`,
+            needs:
+              'Producer re-slices the outcome under a new contract ID and session before work continues.',
+          },
+        ],
+      },
+    });
+    deps.services().evidence.addNote(w, {
+      id: current.item_id!,
+      to: 'producer',
+      text: `Budget stop ${current.run_id} (${current.contract_id} v${current.contract_version}): ${current.reason}; fresh ${counts.fresh_input}, cached ${counts.cached_input}, output ${counts.output}, turns ${counts.turns}; coverage ${counts.status} at ${counts.observed_at}, age ${counts.source_age_ms} ms, lag ${counts.collection_lag_ms} ms; host stop latency ${latencyMs === null ? 'unmeasured' : `${latencyMs} ms`}. ${custody} Branch/worktree retained. Re-slice the unfinished outcome under a new contract ID and session before continuing.`,
+    });
+    return snapshot(w.db, deps.config.paths.docs, current.run_id, w.now);
+  }
   return {
     observe(read: ReadContext, runId: string): TaskBudgetSnapshot {
       return snapshot(read.db, deps.config.paths.docs, runId, read.now);
+    },
+    /** Called by each usage ingestion, after its pass and turn rows commit. */
+    stopFromUsage(w: WriteContext): number {
+      // The state index bounds this write-path scan to live runs, not history.
+      const candidates = w.db.sqlite
+        .prepare(
+          "SELECT id FROM runs WHERE state IN ('open', 'needs_input', 'parked') AND json_type(external, '$.docket_task') IS NOT NULL",
+        )
+        .all() as { id: string }[];
+      let stopped = 0;
+      for (const candidate of candidates) {
+        const current = snapshot(w.db, deps.config.paths.docs, candidate.id, w.now, false);
+        if (current.state !== 'stop') continue;
+        recordStop(w, current, 'docket', null);
+        stopped++;
+      }
+      return stopped;
     },
     stop(
       w: WriteContext,
@@ -470,58 +551,7 @@ export function createTaskBudgetStopService(deps: ServiceDeps) {
           'conflict',
           'The exact live task and fresh over-budget sample changed. Re-read custody and usage before deciding the stop.',
         );
-      const run = w.db.sqlite
-        .prepare(
-          `SELECT r.id, r.item_id, r.state, r.external, r.orchestrator, r.workspace,
-          i.type AS item_type, i.epic_id, i.status_pin, i.status_pin_by
-          FROM runs r JOIN items i ON i.id = r.item_id WHERE r.id = ?`,
-        )
-        .get(input.runId) as Run;
-      const contract = taskContract(w.db, deps.config.paths.docs, run);
-      if (!contract || contract.versionId !== input.contract_document_version_id)
-        throw new ToolError(
-          'conflict',
-          'The task contract changed before the stop. Re-read custody.',
-        );
-      const marker = {
-        contract_document_version_id: input.contract_document_version_id,
-        contract_id: current.contract_id,
-        contract_version: current.contract_version,
-        model_tier: current.model_tier,
-        dispatch_id: input.dispatch_id,
-        orca_run_id: current.orca_run_id,
-        orca_task_id: current.orca_task_id,
-        orca_session_id: current.orca_session_id,
-        stop_request_id: input.stop_request_id,
-        stop_latency_ms: input.stop_latency_ms,
-      };
-      w.update('runs', input.runId, {
-        external: { ...parse(run.external), docket_budget_stop: marker },
-      });
-      const counts = current.sample!;
-      const reason = current.reason;
-      deps.services().runs.finish(w, {
-        run_id: input.runId,
-        result: 'finished',
-        summary: `Budget stop: ${reason}; Dispatch ${input.dispatch_id} fenced.`,
-        exit: {
-          outcome: 'partial',
-          left: [
-            {
-              text: 'Task outcome remains unfinished after budget stop.',
-              why: `${reason} at ${counts.observed_at}; fresh ${counts.fresh_input}, cached ${counts.cached_input}, output ${counts.output}, turns ${counts.turns}.`,
-              needs:
-                'Producer creates smaller replacement Build tickets with new task IDs and contracts.',
-            },
-          ],
-        },
-      });
-      deps.services().evidence.addNote(w, {
-        id: current.item_id!,
-        to: 'producer',
-        text: `Budget stop ${input.runId}: ${reason}; fresh ${counts.fresh_input}, cached ${counts.cached_input}, output ${counts.output}, turns ${counts.turns}; coverage ${counts.status} at ${counts.observed_at}, age ${counts.source_age_ms} ms, lag ${counts.collection_lag_ms} ms; stop latency ${input.stop_latency_ms} ms. Dispatch ${input.dispatch_id} fenced; branch/worktree retained. Re-slice unfinished outcome into smaller replacement Build tickets with new task IDs and contracts.`,
-      });
-      return snapshot(w.db, deps.config.paths.docs, input.runId, w.now);
+      return recordStop(w, current, 'host', input.stop_latency_ms);
     },
   };
 }

@@ -183,6 +183,191 @@ function attributedSample(runId: string, tokens = 150) {
 }
 
 describe('exact task stop and producer handoff', () => {
+  async function usagePass(complete = true) {
+    return d.server.request('/api/sync/usage', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        records: [],
+        run: {
+          ok: true,
+          partial: !complete,
+          interval_ms: 300_000,
+          coverage_complete: complete,
+          backlog_files: complete ? 0 : 1,
+        },
+      }),
+    });
+  }
+
+  it('ends an unattended over-budget task from a complete usage pass', async () => {
+    const { document } = task();
+    const { runId } = claimTask(document);
+    attributedSample(runId);
+    const response = await usagePass();
+    expect(response.status).toBe(200);
+    expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
+      'finished',
+    );
+    expect(d.services.taskBudget.observe(d.read(), runId).state).toBe('stopped');
+    expect((await usagePass()).status).toBe(200);
+    expect(
+      d
+        .rows<{ type: string; actor_kind: string }>(
+          "SELECT type, actor_kind FROM events WHERE item_id = 'RCP-17' AND summary LIKE '%Budget stop:%'",
+        )
+        .filter((event) => event.type === 'run.ended' && event.actor_kind === 'system'),
+    ).toHaveLength(1);
+  });
+
+  it.each(['incomplete', 'unmatched', 'nonbuild', 'owner_pin'] as const)(
+    'does not auto stop %s usage or custody',
+    async (mode) => {
+      const { document } = task();
+      const { runId } = claimTask(document);
+      attributedSample(runId);
+      if (mode === 'unmatched')
+        d.sql
+          .prepare(
+            "UPDATE usage_turns SET link = 'overhead', item_id = NULL WHERE key = 'codex:budget:1'",
+          )
+          .run();
+      if (mode === 'nonbuild')
+        d.sql.prepare("UPDATE items SET type = 'Epic' WHERE id = 'RCP-17'").run();
+      if (mode === 'owner_pin')
+        d.sql
+          .prepare(
+            "UPDATE items SET status_pin = 'progress', status_pin_by = 'owner' WHERE id = 'RCP-17'",
+          )
+          .run();
+      expect((await usagePass(mode !== 'incomplete')).status).toBe(200);
+      expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
+        'open',
+      );
+    },
+  );
+
+  it('stops an over-budget task child while its ordinary ticket lead stays open', async () => {
+    const { document } = task();
+    const parent = d.write(d.agent('codex', { session_id: 'lead-session' }), (w, s) =>
+      s.runs.claim(w, {
+        id: 'RCP-17',
+        agent_label: 'lead',
+        branch,
+        workspace: { branch, base_sha: base },
+      }),
+    ).run_id;
+    const worker = d.agent('codex', { session_id: 'task-session-1' });
+    const child = d.write(worker, (w, s) =>
+      s.runs.startRun(w, {
+        parent_run_id: parent,
+        id: 'RCP-17',
+        agent_label: 'task-worker',
+        workspace: { path, branch, base_sha: base },
+        external: {
+          docket_task: {
+            contract_document_version_id: document,
+            phase: 'implementation',
+            head_sha: head,
+            changed_files: [],
+            focused_tests: ['focused proof pending'],
+            unresolved_facts: [],
+            next_action: 'Stop at budget.',
+            evidence: [],
+          },
+        },
+      }),
+    ).run_id;
+    attributedSample(child);
+    expect((await usagePass()).status).toBe(200);
+    expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', child).state).toBe(
+      'finished',
+    );
+    expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', parent).state).toBe(
+      'open',
+    );
+  });
+
+  it('a stale or incomplete pass cannot stop or permanently suppress a later fresh stop', async () => {
+    const { document } = task();
+    const { runId } = claimTask(document);
+    attributedSample(runId);
+    d.clock.advance(minutes(21));
+    expect(d.write(SYSTEM_ACTOR, (w, s) => s.taskBudget.stopFromUsage(w))).toBe(0);
+    expect((await usagePass(false)).status).toBe(200);
+    expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
+      'open',
+    );
+    expect((await usagePass()).status).toBe(200);
+    expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
+      'finished',
+    );
+  });
+
+  it.each(['parked', 'needs_input'] as const)(
+    'late complete usage stops an over-budget %s task before it resumes',
+    async (state) => {
+      const { document } = task();
+      const { runId } = claimTask(document);
+      attributedSample(runId);
+      d.sql.prepare('UPDATE runs SET state = ? WHERE id = ?').run(state, runId);
+      expect((await usagePass()).status).toBe(200);
+      expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
+        'finished',
+      );
+    },
+  );
+
+  it('lets a different contract on the same ticket claim after a task stop', async () => {
+    const first = task();
+    const { runId, input } = claimTask(first.document);
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(JSON.stringify(orcaRef), runId);
+    const before = attributedSample(runId);
+    d.write(SYSTEM_ACTOR, (w, s) =>
+      s.taskBudget.stop(w, {
+        runId,
+        dispatch_id: 'ctx_exact',
+        contract_document_version_id: first.document,
+        observed_at: before.sample!.observed_at!,
+        stop_request_id: `budget-stop-${runId}`,
+        stop_latency_ms: 37,
+      }),
+    );
+    const other = {
+      ...first.contract,
+      contract_id: 'rcp-17-other-task',
+      version: 1,
+      outcome: 'Complete a different task on the same ticket.',
+    };
+    const document = d.write(d.agent(), (w, s) =>
+      s.documents.put(w, {
+        item_id: 'RCP-17',
+        name: 'other-task.json',
+        kind: 'other',
+        content_text: JSON.stringify(other),
+      }),
+    ).document_version_id;
+    const second = d.agent('codex', { session_id: 'task-session-2' });
+    expect(() => d.write(second, (w, s) => s.runs.claim(w, input))).toThrow('budget-stopped');
+    const next = {
+      ...input,
+      external: {
+        docket_task: { ...input.external.docket_task, contract_document_version_id: document },
+      },
+    };
+    expect(() =>
+      d.write(second, (w, s) => s.runs.claim(w, { ...next, orchestrator: orcaRef })),
+    ).toThrow('budget-stopped');
+    const replacementRun = d.write(second, (w, s) => s.runs.claim(w, next)).run_id;
+    expect(replacementRun).toMatch(/^run_/);
+    expect((await usagePass()).status).toBe(200);
+    expect(
+      d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', replacementRun).state,
+    ).toBe('open');
+  });
+
   function splitPilotPairing(source: 'planning' | 'stopped' | 'stopped_ancestor' | 'forged_stop') {
     d.sql.prepare("UPDATE items SET split_from = 'RCP-12' WHERE id = 'RCP-17'").run();
     if (source === 'stopped_ancestor')
@@ -1124,7 +1309,7 @@ describe('exact task stop and producer handoff', () => {
     );
   });
 
-  it('keeps the stopped item closed despite new versions, budget, punctuation, or scope edits', () => {
+  it('keeps the stopped task closed despite new versions, budget, punctuation, or scope edits', () => {
     const { document } = task();
     const { runId, input } = claimTask(document);
     d.sql
@@ -1143,8 +1328,6 @@ describe('exact task stop and producer handoff', () => {
     );
     const stoppedItem = d.services.items.get(d.read(), { id: 'RCP-17', view: 'standard' }).item;
     expect(stoppedItem.status).toBe('progress');
-    expect(stoppedItem.workflow_state?.next_action).toContain('split_from RCP-17');
-    expect(stoppedItem.workflow_state?.next_action).toContain('cancel RCP-17');
     expect(() =>
       d.write(d.agent('codex', { session_id: 'task-session-2' }), (w, s) =>
         s.items.setStatus(w, {
@@ -1154,29 +1337,11 @@ describe('exact task stop and producer handoff', () => {
         }),
       ),
     ).toThrow('successor custody');
-    expect(() =>
-      d.write(d.agent('codex', { session_id: 'task-session-2' }), (w, s) =>
-        s.items.setStatus(w, {
-          id: 'RCP-17',
-          status: 'ready',
-          reason: 'Premature reset.',
-        }),
-      ),
-    ).toThrow('budget-stopped');
     expect(d.row<{ status: string }>("SELECT status FROM items WHERE id = 'RCP-17'").status).toBe(
       'progress',
     );
     const next = d.agent('codex', { session_id: 'task-session-2' });
     expect(() => d.write(next, (w, s) => s.runs.claim(w, input))).toThrow('Re-slice');
-    expect(() =>
-      d.write(next, (w, s) =>
-        s.runs.claim(w, {
-          id: 'RCP-17',
-          branch,
-          workspace: { path, branch, base_sha: base },
-        }),
-      ),
-    ).toThrow('Re-slice');
     const versionOnly = task(2);
     expect(() =>
       d.write(next, (w, s) =>
@@ -1279,7 +1444,7 @@ describe('exact task stop and producer handoff', () => {
     },
   );
 
-  it('does not reopen the stopped ticket even with paired model evidence', () => {
+  it('does not reopen the stopped task even with paired model evidence', () => {
     const first = task();
     const { runId, input } = claimTask(first.document);
     d.sql
@@ -1310,7 +1475,7 @@ describe('exact task stop and producer handoff', () => {
           },
         }),
       ),
-    ).toThrow('Re-slice');
+    ).toThrow('Task contract document does not satisfy');
     const now = d.clock.now().toISOString();
     const evidence = JSON.stringify({
       kind: 'model_escalation_pilot',

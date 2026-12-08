@@ -88,6 +88,8 @@ export interface RouteContext<K extends RouteId> {
   readonly read: ReadContext;
   /** Run `fn` as one mutation through the write path: secret checks, one transaction, events. */
   mutate<T>(fn: (w: WriteContext) => T): { result: T; mutation_id: string };
+  /** A server-authored mutation following a host report, with system event provenance. */
+  mutateSystem<T>(fn: (w: WriteContext) => T): { result: T; mutation_id: string };
 }
 
 /** A JSON route returns its result (or a `Response` for a special case); other routes return a `Response`. */
@@ -263,6 +265,10 @@ export function defineRoute<K extends RouteId, E extends Env>(
           const args = route.auth === 'token' ? { body } : { params, body };
           const out = deps.write.run({ actor, operation: label, args }, fn);
           for (const w of out.warnings) if (!warnings.includes(w)) warnings.push(w);
+          return { result: out.result, mutation_id: out.mutation_id };
+        },
+        mutateSystem: (fn) => {
+          const out = deps.write.run({ actor: SYSTEM_ACTOR, operation: label, args: {} }, fn);
           return { result: out.result, mutation_id: out.mutation_id };
         },
       };

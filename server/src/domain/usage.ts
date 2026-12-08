@@ -287,6 +287,8 @@ export function observeTaskUsage(
   }
   const workspace = normalizeWorkspace(path);
   // The workspace index bounds this aggregation to one task's local source.
+  // The start boundary is exclusive: a turn at the exact handoff timestamp
+  // cannot be distinguished from the preceding task on the same ticket.
   const row = db.sqlite
     .prepare(
       `SELECT COUNT(*) AS source_turns,
@@ -296,7 +298,7 @@ export function observeTaskUsage(
          SUM(CASE WHEN link = 'ticket' AND item_id = @task THEN output ELSE 0 END) AS output,
          MAX(CASE WHEN link = 'ticket' AND item_id = @task
            THEN (julianday(received_at) - julianday(at)) * 86400000 END) AS lag_ms
-       FROM usage_turns WHERE workspace = @workspace AND at >= @start AND at <= @observed`,
+       FROM usage_turns WHERE workspace = @workspace AND at > @start AND at <= @observed`,
     )
     .get({ task: run.item_id, workspace, start: run.created_at, observed: observedAt }) as {
     source_turns: number;
