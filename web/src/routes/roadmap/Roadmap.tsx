@@ -94,6 +94,20 @@ export interface LanePage {
   restarted: boolean;
 }
 
+/** In-flight first-page reads, so the two lanes' first pages cost one request, not two. */
+const firstPagesInFlight = new Map<string, Promise<RoadmapRead>>();
+function firstPages(project: string, size: number): Promise<RoadmapRead> {
+  const key = `${project}|${size}`;
+  let p = firstPagesInFlight.get(key);
+  if (!p) {
+    p = apiClient['roadmap.get']({ query: { project, limit: size, candidate_limit: size } });
+    const clear = () => firstPagesInFlight.delete(key);
+    p.then(clear, clear);
+    firstPagesInFlight.set(key, p);
+  }
+  return p;
+}
+
 /** A refused cursor: from another revision (`conflict`) or another filter (`validation`). */
 function isStaleCursor(err: unknown): boolean {
   if (isConflict(err)) return true;
@@ -109,8 +123,8 @@ function laneOf(read: RoadmapRead, lane: RoadmapLane) {
 }
 
 /**
- * One lane's page at `offset`. The other lane is read with a limit of 1 and
- * ignored, so paging one list never moves the other.
+ * One lane's page at `offset`. Past the first page the other lane is read with
+ * a limit of 1 and ignored, so paging one list never moves the other.
  */
 export async function fetchLane(
   lane: RoadmapLane,
@@ -137,9 +151,11 @@ export async function fetchLane(
     return { read: r, offset: at, restarted };
   };
 
+  // Both lanes on their first page (every cold load, every refresh after a move) share one read.
+  if (offset === 0) return finish(await firstPages(project, size), 0, false);
   let restarted = false;
-  const known = offset === 0 ? undefined : memo.get(offset);
-  if (offset === 0 || known) {
+  const known = memo.get(offset);
+  if (known) {
     try {
       return finish(await read(known, size), offset, false);
     } catch (err) {

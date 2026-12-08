@@ -379,6 +379,10 @@ describe('Roadmap read (A1, P1, P4)', () => {
     await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
     expect(ranks()).toEqual(['1', '2', '3', '4']);
     expect(candidateIds()).toEqual(['GF-3', 'DKT-3']);
+    // Both lists' first pages come from one read (the cold-load cost, scale-render).
+    expect(requests.filter((r) => r.path.startsWith('/api/roadmap?'))).toEqual([
+      { method: 'GET', path: '/api/roadmap?project=all&limit=20&candidate_limit=20' },
+    ]);
     expect(screen.getByRole('heading', { level: 2, name: 'Committed · 4' })).toBeTruthy();
     expect(screen.getByRole('heading', { level: 2, name: 'Candidates · 2' })).toBeTruthy();
     expect(rowEl('DKT-1').textContent).toContain('Planning · shaping · producer next');
