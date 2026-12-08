@@ -220,6 +220,7 @@ test.describe('frozen Roadmap owner journeys', () => {
   test.beforeEach(async ({ page }) => {
     await unlock(page.context());
     await page.context().addInitScript(() => localStorage.setItem('docket.notifications', 'off'));
+    await page.context().addInitScript(() => localStorage.setItem('docket.theme', 'light'));
   });
 
   test('global and filtered reads keep true rank and separate lanes', async ({ page }) => {
@@ -286,6 +287,34 @@ test.describe('frozen Roadmap owner journeys', () => {
     await expect.poll(() => fixture.writes.length).toBe(2);
     expect(fixture.writes[1]?.route).toBe('/api/roadmap/promote');
     expect(fixture.writes[1]?.body).toMatchObject({ epic_id: 'GF-3', before_id: 'DKT-2' });
+  });
+
+  test('dark theme pointer and keyboard moves preserve focus and announcement @protected', async ({
+    page,
+  }) => {
+    await page.context().addInitScript(() => localStorage.setItem('docket.theme', 'dark'));
+    const fixture = await mockRoadmap(page);
+    await page.goto('/roadmap');
+    await expect(page.locator('body')).toHaveAttribute('data-theme', 'dark');
+    await expect(page.getByRole('heading', { name: 'Committed · 4' })).toBeVisible();
+    await page
+      .getByRole('button', { name: 'Drag DKT-1 to reorder' })
+      .dragTo(page.locator('.roadmap-drop').nth(3));
+    await expect.poll(() => fixture.writes.length).toBe(1);
+    expect(fixture.writes[0]?.body).toMatchObject({ epic_id: 'DKT-1', after_id: 'GF-1' });
+    await page
+      .locator('[data-roadmap-id="DKT-2"]')
+      .getByRole('button', { name: 'Move earlier' })
+      .click();
+    await expect.poll(() => fixture.writes.length).toBe(2);
+    expect(fixture.writes[1]?.body).toMatchObject({
+      epic_id: 'DKT-2',
+      expected_revision: 2,
+      before_id: 'DKT-1',
+    });
+    await expect(page.locator('[data-roadmap-status]')).toContainText('global position 2');
+    await expect(page.locator('[data-roadmap-id="DKT-2"] [data-roadmap-focus]')).toBeFocused();
+    await expectAxeClean(page, 'Roadmap dark move', { themes: ['dark'] });
   });
 
   test('filtered destination names a hidden global neighbour; append and no-op stay distinct @protected', async ({

@@ -281,4 +281,33 @@ describe('roadmap owner page', () => {
     );
     expect(screen.getByText('No Inbox epics to add.')).toBeTruthy();
   });
+
+  it('shows explicit empty lanes and no next-to-start suggestion', async () => {
+    ranked = [];
+    candidates = [];
+    open();
+    await screen.findByText('Committed · 0');
+    expect(screen.getByText('No committed epics yet.')).toBeTruthy();
+    expect(screen.getByText('No Inbox epics to add.')).toBeTruthy();
+    expect(screen.getByText('No committed epic needs a producer.')).toBeTruthy();
+  });
+
+  it('refreshes an already-ranked candidate refusal without offering Undo', async () => {
+    open();
+    await screen.findByText('Candidates · 2');
+    candidates = candidates.filter((item) => item.id !== 'GF-3');
+    await userEvent
+      .setup()
+      .click(document.querySelector('[data-roadmap-id="GF-3"] [data-roadmap-focus]')!);
+    await userEvent
+      .setup()
+      .selectOptions(screen.getByRole('combobox', { name: 'Destination for GF-3' }), 'DKT-1');
+    await waitFor(() =>
+      expect(document.querySelector('[data-roadmap-status]')?.textContent).toBe(
+        'The order changed. Review the current list and try again.',
+      ),
+    );
+    expect(writes).toHaveLength(1);
+    expect(toasts.snapshot().some((toast) => toast.onUndo)).toBe(false);
+  });
 });
