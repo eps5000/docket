@@ -87,6 +87,7 @@ describe('the service stubs', () => {
         'recovery',
         'resourceRegister',
         'reviewDecisions',
+        'roadmap',
         'runs',
         'search',
         'sharedChanges',
@@ -120,6 +121,8 @@ describe('the service stubs', () => {
       'ownerDisposition',
     ],
     undo: ['undo'],
+    // DKT-303: the owner's roadmap gestures.
+    roadmap: ['reorder', 'promote'],
     // Decision 49 (B62).
     sync: ['source', 'ingest', 'github', 'setGithub', 'setGithubProject', 'itemGithub'],
     items: [

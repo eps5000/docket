@@ -133,6 +133,9 @@ import {
   type UpdaterReportBody,
   type UpdaterReportResponse,
   type UpdaterStatusResponse,
+  type RoadmapMutation,
+  type RoadmapPromoteInput,
+  type RoadmapReorderInput,
 } from '@docket/shared';
 import type { Config, SecretStore } from '../config.js';
 import type { UsageService } from './usage.js';
@@ -1262,6 +1265,15 @@ export interface DiagnosticsService {
 }
 
 /** Owner undo (§5.11; implemented in B2). */
+/**
+ * DKT-303: the owner's roadmap gestures (roadmap-write.ts; BUILD_SPEC §5.65).
+ * Owner browser only; each rechecks actor, revision and the active set in the write.
+ */
+export interface RoadmapService {
+  reorder(w: WriteContext, input: RoadmapReorderInput): RoadmapMutation;
+  promote(w: WriteContext, input: RoadmapPromoteInput): RoadmapMutation;
+}
+
 export interface UndoService {
   undo(w: WriteContext, input: { mutation_id: string }): { undone: string };
 }
@@ -1348,6 +1360,8 @@ export interface Services {
   /** Decision 48 (B63): token use from the local agent logs (usage.ts). */
   usage: UsageService;
   delivery: ReturnType<typeof createDeliveryService>;
+  /** DKT-303: owner reorder and promote on the global roadmap (roadmap-write.ts). */
+  roadmap: RoadmapService;
   undo: UndoService;
 }
 

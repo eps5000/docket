@@ -25,6 +25,7 @@ import { overviewRoutes } from './overview.js';
 import { planningRoutes } from './planning.js';
 import { problemRoutes } from './problems.js';
 import { readRoutes } from './read.js';
+import { roadmapRoutes } from './roadmap.js';
 import { recoveryRoutes } from './recovery.js';
 import { resourceRegisterRoutes } from './resource-register.js';
 import { reviewRoutes } from './review.js';
@@ -52,6 +53,7 @@ export const API_ROUTES = {
   ...steerRoutes,
   ...problemRoutes,
   ...planningRoutes,
+  ...roadmapRoutes,
   ...timelineRoutes,
   ...importRoutes,
   ...settingsRoutes,
