@@ -1505,6 +1505,8 @@ test('real server: rank 1001 conflict, retry and Undo follow the restored rank @
   );
   await expect(dialog).toContainText('now at global position 1000');
   await expect(select).toHaveValue(before[0]!);
+  // The page re-reads the order (walking back to rank 1001's page) before Move here is offered again.
+  await expect(moveHere).not.toHaveAttribute('aria-disabled', 'true', { timeout: 30_000 });
   await moveHere.focus();
   await page.keyboard.press('Enter');
   await expect(dialog).toBeHidden();
@@ -1515,7 +1517,7 @@ test('real server: rank 1001 conflict, retry and Undo follow the restored rank @
   expect((await order()).indexOf(target)).toBe(999);
   // The page that shows rank 1000, and focus back on its Move to…, not the page body. Reaching
   // that page walks 900 rows of cursors after the write, so these allow for it.
-  const settled = { timeout: 20_000 };
+  const settled = { timeout: 30_000 };
   await expect(rowOf(page, target)).toHaveAttribute('data-rank', '1000', settled);
   await expect(page.locator('[data-roadmap-row]').first()).toHaveAttribute(
     'data-rank',

@@ -526,6 +526,8 @@ export function Roadmap() {
             : 'The move failed. Try again.';
         setNotice(message);
         setLive(message);
+        // An open picker says so at once; the order it shows refreshes below.
+        setPickerNotice(ROADMAP_COPY.conflict);
         wantFocus(req.epic_id, req.focus);
         await refresh();
         return conflict ? 'conflict' : 'failed';
@@ -771,10 +773,11 @@ export function Roadmap() {
           busy={busy}
           notice={pickerNotice}
           knownRank={
+            // The newest order at hand: a refused move's order is newer than the page until it refreshes.
             picker.kind === 'reorder' && revision !== undefined
               ? rankAt(
                   picker.epic.id,
-                  revision,
+                  Math.max(revision, known?.revision ?? 0),
                   known,
                   { revision, rows },
                   {
