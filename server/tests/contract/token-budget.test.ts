@@ -107,6 +107,9 @@ export const BEFORE_TEXT = 12_990;
  * structured (+10), text-only 12,708 → 12,708 (+0). Keep the eight-token margin. */
 const STRUCTURED_BUDGET = 17_038;
 const TEXT_BUDGET = 12_719;
+/** DKT-328: owner-only set_status override and its event type add 13 tokens to
+ * the PR #660 main catalogs: text 12,613 → 12,626; structured 17,013 → 17,026.
+ * Both stay within the existing caps. */
 const PER_TOOL_CAP = 750;
 /** DKT-259: known inputs/outputs plus shorter copy: text 12,693 → 12,615;
  * structured 17,024 → 17,020 against the previous main measurement. */

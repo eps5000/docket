@@ -188,6 +188,20 @@ describe('tickets added after the epic started', () => {
     // Triaged (the bug to Ready, the story deferred out of the epic): the section goes away.
     d.write(producer, (w, s) => s.items.setStatus(w, { id: bug, status: 'planning' }));
     declareNone(d, bug);
+    d.write(producer, (w, s) =>
+      s.items.update(w, {
+        id: bug,
+        expected_version: version(bug),
+        acceptance: ['Regression test: midflight-bug.test.ts'],
+      }),
+    );
+    d.write(producer, (w, s) =>
+      s.checklist.setChecks(w, {
+        id: bug,
+        mode: 'patch',
+        checks: [{ text: 'Regression test: midflight-bug.test.ts', provenance: 'agent' }],
+      }),
+    );
     // DKT-60 FR-304: the producer readies it after someone else's readiness check.
     allowAgentReady(d, 'TST');
     readinessPass(d, bug);

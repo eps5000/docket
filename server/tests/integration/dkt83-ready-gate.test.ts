@@ -250,6 +250,22 @@ describe('G3b: a current pass by someone else (FR-304)', () => {
       const id = create();
       note(verifier, { id, readiness: 'pass' });
       edit(id);
+      if (name === 'type') {
+        d.write(producer, (w, s) =>
+          s.items.update(w, {
+            id,
+            expected_version: version(id),
+            acceptance: ['One file per synthetic project', 'Regression test: export-bug.test.ts'],
+          }),
+        );
+        d.write(producer, (w, s) =>
+          s.checklist.setChecks(w, {
+            id,
+            mode: 'patch',
+            checks: [{ text: 'Regression test: export-bug.test.ts', provenance: 'agent' }],
+          }),
+        );
+      }
       expect(refused(id, 'readiness_unchecked').details, name).toMatchObject({ why: 'stale' });
     }
     const id = create();

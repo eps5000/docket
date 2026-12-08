@@ -758,6 +758,7 @@ function DecisionPanel({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
+  const [overrideReason, setOverrideReason] = useState('');
   // A server error belongs to the packet it was about.
   const [failure, setFailure] = useState<{ packet: string; text: string } | null>(null);
   const error = failure && failure.packet === data?.packet.packet_id ? failure.text : null;
@@ -799,7 +800,13 @@ function DecisionPanel({
         () =>
           apiClient['review.decide']({
             params: { id: data.item.id },
-            body: { round: data.packet.round, verdicts: verdictsOf(items, drafts) },
+            body: {
+              round: data.packet.round,
+              verdicts: verdictsOf(items, drafts),
+              ...(data.item.type === 'Bug' && overrideReason.trim()
+                ? { override_reason: overrideReason.trim() }
+                : {}),
+            },
           }),
         { success: (r) => decidedMessage(r, data.item.id, t, agent), actor: agent },
       );
@@ -822,6 +829,24 @@ function DecisionPanel({
         <div className="src" aria-live="polite">
           {t.decided} of {t.total} items decided
         </div>
+        {data?.item.type === 'Bug' && (
+          <>
+            <label className="f" htmlFor="bug-regression-override">
+              Override regression evidence (optional)
+            </label>
+            <textarea
+              id="bug-regression-override"
+              className="input"
+              maxLength={1000}
+              value={overrideReason}
+              onChange={(event) => setOverrideReason(event.target.value)}
+              placeholder="Why are you accepting this Bug without RED and GREEN commits?"
+            />
+            <div className="src">
+              Your reason is recorded in the ticket history if the override is used.
+            </div>
+          </>
+        )}
         <Button
           variant="primary"
           className="wide"

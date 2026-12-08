@@ -31,6 +31,7 @@ import {
   ownerManualStatusMove,
 } from './workflow/transitions.js';
 import { manualStatusMove } from './workflow/transitions.js';
+import { assertBugRegressionDone, assertBugRegressionReady } from './bug-regression.js';
 import { assertDefinitionReleaseClear } from './workflow/release-refusal.js';
 import {
   type DeliveryReceipt,
@@ -376,6 +377,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       if (type === 'Release' && before.type !== 'Release') refuseNewRelease(before.id);
       if (type !== before.type || info?.inferred) {
         set.type = type;
+        if (type === 'Bug' && before.type !== 'Bug') set.regression_gate = true;
         set.type_info = info?.original ? { original: info.original } : null;
         changed.type = {
           old: info?.inferred ? `${before.type} (inferred)` : before.type,
@@ -598,6 +600,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         description_md: input.description_md ?? '',
         outcome_md: input.outcome_md ?? '',
         status,
+        regression_gate: type === 'Bug',
         priority: input.priority ?? 2,
         epic_id: input.epic ?? null,
         planned_start: input.planned_start ?? null,
@@ -813,6 +816,25 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
     ownerPatch(w, input) {
       const before = requireItem(w.db, input.id);
       if (before.version !== input.expected_version) staleEdit(w, before, input);
+      if (input.status === 'done') {
+        if (before.type !== 'Bug')
+          throw new ToolError(
+            'validation',
+            'Only a Bug can close through the item-page status move.',
+          );
+        const extra = Object.keys(input).filter(
+          (key) => !['id', 'expected_version', 'status', 'override_reason'].includes(key),
+        );
+        if (extra.length)
+          throw new ToolError('validation', 'Close the Bug separately from other item edits.');
+        deps.services().items.setStatus(w, {
+          id: before.id,
+          status: 'done',
+          expected_version: input.expected_version,
+          override_reason: input.override_reason,
+        });
+        return itemText(w, before.id);
+      }
       // DKT-60 FR-112 (contract DKT-63): the owner's set or clear is DKT-68's (epic-producer.ts).
       if (input.producer !== undefined)
         setEpicProducer(w, { id: input.id, producer: input.producer });
@@ -986,7 +1008,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         return itemText(w, before.id);
       }
       inverse.push(
-        move ? manualStatusMove(w, before.id, move.to, set) : w.update('items', before.id, set),
+        move
+          ? manualStatusMove(w, before.id, move.to, set, input.override_reason)
+          : w.update('items', before.id, set),
       );
       if (edited) {
         const parts: string[] = [];
@@ -1095,6 +1119,10 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       const from = item.status;
       const to = input.status;
       const agent = w.actor.kind === 'agent';
+      if (input.override_reason && agent)
+        throw new ToolError('forbidden', 'Only the owner may override the Bug regression gate.');
+      if (input.override_reason && to !== 'ready' && to !== 'done')
+        throw new ToolError('validation', 'A Bug regression override goes with Ready or Done.');
       if (!ALLOWED_MOVES[from].includes(to)) refuse(item.id, from, to);
       // Onboarding never makes anything Ready (decision 31; US15 scenario 3).
       if (to === 'ready' && activeSessionOf(w.db, w.actor, item.project_key)) {
@@ -1135,11 +1163,13 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         assertReadyGate(w.db, item);
         // Decision 58: open known gaps need the owner's approval; the refusal asks for it.
         if (w.actor.kind !== 'owner') assertGapsApproved(w, item);
+        if (!input.override_reason) assertBugRegressionReady(w.db, item.id);
         // DKT-60 FR-303, FR-304: the Ready switch, then a current pass by someone else.
         assertReadyAllowed(w, item);
       }
       // Decision 39: an unapproved change to an approved design pauses this item.
       if (to === 'done') assertDesignCleared(w.db, item, 'close', !agent);
+      if (to === 'done' && !input.override_reason) assertBugRegressionDone(w.db, item.id);
       // Decision 67: a Release finishes only once its gates pass (64's open bugs among them).
       // An epic releasing on itself (DKT-151) runs them after its triage check, below.
       if (to === 'done' && item.type !== 'Epic')
@@ -1328,7 +1358,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         set.closed_by = null;
         set.closed_at = null;
       }
-      if (w.actor.kind === 'owner') ownerManualStatusMove(w, item.id, to, deps.config, set);
+      if (w.actor.kind === 'owner')
+        ownerManualStatusMove(w, item.id, to, deps.config, set, undefined, input.override_reason);
       else manualStatusMove(w, item.id, to, set);
       w.event({
         type: 'item.status_changed',

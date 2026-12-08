@@ -437,6 +437,7 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'item.updated': [...ITEM_VIEWS, 'review'],
   // B41: a close's branch joins the item's reported branches (Shared changes).
   'item.status_changed': [...ITEM_VIEWS, 'review', 'agents', 'bootstrap', 'settings', 'itemShared'],
+  'item.regression_override': ['item'],
   'item.archived': ['item', 'work', 'labels', 'burndown', 'settings'],
   'item.unarchived': ['item', 'work', 'labels', 'burndown', 'settings'],
   // Decision 48: a split changes two tickets, their links and possibly a packet.

@@ -38,7 +38,10 @@ const create = async (type: string, extra: Record<string, unknown> = {}) => {
         title: `Planning ${type}`,
         status: 'planning',
         outcome_md: 'One bounded outcome.',
-        acceptance: ['The outcome is proven.'],
+        acceptance:
+          type === 'Bug'
+            ? ['The outcome is proven.', 'Regression test: planning-bug.test.ts']
+            : ['The outcome is proven.'],
         ...(type === 'Epic' ? {} : { shared: 'none' }),
         ...extra,
       }),
@@ -46,6 +49,13 @@ const create = async (type: string, extra: Record<string, unknown> = {}) => {
   ).id;
   if (type === 'Epic')
     sql().prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)').run(id);
+  if (type === 'Bug')
+    expectOk(
+      await h.call('set_checks', {
+        id,
+        checks: [{ text: 'Regression test: planning-bug.test.ts' }],
+      }),
+    );
   return id;
 };
 

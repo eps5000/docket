@@ -24,11 +24,21 @@ async function addedTicket(
       epic: 'RCP-1',
       status: 'planning',
       outcome_md: 'Deliver the approved outcome.',
-      acceptance: ['The approved outcome works.'],
+      acceptance:
+        type === 'Bug'
+          ? ['The approved outcome works.', 'Regression test: mid-build-bug.test.ts']
+          : ['The approved outcome works.'],
       shared: 'none',
     }),
   ).structured.item as { id: string; version: number };
   expect(item).toMatchObject({ id: expect.any(String) });
+  if (type === 'Bug')
+    expectOk(
+      await h.call('set_checks', {
+        id: item.id,
+        checks: [{ text: 'Regression test: mid-build-bug.test.ts' }],
+      }),
+    );
   return item.id;
 }
 
@@ -176,13 +186,19 @@ describe('DKT-261 mid-build scope', () => {
           title: 'Queue crashes when empty',
           epic: 'RCP-1',
           outcome_md: 'Keep the queue running.',
-          acceptance: ['An empty queue does not crash.'],
+          acceptance: ['An empty queue does not crash.', 'Regression test: empty-queue.test.ts'],
         }),
       ).structured.item as { id: string }
     ).id;
     expect(status(id)).toBe('inbox');
     await triage(id);
     expect(status(id)).toBe('inbox');
+    expectOk(
+      await h.call('set_checks', {
+        id,
+        checks: [{ text: 'Regression test: empty-queue.test.ts' }],
+      }),
+    );
     expectOk(await h.call('declare_shared_changes', { id, none: true }));
     expect(status(id)).toBe('ready');
   });

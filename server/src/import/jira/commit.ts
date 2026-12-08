@@ -273,6 +273,7 @@ function insertItem(
     description_md: item.description_md,
     outcome_md: '',
     status: item.status,
+    regression_gate: item.type === 'Bug' && ['inbox', 'planning'].includes(item.status),
     priority: item.priority,
     epic_id: item.epic_key ? ids.get(item.epic_key)! : null,
     planned_start: item.planned_start,
