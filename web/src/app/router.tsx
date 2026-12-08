@@ -21,6 +21,7 @@ import { NotFound } from '../routes/NotFound';
 import { Overview } from '../routes/overview/Overview';
 import { OverviewListPage } from '../routes/overview/OverviewListPage';
 import { DeliveryReport } from '../routes/reports/DeliveryReport';
+import { Roadmap } from '../routes/roadmap/Roadmap';
 import { ResourceRegister } from '../routes/resources/ResourceRegister';
 import { Brief } from '../routes/brief/Brief';
 import { PacketScreen } from '../routes/review/PacketScreen';
@@ -47,6 +48,8 @@ export const shellRoutes: RouteObject[] = [
   { path: 'overview/:metric', element: <OverviewListPage /> },
   { path: 'reports/delivery', element: <DeliveryReport /> },
   { path: 'brief', element: <Brief /> },
+  // DKT-292: the global roadmap order and its owner gestures.
+  { path: 'roadmap', element: <Roadmap /> },
   // Decision 43: Needs you is a section of Overview now; old links land on it.
   { path: 'needs-you', element: <LegacyNeedsYou /> },
   { path: 'work', element: <Work /> },

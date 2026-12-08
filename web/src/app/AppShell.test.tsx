@@ -180,6 +180,36 @@ describe('app shell', () => {
     expect(calls).toContain('POST /api/session/unlock');
   });
 
+  it('DKT-292: Roadmap sits between Overview and Work, marks itself current and titles its breadcrumb', async () => {
+    const user = userEvent.setup();
+    const router = renderAt('/');
+    const nav = screen.getByRole('navigation', { name: 'Primary' });
+    const names = Array.from(nav.querySelectorAll('a.navbtn')).map((a) =>
+      a.getAttribute('data-nav'),
+    );
+    expect(names.slice(0, 3)).toEqual(['overview', 'roadmap', 'work']);
+    await user.click(screen.getByRole('link', { name: 'Roadmap' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/roadmap'));
+    expect(screen.getByRole('heading', { level: 1, name: 'Roadmap' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Roadmap' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('link', { name: 'Overview' }).getAttribute('aria-current')).toBeNull();
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' }).textContent).toBe(
+      'All projects / Roadmap',
+    );
+    // The page keeps the shell's project scope: a filtered link opens it filtered.
+    await act(() => router.navigate('/roadmap?project=GF'));
+    expect(screen.getByRole('link', { name: 'Roadmap' }).getAttribute('aria-current')).toBe('page');
+  });
+
+  it('DKT-292: Go to lists Roadmap and opens it', async () => {
+    const user = userEvent.setup();
+    const router = renderAt('/');
+    await user.keyboard('{Control>}k{/Control}');
+    await screen.findByRole('dialog', { name: 'Search or jump to' });
+    await user.click(screen.getByRole('option', { name: 'Roadmap' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/roadmap'));
+  });
+
   it('opens the palette with Ctrl K and /, and navigates with Go to', async () => {
     const user = userEvent.setup();
     const router = renderAt('/');

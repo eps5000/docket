@@ -1,0 +1,219 @@
+/* Roadmap (DKT-292; UI_SPEC §6.1e). Tokens only; every state is also said in words. */
+.tl .roadmap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.tl .roadmap .headrow {
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+}
+.tl .roadmap h2 {
+  margin: 6px 0 0;
+  font-size: 14px;
+}
+.tl .roadmap h2:focus-visible,
+.tl .rm-row:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+.tl .rm-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tl .rm-filter select,
+.tl .rm-picker select {
+  min-height: 28px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid var(--ctl);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+.tl .rm-lede,
+.tl .rm-next {
+  margin: 0;
+}
+.tl .rm-next {
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.tl .rm-lane {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.tl .rm-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.tl .rm-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 30px 34px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 10px;
+  padding: 9px 12px;
+  border-top: 1px solid var(--line);
+}
+.tl .rm-row:first-child {
+  border-top: 0;
+}
+.tl .rm-cand {
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+}
+.tl .rm-handle {
+  width: 28px;
+  height: 28px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--panel-2);
+  color: var(--ink-2);
+  font-size: 16px;
+  line-height: 1;
+}
+.tl .rm-handle[aria-disabled='true'],
+.tl .rm-row .btn[aria-disabled='true'] {
+  color: var(--ink-3);
+  border-style: dashed;
+  cursor: not-allowed;
+}
+.tl .rm-handle:focus-visible,
+.tl .rm-row .btn:focus-visible,
+.tl .rm-picker :focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+.tl .rm-rankcell {
+  text-align: right;
+}
+.tl .rm-rank {
+  font-weight: 700;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.tl .rm-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.tl .rm-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.tl .rm-name {
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tl .rm-proj {
+  flex: none;
+}
+.tl .rm-state {
+  color: var(--ink-2);
+}
+.tl .rm-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.tl .rm-bar {
+  display: inline-block;
+  width: 56px;
+  height: 5px;
+  margin-left: 6px;
+  vertical-align: middle;
+  border-radius: 3px;
+  background: var(--gray-soft);
+  overflow: hidden;
+}
+.tl .rm-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--st-done);
+}
+.tl .rm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.tl .rm-picker {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+.tl .rm-picker select {
+  flex: 1 1 260px;
+}
+.tl .rm-err {
+  color: var(--bad);
+}
+.tl .rm-pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tl .rm-pager .btn[aria-disabled='true'] {
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
+/* Narrow: metadata stacks under the title, controls keep their names and wrap. */
+@media (max-width: 700px) {
+  .tl .rm-row {
+    grid-template-columns: 30px minmax(0, 1fr);
+  }
+  .tl .rm-cand {
+    grid-template-columns: 30px minmax(0, 1fr);
+  }
+  .tl .rm-rankcell {
+    grid-column: 2;
+    grid-row: 1;
+    text-align: left;
+  }
+  .tl .rm-main,
+  .tl .rm-actions {
+    grid-column: 1 / -1;
+  }
+  .tl .rm-cand .rm-main {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .tl .rm-cand .rm-actions {
+    grid-column: 1 / -1;
+  }
+  .tl .rm-actions {
+    justify-content: flex-start;
+  }
+}

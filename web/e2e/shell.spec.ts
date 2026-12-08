@@ -74,6 +74,7 @@ test.describe('shell navigation', () => {
   test('every sidebar item is reachable and marks itself current', async ({ page }) => {
     await page.goto('/');
     for (const [name, path, title] of [
+      ['Roadmap', '/roadmap', 'Roadmap'],
       ['Work', '/work', 'Work'],
       ['Agents', '/agents', 'Agents'],
       ['Settings', '/settings', 'Settings'],
@@ -100,6 +101,7 @@ test.describe('shell navigation', () => {
   test('every Go to view is reachable from the palette (Ctrl K and /)', async ({ page }) => {
     await page.goto('/');
     for (const [label, url, title] of [
+      ['Roadmap', /\/roadmap$/, 'Roadmap'],
       ['Work', /\/work$/, 'Work'],
       ['Timeline (Work)', /\/work\?layout=timeline$/, 'Work'],
       ['Agents', /\/agents$/, 'Agents'],

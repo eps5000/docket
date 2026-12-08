@@ -31,6 +31,11 @@ export const paths = {
   /** Overview (decision 43), which holds the Needs you section. */
   overview: () => '/',
   deliveryReport: () => '/reports/delivery',
+  /**
+   * The Roadmap (DKT-292, UI_SPEC §6.1e): the one global order. `project` is `all` or a
+   * project key and only filters the rows (ranks stay global); `limit` sizes both lanes' pages.
+   */
+  roadmap: (q: { project?: string; limit?: number } = {}) => withQuery('/roadmap', q),
   needsYou: () => '/',
   /** The list behind an Overview number that no Work filter can show. */
   overviewList: (metric: OverviewMetric, window?: OverviewWindow) =>
