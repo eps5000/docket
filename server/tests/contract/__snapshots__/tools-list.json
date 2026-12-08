@@ -730,6 +730,7 @@
             "admission": {
               "type": "string"
             },
+            "next_to_start": {},
             "cursor": {
               "type": "string"
             },

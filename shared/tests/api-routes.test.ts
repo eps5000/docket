@@ -11,6 +11,8 @@ import {
   ROUTE_IDS,
   agentFileParams,
   roadmapMutationResult,
+  roadmapPageResponse,
+  roadmapQuery,
   roadmapPromoteBody,
   roadmapReorderBody,
   approveProposalBody,
@@ -61,6 +63,8 @@ const EXPECTED = [
   'POST /api/session/rotate-key',
   'GET /api/bootstrap',
   'GET /api/needs-you',
+  // DKT-301: the read-only roadmap pages.
+  'GET /api/roadmap',
   'GET /api/overview',
   'GET /api/overview/items',
   'GET /api/brief',
@@ -258,7 +262,8 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(171);
+    // DKT-301 adds GET /api/roadmap.
+    expect(labels).toHaveLength(172);
   });
 
   it('puts each route in a known group, and every group has a route', () => {
@@ -735,5 +740,47 @@ describe('roadmap gesture bodies (DKT-303)', () => {
     expect(
       roadmapMutationResult.safeParse({ ...order, mutation_id: 'mut_1', unchanged: true }).success,
     ).toBe(false);
+  });
+});
+
+describe('roadmap read schemas (DKT-301)', () => {
+  it('takes a project, a 1-50 limit and two independent lane cursors, nothing else', () => {
+    expect(roadmapQuery.parse({})).toEqual({ project: 'all', limit: 25 });
+    expect(roadmapQuery.parse({ project: 'GF', limit: '2', ranked_cursor: 'r~3~2' })).toEqual({
+      project: 'GF',
+      limit: 2,
+      ranked_cursor: 'r~3~2',
+    });
+    expect(roadmapQuery.safeParse({ limit: '0' }).success).toBe(false);
+    expect(roadmapQuery.safeParse({ limit: '51' }).success).toBe(false);
+    expect(roadmapQuery.safeParse({ rank: '1' }).success).toBe(false);
+    expect(roadmapQuery.safeParse({ ranked_cursor: '' }).success).toBe(false);
+  });
+
+  it('pages carry global rank, explicit unknowns and one nullable suggestion', () => {
+    const lane = { total: 0, rows: [], next_cursor: null };
+    const base = { project: 'all', revision: 1, ranked: lane, candidates: lane };
+    expect(roadmapPageResponse.safeParse({ ...base, next_to_start: null }).success).toBe(true);
+    expect(
+      roadmapPageResponse.safeParse({
+        ...base,
+        next_to_start: { id: 'DKT-3', rank: 5, reason: 'needs a producer' },
+      }).success,
+    ).toBe(true);
+    // The suggestion is required on the page: absent is not "none".
+    expect(roadmapPageResponse.safeParse(base).success).toBe(false);
+    expect(
+      roadmapPageResponse.safeParse({
+        ...base,
+        next_to_start: { id: 'DKT-3', rank: 0, reason: 'x' },
+      }).success,
+    ).toBe(false);
+  });
+
+  it('Needs You may carry the suggestion or an explicit none, and older servers omit it', () => {
+    const field = needsYouResponse.shape.next_to_start;
+    expect(field.safeParse(undefined).success).toBe(true);
+    expect(field.safeParse(null).success).toBe(true);
+    expect(field.safeParse({ id: 'GF-3', rank: 6, reason: 'needs a producer' }).success).toBe(true);
   });
 });

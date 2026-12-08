@@ -38,7 +38,7 @@ import { epicReleaseStateSchema, releaseDetailSchema, releaseHoldSchema } from '
 import { epicMidflightSchema } from '../midflight.js';
 import { epicPostmortemSchema } from '../postmortem.js';
 import { epicPlanningSchema } from '../epic-planning.js';
-import { crossEpicTicketLinkSchema } from '../mcp/digest.js';
+import { crossEpicTicketLinkSchema, nextToStartSchema } from '../mcp/digest.js';
 import { problemAckSchema, problemExplanationSchema, resolutionRowSchema } from './problems.js';
 import { reviewMoveRowSchema } from './review.js';
 import {
@@ -364,6 +364,13 @@ export const needsYouResponse = jsonResponse({
    * *Back to Planning* and *Cancel*, until the owner acknowledges them.
    */
   self_readied: z.array(selfReadiedRowSchema).optional(),
+  /**
+   * DKT-301 (FR-005; optional so older servers still parse): the advisory
+   * "Next to start", the same selector as get_digest, or null for "No
+   * committed epic needs a producer". Not an owner action: it is in no count
+   * below, the sidebar badge or `owner_actions`.
+   */
+  next_to_start: nextToStartSchema.nullable().optional(),
 });
 export type NeedsYouResponse = z.infer<typeof needsYouResponse>;
 

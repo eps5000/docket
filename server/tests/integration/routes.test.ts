@@ -69,6 +69,8 @@ const B2_ROUTES: readonly RouteId[] = [
   'items.activity',
   'items.criticalPath',
   'projects.pickEpic',
+  // DKT-301: the read-only roadmap pages.
+  'roadmap.get',
   'agents.list',
   'runs.custody',
   'runs.taskBudget',
@@ -286,6 +288,8 @@ const VALID: Record<RouteId, Req> = {
   'projects.pause': { params: { key: 'RCP' }, body: { reason: 'Synthetic pause' } },
   'projects.resume': { params: { key: 'RCP' }, body: {} },
   'needsYou.get': { query: { scope: 'RCP' } },
+  // DKT-301: a page of each roadmap lane (content in server/tests/contract/roadmap-read.test.ts).
+  'roadmap.get': { query: { project: 'RCP', limit: '2' } },
   'overview.get': { query: { scope: 'RCP', window: '30d' } },
   'overview.items': { query: { scope: 'RCP', window: '7d', metric: 'in_flight' } },
   'brief.get': { query: { scope: 'RCP', day: '2026-11-20' } },

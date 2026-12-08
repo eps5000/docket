@@ -194,6 +194,7 @@ describe('the service stubs', () => {
       'bootstrap',
       'needsYou',
       'ownerActionsForItems',
+      'roadmap',
       'overview',
       'overviewItems',
       'brief',

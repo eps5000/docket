@@ -17,6 +17,11 @@ export function readRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
     services.views.needsYou(read, query),
   );
 
+  // DKT-301: the global roadmap's ranked and candidate pages, read-only.
+  defineRoute(api, 'roadmap.get', deps, ({ services, read, query }) =>
+    services.views.roadmap(read, query),
+  );
+
   // Decision 43: the Overview metrics, and the list behind each number.
   defineRoute(api, 'overview.get', deps, ({ services, read, query }) =>
     services.views.overview(read, query),

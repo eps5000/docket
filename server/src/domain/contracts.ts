@@ -96,6 +96,7 @@ import {
   type InstallRow,
   type UninstallResponse,
   type OverviewResponse,
+  type RoadmapPage,
   type OnboardingKitResponse,
   type OnboardingListResponse,
   type OnboardingSession,
@@ -1019,6 +1020,11 @@ export interface ViewsService {
     r: ReadContext,
     itemIds: readonly string[],
   ): NonNullable<NeedsYouResponse['owner_actions']>;
+  /**
+   * DKT-301 (BUILD_SPEC §5.65): bounded ranked and candidate pages of the global
+   * roadmap with the shared "next to start". Read-only; no new service.
+   */
+  roadmap(r: ReadContext, input: RouteQuery<'roadmap.get'>): RoadmapPage;
   /** Decision 43: the Overview metrics for a project or All projects, over a time window. */
   overview(r: ReadContext, input: RouteQuery<'overview.get'>): OverviewResponse;
   /** Decision 43: the tickets behind an Overview number that no Work filter can show. */

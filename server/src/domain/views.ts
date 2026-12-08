@@ -34,6 +34,7 @@ import { COMPAT_SURFACES, resultMode } from './compat.js';
 import { readdirSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pageWorkflowStates } from './workflow/page-states.js';
+import { nextToStart, roadmapPage } from './roadmap-read.js';
 import { planningApprovalFacts } from './workflow/planning-approval.js';
 import {
   END_REASON_LABELS,
@@ -2057,6 +2058,8 @@ export function createViewsService(
           ? { workflow_state: states.get(row.item_id)! }
           : {}),
       })),
+      // DKT-301 (FR-005): advisory only, outside owner_actions and every count.
+      next_to_start: nextToStart(r, deps.config, scope),
     };
     return result;
   }
@@ -2181,6 +2184,10 @@ export function createViewsService(
       return needsYou(r, input.scope, options?.workflowStates !== false);
     },
     ownerActionsForItems,
+
+    roadmap(r, input) {
+      return roadmapPage(r, deps.config, input);
+    },
 
     overview(r, input) {
       return overviewOf(scoped(r, windows(), input.scope), input.window, {

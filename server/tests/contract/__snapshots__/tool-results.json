@@ -6665,6 +6665,35 @@
       "admission": {
         "type": "string"
       },
+      "next_to_start": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "rank": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 44
+              }
+            },
+            "required": [
+              "id",
+              "rank",
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "cursor": {
         "type": "string"
       },

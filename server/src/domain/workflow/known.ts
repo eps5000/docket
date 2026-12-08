@@ -7,6 +7,7 @@ import { pageTicketFacts } from './facts.js';
 import { parseKnown, stateSeqs, tokenFor, type TokenRejection } from './token.js';
 import { AUDIT_LIFECYCLE_KEY } from '../audit-evidence-lifecycle.js';
 import type { Config } from '../../config.js';
+import { roadmapRevision } from '../roadmap-read.js';
 
 export type KnownState =
   | { kind: 'unchanged'; token: string }
@@ -135,6 +136,16 @@ export function knownDelta(
   };
 }
 
+/**
+ * DKT-301: a digest token also carries the global roadmap revision,
+ * `ws1.<definition>.<project>.<seq>.r<revision>`. A reorder or promotion is
+ * journaled under the moved epic's project, but it can change another
+ * project's "next to start" rank, so a token from another revision never
+ * answers unchanged. A token without the suffix (from before DKT-301) can't
+ * prove its revision either.
+ */
+const DIGEST_REVISION = /^(.+)\.r(0|[1-9]\d*)$/;
+
 export function digestKnown(r: ReadContext, project: string, known?: string): KnownState {
   const exists = r.db.sqlite
     .prepare('SELECT 1 FROM projects WHERE key = ? AND deleted_at IS NULL')
@@ -149,11 +160,22 @@ export function digestKnown(r: ReadContext, project: string, known?: string): Kn
       .prepare('SELECT coalesce(max(seq), 0) AS seq FROM events WHERE project_key = ?')
       .get(project) as { seq: number }
   ).seq;
-  const token = tokenFor(project, version, latest);
+  const revision = roadmapRevision(r);
+  const token = `${tokenFor(project, version, latest)}.r${revision}`;
   if (known === undefined) return { kind: 'full', token };
-  const parsed = parseKnown(known, project, version, latest, prunedThrough(r));
+  const suffix = DIGEST_REVISION.exec(known);
+  const knownRevision = suffix ? Number(suffix[2]) : null;
+  const parsed = parseKnown(
+    suffix ? suffix[1]! : known,
+    project,
+    version,
+    latest,
+    prunedThrough(r),
+  );
   if (parsed.rejected) return { kind: 'full', token, rejected: parsed.rejected };
-  if (parsed.seq === latest) return { kind: 'unchanged', token };
+  if (knownRevision !== null && knownRevision > revision)
+    return { kind: 'full', token, rejected: 'future' };
+  if (parsed.seq === latest && knownRevision === revision) return { kind: 'unchanged', token };
   const bounded = r.db.sqlite
     .prepare('SELECT seq FROM events WHERE project_key = ? AND seq > ? ORDER BY seq LIMIT ?')
     .all(project, parsed.seq, CHANGE_LIMIT + 1) as { seq: number }[];

@@ -11,6 +11,8 @@ import {
   type Digest,
 } from '@docket/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { insertProject } from '../helpers.js';
+import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import {
   expectNotFound,
   expectOk,
@@ -185,10 +187,88 @@ describe('get_digest', () => {
         { cursor: '999999', item_id: 'STR-1000', type: 'review.decided' },
         DIGEST_CAPS.changed,
       ),
+      next_to_start: { id: 'STR-1000', rank: 999_999, reason: 'x'.repeat(44) },
     };
     const text = renderResult('get_digest', d);
     expect(text.length).toBeLessThanOrEqual(DIGEST_MAX_CHARS);
     expect(text).toContain('more');
+  });
+
+  describe('next to start (DKT-301, FR-005)', () => {
+    /** A project of its own, so the sample data's epics can't take the suggestion. */
+    async function epicProject(x: ContractHarness): Promise<string> {
+      insertProject(x.server.runtime.db, 'NXT');
+      const out = expectOk(
+        await x.call('create_item', { project: 'NXT', type: 'Epic', title: 'Import flow' }),
+      ).structured;
+      return (out.item as { id: string }).id;
+    }
+
+    async function startPlanning(x: ContractHarness, id: string) {
+      const boot = await x.server.request('/api/bootstrap');
+      const csrf = parseSetCookies(boot).docket_csrf!.value;
+      const version = (
+        x.server.runtime.db.sqlite.prepare('SELECT version FROM items WHERE id = ?').get(id) as {
+          version: number;
+        }
+      ).version;
+      const res = await x.server.request(`/api/items/${id}/planning-request`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: ORIGIN,
+          'sec-fetch-site': 'same-origin',
+          cookie: `docket_csrf=${csrf}`,
+          'x-docket-csrf': csrf,
+        },
+        body: JSON.stringify({ expected_version: version }),
+      });
+      expect(res.status).toBe(200);
+    }
+
+    const needsYou = async (x: ContractHarness) =>
+      (
+        (await (await x.server.request('/api/needs-you?scope=NXT')).json()) as Record<
+          string,
+          unknown
+        >
+      ).next_to_start;
+
+    it('says none explicitly, then names the epic with its global rank, as Needs You does', async () => {
+      h = await startHarness();
+      const id = await epicProject(h);
+      const none = await digest(h, { project: 'NXT' });
+      expect(none.d.next_to_start).toBeNull();
+      expect(none.text.split('\n')).toContain('next to start: none');
+      expect(await needsYou(h)).toBeNull();
+
+      await startPlanning(h, id);
+      const rank = (
+        h.server.runtime.db.sqlite
+          .prepare('SELECT rank FROM roadmap_entries WHERE epic_id = ?')
+          .get(id) as { rank: number }
+      ).rank;
+      const some = await digest(h, { project: 'NXT' });
+      expect(some.d.next_to_start).toEqual({ id, rank, reason: 'needs a producer' });
+      expect(some.text).toContain(`next to start: ${id} rank ${rank}, needs a producer`);
+      expect(await needsYou(h)).toEqual(some.d.next_to_start);
+      // It is advisory: never an owner row.
+      expect(some.d.owner.rows.map((r) => r.item_id)).not.toContain(id);
+    });
+
+    it('leaves a quiet delta small, and reports a change in a delta', async () => {
+      h = await startHarness();
+      const id = await epicProject(h);
+      await startPlanning(h, id);
+      const first = await digest(h, { project: 'NXT' });
+      const quiet = await digest(h, { project: 'NXT', cursor: first.d.cursor });
+      expect(quiet.d).not.toHaveProperty('next_to_start');
+      expect(quiet.text).not.toContain('next to start');
+      expectOk(await h.call('claim_lead', { id, agent_label: 'nxt-producer' }));
+      const moved = await digest(h, { project: 'NXT', cursor: first.d.cursor });
+      expect(moved.d.next_to_start).toBeNull();
+      expect(moved.text).toContain('next to start: none');
+    });
   });
 
   it('refuses an unknown project and a bad cursor', async () => {

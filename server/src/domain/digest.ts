@@ -3,7 +3,8 @@
  * snapshot, read from the services that already answer each question, so its
  * rules can't drift from theirs: what's ready and blocked (`search`), run
  * states and `resume_ready` (`views`, `recovery`), what waits on the owner and
- * which problems agents can act on (`views.needsYou`).
+ * which problems agents can act on, and the advisory roadmap "next to start"
+ * (`views.needsYou`).
  *
  * Each section keeps its full `total` and at most `DIGEST_CAPS` rows. With a
  * `cursor`, every section keeps only the items events have touched since it,
@@ -37,6 +38,7 @@ import { projectNeedsShaping } from './shaping.js';
 import { midflightByEpic } from './midflight.js';
 import { planningRequestedRows } from './epic-planning.js';
 import { parseJson } from './recovery-model.js';
+import { nextToStartMoved } from './roadmap-read.js';
 import { digestWorkflowLines } from './default-notices.js';
 import { workflowProblemProject } from './problems.js';
 import { runAdmission } from './run-admission.js';
@@ -758,6 +760,11 @@ export function createDigestService(deps: ServiceDeps): DigestService {
           ? { untriaged_epics: section(untriaged, DIGEST_CAPS.untriaged_epics) }
           : {}),
         ...(inferred > 0 ? { inferred_types: inferred } : {}),
+        // DKT-301: Needs You's own selector result, so the two can't disagree. On
+        // every full snapshot (null for none); on a delta only when it may have moved.
+        ...(since === null || nextToStartMoved(r, input.project, since, touched)
+          ? { next_to_start: view.next_to_start ?? null }
+          : {}),
         cursor: String(latest),
         since: since === null ? null : String(since),
         next_work: section(

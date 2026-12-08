@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STATE_SEQS_SQL, stateToken } from '../../src/domain/workflow/token.js';
+import { insertProject } from '../helpers.js';
+import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { expectOk, startHarness, tokens, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
@@ -165,8 +167,91 @@ describe('DKT-247 state tokens and known reads', () => {
     event(epic, 'note.added');
     const reply = expectOk(await h.call('get_digest', { project: 'RCP', known }));
     expect(reply.structured.unchanged).not.toBe(true);
-    expect(reply.structured.since).toBe(known.slice(known.lastIndexOf('.') + 1));
+    // `ws1.<definition>.<project>.<seq>.r<roadmap revision>` (DKT-301).
+    expect(reply.structured.since).toBe(known.split('.')[3]);
     expect(reply.structured.token).not.toBe(known);
+  });
+
+  describe('DKT-301: the global roadmap revision in digest tokens', () => {
+    const revision = () =>
+      (
+        h.server.runtime.db.sqlite
+          .prepare('SELECT revision FROM roadmap_revision WHERE id = 1')
+          .get() as { revision: number }
+      ).revision;
+
+    /** Two committed GF epics, and the owner's reorder of them (journaled under GF). */
+    async function reorderInGf() {
+      insertProject(h.server.runtime.db, 'GF');
+      const ids: string[] = [];
+      for (const title of ['GF first', 'GF second']) {
+        const out = expectOk(
+          await h.call('create_item', { project: 'GF', type: 'Epic', title, status: 'planning' }),
+        );
+        ids.push(itemId(out));
+      }
+      return async () => {
+        const boot = await h.server.request('/api/bootstrap');
+        const csrf = parseSetCookies(boot).docket_csrf!.value;
+        const res = await h.server.request('/api/roadmap/reorder', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: ORIGIN,
+            'sec-fetch-site': 'same-origin',
+            cookie: `docket_csrf=${csrf}`,
+            'x-docket-csrf': csrf,
+          },
+          body: JSON.stringify({
+            expected_revision: revision(),
+            epic_id: ids[1],
+            before_id: ids[0],
+          }),
+        });
+        expect(res.status).toBe(200);
+      };
+    }
+
+    it('names the revision, and a reorder under another project makes the token stale', async () => {
+      const reorder = await reorderInGf();
+      const first = expectOk(await h.call('get_digest', { project: 'RCP' }));
+      const known = first.structured.token as string;
+      expect(known).toMatch(new RegExp(`^ws1\\.\\d+\\.RCP\\.\\d+\\.r${revision()}$`));
+      expect(
+        expectOk(await h.call('get_digest', { project: 'RCP', known })).structured.unchanged,
+      ).toBe(true);
+      const rcpEvents = () =>
+        (
+          h.server.runtime.db.sqlite
+            .prepare("SELECT count(*) AS n FROM events WHERE project_key = 'RCP'")
+            .get() as { n: number }
+        ).n;
+      const before = rcpEvents();
+      await reorder();
+      // Nothing was journaled under RCP, yet the token can't answer unchanged.
+      expect(rcpEvents()).toBe(before);
+      const reply = expectOk(await h.call('get_digest', { project: 'RCP', known }));
+      expect(reply.structured.unchanged).not.toBe(true);
+      expect(reply.structured.known_rejected).toBeUndefined();
+      expect(reply.structured.since).toBe(known.split('.')[3]);
+      expect(reply.structured).toHaveProperty('next_to_start');
+      expect(reply.structured.token).toBe(
+        `${known.slice(0, known.lastIndexOf('.'))}.r${revision()}`,
+      );
+    });
+
+    it('never answers unchanged for a token without a revision, and rejects a future one', async () => {
+      const token = expectOk(await h.call('get_digest', { project: 'RCP' })).structured
+        .token as string;
+      const legacy = token.slice(0, token.lastIndexOf('.'));
+      const old = expectOk(await h.call('get_digest', { project: 'RCP', known: legacy }));
+      expect(old.structured.unchanged).not.toBe(true);
+      expect(old.structured.known_rejected).toBeUndefined();
+      const future = expectOk(
+        await h.call('get_digest', { project: 'RCP', known: `${legacy}.r${revision() + 1}` }),
+      );
+      expect(future.structured.known_rejected).toBe('future');
+    });
   });
 
   it('rejects a pruned token and does not mutate the database on a known read', async () => {

@@ -1255,6 +1255,13 @@ function renderDigest(d: Digest, now: Date): string {
   if (d.agent_files_update) top.push(`update: ${d.agent_files_update}`);
   // DKT-60 FR-408: the run limits and their sources, the only limit to start work against.
   if (d.admission) top.push(`admission: ${d.admission}`);
+  // DKT-301: the advisory roadmap suggestion, or an explicit none; never an action.
+  if (d.next_to_start !== undefined)
+    top.push(
+      d.next_to_start
+        ? `next to start: ${d.next_to_start.id} rank ${d.next_to_start.rank}, ${clip(d.next_to_start.reason)}`
+        : 'next to start: none',
+    );
   // DKT-60 FR-202, FR-209: working from Docket's default notes, and a newer default to take in.
   if (d.workflow) top.push(`workflow: ${d.workflow}`);
   if (d.workflow_default_update) top.push(`workflow update: ${d.workflow_default_update}`);

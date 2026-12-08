@@ -242,6 +242,20 @@ export const digestProducerNoteSchema = z.object({
   at: z.string(),
 });
 
+/**
+ * DKT-301 (FR-005; BUILD_SPEC §5.65): the advisory "next to start", the
+ * earliest ranked epic that needs a producer, or null for an explicit none.
+ * One selector feeds `get_digest`, `GET /api/needs-you` and `GET /api/roadmap`.
+ * Read-only: it never claims, dispatches or counts as an owner action.
+ */
+export const nextToStartSchema = z.object({
+  id: z.string(),
+  /** The epic's global roadmap rank, even under a project filter. */
+  rank: z.number().int().min(1),
+  reason: z.string().max(DIGEST_TEXT_CHARS),
+});
+export type NextToStart = z.infer<typeof nextToStartSchema>;
+
 export const getDigestInput = readInput({
   project: projectKey,
   known: z.string().optional(),
@@ -274,6 +288,12 @@ const digestBundleOutput = readOutput({
    * work against.
    */
   admission: z.string().optional(),
+  /**
+   * DKT-301: the first ranked epic in this project needing a producer; null says
+   * none does. Always on a full snapshot; a delta carries it only when it may
+   * have changed, so its absence there means unchanged.
+   */
+  next_to_start: nextToStartSchema.nullable().optional(),
   /** The current change cursor: pass it to docket-wait, get_changes or the next digest. */
   cursor: z.string(),
   /** The cursor this digest is relative to; null for a full snapshot. */
