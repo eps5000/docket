@@ -236,20 +236,6 @@ export function evaluate(
       dynamic_owner,
     });
   }
-  if (item.status === 'progress' && ['Implementation', 'Bug'].includes(item.type)) {
-    const budgetStopped =
-      opts.snapshot?.budget_stopped ??
-      !!db.sqlite
-        .prepare(
-          `SELECT 1 FROM runs r WHERE r.item_id = ?
-       AND json_type(r.external, '$.docket_budget_stop') IS NOT NULL LIMIT 1`,
-        )
-        .get(itemId);
-    if (budgetStopped) {
-      state.next_owner = 'coordinator';
-      state.next_action = `Producer: create replacement Build task(s) with split_from ${itemId}; after a successor owns the exact worktree, branch and head, cancel ${itemId}.`;
-    }
-  }
   state.flags.problems = opts.snapshot?.problems ?? (facts.promote_failed ? 1 : 0);
   return state;
 }
