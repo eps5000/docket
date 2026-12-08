@@ -16,9 +16,9 @@
  * A run's workspace can be recorded after its first turns arrive, so each sync
  * looks again at recent unlinked turns.
  *
- * Advisory and read-only for everything else: no gate, no event per turn, and
- * no effect on Needs you. Tokens are measured; dollars are an API-equivalent
- * estimate from the dated price table (`usage-prices.ts`).
+ * A complete pass also queues touched task runs for the server-owned budget
+ * stop. It adds no event per turn or effect on Needs you. Tokens are measured;
+ * dollars are an API-equivalent estimate from the dated price table.
  */
 import {
   LONG_CONTEXT_THRESHOLDS,
@@ -118,8 +118,12 @@ function liveProjects(db: Db): Set<string> {
 // ---- Attribution ----
 
 export interface RunWindow {
+  id: string;
   item_id: string;
   project: string;
+  session_id: string | null;
+  state: string;
+  task_bound: boolean;
   start: number;
   /** Null while the run hasn't ended. */
   end: number | null;
@@ -152,8 +156,12 @@ export function attributionOf(db: Db): Attribution {
     const end = ended.get(run.id);
     const list = windows.get(key) ?? [];
     list.push({
+      id: run.id,
       item_id: run.item_id,
       project: run.project_key,
+      session_id: run.session_id,
+      state: run.state,
+      task_bound: parseJson<Record<string, unknown>>(run.external)?.docket_task !== undefined,
       start: ms(run.created_at),
       end: end ? ms(end) : null,
     });
@@ -245,8 +253,9 @@ export function observeTaskUsage(
 ): TaskUsageObservation {
   const now = ms(input.now);
   const run = db.sqlite
-    .prepare('SELECT item_id, workspace, created_at FROM runs WHERE id = ?')
-    .get(input.run_id) as Pick<RunRow, 'item_id' | 'workspace' | 'created_at'> | undefined;
+    .prepare('SELECT item_id, workspace, created_at, session_id FROM runs WHERE id = ?')
+    .get(input.run_id) as
+    Pick<RunRow, 'item_id' | 'workspace' | 'created_at' | 'session_id'> | undefined;
   const path = run && parseJson<{ path?: string }>(run.workspace)?.path;
   const base: TaskUsageObservation = {
     status: 'unmatched',
@@ -287,8 +296,8 @@ export function observeTaskUsage(
   }
   const workspace = normalizeWorkspace(path);
   // The workspace index bounds this aggregation to one task's local source.
-  // The start boundary is exclusive: a turn at the exact handoff timestamp
-  // cannot be distinguished from the preceding task on the same ticket.
+  // At the exact start timestamp, only this run's session can own the turn.
+  // Later turns retain DKT-282's workspace-and-ticket attribution.
   const row = db.sqlite
     .prepare(
       `SELECT COUNT(*) AS source_turns,
@@ -298,9 +307,16 @@ export function observeTaskUsage(
          SUM(CASE WHEN link = 'ticket' AND item_id = @task THEN output ELSE 0 END) AS output,
          MAX(CASE WHEN link = 'ticket' AND item_id = @task
            THEN (julianday(received_at) - julianday(at)) * 86400000 END) AS lag_ms
-       FROM usage_turns WHERE workspace = @workspace AND at > @start AND at <= @observed`,
+       FROM usage_turns WHERE workspace = @workspace AND at <= @observed
+         AND (at > @start OR (at = @start AND session_id = @session))`,
     )
-    .get({ task: run.item_id, workspace, start: run.created_at, observed: observedAt }) as {
+    .get({
+      task: run.item_id,
+      workspace,
+      start: run.created_at,
+      session: run.session_id,
+      observed: observedAt,
+    }) as {
     source_turns: number;
     matched_turns: number;
     fresh_input: number;
@@ -309,7 +325,7 @@ export function observeTaskUsage(
     lag_ms: number | null;
   };
   if (row.source_turns === 0) return { ...base, status: 'zero_turn' };
-  if (row.matched_turns === 0 || row.matched_turns !== row.source_turns) {
+  if (row.matched_turns === 0) {
     return { ...base, status: 'unmatched' };
   }
   if (
@@ -522,13 +538,24 @@ function settingsView(db: Db, now: string): UsageSettingsResponse {
 }
 
 /** Look again at turns the owner's folders or a late-recorded workspace may now explain. */
-function relink(db: Db, a: Attribution, where: string, ...params: unknown[]): void {
+function relink(
+  db: Db,
+  a: Attribution,
+  where: string,
+  params: unknown[] = [],
+  touched?: (link: TurnLink, workspace: string, at: string, sessionId: string) => void,
+): void {
   const rows = db.sqlite
     .prepare(
-      `SELECT key, workspace, at, project_key, item_id, link FROM usage_turns
+      `SELECT key, workspace, at, session_id, project_key, item_id, link FROM usage_turns
        WHERE ${where} ORDER BY at DESC LIMIT ${RELINK_LIMIT}`,
     )
-    .all(...params) as ({ key: string; workspace: string; at: string } & TurnLink)[];
+    .all(...params) as ({
+    key: string;
+    workspace: string;
+    at: string;
+    session_id: string;
+  } & TurnLink)[];
   const update = db.sqlite.prepare(
     'UPDATE usage_turns SET project_key = ?, item_id = ?, link = ? WHERE key = ?',
   );
@@ -541,6 +568,7 @@ function relink(db: Db, a: Attribution, where: string, ...params: unknown[]): vo
       next.project_key !== row.project_key
     ) {
       update.run(next.project_key, next.item_id, next.link, row.key);
+      touched?.(next, row.workspace, row.at, row.session_id);
     }
   }
 }
@@ -759,12 +787,9 @@ export function createUsageService(deps: ServiceDeps): UsageService {
           ...was.coordinator_folders.map((f) => normalizeWorkspace(f.path)),
           ...next.coordinator_folders.map((f) => f.path),
         ];
-        relink(
-          w.db,
-          attributionOf(w.db),
-          'workspace IN (SELECT value FROM json_each(?))',
+        relink(w.db, attributionOf(w.db), 'workspace IN (SELECT value FROM json_each(?))', [
           JSON.stringify(paths),
-        );
+        ]);
       }
       // Paths aren't in the event: the activity log has no need of them.
       w.event({
@@ -811,6 +836,24 @@ export function createUsageService(deps: ServiceDeps): UsageService {
       // Checked here too: turning the source off stops storage even if a pass is in flight.
       if (!usageSetting(db).enabled) return { ...out, ignored: records.length };
       const attribution = attributionOf(db);
+      const enqueue = db.sqlite.prepare(
+        'INSERT OR IGNORE INTO usage_budget_pending (run_id) VALUES (?)',
+      );
+      const touch = (link: TurnLink, workspace: string, at: string, sessionId: string) => {
+        if (link.link !== 'ticket' || !link.item_id) return;
+        const timestamp = ms(at);
+        for (const window of attribution.windows.get(workspace) ?? []) {
+          if (
+            window.item_id === link.item_id &&
+            window.task_bound &&
+            ['open', 'needs_input', 'parked'].includes(window.state) &&
+            window.start <= timestamp &&
+            (window.end === null || timestamp <= window.end) &&
+            (window.start < timestamp || window.session_id === sessionId)
+          )
+            enqueue.run(window.id);
+        }
+      };
       const upsert = db.sqlite.prepare(
         `INSERT INTO usage_turns (key, project_key, item_id, link, client, session_id, at,
            workspace, model, fresh_input, cached_input, cache_write, cache_write_1h, output,
@@ -847,9 +890,12 @@ export function createUsageService(deps: ServiceDeps): UsageService {
               received_at: r.now,
             });
             out.accepted += 1;
-            if (changes > 0) out.changed += 1;
+            if (changes > 0) {
+              out.changed += 1;
+              touch(link, workspace, at, record.session_id);
+            }
           }
-          relink(db, attribution, "link = 'unlinked'");
+          relink(db, attribution, "link = 'unlinked'", [], touch);
           // "Last read" is the last pass that finished, so a failing helper can't look healthy.
           if (run.ok && !run.partial) writeSettingValue(db, SEEN_KEY, r.now, r.now);
           const previousPass = readSettingValue(db, PASS_KEY) as {

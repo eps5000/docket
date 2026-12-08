@@ -371,20 +371,24 @@ function snapshot(
   const contract = taskContract(db, docsRoot, run);
   const orcaRunId = typeof orchestrator.run_id === 'string' ? orchestrator.run_id : null;
   const orcaTaskId = typeof orchestrator.task_id === 'string' ? orchestrator.task_id : null;
+  const knownOrcaTaskId =
+    orchestrator.name === 'orca' && /^task_[A-Za-z0-9_-]{1,96}$/.test(orcaTaskId ?? '')
+      ? orcaTaskId
+      : null;
   const orcaSessionId =
     typeof orchestrator.worker_session_id === 'string' ? orchestrator.worker_session_id : null;
   const exactOrcaIdentity =
     orchestrator.name === 'orca' &&
     /^ctx_[A-Za-z0-9_-]{1,96}$/.test(String(orchestrator.dispatch_id ?? '')) &&
     /^run_[A-Za-z0-9_-]{1,96}$/.test(orcaRunId ?? '') &&
-    /^task_[A-Za-z0-9_-]{1,96}$/.test(orcaTaskId ?? '') &&
+    knownOrcaTaskId !== null &&
     /^[A-Za-z][A-Za-z0-9:_-]{1,127}$/.test(orcaSessionId ?? '');
   const base = {
     run_id: run.id,
     item_id: run.item_id,
     dispatch_id: exactOrcaIdentity ? String(orchestrator.dispatch_id) : null,
     orca_run_id: exactOrcaIdentity ? orcaRunId : null,
-    orca_task_id: exactOrcaIdentity ? orcaTaskId : null,
+    orca_task_id: knownOrcaTaskId,
     orca_session_id: exactOrcaIdentity ? orcaSessionId : null,
     path: typeof workspace.path === 'string' ? workspace.path : null,
     contract_document_version_id: contract?.versionId ?? null,
@@ -511,21 +515,45 @@ export function createTaskBudgetStopService(deps: ServiceDeps) {
       return snapshot(read.db, deps.config.paths.docs, runId, read.now);
     },
     /** Called by each usage ingestion, after its pass and turn rows commit. */
-    stopFromUsage(w: WriteContext): number {
-      // The state index bounds this write-path scan to live runs, not history.
-      const candidates = w.db.sqlite
-        .prepare(
-          "SELECT id FROM runs WHERE state IN ('open', 'needs_input', 'parked') AND json_type(external, '$.docket_task') IS NOT NULL",
-        )
-        .all() as { id: string }[];
+    stopFromUsage(w: WriteContext): { stopped: number; evaluated: string[] } {
+      const pass = w.db.sqlite
+        .prepare("SELECT value FROM settings WHERE key = 'usage_helper_pass'")
+        .get() as { value: string } | undefined;
+      const coverage = parse(pass?.value ?? null);
+      if (coverage.state !== 'complete' || coverage.backlog_files !== 0)
+        return { stopped: 0, evaluated: [] };
+      // The primary-key queue contains only task runs touched by ingested or
+      // relinked samples. Keep unknown decisions for later complete passes.
+      const candidates = w.db.sqlite.prepare(
+        'SELECT run_id FROM usage_budget_pending WHERE run_id > ? ORDER BY run_id LIMIT 5000',
+      );
       let stopped = 0;
-      for (const candidate of candidates) {
-        const current = snapshot(w.db, deps.config.paths.docs, candidate.id, w.now, false);
-        if (current.state !== 'stop') continue;
-        recordStop(w, current, 'docket', null);
-        stopped++;
+      const evaluated: string[] = [];
+      let after = '';
+      for (;;) {
+        const batch = candidates.all(after) as { run_id: string }[];
+        if (batch.length === 0) break;
+        for (const candidate of batch) {
+          const current = snapshot(w.db, deps.config.paths.docs, candidate.run_id, w.now, false);
+          if (current.state === 'stop') {
+            recordStop(w, current, 'docket', null);
+            stopped++;
+          }
+          if (current.state !== 'unknown') evaluated.push(candidate.run_id);
+        }
+        after = batch[batch.length - 1]!.run_id;
       }
-      return stopped;
+      return { stopped, evaluated };
+    },
+    /** Telemetry queue bookkeeping runs outside the event-bearing stop mutation. */
+    clearBudgetPending(read: ReadContext, runIds: readonly string[]): void {
+      if (runIds.length === 0) return;
+      const remove = read.db.sqlite.prepare('DELETE FROM usage_budget_pending WHERE run_id = ?');
+      read.db.sqlite
+        .transaction(() => {
+          for (const runId of runIds) remove.run(runId);
+        })
+        .immediate();
     },
     stop(
       w: WriteContext,

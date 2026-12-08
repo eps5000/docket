@@ -2468,6 +2468,13 @@ export const usage_turns = sqliteTable(
   ],
 );
 
+/** Task runs touched by ingested usage, awaiting a complete budget decision. */
+export const usage_budget_pending = sqliteTable('usage_budget_pending', {
+  run_id: text('run_id')
+    .primaryKey()
+    .references(() => runs.id, { onDelete: 'cascade' }),
+});
+
 export const owner_sessions = sqliteTable('owner_sessions', {
   /** sha256 of the session ID; the raw ID only ever exists in the cookie. */
   id: id(),

@@ -220,6 +220,128 @@ describe('exact task stop and producer handoff', () => {
     ).toHaveLength(1);
   });
 
+  it('stops on attributed totals despite a later unlinked turn in the workspace', async () => {
+    const { document } = task();
+    const { runId } = claimTask(document);
+    attributedSample(runId);
+    d.clock.advance(minutes(1));
+    d.services.usage.ingest(d.read(), {
+      records: [
+        {
+          key: 'codex:unlinked:1',
+          client: 'codex',
+          session_id: 'other-session',
+          at: d.clock.now().toISOString(),
+          workspace: path,
+          model: 'gpt-6.2-sol',
+          fresh_input: 1,
+          cached_input: 0,
+          cache_write: 0,
+          cache_write_1h: 0,
+          output: 0,
+        },
+      ],
+      run: { ok: true, interval_ms: 300_000, coverage_complete: true, backlog_files: 0 },
+    });
+    d.sql
+      .prepare(
+        "UPDATE usage_turns SET link = 'overhead', item_id = NULL WHERE key = 'codex:unlinked:1'",
+      )
+      .run();
+    expect((await usagePass()).status).toBe(200);
+    expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
+      'finished',
+    );
+  });
+
+  it('counts a task session turn stamped exactly at claim time', async () => {
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.usage.setSettings(w, { enabled: true, coordinator_folders: [] }),
+    );
+    expect((await usagePass()).status).toBe(200);
+    const { document } = task();
+    const { runId } = claimTask(document);
+    const response = await d.server.request('/api/sync/usage', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        records: [
+          {
+            key: 'codex:boundary:1',
+            client: 'codex',
+            session_id: 'task-session-1',
+            at: d.clock.now().toISOString(),
+            workspace: path,
+            model: 'gpt-6.2-sol',
+            fresh_input: 150,
+            cached_input: 0,
+            cache_write: 0,
+            cache_write_1h: 0,
+            output: 0,
+          },
+        ],
+        run: { ok: true, interval_ms: 300_000, coverage_complete: true, backlog_files: 0 },
+      }),
+    });
+    expect(response.status).toBe(200);
+    expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
+      'finished',
+    );
+  });
+
+  it('does not inspect an untouched over-budget run on an empty pass', async () => {
+    const { document } = task();
+    const { runId } = claimTask(document);
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.usage.setSettings(w, { enabled: true, coordinator_folders: [] }),
+    );
+    expect((await usagePass()).status).toBe(200);
+    d.clock.advance(minutes(1));
+    d.sql
+      .prepare(
+        `INSERT INTO usage_turns
+      (key, project_key, item_id, link, client, session_id, at, workspace, model,
+       fresh_input, cached_input, cache_write, cache_write_1h, output, received_at)
+      VALUES ('codex:unseen:1', 'RCP', 'RCP-17', 'ticket', 'codex', 'task-session-1', ?, ?,
+        'gpt-6.2-sol', 150, 0, 0, 0, 0, ?)`,
+      )
+      .run(d.clock.now().toISOString(), path.toLowerCase(), d.clock.now().toISOString());
+    expect((await usagePass()).status).toBe(200);
+    expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
+      'open',
+    );
+  });
+
+  it('clears a below-limit candidate and requeues a corrected higher sample', async () => {
+    const { document } = task();
+    const { runId } = claimTask(document);
+    attributedSample(runId, 80);
+    expect((await usagePass()).status).toBe(200);
+    expect(d.rows<{ run_id: string }>('SELECT run_id FROM usage_budget_pending')).toEqual([]);
+    d.services.usage.ingest(d.read(), {
+      records: [
+        {
+          key: 'codex:budget:1',
+          client: 'codex',
+          session_id: 'task-session-1',
+          at: d.clock.now().toISOString(),
+          workspace: path,
+          model: 'gpt-6.2-sol',
+          fresh_input: 150,
+          cached_input: 0,
+          cache_write: 0,
+          cache_write_1h: 0,
+          output: 0,
+        },
+      ],
+      run: { ok: true, interval_ms: 300_000, coverage_complete: true, backlog_files: 0 },
+    });
+    expect((await usagePass()).status).toBe(200);
+    expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
+      'finished',
+    );
+  });
+
   it.each(['incomplete', 'unmatched', 'nonbuild', 'owner_pin'] as const)(
     'does not auto stop %s usage or custody',
     async (mode) => {
@@ -293,7 +415,7 @@ describe('exact task stop and producer handoff', () => {
     const { runId } = claimTask(document);
     attributedSample(runId);
     d.clock.advance(minutes(21));
-    expect(d.write(SYSTEM_ACTOR, (w, s) => s.taskBudget.stopFromUsage(w))).toBe(0);
+    expect(d.write(SYSTEM_ACTOR, (w, s) => s.taskBudget.stopFromUsage(w)).stopped).toBe(0);
     expect((await usagePass(false)).status).toBe(200);
     expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
       'open',
@@ -362,10 +484,59 @@ describe('exact task stop and producer handoff', () => {
     ).toThrow('budget-stopped');
     const replacementRun = d.write(second, (w, s) => s.runs.claim(w, next)).run_id;
     expect(replacementRun).toMatch(/^run_/);
-    expect((await usagePass()).status).toBe(200);
+    const replacementPass = await usagePass();
+    expect(replacementPass.status, await replacementPass.text()).toBe(200);
     expect(
       d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', replacementRun).state,
     ).toBe('open');
+  });
+
+  it('fences a recorded Orca task ID even without optional worker session custody', async () => {
+    const first = task();
+    const { runId, input } = claimTask(first.document);
+    const partial = {
+      name: orcaRef.name,
+      dispatch_id: orcaRef.dispatch_id,
+      task_id: orcaRef.task_id,
+      run_id: orcaRef.run_id,
+    };
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(JSON.stringify(partial), runId);
+    attributedSample(runId);
+    expect((await usagePass()).status).toBe(200);
+    expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
+      'finished',
+    );
+    const other = {
+      ...first.contract,
+      contract_id: 'rcp-17-new-contract',
+      outcome: 'Resliced outcome.',
+    };
+    const document = d.write(d.agent(), (w, s) =>
+      s.documents.put(w, {
+        item_id: 'RCP-17',
+        name: 'new-contract.json',
+        kind: 'other',
+        content_text: JSON.stringify(other),
+      }),
+    ).document_version_id;
+    const next = {
+      ...input,
+      orchestrator: partial,
+      external: {
+        docket_task: { ...input.external.docket_task, contract_document_version_id: document },
+      },
+    };
+    const actor = d.agent('codex', { session_id: 'task-session-2' });
+    expect(() => d.write(actor, (w, s) => s.runs.claim(w, next))).toThrow('budget-stopped');
+    const replacement = d.write(actor, (w, s) =>
+      s.runs.claim(w, {
+        ...next,
+        orchestrator: { ...partial, task_id: 'task_resliced' },
+      }),
+    ).run_id;
+    expect(replacement).toMatch(/^run_/);
   });
 
   function splitPilotPairing(source: 'planning' | 'stopped' | 'stopped_ancestor' | 'forged_stop') {
