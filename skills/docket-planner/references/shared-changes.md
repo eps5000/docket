@@ -12,7 +12,7 @@
 - **An item that changes no shared part** declares `none: true`.
 - **When the item already has branches** (work in progress, or a backfill), pass them as `branches` (or one as `branch`), so the conflict radar checks each.
 - **Creating a ticket?** `shared` on `create_item` declares part keys (or `"none"`) in the same call. A key that isn't registered is registered with it; members, notes and `add` or `remove` go through `declare_shared_changes` afterwards.
-- **Check required knock-ons:** once runtime wiring puts the computed result in context and Ready, follow its `next_action` and add each missing key. Until then, use the approved BUILD_SPEC §5.21 mapping. A missing declaration is a breakdown fix, with no new owner approval. The rule table stays in the spec and code.
+- **Check required knock-ons:** once runtime wiring puts the computed result in context and Ready, follow its `next_action` and add each missing key. Until then, read project rules in `get_context` and registered parts in `list_shared_parts`; confirm each changed file and agent-facing contract is covered by a registered shared-part declaration (or explicitly none). A missing declaration is a breakdown fix, with no new owner approval. The rule table stays in the spec and code.
 
 ## An approved design
 

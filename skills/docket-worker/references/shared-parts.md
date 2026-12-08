@@ -9,7 +9,7 @@ A shared part is something several items may change: a table, model, endpoint, f
 
 - **`declare_shared_changes { id, changes: [{ part, change, note }] }`,** with `change` one of `add`, `change` or `remove`, or `none: true` when the item changes no shared part. Each call **replaces** the whole declaration, so send the full list.
 - **Name parts by their keys** from `list_shared_parts`. Register a missing one in the same call with `new_parts: [{ key, paths }]`.
-- **Follow the computed knock-on result** when it is present: each missing row names the triggering key, required declaration and correction; a missing mapping needs an exact registry mapping. Runtime wiring will put it in context and Ready. Until then, consult BUILD_SPEC §5.21 and declare the required typed parts; keep legacy `file:` and `other:` aliases as they are.
+- **Follow the computed knock-on result** when present: each missing row names the triggering key, required declaration and correction; a missing mapping needs an exact registry mapping. Until runtime wiring is available, read project rules in `get_context` and registered parts in `list_shared_parts`; confirm each changed file and agent-facing contract is covered by a registered shared-part declaration (or explicitly none). Keep legacy `file:` and `other:` aliases as they are.
 - **Name the member when you can** (`model:Token.expiresAt`): adding different members runs in parallel, while a bare part is sequenced.
 - **Pass `branches`,** every branch the work is on (or `branch` for one), every time, also when you backfill a declaration for work already in progress. The list replaces the item's branches, and the conflict radar checks each one.
 - **Change a shared part you didn't declare?** Add it now: the whole list again.

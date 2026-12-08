@@ -9,7 +9,7 @@ You are read-only. Change no ticket, document, check, link or status. Report to 
 
 **Read:** `get_context` on the epic; `spec.md` and `plan.md`; `search_items { epic }` and `get_item` for each ticket; `list_decisions`; the constitution; `dependency_subgraph { id: <epic>, depth: 3 }`; `list_shared_parts`.
 
-For deterministic knock-ons, read the computed result on each ticket when runtime wiring makes it available. A missing mapped declaration is a breakdown fix and blocks Ready without a new owner approval. Until that runtime check lands, apply the approved mapping in BUILD_SPEC §5.21. Verify judgment that the catalog cannot make: outcome, scope, evidence, size, human-review placement and ownership. Do not copy the rule table into the readiness note.
+For deterministic knock-ons, read the computed result on each ticket when available. Until then, read project rules in `get_context` and registered parts in `list_shared_parts`; confirm each changed file and agent-facing contract has a declaration (or explicitly none). A missing declaration is a breakdown fix and blocks Ready without new owner approval. Verify judgment the catalog cannot make: outcome, scope, evidence, size, human-review placement and ownership. Do not copy the rule table into the readiness note.
 
 **Each ticket.**
 
