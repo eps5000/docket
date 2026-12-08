@@ -420,16 +420,20 @@ function snapshot(
       limits: null,
       next_actor: 'producer',
     };
-  if (
-    !['Implementation', 'Bug'].includes(run.item_type) ||
-    !run.epic_id ||
-    run.status_pin !== null ||
-    run.status_pin_by !== null
-  )
+  if (!['Implementation', 'Bug'].includes(run.item_type) || !run.epic_id)
     return {
       ...base,
       state: 'unknown',
-      reason: 'task_or_owner_override',
+      reason: 'task_ineligible',
+      sample: null,
+      limits: null,
+      next_actor: 'producer',
+    };
+  if (run.status_pin !== null || run.status_pin_by !== null)
+    return {
+      ...base,
+      state: 'unknown',
+      reason: 'owner_pin',
       sample: null,
       limits: null,
       next_actor: 'producer',
@@ -515,43 +519,48 @@ export function createTaskBudgetStopService(deps: ServiceDeps) {
       return snapshot(read.db, deps.config.paths.docs, runId, read.now);
     },
     /** Called by each usage ingestion, after its pass and turn rows commit. */
-    stopFromUsage(w: WriteContext): { stopped: number; evaluated: string[] } {
+    stopFromUsage(w: WriteContext): {
+      stopped: number;
+      evaluated: { run_id: string; reason: string }[];
+    } {
       const pass = w.db.sqlite
         .prepare("SELECT value FROM settings WHERE key = 'usage_helper_pass'")
         .get() as { value: string } | undefined;
       const coverage = parse(pass?.value ?? null);
       if (coverage.state !== 'complete' || coverage.backlog_files !== 0)
         return { stopped: 0, evaluated: [] };
-      // The primary-key queue contains only task runs touched by ingested or
-      // relinked samples. Keep unknown decisions for later complete passes.
+      // A complete pass settles one indexed batch. A later changed sample
+      // reopens its run's slot; incomplete passes leave the slot pending.
       const candidates = w.db.sqlite.prepare(
-        'SELECT run_id FROM usage_budget_pending WHERE run_id > ? ORDER BY run_id LIMIT 5000',
+        "SELECT run_id FROM usage_budget_pending WHERE state = 'pending' ORDER BY run_id LIMIT 128",
       );
       let stopped = 0;
-      const evaluated: string[] = [];
-      let after = '';
-      for (;;) {
-        const batch = candidates.all(after) as { run_id: string }[];
-        if (batch.length === 0) break;
-        for (const candidate of batch) {
-          const current = snapshot(w.db, deps.config.paths.docs, candidate.run_id, w.now, false);
-          if (current.state === 'stop') {
-            recordStop(w, current, 'docket', null);
-            stopped++;
-          }
-          if (current.state !== 'unknown') evaluated.push(candidate.run_id);
+      const evaluated: { run_id: string; reason: string }[] = [];
+      for (const candidate of candidates.all() as { run_id: string }[]) {
+        const current = snapshot(w.db, deps.config.paths.docs, candidate.run_id, w.now, false);
+        if (current.state === 'stop') {
+          recordStop(w, current, 'docket', null);
+          stopped++;
         }
-        after = batch[batch.length - 1]!.run_id;
+        evaluated.push({
+          run_id: candidate.run_id,
+          reason: current.state === 'stop' ? 'budget_stop_recorded' : current.reason,
+        });
       }
       return { stopped, evaluated };
     },
     /** Telemetry queue bookkeeping runs outside the event-bearing stop mutation. */
-    clearBudgetPending(read: ReadContext, runIds: readonly string[]): void {
-      if (runIds.length === 0) return;
-      const remove = read.db.sqlite.prepare('DELETE FROM usage_budget_pending WHERE run_id = ?');
+    clearBudgetPending(
+      read: ReadContext,
+      decisions: readonly { run_id: string; reason: string }[],
+    ): void {
+      if (decisions.length === 0) return;
+      const settle = read.db.sqlite.prepare(
+        "UPDATE usage_budget_pending SET state = 'released', reason = ? WHERE run_id = ? AND state = 'pending'",
+      );
       read.db.sqlite
         .transaction(() => {
-          for (const runId of runIds) remove.run(runId);
+          for (const decision of decisions) settle.run(decision.reason, decision.run_id);
         })
         .immediate();
     },

@@ -118,12 +118,8 @@ function liveProjects(db: Db): Set<string> {
 // ---- Attribution ----
 
 export interface RunWindow {
-  id: string;
   item_id: string;
   project: string;
-  session_id: string | null;
-  state: string;
-  task_bound: boolean;
   start: number;
   /** Null while the run hasn't ended. */
   end: number | null;
@@ -156,12 +152,8 @@ export function attributionOf(db: Db): Attribution {
     const end = ended.get(run.id);
     const list = windows.get(key) ?? [];
     list.push({
-      id: run.id,
       item_id: run.item_id,
       project: run.project_key,
-      session_id: run.session_id,
-      state: run.state,
-      task_bound: parseJson<Record<string, unknown>>(run.external)?.docket_task !== undefined,
       start: ms(run.created_at),
       end: end ? ms(end) : null,
     });
@@ -224,6 +216,24 @@ export function knownWorkspaces(a: Attribution): string[] {
   return [...new Set([...a.windows.keys(), ...a.coordinators.keys()])].sort();
 }
 
+/** A handoff in the same millisecond cannot assign the old task's boundary turn to its successor. */
+function hasBoundaryPredecessor(
+  db: Db,
+  run: { id: string; item_id: string; created_at: string; workspace: string },
+): boolean {
+  const rows = db.sqlite
+    .prepare(
+      `SELECT r.workspace FROM events e JOIN runs r ON r.id = json_extract(e.data, '$.run_id')
+       WHERE e.item_id = ? AND e.type IN ('run.ended', 'claim.released')
+       AND e.at = ? AND r.item_id = ? AND r.id <> ?`,
+    )
+    .all(run.item_id, run.created_at, run.item_id, run.id) as { workspace: string | null }[];
+  return rows.some((row) => {
+    const path = parseJson<{ path?: string }>(row.workspace)?.path;
+    return !!path && normalizeWorkspace(path) === run.workspace;
+  });
+}
+
 /**
  * DKT-282's internal input to the budget stop task. A complete sample covers
  * the run from its start through `observed_at`, never the live instant. Every
@@ -253,9 +263,8 @@ export function observeTaskUsage(
 ): TaskUsageObservation {
   const now = ms(input.now);
   const run = db.sqlite
-    .prepare('SELECT item_id, workspace, created_at, session_id FROM runs WHERE id = ?')
-    .get(input.run_id) as
-    Pick<RunRow, 'item_id' | 'workspace' | 'created_at' | 'session_id'> | undefined;
+    .prepare('SELECT id, item_id, workspace, created_at FROM runs WHERE id = ?')
+    .get(input.run_id) as Pick<RunRow, 'id' | 'item_id' | 'workspace' | 'created_at'> | undefined;
   const path = run && parseJson<{ path?: string }>(run.workspace)?.path;
   const base: TaskUsageObservation = {
     status: 'unmatched',
@@ -296,8 +305,14 @@ export function observeTaskUsage(
   }
   const workspace = normalizeWorkspace(path);
   // The workspace index bounds this aggregation to one task's local source.
-  // At the exact start timestamp, only this run's session can own the turn.
-  // Later turns retain DKT-282's workspace-and-ticket attribution.
+  // Collector session IDs and MCP session IDs have different namespaces.
+  // A same-millisecond predecessor makes the boundary ambiguous for the successor.
+  const includeBoundary = !hasBoundaryPredecessor(db, {
+    id: run.id,
+    item_id: run.item_id,
+    created_at: run.created_at,
+    workspace,
+  });
   const row = db.sqlite
     .prepare(
       `SELECT COUNT(*) AS source_turns,
@@ -308,13 +323,13 @@ export function observeTaskUsage(
          MAX(CASE WHEN link = 'ticket' AND item_id = @task
            THEN (julianday(received_at) - julianday(at)) * 86400000 END) AS lag_ms
        FROM usage_turns WHERE workspace = @workspace AND at <= @observed
-         AND (at > @start OR (at = @start AND session_id = @session))`,
+         AND (at > @start OR (at = @start AND @include_boundary = 1))`,
     )
     .get({
       task: run.item_id,
       workspace,
       start: run.created_at,
-      session: run.session_id,
+      include_boundary: includeBoundary ? 1 : 0,
       observed: observedAt,
     }) as {
     source_turns: number;
@@ -543,18 +558,17 @@ function relink(
   a: Attribution,
   where: string,
   params: unknown[] = [],
-  touched?: (link: TurnLink, workspace: string, at: string, sessionId: string) => void,
+  touched?: (link: TurnLink, workspace: string, at: string) => void,
 ): void {
   const rows = db.sqlite
     .prepare(
-      `SELECT key, workspace, at, session_id, project_key, item_id, link FROM usage_turns
+      `SELECT key, workspace, at, project_key, item_id, link FROM usage_turns
        WHERE ${where} ORDER BY at DESC LIMIT ${RELINK_LIMIT}`,
     )
     .all(...params) as ({
     key: string;
     workspace: string;
     at: string;
-    session_id: string;
   } & TurnLink)[];
   const update = db.sqlite.prepare(
     'UPDATE usage_turns SET project_key = ?, item_id = ?, link = ? WHERE key = ?',
@@ -568,7 +582,7 @@ function relink(
       next.project_key !== row.project_key
     ) {
       update.run(next.project_key, next.item_id, next.link, row.key);
-      touched?.(next, row.workspace, row.at, row.session_id);
+      touched?.(next, row.workspace, row.at);
     }
   }
 }
@@ -837,21 +851,40 @@ export function createUsageService(deps: ServiceDeps): UsageService {
       if (!usageSetting(db).enabled) return { ...out, ignored: records.length };
       const attribution = attributionOf(db);
       const enqueue = db.sqlite.prepare(
-        'INSERT OR IGNORE INTO usage_budget_pending (run_id) VALUES (?)',
+        `INSERT INTO usage_budget_pending (run_id) VALUES (?)
+         ON CONFLICT (run_id) DO UPDATE SET state = 'pending', reason = NULL`,
       );
-      const touch = (link: TurnLink, workspace: string, at: string, sessionId: string) => {
+      const activeRuns = db.sqlite.prepare(
+        `SELECT id, workspace, created_at FROM runs WHERE item_id = ?
+         AND state IN ('open', 'needs_input', 'parked')
+         AND json_type(external, '$.docket_task') IS NOT NULL`,
+      );
+      type ActiveRun = { id: string; workspace: string | null; created_at: string };
+      const byItem = new Map<string, ActiveRun[]>();
+      const touch = (link: TurnLink, workspace: string, at: string) => {
         if (link.link !== 'ticket' || !link.item_id) return;
         const timestamp = ms(at);
-        for (const window of attribution.windows.get(workspace) ?? []) {
+        let candidates = byItem.get(link.item_id);
+        if (candidates === undefined) {
+          candidates = activeRuns.all(link.item_id) as ActiveRun[];
+          byItem.set(link.item_id, candidates);
+        }
+        for (const run of candidates) {
+          const path = parseJson<{ path?: string }>(run.workspace)?.path;
+          if (!path || normalizeWorkspace(path) !== workspace) continue;
+          const start = ms(run.created_at);
+          if (timestamp < start) continue;
           if (
-            window.item_id === link.item_id &&
-            window.task_bound &&
-            ['open', 'needs_input', 'parked'].includes(window.state) &&
-            window.start <= timestamp &&
-            (window.end === null || timestamp <= window.end) &&
-            (window.start < timestamp || window.session_id === sessionId)
+            timestamp === start &&
+            hasBoundaryPredecessor(db, {
+              id: run.id,
+              item_id: link.item_id,
+              created_at: run.created_at,
+              workspace,
+            })
           )
-            enqueue.run(window.id);
+            continue;
+          enqueue.run(run.id);
         }
       };
       const upsert = db.sqlite.prepare(
@@ -892,7 +925,7 @@ export function createUsageService(deps: ServiceDeps): UsageService {
             out.accepted += 1;
             if (changes > 0) {
               out.changed += 1;
-              touch(link, workspace, at, record.session_id);
+              touch(link, workspace, at);
             }
           }
           relink(db, attribution, "link = 'unlinked'", [], touch);

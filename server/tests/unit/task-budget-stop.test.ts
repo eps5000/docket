@@ -1,3 +1,7 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   evaluateTaskBudget,
@@ -254,36 +258,65 @@ describe('exact task stop and producer handoff', () => {
     );
   });
 
-  it('counts a task session turn stamped exactly at claim time', async () => {
+  it('counts a collector turn at claim time when its session differs from the MCP session', async () => {
     d.write(OWNER_ACTOR, (w, s) =>
       s.usage.setSettings(w, { enabled: true, coordinator_folders: [] }),
     );
     expect((await usagePass()).status).toBe(200);
     const { document } = task();
     const { runId } = claimTask(document);
-    const response = await d.server.request('/api/sync/usage', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        records: [
+    const root = mkdtempSync(join(tmpdir(), 'dkt-322-collector-'));
+    try {
+      const codex = join(root, 'codex');
+      mkdirSync(codex);
+      const logSession = '019b8c83-0e27-7dcb-9cab-742cd82eb779';
+      writeFileSync(
+        join(codex, 'session.jsonl'),
+        [
+          { type: 'session_meta', payload: { id: logSession, cwd: path } },
           {
-            key: 'codex:boundary:1',
-            client: 'codex',
-            session_id: 'task-session-1',
-            at: d.clock.now().toISOString(),
-            workspace: path,
-            model: 'gpt-6.2-sol',
-            fresh_input: 150,
-            cached_input: 0,
-            cache_write: 0,
-            cache_write_1h: 0,
-            output: 0,
+            type: 'event_msg',
+            timestamp: d.clock.now().toISOString(),
+            payload: {
+              type: 'token_count',
+              info: {
+                last_token_usage: { input_tokens: 150, cached_input_tokens: 0, output_tokens: 0 },
+                total_token_usage: { total_tokens: 150 },
+              },
+            },
           },
-        ],
-        run: { ok: true, interval_ms: 300_000, coverage_complete: true, backlog_files: 0 },
-      }),
-    });
-    expect(response.status).toBe(200);
+        ]
+          .map((line) => JSON.stringify(line))
+          .join('\n') + '\n',
+      );
+      const { collect } = await import(
+        /* @vite-ignore */ pathToFileURL(
+          join(process.cwd(), '..', 'tools', 'docket-sync', 'sources', 'usage.mjs'),
+        ).href
+      );
+      const collected = await collect(
+        { state: null, settings: { enabled: true, workspaces: [path] } },
+        {
+          roots: { codex, claude: join(root, 'claude') },
+          now: Date.now(),
+          limits: { maxBytes: 4096, maxMs: 1000, maxRecords: 10, maxFiles: 10 },
+        },
+      );
+      expect(collected.records).toHaveLength(1);
+      expect(collected.records[0].session_id).toBe(logSession);
+      expect(logSession).not.toBe('task-session-1');
+      const response = await d.server.request('/api/sync/usage', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          records: collected.records,
+          run: { ok: true, interval_ms: 300_000, coverage_complete: true, backlog_files: 0 },
+        }),
+      });
+      expect(response.status).toBe(200);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
     expect(d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', runId).state).toBe(
       'finished',
     );
@@ -312,12 +345,76 @@ describe('exact task stop and producer handoff', () => {
     );
   });
 
+  it('backfills a live task run when migration 0055 reaches an existing database', () => {
+    const { document } = task();
+    const { runId } = claimTask(document);
+    d.sql.exec('DROP TABLE usage_budget_pending');
+    d.sql.exec('DROP INDEX runs_item_state');
+    d.sql.exec(
+      readFileSync(join(process.cwd(), 'src/db/migrations/0055_usage_budget_pending.sql'), 'utf8'),
+    );
+    expect(
+      d.rows<{ run_id: string }>("SELECT run_id FROM usage_budget_pending WHERE state = 'pending'"),
+    ).toEqual([{ run_id: runId }]);
+  });
+
+  it('settles at most 128 queued runs per pass and records terminal and pin reasons', async () => {
+    const { document } = task();
+    const { runId } = claimTask(document);
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.usage.setSettings(w, { enabled: true, coordinator_folders: [] }),
+    );
+    expect((await usagePass()).status).toBe(200);
+    d.sql
+      .prepare(
+        "UPDATE items SET status_pin = 'progress', status_pin_by = 'owner' WHERE id = 'RCP-17'",
+      )
+      .run();
+    d.sql.prepare('INSERT INTO usage_budget_pending (run_id) VALUES (?)').run(runId);
+    const now = d.clock.now().toISOString();
+    const insertRun = d.sql.prepare(`INSERT INTO runs
+      (id, item_id, client, is_lead, state, last_signal_at, last_signal_kind, created_at, updated_at)
+      VALUES (?, 'RCP-17', 'codex', 0, 'finished', ?, 'report', ?, ?)`);
+    const insertPending = d.sql.prepare('INSERT INTO usage_budget_pending (run_id) VALUES (?)');
+    for (let i = 0; i < 129; i++) {
+      const id = `run_terminal_${String(i).padStart(3, '0')}`;
+      insertRun.run(id, now, now, now);
+      insertPending.run(id);
+    }
+    expect((await usagePass()).status).toBe(200);
+    expect(
+      d.rows<{ run_id: string }>("SELECT run_id FROM usage_budget_pending WHERE state = 'pending'"),
+    ).toHaveLength(2);
+    expect(
+      d.row<{ reason: string }>('SELECT reason FROM usage_budget_pending WHERE run_id = ?', runId)
+        .reason,
+    ).toBe('owner_pin');
+    expect((await usagePass()).status).toBe(200);
+    expect(
+      d.rows<{ run_id: string }>("SELECT run_id FROM usage_budget_pending WHERE state = 'pending'"),
+    ).toEqual([]);
+    expect(
+      d.row<{ reason: string }>(
+        "SELECT reason FROM usage_budget_pending WHERE run_id = 'run_terminal_128'",
+      ).reason,
+    ).toBe('run_finished');
+  });
+
+  it('uses the item and state index to find only live task runs for ingestion', () => {
+    const plan = d.rows<{ detail: string }>(`EXPLAIN QUERY PLAN SELECT id, workspace, created_at
+      FROM runs WHERE item_id = 'RCP-17' AND state IN ('open', 'needs_input', 'parked')
+      AND json_type(external, '$.docket_task') IS NOT NULL`);
+    expect(plan.map((row) => row.detail).join(' ')).toContain('runs_item_state');
+  });
+
   it('clears a below-limit candidate and requeues a corrected higher sample', async () => {
     const { document } = task();
     const { runId } = claimTask(document);
     attributedSample(runId, 80);
     expect((await usagePass()).status).toBe(200);
-    expect(d.rows<{ run_id: string }>('SELECT run_id FROM usage_budget_pending')).toEqual([]);
+    expect(
+      d.rows<{ run_id: string }>("SELECT run_id FROM usage_budget_pending WHERE state = 'pending'"),
+    ).toEqual([]);
     d.services.usage.ingest(d.read(), {
       records: [
         {
@@ -457,6 +554,10 @@ describe('exact task stop and producer handoff', () => {
         stop_latency_ms: 37,
       }),
     );
+    // A later row update must not move the authoritative end-event boundary.
+    d.sql
+      .prepare('UPDATE runs SET updated_at = ? WHERE id = ?')
+      .run(new Date(d.clock.now().getTime() + 1).toISOString(), runId);
     const other = {
       ...first.contract,
       contract_id: 'rcp-17-other-task',
@@ -489,6 +590,32 @@ describe('exact task stop and producer handoff', () => {
     expect(
       d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', replacementRun).state,
     ).toBe('open');
+  });
+
+  it('allows an unrelated ticket to reuse a stopped contract label', () => {
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        `INSERT INTO runs
+      (id, item_id, client, is_lead, state, last_signal_at, last_signal_kind,
+       external, created_at, updated_at)
+      VALUES ('run_other_ticket_stop', 'RCP-12', 'codex', 0, 'finished', ?, 'report', ?, ?, ?)`,
+      )
+      .run(
+        now,
+        JSON.stringify({
+          docket_budget_stop: {
+            item_id: 'RCP-12',
+            contract_id: 'rcp-17-budget',
+            task_id: 'task_reused_label',
+            orca_task_id: 'task_reused_label',
+          },
+        }),
+        now,
+        now,
+      );
+    const { document } = task();
+    expect(claimTask(document).runId).toMatch(/^run_/);
   });
 
   it('fences a recorded Orca task ID even without optional worker session custody', async () => {

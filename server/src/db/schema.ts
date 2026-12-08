@@ -657,6 +657,7 @@ export const runs = sqliteTable(
   },
   (t) => [
     index('runs_item').on(t.item_id),
+    index('runs_item_state').on(t.item_id, t.state),
     index('runs_state').on(t.state),
     // At most one active lead run per item (A15, FR-013). A parked run keeps its claim (§5.16).
     uniqueIndex('runs_one_active_lead')
@@ -2468,12 +2469,23 @@ export const usage_turns = sqliteTable(
   ],
 );
 
-/** Task runs touched by ingested usage, awaiting a complete budget decision. */
-export const usage_budget_pending = sqliteTable('usage_budget_pending', {
-  run_id: text('run_id')
-    .primaryKey()
-    .references(() => runs.id, { onDelete: 'cascade' }),
-});
+/** One bounded decision slot per task run; released rows retain a reason. */
+export const usage_budget_pending = sqliteTable(
+  'usage_budget_pending',
+  {
+    run_id: text('run_id')
+      .primaryKey()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    state: text('state', { enum: ['pending', 'released'] })
+      .notNull()
+      .default('pending'),
+    reason: text('reason'),
+  },
+  (t) => [
+    index('usage_budget_pending_state').on(t.state, t.run_id),
+    check('usage_budget_pending_state_check', oneOf('state', ['pending', 'released'])),
+  ],
+);
 
 export const owner_sessions = sqliteTable('owner_sessions', {
   /** sha256 of the session ID; the raw ID only ever exists in the cookie. */

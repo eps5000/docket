@@ -864,7 +864,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       const contract = parsed.data;
       const stopped = w.db.sqlite
         .prepare(
-          `SELECT 1 FROM runs WHERE json_type(external, '$.docket_budget_stop') IS NOT NULL
+          `SELECT 1 FROM runs WHERE item_id = ?
+           AND json_type(external, '$.docket_budget_stop') IS NOT NULL
            AND (json_extract(external, '$.docket_budget_stop.contract_id') = ?
              OR (json_extract(external, '$.docket_budget_stop.task_id') IS NOT NULL
                AND json_extract(external, '$.docket_budget_stop.task_id') = ?)
@@ -873,6 +874,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
            LIMIT 1`,
         )
         .get(
+          item.id,
           contract.contract_id,
           input.orchestrator?.task_id ?? null,
           input.orchestrator?.task_id ?? null,
