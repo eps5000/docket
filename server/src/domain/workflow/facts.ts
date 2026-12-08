@@ -576,8 +576,9 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       (step) => step.key === 'verification' && step.state === 'done',
     );
     // Re-planning resets the Build boundary: claims before the latest owner
-    // approval are history, even when the prior run was interrupted. Keep an
-    // ended post-approval claim as evidence that Build has started.
+    // approval are history, even when the prior run was interrupted. A claim
+    // in the same recorded clock tick as approval counts; keep an ended
+    // post-approval claim as evidence that Build has started.
     const latestSetApproval = db.sqlite
       .prepare(
         `SELECT approved_at FROM planning_approvals INDEXED BY planning_approvals_latest_approved_set
