@@ -2,7 +2,7 @@ import { expect, expectAxeClean, test, useSeededContainer } from './fixtures';
 
 useSeededContainer();
 
-test('the owner can explain a Bug regression override at Ready and Done', async ({
+test('the owner can explain a Bug regression override at Ready', async ({
   ownerPage: page,
   agent,
 }) => {
@@ -25,11 +25,5 @@ test('the owner can explain a Bug regression override at Ready and Done', async 
   await page.getByLabel('Owner override reason').fill('Owner reviewed a manual reproduction.');
   await page.getByRole('button', { name: 'Override and move to Ready' }).click();
 
-  await expect(page.getByRole('button', { name: 'Close Bug' })).toBeVisible();
-  await page.getByRole('button', { name: 'Close Bug' }).click();
-  await expect(page.getByLabel('Owner override reason')).toBeVisible();
-  await expectAxeClean(page, 'Bug Done override', { include: '[data-section="header"]' });
-  await page.getByLabel('Owner override reason').fill('Owner accepted the manual verification.');
-  await page.getByRole('button', { name: 'Override and close Bug' }).click();
-  await expect(page.getByText('Done', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-section="header"] .chip.st-ready')).toBeVisible();
 });

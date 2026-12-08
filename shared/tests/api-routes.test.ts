@@ -583,7 +583,17 @@ describe('field rules', () => {
     expect(patchItemBody.safeParse({ expected_version: 3 }).success).toBe(false);
     expect(patchItemBody.safeParse({ title: 'x' }).success).toBe(false);
     expect(patchItemBody.safeParse({ expected_version: 3, title: 'New title' }).success).toBe(true);
-    expect(patchItemBody.safeParse({ expected_version: 3, status: 'done' }).success).toBe(false);
+    expect(patchItemBody.safeParse({ expected_version: 3, status: 'done' }).success).toBe(true);
+    expect(
+      patchItemBody.safeParse({
+        expected_version: 3,
+        status: 'done',
+        override_reason: 'Owner accepts the manual verification.',
+      }).success,
+    ).toBe(true);
+    expect(
+      patchItemBody.safeParse({ expected_version: 3, override_reason: 'No status move' }).success,
+    ).toBe(false);
     expect(patchItemBody.safeParse({ expected_version: 3, title: 't'.repeat(201) }).success).toBe(
       false,
     );

@@ -68,7 +68,6 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
   const [overrideReason, setOverrideReason] = useState('');
   const [regressionRefusal, setRegressionRefusal] = useState<{
     id: string;
-    target: 'ready' | 'done';
     message: string;
   } | null>(null);
   /** Decision 65: what a refused Move to Ready said the ticket lacks. */
@@ -94,7 +93,7 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
   const act = async <T extends { mutation_id: string; warnings?: string[] }>(
     fn: () => Promise<T>,
     success: string,
-    regressionTarget?: 'ready' | 'done',
+    regressionTarget?: 'ready',
   ) => {
     setBusy(true);
     try {
@@ -116,7 +115,7 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
         err.code === 'validation' &&
         err.message.includes(`${item.id} is a Bug:`)
       )
-        setRegressionRefusal({ id: item.id, target: regressionTarget, message: err.message });
+        setRegressionRefusal({ id: item.id, message: err.message });
       else
         showToast(
           err instanceof Error && err.message ? err.message : 'That didn’t work. Try again.',
@@ -128,7 +127,7 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
   // Decision 58: open known gaps move to Ready only with your approval, recorded as a decision.
   const gapsToApprove =
     !!item.known_gaps && item.known_gaps.open > 0 && item.known_gaps.approved === null;
-  const move = (status: 'planning' | 'ready' | 'done', reason?: string) =>
+  const move = (status: 'planning' | 'ready', reason?: string) =>
     act(
       () =>
         apiClient['items.patch']({
@@ -142,7 +141,7 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
         }),
       status === 'ready' && gapsToApprove
         ? `Approved ${item.id}'s known gaps and moved it to Ready.`
-        : `Moved ${item.id} to ${status === 'ready' ? 'Ready' : status === 'done' ? 'Done' : 'Planning'}.`,
+        : `Moved ${item.id} to ${status === 'ready' ? 'Ready' : 'Planning'}.`,
       status === 'planning' ? undefined : status,
     );
   const setPriority = (priority: Priority) =>
@@ -298,13 +297,6 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
               </span>
             </>
           )}
-          {item.type === 'Bug' &&
-            ['ready', 'progress', 'review'].includes(item.status) &&
-            !data?.open_packet && (
-              <Button size="sm" disabled={busy} onClick={() => void move('done')}>
-                Close Bug
-              </Button>
-            )}
           {data && <BackToPlanning data={data} />}
           {item.status === 'done' &&
             (item.archived ? (
@@ -349,11 +341,9 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
               <Button
                 size="sm"
                 disabled={busy || !overrideReason.trim()}
-                onClick={() => void move(regressionRefusal.target, overrideReason.trim())}
+                onClick={() => void move('ready', overrideReason.trim())}
               >
-                {regressionRefusal.target === 'ready'
-                  ? 'Override and move to Ready'
-                  : 'Override and close Bug'}
+                Override and move to Ready
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setRegressionRefusal(null)}>
                 Cancel

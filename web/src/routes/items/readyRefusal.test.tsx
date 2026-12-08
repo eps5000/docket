@@ -151,27 +151,6 @@ describe('Bug regression owner override', () => {
       },
     });
   });
-
-  it('offers a Done move without a packet and reveals the reason only on refusal', async () => {
-    api.patch
-      .mockRejectedValueOnce(bugRefusal())
-      .mockResolvedValueOnce({ mutation_id: 'mut_done', item: ITEM });
-    show(data({ type: 'Bug', status: 'progress', open_packet: null }));
-    expect(screen.queryByLabelText('Owner override reason')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Close Bug' }));
-    const reason = await screen.findByLabelText('Owner override reason');
-    fireEvent.change(reason, { target: { value: 'Owner accepted manual evidence.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Override and close Bug' }));
-    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
-    expect(api.patch.mock.calls[1]![0]).toEqual({
-      params: { id: 'TST-3' },
-      body: {
-        expected_version: 4,
-        status: 'done',
-        override_reason: 'Owner accepted manual evidence.',
-      },
-    });
-  });
 });
 
 describe('Needs shaping on the ticket (decision 65)', () => {
