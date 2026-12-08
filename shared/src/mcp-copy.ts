@@ -137,7 +137,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   apply_batch:
     'Run up to 100 writes in order, each a tool and its arguments; a failure doesn\'t undo the others. "$1" is the ID operation 1 wrote. Pass idempotency_key. Details: docket-planner reference batch-writes.',
   declare_shared_changes:
-    'Declare the shared parts this item will change (add, change or remove, with a note), or none: true. Required before Ready; each call replaces it. design_impact pauses the item for the owner. Details: docket-worker reference shared-parts.',
+    "Declare this item's shared parts (add, change or remove) using typed keys, or none: true. Required before Ready; each call replaces it. design_impact pauses for the owner. Details: docket-worker reference shared-parts.",
   list_shared_parts:
     "List a project's shared parts and in-flight declarations (Ready, In progress or Review). Planning declarations are on their tickets. Includes paths, single-writer status and leases. Read-only.",
   take_lease:

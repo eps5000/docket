@@ -3,12 +3,13 @@
 **Read when:** You declare shared changes, change a part you didn't declare, set design impact, take a lease, hit a text conflict, or act on `problems:` or a conflict-radar note.
 **Don't read when:** Your item declared its parts and nothing about them has changed.
 
-A shared part is something several items may change: a table, model, endpoint or shared file. Docket orders work on the same part so parallel items don't collide.
+A shared part is something several items may change: a table, model, endpoint, file, agent file, per-project Workflow record, MCP tool, budget or governing-document section. The merged typed-key contract accepts these kinds now; runtime matching and computed Ready checks are pending. Docket orders work on the same part so parallel items don't collide.
 
 ## Declaring
 
 - **`declare_shared_changes { id, changes: [{ part, change, note }] }`,** with `change` one of `add`, `change` or `remove`, or `none: true` when the item changes no shared part. Each call **replaces** the whole declaration, so send the full list.
 - **Name parts by their keys** from `list_shared_parts`. Register a missing one in the same call with `new_parts: [{ key, paths }]`.
+- **Follow the computed knock-on result** when present: each missing row names the triggering key, required declaration and correction; a missing mapping needs an exact registry mapping. Until runtime wiring is available, read project rules in `get_context` and registered parts in `list_shared_parts`; confirm each changed file and agent-facing contract is covered by a registered shared-part declaration (or explicitly none). Keep legacy `file:` and `other:` aliases as they are.
 - **Name the member when you can** (`model:Token.expiresAt`): adding different members runs in parallel, while a bare part is sequenced.
 - **Pass `branches`,** every branch the work is on (or `branch` for one), every time, also when you backfill a declaration for work already in progress. The list replaces the item's branches, and the conflict radar checks each one.
 - **Change a shared part you didn't declare?** Add it now: the whole list again.

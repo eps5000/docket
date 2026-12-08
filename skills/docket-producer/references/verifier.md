@@ -9,6 +9,8 @@ Start a separate verifier who did not write the ticket or plan the epic. Give it
 
 Before the planning breakdown reaches Ready, have the verifier check each ticket's outcome, finishable acceptance, closing evidence, agent checks, owner-only human review, known gaps, shared changes, links, planning outputs, size and questions. For an Exploration, check its question, time box and decision fed. The verifier records one `add_note { readiness: "pass" | "gaps" }`, naming gaps briefly. The creator never supplies its own pass. Docket moves the epic and Build tickets to Ready together after the current pass.
 
+When runtime wiring puts the computed knock-on result in context and readiness, require the verifier to read its missing keys and correction, then judge only what the catalog cannot know. A missing declaration blocks the pass and Ready; the planner corrects the breakdown without another owner approval. Until then, read project rules in `get_context` and registered parts in `list_shared_parts`; confirm each changed file and agent-facing contract has a declaration (or explicitly none). Do not reproduce the table in the verifier's note.
+
 Before epic release, run a separate read-only coverage and integrated-readiness check against the current epic and its release path. Report gaps to the producer; this check does not perform owner review.
 
 ## Epic start and soft dependencies
