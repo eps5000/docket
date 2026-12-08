@@ -209,9 +209,16 @@ test('a bug and a story added mid-flight are untriaged in the digest, marked eve
       (await ok(producer, 'get_item', { id: bug, view: 'summary' })).item as { version: number }
     ).version,
     outcome_md: 'Fix the empty queue crash.',
-    acceptance: ['An empty queue does not crash.'],
+    acceptance: [
+      'An empty queue does not crash.',
+      'Regression test: web/e2e/synthetic-empty-queue.spec.ts',
+    ],
     midflight_reason: 'defect',
     midflight_note: 'The new queue implementation crashes on an empty input.',
+  });
+  await ok(producer, 'set_checks', {
+    id: bug,
+    checks: [{ text: 'Regression test: web/e2e/synthetic-empty-queue.spec.ts' }],
   });
   await ok(producer, 'declare_shared_changes', { id: bug, none: true });
   const v = (

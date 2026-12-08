@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
@@ -173,5 +174,29 @@ describe('DKT-328 Bug regression gate', () => {
     db().prepare("UPDATE items SET status = 'progress', regression_gate = 0 WHERE id = ?").run(id);
     expectOk(await h.call('set_status', { id, status: 'done' }));
     expect(status(id)).toBe('done');
+  });
+
+  it('migration gates pre-Ready Bugs and grandfathers Bugs already in progress', async () => {
+    const planning = await bug();
+    const progress = await bug();
+    db()
+      .prepare("UPDATE items SET status = 'progress', regression_gate = 0 WHERE id = ?")
+      .run(progress);
+    db().prepare('UPDATE items SET regression_gate = 0 WHERE id = ?').run(planning);
+    const migration = readFileSync(
+      new URL('../../src/db/migrations/0059_bug_regression_gate.sql', import.meta.url),
+      'utf8',
+    );
+    db().exec(migration.split('--> statement-breakpoint')[1]!);
+    const gated = (id: string) =>
+      (
+        db().prepare('SELECT regression_gate FROM items WHERE id = ?').get(id) as {
+          regression_gate: number;
+        }
+      ).regression_gate;
+    expect(gated(planning)).toBe(1);
+    expect(gated(progress)).toBe(0);
+    expect(() => ownerMove(planning, 'ready')).toThrow(/Regression test/);
+    expectOk(await h.call('set_status', { id: progress, status: 'done' }));
   });
 });
