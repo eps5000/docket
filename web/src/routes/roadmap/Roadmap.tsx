@@ -34,7 +34,7 @@ import './roadmap.css';
 import './roadmap-pointer.css';
 
 /**
- * The Roadmap (`/roadmap`; DKT-292; UI_SPEC §6.1e): the one global order of
+ * The Roadmap (`/roadmap`; DKT-292; UI_SPEC §6.1f): the one global order of
  * committed epics, filterable by project without ever renumbering, and the
  * Inbox candidates the owner can add to it. The owner moves an epic with
  * Move earlier / Move later, or with *Move to…* / *Add to roadmap…* and a

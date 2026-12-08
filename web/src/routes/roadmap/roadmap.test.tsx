@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * The Roadmap page (DKT-292 S3, FR-001/002/004/006; UI_SPEC §6.1e): the one
+ * The Roadmap page (DKT-292 S3, FR-001/002/004/006; UI_SPEC §6.1f): the one
  * global order read from `GET /api/roadmap`, and the owner's keyboard path
  * (Move earlier/later, Move to…, Add to roadmap…) through the S1b owner
  * routes, with polite announcements, restored focus and Undo. Each test is
