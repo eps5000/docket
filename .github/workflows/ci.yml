@@ -139,6 +139,10 @@ jobs:
       - name: Vitest (server integration)
         run: pnpm --filter @docket/server exec vitest run tests/integration
 
+      # DKT-320: keep the canonical owner-view red line visible on hosted CI.
+      - name: Canonical owner-view performance
+        run: pnpm --filter @docket/server perf -- -t 'owner views answer in under 1 s'
+
   contract:
     name: API and MCP contract
     needs: plan
