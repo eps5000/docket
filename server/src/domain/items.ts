@@ -862,9 +862,11 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           );
         }
         // The Ready gate (decision 36): undeclared items need the owner's reason.
-        if (to === 'ready' && before.type === 'Epic') assertEpicPlanningReady(w, before);
+        if (to === 'ready' && before.type === 'Epic')
+          assertEpicPlanningReady(w, before, { skipKnockOns: !!input.override_reason });
         if (to === 'ready' && !input.override_reason) assertReadyGate(w.db, before, true);
-        if (to === 'ready' && !input.override_reason) assertKnockOnsReady(w.db, [before]);
+        if (to === 'ready' && before.type !== 'Epic' && !input.override_reason)
+          assertKnockOnsReady(w.db, [before]);
         // Decision 58: open known gaps move to Ready only with the owner's approval.
         if (to === 'ready' && !gapsCleared(gapsOf(w.db, before.id))) {
           if (!input.approve_gaps) {
@@ -1139,7 +1141,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         if (item.type !== 'Epic' && w.actor.kind === 'agent')
           assertNoCrossEpicTicketLinks(w.db, item);
         assertReadyGate(w.db, item);
-        assertKnockOnsReady(w.db, [item]);
+        if (item.type !== 'Epic') assertKnockOnsReady(w.db, [item]);
         // Decision 58: open known gaps need the owner's approval; the refusal asks for it.
         if (w.actor.kind !== 'owner') assertGapsApproved(w, item);
         // DKT-60 FR-303, FR-304: the Ready switch, then a current pass by someone else.

@@ -429,11 +429,15 @@ export function planningStepsOf(
 }
 
 /** The owner cannot Ready an epic until its four computed planning steps pass. */
-export function assertEpicPlanningReady(w: WriteContext, epic: ItemRow): void {
+export function assertEpicPlanningReady(
+  w: WriteContext,
+  epic: ItemRow,
+  options: { skipKnockOns?: boolean } = {},
+): void {
   const steps = planningStepsOf(w.db, epic);
   const incomplete = steps.find((step) => step.state !== 'done');
   if (!incomplete) {
-    assertEpicTicketKnockOnsReady(w.db, epic.id);
+    if (!options.skipKnockOns) assertEpicTicketKnockOnsReady(w.db, epic.id);
     return;
   }
   const unready = w.db.sqlite

@@ -152,6 +152,7 @@ export function applyTransitions(
   }
   if (!config) throw new Error('Engine transition requires config');
   const moved: { id: string; from: Status; to: Status }[] = [];
+  const registryCache: Parameters<typeof assertKnockOnsReady>[3] = new Map();
   for (const id of new Set(itemIds)) {
     const item = requireItem(w.db, id);
     if (item.type === 'Release') continue;
@@ -177,8 +178,8 @@ export function applyTransitions(
               : 'release';
     if (!engineWrites(config, group)) continue;
     if (from === 'planning' && to === 'ready') {
-      if (item.type === 'Epic') assertEpicTicketKnockOnsReady(w.db, item.id);
-      else assertKnockOnsReady(w.db, [item]);
+      if (item.type === 'Epic') assertEpicTicketKnockOnsReady(w.db, item.id, registryCache);
+      else assertKnockOnsReady(w.db, [item], 'ready', registryCache);
     }
     const inverse = withWorkflowStatusWrite(w.db.sqlite, () =>
       w.update('items', id, {

@@ -53,6 +53,7 @@ import {
   type BranchSource,
   type ContextShared,
   type ItemBranches,
+  type KnockOnResult,
   type Declaration,
   type DeclaredChange,
   type DesignReviewRow,
@@ -1577,6 +1578,55 @@ function registeredTargets(db: Db, project: string): RegisteredTarget[] {
   }));
 }
 
+/** The same registry-backed result feeds context and the transactional Ready gate. */
+export function computedKnockOns(
+  db: Db,
+  item: { id: string; project_key: string },
+  filesKnown: boolean,
+  registryCache?: Map<string, RegisteredTarget[]>,
+): KnockOnResult {
+  let registered = registryCache?.get(item.project_key);
+  if (!registered) {
+    registered = registeredTargets(db, item.project_key);
+    registryCache?.set(item.project_key, registered);
+  }
+  const declared = declaredKeys(db, item.id);
+  const byKey = new Map(registered.map((target) => [target.key, target]));
+  const migrations = registered.filter(
+    (target) =>
+      target.kind === 'file' &&
+      targetPaths(target).some((path) => /(?:^|\/)migrations\/[^/]+\.sql$/.test(path)),
+  );
+  const migrationTests = Object.fromEntries(
+    item.project_key === 'DKT'
+      ? migrations.flatMap((target) => {
+          const path = targetPaths(target).find((candidate) =>
+            /^server\/src\/db\/migrations\/\d+_[^/]+\.sql$/.test(candidate),
+          );
+          if (!path) return [];
+          const tag = path.match(/\/\d+_([^/]+)\.sql$/)?.[1];
+          const fixture = tag
+            ? `file:server/tests/unit/migration-${tag.replaceAll('_', '-')}.test.ts`
+            : null;
+          return fixture && byKey.has(fixture) ? [[target.key, fixture]] : [];
+        })
+      : [],
+  );
+  return evaluateKnockOns({
+    declared,
+    registeredMigrationParts: migrations.map((target) => target.key),
+    migrationTests,
+    filesKnown,
+    isDeclared: (required) => {
+      const target = byKey.get(required);
+      return (
+        !!target &&
+        registered.some((alias) => declared.includes(alias.key) && targetsOverlap(alias, target))
+      );
+    },
+  });
+}
+
 /** The parts the changed files touch that the item didn't declare, with those files. */
 export function undeclaredChanges(
   db: Db,
@@ -2097,48 +2147,11 @@ function contextShared(r: ReadContext, id: string): ContextShared {
     first: o.claimed_first as string,
     parts: parseList(o.parts as string),
   }));
-  const registered = registeredTargets(db, item.project_key);
-  const declared = declaredKeys(db, item.id);
-  const byKey = new Map(registered.map((target) => [target.key, target]));
-  const migrations = registered.filter(
-    (target) =>
-      target.kind === 'file' &&
-      targetPaths(target).some((path) => /(?:^|\/)migrations\/[^/]+\.sql$/.test(path)),
-  );
-  const migrationTests = Object.fromEntries(
-    item.project_key === 'DKT'
-      ? migrations.flatMap((target) => {
-          const path = targetPaths(target).find((candidate) =>
-            /^server\/src\/db\/migrations\/\d+_[^/]+\.sql$/.test(candidate),
-          );
-          if (!path) return [];
-          const tag = path.match(/\/\d+_([^/]+)\.sql$/)?.[1];
-          const fixture = tag
-            ? `file:server/tests/unit/migration-${tag.replaceAll('_', '-')}.test.ts`
-            : null;
-          return fixture && byKey.has(fixture) ? [[target.key, fixture]] : [];
-        })
-      : [],
-  );
   const packet = db.sqlite
     .prepare('SELECT changed_files FROM packets WHERE item_id = ? ORDER BY created_at DESC LIMIT 1')
     .get(item.id) as { changed_files: string | null } | undefined;
   const knockOn =
-    decl.state === 'declared'
-      ? evaluateKnockOns({
-          declared,
-          registeredMigrationParts: migrations.map((target) => target.key),
-          migrationTests,
-          filesKnown: packet?.changed_files != null,
-          isDeclared: (required) => {
-            const target = byKey.get(required);
-            if (!target) return false;
-            return registered.some(
-              (alias) => declared.includes(alias.key) && targetsOverlap(alias, target),
-            );
-          },
-        })
-      : null;
+    decl.state === 'declared' ? computedKnockOns(db, item, packet?.changed_files != null) : null;
   return {
     declaration: { state: decl.state, changes: decl.changes },
     overlapping,
