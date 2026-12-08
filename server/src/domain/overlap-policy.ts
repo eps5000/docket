@@ -33,6 +33,7 @@ import {
   type SharedPartKind,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import { targetsOverlap, type RegisteredTarget } from './knock-on-matching.js';
 import { SYSTEM_ACTOR, type Actor, type EventInput, type WriteContext } from './write.js';
 
 /** One declared change, as the classification reads it. */
@@ -47,6 +48,9 @@ export interface PolicyChange {
   design_impact: DesignImpact;
   design_note: string | null;
   disputed: boolean;
+  /** Registry projection; never persisted on the declaration row. */
+  paths?: readonly string[];
+  project?: string;
 }
 
 export interface Classification {
@@ -93,11 +97,15 @@ export function classifyPair(
   b: readonly PolicyChange[],
   mode: OverlapHandling,
 ): Classification | null {
-  const inB = new Set(b.map((c) => c.base));
-  const shared = new Set(a.filter((c) => inB.has(c.base)).map((c) => c.base));
-  if (shared.size === 0) return null;
-  const mine = a.filter((c) => shared.has(c.base));
-  const theirs = b.filter((c) => shared.has(c.base));
+  const sameTarget = (x: PolicyChange, y: PolicyChange) =>
+    targetsOverlap(
+      { key: x.base, kind: x.kind, paths: x.paths ?? [], project: x.project } as RegisteredTarget,
+      { key: y.base, kind: y.kind, paths: y.paths ?? [], project: y.project } as RegisteredTarget,
+    );
+  const pairs = a.flatMap((x) => b.filter((y) => sameTarget(x, y)).map((y) => [x, y] as const));
+  if (pairs.length === 0) return null;
+  const mine = [...new Set(pairs.map(([x]) => x))];
+  const theirs = [...new Set(pairs.map(([, y]) => y))];
   const parts = [...new Set([...mine, ...theirs].map((c) => c.part))].sort();
   const designed = [...mine, ...theirs].filter((c) => c.design_impact !== 'none');
   const evidence: OverlapEvidence = {
@@ -122,9 +130,7 @@ export function classifyPair(
   }
 
   const reasons = new Set<OverlapReason>();
-  for (const x of mine) {
-    for (const y of theirs) if (x.base === y.base) reasons.add(changePair(x, y));
-  }
+  for (const [x, y] of pairs) reasons.add(x.base === y.base ? changePair(x, y) : 'bare_part');
   const blocking = SEQUENCE_ORDER.find((r) => reasons.has(r));
   if (blocking) return done('sequence', blocking);
   return done('parallel', reasons.has('different_members') ? 'different_members' : 'file_only');
