@@ -139,6 +139,7 @@ export function applyTransitions(
   itemIds: readonly string[],
   cause:
     | { event_seq: number; release_reset?: boolean }
+    | { reconcile_reason: 'startup' | 'periodic' }
     | {
         manual: {
           id: string;
@@ -196,15 +197,20 @@ export function applyTransitions(
     const state = evaluate(w.db, id, now, {
       config,
       allow_release_reset:
-        cause.release_reset && item.type === 'Epic' && engineWrites(config, 'release'),
+        'release_reset' in cause &&
+        cause.release_reset &&
+        item.type === 'Epic' &&
+        engineWrites(config, 'release'),
     });
     const to = state.status;
     const from = item.status;
     if (to === from) continue;
+    // A legacy Planning cohort is not a request to return to Inbox (DKT-304).
+    if (from === 'planning' && to === 'inbox') continue;
     const group: Group =
       item.epic_id && midflightTicketOf(w.db, item) && (to === 'ready' || to === 'planning')
         ? 'build'
-        : (to === 'ready' && from !== 'progress') || to === 'planning'
+        : (to === 'ready' && (from !== 'progress' || item.type === 'Epic')) || to === 'planning'
           ? 'planning'
           : item.type !== 'Epic'
             ? 'build'
@@ -231,7 +237,12 @@ export function applyTransitions(
       summary: `Workflow moved ${id} from ${from} to ${to}`,
       item_id: id,
       project_key: item.project_key,
-      data: { status: { old: from, new: to }, engine: true, cause_event_seq: cause.event_seq },
+      data: {
+        status: { old: from, new: to },
+        engine: true,
+        ...('event_seq' in cause ? { cause_event_seq: cause.event_seq } : {}),
+        ...('reconcile_reason' in cause ? { reconcile_reason: cause.reconcile_reason } : {}),
+      },
       inverse: [inverse],
     });
     if (to === 'done') onItemClosed(w, id, 'done');
