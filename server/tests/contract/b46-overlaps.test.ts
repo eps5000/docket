@@ -154,14 +154,46 @@ describe('run in parallel', () => {
     expect(needs.overlaps_handled).toMatchObject({ count: 1 });
   });
 
-  it('a file-only overlap claims too', async () => {
+  it('append-mostly spec declarations overlap without a merged blocker', async () => {
+    const api = await start();
+    expect(
+      (
+        await api('POST', '/api/projects/RCP/shared-parts', {
+          key: 'doc:global/docs/BUILD_SPEC.md#DKT-347',
+          paths: ['docs/BUILD_SPEC.md'],
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await api('POST', '/api/projects/RCP/shared-parts', {
+          key: 'file:docs/BUILD_SPEC.md',
+          paths: ['docs/BUILD_SPEC.md'],
+        })
+      ).status,
+    ).toBe(200);
+    const { first, second, result } = await pair(
+      [{ part: 'doc:global/docs/BUILD_SPEC.md#DKT-347', change: 'change' }],
+      [{ part: 'file:docs/BUILD_SPEC.md', change: 'change' }],
+    );
+    expectOk(result);
+    expect(rowFor(first, second)).toMatchObject({
+      outcome: 'parallel',
+      reason: 'file_only',
+      link_id: null,
+    });
+    expect(blockers(second)).toEqual([]);
+  });
+
+  it('a server source overlap gets a merged blocker', async () => {
     await start();
     const { first, second, result } = await pair(
       [{ part: 'file:src/shared.ts', change: 'change' }],
       [{ part: 'file:src/shared.ts', change: 'remove' }],
     );
-    expectOk(result);
-    expect(rowFor(first, second)).toMatchObject({ outcome: 'parallel', reason: 'file_only' });
+    expectToolError(result, 'seam_conflict');
+    expect(rowFor(first, second)).toMatchObject({ outcome: 'sequence', link_id: expect.any(String) });
+    expect(blockers(second)).toEqual([`${first}:merged`]);
   });
 
   it('existing declarations keep working as bare parts', async () => {
