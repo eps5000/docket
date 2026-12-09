@@ -42,7 +42,7 @@ async function addedTicket(
   return item.id;
 }
 
-async function triage(id: string) {
+async function triage(id: string, ownerPlan = true) {
   const version = (
     sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
   ).version;
@@ -54,6 +54,32 @@ async function triage(id: string) {
       midflight_note: 'The approved plan omitted this needed detail.',
     }),
   );
+  // The midflight reason is a fact, not an Inbox-to-Planning triage decision.
+  // These non-Bug scope fixtures need that explicit owner decision before
+  // their later scope and readiness results can advance Planning to Ready.
+  const item = sql().prepare('SELECT type, status, version FROM items WHERE id = ?').get(id) as {
+    type: string;
+    status: string;
+    version: number;
+  };
+  if (ownerPlan && item.type !== 'Bug' && item.status === 'inbox') {
+    const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
+    });
+    const cookies = parseSetCookies(unlock);
+    const response = await h.server.app.request(`${ORIGIN}/api/items/${id}`, {
+      method: 'PATCH',
+      headers: {
+        cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`,
+        'x-docket-csrf': cookies.docket_csrf!.value,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ expected_version: item.version, status: 'planning' }),
+    });
+    expect(response.status).toBe(200);
+  }
 }
 
 async function verifierRun() {
@@ -380,7 +406,7 @@ describe('DKT-261 mid-build scope', () => {
     await triage(id);
     expect(status(id)).toBe('inbox');
     const other = await addedTicket();
-    await triage(other);
+    await triage(other, false);
     const run_id = await verifierRun();
     expectOk(
       await h.call(

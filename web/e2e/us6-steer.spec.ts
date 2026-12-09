@@ -9,7 +9,7 @@
  * - A note for the agent is logged in History, shows as not read yet, and
  *   the agent's `get_item` delivers it once.
  * - *Release lead claim…* opens a destructive dialog whose focus starts on
- *   Cancel; releasing interrupts the run, moves the item to Ready, and the
+ *   Cancel; releasing interrupts the run, updates the item from its remaining work, and the
  *   old run gets `conflict`; Undo restores the status, not the run.
  * - After a failed run (its error output in monospace), *Return to Ready*.
  * - The owner adds and removes a work step and a check.
@@ -31,6 +31,7 @@ import {
 } from './fixtures/index';
 import type { McpAgent } from './fixtures/mcp';
 import { ownerClearStatusPin, ownerReady } from './fixtures/owner';
+import { STATUS_LABELS, type Status } from '@docket/shared';
 
 useSeededContainer();
 
@@ -233,7 +234,7 @@ test.describe('Lead and runs', () => {
     await expect(dialog).toContainText('codex · orca-w1 has been silent for');
     await expect(dialog).toContainText(`mark run ${oldRun} as interrupted, not finished`);
     await expect(dialog).toContainText('keep its checklist, log and partial work on the ticket');
-    await expect(dialog).toContainText('move RCP-15 back to Ready so another agent can claim it');
+    await expect(dialog).toContainText('update RCP-15 from its remaining work');
     await expect(dialog).toContainText(
       'If codex comes back, it gets a conflict response with the current state.',
     );
@@ -247,9 +248,12 @@ test.describe('Lead and runs', () => {
 
     await releaseBtn.click();
     await dialog.getByRole('button', { name: 'Release claim' }).click();
-    const released = toast(page, 'Released codex · orca-w1’s claim. RCP-15 is back in Ready.');
+    const released = toast(page, 'Released codex · orca-w1’s claim. RCP-15 is now');
     await expect(released).toBeVisible();
-    await expect(page.locator('.tk-head .st-ready')).toBeVisible();
+    const after = await ok(codex, 'get_item', { id: 'RCP-15', view: 'summary' });
+    const afterStatus = (after.structured.item as { status: Status }).status;
+    await expect(released).toContainText(`RCP-15 is now ${STATUS_LABELS[afterStatus]}.`);
+    await expect(page.locator(`.tk-head .st-${afterStatus}`)).toBeVisible();
     await expect(runs.locator(`[data-run="${oldRun}"]`)).toContainText('interrupted');
 
     // codex comes back: its old run gets conflict with the current state.

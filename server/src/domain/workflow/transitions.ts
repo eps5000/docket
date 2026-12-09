@@ -141,7 +141,6 @@ export function applyTransitions(
     | {
         event_seq: number;
         release_reset?: boolean;
-        release_claim?: boolean;
         owner_triage?: boolean;
       }
     | { reconcile_reason: 'startup' | 'periodic' }
@@ -151,13 +150,14 @@ export function applyTransitions(
           to: Status;
           otherFields: Record<string, unknown>;
           overrideReason?: string;
+          release_projection?: boolean;
         };
       },
   now: string,
   config?: Config,
 ): { moved: { id: string; from: Status; to: Status }[]; inverse?: InverseOp } {
   if ('manual' in cause) {
-    const { id, to, otherFields, overrideReason } = cause.manual;
+    const { id, to, otherFields, overrideReason, release_projection } = cause.manual;
     const item = requireItem(w.db, id);
     const from = item.status;
     if (overrideReason && w.actor.kind !== 'owner')
@@ -170,7 +170,8 @@ export function applyTransitions(
         : to === 'done' && !regression.done
           ? overrideReason
           : null;
-    if (to === 'ready' && !regressionOverride && !approvedGap) assertBugRegressionReady(w.db, id);
+    if (to === 'ready' && !release_projection && !regressionOverride && !approvedGap)
+      assertBugRegressionReady(w.db, id);
     if (to === 'done' && !regressionOverride) assertBugRegressionDone(w.db, id);
     const closure =
       to === 'done' && from !== 'done'
@@ -215,11 +216,7 @@ export function applyTransitions(
     // computes Planning. Historical cutover rows also remain until activity.
     if (from === 'inbox' && to === 'planning' && !('owner_triage' in cause && cause.owner_triage))
       continue;
-    if (
-      !('release_claim' in cause && cause.release_claim) &&
-      cutoverBlocksTransition(w.db, id, from, to)
-    )
-      continue;
+    if (cutoverBlocksTransition(w.db, id, from, to)) continue;
     const group: Group =
       item.epic_id && midflightTicketOf(w.db, item) && (to === 'ready' || to === 'planning')
         ? 'build'
@@ -276,6 +273,21 @@ export function manualStatusMove(
     w,
     [id],
     { manual: { id, to: to as Status, otherFields, overrideReason } },
+    w.now,
+  ).inverse!;
+}
+
+/** A lead release temporarily projects Progress to Ready so the engine can
+ * compute the post-release state. This projection is not a readiness request. */
+export function releaseStatusProjection(
+  w: WriteContext,
+  id: string,
+  otherFields: Record<string, unknown>,
+): InverseOp {
+  return applyTransitions(
+    w,
+    [id],
+    { manual: { id, to: 'ready', otherFields, release_projection: true } },
     w.now,
   ).inverse!;
 }

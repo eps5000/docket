@@ -148,6 +148,53 @@ describe('DKT-341 release and reconciliation', () => {
     });
   });
 
+  it('keeps a cutover Ready ticket Ready when its lead is released', async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
+    const ticket = await readyTicket();
+    expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b));
+    sql()
+      .prepare(
+        "UPDATE items SET status = 'planning' WHERE id = (SELECT epic_id FROM items WHERE id = ?)",
+      )
+      .run(ticket);
+    cutover(ticket, 'ready', 'planning');
+    h.server.clock.advance(1_000);
+
+    await ownerRelease(ticket);
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'ready',
+      status_pin: null,
+    });
+  });
+
+  it('releases a Bug lead even when the Bug has no regression line', async () => {
+    const ticket = await readyTicket();
+    expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b));
+    sql().prepare("UPDATE items SET type = 'Bug', regression_gate = 1 WHERE id = ?").run(ticket);
+
+    await ownerRelease(ticket);
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'ready',
+      status_pin: null,
+    });
+  });
+
+  it('lets an agent release a Bug without a regression line', async () => {
+    const ticket = await readyTicket();
+    const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
+      .structured.run_id as string;
+    sql().prepare("UPDATE items SET type = 'Bug', regression_gate = 1 WHERE id = ?").run(ticket);
+
+    expectOk(
+      await h.call('release_lead', { id: ticket, run_id: runId, reason: 'Hand over.' }, h.b),
+    );
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'ready',
+      status_pin: null,
+    });
+  });
+
   it('reconciles unpinned Ready to computed Done in one pass', async () => {
     const ticket = await readyTicket();
     expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b));
