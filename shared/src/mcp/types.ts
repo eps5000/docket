@@ -105,6 +105,26 @@ export const workflowStateSchema = z.object({
     ])
     .nullable(),
   next_action: z.string().nullable(),
+  pending_steps: z
+    .array(
+      z.object({
+        kind: z.string(),
+        label: z.string(),
+        satisfied_by: z.string(),
+        actor: z
+          .enum([
+            'owner',
+            'producer',
+            'planner',
+            'verifier',
+            'implementer',
+            'coordinator',
+            'promote_runner',
+          ])
+          .nullable(),
+      }),
+    )
+    .optional(),
   blocking: z.array(z.enum(FACT_NAMES)),
   pr_fact_source: z.enum(['sync', 'reported', 'unknown']).optional(),
   flags: z.object({
