@@ -8,11 +8,11 @@
  * and are never sent to Docket, logged or stored.
  */
 import { GhError } from './gh.mjs';
-import { GATE_JOBS } from '../../../.github/ci/gate.mjs';
 
 export const MAX_REQUESTS = 20;
 export const MAX_PAGES_PER_QUERY = 6;
-const CI_REQUESTS_RESERVED = 8;
+// Nine GraphQL calls + three queue reads leave eight ordinary PR CI calls.
+const CI_REQUESTS_RESERVED = 11;
 const MERGED_CI_LOOKBACK_MS = 24 * 60 * 60_000;
 /** Stop reading below this many points left in the shared 5,000 per hour. */
 export const RATE_FLOOR = 500;
@@ -25,7 +25,10 @@ const TITLE_MAX = 300;
 const MAX_JOB_READS = 2;
 const QUEUE_LOOKBACK_MS = 90 * 60_000;
 const MAX_QUEUE_READS = 2;
-const GATE_LEAF_NAMES = {
+const MAX_QUEUE_REQUESTS = 3;
+// DKT-164 applies to Docket's current gate. Other repositories need their own gate map.
+const QUEUE_SIGNAL_REPO = 'eps5000/docket';
+export const GATE_LEAF_NAMES = {
   lint: 'lint and typecheck',
   unit: 'shared and web tests',
   'server-unit': 'server unit tests',
@@ -35,11 +38,7 @@ const GATE_LEAF_NAMES = {
   'e2e-system': 'e2e protected mode and replacement',
   'perf-browser': 'canonical Work first layout',
 };
-const requiredLeafNames = new Set(
-  Object.values(GATE_JOBS).flatMap((jobs) =>
-    jobs.map((job) => GATE_LEAF_NAMES[job]).filter(Boolean),
-  ),
-);
+const requiredLeafNames = new Set(Object.values(GATE_LEAF_NAMES));
 const requiredJob = (name) => requiredLeafNames.has(name) || /^e2e shard \d+ of \d+$/.test(name);
 // Revisit historical pages when the batch-title mapping rules change.
 const MAIN_BACKFILL_VERSION = 2;
@@ -436,6 +435,7 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
       if (isMergeQueue(pr)) {
         rememberQueueMain(backfill.mappings, queueMain(pr, page.defaultBranch));
         if (
+          repo.toLowerCase() === QUEUE_SIGNAL_REPO &&
           pr.author?.login === 'mergify' &&
           pr.baseRefName === page.defaultBranch &&
           /^mergify\/merge-queue\//i.test(pr.headRefName ?? '') &&
@@ -542,8 +542,17 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
           ? [...queueCandidates.values()]
               .filter((candidate) => candidate.repo === repo)
               .sort((a, b) => b.opened_at.localeCompare(a.opened_at) || b.number - a.number)
-              .slice(0, 2)
+              .slice(0, 20)
               .map((candidate) => candidate.number)
+          : [],
+        nonterminal_numbers: inventoryComplete
+          ? [...queueCandidates.values()]
+              .filter(
+                (candidate) =>
+                  candidate.repo === repo && ['pending', 'none'].includes(candidate.ci),
+              )
+              .map((candidate) => candidate.number)
+              .slice(0, 20)
           : [],
         complete: inventoryComplete,
         at: new Date(startedAt).toISOString(),
@@ -576,6 +585,7 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
         kind: 'queue_inventory',
         repo,
         numbers: [],
+        nonterminal_numbers: [],
         complete: false,
         at: new Date(startedAt).toISOString(),
       });
@@ -592,10 +602,12 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
       .sort((a, b) => b.remote_updated_at.localeCompare(a.remote_updated_at));
     const offset = candidates.length ? (state?.next_queue_offset ?? 0) % candidates.length : 0;
     let examined = 0;
+    let queueRequests = 0;
     for (const pr of [...candidates.slice(offset), ...candidates.slice(0, offset)]) {
-      if (examined >= MAX_QUEUE_READS || spent()) break;
+      if (examined >= MAX_QUEUE_READS || queueRequests >= MAX_QUEUE_REQUESTS || spent()) break;
       examined += 1;
       used += 1;
+      queueRequests += 1;
       const response = await gh.workflowRuns(
         pr.repo,
         { event: 'pull_request', branch: pr.head_branch },
@@ -607,6 +619,7 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
         !exact &&
         gh.commitPulls &&
         !spent() &&
+        queueRequests < MAX_QUEUE_REQUESTS &&
         runs.some(
           (run) =>
             run?.event === 'pull_request' &&
@@ -616,6 +629,7 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
         )
       ) {
         used += 1;
+        queueRequests += 1;
         let pulls;
         try {
           pulls = await gh.commitPulls(pr.repo, pr.head_sha, signal);
@@ -641,8 +655,9 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
       if (!Number.isFinite(Date.parse(completedAt ?? ''))) continue;
       let failedJobs = [];
       if (exact.status === 'failed') {
-        if (!gh.workflowJobs || spent()) continue;
+        if (!gh.workflowJobs || spent() || queueRequests >= MAX_QUEUE_REQUESTS) continue;
         used += 1;
+        queueRequests += 1;
         let page;
         try {
           page = await gh.workflowJobs(pr.repo, exact.run_id, exact.attempt, signal);

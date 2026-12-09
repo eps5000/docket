@@ -196,7 +196,8 @@ export const githubQueueInventoryRecord = z.strictObject({
   key: z.string().max(300),
   kind: z.literal('queue_inventory'),
   repo: repoName,
-  numbers: z.array(z.number().int().positive()).max(2),
+  numbers: z.array(z.number().int().positive()).max(20),
+  nonterminal_numbers: z.array(z.number().int().positive()).max(20),
   complete: z.boolean(),
   at: isoTime,
 });

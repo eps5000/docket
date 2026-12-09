@@ -4,7 +4,7 @@ import { publishGithubMergeQueueHealth } from '../../src/domain/sync.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { addProject, minutes, startDomain, type Domain } from '../us1-helpers.js';
 
-const REPO = 'acme/web-app';
+const REPO = 'eps5000/docket';
 let d: Domain;
 let seen: Map<number, ReturnType<typeof batch>>;
 
@@ -53,7 +53,8 @@ function ingest(...records: ReturnType<typeof batch>[]) {
         kind: 'queue_inventory',
         key: `queue-inventory:${REPO}`,
         repo: REPO,
-        numbers: [...seen.keys()].sort((a, b) => b - a).slice(0, 2),
+        numbers: [...seen.keys()].sort((a, b) => b - a).slice(0, 20),
+        nonterminal_numbers: [],
         complete: true,
         at: d.clock.now().toISOString(),
       },
@@ -78,8 +79,8 @@ function problems() {
 }
 
 function transitions() {
-  return d.rows<{ summary: string }>(
-    "SELECT summary FROM events WHERE type = 'github.merge_queue_health_changed' ORDER BY seq",
+  return d.rows<{ summary: string; reason: string | null }>(
+    "SELECT summary, json_extract(data, '$.clear_reason') AS reason FROM events WHERE type = 'github.merge_queue_health_changed' ORDER BY seq",
   );
 }
 
@@ -115,6 +116,7 @@ it('emits one event per failure and recovery transition', () => {
   ingest(batch(104, 'passed'));
   ingest(batch(104, 'passed'));
   expect(transitions()).toHaveLength(2);
+  expect(transitions()[1]?.reason).toBe('passed');
   ingest(batch(105, 'failed'), batch(106, 'failed'));
   expect(problems()[0]?.id).not.toBe(firstId);
   expect(transitions()).toHaveLength(3);
@@ -155,9 +157,11 @@ it('clears the feed when the source stops reporting', () => {
     true,
   );
   expect(transitions()).toHaveLength(2);
+  expect(transitions()[1]?.reason).toBe('stale');
+  expect(transitions()[1]?.summary).toContain('no longer current');
 });
 
-it('does not bridge an unread newer batch to call older failures consecutive', () => {
+it('keeps a failure visible while a newer batch is pending', () => {
   start();
   ingest(batch(101, 'failed'), batch(102, 'failed'));
   expect(problems()).toHaveLength(1);
@@ -167,7 +171,8 @@ it('does not bridge an unread newer batch to call older failures consecutive', (
         kind: 'queue_inventory',
         key: `queue-inventory:${REPO}`,
         repo: REPO,
-        numbers: [103, 102],
+        numbers: [103, 102, 101],
+        nonterminal_numbers: [103],
         complete: true,
         at: d.clock.now().toISOString(),
       },
@@ -182,5 +187,19 @@ it('does not bridge an unread newer batch to call older failures consecutive', (
     ] as SyncIngestBody['records'],
     run: { ok: true, interval_ms: 60_000 },
   });
-  expect(problems()).toHaveLength(0);
+  expect(problems()).toHaveLength(1);
+  expect(transitions()).toHaveLength(1);
+});
+
+it('keeps the same Problem ID through a longer failure episode', () => {
+  start();
+  ingest(batch(101, 'failed'), batch(102, 'failed'));
+  const id = problems()[0]?.id;
+  d.clock.advance(minutes(40));
+  ingest(batch(103, 'failed'), batch(104, 'failed'));
+  expect(problems()[0]?.id).toBe(id);
+  d.clock.advance(minutes(25));
+  ingest(batch(105, 'failed'), batch(106, 'failed'));
+  expect(problems()[0]?.id).toBe(id);
+  expect(transitions()).toHaveLength(1);
 });
