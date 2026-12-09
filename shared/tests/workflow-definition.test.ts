@@ -73,7 +73,7 @@ function matches(expr: FactExpr, facts: ReadonlySet<FactName>): boolean {
 
 describe('Docket default workflow definition', () => {
   it('invalidates known tokens when Review bug claimability changes', () => {
-    expect(DOCKET_DEFAULT.version).toBe(7);
+    expect(DOCKET_DEFAULT.version).toBe(8);
   });
 
   it('has plain-language blocker labels for every workflow fact', () => {

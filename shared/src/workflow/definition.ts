@@ -70,7 +70,7 @@ const planningExited = any(
  */
 export const DOCKET_DEFAULT: WorkflowDefinition = {
   id: 'docket-default',
-  version: 7,
+  version: 8,
   switches: { review_env: 'docket-dev', promote_command: null, smoke_command: null },
   epic: [
     {
@@ -196,7 +196,11 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'release',
       when: all(planningExited, RELEASE_BUILD_CLEAR, 'all_build_tickets_done'),
       next_owner: 'producer',
-      next_action: 'Check integrated journeys and send the release packet for {id}',
+      next_action: {
+        if: 'checkpoint_named',
+        then: 'Check integrated journeys and send the release packet for {id}',
+        else: 'For {id}, pass check "Production smoke" with evidence like "commit 2b7dd6b2; deployed version 0.4.1-dev.626+g2b7dd6b" (use its merged SHA and deployed version); finish release checks and the engine closes it',
+      },
     },
     {
       substatus: 'building',
