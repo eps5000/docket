@@ -483,6 +483,9 @@ test.describe('performance (SC-013)', () => {
       const took = Date.now() - started;
       console.log(`render ${label}: ${took} ms`);
       expect(took).toBeLessThan(1000);
+      if (label === 'Work board' || label === 'Work list') {
+        await expect(page.locator('main')).toContainText('Epics · ', { timeout: 15_000 });
+      }
     });
   }
 });
