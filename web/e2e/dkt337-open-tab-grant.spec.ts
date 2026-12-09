@@ -72,6 +72,9 @@ test('the item banner reviews and sends a proposed grant', async ({ ownerPage: p
     await page.goto('/items/RCP-17');
     await page.getByRole('button', { name: /Answer .* on RCP-17/ }).click();
     const dialog = page.getByRole('dialog');
+    await expect(dialog.locator('.q-grant-summary')).toContainText(grant.target);
+    await expect(dialog.getByRole('textbox', { name: 'Exact target' })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Edit details' }).click();
     await expect(dialog.getByRole('textbox', { name: 'Exact target' })).toHaveValue(grant.target);
     await expectAxeClean(page, 'DKT-337 item grant answer', { include: '.dlg' });
     await dialog.getByRole('button', { name: 'Send answer' }).click();

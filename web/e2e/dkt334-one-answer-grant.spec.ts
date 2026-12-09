@@ -73,6 +73,11 @@ test('owner edits a proposed grant in Needs you; answer creates exact authority 
       .getByRole('button', { name: /Answer/ })
       .click();
     const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('button', { name: 'Edit details' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    await dialog.getByRole('button', { name: 'Edit details' }).click();
     await expect(dialog.getByRole('textbox', { name: 'Exact target' })).toHaveValue(grant.target);
     await expectAxeClean(page, 'DKT-334 grant answer', { include: '.dlg' });
     await dialog.getByRole('combobox', { name: 'Scope' }).selectOption('project');
