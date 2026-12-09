@@ -90,6 +90,57 @@ const open = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('the answer dialog', () => {
+  it('restores an edited epic-scoped grant and note after a page reload', async () => {
+    const grant = {
+      project: 'RCP',
+      scope: { kind: 'item' as const, id: 'RCP-17' },
+      descendants: [],
+      operation: 'apply_migration',
+      target: 'shared-dev:proposal',
+      environment: 'dev',
+      role: 'agent',
+      required_outcome: 'Apply one reviewed migration.',
+      red_lines: [],
+      delegated_choices: [],
+      owner_only_choices: [],
+      max_uses: 1,
+      expires_at: '2026-12-10T12:00:00.000Z',
+    };
+    const grantForm: QuestionForm = {
+      ...form,
+      options: [{ label: 'Approve', description: 'Approve.', consequences: 'One use.', recommended: true }],
+      proposed_grant: { approve_option: 'Approve', grant },
+    };
+    let user = setup(grantForm);
+    let dialog = within(await open(user));
+    await user.click(dialog.getByRole('button', { name: 'Edit details' }));
+    await user.selectOptions(dialog.getByRole('combobox', { name: 'Scope' }), 'epic');
+    await user.clear(dialog.getByRole('textbox', { name: 'Scope ID' }));
+    await user.type(dialog.getByRole('textbox', { name: 'Scope ID' }), 'RCP-9');
+    await user.clear(dialog.getByRole('textbox', { name: 'Exact target' }));
+    await user.type(dialog.getByRole('textbox', { name: 'Exact target' }), 'shared-dev:edited');
+    await user.type(dialog.getByLabelText('Add a note (optional)'), 'Use the epic grant.');
+    await waitFor(() =>
+      expect(JSON.parse(sessionStorage.getItem('docket.question-answer.q_1') ?? 'null').grant)
+        .toMatchObject({ scope: { kind: 'epic', id: 'RCP-9' }, target: 'shared-dev:edited' }),
+    );
+    cleanup();
+    user = setup(grantForm);
+    dialog = within(await open(user));
+    expect(dialog.getByText(/shared-dev:edited/)).toBeTruthy();
+    await user.click(dialog.getByRole('button', { name: 'Edit details' }));
+    expect(dialog.getByRole<HTMLSelectElement>('combobox', { name: 'Scope' }).value).toBe('epic');
+    expect(dialog.getByRole<HTMLInputElement>('textbox', { name: 'Scope ID' }).value).toBe('RCP-9');
+    expect(dialog.getByLabelText<HTMLTextAreaElement>('Add a note (optional)').value).toBe('Use the epic grant.');
+    await user.click(dialog.getByRole('button', { name: 'Send answer' }));
+    await waitFor(() =>
+      expect(bodies[0]).toMatchObject({
+        grant: { scope: { kind: 'epic', id: 'RCP-9' }, target: 'shared-dev:edited' },
+        note: 'Use the epic grant.',
+      }),
+    );
+  });
+
   it('restores an edited grant and note after a page reload', async () => {
     const grant = {
       project: 'RCP',
@@ -350,6 +401,35 @@ describe('the answer dialog', () => {
     );
     expect(dialog.getByRole('textbox', { name: 'Exact target' })).toBeTruthy();
     expect(bodies).toEqual([]);
+  });
+  it('names missing fields in an invalid grant summary', async () => {
+    const grant = {
+      project: '',
+      scope: { kind: 'epic' as const, id: '' },
+      descendants: [],
+      operation: '',
+      target: '',
+      environment: '',
+      role: '',
+      required_outcome: '',
+      red_lines: [{ operation: '' }],
+      delegated_choices: [],
+      owner_only_choices: [''],
+      max_uses: 1,
+      expires_at: '',
+    };
+    const user = setup({
+      ...form,
+      options: [{ label: 'Approve', description: 'Approve.', consequences: 'One use.', recommended: true }],
+      proposed_grant: { approve_option: 'Approve', grant },
+    });
+    const dialog = within(await open(user));
+    const summary = dialog.getByText(/may .* only in/);
+    expect(summary.textContent).toContain('may (missing) on (missing) only in (missing)');
+    expect(summary.textContent).toContain('for epic (missing)');
+    expect(summary.textContent).toContain('until (missing)');
+    expect(summary.textContent).toContain('it may never (missing)');
+    expect(summary.textContent).toContain('you decide: (missing)');
   });
   it('warns when the owner widens scope, uses and expiry without blocking the answer', async () => {
     const grant = {
