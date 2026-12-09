@@ -38,6 +38,7 @@ export const TICKET_SUBSTATUSES = [
   'parked',
   'in_merge',
   'reaching_review_env',
+  'regression_evidence',
   'checkpoint',
   'delivered',
   'canceled',

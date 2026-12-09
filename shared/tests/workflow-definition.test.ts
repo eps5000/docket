@@ -35,6 +35,7 @@ const ticketRows = [
   ['parked', 'progress'],
   ['in_merge', 'progress'],
   ['reaching_review_env', 'progress'],
+  ['regression_evidence', 'progress'],
   ['checkpoint', 'review'],
   ['delivered', 'done'],
   ['canceled', 'canceled'],
@@ -72,8 +73,8 @@ function matches(expr: FactExpr, facts: ReadonlySet<FactName>): boolean {
 }
 
 describe('Docket default workflow definition', () => {
-  it('invalidates known tokens when Review bug claimability changes', () => {
-    expect(DOCKET_DEFAULT.version).toBe(8);
+  it('invalidates known tokens when Bug regression routing changes', () => {
+    expect(DOCKET_DEFAULT.version).toBe(9);
   });
 
   it('has plain-language blocker labels for every workflow fact', () => {
@@ -135,6 +136,7 @@ describe('Docket default workflow definition', () => {
       { from: 'blocker' },
       'implementer',
       { from: 'park' },
+      'implementer',
       'implementer',
       'implementer',
       'owner',
