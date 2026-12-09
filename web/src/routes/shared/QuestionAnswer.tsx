@@ -517,8 +517,16 @@ function grantSummary(grant: GrantProposalFields) {
         timeZone: 'UTC',
         timeZoneName: 'short',
       }).format(expires);
-  const production = /^(prod|production)$/i.test(grant.environment) ? '' : ', never in production';
-  return `${article} ${role} may ${operation} to ${grant.target} in ${grant.environment} ${scope}${descendants} ${grant.max_uses === 1 ? 'once' : `up to ${grant.max_uses} times`} until ${until}${production}.`;
+  const redLines = grant.red_lines.map(
+    (line) =>
+      `it may never ${line.operation.replaceAll('_', ' ')}${line.target ? ` on ${line.target}` : ''}${line.environment ? ` in ${line.environment}` : ''}`,
+  );
+  const ownerOnly = grant.owner_only_choices.length
+    ? [
+        `you decide: ${grant.owner_only_choices.map((choice) => choice.replaceAll('_', ' ')).join(', ')}`,
+      ]
+    : [];
+  return `${article} ${role} may ${operation} on ${grant.target} only in ${grant.environment} ${scope}${descendants} ${grant.max_uses === 1 ? 'once' : `up to ${grant.max_uses} times`} until ${until}${[...redLines, ...ownerOnly].map((limit) => `; ${limit}`).join('')}.`;
 }
 /** The proposal is visible and editable before the same answer confirms it. */
 function GrantAnswerEditor({

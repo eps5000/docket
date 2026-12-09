@@ -68,7 +68,11 @@ test('GF-354 proposed grant is clear in Needs You and on the item, then approves
     await row.getByRole('button', { name: /Answer/ }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.locator('.q-grant-summary')).toContainText('shared-dev:gf-354');
-    await expect(dialog.locator('.q-grant-summary')).toContainText('never in production');
+    await expect(dialog.locator('.q-grant-summary')).toContainText('only in dev');
+    await expect(dialog.locator('.q-grant-summary')).toContainText('it may never drop database');
+    await expect(dialog.locator('.q-grant-summary')).toContainText(
+      'you decide: rollback migration',
+    );
     await expect(dialog.getByRole('textbox', { name: 'Exact target' })).toHaveCount(0);
     await expect(dialog.getByRole('button', { name: 'Edit details' })).toHaveAttribute(
       'aria-expanded',
@@ -90,6 +94,10 @@ test('GF-354 proposed grant is clear in Needs You and on the item, then approves
       .getByRole('button', { name: /Answer/ })
       .click();
     await expect(dialog.locator('.q-grant-summary')).toContainText('shared-dev:gf-354');
+    await expect(dialog.locator('.q-grant-summary')).toContainText('it may never drop database');
+    await expect(dialog.locator('.q-grant-summary')).toContainText(
+      'you decide: rollback migration',
+    );
     await expect(dialog.getByRole('textbox', { name: 'Exact target' })).toHaveCount(0);
     await expectAxeClean(page, 'DKT-339 item grant', { include: '.dlg' });
     await dialog.getByRole('button', { name: 'Send answer' }).click();

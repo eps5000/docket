@@ -255,9 +255,9 @@ describe('the answer dialog', () => {
       environment: 'dev',
       role: 'implementer',
       required_outcome: 'Apply one reviewed migration.',
-      red_lines: [],
+      red_lines: [{ operation: 'drop_database' }],
       delegated_choices: [],
-      owner_only_choices: [],
+      owner_only_choices: ['rollback_migration'],
       max_uses: 1,
       expires_at: '2026-12-10T12:00:00.000Z',
     };
@@ -274,11 +274,10 @@ describe('the answer dialog', () => {
       proposed_grant: { approve_option: 'Approve one Dev apply', grant },
     });
     const dialog = within(await open(user));
-    expect(
-      dialog.getByText(
-        /apply migration.*shared-dev:gf-354.*once.*December 10, 2026.*never in production/i,
-      ),
-    ).toBeTruthy();
+    const summary = dialog.getByText(/apply migration.*shared-dev:gf-354/i);
+    expect(summary.textContent).toMatch(/only in dev.*once.*December 10, 2026/i);
+    expect(summary.textContent).toContain('it may never drop database');
+    expect(summary.textContent).toContain('you decide: rollback migration');
     const details = dialog.getByRole('button', { name: 'Edit details' });
     expect(details.getAttribute('aria-expanded')).toBe('false');
     expect(dialog.queryByRole('textbox', { name: 'Exact target' })).toBeNull();
@@ -290,6 +289,35 @@ describe('the answer dialog', () => {
     expect(details.getAttribute('aria-expanded')).toBe('false');
     await user.click(dialog.getByRole('button', { name: 'Send answer' }));
     await waitFor(() => expect(bodies[0]).toMatchObject({ grant }));
+  });
+  it('names an exact prod-eu environment without guessing whether it is production', async () => {
+    const grant = {
+      project: 'GF',
+      scope: { kind: 'item' as const, id: 'RCP-17' },
+      descendants: [],
+      operation: 'delete_branch',
+      target: 'gf-354-review',
+      environment: 'prod-eu',
+      role: 'agent',
+      required_outcome: 'Remove the reviewed branch.',
+      red_lines: [{ operation: 'delete_database', target: 'main', environment: 'prod-eu' }],
+      delegated_choices: [],
+      owner_only_choices: [],
+      max_uses: 1,
+      expires_at: '2026-12-10T12:00:00.000Z',
+    };
+    const user = setup({
+      ...form,
+      options: [
+        { label: 'Approve', description: 'Approve.', consequences: 'One use.', recommended: true },
+      ],
+      proposed_grant: { approve_option: 'Approve', grant },
+    });
+    const dialog = within(await open(user));
+    const summary = dialog.getByText(/delete branch on gf-354-review/i);
+    expect(summary.textContent).toContain('only in prod-eu');
+    expect(summary.textContent).toContain('it may never delete database on main in prod-eu');
+    expect(summary.textContent).not.toContain('never in production');
   });
   it('opens Edit details when a proposed grant needs correction', async () => {
     const grant = {
