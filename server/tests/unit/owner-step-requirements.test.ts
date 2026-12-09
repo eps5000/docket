@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { askForm } from '../helpers.js';
 import {
   hostInstallTargets,
   missingHostInstallSteps,
+  ownerStepsOf,
 } from '../../src/domain/owner-step-requirements.js';
 import { requireItem } from '../../src/domain/model.js';
 import { expectOk, startHarness, type ContractHarness } from '../contract/harness.js';
@@ -52,5 +54,55 @@ describe('DKT-206 host-installed owner steps', () => {
       'tools/docket-relay',
       'tools/docket-promote',
     ]);
+  });
+
+  it('derives current release review, owner decision, and Epic Ready from their records', async () => {
+    const epic = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'Owner-reviewed release',
+          status: 'planning',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const review = expectOk(
+      await h.call('declare_human_review', { id: epic, items: ['Accept or defer release.'] }),
+    ).structured.human_review as { id: string }[];
+    const ticket = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Implementation',
+          title: 'Owner decision',
+          status: 'planning',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const question = expectOk(
+      await h.call('ask_owner', { id: ticket, ...askForm('Which host is approved?') }),
+    ).structured.question_id as string;
+    const unrelated = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Implementation',
+          title: 'Unrelated',
+          status: 'planning',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const db = h.server.runtime.db;
+    expect(ownerStepsOf(db, requireItem(db, epic))).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'release_review', target: review[0]!.id }),
+        expect.objectContaining({ kind: 'epic_ready', target: epic }),
+      ]),
+    );
+    expect(ownerStepsOf(db, requireItem(db, ticket))).toEqual([
+      expect.objectContaining({ kind: 'owner_decision', target: question }),
+    ]);
+    expect(ownerStepsOf(db, requireItem(db, unrelated))).toEqual([]);
   });
 });
