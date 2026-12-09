@@ -45,7 +45,12 @@ test('the item banner reviews and sends a proposed grant', async ({ ownerPage: p
       context: 'The migration is ready.',
       why_it_matters: 'Shared Dev needs exact owner authority.',
       options: [
-        { label: 'Approve one apply', description: 'Approve.', consequences: 'One use.', recommended: true },
+        {
+          label: 'Approve one apply',
+          description: 'Approve.',
+          consequences: 'One use.',
+          recommended: true,
+        },
         { label: 'Do not apply', description: 'Decline.', consequences: 'No grant.' },
       ],
       recommendation_reason: 'The reviewed migration is ready.',
@@ -69,7 +74,9 @@ test('the item banner reviews and sends a proposed grant', async ({ ownerPage: p
     await dialog.getByRole('button', { name: 'Send answer' }).click();
     await expect(dialog).toHaveCount(0);
     const grants = await agent.call('list_grants', { item_id: 'RCP-17' });
-    expect(grants.structured.grants).toMatchObject([{ target: grant.target, source_kind: 'answer' }]);
+    expect(grants.structured.grants).toMatchObject([
+      { target: grant.target, source_kind: 'answer' },
+    ]);
   } finally {
     await agent.close();
   }

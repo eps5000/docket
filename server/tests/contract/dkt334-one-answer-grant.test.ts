@@ -94,6 +94,25 @@ describe('DKT-334 one-answer typed grant', () => {
     );
     const { run_id, result } = await ask(proposal);
     const question_id = expectOk(result).structured.question_id as string;
+    const needsYou = await h.server.request('/api/needs-you?scope=all');
+    expect(needsYou.status).toBe(200);
+    const needsYouBody = (await needsYou.json()) as {
+      for_you_now: { question_id?: string; form?: { proposed_grant?: unknown } }[];
+    };
+    expect(
+      needsYouBody.for_you_now.find(
+        (row: { question_id?: string }) => row.question_id === question_id,
+      )?.form?.proposed_grant,
+    ).toMatchObject({ approve_option: 'Approve one Dev apply', grant: proposal });
+    const itemPage = await h.server.request('/api/items/RCP-17');
+    expect(itemPage.status).toBe(200);
+    const itemPageBody = (await itemPage.json()) as {
+      question_form?: { proposed_grant?: unknown };
+    };
+    expect(itemPageBody.question_form?.proposed_grant).toMatchObject({
+      approve_option: 'Approve one Dev apply',
+      grant: proposal,
+    });
     const edited = { ...proposal, target: 'shared-dev:gf-354-reviewed' };
     const response = await answer(question_id, 'Approve one Dev apply', edited);
     expect(response.status, await response.clone().text()).toBe(200);
@@ -178,7 +197,8 @@ describe('DKT-334 one-answer typed grant', () => {
     const question_id = expectOk(result).structured.question_id as string;
     const missingGrant = await answer(question_id, 'Approve one Dev apply');
     expect(missingGrant.status).toBe(400);
-    expect((await missingGrant.json()).error.message).toMatch(/Error:.*Reload this page/i);
+    const missingGrantBody = (await missingGrant.json()) as { error: { message: string } };
+    expect(missingGrantBody.error.message).toMatch(/Error:.*reload this page/i);
     const freeText = await h.server.request('/api/items/RCP-17/answer', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

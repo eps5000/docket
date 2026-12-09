@@ -86,8 +86,11 @@ function renderAt(path: string) {
 it('asks an open tab to reload when the server build changes', async () => {
   vi.stubEnv('VITE_DOCKET_VERSION', '0.0.0-old');
   bootProjects = [];
-  bootVersion = '0.0.0-new';
+  bootVersion = '0.0.0-old';
   renderAt('/');
+  await waitFor(() => expect(calls.some((call) => call === 'GET /api/bootstrap')).toBe(true));
+  bootVersion = '0.0.0-new';
+  act(() => window.dispatchEvent(new Event('focus')));
   expect(await screen.findByRole('button', { name: 'Reload page' })).toBeTruthy();
   expect(screen.getByText(/Docket was updated.*reload/i)).toBeTruthy();
 });
