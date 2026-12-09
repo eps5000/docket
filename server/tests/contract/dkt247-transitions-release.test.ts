@@ -837,7 +837,7 @@ describe('DKT-267 Release writer', () => {
           {
             text: 'Regression test: agent-review-bug.test.ts',
             state: 'pass',
-            evidence: 'RED oldhead; GREEN newhead',
+            evidence: 'RED 1234567; GREEN 89abcde',
           },
         ],
       }),
