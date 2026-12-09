@@ -52,7 +52,7 @@ describe('relayed owner instructions', () => {
     expect(d.row<{ n: number }>('SELECT count(*) AS n FROM decision_records').n).toBe(0);
   });
 
-  it('shows an epic relay to the owner, marks both agent reads, and clears on confirmation', () => {
+  it('keeps an epic relay in agent reads without creating a Needs You card', () => {
     const epic = d.write(agent, (w, s) =>
       s.items.create(w, {
         project: 'TST',
@@ -65,7 +65,7 @@ describe('relayed owner instructions', () => {
     publish({ kind: 'epic', id: epic }, false);
     expect(
       d.services.views.needsYou(d.read(OWNER_ACTOR), { scope: 'TST' } as never).project_decisions,
-    ).toEqual([]);
+    ).toBeUndefined();
     const rec = publish({ kind: 'epic', id: epic });
     expect(rec).toMatchObject({
       provenance: 'relayed',
@@ -74,8 +74,8 @@ describe('relayed owner instructions', () => {
     });
     const cards = d.services.views.needsYou(d.read(OWNER_ACTOR), {
       scope: 'TST',
-    } as never).project_decisions!;
-    expect(cards.map((x) => x.id)).toEqual([rec.id]);
+    } as never).project_decisions;
+    expect(cards).toBeUndefined();
     d.fails(
       OWNER_ACTOR,
       (w, s) => s.decisions.acknowledge(w, { decision_ids: [rec.id] }),
@@ -98,7 +98,7 @@ describe('relayed owner instructions', () => {
     expect(confirmed).toMatchObject({ authority: 'owner', confirmed_at: expect.any(String) });
     expect(
       d.services.views.needsYou(d.read(OWNER_ACTOR), { scope: 'TST' } as never).project_decisions,
-    ).toEqual([]);
+    ).toBeUndefined();
     const after = d.services.decisions.list(d.read(agent), {
       project: 'TST',
       in_scope_of: epic,

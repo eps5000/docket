@@ -116,9 +116,7 @@ test('the badge is the owner actions on the page, and old links land on them', a
     (view.overlaps?.length ?? 0) +
     (view.undeclared_holds?.length ?? 0) +
     (view.design_reviews?.length ?? 0) +
-    (view.resolutions?.length ?? 0) +
-    (view.project_decisions?.length ?? 0) +
-    (view.project_decision_groups?.length ?? 0);
+    (view.resolutions?.length ?? 0);
   await expect(page.getByRole('heading', { level: 2, name: `Needs you · ${total}` })).toBeVisible();
   await expect(
     page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: /^Overview/ }),

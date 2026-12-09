@@ -184,12 +184,10 @@ test.describe('Decisions on a ticket', () => {
     await expect(mine).toContainText('This item');
     await expect(mine).toContainText('owner');
 
-    // Agent item decisions never reach Needs you; the project one does (decision 38).
+    // Recorded decisions of every scope stay out of Needs you.
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-    await expect(
-      page.locator('[data-project-decision-card]').filter({ hasText: 'Dates are ISO 8601' }),
-    ).toBeVisible();
+    await expect(page.locator('[data-project-decision-card]')).toHaveCount(0);
     await expect(page.getByText('Drop targets are at least 44 px')).toHaveCount(0);
   });
 });

@@ -456,7 +456,7 @@ export interface StreamChange {
 const ITEM_VIEWS = ['item', 'work', 'needsYou', 'search', 'labels', 'burndown'] as const;
 /** A run starting or ending also changes its workspace's state (BUILD_SPEC §5.16). */
 const RUNS = ['item', 'work', 'agents', 'needsYou', 'bootstrap', 'workspaces'] as const;
-// Decision 38: agents' project-wide decisions are Needs you cards (counted in the sidebar).
+// Decision changes can settle questions or holds; refresh those reads without counting records.
 const DECISIONS = ['decisions', 'item', 'labels', 'settings', 'needsYou', 'bootstrap'] as const;
 
 /**

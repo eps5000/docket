@@ -6,19 +6,14 @@
  * - a ticket (RCP-12) and an epic (RCP-1) list only their own scopes'
  *   decisions, with "N project decisions also apply · View" counting the
  *   active project ones, and *View* opens the project Decisions page;
- * - an agent's project decision is a Needs you card ("New project-wide
- *   decision by <agent>: <title>") with the text and the reason; *Confirm*,
- *   *Acknowledge* and *Withdraw…* each take it off Needs you, and Undo brings
- *   it back; *Open* lands on the page, focused on the record; an agent's item
- *   decision makes no card;
+ * - recorded decisions of any scope, including older grouped records, make no
+ *   Needs you card or count; the page retains its actions;
  * - the project page: *Needs your review*, *Confirm*, *Supersede*,
  *   *Withdraw…* with Undo, *+ Record a decision*, and no sideways scroll at
  *   1024 px;
- * - agents' project decisions from before decision 38 share one grouped card
- *   per project, with *Review* and *Acknowledge all* (Undo brings it back);
  * - the agent's `get_context` still lists every project decision.
  *
- * axe is clean in both themes on the sections, the cards and the page.
+ * axe is clean in both themes on the sections and the page.
  */
 import { execFileSync } from 'node:child_process';
 import type { Page } from '@playwright/test';
@@ -63,8 +58,6 @@ const row = (page: Page, title: string) =>
   section(page)
     .locator('.decrow')
     .filter({ has: page.locator('.dt', { hasText: title }) });
-const card = (page: Page, title: string) =>
-  page.locator('[data-project-decision-card]').filter({ hasText: title });
 const toast = (page: Page, text: string) => page.locator('.toast').filter({ hasText: text });
 
 async function openNeedsYou(page: Page) {
@@ -125,55 +118,30 @@ test('a ticket and an epic list their own scopes, with one line for the project 
   );
 });
 
-test('Needs you: a card per agent project decision, until confirmed, acknowledged or withdrawn', async ({
+test('Needs you excludes recorded decisions while the page keeps them', async ({
   ownerPage: page,
   agent,
 }) => {
-  await publish(agent, { kind: 'item', id: 'RCP-12' }, 'An item rule makes no card');
+  const recorded = await publish(agent, { kind: 'project' }, 'Recorded convention');
+  await publish(agent, { kind: 'item', id: 'RCP-12' }, 'Item convention');
+  await page.setViewportSize({ width: 1440, height: 900 });
   await openNeedsYou(page);
-  await expect(page.getByText('An item rule makes no card')).toHaveCount(0);
-
-  const proto = card(page, 'Prototypes for owner review');
-  await expect(proto.getByRole('heading')).toHaveText(
-    /^New project-wide decision by .+: Prototypes for owner review$/,
-  );
-  await expect(proto).toContainText('Prototypes for owner review: the text.');
-  await expect(proto).toContainText('Why: Why Prototypes for owner review.');
-  await expectAxeClean(page, 'Needs you: project decision cards', {
-    include: '[data-card="project-decisions"]',
-  });
-
-  // Confirm → gone; Undo → back.
-  await proto.getByRole('button', { name: 'Confirm' }).click();
-  const confirmed = toast(page, 'Confirmed “Prototypes for owner review”');
-  await expect(confirmed).toBeVisible();
-  await expect(proto).toHaveCount(0);
-  await confirmed.getByRole('button', { name: 'Undo' }).click();
-  await expect(page.getByRole('status')).toContainText('Undone.');
-  await expect(proto).toBeVisible();
-
-  // Acknowledge → gone (it stays an agent decision); Undo → back.
-  const open = card(page, 'Open with no commands');
-  await open.getByRole('button', { name: 'Acknowledge' }).click();
-  const acked = toast(page, 'It stays an agent decision.');
-  await expect(acked).toBeVisible();
-  await expect(open).toHaveCount(0);
-  await acked.getByRole('button', { name: 'Undo' }).click();
-  await expect(open).toBeVisible();
-
-  // Withdraw… asks for an optional reason inline.
-  await open.getByRole('button', { name: 'Withdraw…' }).click();
-  const reason = open.getByLabel('Reason for withdrawing (optional)');
-  await expect(reason).toBeFocused();
-  await reason.fill('We do use commands');
-  await open.getByRole('button', { name: 'Withdraw', exact: true }).click();
-  await expect(toast(page, 'Withdrew “Open with no commands”.')).toBeVisible();
-  await expect(open).toHaveCount(0);
-
-  // Open lands on the page, focused on the record.
-  await proto.getByRole('link', { name: 'Open' }).click();
-  await expect(page).toHaveURL(/\/projects\/RCP\/decisions\?decision=dec_/);
-  const focused = row(page, 'Prototypes for owner review');
+  await expect(page.locator('[data-project-decision-card]')).toHaveCount(0);
+  await expect(page.locator('[data-project-decision-group]')).toHaveCount(0);
+  const needs = (await (await page.request.get('/api/needs-you')).json()) as {
+    project_decisions?: unknown[];
+    project_decision_groups?: unknown[];
+  };
+  expect(needs.project_decisions ?? []).toEqual([]);
+  expect(needs.project_decision_groups ?? []).toEqual([]);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+  await expectAxeClean(page, 'Needs you without decision cards');
+  await page.goto(`/projects/RCP/decisions?decision=${recorded}`);
+  const focused = row(page, 'Recorded convention');
   await expect(focused).toBeFocused();
   await expect(focused).toHaveClass(/focused/);
 });
@@ -252,7 +220,7 @@ test('the project page: Needs your review, Confirm, Supersede, Withdraw with Und
   await expect(page).toHaveURL(/\/projects\/RCP\/decisions$/);
 });
 
-test('older agent project decisions share one card: Review and Acknowledge all', async ({
+test('older grouped project decisions stay on their page without a Needs you card', async ({
   ownerPage: page,
   agent,
 }) => {
@@ -263,35 +231,9 @@ test('older agent project decisions share one card: Review and Acknowledge all',
   sql(ids.map((id) => ['UPDATE decision_records SET review_grouped = 1 WHERE id = ?', [id]]));
 
   await openNeedsYou(page);
-  const group = page.locator('[data-project-decision-group="DOC"]');
-  await expect(group.getByRole('heading')).toHaveText(
-    '3 project-wide decisions by agents to review',
-  );
-  await expect(group.locator('.pdec-list li')).toHaveCount(3);
-  for (const t of ['Docs use sentence case', 'One example per endpoint', 'No screenshots'])
-    await expect(card(page, t)).toHaveCount(0);
-  await expectAxeClean(page, 'Needs you: the grouped card', {
-    include: '[data-project-decision-group="DOC"]',
-  });
-
-  // Review: the page, filtered.
-  await group.getByRole('link', { name: 'Review' }).click();
-  await expect(page).toHaveURL(/\/projects\/DOC\/decisions\?filter=review$/);
-  await expect(row(page, 'No screenshots')).toBeVisible();
-  // Confirming one from the page shrinks the card.
-  await row(page, 'No screenshots').getByRole('button', { name: 'Confirm' }).click();
-  await expect(toast(page, 'Confirmed “No screenshots”')).toBeVisible();
-
-  await openNeedsYou(page);
-  await expect(group.getByRole('heading')).toHaveText(
-    '2 project-wide decisions by agents to review',
-  );
-  await group.getByRole('button', { name: 'Acknowledge all' }).click();
-  const acked = toast(page, 'Acknowledged 2 project-wide decisions in Sample · Docs Site.');
-  await expect(acked).toBeVisible();
-  await expect(group).toHaveCount(0);
-  await acked.getByRole('button', { name: 'Undo' }).click();
-  await expect(group).toBeVisible();
-  await group.getByRole('button', { name: 'Acknowledge all' }).click();
-  await expect(group).toHaveCount(0);
+  await expect(page.locator('[data-project-decision-group]')).toHaveCount(0);
+  await page.goto('/projects/DOC/decisions?filter=review');
+  for (const title of ['Docs use sentence case', 'One example per endpoint', 'No screenshots'])
+    await expect(row(page, title)).toBeVisible();
+  await expectAxeClean(page, 'legacy decisions on project page');
 });

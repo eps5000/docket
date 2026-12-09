@@ -292,9 +292,7 @@ describe('the badge equals what the owner can act on (invariant)', () => {
     (v.overlaps?.length ?? 0) +
     (v.undeclared_holds?.length ?? 0) +
     (v.design_reviews?.length ?? 0) +
-    (v.resolutions?.length ?? 0) +
-    (v.project_decisions?.length ?? 0) +
-    (v.project_decision_groups?.length ?? 0);
+    (v.resolutions?.length ?? 0);
   const holds = () => {
     for (const scope of ['all', 'RCP', 'DOC']) {
       expect(needsYouCount(view(scope)), scope).toBe(shown(view(scope)));

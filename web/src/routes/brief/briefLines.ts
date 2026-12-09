@@ -1,5 +1,4 @@
 import { needsYouProblemActor, type BriefDecision, type NeedsYouResponse } from '@docket/shared';
-import { plural } from '../../lib/format';
 import { paths } from '../../lib/paths';
 
 export interface BriefLine {
@@ -77,24 +76,6 @@ export function needsYouLines(v: NeedsYouResponse): BriefLine[] {
       id: r.item_id,
       title: r.reason,
       meta: `Proposed fix from ${r.proposed_by}`,
-    });
-  }
-  for (const d of v.project_decisions ?? []) {
-    lines.push({
-      key: d.id,
-      to: paths.projectDecisions(d.project, { filter: 'review', decision: d.id }),
-      id: null,
-      title: d.title,
-      meta: `Project-wide decision by ${d.author}`,
-    });
-  }
-  for (const g of v.project_decision_groups ?? []) {
-    lines.push({
-      key: `group:${g.project}`,
-      to: paths.projectDecisions(g.project, { filter: 'review' }),
-      id: null,
-      title: `${plural(g.decisions.length, 'project-wide decision')} in ${g.project}`,
-      meta: 'By agents, to review',
     });
   }
   v.problems

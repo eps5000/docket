@@ -119,7 +119,7 @@ import {
 } from './problems.js';
 import { agingFrom, decisionHold, heldByOwner } from './decision-hold.js';
 import { projectPauses } from './project-pause.js';
-import { inScopeOf, labelsOf, ofScope, projectReviews } from './decisions.js';
+import { inScopeOf, labelsOf, ofScope } from './decisions.js';
 import { applicableGrants } from './owner-grants.js';
 import { agentsNow, overviewItemsOf, overviewOf } from './overview.js';
 import { briefOf } from './brief.js';
@@ -2058,8 +2058,6 @@ export function createViewsService(
     const resolutions = openResolutions(r.db, new Set(s.items.keys())).filter(
       (x) => x.problem_id === null || open.has(x.problem_id),
     );
-    // Decision 38: agents' project-wide decisions wait for the owner's review.
-    const reviews = projectReviews(r.db, 'all');
     // DKT-60 FR-306: tickets added mid-flight and readied by their creator, until acknowledged.
     const selfReadied = selfReadiedRows(r.db, scope);
     // Pending review moves must be present before computed owner routing runs.
@@ -2091,8 +2089,6 @@ export function createViewsService(
       design_reviews: shared.design_reviews,
       undeclared_holds: shared.undeclared_holds,
       radar_findings: shared.radar_findings,
-      project_decisions: reviews.cards,
-      project_decision_groups: reviews.groups,
       ...(reviewMoves.length > 0 ? { review_moves: reviewMoves } : {}),
       ...(selfReadied.length > 0 ? { self_readied: selfReadied } : {}),
     };
