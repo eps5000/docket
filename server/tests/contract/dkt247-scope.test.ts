@@ -945,6 +945,8 @@ describe('DKT-261 mid-build scope', () => {
           name,
           kind: 'planning',
           content_text: `# ${name}\nScope decision ${approval.decision_id}`,
+          reopen_approval: true,
+          reason: 'Incorporate the owner-approved Add scope decision.',
           run_id: lead,
         }),
       );
@@ -964,6 +966,8 @@ describe('DKT-261 mid-build scope', () => {
         name: 'spec.md',
         kind: 'planning',
         content_text: '# spec.md\nNo decision citation',
+        reopen_approval: true,
+        reason: 'Change the approved design beyond the Add decision.',
         run_id: lead,
       }),
     );

@@ -8,7 +8,7 @@ import type { ItemRow } from '../../src/domain/model.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { personWaitNextStep } from '../../src/domain/person-wait.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
-import { expectOk, startHarness, type ContractHarness } from './harness.js';
+import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -150,6 +150,168 @@ async function approvedPlanningEpic() {
     approvalMutation: approval.body.mutation_id as string,
   };
 }
+
+describe('DKT-290 approved design and mutable work plan', () => {
+  it('keeps workplan.md outside the approval set and accepts work-plan revisions', async () => {
+    const { id, runId, owner, setQuestion } = await preparedPlanningEpic();
+    const first = expectOk(
+      await h.call('put_document', {
+        item_id: id,
+        name: 'workplan.md',
+        kind: 'planning',
+        content_text: '# Ticket map\nWave 1',
+        run_id: runId,
+      }),
+    ).structured.document_version_id;
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: setQuestion,
+          option: 'Approve planning set',
+        })
+      ).status,
+    ).toBe(200);
+    expect(facts(id).approval_current).toBe(true);
+    const second = expectOk(
+      await h.call('put_document', {
+        item_id: id,
+        name: 'workplan.md',
+        kind: 'planning',
+        content_text: '# Ticket map\nWave 1 corrected',
+        run_id: runId,
+      }),
+    ).structured.document_version_id;
+    expect(second).not.toBe(first);
+    expect(facts(id).approval_current).toBe(true);
+    const ticket = expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        epic: id,
+        type: 'Implementation',
+        title: 'Corrected Build slice',
+        status: 'planning',
+        outcome_md: 'Deliver the approved outcome.',
+        acceptance: ['The approved outcome is covered.'],
+        shared: 'none',
+      }),
+    ).structured.item as { id: string; version: number };
+    expectOk(
+      await h.call('update_item', {
+        id: ticket.id,
+        expected_version: ticket.version,
+        outcome_md: 'Deliver the approved outcome in a smaller slice.',
+      }),
+    );
+    expect(facts(id).approval_current).toBe(true);
+    const approved = h.server.runtime.db.sqlite
+      .prepare(
+        "SELECT documents_json, invalidated_at FROM planning_approvals WHERE epic_id = ? AND kind = 'set'",
+      )
+      .get(id) as { documents_json: string; invalidated_at: string | null };
+    expect(approved.documents_json).not.toContain('workplan.md');
+    expect(approved.invalidated_at).toBeNull();
+  });
+
+  it('refuses an approved design edit without changing the document or approval', async () => {
+    const { id, runId } = await approvedPlanningEpic();
+    const before = h.server.runtime.db.sqlite
+      .prepare(
+        "SELECT count(*) AS n FROM document_versions v JOIN documents d ON d.id = v.document_id WHERE d.item_id = ? AND d.name = 'spec.md'",
+      )
+      .get(id);
+    const error = expectToolError(
+      await h.call('put_document', {
+        item_id: id,
+        name: 'spec.md',
+        kind: 'planning',
+        content_text: '# Changed spec',
+        run_id: runId,
+      }),
+      'approved_document_protected',
+    );
+    expect(error.message).toContain('workplan.md');
+    expect(error.message).toContain('reopen_approval');
+    expect(
+      h.server.runtime.db.sqlite
+        .prepare(
+          "SELECT count(*) AS n FROM document_versions v JOIN documents d ON d.id = v.document_id WHERE d.item_id = ? AND d.name = 'spec.md'",
+        )
+        .get(id),
+    ).toEqual(before);
+    expect(facts(id).approval_current).toBe(true);
+  });
+
+  it.each(['prototype-mobile.html', 'Prototype-mobile.html'])(
+    'protects a new %s after approval and accepts a reasoned reopen',
+    async (name) => {
+      const { id, runId } = await approvedPlanningEpic();
+      const input = {
+        item_id: id,
+        name,
+        kind: 'planning',
+        content_text: '<h1>Mobile design</h1>',
+        run_id: runId,
+      };
+      expectToolError(await h.call('put_document', input), 'approved_document_protected');
+      expect(
+        h.server.runtime.db.sqlite
+          .prepare('SELECT count(*) AS n FROM documents WHERE item_id = ? AND name = ?')
+          .get(id, name),
+      ).toEqual({ n: 0 });
+      expect(facts(id).approval_current).toBe(true);
+      expectOk(
+        await h.call('put_document', {
+          ...input,
+          reopen_approval: true,
+          reason: 'Add a new owner-visible mobile prototype.',
+        }),
+      );
+      expect(facts(id).approval_current).toBe(false);
+    },
+  );
+
+  it('requires a reason to reopen approval and shows it in the next request', async () => {
+    const { id, runId, owner, documents } = await approvedPlanningEpic();
+    expectToolError(
+      await h.call('put_document', {
+        item_id: id,
+        name: 'spec.md',
+        kind: 'planning',
+        content_text: '# Revised design',
+        reopen_approval: true,
+        run_id: runId,
+      }),
+      'validation',
+    );
+    const changed = expectOk(
+      await h.call('put_document', {
+        item_id: id,
+        name: 'spec.md',
+        kind: 'planning',
+        content_text: '# Revised design',
+        reopen_approval: true,
+        reason: 'The owner changed the required outcome.',
+        run_id: runId,
+      }),
+    ).structured.document_version_id as string;
+    expect(facts(id).approval_current).toBe(false);
+    expectOk(await h.call('get_item', { id, run_id: runId }));
+    await ask(
+      id,
+      runId,
+      {
+        kind: 'approve_planning_set',
+        documents: documents.map((doc) =>
+          doc.name === 'spec.md' ? { ...doc, document_version_id: changed } : doc,
+        ),
+      },
+      'Approve planning set',
+    );
+    const item = (await owner('GET', `/api/items/${id}`)).body;
+    const form = item.question_form as { form: { diff: string } };
+    expect(form.form.diff).toContain('The owner changed the required outcome.');
+  });
+});
 
 async function verifiedPlanningEpic(
   approveBeforePass = true,
@@ -440,6 +602,8 @@ describe('DKT-289 planning verification exit', () => {
         name: 'spec.md',
         kind: 'planning',
         content_text: '# Changed approved spec',
+        reopen_approval: true,
+        reason: 'The approved outcome changed.',
         run_id: runId,
       }),
     );
@@ -940,6 +1104,8 @@ describe('DKT-258 planning approval records', () => {
         name: 'spec.md',
         kind: 'planning',
         content_text: '# Revised spec',
+        reopen_approval: true,
+        reason: 'The approved plan needs a design revision.',
         run_id: runId,
       }),
     );
@@ -955,6 +1121,8 @@ describe('DKT-258 planning approval records', () => {
         name: 'spec.md',
         kind: 'planning',
         content_text: `# spec.md\n${'Changed line\n'.repeat(800)}`,
+        reopen_approval: true,
+        reason: 'The approved spec needs a design revision.',
         run_id: runId,
       }),
     ).structured.document_version_id as string;
@@ -1000,6 +1168,8 @@ describe('DKT-258 planning approval records', () => {
         name: 'plan.md',
         kind: 'planning',
         content_text: '# Revised plan',
+        reopen_approval: true,
+        reason: 'The approved plan needs a design revision.',
         run_id: runId,
       }),
     );
@@ -1017,6 +1187,8 @@ describe('DKT-258 planning approval records', () => {
         name: 'prototype.html',
         kind: 'planning',
         content_text: '<h1>New prototype</h1>',
+        reopen_approval: true,
+        reason: 'The approved prototype needs a design revision.',
         run_id: runId,
       }),
     ).structured.document_version_id as string;
@@ -1119,6 +1291,8 @@ describe('DKT-258 planning approval records', () => {
         name: 'spec.md',
         kind: 'planning',
         content_text: '# Different scope',
+        reopen_approval: true,
+        reason: 'The approved scope changed.',
         run_id: runId,
       }),
     ).structured.document_version_id as string;

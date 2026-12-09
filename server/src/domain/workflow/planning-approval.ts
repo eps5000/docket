@@ -134,7 +134,7 @@ function approvalFactsFromRows(
       documents.some((doc) => doc.name === 'plan.md') &&
       documents.every((doc) => currentByName.get(doc.name) === doc.document_version_id) &&
       latest
-        .filter((doc) => doc.name.startsWith('prototype'))
+        .filter((doc) => doc.name.toLowerCase().startsWith('prototype'))
         .every((doc) => documents.some((pin) => pin.name === doc.name));
   }
   return {
@@ -312,10 +312,10 @@ function previewText(docsRoot: string, path: string | undefined): string {
 function reapprovalDiff(db: Db, docsRoot: string, epicId: string, current: PinnedDocument[]) {
   const approved = db.sqlite
     .prepare(
-      `SELECT documents_json FROM planning_approvals INDEXED BY planning_approvals_latest_approved_set WHERE epic_id = ? AND kind = 'set'
+      `SELECT documents_json, invalidated_reason FROM planning_approvals INDEXED BY planning_approvals_latest_approved_set WHERE epic_id = ? AND kind = 'set'
      AND approved_at IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1`,
     )
-    .get(epicId) as { documents_json: string } | undefined;
+    .get(epicId) as { documents_json: string; invalidated_reason: string | null } | undefined;
   if (!approved) return null;
   const old = new Map(
     pins(approved.documents_json).map((doc) => [doc.name, doc.document_version_id]),
@@ -345,11 +345,44 @@ function reapprovalDiff(db: Db, docsRoot: string, epicId: string, current: Pinne
     const after = previewText(docsRoot, pathFor(doc.document_version_id));
     parts.push(`${doc.name}:\n${changedLines(before, after)}`);
   }
-  const diff = parts.join('\n\n');
+  const reason = approved.invalidated_reason?.startsWith('Design change: ')
+    ? `Reason: ${approved.invalidated_reason.slice('Design change: '.length)}`
+    : null;
+  const diff = [reason, ...parts].filter(Boolean).join('\n\n');
   return {
     diff: diff.length > 4000 ? `${diff.slice(0, 3985)}\n… (truncated)` : diff,
     full_versions,
   };
+}
+
+/** An approved design version is immutable to agents until they explicitly reopen it. */
+export function assertDesignDocumentWritable(
+  w: WriteContext,
+  epicId: string,
+  name: string,
+  reopenApproval: boolean | undefined,
+  reason: string | undefined,
+): void {
+  if (reopenApproval && !reason?.trim())
+    throw new ToolError('validation', 'Give a reason when reopening planning approval.');
+  if (w.actor.kind === 'owner') return;
+  const row = w.db.sqlite
+    .prepare(
+      `SELECT documents_json FROM planning_approvals INDEXED BY planning_approvals_latest_approved_set WHERE epic_id = ? AND kind = 'set'
+       AND approved_at IS NOT NULL AND invalidated_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1`,
+    )
+    .get(epicId) as { documents_json: string } | undefined;
+  if (
+    !row ||
+    (!name.toLowerCase().startsWith('prototype') &&
+      !pins(row.documents_json).some((doc) => doc.name === name))
+  )
+    return;
+  if (!reopenApproval)
+    throw new ToolError(
+      'approved_document_protected',
+      `${name} is an approved design document. Put breakdown changes in workplan.md, or pass reopen_approval: true with a reason for a design change.`,
+    );
 }
 
 /** Validate the exact set before ask_owner stores the owner question. */
@@ -395,6 +428,7 @@ export function invalidateOnDocumentChange(
   name: string,
   newVersion: string,
   fullPath?: string,
+  reason?: string,
 ): InverseOp | null {
   const row = w.db.sqlite
     .prepare(
@@ -412,7 +446,7 @@ export function invalidateOnDocumentChange(
     | undefined;
   if (!row || row.invalidated_at) return null;
   const old = pins(row.documents_json).find((doc) => doc.name === name);
-  if (!old && !name.startsWith('prototype')) return null;
+  if (!old && !name.toLowerCase().startsWith('prototype')) return null;
   if (old?.document_version_id === newVersion) return null;
   if (fullPath && (name === 'spec.md' || name === 'plan.md') && row.decision_id) {
     const scope = w.db.sqlite
@@ -430,7 +464,7 @@ export function invalidateOnDocumentChange(
   }
   return w.update('planning_approvals', row.id, {
     invalidated_at: w.now,
-    invalidated_reason: `${name} changed to ${newVersion}`,
+    invalidated_reason: reason ? `Design change: ${reason}` : `${name} changed to ${newVersion}`,
   });
 }
 

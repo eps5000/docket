@@ -137,6 +137,84 @@ const lesson = (over: Record<string, unknown> = {}) => ({
 });
 
 describe('the postmortem rows (FR-403, feedback-loop test 6)', () => {
+  it('counts mid-flight additions when the first postmortem is written after Done', () => {
+    const { epic } = startedEpic();
+    create('Task', { epic });
+    forceStatus(d, epic, 'done');
+    write(epic, {}, OWNER);
+    const row = d.row<{ signals: string }>(
+      'SELECT signals FROM epic_postmortems WHERE epic_id = ?',
+      epic,
+    );
+    expect(JSON.parse(row.signals).midflight_additions).toBe(1);
+  });
+
+  it('counts work-plan revisions and ticket corrections after verifier gaps', () => {
+    const epic = create('Epic', { status: 'planning' });
+    const ticket = create('Task', { epic });
+    for (const content_text of ['# Work plan\nFirst cut', '# Work plan\nCorrected cut'])
+      d.write(producer, (w, s) =>
+        s.documents.put(w, {
+          item_id: epic,
+          name: 'workplan.md',
+          kind: 'planning',
+          content_text,
+        }),
+      );
+    const gapSeq = d.write(producer, (w) =>
+      w.event({
+        type: 'note.added',
+        summary: 'Readiness check: gaps',
+        item_id: epic,
+        project_key: 'TST',
+      }),
+    );
+    d.sql
+      .prepare(
+        `INSERT INTO readiness_results
+      (id, item_id, result, label, client, run_id, item_version, note_item_id, note_event_seq, created_at, updated_at)
+      VALUES (?, ?, 'gaps', 'verifier', 'codex', NULL, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        'rdy_dkt290fixture',
+        ticket,
+        version(ticket),
+        epic,
+        gapSeq,
+        d.clock.now().toISOString(),
+        d.clock.now().toISOString(),
+      );
+    create('Task', { epic });
+    d.write(producer, (w, s) =>
+      s.items.update(w, {
+        id: ticket,
+        expected_version: version(ticket),
+        outcome_md: 'Corrected ticket scope from approved design.',
+      }),
+    );
+    d.write(producer, (w) =>
+      w.event({
+        type: 'item.split',
+        summary: `Split ${ticket} after verifier gaps`,
+        item_id: ticket,
+        project_key: 'TST',
+        data: { split_into: 'TST-999' },
+      }),
+    );
+    forceStatus(d, epic, 'progress');
+    write(epic, {}, OWNER);
+    const signals = JSON.parse(
+      d.row<{ signals: string }>('SELECT signals FROM epic_postmortems WHERE epic_id = ?', epic)
+        .signals,
+    ) as Record<string, number>;
+    expect(signals).toMatchObject({
+      workplan_revisions: 1,
+      breakdown_added: 1,
+      breakdown_rescoped: 1,
+      breakdown_split: 1,
+    });
+  });
+
   it('stores the rows with the mid-flight summary, coverage gaps and signals filled in from the record', () => {
     const { epic, first } = startedEpic();
     const miss = create('Task', { epic });
@@ -167,6 +245,12 @@ describe('the postmortem rows (FR-403, feedback-loop test 6)', () => {
     expect(JSON.parse(row.midflight_summary).counts).toEqual({ planning_miss: 2, known_gap: 1 });
     expect(row.coverage_gap_count).toBe(1);
     expect(row.set_by).toContain('tst-producer');
+    expect(
+      JSON.parse(
+        d.row<{ signals: string }>('SELECT signals FROM epic_postmortems WHERE epic_id = ?', epic)
+          .signals,
+      ).midflight_additions,
+    ).toBe(3);
     const lessons = d.sql
       .prepare(
         'SELECT position, cause_step, tags, evidence, route, proposal_id FROM epic_lessons WHERE epic_id = ? ORDER BY position',
