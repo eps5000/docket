@@ -105,6 +105,7 @@ describe('DKT-247 state tokens and known reads', () => {
     ['old_definition', 'ws1.5.$id.1'],
     ['old_definition', 'ws1.6.$id.1'],
     ['old_definition', 'ws1.7.$id.1'],
+    ['old_definition', 'ws1.8.$id.1'],
     ['future', 'ws1.9.$id.999999999'],
   ])('returns a full bundle and a %s rejection for %s', async (reason, supplied) => {
     const epic = await create('Rejected parent');

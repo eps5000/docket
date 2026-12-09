@@ -71,6 +71,80 @@ describe('DKT-342 Bug regression evidence feedback', () => {
     });
   });
 
+  it.each(['existing', 'new'] as const)(
+    'rejects malformed passing evidence through set_checks (%s regression check)',
+    async (kind) => {
+      const { id, run_id, check_id } = await bug();
+      const result = expectToolError(
+        await h.call('set_checks', {
+          id,
+          checks: [
+            kind === 'existing'
+              ? {
+                  id: check_id,
+                  state: 'pass',
+                  evidence: 'Passing with links to the failing and fixed builds',
+                }
+              : {
+                  text: testName,
+                  state: 'pass',
+                  evidence: 'Passing with links to the failing and fixed builds',
+                },
+          ],
+          run_id,
+        }),
+        'validation',
+      );
+      expect(result.message).toContain('RED <sha>; GREEN <sha>');
+      expect(sql().prepare('SELECT state FROM agent_checks WHERE id = ?').get(check_id)).toEqual({
+        state: 'todo',
+      });
+    },
+  );
+
+  it('preserves the grandfathered Bug close path', async () => {
+    const { id, run_id, check_id } = await bug();
+    sql().prepare('UPDATE items SET regression_gate = 0 WHERE id = ?').run(id);
+    expectOk(
+      await h.call('update_check', {
+        id,
+        check_id,
+        state: 'pass',
+        evidence: 'Passing with links to the failing and fixed builds',
+        run_id,
+      }),
+    );
+    expectOk(await h.call('set_status', { id, status: 'done', run_id }));
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(id)).toEqual({ status: 'done' });
+  });
+
+  it('keeps an undecided owner checkpoint in Review after a merged Bug with old prose evidence', async () => {
+    const { id, run_id, check_id } = await bug();
+    expectOk(
+      await h.call('declare_human_review', {
+        id,
+        items: ['Owner confirms the fix.'],
+        run_id,
+      }),
+    );
+    sql()
+      .prepare("UPDATE agent_checks SET state = 'pass', evidence = ? WHERE id = ?")
+      .run('Passing with links to the failing and fixed builds', check_id);
+    expectOk(
+      await h.call('link_artifact', {
+        id,
+        kind: 'pr',
+        label: 'Merged PR',
+        state: 'merged',
+        run_id,
+      }),
+    );
+    const state = evaluate(h.server.runtime.db, id, h.server.clock.now().toISOString());
+    expect(state.substatus).toBe('checkpoint');
+    expect(state.next_owner).toBe('owner');
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(id)).toEqual({ status: 'review' });
+  });
+
   it('routes the GF-583 merged Bug to its regression gate, then Done after corrected evidence', async () => {
     const { id, run_id, check_id } = await bug();
     // Existing malformed evidence predates update_check validation, as in GF-583.
