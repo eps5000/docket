@@ -522,7 +522,7 @@ function grantSummary(grant: GrantProposalFields) {
       }).format(expires);
   const redLines = grant.red_lines.map(
     (line) =>
-      `it may never ${words(line.operation)}${line.target ? ` on ${display(line.target)}` : ''}${line.environment ? ` in ${display(line.environment)}` : ''}`,
+      `it may never ${words(line.operation)}${line.target !== undefined ? ` on ${display(line.target)}` : ''}${line.environment !== undefined ? ` in ${display(line.environment)}` : ''}`,
   );
   const ownerOnly = grant.owner_only_choices.length
     ? [`you decide: ${grant.owner_only_choices.map(words).join(', ')}`]
