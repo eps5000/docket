@@ -113,12 +113,22 @@ describe('DKT-327 Review Bug build', () => {
     const epic = await epicInReview();
     const finding = await bug(epic);
     db()
+      .prepare(
+        "INSERT INTO packets (id, item_id, round, content_hash, created_by, state, created_at, updated_at) VALUES (?, ?, 1, 'review', 'producer', 'open', ?, ?)",
+      )
+      .run(`pkt_${epic}`, epic, '2020-01-03T00:00:00.000Z', '2020-01-03T00:00:00.000Z');
+    db()
       .prepare('UPDATE items SET from_review = ? WHERE id = ?')
       .run(JSON.stringify({ item_id: epic, round: 1, hr_item_id: 'hr_review' }), finding);
     expect(computeFacts(h.server.runtime.db, epic, now()).owner_bug_findings_open).toBe(true);
-    db().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(finding);
+    db()
+      .prepare("UPDATE items SET status = 'done', closed_at = ? WHERE id = ?")
+      .run(now(), finding);
     expect(computeFacts(h.server.runtime.db, finding, now()).epic_build_open).toBe(false);
     expect(computeFacts(h.server.runtime.db, epic, now()).owner_bug_findings_open).toBe(false);
+    expect(computeFacts(h.server.runtime.db, epic, now()).review_bug_closed_since_packet).toBe(
+      false,
+    );
     expect(
       pageTicketFacts(h.server.runtime.db, [finding]).get(finding)?.facts.epic_build_open,
     ).toBe(false);

@@ -210,12 +210,14 @@ describe('Docket default workflow definition', () => {
   // The two Bug facts affect row selection only through their OR: either an
   // open ticket or a decided round awaiting a new packet selects fixing_findings.
   // Coalesce their bits here, then test their distinct owner/action paths above
-  // and in the Release contract suite; this keeps the exhaustive 2^24 bound.
+  // and in the Release contract suite. The stale-packet fact is exercised in
+  // a separate row-selection case below to keep the exhaustive 2^24 bound.
   it('selects one first-match epic step for every combination of its gate facts', () => {
     const names = [...new Set(DOCKET_DEFAULT.epic.flatMap((step) => references(step.when)))].filter(
       (name) =>
         ![
           'owner_bug_findings_since_packet',
+          'review_bug_closed_since_packet',
           'epic_past_planning',
           'legacy_planning_cohort',
           'legacy_planning_engine',
@@ -228,6 +230,7 @@ describe('Docket default workflow definition', () => {
     expect(names.length).toBeLessThanOrEqual(24);
     const bitFor = new Map<FactName, number>(names.map((name, bit) => [name, bit]));
     bitFor.set('owner_bug_findings_since_packet', bitFor.get('owner_bug_findings_open')!);
+    bitFor.set('review_bug_closed_since_packet', bitFor.get('owner_bug_findings_open')!);
     bitFor.set('epic_past_planning', bitFor.get('grandfathered')!);
     bitFor.set('legacy_planning_cohort', bitFor.get('planning_set_submitted')!);
     bitFor.set('legacy_planning_engine', bitFor.get('planning_set_submitted')!);
@@ -242,6 +245,24 @@ describe('Docket default workflow definition', () => {
     }
     expect(winners).toEqual(new Set(epicRows.map(([substatus]) => substatus)));
   }, 20_000);
+
+  it('sends a changed reviewed build to release checks before promotion', () => {
+    const facts = new Set<FactName>([
+      'grandfathered',
+      'owner_accepted',
+      'all_build_tickets_done',
+      'open_bugs_none',
+      'midflight_reasons_set',
+      'release_unsettled_none',
+      'release_review_checklist_complete',
+      'release_checklist_complete',
+      'review_bug_closed_since_packet',
+    ]);
+    const selected = () => DOCKET_DEFAULT.epic.find((step) => matches(step.when, facts))?.substatus;
+    expect(selected()).toBe('release_checks');
+    facts.delete('review_bug_closed_since_packet');
+    expect(selected()).toBe('promoting');
+  });
 
   it('requires current owner approvals for the legacy Planning engine path', () => {
     const selected = (facts: FactName[]) =>

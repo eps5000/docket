@@ -636,6 +636,11 @@ describe('DKT-267 Release writer', () => {
       .prepare("UPDATE items SET status = 'done', closed_at = ? WHERE id = ?")
       .run(h.server.clock.now().toISOString(), bug);
     trigger(epic);
+    expect(
+      computeFacts(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
+        config: h.server.runtime.config,
+      }).review_bug_closed_since_packet,
+    ).toBe(true);
     expect(state(epic)).toMatchObject({
       status: 'progress',
       substatus: 'release_checks',
