@@ -67,6 +67,14 @@ describe('splitPartMember (decision 39)', () => {
 });
 
 describe('1. Can they safely run at the same time?', () => {
+  it('a registered changelog and its legacy file alias run in parallel', () => {
+    const doc = change('doc:global/CHANGELOG.md#2026', 'change', {
+      paths: ['CHANGELOG.md'],
+    });
+    const file = change('file:CHANGELOG.md', 'change', { paths: ['CHANGELOG.md'] });
+    expect(classify([doc], [file])).toMatchObject({ outcome: 'parallel', reason: 'file_only' });
+  });
+
   it('file-only overlaps run in parallel, whatever the change', () => {
     expect(
       classify([change('file:src/App.cs', 'change')], [change('file:src/App.cs', 'remove')]),
@@ -89,6 +97,17 @@ describe('1. Can they safely run at the same time?', () => {
 });
 
 describe('2. Would running them in order solve it?', () => {
+  it('a doc key on a non-Markdown path still sequences, including a file alias', () => {
+    const doc = change('doc:global/generated/snapshot.json#source', 'change', {
+      paths: ['generated/snapshot.json'],
+    });
+    const file = change('file:generated/snapshot.json', 'change', {
+      paths: ['generated/snapshot.json'],
+    });
+    expect(classify([doc], [doc])).toMatchObject({ outcome: 'sequence', reason: 'bare_part' });
+    expect(classify([doc], [file])).toMatchObject({ outcome: 'sequence', reason: 'bare_part' });
+  });
+
   it.each([
     ['the same member', 'model:Token.a', 'add', 'model:Token.a', 'add', 'same_member'],
     ['a changed member', 'model:Token.a', 'change', 'model:Token.b', 'add', 'change_touches_part'],

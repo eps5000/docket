@@ -72,11 +72,14 @@ const SEQUENCE_ORDER: readonly OverlapReason[] = [
   'unclear',
 ];
 
-/** Documentation keys are append-mostly; legacy file aliases can name the same documents. */
+/** Only registered Markdown specs and changelogs are append-mostly. */
 function appendMostlyDocument(change: PolicyChange): boolean {
-  if (change.kind === 'doc') return true;
-  if (change.kind !== 'file') return false;
-  const paths = change.paths?.length ? change.paths : [change.base.slice('file:'.length)];
+  if (change.kind !== 'doc' && change.kind !== 'file') return false;
+  const paths = change.paths?.length
+    ? change.paths
+    : change.kind === 'file'
+      ? [change.base.slice('file:'.length)]
+      : [];
   return (
     paths.length > 0 &&
     paths.every((path) => /^(?:docs\/.*\.md|(?:.*\/)?CHANGELOG(?:\.[^/]*)?\.md)$/i.test(path))
@@ -84,9 +87,7 @@ function appendMostlyDocument(change: PolicyChange): boolean {
 }
 
 function documentPair(a: PolicyChange, b: PolicyChange): boolean {
-  return (
-    a.kind === 'doc' || b.kind === 'doc' || (appendMostlyDocument(a) && appendMostlyDocument(b))
-  );
+  return appendMostlyDocument(a) && appendMostlyDocument(b);
 }
 
 /** Used when preserving a link made before the append-mostly document rule. */
