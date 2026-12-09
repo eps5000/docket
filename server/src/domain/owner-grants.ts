@@ -416,6 +416,7 @@ export function evaluateGrant(
 export function confirmGrant(w: WriteContext, input: ConfirmGrantInput): OwnerGrant {
   if (w.actor.kind !== 'owner')
     throw new ToolError('forbidden', 'Only the owner can confirm a grant.');
+  if (input.role !== 'agent') throw new ToolError('validation', 'Grant role must be agent.');
   if (input.max_uses < 1 || input.max_uses > 100 || input.expires_at <= w.now) {
     throw new ToolError('validation', 'A grant needs a future expiry and 1–100 uses.');
   }

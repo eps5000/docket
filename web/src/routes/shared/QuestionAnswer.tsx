@@ -616,12 +616,17 @@ function GrantAnswerEditor({
         </label>
         <label>
           Role
-          <input
+          <select
             className="input"
-            value={grant.role}
-            onChange={(e) => update({ role: e.target.value })}
+            value={grant.role === 'agent' ? 'agent' : ''}
+            onChange={() => update({ role: 'agent' })}
             required
-          />
+          >
+            <option value="" disabled>
+              Select role
+            </option>
+            <option value="agent">Agent</option>
+          </select>
         </label>
         <label>
           Use limit

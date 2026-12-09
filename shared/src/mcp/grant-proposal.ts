@@ -16,7 +16,7 @@ export const grantProposalFields = z.strictObject({
   operation: exact,
   target: exact,
   environment: exact,
-  role: exact,
+  role: exact.refine((role): boolean => role === 'agent', 'Role must be agent.'),
   required_outcome: text(2000),
   red_lines: z
     .array(

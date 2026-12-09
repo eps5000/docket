@@ -103,7 +103,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must verify without asking you. No code: built_from_documents. Details: docket-review-packet.',
   get_review:
     "Read the owner's review decisions, round by round. 'changes' notes became steps or Bugs (result_ref); approved items stay approved; deferred items aren't verified.",
-  ask_owner: 'Ask owner; read get_item.',
+  ask_owner: 'Ask owner; grant role=agent.',
   ack_question_relay: 'Acknowledge a recorded coordinator relay without reading its answer.',
   record_question_relay_attempt:
     'Relay client: record an idempotent attempt before sending an answer pointer.',

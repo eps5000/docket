@@ -31,6 +31,9 @@ describe('DKT-338 grant role gate', () => {
       await h.call('claim_lead', { id: 'RCP-17', agent_label: 'gf354-implementer' }),
     ).structured.run_id as string;
     const expires = new Date(h.server.clock.now().getTime() + 3_600_000).toISOString();
+    const beforeQuestions = h.server.runtime.db.sqlite
+      .prepare('SELECT count(*) AS n FROM questions')
+      .get();
     const ask = (role: string) =>
       h!.call('ask_owner', {
         id: 'RCP-17',
@@ -68,9 +71,9 @@ describe('DKT-338 grant role gate', () => {
 
     const invalid = await ask('gf-354-operator via gardenops and gf_migrator');
     expect(expectToolError(invalid, 'validation').message).toMatch(/role.*agent/i);
-    expect(
-      h.server.runtime.db.sqlite.prepare('SELECT count(*) AS n FROM questions').get(),
-    ).toMatchObject({ n: 0 });
+    expect(h.server.runtime.db.sqlite.prepare('SELECT count(*) AS n FROM questions').get()).toEqual(
+      beforeQuestions,
+    );
 
     const question_id = expectOk(await ask('agent')).structured.question_id as string;
     const response = await h.server.request('/api/items/RCP-17/answer', {
@@ -79,6 +82,7 @@ describe('DKT-338 grant role gate', () => {
       body: JSON.stringify({ question_id, option: 'Approve one Dev apply', grant: grant(expires) }),
     });
     expect(response.status, await response.clone().text()).toBe(200);
+    expectOk(await h.call('get_item', { id: 'RCP-17', run_id }));
     const reservation = expectOk(
       await h.call('reserve_grant_action', {
         item_id: 'RCP-17',
@@ -117,7 +121,7 @@ describe('DKT-338 grant role gate', () => {
       }),
     });
     expect(response.status).toBe(400);
-    expect((await response.text())).toMatch(/agent/i);
+    expect(await response.text()).toMatch(/agent/i);
     expect(
       h.server.runtime.db.sqlite.prepare('SELECT count(*) AS n FROM owner_grants').get(),
     ).toMatchObject({ n: 0 });

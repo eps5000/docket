@@ -606,7 +606,9 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       if (parsedProposal && !parsedProposal.success) {
         throw new ToolError(
           'validation',
-          'The proposed typed grant has invalid or missing fields.',
+          parsedProposal.error.issues.some((issue) => issue.path.join('.') === 'grant.role')
+            ? 'Proposed grant role must be agent.'
+            : 'The proposed typed grant has invalid or missing fields.',
         );
       }
       const proposedGrant = parsedProposal?.data;
