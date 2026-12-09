@@ -112,6 +112,8 @@ function fakeHost(over: Record<string, unknown> = {}) {
     pullOk: true,
     repoDigests: `["${REF}"]`,
     backups: ['docket-2026-11-29.tar.gz'],
+    pruneBackups: [] as string[],
+    backupKeepDays: 14,
     backupOk: true,
     stageArchiveBytes: 4096,
     removed: [] as string[],
@@ -122,7 +124,7 @@ function fakeHost(over: Record<string, unknown> = {}) {
       Options: null,
     },
     containerMounts: [{ Type: 'volume', Name: 'docket-data', Destination: '/data' }],
-    receipt: '{"last_error": null, "last": "docket-2026-11-30.tar.gz"}',
+    receipt: '{"volume":{"last_error":null,"last_archive":"docket-20261130-0300.tar.gz","last_success_at":"2026-11-30T03:00:00.000Z"}}',
     loseBackup: false,
     devMigrations: 31,
     devItems: 120,
@@ -261,9 +263,10 @@ function fakeHost(over: Record<string, unknown> = {}) {
         if (args.includes('backup')) {
           if (!h.backupOk) return fail('disk full');
           if (h.loseBackup) h.backups = [];
-          h.backups = [...h.backups, 'docket-2026-11-30.tar.gz'];
+          h.backups = h.backups.filter((name: string) => !h.pruneBackups.includes(name));
+          h.backups = [...h.backups, 'docket-20261130-0300.tar.gz'];
           return ok(
-            `${args.includes('--stage') ? 'Stage backup' : 'Backup'} written and verified: /data/backups/docket-2026-11-30.tar.gz\n`,
+            `${args.includes('--stage') ? 'Stage backup' : 'Backup'} written and verified: /data/backups/docket-20261130-0300.tar.gz\nKept ${h.backupKeepDays} days in /data/backups.\n`,
           );
         }
         const sh = args[args.length - 1] ?? '';
@@ -1007,6 +1010,24 @@ describe('deploy: each gate turned red holds before production changes (exit 2)'
     expect(lines(h).find((l) => l.result === 'hold')!.detail).toContain(
       'earlier backups no longer present',
     );
+  });
+  it('retention-pruned prior backups pass and other loss holds', async () => {
+    const expired = 'docket-20261115-0300.tar.gz';
+    const retained = 'docket-20261129-0300.tar.gz';
+    const pruned = await deploy({
+      backups: [expired, retained],
+      pruneBackups: [expired],
+    });
+    expect(pruned.code).toBe(0);
+    expect(swapped(pruned.h)).toBe(true);
+
+    const mixed = await deploy({
+      backups: [expired, retained],
+      pruneBackups: [expired, retained],
+    });
+    expect(mixed.code).toBe(2);
+    expect(lines(mixed.h).find((line) => line.result === 'hold')?.detail).toContain(retained);
+    expect(swapped(mixed.h)).toBe(false);
   });
 });
 
