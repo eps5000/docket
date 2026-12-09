@@ -36,7 +36,7 @@ describe('DKT-206 host-installed owner steps', () => {
           { part: 'file:unrelated-doc', change: 'change' },
         ],
         new_parts: [
-          { key: 'file:sync-host', paths: ['tools/docket-sync/lib/runner.mjs'] },
+          { key: 'file:sync-host', paths: ['Tools/Docket-Sync/lib/runner.mjs'] },
           { key: 'file:relay-host', paths: ['tools/docket-relay/lib/relay.mjs'] },
           { key: 'file:promote-host', paths: ['tools/docket-promote/docket-promote.mjs'] },
           { key: 'file:unrelated-doc', paths: ['docs/docket-sync.md'] },

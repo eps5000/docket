@@ -35,7 +35,13 @@ export function hostInstallTargets(db: Db, item: ItemRow): string[] {
       paths: JSON.parse(row.paths) as string[],
     });
     for (const root of HOST_INSTALLED_ROOTS) {
-      if (paths.some((path) => path === root || path.startsWith(`${root}/`))) roots.add(root);
+      if (
+        paths.some((path) => {
+          const canonical = path.toLowerCase();
+          return canonical === root || canonical.startsWith(`${root}/`);
+        })
+      )
+        roots.add(root);
     }
   }
   return HOST_INSTALLED_ROOTS.filter((root) => roots.has(root));
