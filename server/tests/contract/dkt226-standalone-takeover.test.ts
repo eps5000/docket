@@ -23,7 +23,7 @@ afterEach(async () => h.close());
 const sql = () => h.server.runtime.db.sqlite;
 const runId = (result: Awaited<ReturnType<ContractHarness['call']>>) =>
   (expectOk(result).structured as { run_id: string }).run_id;
-const release = (key?: string, headers: Record<string, string> = {}) =>
+const release = (key?: string, headers: Record<string, string> = {}, id = ITEM) =>
   h.server.app.request(`${ORIGIN}/agent/standalone-lead-release`, {
     method: 'POST',
     headers: {
@@ -31,8 +31,14 @@ const release = (key?: string, headers: Record<string, string> = {}) =>
       ...(key ? { 'x-docket-host-capability': key } : {}),
       ...headers,
     },
-    body: JSON.stringify({ id: ITEM, reason: 'Lost MCP session.' }),
+    body: JSON.stringify({ id, reason: 'Lost MCP session.' }),
   });
+
+const snapshot = (id: string) => ({
+  item: sql().prepare('SELECT status, version FROM items WHERE id = ?').get(id),
+  runs: sql().prepare('SELECT state, end_reason FROM runs WHERE item_id = ? ORDER BY id').all(id),
+  events: sql().prepare('SELECT count(*) AS n FROM events WHERE item_id = ?').get(id),
+});
 
 function cleanHostFacts(uncommitted = 0, unpushed = 0) {
   const rt = h.server.runtime;
@@ -161,6 +167,24 @@ describe('DKT-226 standalone lead recovery', () => {
     await claimHolder();
     expect((await release()).status).toBe(403);
     expect((await release(KEY, { authorization: 'Bearer agent-token' })).status).toBe(403);
+  });
+
+  it('rejects a wrong host capability without changing the lead', async () => {
+    await claimHolder();
+    const before = snapshot(ITEM);
+    expect((await release('wrong-host-capability-at-least-thirty-two-chars')).status).toBe(403);
+    expect(snapshot(ITEM)).toEqual(before);
+  });
+
+  it('rejects an epic, an epic child and a standalone item with no lead without mutation', async () => {
+    for (const id of ['RCP-1', 'RCP-16']) {
+      const before = snapshot(id);
+      expect((await release(KEY, {}, id)).status).toBe(400);
+      expect(snapshot(id)).toEqual(before);
+    }
+    const before = snapshot(ITEM);
+    expect((await release(KEY)).status).toBe(409);
+    expect(snapshot(ITEM)).toEqual(before);
   });
 
   it('preserves the DKT-158 silence, worktree, Review and packet refusals', async () => {
