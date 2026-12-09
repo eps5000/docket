@@ -35,7 +35,7 @@ test('owner reviews a source-pinned grant and sees delivery pending without clai
   await page.keyboard.type('deploy');
   await form.getByLabel('Exact target').fill('service');
   await form.getByLabel('Environment', { exact: true }).fill('dev');
-  await form.getByLabel('Role', { exact: true }).selectOption('agent');
+  await form.getByRole('combobox', { name: 'Role' }).selectOption('agent');
   await form.getByLabel('Required outcome').fill('Healthy service');
   await form
     .getByLabel('Red lines (one per line: operation | target | environment)')
