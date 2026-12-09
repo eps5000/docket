@@ -115,6 +115,8 @@ export function Work() {
     queryKey: queryKeys.work({ ...q, first: first ? '1' : undefined }),
     queryFn: () => apiClient['work.get']({ query: { ...q, first: first ? '1' : undefined } }),
     enabled: first,
+    // The complete read is the fallback; waiting through preview retries delays it.
+    retry: false,
   });
   const qKey = JSON.stringify(q);
   const [fullFor, setFullFor] = useState<string | null>(null);

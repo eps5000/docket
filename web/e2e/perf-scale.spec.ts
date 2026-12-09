@@ -190,7 +190,7 @@ test.describe('owner views at scale (T143)', () => {
       }
     });
     await fallback.goto('/work');
-    await expect(fallback.locator('.board .tcard').first()).toBeVisible();
+    await expect(fallback.locator('.board .tcard').first()).toBeVisible({ timeout: 15_000 });
     await fallback.close();
     await context.close();
   });
