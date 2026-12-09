@@ -1,5 +1,6 @@
 import { STARTED_FLAG } from './container';
 import { stopDisposable } from './container-register';
+import { releaseLocalIsolation, type LocalIsolation } from './isolation';
 
 const managedPath = new URL('./managed-resources.mjs', import.meta.url);
 
@@ -11,6 +12,12 @@ export default async function globalTeardown(): Promise<void> {
       await releaseKitServer(process.env.DOCKET_E2E_KIT_REQUEST_KEY);
     }
   } finally {
-    if (process.env[STARTED_FLAG] === '1') await stopDisposable();
+    try {
+      if (process.env[STARTED_FLAG] === '1') await stopDisposable();
+    } finally {
+      if (process.env.DOCKET_E2E_ISOLATION) {
+        releaseLocalIsolation(JSON.parse(process.env.DOCKET_E2E_ISOLATION) as LocalIsolation);
+      }
+    }
   }
 }
