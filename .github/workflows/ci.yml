@@ -222,7 +222,8 @@ jobs:
     name: e2e shard ${{ matrix.shard }} of ${{ matrix.of }}
     needs: [plan, image]
     if: ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true)) && needs.plan.outputs.run_e2e == 'true'
-    runs-on: ubuntu-latest
+    # DKT-353: unpin only after Playwright install-deps passes on the replacement runner.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -297,7 +298,8 @@ jobs:
     name: e2e protected mode and replacement
     needs: [plan, image]
     if: ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true)) && needs.plan.outputs.run_system == 'true'
-    runs-on: ubuntu-latest
+    # DKT-353: unpin only after Playwright install-deps passes on the replacement runner.
+    runs-on: ubuntu-24.04
     # DKT-349: install-deps chromium took 13 minutes on hosted CI, leaving only
     # 2 minutes for image load and protected-mode browser checks. Keep every
     # check and give the whole job enough time to finish on a cold runner.
@@ -361,7 +363,8 @@ jobs:
     name: canonical Work first layout
     needs: [plan, image]
     if: ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true)) && needs.plan.outputs.mode != 'tree-match'
-    runs-on: ubuntu-latest
+    # DKT-353: unpin only after Playwright install-deps passes on the replacement runner.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5

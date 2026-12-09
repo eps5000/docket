@@ -5,7 +5,7 @@
 
 ## Versioned task contract
 
-The approved contract bounds the fresh session. Check its document version, parent slice, allowed files and shared-part owner, input and output interface, focused tests, integration owner, named spec sections, branch/base, model and separate input/output/time budgets. `get_context { id, budget: "small" }` gives current Docket state; open only cited sections. A changed contract needs a new version and fresh session. Do not edit a neighboring task's file merely because it shares the parent slice.
+The agent-owned contract in `workplan.md` bounds the fresh session and cites the approved design. Check its document version, parent slice, allowed files and shared-part owner, input and output interface, focused tests, integration owner, named spec sections, branch/base, model and separate input/output/time budgets. `get_context { id, budget: "small" }` gives current Docket state; open only cited sections. A changed contract needs a new version and fresh session. Do not edit a neighboring task's file merely because it shares the parent slice.
 
 Keep the handoff to one screen: contract version; exact branch, base and head; changed files and output interface; focused tests and result; unresolved findings or one stop reason; next action and evidence links. Docket renders these bounded facts. Do not attach a transcript, whole spec or copied Workflow notes.
 

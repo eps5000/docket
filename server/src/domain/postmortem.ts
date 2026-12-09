@@ -132,6 +132,33 @@ function coverageGaps(db: Db, epicId: string): number {
   ).n;
 }
 
+/** Count additions from the same start boundary even after the epic is Done. */
+function midflightAdditionCount(db: Db, epicId: string): number {
+  const start = db.sqlite
+    .prepare(
+      `SELECT coalesce(es.first_progress_at, ep.created_at) AS epic_at,
+         (SELECT min(ts.first_progress_at) FROM items t
+          JOIN workflow_event_summary ts ON ts.item_id = t.id
+          WHERE t.epic_id = ep.id) AS ticket_at
+       FROM items ep LEFT JOIN workflow_event_summary es ON es.item_id = ep.id
+       WHERE ep.id = ? AND ep.type = 'Epic'`,
+    )
+    .get(epicId) as { epic_at: string; ticket_at: string | null } | undefined;
+  if (!start?.ticket_at) return 0;
+  const since = start.ticket_at > start.epic_at ? start.ticket_at : start.epic_at;
+  return (
+    db.sqlite
+      .prepare(
+        `SELECT count(*) AS n FROM items i
+         JOIN workflow_event_summary s ON s.item_id = i.id
+         WHERE i.epic_id = ? AND i.type NOT IN ('Epic', 'Release')
+           AND i.archived_at IS NULL AND i.status <> 'canceled' AND i.split_from IS NULL
+           AND s.last_join_epic_id = i.epic_id AND s.last_join_at > ?`,
+      )
+      .get(epicId, since) as { n: number }
+  ).n;
+}
+
 /**
  * Counts Docket already records on the epic and its tickets (feedback-loop
  * §2 "Other signals"): `refusals.<kind>` (refused lead claims), partial exits,
@@ -147,14 +174,56 @@ function signalsOf(db: Db, epicId: string, now: string): Record<string, number> 
   const events = (types: string[]) =>
     db.sqlite
       .prepare(
-        `SELECT type, at, data FROM events WHERE item_id IN (SELECT value FROM json_each(?))
+        `SELECT seq, item_id, type, at, data FROM events WHERE item_id IN (SELECT value FROM json_each(?))
          AND type IN (SELECT value FROM json_each(?)) ORDER BY seq`,
       )
-      .all(inJson(ids), inJson(types)) as { type: string; at: string; data: string | null }[];
+      .all(inJson(ids), inJson(types)) as {
+      seq: number;
+      item_id: string | null;
+      type: string;
+      at: string;
+      data: string | null;
+    }[];
   const out: Record<string, number> = {};
   const add = (key: string, n: number) => {
     if (n > 0) out[key] = Math.round(((out[key] ?? 0) + n) * 10) / 10;
   };
+  const workplan = db.sqlite
+    .prepare(
+      `SELECT count(*) AS versions FROM document_versions v JOIN documents d ON d.id = v.document_id
+       WHERE d.item_id = ? AND d.kind = 'planning' AND d.name = 'workplan.md'`,
+    )
+    .get(epicId) as { versions: number };
+  add('workplan_revisions', Math.max(0, workplan.versions - 1));
+
+  // A verifier gap is the observable trigger. Count later ticket corrections
+  // before the epic first reaches Ready; these are signals, not causal claims.
+  const gap = db.sqlite
+    .prepare(
+      `SELECT min(r.note_event_seq) AS seq FROM readiness_results r
+       WHERE r.result = 'gaps' AND r.item_id IN
+         (SELECT id FROM items WHERE epic_id = ?)`,
+    )
+    .get(epicId) as { seq: number | null };
+  if (gap.seq !== null) {
+    const ready = events(['item.status_changed']).find(
+      (e) =>
+        e.item_id === epicId &&
+        parse<{ status?: { new?: string } }>(e.data, {}).status?.new === 'ready',
+    )?.seq;
+    for (const e of events(['item.created', 'item.updated', 'item.split'])) {
+      if (e.item_id === epicId || e.seq <= gap.seq || (ready !== undefined && e.seq >= ready))
+        continue;
+      const data = parse<{ split_from?: string; changed?: Record<string, unknown> }>(e.data, {});
+      if (e.type === 'item.created' && !data.split_from) add('breakdown_added', 1);
+      if (e.type === 'item.split') add('breakdown_split', 1);
+      if (
+        e.type === 'item.updated' &&
+        ['outcome_md', 'acceptance'].some((field) => data.changed?.[field] !== undefined)
+      )
+        add('breakdown_rescoped', 1);
+    }
+  }
   for (const e of events(['claim.rejected'])) {
     const kind = Object.keys(parse<Record<string, unknown>>(e.data, {}))[0] ?? 'other';
     add(`refusals.${kind === 'conflict' ? 'lead_held' : kind}`, 1);
@@ -401,6 +470,9 @@ export function setPostmortem(
     planning_misses: [],
   });
   const midflight = liveMidflight(w.db, epic.id) ?? stored;
+  const signals = signalsOf(w.db, epic.id, w.now);
+  const midflightAdditions = midflightAdditionCount(w.db, epic.id);
+  if (midflightAdditions > 0) signals.midflight_additions = midflightAdditions;
   const answers = checkAnswers(input, midflight.planning_misses);
   const lessons = input.lessons ?? [];
 
@@ -410,7 +482,7 @@ export function setPostmortem(
   const row = {
     midflight_summary: JSON.stringify(midflight),
     coverage_gap_count: coverageGaps(w.db, epic.id),
-    signals: JSON.stringify(signalsOf(w.db, epic.id, w.now)),
+    signals: JSON.stringify(signals),
     planning_miss_answers: JSON.stringify(answers),
     set_by: callerName(w.db, w.actor),
   };

@@ -40,7 +40,10 @@ import type {
 import { newId } from './ids.js';
 import { callerName, ms, requireItem } from './model.js';
 import type { WriteContext } from './write.js';
-import { invalidateOnDocumentChange } from './workflow/planning-approval.js';
+import {
+  assertDesignDocumentWritable,
+  invalidateOnDocumentChange,
+} from './workflow/planning-approval.js';
 
 // ---- MIME types and previews (BUILD_SPEC §5.10) ----
 
@@ -219,10 +222,14 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
       size: number;
       sha256: string;
       place: (full: string) => void;
+      reopen_approval?: boolean;
+      reason?: string;
     },
   ): Out<'put_document'> {
     const { target: t, name } = input;
     const doc = existing(w, t, name);
+    if (t.item_id && (doc?.kind ?? input.kind) === 'planning')
+      assertDesignDocumentWritable(w, t.item_id, name, input.reopen_approval, input.reason);
     if (doc?.kind === 'brief') {
       throw new ToolError(
         'validation',
@@ -271,7 +278,7 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
     });
     const approvalInverse =
       t.item_id && (doc?.kind ?? input.kind) === 'planning'
-        ? invalidateOnDocumentChange(w, t.item_id, name, versionId, full)
+        ? invalidateOnDocumentChange(w, t.item_id, name, versionId, full, input.reason)
         : null;
     w.event({
       type: 'document.added',
@@ -321,6 +328,8 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
         size: bytes.length,
         sha256: createHash('sha256').update(bytes).digest('hex'),
         place: (full) => writeFileSync(full, bytes, { flag: 'wx' }),
+        reopen_approval: input.reopen_approval,
+        reason: input.reason,
       });
     },
 

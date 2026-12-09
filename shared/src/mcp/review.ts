@@ -91,6 +91,8 @@ export const putDocumentInput = mutationInput({
   content_base64: z.base64().min(1).max(BASE64_MAX).optional(),
   /** Guessed from the name if omitted. */
   mime: text(LIMITS.artifact_label).optional(),
+  reopen_approval: z.boolean().optional(),
+  reason: text(LIMITS.shared_decision_note).optional(),
 }).superRefine((value, ctx) => {
   if ((value.item_id === undefined) === (value.project === undefined)) {
     ctx.addIssue({
@@ -104,6 +106,13 @@ export const putDocumentInput = mutationInput({
       code: 'custom',
       path: ['content_text'],
       message: 'Pass content_text or content_base64 (one of the two).',
+    });
+  }
+  if (value.reopen_approval && !value.reason?.trim()) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['reason'],
+      message: 'Give a reason when reopening planning approval.',
     });
   }
 });

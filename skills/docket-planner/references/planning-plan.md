@@ -1,7 +1,7 @@
 # Writing the epic plan
 
 **Read when:** The spec is clarified and you write or revise the epic plan.
-**Don't read when:** You only shape an added or split ticket; update the plan's map.
+**Don't read when:** You only shape an added or split ticket; update the work plan's map.
 
 _Adapted from GitHub Spec Kit 1.4.1.dev0 (`templates/plan-template.md`, `templates/commands/plan.md`), MIT licence, copyright GitHub, Inc.; see `third-party-notices.md`. Changed for Docket._
 
@@ -12,10 +12,10 @@ Read the spec, the constitution, the Workflow notes, `list_decisions { in_scope_
 3. **Constitution check,** a gate: for each principle that applies, pass or the exception. Re-check after section 5.
 4. **Complexity:** for each exception, what is needed, why, and the simpler option rejected. Leave it empty if there is none.
 5. **Research:** for each unknown, decision, rationale and alternatives. Research needed before Ready runs as a child of the producer's epic run; put findings on the epic. An Exploration ticket (question, time box, decision fed) or Design ticket for later work waits for the epic's Ready.
-6. **Seams:** the tables, fields, endpoints, types and modules this epic adds. Only what its tickets need now; add, don't change. A durable cross-epic contract goes to repo docs through the shared-changes ticket. For a multi-slice epic, put each slice's shared contracts in its contract ticket before behaviour; its governing documents change in that same PR.
-7. **File-ownership map:** one row per file or registered part to be touched, and the one ticket that owns it. Name the typed shared parts and their registered paths or Docket records, including agent files, Workflow notes, tools, budgets and governing-document sections; migrations, fixtures, CI and deploy stay named `file:` parts. The owning ticket declares each one. Use the computed knock-on result when available; until then, read project rules in `get_context` and registered parts in `list_shared_parts`, and confirm each changed file and agent-facing contract has a declaration (or explicitly none). An existing legacy path or record alias remains valid. A row with two owners is a seam: move it to the shared-changes ticket, or link the tickets in order with a reason.
-8. **Gates:** owner approval of the spec, plan and prototype as one versioned set after outcome confirmation; unknowns use child runs during planning. Re-approval is needed if that set changes during breakdown or verify.
+6. **Seams:** the tables, fields, endpoints, types and modules the approved outcome needs. Add, don't change. Keep durable cross-epic contracts in repo docs; the work plan assigns the ticket that lands them before behavior, with governing documents in the same PR.
+7. **Design constraints:** name the shared interfaces, migrations and governing sections that implementation must preserve. Assign files and tickets in `workplan.md`, not in this approved document.
+8. **Gates:** owner approval of the spec, plan and prototype as one versioned set after outcome confirmation; unknowns use child runs during planning. Re-approval is needed only for a design change: `put_document` on a pinned design version requires `reopen_approval: true` and a reason.
 9. **Integrated journeys:** the end-to-end walkthroughs the epic release will check.
-10. **Breakdown table:** ticket, type, outcome, files owned, real blockers (with `satisfied_when`), size estimate and the requirement IDs it covers.
+10. **Work plan:** write a separate `put_document { item_id: <epic>, kind: "planning", name: "workplan.md" }` for the ticket map, waves, task contracts, file ownership and sequencing. It is never approval-pinned. Give each touched file or registered part one owning ticket; declare typed shared parts and paths, including agent files, tools, budgets and governing sections. Move a two-owner seam to a shared-changes ticket or link its tickets in order. Update this map after breakdown and verifier corrections without reopening approval.
 
 Conventions every worker must share (units, API shapes, naming) go in `publish_decision`, scoped to the epic. Then read the breakdown reference.
