@@ -94,6 +94,7 @@ import { newId } from './ids.js';
 import { compareIds, cycleFor } from './links.js';
 import {
   asDocket,
+  appendMostlyDocumentOverlap,
   classifyPair,
   defaultHandling,
   overlapHandling,
@@ -985,6 +986,16 @@ function applyOutcome(
   const first = (live?.claimed_first as string | undefined) ?? claimedFirst;
   const other = first === claimedFirst ? claimedOther : claimedFirst;
   const hadLink = (live?.link_id as string | null | undefined) ?? null;
+  // A policy change must not silently remove a merged-before link that Docket
+  // recorded before document overlaps became compatible.
+  if (
+    hadLink &&
+    live?.state === 'sequenced' &&
+    c.outcome === 'parallel' &&
+    c.reason === 'file_only' &&
+    appendMostlyDocumentOverlap(policyChanges(w.db, first), policyChanges(w.db, other))
+  )
+    return;
   let { outcome, reason } = c;
   if (outcome === 'sequence' && !hadLink && cycleFor(new BlockIndex(w.db), first, other)) {
     outcome = 'owner';

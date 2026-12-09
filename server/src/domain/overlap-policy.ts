@@ -72,6 +72,41 @@ const SEQUENCE_ORDER: readonly OverlapReason[] = [
   'unclear',
 ];
 
+/** Documentation keys are append-mostly; legacy file aliases can name the same documents. */
+function appendMostlyDocument(change: PolicyChange): boolean {
+  if (change.kind === 'doc') return true;
+  if (change.kind !== 'file') return false;
+  const paths = change.paths?.length ? change.paths : [change.base.slice('file:'.length)];
+  return (
+    paths.length > 0 &&
+    paths.every((path) => /^(?:docs\/.*\.md|(?:.*\/)?CHANGELOG(?:\.[^/]*)?\.md)$/i.test(path))
+  );
+}
+
+function documentPair(a: PolicyChange, b: PolicyChange): boolean {
+  return (
+    a.kind === 'doc' || b.kind === 'doc' || (appendMostlyDocument(a) && appendMostlyDocument(b))
+  );
+}
+
+/** Used when preserving a link made before the append-mostly document rule. */
+export function appendMostlyDocumentOverlap(
+  a: readonly PolicyChange[],
+  b: readonly PolicyChange[],
+): boolean {
+  const pairs = a.flatMap((x) =>
+    b
+      .filter((y) =>
+        targetsOverlap(
+          { key: x.base, kind: x.kind, paths: x.paths ?? [], project: x.project },
+          { key: y.base, kind: y.kind, paths: y.paths ?? [], project: y.project },
+        ),
+      )
+      .map((y) => [x, y] as const),
+  );
+  return pairs.length > 0 && pairs.every(([x, y]) => documentPair(x, y));
+}
+
 /** The answer for one change against another to the same registered part. */
 function changePair(x: PolicyChange, y: PolicyChange): OverlapReason {
   // Text collisions in a shared file are the radar's job; the meaning isn't shared.
@@ -130,7 +165,10 @@ export function classifyPair(
   }
 
   const reasons = new Set<OverlapReason>();
-  for (const [x, y] of pairs) reasons.add(x.base === y.base ? changePair(x, y) : 'bare_part');
+  for (const [x, y] of pairs)
+    reasons.add(
+      documentPair(x, y) ? 'file_only' : x.base === y.base ? changePair(x, y) : 'bare_part',
+    );
   const blocking = SEQUENCE_ORDER.find((r) => reasons.has(r));
   if (blocking) return done('sequence', blocking);
   return done('parallel', reasons.has('different_members') ? 'different_members' : 'file_only');

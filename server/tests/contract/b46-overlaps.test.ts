@@ -192,7 +192,10 @@ describe('run in parallel', () => {
       [{ part: 'model:Token.a', change: 'change' }],
     );
     expectToolError(result, 'seam_conflict');
-    expect(rowFor(first, second)).toMatchObject({ outcome: 'sequence', link_id: expect.any(String) });
+    expect(rowFor(first, second)).toMatchObject({
+      outcome: 'sequence',
+      link_id: expect.any(String),
+    });
     expect(blockers(second)).toEqual([`${first}:merged`]);
   });
 
@@ -231,7 +234,9 @@ describe('run in parallel', () => {
     );
     const linkId = linked.structured.link_id as string;
     sql()
-      .prepare("UPDATE part_overlaps SET state = 'sequenced', outcome = 'sequence', reason = 'bare_part', link_id = ?, decided_by = 'docket' WHERE id = ?")
+      .prepare(
+        "UPDATE part_overlaps SET state = 'sequenced', outcome = 'sequence', reason = 'bare_part', link_id = ?, decided_by = 'docket' WHERE id = ?",
+      )
       .run(linkId, rowFor(first, second)!.id);
     expectOk(
       await h!.call('declare_shared_changes', {
