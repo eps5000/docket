@@ -216,9 +216,28 @@ async function confirmedPlanning(caseName: string) {
 
 function putHistoricalClaimBeforeApproval(epic: string, ticket: string) {
   const db = h.server.runtime.db.sqlite;
-  const approval = db.prepare("SELECT approved_at FROM planning_approvals WHERE epic_id = ? AND kind = 'set' ORDER BY created_at DESC, id DESC LIMIT 1").get(epic) as { approved_at: string };
+  const approval = db
+    .prepare(
+      "SELECT approved_at FROM planning_approvals WHERE epic_id = ? AND kind = 'set' ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .get(epic) as { approved_at: string };
   const claimAt = new Date(Date.parse(approval.approved_at) - 1000).toISOString();
-  db.prepare("UPDATE runs SET state = 'interrupted', created_at = ? WHERE id = ?").run(claimAt, `run_prior_${ticket}`);
+  db.prepare("UPDATE runs SET state = 'interrupted', created_at = ? WHERE id = ?").run(
+    claimAt,
+    `run_prior_${ticket}`,
+  );
+}
+
+function reconcileCycle() {
+  let after = '';
+  const moved: { id: string; from: string; to: string }[] = [];
+  for (let batch = 0; batch < 20; batch++) {
+    const result = reconcileWorkflowBatch(h.server.runtime, { after, limit: 25 });
+    moved.push(...result.moved);
+    if (result.complete) return moved;
+    after = result.after;
+  }
+  throw new Error('Reconciliation did not finish within bounded test batches');
 }
 
 describe('DKT-312 epic Ready boundary', () => {
@@ -229,19 +248,31 @@ describe('DKT-312 epic Ready boundary', () => {
       const db = h.server.runtime.db.sqlite;
       putHistoricalClaimBeforeApproval(epic, ticket);
       db.prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
-      expect(evaluate(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
-        config: h.server.runtime.config,
-      })).toMatchObject({ status: 'ready', flags: { disagrees: true } });
-      const before = (db.prepare('SELECT max(seq) AS seq FROM events WHERE item_id = ?').get(epic) as { seq: number }).seq;
+      expect(
+        evaluate(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
+          config: h.server.runtime.config,
+        }),
+      ).toMatchObject({ status: 'ready', flags: { disagrees: true } });
+      const before = (
+        db.prepare('SELECT max(seq) AS seq FROM events WHERE item_id = ?').get(epic) as {
+          seq: number;
+        }
+      ).seq;
 
-      const pass = reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 50 });
-      expect(pass.moved).toContainEqual({ id: epic, from: 'progress', to: 'ready' });
-      expect(db.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({ status: 'ready' });
-      const event = db.prepare('SELECT type, data FROM events WHERE item_id = ? AND seq > ? ORDER BY seq').all(epic, before) as { type: string; data: string }[];
+      expect(reconcileCycle()).toContainEqual({ id: epic, from: 'progress', to: 'ready' });
+      expect(db.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
+        status: 'ready',
+      });
+      const event = db
+        .prepare('SELECT type, data FROM events WHERE item_id = ? AND seq > ? ORDER BY seq')
+        .all(epic, before) as { type: string; data: string }[];
       expect(event).toHaveLength(1);
       expect(event[0]!.type).toBe('item.status_changed');
-      expect(JSON.parse(event[0]!.data)).toMatchObject({ engine: true, reconcile_reason: 'periodic' });
-      expect(reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 50 }).moved).toEqual([]);
+      expect(JSON.parse(event[0]!.data)).toMatchObject({
+        engine: true,
+        reconcile_reason: 'periodic',
+      });
+      expect(reconcileCycle().filter((move) => move.id === epic)).toEqual([]);
     },
   );
 
@@ -249,23 +280,57 @@ describe('DKT-312 epic Ready boundary', () => {
     const { epic, ticket } = await confirmedPlanning('legacy Release already Ready (GF-230)');
     const db = h.server.runtime.db.sqlite;
     putHistoricalClaimBeforeApproval(epic, ticket);
-    db.prepare("UPDATE items SET status = 'progress', status_pin = 'progress' WHERE id = ?").run(epic);
-    reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 50 });
-    expect(db.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({ status: 'progress' });
+    db.prepare("UPDATE items SET status = 'progress', status_pin = 'progress' WHERE id = ?").run(
+      epic,
+    );
+    reconcileCycle();
+    expect(db.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
+      status: 'progress',
+    });
     db.prepare('UPDATE items SET status_pin = NULL WHERE id = ?').run(epic);
     db.prepare('INSERT INTO workflow_grandfathered (epic_id) VALUES (?)').run(epic);
-    reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 50 });
-    expect(db.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({ status: 'progress' });
+    db.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);
+    db.prepare("UPDATE runs SET state = 'open', created_at = ? WHERE id = ?").run(
+      new Date(h.server.runtime.clock().getTime() + 1000).toISOString(),
+      `run_prior_${ticket}`,
+    );
+    expect(
+      evaluate(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
+        config: h.server.runtime.config,
+      }),
+    ).toMatchObject({ flags: { grandfathered: true, disagrees: true } });
+    reconcileCycle();
+    expect(db.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
+      status: 'ready',
+    });
+    db.prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
+    putHistoricalClaimBeforeApproval(epic, ticket);
+    db.prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
+    db.prepare(
+      "INSERT INTO workflow_cutover_disagreements (item_id, stored_status, computed_status) VALUES (?, 'progress', 'ready')",
+    ).run(epic);
+    reconcileCycle();
+    expect(db.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
+      status: 'progress',
+    });
 
     const planning = await item('Epic');
-    reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 50 });
-    expect(db.prepare('SELECT status FROM items WHERE id = ?').get(planning)).toEqual({ status: 'planning' });
+    reconcileCycle();
+    expect(db.prepare('SELECT status FROM items WHERE id = ?').get(planning)).toEqual({
+      status: 'planning',
+    });
   });
 
   it('DKT-291 uses an indexed, bounded keyset batch', async () => {
     const db = h.server.runtime.db.sqlite;
-    const plan = db.prepare("EXPLAIN QUERY PLAN SELECT id FROM items WHERE id > ? ORDER BY id LIMIT ?").all('', 1) as { detail: string }[];
-    expect(plan.some((row) => row.detail.includes('items') && row.detail.includes('id>?'))).toBe(true);
+    const plan = db
+      .prepare(
+        "EXPLAIN QUERY PLAN SELECT id FROM items WHERE id > ? AND status NOT IN ('done', 'canceled') AND status_pin IS NULL ORDER BY id LIMIT ?",
+      )
+      .all('', 1) as { detail: string }[];
+    expect(plan.some((row) => row.detail.includes('items') && row.detail.includes('id>?'))).toBe(
+      true,
+    );
     const first = reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 1 });
     expect(first.scanned).toBe(1);
     expect(first.after).not.toBe('');

@@ -22,6 +22,7 @@ import {
 import { join } from 'node:path';
 import { syncBundledFiles } from './jobs/bundled.js';
 import { startupHousekeeping } from './jobs/startup.js';
+import { startWorkflowReconciler } from './jobs/workflow-reconcile.js';
 import {
   classifyLegacyOverlapsOnce,
   restartSweep,
@@ -164,6 +165,7 @@ const backups = startBackupJob({
 // Lease expiry and the 60 s pings to sessions of open runs (BUILD_SPEC §5.3, §5.4).
 // Decision 39: overlaps from before it get the new rule once.
 classifyLegacyOverlapsOnce(runtime);
+const workflowReconciler = startWorkflowReconciler(runtime);
 const sweeper = startSweeper(runtime);
 // The push folder's drift check, at startup and every DOCKET_DRIFT_CHECK_INTERVAL (decision 30).
 const driftCheck = startDriftCheck(runtime);
@@ -186,6 +188,7 @@ const server = serve({ fetch: app.fetch, hostname: '0.0.0.0', port: config.port 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => {
     stopping = true;
+    workflowReconciler.stop();
     void sweeper.stop();
     void driftCheck.stop();
     backups.stop();
