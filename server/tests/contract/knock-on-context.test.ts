@@ -7,6 +7,7 @@ import { AGENT_KEY, AGENT_PATH } from '../fixtures/knock-on-files.js';
 import { expectOk, startHarness, textOf, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
+const AGENT_BUDGET = 'budget:skill:docket-worker--shared-parts';
 beforeEach(async () => {
   h = await startHarness();
 });
@@ -176,8 +177,18 @@ describe('DKT-309 global sequence and review files', () => {
   it('records a cross-epic internal merged wait after claim, without a ticket link; owner overrule clears it', async () => {
     const first = await item('First global file');
     const second = await item('Second global file');
-    const new_parts = [{ key: AGENT_KEY, paths: [AGENT_PATH] }];
-    await declare(first, [{ part: AGENT_KEY, change: 'change' }], new_parts);
+    const new_parts = [
+      { key: AGENT_KEY, paths: [AGENT_PATH] },
+      { key: AGENT_BUDGET, paths: ['skills/docket-worker/SKILL.md'] },
+    ];
+    await declare(
+      first,
+      [
+        { part: AGENT_KEY, change: 'change' },
+        { part: AGENT_BUDGET, change: 'change' },
+      ],
+      new_parts,
+    );
     expectOk(await h.call('declare_shared_changes', { id: second, none: true }));
     ownerReady(h.server.runtime, first);
     ownerReady(h.server.runtime, second);
@@ -275,8 +286,14 @@ describe('DKT-309 global sequence and review files', () => {
     const id = await item('Review file');
     await declare(
       id,
-      [{ part: AGENT_KEY, change: 'change' }],
-      [{ key: AGENT_KEY, paths: [AGENT_PATH] }],
+      [
+        { part: AGENT_KEY, change: 'change' },
+        { part: AGENT_BUDGET, change: 'change' },
+      ],
+      [
+        { key: AGENT_KEY, paths: [AGENT_PATH] },
+        { key: AGENT_BUDGET, paths: ['skills/docket-worker/SKILL.md'] },
+      ],
     );
     ownerReady(h.server.runtime, id);
     expectOk(await h.call('claim_lead', { id }));
@@ -284,7 +301,7 @@ describe('DKT-309 global sequence and review files', () => {
     const rows = sql()
       .prepare('SELECT part_key FROM item_shared_changes WHERE item_id = ?')
       .all(id) as { part_key: string }[];
-    expect(rows.map((r) => r.part_key)).toEqual([AGENT_KEY]);
+    expect(rows.map((r) => r.part_key)).toEqual([AGENT_KEY, AGENT_BUDGET]);
   });
 
   it('a stored broad file key overlaps the typed target without changing the stored declaration', async () => {
@@ -298,8 +315,14 @@ describe('DKT-309 global sequence and review files', () => {
     );
     await declare(
       second,
-      [{ part: AGENT_KEY, change: 'change' }],
-      [{ key: AGENT_KEY, paths: [AGENT_PATH] }],
+      [
+        { part: AGENT_KEY, change: 'change' },
+        { part: AGENT_BUDGET, change: 'change' },
+      ],
+      [
+        { key: AGENT_KEY, paths: [AGENT_PATH] },
+        { key: AGENT_BUDGET, paths: ['skills/docket-worker/SKILL.md'] },
+      ],
     );
     ownerReady(h.server.runtime, first, second);
     expectOk(await h.call('claim_lead', { id: first }, h.a));

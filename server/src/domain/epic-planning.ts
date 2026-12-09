@@ -29,7 +29,11 @@ import {
 import type { Db } from '../db/client.js';
 import type { EpicPlanningService, ServiceDeps } from './contracts.js';
 import { activeLead, requireItem, summaryOf, windowsOf, type ItemRow } from './model.js';
-import { lastShapeChange, READINESS_PLANNING_CHANGE_SQL } from './readiness.js';
+import {
+  assertEpicTicketKnockOnsReady,
+  lastShapeChange,
+  READINESS_PLANNING_CHANGE_SQL,
+} from './readiness.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import { ownerManualStatusMove } from './workflow/transitions.js';
 import { crossEpicTicketLinksForTicket } from './links.js';
@@ -425,10 +429,17 @@ export function planningStepsOf(
 }
 
 /** The owner cannot Ready an epic until its four computed planning steps pass. */
-export function assertEpicPlanningReady(w: WriteContext, epic: ItemRow): void {
+export function assertEpicPlanningReady(
+  w: WriteContext,
+  epic: ItemRow,
+  options: { skipKnockOns?: boolean } = {},
+): void {
   const steps = planningStepsOf(w.db, epic);
   const incomplete = steps.find((step) => step.state !== 'done');
-  if (!incomplete) return;
+  if (!incomplete) {
+    if (!options.skipKnockOns) assertEpicTicketKnockOnsReady(w.db, epic.id);
+    return;
+  }
   const unready = w.db.sqlite
     .prepare(
       `SELECT id, status FROM items WHERE epic_id = ? AND archived_at IS NULL

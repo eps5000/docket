@@ -34,7 +34,7 @@ import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import { ownerManualStatusMove } from './workflow/transitions.js';
 import type { ServiceDeps } from './contracts.js';
 import { assertEpicPlanningReady } from './epic-planning.js';
-import { assertNoCrossEpicTicketLinks } from './readiness.js';
+import { assertKnockOnsReady, assertNoCrossEpicTicketLinks } from './readiness.js';
 import { newId } from './ids.js';
 import { activeLead, callerName, ms, requireItem, type ItemRow } from './model.js';
 import { hasDeclared } from './shared-changes.js';
@@ -335,6 +335,7 @@ export function approveGaps(
     );
   }
   const moved = opts.move && hasDeclared(w.db, item.id);
+  if (moved) assertKnockOnsReady(w.db, [item]);
   const engineMove =
     moved && (item.type === 'Epic' || !!item.epic_id) && engineWrites(deps.config, 'planning');
   if (moved && item.type === 'Epic') assertEpicPlanningReady(w, item);

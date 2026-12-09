@@ -117,7 +117,12 @@ import {
 import { typeInfoOf } from './ticket-types.js';
 import { clearShaping, markIfUnshaped, ownerShapingRequest } from './shaping.js';
 import { assertEpicTriaged, setMidflightReason } from './midflight.js';
-import { assertNoCrossEpicTicketLinks, assertReadyAllowed, midflightStatus } from './readiness.js';
+import {
+  assertKnockOnsReady,
+  assertNoCrossEpicTicketLinks,
+  assertReadyAllowed,
+  midflightStatus,
+} from './readiness.js';
 import { assertEpicPlanningReady } from './epic-planning.js';
 import { setPostmortem } from './postmortem.js';
 import { postmortemEligibility } from './workflow/postmortem-eligibility.js';
@@ -879,8 +884,11 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           );
         }
         // The Ready gate (decision 36): undeclared items need the owner's reason.
-        if (to === 'ready' && before.type === 'Epic') assertEpicPlanningReady(w, before);
+        if (to === 'ready' && before.type === 'Epic')
+          assertEpicPlanningReady(w, before, { skipKnockOns: !!input.override_reason });
         if (to === 'ready' && !input.override_reason) assertReadyGate(w.db, before, true);
+        if (to === 'ready' && before.type !== 'Epic' && !input.override_reason)
+          assertKnockOnsReady(w.db, [before]);
         // Decision 58: open known gaps move to Ready only with the owner's approval.
         if (to === 'ready' && !gapsCleared(gapsOf(w.db, before.id))) {
           if (!input.approve_gaps) {
@@ -1049,13 +1057,13 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       if (move) {
         // One undo reverses both: the update event carries the inverse when there is one.
         const touch: InverseOp = { op: 'update', table: 'items', id: before.id, set: {} };
-        const override =
-          move.to === 'ready' && input.override_reason && !hasDeclared(w.db, before.id)
-            ? input.override_reason
-            : null;
+        const override = move.to === 'ready' ? input.override_reason : null;
+        const overrideKind = hasDeclared(w.db, before.id)
+          ? ' with an explicit Ready override'
+          : ' without declaring its shared changes';
         w.event({
           type: 'item.status_changed',
-          summary: `You moved ${before.id} from ${move.from} to ${move.to}${override ? ` without declaring its shared changes: ${override}` : ''}`,
+          summary: `You moved ${before.id} from ${move.from} to ${move.to}${override ? `${overrideKind}: ${override}` : ''}`,
           item_id: before.id,
           project_key: before.project_key,
           data: {
@@ -1161,6 +1169,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         if (item.type !== 'Epic' && w.actor.kind === 'agent')
           assertNoCrossEpicTicketLinks(w.db, item);
         assertReadyGate(w.db, item);
+        if (item.type !== 'Epic') assertKnockOnsReady(w.db, [item]);
         // Decision 58: open known gaps need the owner's approval; the refusal asks for it.
         if (w.actor.kind !== 'owner') assertGapsApproved(w, item);
         if (!input.override_reason) assertBugRegressionReady(w.db, item.id);
@@ -1483,6 +1492,10 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           { details: { items: undeclared } },
         );
       }
+      assertKnockOnsReady(
+        w.db,
+        ids.map((id) => requireItem(w.db, id)),
+      );
       // Decision 58: a ticket with open known gaps needs its own approval on its page.
       const gapped = ids.filter((id) => !gapsCleared(gapsOf(w.db, id)));
       if (gapped.length > 0) {
