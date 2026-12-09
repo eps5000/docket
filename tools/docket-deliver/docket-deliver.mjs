@@ -26,6 +26,7 @@ const failed = new Set([
 ]);
 const deliberateErrors = new Set([
   'ambiguous_batch',
+  'unrecognized_batch_title',
   'checks_not_bounded',
   'comments_not_bounded',
   'invalid_merge_time',
@@ -440,10 +441,17 @@ export function selectBatch(pulls, prNumber, queuedAt) {
       return [];
     // A stacked draft names earlier PRs after "stacked on"; only the leading
     // merged/checking list identifies PRs belonging to this batch.
+    const title = p.title ?? '';
     const membership =
-      /^merge queue:\s*(?:merged|checking)\s+(#\d+(?:,\s*#\d+)*)(?=:|\s+on main\b)/i.exec(
-        p.title ?? '',
+      /^merge queue:\s*(?:merged|checking)\s+(#\d+(?:\s*(?:,|\+)\s*#\d+)*)(?=:|\s+(?:together\s+)?on main\b)/i.exec(
+        title,
       )?.[1];
+    if (
+      !membership &&
+      /^merge queue\b/i.test(title) &&
+      new RegExp(`#${prNumber}(?!\\d)`).test(title)
+    )
+      throw new Error('unrecognized_batch_title');
     if (!membership) return [];
     const included = [...membership.matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
     if (!included.includes(prNumber)) return [];

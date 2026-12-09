@@ -16,6 +16,81 @@ const C = 'c'.repeat(40);
 const D = 'd'.repeat(40);
 const MERGED_AT = '2026-12-07T09:04:21Z';
 
+test('live #720 plus-list title selects the batch for both member PRs', () => {
+  const draft = {
+    number: 720,
+    title: 'merge queue: checking #718 + #717 together on main (ef01bba)',
+    author: { login: 'app/mergify' },
+    headRefName: 'mergify/merge-queue/ef01bba',
+    headRefOid: A,
+    baseRefName: 'main',
+    state: 'OPEN',
+  };
+  for (const pr of [717, 718]) {
+    assert.equal(selectBatch([draft], pr)?.number, 720);
+    assert.deepEqual(selectBatch([draft], pr)?.included, [718, 717]);
+  }
+});
+
+test('comma, single, stacked and merged title forms retain leading-list membership', () => {
+  const draft = {
+    number: 720,
+    author: { login: 'app/mergify' },
+    headRefName: 'mergify/merge-queue/ef01bba',
+    state: 'OPEN',
+  };
+  for (const title of [
+    'merge queue: checking #718, #717 on main (ef01bba)',
+    'merge queue: merged #718, #717 together on main (ef01bba)',
+    'merge queue: merged #718 + #717 together on main (ef01bba)',
+  ]) {
+    assert.deepEqual(selectBatch([{ ...draft, title }], 717)?.included, [718, 717]);
+  }
+  assert.deepEqual(
+    selectBatch(
+      [{ ...draft, title: 'merge queue: checking #718 on main (ef01bba), stacked on #717' }],
+      718,
+    )?.included,
+    [718],
+  );
+  assert.equal(
+    selectBatch(
+      [{ ...draft, title: 'merge queue: checking #718 on main (ef01bba), stacked on #717' }],
+      717,
+    ),
+    null,
+  );
+  assert.deepEqual(
+    selectBatch([{ ...draft, title: 'merge queue: merged #718: DKT-354' }], 718)?.included,
+    [718],
+  );
+});
+
+test('unknown Mergify merge-queue title raises a named delivery error', async () => {
+  const unknown = {
+    number: 720,
+    title: 'merge queue: checking batch #718 + #717 on main (ef01bba)',
+    author: { login: 'app/mergify' },
+    headRefName: 'mergify/merge-queue/ef01bba',
+    state: 'OPEN',
+  };
+  const unrelated = {
+    ...unknown,
+    number: 721,
+    title: 'merge queue: checking batch #999 on main (ef01bba)',
+  };
+  assert.equal(selectBatch([unrelated], 717), null);
+  assert.equal(
+    selectBatch([{ ...unrelated, title: 'merge queue: checking batch #7170 on main' }], 717),
+    null,
+  );
+  assert.throws(() => selectBatch([unknown], 717), /unrecognized_batch_title/);
+  const { port } = fake({ remote: async () => A, batch: async () => selectBatch([unknown], 717) });
+  const outcome = await advance(request, port, { queued: true });
+  assert.equal(outcome.state, 'held');
+  assert.equal(outcome.reason, 'unrecognized_batch_title');
+});
+
 test('PR #603 selects its merged #604 batch, not the stacked #605 title mention', async () => {
   const prHead = '2fc534af2e5cd5105f78c98455da77cdde8abef7';
   const batchHead = '38d02692d8b2884dad5bc2b691156e4389f237e8';
