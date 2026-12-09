@@ -136,6 +136,22 @@ export function assertDisposable(): void {
       `Refusing to reset "${CONTAINER}": it wasn't started with DOCKET_SEED=sample, so it may be a real instance.`,
     );
   }
+  if (!ci && process.env.DOCKET_E2E_ISOLATION) {
+    const labels = JSON.parse(
+      docker(['inspect', '--format', '{{json .Config.Labels}}', CONTAINER]),
+    ) as Record<string, string>;
+    const id = docker(['inspect', '--format', '{{.Id}}', CONTAINER]);
+    if (
+      id !== process.env.DOCKET_E2E_REGISTER_CONTAINER_ID ||
+      labels['com.docket.e2e.request'] !== process.env.DOCKET_E2E_REGISTER_REQUEST ||
+      labels['com.docker.compose.project'] !== process.env.DOCKET_E2E_PROJECT ||
+      labels['com.docket.e2e.worktree'] !== process.env.DOCKET_E2E_WORKTREE ||
+      labels['com.docket.e2e.started'] !== process.env.DOCKET_E2E_STARTED_AT ||
+      volume !== process.env.DOCKET_E2E_VOLUME
+    ) {
+      throw new Error('Refusing to reset a container outside this local e2e run');
+    }
+  }
 }
 
 /** Reset the container once before this file's tests. */

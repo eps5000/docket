@@ -1,11 +1,35 @@
 import { defineConfig, devices } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { createLocalIsolation, releaseLocalIsolation } from './e2e/isolation';
+
+const ci = !!process.env.CI;
+// CI owns a prestarted container. Local Playwright runs reserve their own
+// identities and ports before the config or any test module reads the URL.
+if (!ci && process.env.DOCKET_E2E_NO_START !== '1' && !process.env.DOCKET_E2E_ISOLATION) {
+  const isolation = await createLocalIsolation(fileURLToPath(new URL('..', import.meta.url)));
+  process.once('exit', () => {
+    try {
+      releaseLocalIsolation(isolation);
+    } catch {
+      // Teardown reports its own error; process exit must not mask it.
+    }
+  });
+  process.env.DOCKET_E2E_ISOLATION = JSON.stringify(isolation);
+  process.env.DOCKET_E2E_PROJECT = isolation.project;
+  process.env.DOCKET_E2E_CONTAINER = isolation.container;
+  process.env.DOCKET_E2E_VOLUME = isolation.volume;
+  process.env.DOCKET_E2E_WORKTREE = isolation.worktreePath;
+  process.env.DOCKET_E2E_STARTED_AT = isolation.startedAt;
+  process.env.DOCKET_HOST_PORT ??= String(isolation.port);
+  process.env.DOCKET_BASE_URL ??= `http://127.0.0.1:${process.env.DOCKET_HOST_PORT}`;
+  process.env.DOCKET_KIT_PORT ??= String(isolation.kitPort);
+}
 
 const baseURL = process.env.DOCKET_BASE_URL ?? 'http://127.0.0.1:7420';
 /** The kit gallery is dev and test builds only, so its spec runs against a Vite dev server. */
 const kitPort = Number(process.env.DOCKET_KIT_PORT ?? 5179);
 const kitURL = `http://127.0.0.1:${kitPort}`;
-const ci = !!process.env.CI;
 /**
  * Decision 32: the default run is local trust. `DOCKET_E2E_PROTECTED=1` runs
  * only the `@protected` specs, against an instance with DOCKET_PROTECTED_MODE=on.
@@ -33,6 +57,9 @@ if (kitServer) {
  */
 export default defineConfig({
   testDir: './e2e',
+  ...(!ci && process.env.DOCKET_E2E_PROJECT
+    ? { outputDir: `../test-results/${process.env.DOCKET_E2E_PROJECT}` }
+    : {}),
   forbidOnly: ci,
   retries: ci ? 1 : 0,
   workers: 1,
