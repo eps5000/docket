@@ -238,6 +238,41 @@ describe('the answer dialog', () => {
       ]),
     );
   });
+  it('summarizes a GF-354 grant with details closed by default', async () => {
+    const grant = {
+      project: 'GF',
+      scope: { kind: 'item' as const, id: 'RCP-17' },
+      descendants: [],
+      operation: 'apply_migration',
+      target: 'shared-dev:gf-354',
+      environment: 'dev',
+      role: 'implementer',
+      required_outcome: 'Apply one reviewed migration.',
+      red_lines: [],
+      delegated_choices: [],
+      owner_only_choices: [],
+      max_uses: 1,
+      expires_at: '2026-12-10T12:00:00.000Z',
+    };
+    const user = setup({
+      ...form,
+      options: [{ label: 'Approve one Dev apply', description: 'Approve.', consequences: 'One use.', recommended: true }],
+      proposed_grant: { approve_option: 'Approve one Dev apply', grant },
+    });
+    const dialog = within(await open(user));
+    expect(dialog.getByText(/apply migration.*shared-dev:gf-354.*once.*December 10, 2026.*never in production/i)).toBeTruthy();
+    const details = dialog.getByRole('button', { name: 'Edit details' });
+    expect(details.getAttribute('aria-expanded')).toBe('false');
+    expect(dialog.queryByRole('textbox', { name: 'Exact target' })).toBeNull();
+    details.focus();
+    await user.keyboard('{Enter}');
+    expect(details.getAttribute('aria-expanded')).toBe('true');
+    expect(dialog.getByRole('textbox', { name: 'Exact target' })).toBeTruthy();
+    await user.keyboard('{Enter}');
+    expect(details.getAttribute('aria-expanded')).toBe('false');
+    await user.click(dialog.getByRole('button', { name: 'Send answer' }));
+    await waitFor(() => expect(bodies[0]).toMatchObject({ grant }));
+  });
   it('warns when the owner widens scope, uses and expiry without blocking the answer', async () => {
     const grant = {
       project: 'RCP',
