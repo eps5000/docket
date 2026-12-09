@@ -96,6 +96,7 @@ For a detailed look at one worker, use `get_item { id, view: "summary" }`. Don't
 - **`run.resume_ready`:** Docket **can't push into a session and hasn't told the worker.** Send its recorded dispatch the event's `instruction`: continue under the same `run_id`, `heartbeat` first, don't claim.
 - **A paused project** (`paused:` in `get_digest`): don't dispatch or resume there. Only the owner lifts it.
 - **A parked old epic producer:** after checking its custody, run `node tools/docket-producer-replace.mjs EPIC-ID NEW-PRODUCER` on the Docket host. The replacement claims the parked epic, then takes over its tickets with `release_lead { take_over: true }`.
+- **A stale standalone lead:** on the Docket host, run `node tools/docket-lead-release.mjs ITEM-ID`; follow its refusal or re-claim after success.
 - **Never answer for the owner,** and never push work on a canceled item: that's the owner's call.
 - Fixing a run's status, time-limited parks, wait flags, splits and anything else: read the parked-workers reference.
 
@@ -118,7 +119,7 @@ For a detailed look at one worker, use `get_item { id, view: "summary" }`. Don't
 - Moving items to Ready, unless the Workflow notes' Ready authority switch allows it (`rules:` in `get_context`). An independent readiness pass is still required.
 - Reviewing an onboarding, and creating projects in Settings, changing their settings or deleting them.
 - Confirming or withdrawing owner decisions.
-- Releasing another worker's live claim. Only the owner can release a stale one, from the UI.
+- Releasing another worker's live or risky claim; stale standalone claims follow §5.
 
 A relayed owner instruction is not confirmed authority: record it with `publish_decision { provenance: "relayed", relayed_from: "<source>" }` before acting, then wait for owner confirmation where authority is required.
 
