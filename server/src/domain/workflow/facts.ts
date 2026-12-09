@@ -170,8 +170,7 @@ export function pageTicketFacts(
         `
       SELECT ep.id, ep.status, ep.archived_at, coalesce(es.first_progress_at, ep.created_at) AS epic_at,
         EXISTS (SELECT 1 FROM items finding WHERE finding.epic_id = ep.id AND finding.type = 'Bug'
-          AND finding.archived_at IS NULL AND finding.status NOT IN ('done', 'canceled')
-          AND json_extract(finding.from_review, '$.item_id') = ep.id) AS review_bug_open,
+          AND finding.archived_at IS NULL AND finding.status NOT IN ('done', 'canceled')) AS open_bug,
         (SELECT min(ts.first_progress_at) FROM items t
          JOIN workflow_event_summary ts ON ts.item_id = t.id WHERE t.epic_id = ep.id) AS ticket_at
       FROM items ep LEFT JOIN workflow_event_summary es ON es.item_id = ep.id
@@ -184,14 +183,14 @@ export function pageTicketFacts(
       archived_at: string | null;
       epic_at: string;
       ticket_at: string | null;
-      review_bug_open: number;
+      open_bug: number;
     }[];
     for (const row of startRows) {
       buildOpen.set(
         row.id,
         row.status === 'ready' ||
           row.status === 'progress' ||
-          (row.status === 'review' && !!row.review_bug_open),
+          (row.status === 'review' && !!row.open_bug),
       );
       if (['progress', 'review'].includes(row.status) && row.archived_at === null && row.ticket_at)
         starts.set(row.id, row.ticket_at > row.epic_at ? row.ticket_at : row.epic_at);
@@ -586,15 +585,14 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
         .prepare(
           `SELECT ep.status, EXISTS (SELECT 1 FROM items finding
            WHERE finding.epic_id = ep.id AND finding.type = 'Bug' AND finding.archived_at IS NULL
-             AND finding.status NOT IN ('done', 'canceled')
-             AND json_extract(finding.from_review, '$.item_id') = ep.id) AS review_bug_open
+             AND finding.status NOT IN ('done', 'canceled')) AS open_bug
            FROM items ep WHERE ep.id = ?`,
         )
-        .get(item.epic_id) as { status: string; review_bug_open: number } | undefined;
+        .get(item.epic_id) as { status: string; open_bug: number } | undefined;
       facts.epic_build_open =
         epic?.status === 'ready' ||
         epic?.status === 'progress' ||
-        (epic?.status === 'review' && !!epic.review_bug_open);
+        (epic?.status === 'review' && !!epic.open_bug);
     }
   } else {
     facts.grandfathered = !!db.sqlite

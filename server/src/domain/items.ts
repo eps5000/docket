@@ -813,8 +813,14 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           ...(moved ? { moved_acceptance: moved.data } : {}),
         },
       });
-      if (midflightSeq || pendingPostmortemSeq)
-        applyTransitions(w, [before.id], { event_seq: updatedSeq }, w.now, deps.config);
+      if (midflightSeq || pendingPostmortemSeq || changed.epic_id)
+        applyTransitions(
+          w,
+          [before.epic_id, input.epic, before.id].filter((id): id is string => !!id),
+          { event_seq: updatedSeq },
+          w.now,
+          deps.config,
+        );
       return summary(w, before.id);
     },
 

@@ -112,8 +112,13 @@ describe('DKT-327 Review Bug build', () => {
   it('does not open Review Build for a resolved or moved-out bug', async () => {
     const epic = await epicInReview();
     const finding = await bug(epic);
+    db()
+      .prepare('UPDATE items SET from_review = ? WHERE id = ?')
+      .run(JSON.stringify({ item_id: epic, round: 1, hr_item_id: 'hr_review' }), finding);
+    expect(computeFacts(h.server.runtime.db, epic, now()).owner_bug_findings_open).toBe(true);
     db().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(finding);
     expect(computeFacts(h.server.runtime.db, finding, now()).epic_build_open).toBe(false);
+    expect(computeFacts(h.server.runtime.db, epic, now()).owner_bug_findings_open).toBe(false);
     expect(
       pageTicketFacts(h.server.runtime.db, [finding]).get(finding)?.facts.epic_build_open,
     ).toBe(false);
