@@ -47,15 +47,23 @@ test('comma, single, stacked and merged title forms retain leading-list membersh
     assert.deepEqual(selectBatch([{ ...draft, title }], 717)?.included, [718, 717]);
   }
   assert.deepEqual(
-    selectBatch([{ ...draft, title: 'merge queue: checking #718 on main (ef01bba), stacked on #717' }], 718)
-      ?.included,
+    selectBatch(
+      [{ ...draft, title: 'merge queue: checking #718 on main (ef01bba), stacked on #717' }],
+      718,
+    )?.included,
     [718],
   );
   assert.equal(
-    selectBatch([{ ...draft, title: 'merge queue: checking #718 on main (ef01bba), stacked on #717' }], 717),
+    selectBatch(
+      [{ ...draft, title: 'merge queue: checking #718 on main (ef01bba), stacked on #717' }],
+      717,
+    ),
     null,
   );
-  assert.deepEqual(selectBatch([{ ...draft, title: 'merge queue: merged #718: DKT-354' }], 718)?.included, [718]);
+  assert.deepEqual(
+    selectBatch([{ ...draft, title: 'merge queue: merged #718: DKT-354' }], 718)?.included,
+    [718],
+  );
 });
 
 test('unknown Mergify merge-queue title raises a named delivery error', async () => {
