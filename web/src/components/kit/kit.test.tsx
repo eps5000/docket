@@ -413,6 +413,15 @@ describe('Toast', () => {
     expect(undo).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('status').textContent).toBe('');
   });
+
+  it('announces a refused answer as an error alert', () => {
+    render(
+      <Region initial={[{ id: 4, message: 'Reload this page before retrying.', tone: 'error' }]} />,
+    );
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('Reload this page');
+    expect(alert.classList.contains('toast-error')).toBe(true);
+  });
 });
 
 // ---- State → appearance (UI_SPEC §5) ----
