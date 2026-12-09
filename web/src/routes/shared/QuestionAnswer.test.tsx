@@ -85,6 +85,134 @@ const open = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('the answer dialog', () => {
+  it('shows an editable typed grant on approval and sends the edited fields with the one answer', async () => {
+    const grant = {
+      project: 'RCP',
+      scope: { kind: 'item' as const, id: 'RCP-17' },
+      descendants: [],
+      operation: 'apply_migration',
+      target: 'shared-dev:gf-354',
+      environment: 'dev',
+      role: 'implementer',
+      required_outcome: 'Apply one reviewed migration.',
+      red_lines: [],
+      delegated_choices: [],
+      owner_only_choices: ['rollback_migration'],
+      max_uses: 1,
+      expires_at: '2026-12-10T12:00:00.000Z',
+    };
+    const user = setup({
+      ...form,
+      options: [
+        {
+          label: 'Approve one Dev apply',
+          description: 'Approve.',
+          consequences: 'One use.',
+          recommended: true,
+        },
+        { label: 'Do not apply', description: 'Decline.', consequences: 'No grant.' },
+      ],
+      gap: {
+        kind: 'action',
+        operation: grant.operation,
+        target: grant.target,
+        environment: grant.environment,
+        role: grant.role,
+        uncovered_field: 'exact_grant',
+      },
+      proposed_grant: { approve_option: 'Approve one Dev apply', grant },
+    });
+    const dialog = within(await open(user));
+    const target = dialog.getByRole<HTMLInputElement>('textbox', { name: 'Exact target' });
+    expect(target.value).toBe(grant.target);
+    await user.clear(target);
+    await user.type(target, 'shared-dev:gf-354-reviewed');
+    await user.click(dialog.getByRole('button', { name: 'Add red line' }));
+    await user.type(dialog.getByRole('textbox', { name: 'Red line 1 operation' }), 'drop_database');
+    await user.type(
+      dialog.getByRole('textbox', { name: 'Red line 1 target (optional)' }),
+      'tenant|app',
+    );
+    await user.type(
+      dialog.getByRole('textbox', { name: 'Red line 1 environment (optional)' }),
+      'dev',
+    );
+    await user.click(dialog.getByRole('button', { name: 'Add red line' }));
+    await user.type(dialog.getByRole('textbox', { name: 'Red line 2 operation' }), 'delete_volume');
+    await user.click(dialog.getByRole('button', { name: 'Send answer' }));
+    await waitFor(() =>
+      expect(bodies).toEqual([
+        {
+          question_id: 'q_1',
+          option: 'Approve one Dev apply',
+          grant: {
+            ...grant,
+            target: 'shared-dev:gf-354-reviewed',
+            red_lines: [
+              { operation: 'drop_database', target: 'tenant|app', environment: 'dev' },
+              { operation: 'delete_volume' },
+            ],
+          },
+        },
+      ]),
+    );
+  });
+  it('warns when the owner widens scope, uses and expiry without blocking the answer', async () => {
+    const grant = {
+      project: 'RCP',
+      scope: { kind: 'item' as const, id: 'RCP-17' },
+      descendants: [],
+      operation: 'apply_migration',
+      target: 'shared-dev:gf-354',
+      environment: 'dev',
+      role: 'agent',
+      required_outcome: 'Apply one reviewed migration.',
+      red_lines: [],
+      delegated_choices: [],
+      owner_only_choices: [],
+      max_uses: 1,
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+    };
+    const user = setup({
+      ...form,
+      options: [
+        {
+          label: 'Approve one Dev apply',
+          description: 'Approve.',
+          consequences: 'One use.',
+          recommended: true,
+        },
+        { label: 'Do not apply', description: 'Decline.', consequences: 'No grant.' },
+      ],
+      proposed_grant: { approve_option: 'Approve one Dev apply', grant },
+    });
+    const dialog = within(await open(user));
+    expect(dialog.queryByRole('alert')).toBeNull();
+    await user.selectOptions(dialog.getByRole('combobox', { name: 'Scope' }), 'project');
+    await user.clear(dialog.getByRole('spinbutton', { name: 'Use limit' }));
+    await user.type(dialog.getByRole('spinbutton', { name: 'Use limit' }), '2');
+    const expiry = new Date(Date.now() + 31 * 86_400_000).toISOString();
+    await user.clear(dialog.getByRole('textbox', { name: 'Expires (ISO date and time)' }));
+    await user.type(dialog.getByRole('textbox', { name: 'Expires (ISO date and time)' }), expiry);
+    expect(dialog.getByRole('alert').textContent).toContain('scope extends beyond this item');
+    expect(dialog.getByRole('alert').textContent).toContain('more than one use');
+    expect(dialog.getByRole('alert').textContent).toContain('expiry is more than 30 days away');
+    await user.click(dialog.getByRole('button', { name: 'Send answer' }));
+    await waitFor(() =>
+      expect(bodies).toEqual([
+        {
+          question_id: 'q_1',
+          option: 'Approve one Dev apply',
+          grant: {
+            ...grant,
+            scope: { kind: 'project', id: null },
+            max_uses: 2,
+            expires_at: expiry,
+          },
+        },
+      ]),
+    );
+  });
   it('shows the re-approval changed lines and links both full versions', async () => {
     const user = setup({
       ...form,

@@ -9,6 +9,7 @@ import { IDLE_ACTIONS } from '../midflight.js';
 import { itemId, objectId, text } from '../mcp/common.js';
 import { splitCarry } from '../mcp/items.js';
 import { QUESTION_FORM, TEXT_LIMITS } from '../mcp/limits.js';
+import { grantProposalFields } from '../mcp/grant-proposal.js';
 import { getStepOutput, stepDetails } from '../mcp/checklist.js';
 import {
   checkSchema,
@@ -35,6 +36,7 @@ export const answerBody = input({
   text: text(TEXT_LIMITS.question).optional(),
   option: text(QUESTION_FORM.label).optional(),
   note: text(QUESTION_FORM.note).optional(),
+  grant: grantProposalFields.optional(),
 });
 export const answerResponse = ownerMutationOutput({ question: questionSchema });
 export const dismissQuestionParams = input({ id: objectId });

@@ -97,6 +97,49 @@
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
+.tl .q-grant-fields {
+  min-width: 0;
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+}
+.tl .q-grant-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 9px;
+}
+.tl .q-grant-grid label {
+  min-width: 0;
+  color: var(--ink);
+}
+.tl .q-grant-grid .input {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 3px;
+}
+.tl .q-grant-wide {
+  grid-column: 1 / -1;
+}
+.tl .q-grant-warning {
+  padding: 9px 11px;
+  border: 1px solid var(--warn);
+  border-radius: 6px;
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.tl .q-grant-redlines {
+  display: grid;
+  gap: 8px;
+}
+.tl .q-grant-redline {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+}
 .tl .q-option-title {
   display: flex;
   flex-wrap: wrap;

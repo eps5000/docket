@@ -351,7 +351,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
   get_review: [['id'], []],
   ask_owner: [
     ['id', 'question', 'context', 'why_it_matters', 'options', 'recommendation_reason', 'gap'],
-    ['details', 'form', 'mid_epic_cause'],
+    ['details', 'form', 'mid_epic_cause', 'proposed_grant'],
   ],
   ack_question_relay: [['question_id', 'coordinator', 'agent_label', 'dispatch_id'], []],
   record_question_relay_attempt: [['relay_id', 'attempt_key', 'dispatch_id'], []],
