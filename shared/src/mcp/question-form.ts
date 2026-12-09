@@ -10,6 +10,12 @@
 import { z } from 'zod';
 import { text } from './common.js';
 import { ID_PREFIXES, QUESTION_FORM } from './limits.js';
+import { grantProposalFields } from './grant-proposal.js';
+
+export const proposedQuestionGrantSchema = z.strictObject({
+  approve_option: text(QUESTION_FORM.label),
+  grant: grantProposalFields,
+});
 
 export const questionOptionInput = z.strictObject({
   label: text(QUESTION_FORM.label),
@@ -91,6 +97,7 @@ export const questionFormSchema = z.object({
    */
   ready_with_gaps: z.object({ gaps: z.array(z.string()) }).optional(),
   gap: ownerGapSchema.optional(),
+  proposed_grant: proposedQuestionGrantSchema.optional(),
   form: planningQuestionFormSchema.optional(),
   scope_decision: z
     .object({

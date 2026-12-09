@@ -4043,7 +4043,7 @@
   },
   {
     "name": "ask_owner",
-    "description": "Ask owner. Read the answer in get_item.",
+    "description": "Ask owner; read get_item.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4176,6 +4176,7 @@
             }
           ]
         },
+        "proposed_grant": {},
         "form": {
           "type": "object"
         },

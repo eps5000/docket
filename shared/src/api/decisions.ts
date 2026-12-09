@@ -10,6 +10,7 @@ import { cursor, itemId, objectId, projectKey, text } from '../mcp/common.js';
 import { LIMITS } from '../mcp/limits.js';
 import { decisionScopeInputSchema } from '../mcp/review.js';
 import { decisionRecordSchema, ownerGrantSchema } from '../mcp/types.js';
+import { grantProposalFields } from '../mcp/grant-proposal.js';
 import {
   expectedVersion,
   input,
@@ -69,35 +70,12 @@ export const withdrawDecisionBody = input({
   expected_version: expectedVersion.optional(),
 });
 
-const exact = z
-  .string()
-  .trim()
-  .min(1)
-  .max(300)
-  .refine((s) => !s.includes('*'), 'Use an exact value.');
 export const confirmGrantBody = input({
-  project: projectKey,
-  scope: z.strictObject({ kind: z.enum(['project', 'epic', 'item']), id: objectId.nullish() }),
-  descendants: z.array(objectId).max(200),
+  ...grantProposalFields.shape,
   source_event_seq: z.number().int().positive(),
   source_version: z.number().int().positive(),
   source_ref: objectId,
   source_kind: z.enum(['decision', 'answer', 'ready', 'instruction']),
-  operation: exact,
-  target: exact,
-  environment: exact,
-  role: exact,
-  required_outcome: text(2000),
-  red_lines: z
-    .array(
-      z.strictObject({ operation: exact, target: exact.optional(), environment: exact.optional() }),
-    )
-    .max(50),
-  delegated_choices: z.array(exact).max(50),
-  owner_only_choices: z.array(exact).max(50),
-  max_uses: z.number().int().min(1).max(100),
-  expires_at: z.iso.datetime(),
-  supersedes_id: objectId.nullish(),
 });
 export const grantResponse = ownerMutationOutput({ grant: ownerGrantSchema });
 export const grantListQuery = input({ item_id: objectId });

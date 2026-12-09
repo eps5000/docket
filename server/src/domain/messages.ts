@@ -33,11 +33,12 @@ import {
   formatChoice,
   type QuestionChoice,
   type QuestionForm,
+  proposedQuestionGrantSchema,
 } from '@docket/shared';
 import type { LiveQuestionSession, MessagesService, ServiceDeps } from './contracts.js';
 import type { Db } from '../db/client.js';
 import { newId } from './ids.js';
-import { applicableGrants, evaluateGrant } from './owner-grants.js';
+import { applicableGrants, confirmGrant, evaluateGrant } from './owner-grants.js';
 import {
   activeLead,
   assertCallerRun,
@@ -598,6 +599,20 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       const planningForm = input.form
         ? preparePlanningForm(w, deps.config.paths.docs, item.id, input.form)
         : undefined;
+      const parsedProposal =
+        input.proposed_grant !== undefined
+          ? proposedQuestionGrantSchema.safeParse(input.proposed_grant)
+          : null;
+      if (parsedProposal && !parsedProposal.success) {
+        throw new ToolError(
+          'validation',
+          'The proposed typed grant has invalid or missing fields.',
+        );
+      }
+      const proposedGrant = parsedProposal?.data;
+      if (planningForm && proposedGrant) {
+        throw new ToolError('validation', 'A planning form cannot also propose an action grant.');
+      }
       if (planningForm) {
         const accept =
           planningForm.kind === 'confirm_outcomes' ? 'Confirm outcomes' : 'Approve planning set';
@@ -610,6 +625,30 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
             'validation',
             `Use the ${accept} and Request changes options for this owner form.`,
           );
+      }
+      if (proposedGrant) {
+        const proposed = proposedGrant;
+        if (
+          input.gap.kind !== 'action' ||
+          !input.options.some((option) => option.label === proposed.approve_option) ||
+          proposed.grant.project !== item.project_key ||
+          proposed.grant.operation !== input.gap.operation ||
+          proposed.grant.target !== input.gap.target ||
+          proposed.grant.environment !== input.gap.environment ||
+          proposed.grant.role !== input.gap.role ||
+          proposed.grant.scope.kind !== 'item' ||
+          proposed.grant.scope.id !== item.id ||
+          proposed.grant.descendants.length !== 0 ||
+          proposed.grant.supersedes_id != null ||
+          proposed.grant.max_uses !== 1 ||
+          Date.parse(proposed.grant.expires_at) <= Date.parse(w.now) ||
+          Date.parse(proposed.grant.expires_at) > Date.parse(w.now) + 30 * 86_400_000
+        ) {
+          throw new ToolError(
+            'validation',
+            'A proposed grant needs a matching action gap and approval option, and must cover only this item for one use within 30 days.',
+          );
+        }
       }
       const grantVersions =
         input.gap.kind === 'action'
@@ -662,7 +701,11 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         .get(item.id) as QuestionRow | undefined;
       if (open) {
         const oldForm = open.form
-          ? (JSON.parse(open.form) as { gap?: typeof input.gap; grant_versions?: string[] })
+          ? (JSON.parse(open.form) as {
+              gap?: typeof input.gap;
+              proposed_grant?: typeof proposedGrant;
+              grant_versions?: string[];
+            })
           : null;
         const oldGap = oldForm?.gap;
         const currentAction = input.gap.kind === 'action' ? input.gap : null;
@@ -674,6 +717,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           oldGap.environment === currentAction.environment &&
           oldGap.role === currentAction.role &&
           oldGap.uncovered_field === currentAction.uncovered_field &&
+          JSON.stringify(oldForm?.proposed_grant) === JSON.stringify(proposedGrant) &&
           JSON.stringify(oldForm?.grant_versions) === JSON.stringify(grantVersions);
         const sameNonAction =
           input.gap.kind === 'non_action' &&
@@ -742,6 +786,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         recommendation_reason: input.recommendation_reason,
         details: input.details ?? null,
         gap: input.gap,
+        ...(proposedGrant ? { proposed_grant: proposedGrant } : {}),
         grant_versions: grantVersions,
         ...(planningForm ? { form: planningForm } : {}),
       };
@@ -811,6 +856,17 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         );
       }
       const { answer, choice } = resolveAnswer(q, input);
+      const questionForm = parseQuestionForm(q.form);
+      const proposal = questionForm?.proposed_grant;
+      const approving = proposal && choice?.option === proposal.approve_option;
+      if ((approving && !input.grant) || (!approving && input.grant)) {
+        throw new ToolError(
+          'validation',
+          approving
+            ? 'Review and send the typed grant with the approval answer.'
+            : 'Only the proposed approval option can confirm a typed grant.',
+        );
+      }
       const inverse = w.update('questions', q.id, {
         answer,
         answer_choice: choice ? JSON.stringify(choice) : null,
@@ -833,7 +889,16 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         objects: [{ kind: 'question', id: q.id }],
         inverse: [inverse, ...approvalInverses],
       });
-      const scopeDecision = parseQuestionForm(q.form)?.scope_decision;
+      if (approving && input.grant) {
+        confirmGrant(w, {
+          ...input.grant,
+          source_event_seq: answerSeq,
+          source_version: 1,
+          source_ref: q.id,
+          source_kind: 'answer',
+        });
+      }
+      const scopeDecision = questionForm?.scope_decision;
       if (scopeDecision)
         onScopeAnswer(
           w,
