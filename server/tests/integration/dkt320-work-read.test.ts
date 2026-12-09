@@ -67,7 +67,11 @@ describe('DKT-320 bounded Work reads', () => {
       '2026-01-03T00:00:00.000Z',
     );
     expect(work.items.find((item) => item.id === withoutWork!.id)?.last_activity_at).toBe(
-      withoutWork!.updated_at,
+      (
+        sql.prepare('SELECT updated_at FROM items WHERE id = ?').get(withoutWork!.id) as {
+          updated_at: string;
+        }
+      ).updated_at,
     );
   });
 

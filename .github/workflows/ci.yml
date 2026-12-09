@@ -372,7 +372,7 @@ jobs:
       - name: Generate the canonical 20/5,000/100,000 fixture
         env:
           DOCKET_PERF_KEEP: ${{ runner.temp }}/work-scale
-        run: pnpm --filter @docket/server exec vitest run --config vitest.perf.config.ts -t 'has the data set'
+        run: pnpm --filter @docket/server exec vitest run --config vitest.perf.config.ts -t 'has the data set|Work complete and unchanged-refetch bytes'
 
       - name: Start the fixture container
         run: |

@@ -31,6 +31,7 @@ import {
   type RouteParamsInput,
   type RouteQueryInput,
   type RouteResult,
+  type WorkResponse,
 } from '@docket/shared';
 
 // ---- CSRF ----
@@ -271,6 +272,28 @@ async function toError(id: RouteId, res: Response): Promise<ApiError> {
 
 /** The app's client: same origin, cookies from the document. */
 export const api = createApiClient();
+
+/** Revalidate a cached Work response without transferring its rows when no event changed. */
+const workEtags = new Map<string, string>();
+
+export async function fetchWork(
+  query: RouteQueryInput<'work.get'>,
+  previous?: WorkResponse,
+): Promise<WorkResponse> {
+  const url = buildUrl(API_ROUTES['work.get'], undefined, query);
+  const etag = previous ? workEtags.get(url) : undefined;
+  const res = await fetch(url, {
+    headers: { accept: 'application/json', ...(etag ? { 'if-none-match': etag } : {}) },
+    credentials: 'same-origin',
+  });
+  if (res.status === 304 && previous) return previous;
+  if (!res.ok) throw await toError('work.get', res);
+  const current = (await res.json()) as WorkResponse;
+  const nextEtag = res.headers.get('etag');
+  if (nextEtag) workEtags.set(url, nextEtag);
+  else workEtags.delete(url);
+  return current;
+}
 
 // ---- Query keys ----
 

@@ -3,8 +3,14 @@
  * capture, the 409 conflict shape, the query key factory, and the event →
  * query-key invalidation map (contracts/events.md).
  */
-import { EVENT_TYPES, ROUTE_IDS, type EventType, type RouteResult } from '@docket/shared';
-import { describe, expect, it } from 'vitest';
+import {
+  EVENT_TYPES,
+  ROUTE_IDS,
+  type EventType,
+  type RouteResult,
+  type WorkResponse,
+} from '@docket/shared';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
   ConflictError,
@@ -13,6 +19,7 @@ import {
   buildUrl,
   createApiClient,
   csrfToken,
+  fetchWork,
   isConflict,
   keysForChange,
   queryKeys,
@@ -46,6 +53,29 @@ function fakeFetch(status: number, json: unknown) {
 }
 
 const COOKIES = 'theme=dark; docket_csrf=abc123-_x; other=1';
+
+describe('Work conditional reads', () => {
+  it('keeps cached rows on 304 and sends the previous ETag only with cached data', async () => {
+    const calls: RequestInit[] = [];
+    const first = { layout: 'board', items: [{ id: 'T-1' }] } as WorkResponse;
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      calls.push(init);
+      return calls.length === 1
+        ? new Response(JSON.stringify(first), { status: 200, headers: { etag: '"work-test-1"' } })
+        : new Response(null, { status: 304 });
+    });
+    try {
+      const query = { scope: 'all' as const, layout: 'board' as const, quick: 'active' as const };
+      const cached = await fetchWork(query);
+      const unchanged = await fetchWork(query, cached);
+      expect(unchanged).toBe(cached);
+      expect((calls[0]!.headers as Record<string, string>)['if-none-match']).toBeUndefined();
+      expect((calls[1]!.headers as Record<string, string>)['if-none-match']).toBe('"work-test-1"');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe('CSRF', () => {
   it('reads the docket_csrf cookie', () => {

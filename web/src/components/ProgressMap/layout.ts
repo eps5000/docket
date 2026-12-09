@@ -29,17 +29,20 @@ import type {
 } from '@docket/shared';
 
 /** A card on the map: a summary, plus whether its packet is ready (Work rows know it). */
-export type MapItem = ItemSummary & {
-  packet_ready?: boolean;
-  /** Decision 57: Queued, Blocked or Held, from the server; absent without an open blocker. */
-  wait?: ItemWait;
-  /** Decision 62: it joined its epic after the epic started. */
-  added_midflight?: boolean;
-  /** DKT-60 FR-405: why, in words ("planning miss"), on the epic's Map tab. */
-  midflight_reason?: string;
-  /** DKT-135: the server's activity reading, as two lines under the status. */
-  activity?: CardActivity | null;
-};
+type UnusedWorkFields =
+  'unblocks' | 'planned_start' | 'planned_end' | 'effort' | 'jira_key' | 'version' | 'updated_at';
+export type MapItem = Omit<ItemSummary, UnusedWorkFields> &
+  Partial<Pick<ItemSummary, UnusedWorkFields>> & {
+    packet_ready?: boolean;
+    /** Decision 57: Queued, Blocked or Held, from the server; absent without an open blocker. */
+    wait?: ItemWait;
+    /** Decision 62: it joined its epic after the epic started. */
+    added_midflight?: boolean;
+    /** DKT-60 FR-405: why, in words ("planning miss"), on the epic's Map tab. */
+    midflight_reason?: string;
+    /** DKT-135: the server's activity reading, as two lines under the status. */
+    activity?: CardActivity | null;
+  };
 
 /** Decision 57: the server's kind; an item it didn't classify counts as Blocked while blocked. */
 export const waitKindOf = (i: MapItem): WaitKind | null =>
