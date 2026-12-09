@@ -179,7 +179,7 @@ function statesOf(
   try {
     const pageDb = workflowPageDb(r.db);
     primePlanningApprovalPage(pageDb, ids);
-    const snapshots = pageTicketFacts(r.db, ids);
+    const snapshots = pageTicketFacts(r.db, ids, true, undefined, r.now);
     const owners = new Map<string, WorkflowState['next_owner']>();
     primeParentOwnerPage(pageDb, snapshots, owners);
     const definitions = new Map<string, ReturnType<typeof definitionFor>>();

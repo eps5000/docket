@@ -149,6 +149,16 @@ export function recoveryRoute(f: {
 // ---- Explanations, one per kind ----
 
 export const explain = {
+  github_sync(f: { auth: boolean }): ProblemExplanation {
+    return {
+      what: 'GitHub sync is failing or has stopped reporting, so saved PR facts may be out of date.',
+      fix: f.auth
+        ? 'Run gh auth login on the Docket Sync host, then restart Docket Sync.'
+        : 'Restart Docket Sync. If GitHub authentication is the cause, run gh auth login on its host.',
+      who: 'agent',
+      who_text: 'The Docket coordinator',
+    };
+  },
   stale_run(f: {
     item: string;
     silent: string;
