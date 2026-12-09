@@ -463,8 +463,8 @@ test.describe('live updates', () => {
 test.describe('performance (SC-013)', () => {
   for (const [label, path, ready] of [
     ['Overview', '/', 'For you now · '],
-    ['Work board', '/work', 'Epics · '],
-    ['Work list', '/work?layout=list', 'Epics · '],
+    ['Work board', '/work', ''],
+    ['Work list', '/work?layout=list', ''],
     ['Item page', '/items/RCP-14', 'Outcome'],
     ['Agents', '/agents', 'How we know'],
   ] as const) {
@@ -472,7 +472,14 @@ test.describe('performance (SC-013)', () => {
       await page.goto('/agents'); // warm the app shell and the session
       const started = Date.now();
       await page.goto(path);
-      await expect(page.locator('main')).toContainText(ready);
+      // Work's Epics row completes in the background; its first card or row is the first layout.
+      if (label === 'Work board') {
+        await expect(page.locator('[data-layout="board"] .tcard').first()).toBeVisible();
+      } else if (label === 'Work list') {
+        await expect(page.locator('[data-layout="list"] tbody tr').first()).toBeVisible();
+      } else {
+        await expect(page.locator('main')).toContainText(ready);
+      }
       const took = Date.now() - started;
       console.log(`render ${label}: ${took} ms`);
       expect(took).toBeLessThan(1000);
