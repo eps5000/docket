@@ -287,7 +287,7 @@ describe('DKT-341 release and reconciliation', () => {
     expect(plan.some((row) => row.detail.includes('events_item_at'))).toBe(true);
   });
 
-  it('never moves Inbox to Planning automatically after post-cutover activity', async () => {
+  it('keeps a dormant cutover Inbox ticket stored until new activity', async () => {
     await h.close();
     h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
     const ticket = await readyTicket();
@@ -298,8 +298,6 @@ describe('DKT-341 release and reconciliation', () => {
       .run(ticket);
     sql().prepare("UPDATE items SET status = 'inbox' WHERE id = ?").run(ticket);
     cutover(ticket, 'inbox', 'planning');
-    h.server.clock.advance(1_000);
-    expectOk(await h.call('add_note', { id: ticket, text: 'Later triage note.' }, h.b));
     expect(
       evaluate(h.server.runtime.db, ticket, h.server.runtime.clock().toISOString()),
     ).toMatchObject({

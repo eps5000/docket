@@ -31,7 +31,6 @@ import {
 } from './fixtures/index';
 import type { McpAgent } from './fixtures/mcp';
 import { ownerClearStatusPin, ownerReady } from './fixtures/owner';
-import { STATUS_LABELS, type Status } from '@docket/shared';
 
 useSeededContainer();
 
@@ -251,9 +250,12 @@ test.describe('Lead and runs', () => {
     const released = toast(page, 'Released codex · orca-w1’s claim. RCP-15 is now');
     await expect(released).toBeVisible();
     const after = await ok(codex, 'get_item', { id: 'RCP-15', view: 'summary' });
-    const afterStatus = (after.structured.item as { status: Status }).status;
-    await expect(released).toContainText(`RCP-15 is now ${STATUS_LABELS[afterStatus]}.`);
-    await expect(page.locator(`.tk-head .st-${afterStatus}`)).toBeVisible();
+    const afterStatus = (after.structured.item as { status: string }).status;
+    const statusChip = page.locator(`.tk-head .st-${afterStatus}`);
+    await expect(statusChip).toBeVisible();
+    await expect(released).toContainText(
+      `RCP-15 is now ${(await statusChip.textContent())?.trim()}.`,
+    );
     await expect(runs.locator(`[data-run="${oldRun}"]`)).toContainText('interrupted');
 
     // codex comes back: its old run gets conflict with the current state.

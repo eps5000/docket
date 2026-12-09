@@ -1126,7 +1126,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         data: { fields: ['status_pin'] },
         inverse: cutoverInverse ? [inverse, cutoverInverse] : [inverse],
       });
-      applyTransitions(w, [item.id], { event_seq: seq, owner_triage: true }, w.now, deps.config);
+      applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
       return itemText(w, item.id);
     },
 

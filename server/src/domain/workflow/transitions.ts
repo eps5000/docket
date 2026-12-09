@@ -141,7 +141,6 @@ export function applyTransitions(
     | {
         event_seq: number;
         release_reset?: boolean;
-        owner_triage?: boolean;
       }
     | { reconcile_reason: 'startup' | 'periodic' }
     | {
@@ -212,10 +211,6 @@ export function applyTransitions(
     if (to === from) continue;
     // A legacy Planning cohort is not a request to return to Inbox (DKT-304).
     if (from === 'planning' && to === 'inbox') continue;
-    // Inbox triage belongs to the owner or coordinator, even when a definition
-    // computes Planning. Historical cutover rows also remain until activity.
-    if (from === 'inbox' && to === 'planning' && !('owner_triage' in cause && cause.owner_triage))
-      continue;
     if (cutoverBlocksTransition(w.db, id, from, to)) continue;
     const group: Group =
       item.epic_id && midflightTicketOf(w.db, item) && (to === 'ready' || to === 'planning')
