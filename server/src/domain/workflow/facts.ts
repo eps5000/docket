@@ -736,23 +736,55 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     });
     facts.release_unsettled_none = !releaseHolds.some((gate) => gate.gate === 'unsettled');
     facts.release_checklist_complete = !releaseHolds.some((gate) => gate.gate === 'checklist');
+    const checks = checkRows(db, itemId);
     if (!facts.checkpoint_named && !currentPacket) {
-      // No owner acceptance exists on this path. A passed, evidenced production
-      // smoke check supplies the release fact that a promotion receipt supplies
-      // on reviewed epics. The full checklist remains a separate Done gate.
-      facts.smoke_passed = checkRows(db, itemId).some(
-        (check) =>
-          check.state === 'pass' &&
-          !!check.evidence?.trim() &&
-          /\bproduction\b.*\bsmoke\b|\bsmoke\b.*\bproduction\b/i.test(check.text),
+      // A no-review epic has no owner-accepted promotion. Require a clearly
+      // named production check whose reported revision belongs to merged work
+      // in this epic, plus a deployed version or image digest. This is still
+      // agent-reported evidence, not an independently verified host receipt.
+      const smokeChecks = checks.filter(
+        (check) => check.state === 'pass' && /^Production smoke\b/i.test(check.text),
       );
+      if (smokeChecks.length > 0) {
+        const merged = db.sqlite
+          .prepare(
+            `SELECT p.head_sha, p.merged_sha FROM items i
+             JOIN github_pr_links l ON l.item_id = i.id
+             JOIN github_prs p ON p.id = l.pr_id
+             WHERE (i.id = ? OR i.epic_id = ?) AND p.state = 'merged'`,
+          )
+          .all(itemId, itemId) as { head_sha: string | null; merged_sha: string | null }[];
+        const revisions = new Set(
+          merged
+            .flatMap((pr) => [pr.head_sha, pr.merged_sha])
+            .filter((sha): sha is string => !!sha && /^[a-f0-9]{40}$/i.test(sha))
+            .map((sha) => sha.toLowerCase()),
+        );
+        facts.smoke_passed = smokeChecks.some((check) => {
+          const evidence = check.evidence ?? '';
+          const reportedSha = /\b(?:commit|main|sha)\s*[:=]?\s*([a-f0-9]{7,40})\b/i
+            .exec(evidence)?.[1]
+            ?.toLowerCase();
+          const deployedVersion =
+            /\bdeployed\s+version\s*[:=]?\s*v?\d+\.\d+(?:\.\d+)?(?:[-+][a-z0-9.-]+)?\b/i.test(
+              evidence,
+            );
+          const deployedDigest =
+            /\b(?:deployed|image)\s+digest\s*[:=]?\s*sha256:[a-f0-9]{64}\b/i.test(evidence);
+          return (
+            !!reportedSha &&
+            (deployedVersion || deployedDigest) &&
+            [...revisions].filter((sha) => sha.startsWith(reportedSha)).length === 1
+          );
+        });
+      }
     }
     // Review ignores unfinished steps and checks explicitly deferred until
     // after review. Reuse the first gate evaluation and read only its checklist
     // for this narrower fact, rather than recomputing every epic release gate.
     facts.release_review_checklist_complete =
       facts.release_checklist_complete ||
-      checkRows(db, itemId).every(
+      checks.every(
         (check) => check.state === 'pass' || check.state === 'skipped' || check.after_review === 1,
       );
     const resources = opts.config ? remainingTicketResources(db, opts.config, itemId) : null;

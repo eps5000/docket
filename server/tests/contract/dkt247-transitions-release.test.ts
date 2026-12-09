@@ -529,43 +529,50 @@ describe('DKT-267 Release writer', () => {
     expect(state(epic).substatus).not.toBe('release_checks');
   });
 
-  it('closes an epic with no human review through recorded production smoke', async () => {
-    await h.close();
-    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
-    const { epic, ticket, runId } = await releaseFixture();
-    recordMergedReleaseHead(ticket);
-    sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
-    const checks = expectOk(
-      await h.call('set_checks', {
-        id: epic,
-        run_id: runId,
-        checks: [
-          {
-            text: 'Stage the release and record smoke results',
-            state: 'pass',
-            evidence: 'Dev smoke passed',
-          },
-          {
-            text: 'Production smoke on the deployed release',
-            state: 'pass',
-            evidence: `Main ${RESULTING_MAIN.slice(0, 12)}; deployed version 0.4.1-dev.626; smoke passed`,
-          },
-        ],
-      }),
-    ).structured.checks as { id: string; text: string }[];
-    expect(checks).toHaveLength(2);
-    expect(status(epic)).toBe('done');
-    expect(state(epic)).toMatchObject({ status: 'done', substatus: 'postmortem_pending' });
-    const event = sql()
-      .prepare(
-        "SELECT data FROM events WHERE item_id = ? AND type = 'item.status_changed' ORDER BY seq DESC LIMIT 1",
-      )
-      .get(epic) as { data: string };
-    expect(JSON.parse(event.data)).toMatchObject({
-      engine: true,
-      status: { old: 'progress', new: 'done' },
-    });
-  });
+  it.each([
+    ['resulting main', `Main ${RESULTING_MAIN.slice(0, 12)}`, 'deployed version 0.4.1-dev.626'],
+    ['merged PR head', `Commit ${RELEASE_HEAD}`, 'deployed version 0.4.1-dev.626'],
+    ['image digest', `Main ${RESULTING_MAIN}`, `image digest sha256:${'c'.repeat(64)}`],
+  ])(
+    'closes an epic with no human review through recorded production smoke (%s)',
+    async (_kind, revision, deployed) => {
+      await h.close();
+      h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
+      const { epic, ticket, runId } = await releaseFixture();
+      recordMergedReleaseHead(ticket);
+      sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
+      const checks = expectOk(
+        await h.call('set_checks', {
+          id: epic,
+          run_id: runId,
+          checks: [
+            {
+              text: 'Stage the release and record smoke results',
+              state: 'pass',
+              evidence: 'Dev smoke passed',
+            },
+            {
+              text: 'Production smoke on the deployed release',
+              state: 'pass',
+              evidence: `${revision}; ${deployed}; smoke passed`,
+            },
+          ],
+        }),
+      ).structured.checks as { id: string; text: string }[];
+      expect(checks).toHaveLength(2);
+      expect(status(epic)).toBe('done');
+      expect(state(epic)).toMatchObject({ status: 'done', substatus: 'postmortem_pending' });
+      const event = sql()
+        .prepare(
+          "SELECT data FROM events WHERE item_id = ? AND type = 'item.status_changed' ORDER BY seq DESC LIMIT 1",
+        )
+        .get(epic) as { data: string };
+      expect(JSON.parse(event.data)).toMatchObject({
+        engine: true,
+        status: { old: 'progress', new: 'done' },
+      });
+    },
+  );
 
   it('points a no-review epic without production smoke at the missing release evidence', async () => {
     const { epic, runId } = await releaseFixture();
