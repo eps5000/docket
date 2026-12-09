@@ -10,7 +10,7 @@ import { computeFacts } from './facts.js';
 import { definitionFor } from './definition-for.js';
 import { withWorkflowStatusWrite } from './status-write-marker.js';
 import { midflightTicketOf } from '../midflight.js';
-import { keepsCutoverStatus } from './cutover.js';
+import { cutoverBlocksTransition } from './cutover.js';
 import { assertEpicTicketKnockOnsReady, assertKnockOnsReady } from '../readiness.js';
 import {
   acceptedNoTestGap,
@@ -138,7 +138,12 @@ export function applyTransitions(
   w: WriteContext,
   itemIds: readonly string[],
   cause:
-    | { event_seq: number; release_reset?: boolean }
+    | {
+        event_seq: number;
+        release_reset?: boolean;
+        release_claim?: boolean;
+        owner_triage?: boolean;
+      }
     | { reconcile_reason: 'startup' | 'periodic' }
     | {
         manual: {
@@ -193,7 +198,6 @@ export function applyTransitions(
     const item = requireItem(w.db, id);
     if (item.type === 'Release') continue;
     if (item.status_pin || item.status === 'canceled' || item.status === 'done') continue;
-    if (keepsCutoverStatus(w.db, id, item.status)) continue;
     const state = evaluate(w.db, id, now, {
       config,
       allow_release_reset:
@@ -207,6 +211,15 @@ export function applyTransitions(
     if (to === from) continue;
     // A legacy Planning cohort is not a request to return to Inbox (DKT-304).
     if (from === 'planning' && to === 'inbox') continue;
+    // Inbox triage belongs to the owner or coordinator, even when a definition
+    // computes Planning. Historical cutover rows also remain until activity.
+    if (from === 'inbox' && to === 'planning' && !('owner_triage' in cause && cause.owner_triage))
+      continue;
+    if (
+      !('release_claim' in cause && cause.release_claim) &&
+      cutoverBlocksTransition(w.db, id, from, to)
+    )
+      continue;
     const group: Group =
       item.epic_id && midflightTicketOf(w.db, item) && (to === 'ready' || to === 'planning')
         ? 'build'

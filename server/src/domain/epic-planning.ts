@@ -679,7 +679,7 @@ export function createEpicPlanningService(deps: ServiceDeps): EpicPlanningServic
         inverse: [inverse],
       });
       if (move && enginePlanning)
-        applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
+        applyTransitions(w, [item.id], { event_seq: seq, owner_triage: true }, w.now, deps.config);
       return summary(w, item.id);
     },
 
