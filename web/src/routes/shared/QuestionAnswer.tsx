@@ -44,7 +44,7 @@ function isGrantDraft(value: unknown): value is GrantProposalFields {
     strings.every((key) => typeof value[key] === 'string') &&
     lists.every((key) => isStringList(value[key])) &&
     typeof value.max_uses === 'number' &&
-    (value.scope.kind === 'item' || value.scope.kind === 'project') &&
+    grantProposalFields.shape.scope.shape.kind.safeParse(value.scope.kind).success &&
     (value.scope.id === null || typeof value.scope.id === 'string') &&
     Array.isArray(value.red_lines) &&
     value.red_lines.every(
@@ -495,19 +495,21 @@ const grantWarnings = (grant: GrantProposalFields, itemId: string, openedAt: num
   ].filter(Boolean);
 
 function grantSummary(grant: GrantProposalFields) {
-  const role = grant.role.replaceAll('_', ' ');
+  const display = (value: string) => value.trim() || '(missing)';
+  const words = (value: string) => display(value.replaceAll('_', ' '));
+  const role = words(grant.role);
   const article = /^[aeiou]/i.test(role) ? 'An' : 'A';
-  const operation = grant.operation.replaceAll('_', ' ');
+  const operation = words(grant.operation);
   const scope =
     grant.scope.kind === 'project'
-      ? `across project ${grant.project}`
-      : `for ${grant.scope.kind} ${grant.scope.id ?? 'unspecified'}`;
+      ? `across project ${display(grant.project)}`
+      : `for ${grant.scope.kind} ${display(grant.scope.id ?? '')}`;
   const descendants = grant.descendants.length
     ? ` and ${grant.descendants.length} descendant ${grant.descendants.length === 1 ? 'item' : 'items'}`
     : '';
   const expires = new Date(grant.expires_at);
   const until = Number.isNaN(expires.getTime())
-    ? grant.expires_at
+    ? display(grant.expires_at)
     : new Intl.DateTimeFormat('en-US', {
         year: 'numeric',
         month: 'long',
@@ -519,14 +521,12 @@ function grantSummary(grant: GrantProposalFields) {
       }).format(expires);
   const redLines = grant.red_lines.map(
     (line) =>
-      `it may never ${line.operation.replaceAll('_', ' ')}${line.target ? ` on ${line.target}` : ''}${line.environment ? ` in ${line.environment}` : ''}`,
+      `it may never ${words(line.operation)}${line.target ? ` on ${display(line.target)}` : ''}${line.environment ? ` in ${display(line.environment)}` : ''}`,
   );
   const ownerOnly = grant.owner_only_choices.length
-    ? [
-        `you decide: ${grant.owner_only_choices.map((choice) => choice.replaceAll('_', ' ')).join(', ')}`,
-      ]
+    ? [`you decide: ${grant.owner_only_choices.map(words).join(', ')}`]
     : [];
-  return `${article} ${role} may ${operation} on ${grant.target} only in ${grant.environment} ${scope}${descendants} ${grant.max_uses === 1 ? 'once' : `up to ${grant.max_uses} times`} until ${until}${[...redLines, ...ownerOnly].map((limit) => `; ${limit}`).join('')}.`;
+  return `${article} ${role} may ${operation} on ${display(grant.target)} only in ${display(grant.environment)} ${scope}${descendants} ${grant.max_uses === 1 ? 'once' : `up to ${grant.max_uses} times`} until ${until}${[...redLines, ...ownerOnly].map((limit) => `; ${limit}`).join('')}.`;
 }
 /** The proposal is visible and editable before the same answer confirms it. */
 function GrantAnswerEditor({
