@@ -377,7 +377,7 @@ describe('DKT-181 evidence-gated owner actions', () => {
     );
   });
 
-  it('routes a concrete new project rule and Epic Ready review, leaving relayed history handled', () => {
+  it('routes Epic Ready review and a concrete project rule but not relayed history', () => {
     const decision = {
       id: 'dec_1',
       project: 'DKT',
@@ -401,13 +401,29 @@ describe('DKT-181 evidence-gated owner actions', () => {
       item_type: 'Epic',
       form: { ...question().form!, ready_with_gaps: { gaps: ['one acceptance check'] } },
     };
+    const governanceDb = {
+      sqlite: {
+        prepare: (sql: string) => ({
+          all: () =>
+            sql.includes('FROM decision_records d')
+              ? [
+                  {
+                    id: decision.id,
+                    project_key: decision.project,
+                    decision_md: decision.decision_md,
+                  },
+                ]
+              : [],
+        }),
+      },
+    } as unknown as Db;
     const routed = routeNeedsYou(
       {
         ...empty(),
         for_you_now: [epic],
         project_decisions: [decision, { ...decision, id: 'dec_2', provenance: 'relayed' }],
       },
-      db,
+      governanceDb,
       'all',
       NOW,
     );
@@ -415,9 +431,7 @@ describe('DKT-181 evidence-gated owner actions', () => {
       'Approve DKT-3 Epic Ready with gaps one acceptance check, or send it back.',
       'Approve DKT rule producers pick up within one day (effect: missed handoffs escalate), or send it back.',
     ]);
-    expect(routed.handled_by_others).toMatchObject([
-      { id: 'decision:dec_2', resolver: 'docket', escalated: false },
-    ]);
+    expect(routed.handled_by_others).toEqual([]);
   });
 
   it('routes a changed Workflow proposal with a bounded summary and exact target', () => {

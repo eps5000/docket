@@ -67,7 +67,6 @@ const handledFixtures = {
   overlap: true,
   undeclared_hold: true,
   resolution: true,
-  decision: true,
   self_readied: true,
   planning: true,
   agent_file: true,

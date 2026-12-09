@@ -6,12 +6,10 @@ import {
   needsYouCount,
   ownerNeedsYouCount,
   OVERVIEW_WINDOWS,
-  type DecisionRecord,
   type DesignReviewRow,
   type NeedsYouResponse,
   type OverlapRow,
   type OverviewResponse,
-  type ProjectDecisionGroup,
   type ResolutionRow,
   type ReviewMoveRow,
   type SelfReadiedRow,
@@ -34,7 +32,6 @@ import { ForYouNow } from '../needs-you/ForYouNow';
 import { NotificationsCallout } from '../needs-you/NotificationsCallout';
 import { OnboardingReviews } from '../needs-you/OnboardingReviews';
 import { PlanningQueueCard } from '../needs-you/PlanningQueueCard';
-import { ProjectDecisionCards } from '../needs-you/ProjectDecisionCards';
 import { ResolutionCards } from '../needs-you/ResolutionCards';
 import { ReviewMoveCards } from '../needs-you/ReviewMoveCards';
 import { SelfReadyCards } from '../needs-you/SelfReadyCards';
@@ -276,10 +273,6 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
         </p>
       )}
       {forYouRows.length > 0 && <ForYouNow rows={forYouRows} />}
-      <ProjectDecisionCards
-        cards={data.project_decisions ?? NO_DECISIONS}
-        groups={data.project_decision_groups ?? NO_GROUPS}
-      />
       {actions.length === 0 ? (
         <Card padded data-card="nothing-needs-you">
           <p className="ov-nothing">
@@ -416,10 +409,6 @@ function LegacyNeedsYouSection({
           <ResolutionCards resolutions={data.resolutions ?? NO_RESOLUTIONS} />
           <ReviewMoveCards moves={data.review_moves ?? NO_REVIEW_MOVES} />
           <SelfReadyCards rows={data.self_readied ?? NO_SELF_READIED} />
-          <ProjectDecisionCards
-            cards={data.project_decisions ?? NO_DECISIONS}
-            groups={data.project_decision_groups ?? NO_GROUPS}
-          />
           <NeedsYouGroups data={data} workspaces={workspaces} />
         </>
       )}
@@ -434,8 +423,6 @@ const NO_HOLDS: readonly UndeclaredHoldRow[] = [];
 const NO_DESIGN_REVIEWS: readonly DesignReviewRow[] = [];
 const NO_RESOLUTIONS: readonly ResolutionRow[] = [];
 const NO_REVIEW_MOVES: readonly ReviewMoveRow[] = [];
-const NO_DECISIONS: readonly DecisionRecord[] = [];
-const NO_GROUPS: readonly ProjectDecisionGroup[] = [];
 
 function OwnerSkeleton() {
   return (
