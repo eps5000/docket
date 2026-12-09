@@ -211,6 +211,40 @@ describe('GET /api/needs-you', () => {
 });
 
 describe('GET /api/work', () => {
+  it('first board/list cards are a subset of the complete Active view with full column totals', async () => {
+    const full = await get('/api/work?quick=active&layout=board', workResponse);
+    for (const layout of ['board', 'list']) {
+      const first = await get(`/api/work?quick=active&layout=${layout}&first=1`, workResponse);
+      expect(first.preview).toBe(true);
+      expect(first.items.length).toBeGreaterThan(0);
+      expect(first.items.length).toBeLessThanOrEqual(full.items.length);
+      expect(first.items.every((item) => full.items.some((row) => row.id === item.id))).toBe(true);
+      for (const item of first.items) {
+        const complete = full.items.find((row) => row.id === item.id)!;
+        // The complete response may omit workflow detail beyond its first 60 rows.
+        const compared = { ...item };
+        const expected = { ...complete };
+        delete compared.workflow_state;
+        delete expected.workflow_state;
+        delete compared.added_midflight;
+        delete expected.added_midflight;
+        expect(compared).toEqual(expected);
+      }
+      for (const status of [
+        'inbox',
+        'planning',
+        'ready',
+        'progress',
+        'review',
+        'done',
+        'canceled',
+      ] as const) {
+        expect(first.board_counts?.[status]).toBe(
+          full.items.filter((item) => item.status === status).length,
+        );
+      }
+    }
+  });
   it('Board: tickets only (no epics), with for-you, packet-ready and chip counts', async () => {
     const w: WorkResponse = await get('/api/work', workResponse);
     expect(w.layout).toBe('board');

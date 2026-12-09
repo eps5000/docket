@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 
 export const GATE_JOBS = {
   build: ['lint', 'unit', 'server-unit', 'server-integration', 'contract', 'image'],
-  e2e: ['image', 'e2e-shard', 'e2e-system'],
+  e2e: ['image', 'e2e-shard', 'e2e-system', 'perf-browser'],
   'full-suite': ['build', 'e2e'],
 };
 

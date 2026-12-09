@@ -1,7 +1,7 @@
 import { useNoProjects } from '../../app/useBootstrap';
 import { NoProjectsPointer } from '../needs-you/Welcome';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import {
   ONBOARDING_CHANGES,
@@ -102,12 +102,36 @@ export function Work() {
     // Decision 67: only these types.
     ...(filter.types?.length ? { type: filter.types.join(',') } : {}),
   };
-  const query = useQuery({
+  const first =
+    (layout === 'board' || layout === 'list') &&
+    filter.quick === 'active' &&
+    filter.has.length === 0 &&
+    filter.show.length === 0 &&
+    !filter.types?.length &&
+    !epic &&
+    !label &&
+    !onboarding;
+  const firstQuery = useQuery({
+    queryKey: queryKeys.work({ ...q, first: first ? '1' : undefined }),
+    queryFn: () => apiClient['work.get']({ query: { ...q, first: first ? '1' : undefined } }),
+    enabled: first,
+  });
+  const qKey = JSON.stringify(q);
+  const [fullFor, setFullFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!first || !firstQuery.data) return;
+    // Let the first commit paint before the complete response competes for the main thread.
+    const timer = setTimeout(() => setFullFor(qKey), 500);
+    return () => clearTimeout(timer);
+  }, [first, firstQuery.data, qKey]);
+  const fullQuery = useQuery({
     queryKey: queryKeys.work(q),
     queryFn: () => apiClient['work.get']({ query: q }),
+    enabled: !first || fullFor === qKey,
     refetchInterval: 30_000,
     refetchOnMount: 'always',
   });
+  const query = !first || fullQuery.data || fullQuery.isError ? fullQuery : firstQuery;
   const set = (patch: Record<string, string | undefined>) => {
     const next = new URLSearchParams(params);
     for (const [k, v] of Object.entries(patch)) {
@@ -159,7 +183,7 @@ export function Work() {
           epic={epic}
           label={label}
           epics={data?.epics ?? []}
-          counts={data?.filter_counts}
+          counts={data?.preview ? undefined : data?.filter_counts}
           onChange={set}
           onFilter={setFilter}
         />
@@ -182,12 +206,20 @@ export function Work() {
       <QueryState query={query} skeleton={<WorkSkeleton layout={layout} />}>
         {(d) => (
           <>
-            {layout !== 'timeline' && <EpicsRow key={scope} epics={d.epics} current={epic} />}
+            {layout !== 'timeline' &&
+              (d.preview ? (
+                <div className="epicrow" aria-label="Loading epics">
+                  <Skeleton lines={1} />
+                </div>
+              ) : (
+                <EpicsRow key={scope} epics={d.epics} current={epic} />
+              ))}
             {label && layout !== 'timeline' && <LabelCallout label={label} />}
             {layout === 'board' && (
               <BoardLayout
                 items={d.items}
-                hiddenDone={filter.show.includes('done') ? 0 : d.filter_counts.show.done}
+                counts={d.board_counts}
+                hiddenDone={filter.show.includes('done') ? 0 : (d.filter_counts?.show.done ?? 0)}
                 onShowDone={() => setFilter(toggleWorkFilter(filter, 'done'))}
                 showCanceled={filter.show.includes('canceled')}
               />

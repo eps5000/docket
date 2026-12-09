@@ -74,10 +74,19 @@ describe('gates', () => {
       image: { result: 'success' },
       'e2e-shard': { result: 'skipped' },
       'e2e-system': { result: 'skipped' },
+      'perf-browser': { result: 'success' },
     };
     assert.equal(decideGate('e2e', needs).ok, true);
     const wanted = { ...needs, ...planned('pr', { run_e2e: 'true', run_system: 'false' }) };
     assert.equal(decideGate('e2e', wanted).ok, false);
+  });
+
+  it('a failed or skipped canonical browser perf job blocks the e2e gate', () => {
+    for (const result of ['failure', 'cancelled', 'skipped']) {
+      const needs = { ...planned('queue'), ...results(GATE_JOBS.e2e, 'success') };
+      needs['perf-browser'] = { result };
+      assert.equal(decideGate('e2e', needs).ok, false);
+    }
   });
 
   it('a queue or full run that planned no browser jobs fails', () => {
@@ -300,6 +309,15 @@ describe('shards', () => {
     );
     const loose = readdirSync('server/tests').filter((name) => name.endsWith('.test.ts'));
     assert.deepEqual(loose, []);
+  });
+
+  it('runs the canonical Work first-layout spec in its own perf job', () => {
+    const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+    assert.match(
+      workflow,
+      /perf-browser:[\s\S]*?perf-scale\.spec\.ts -g 'Work board and list cold'/,
+    );
+    assert.ok(GATE_JOBS.e2e.includes('perf-browser'));
   });
 });
 

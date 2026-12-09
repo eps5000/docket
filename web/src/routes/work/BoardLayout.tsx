@@ -7,6 +7,7 @@ import {
   type Status,
   type WaitKind,
   type WorkItem,
+  type WorkResponse,
 } from '@docket/shared';
 
 /** Decision 57: the Waiting list's ID chips. Red only for Blocked; Queued is calm. */
@@ -49,12 +50,14 @@ export function BoardLayout({
   hiddenDone = 0,
   onShowDone,
   showCanceled = false,
+  counts,
 }: {
   items: readonly WorkItem[];
   /** Done items the filter hides (0 when *Shows done* is ticked). */
   hiddenDone?: number;
   onShowDone?: () => void;
   showCanceled?: boolean;
+  counts?: WorkResponse['board_counts'];
 }) {
   const [showWaiting, setShowWaiting] = useState(false);
   const archiving = useArchive();
@@ -73,7 +76,7 @@ export function BoardLayout({
               <i className={`colrule sb-${status}`} aria-hidden="true" data-colrule={status} />
               <div className="colh">
                 <h2 className="colname">{STATUS_LABELS[status]}</h2>
-                <span>{cards.length}</span>
+                <span>{counts?.[status] ?? cards.length}</span>
               </div>
             </>
           );
@@ -85,13 +88,13 @@ export function BoardLayout({
             return (
               <section className="col" key={status} aria-label={STATUS_LABELS[status]}>
                 {head}
-                <div className="src colnote">Startable · {go.length}</div>
+                <div className="src colnote">Startable · {counts?.startable ?? go.length}</div>
                 {go.length === 0 ? (
                   <div className="src colnote">Nothing startable</div>
                 ) : (
                   go.slice(0, limit).map((i) => <TicketCard key={i.id} item={i} />)
                 )}
-                {wait.length > 0 && (
+                {(counts?.waiting ?? wait.length) > 0 && (
                   <>
                     {/* One button with a full-width hit target (B20), not a label plus a small link. */}
                     <button
@@ -100,7 +103,7 @@ export function BoardLayout({
                       aria-expanded={showWaiting}
                       onClick={() => setShowWaiting(!showWaiting)}
                     >
-                      <span className="nowrap">Waiting · {wait.length}</span>
+                      <span className="nowrap">Waiting · {counts?.waiting ?? wait.length}</span>
                       <span className="subtog-act">
                         {showWaiting ? 'Hide' : 'Show'}
                         <span className={`chev${showWaiting ? '' : ' shut'}`} aria-hidden="true">

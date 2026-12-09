@@ -1673,7 +1673,7 @@ Every `/api` route requires the owner session (§3), except its documented host-
 | `GET`/`POST /api/sync/usage` | The `docket-sync` collector: `{name, settings, status}` and `{records, run}`. Strict records of numbers and identifiers only |
 | `GET /api/reports/delivery?project&start&end` | Read-only selected-window ticket, activity, token, linked PR and exact CI sections with source coverage (§5.54). |
 | `GET /api/overview?scope&window` · `GET /api/overview/items?scope&window&metric` | Overview (decision 43, §5.24): the metrics for `24h`, `7d` (default) or `30d`, and the tickets behind a number no Work filter can show (`completed`, `agents_working`, `agents_waiting`, `in_flight`, `no_epic`; at most 500 rows, with the full `count`) |
-| `GET /api/work?scope&epic&label&quick&has&show&layout` | Work board/list/map; Timeline adds dates and forecast. B43 (UI_SPEC §6.2): `quick` (`active`, `blocked`, `progress`), `has` (checks, comma-separated) and `show` (`done`, `canceled`) filter the items, and `filter_counts` counts the chips and the menu; the old `filter` still works when none of the three is given (mapped by `legacyWorkFilter`; none of the four keeps the old All). Each item carries `lead_parked: {waiting_on, since, resume_ready} \| null` (optional; B20), so a parked card's run line says what it waits on |
+| `GET /api/work?scope&epic&label&quick&has&show&layout&first` | Work board/list/map; Timeline adds dates and forecast. B43 (UI_SPEC §6.2): `quick` (`active`, `blocked`, `progress`), `has` (checks, comma-separated) and `show` (`done`, `canceled`) filter the items, and `filter_counts` counts the chips and the menu; the old `filter` still works when none of the three is given (mapped by `legacyWorkFilter`; none of the four keeps the old All). Each item carries `lead_parked: {waiting_on, since, resume_ready} \| null` (optional; B20), so a parked card's run line says what it waits on. For an unfiltered Active board or list, `first=1` returns only the first visible rows with `preview: true` and full board column counts; its filter counts are placeholders ignored by the UI. The browser follows it with the ordinary complete response. Other views and filters use the complete response. |
 | `GET /api/burndown?scope&epic&label` | Timeline burn-down card |
 | `GET /api/items/:id` | Ticket or epic page (all four tabs; small enough to load at once). An epic's `children[]` carry `lead_parked` (optional; B20) for the Tickets list's run line |
 | `POST /api/items` | Quick capture: `{title, type, project, epic?, notes?}` → item in Inbox |
@@ -1871,6 +1871,7 @@ Every rule in §5 has tests:
 - A full lifecycle: create → plan → claim → subagent log → checks → declare review → commit → packet → owner decision through `/api` → done.
 
 ### End to end (Playwright against a seeded container, Chromium)
+The dedicated `perf-browser` CI job loads the canonical 20-project/5,000-item/100,000-event fixture into the production image and measures seven cold first layouts per Work board and list in headless Chromium. Both medians must stay under 1 s; the test records response bytes and checks Work at 1440×900 with axe in light and dark themes.
 Port the prototype's scenario checks; the list below matches what the prototype verifies today. Each bullet is a test:
 
 - **Needs you:**

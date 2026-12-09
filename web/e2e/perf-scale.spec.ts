@@ -17,6 +17,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { unlock } from './fixtures/unlock';
+import { axeInThemes } from './fixtures/axe';
 
 const BUDGET_MS = 1_000;
 /** The Roadmap's first meaningful render: a ranked row and the candidates lane's content. */
@@ -84,6 +85,87 @@ test.describe('owner views at scale (T143)', () => {
       ready: (p) => expect(p.getByRole('heading', { level: 1 })).toBeVisible(),
     },
   ];
+
+  test('Work board and list cold first layout stays under 1 s at canonical scale', async ({
+    browser,
+  }) => {
+    test.setTimeout(360_000);
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await context.addInitScript(() => {
+      localStorage.setItem('docket.notifications', 'off');
+      const selector = location.search.includes('layout=list') ? 'table tbody tr' : '.board .tcard';
+      const check = () => {
+        const w = window as typeof window & { __workFirstLayout?: number };
+        if (document.querySelector(selector) && w.__workFirstLayout === undefined) {
+          w.__workFirstLayout = performance.now();
+        }
+      };
+      new MutationObserver(check).observe(document, { childList: true, subtree: true });
+    });
+    await unlock(context);
+    const warm = await context.newPage();
+    await warm.goto('/');
+    await expect(warm.getByRole('heading', { name: /^For you now/ })).toBeVisible();
+    await warm.close();
+    const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
+    for (const { name, path } of [
+      { name: 'board', path: '/work' },
+      { name: 'list', path: '/work?layout=list' },
+    ]) {
+      const samples: number[] = [];
+      const bytes: number[] = [];
+      for (let round = 0; round < 7; round++) {
+        const page = await context.newPage();
+        const response = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/work');
+        const complete = page.waitForResponse((r) => {
+          const url = new URL(r.url());
+          return url.pathname === '/api/work' && !url.searchParams.has('first');
+        });
+        await page.goto(path);
+        await page.waitForFunction(
+          () =>
+            (window as typeof window & { __workFirstLayout?: number }).__workFirstLayout !==
+            undefined,
+        );
+        samples.push(
+          await page.evaluate(
+            () => (window as typeof window & { __workFirstLayout: number }).__workFirstLayout,
+          ),
+        );
+        bytes.push((await (await response).body()).byteLength);
+        // Keep each cold sample independent of the preceding page's complete background read.
+        await complete;
+        await page.close();
+      }
+      console.log(
+        `Work ${name} canonical cold first layout: ${samples.map(Math.round).join(', ')} ms; response ${Math.round(median(bytes))} bytes`,
+      );
+      expect(median(samples), `${name} cold first layout`).toBeLessThan(BUDGET_MS);
+    }
+    for (const { name, path } of [
+      { name: 'board', path: '/work' },
+      { name: 'list', path: '/work?layout=list' },
+    ]) {
+      const page = await context.newPage();
+      const complete = page.waitForResponse((r) => {
+        const url = new URL(r.url());
+        return url.pathname === '/api/work' && !url.searchParams.has('first');
+      });
+      await page.goto(path);
+      await expect(
+        page.locator(name === 'board' ? '.board .tcard' : 'table tbody tr').first(),
+      ).toBeVisible();
+      const work = await (await complete).json();
+      expect(work.items.length).toBeGreaterThan(100);
+      const axe = await axeInThemes(page);
+      for (const result of axe) expect(result.serious, `${name} ${result.theme} axe`).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        1440,
+      );
+      await page.close();
+    }
+    await context.close();
+  });
 
   test('every owner view is on screen in under 1 s', async ({ browser }) => {
     test.setTimeout(300_000);
