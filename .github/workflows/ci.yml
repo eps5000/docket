@@ -298,7 +298,10 @@ jobs:
     needs: [plan, image]
     if: ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true)) && needs.plan.outputs.run_system == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # DKT-349: install-deps chromium took 13 minutes on hosted CI, leaving only
+    # 2 minutes for image load and protected-mode browser checks. Keep every
+    # check and give the whole job enough time to finish on a cold runner.
+    timeout-minutes: 35
     env:
       DOCKET_SEED: sample
       DOCKET_SEED_STRESS: '1'

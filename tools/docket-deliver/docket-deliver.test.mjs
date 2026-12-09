@@ -126,10 +126,7 @@ test('newest closed attempt is selected when no batch is open', () => {
     baseRefName: 'main',
     state: 'CLOSED',
   };
-  assert.equal(
-    selectBatch([prior, { ...prior, number: 708, headRefOid: C }], 703)?.number,
-    708,
-  );
+  assert.equal(selectBatch([prior, { ...prior, number: 708, headRefOid: C }], 703)?.number, 708);
 });
 const request = {
   repo: 'eps5000/docket',

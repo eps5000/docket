@@ -138,7 +138,13 @@ export async function advance(request, port, ledger) {
     if (r.profile.kind === 'direct') return await direct(r, port, ledger, pr);
     return await mergify(r, port, ledger, pr);
   } catch (error) {
-    return hold(error?.code === 'denied' ? 'denied_access' : 'host_read_or_write_failed');
+    return hold(
+      error?.code === 'denied'
+        ? 'denied_access'
+        : error?.message === 'ambiguous_batch'
+          ? 'ambiguous_batch'
+          : 'host_read_or_write_failed',
+    );
   }
 }
 
@@ -437,8 +443,14 @@ export function selectBatch(pulls, prNumber) {
     const included = [...membership.matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
     return included.includes(prNumber) ? [{ p, included }] : [];
   });
-  if (matches.length > 1) throw new Error('ambiguous_batch');
-  const match = matches[0];
+  const open = matches.filter(({ p }) => p.state?.toUpperCase() === 'OPEN');
+  if (open.length > 1) throw new Error('ambiguous_batch');
+  const match =
+    open[0] ??
+    matches.reduce(
+      (newest, candidate) => (!newest || candidate.p.number > newest.p.number ? candidate : newest),
+      null,
+    );
   if (!match) return null;
   const { p, included } = match;
   return {
