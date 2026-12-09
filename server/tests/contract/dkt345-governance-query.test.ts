@@ -1,6 +1,10 @@
 import { type NeedsYouResponse } from '@docket/shared';
 import { afterEach, expect, it } from 'vitest';
 import { decisionById } from '../../src/domain/decisions.js';
+import {
+  GOVERNANCE_PROPOSALS_PAGE_LIMIT,
+  GOVERNANCE_PROPOSALS_PAGE_SQL,
+} from '../../src/domain/needs-you-routing.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness | undefined;
@@ -69,6 +73,22 @@ it('excludes acknowledged, confirmed, relayed, grouped and retired project rule 
     .run();
   expect(decisionById(h.server.runtime.db, retired)?.status).toBe('retired');
 
+  sql.exec(`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 128)
+    INSERT INTO decision_records
+    (id,project_key,scope_kind,title,decision_md,authority,author,created_at,updated_at)
+    SELECT 'dec_dkt345_fill_' || x,'RCP','project','Unrelated record ' || x,
+      'Follow the existing practice.','agent','claude','2026-11-06','2026-11-06' FROM n`);
+  const afterPage = await publish('Later rule', rule('later'));
+
+  const plan = sql
+    .prepare(`EXPLAIN QUERY PLAN ${GOVERNANCE_PROPOSALS_PAGE_SQL}`)
+    .all('RCP', 0, GOVERNANCE_PROPOSALS_PAGE_LIMIT) as { detail: string }[];
+  expect(GOVERNANCE_PROPOSALS_PAGE_SQL).toContain('LIMIT ?');
+  expect(plan.some((step) => step.detail.includes('USING INDEX decision_records_scope'))).toBe(
+    true,
+  );
+  expect(plan.some((step) => step.detail.includes('SCAN d'))).toBe(false);
+
   const needs = (await (
     await h.server.request('/api/needs-you?scope=RCP')
   ).json()) as NeedsYouResponse;
@@ -76,6 +96,7 @@ it('excludes acknowledged, confirmed, relayed, grouped and retired project rule 
     .filter((row) => row.kind === 'governance')
     .flatMap((row) => row.sources);
   expect(routed).toContain(active);
+  expect(routed).toContain(afterPage);
   expect(routed).not.toContain(acknowledged);
   expect(routed).not.toContain(confirmed);
   expect(routed).not.toContain(relayed);
