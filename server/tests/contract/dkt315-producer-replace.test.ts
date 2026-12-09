@@ -23,6 +23,14 @@ const producer = () =>
     .producer;
 const runId = (result: Awaited<ReturnType<ContractHarness['call']>>) =>
   (expectOk(result).structured as { run_id: string }).run_id;
+const rejectionCount = () =>
+  (
+    sql()
+      .prepare(
+        "SELECT count(*) AS n FROM events WHERE item_id = 'RCP-1' AND type = 'claim.rejected'",
+      )
+      .get() as { n: number }
+  ).n;
 const replace = (key?: string, headers: Record<string, string> = {}) =>
   h.server.app.request(`${ORIGIN}/agent/producer-replace`, {
     method: 'POST',
@@ -223,6 +231,74 @@ describe('host coordinator replaces an epic producer (DKT-315)', () => {
     expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(old)).toEqual({
       state: 'parked',
     });
+    expect(rejectionCount()).toBe(1);
+  });
+
+  it("keeps another epic's recorded producer out of the parked epic", async () => {
+    const old = await oldProducer();
+    h.server.clock.advance(121 * MIN);
+    expect((await replace(KEY)).status).toBe(200);
+    cleanHostFacts();
+    expectOk(
+      await h.call('update_item', {
+        id: 'RCP-2',
+        expected_version: (
+          sql().prepare("SELECT version FROM items WHERE id = 'RCP-2'").get() as {
+            version: number;
+          }
+        ).version,
+        producer: 'other-producer',
+      }),
+    );
+    expectToolError(
+      await h.call('claim_lead', { id: 'RCP-1', agent_label: 'other-producer' }),
+      'conflict',
+    );
+    expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(old)).toEqual({
+      state: 'parked',
+    });
+    expect(rejectionCount()).toBe(1);
+  });
+
+  it('matches the recorded producer session when its claim uses another label', async () => {
+    expectOk(
+      await h.call('update_item', {
+        id: 'RCP-1',
+        expected_version: version(),
+        producer: 'new-producer',
+      }),
+    );
+    const old = runId(
+      await h.call(
+        'claim_lead',
+        {
+          id: 'RCP-1',
+          agent_label: 'old-producer',
+          branch: BRANCH,
+          workspace: { path: PATH, branch: BRANCH, base_ref: 'origin/main' },
+        },
+        h.b,
+      ),
+    );
+    expectOk(
+      await h.call(
+        'report_commit',
+        { id: 'RCP-1', sha: SHA, branch: BRANCH, pushed: true, run_id: old },
+        h.b,
+      ),
+    );
+    expectOk(await h.call('park_run', { run_id: old, reason: 'Old producer stopped.' }, h.b));
+    h.server.clock.advance(121 * MIN);
+    cleanHostFacts();
+    const replacement = runId(
+      await h.call('claim_lead', { id: 'RCP-1', agent_label: 'producer-session-alias' }),
+    );
+    expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(old)).toEqual({
+      state: 'interrupted',
+    });
+    expect(sql().prepare('SELECT item_id FROM runs WHERE id = ?').get(replacement)).toEqual({
+      item_id: 'RCP-1',
+    });
   });
 
   it('refuses a recent parked holder even for the replacement producer', async () => {
@@ -241,6 +317,7 @@ describe('host coordinator replaces an epic producer (DKT-315)', () => {
     expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(old)).toEqual({
       state: 'parked',
     });
+    expect(rejectionCount()).toBe(1);
   });
 
   it('requires a verified clean worktree for the replacement epic claim', async () => {
@@ -255,6 +332,7 @@ describe('host coordinator replaces an epic producer (DKT-315)', () => {
     expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(old)).toEqual({
       state: 'parked',
     });
+    expect(rejectionCount()).toBe(1);
   });
 
   it('keeps a live or reviewed epic with its old lead', async () => {
@@ -269,6 +347,7 @@ describe('host coordinator replaces an epic producer (DKT-315)', () => {
       await h.call('claim_lead', { id: 'RCP-1', agent_label: 'new-producer' }),
       'conflict',
     );
+    expect(rejectionCount()).toBe(1);
     sql().prepare("UPDATE runs SET state = 'parked' WHERE id = ?").run(old);
     sql().prepare("UPDATE items SET status = 'review' WHERE id = 'RCP-1'").run();
     const refusal = expectToolError(
@@ -276,6 +355,7 @@ describe('host coordinator replaces an epic producer (DKT-315)', () => {
       'takeover_risky',
     );
     expect(refusal.details?.failed).toEqual(['in_review']);
+    expect(rejectionCount()).toBe(2);
     expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(old)).toEqual({
       state: 'parked',
     });
@@ -291,6 +371,7 @@ describe('host coordinator replaces an epic producer (DKT-315)', () => {
       'takeover_risky',
     );
     expect(packet.details?.failed).toEqual(['open_packet']);
+    expect(rejectionCount()).toBe(3);
   });
 
   it('rejects missing and invalid capability, and agent credentials do not confer it', async () => {
