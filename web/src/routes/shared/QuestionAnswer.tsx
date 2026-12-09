@@ -46,6 +46,7 @@ export function QuestionAnswer({
   buttonLabel: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [openedAt, setOpenedAt] = useState(0);
   const [draft, setDraft] = useState<Draft>(() => ({
     picked: recommendedOption(form).label,
     note: '',
@@ -54,7 +55,15 @@ export function QuestionAnswer({
   const [grant, setGrant] = useState<GrantProposalFields | undefined>(form.proposed_grant?.grant);
   return (
     <>
-      <Button size="sm" variant="primary" aria-label={buttonLabel} onClick={() => setOpen(true)}>
+      <Button
+        size="sm"
+        variant="primary"
+        aria-label={buttonLabel}
+        onClick={() => {
+          setOpenedAt(Date.now());
+          setOpen(true);
+        }}
+      >
         Answer
       </Button>
       {open && (
@@ -67,6 +76,7 @@ export function QuestionAnswer({
           onDraft={setDraft}
           grant={grant}
           onGrant={setGrant}
+          openedAt={openedAt}
           onClose={() => setOpen(false)}
         />
       )}
@@ -112,6 +122,7 @@ function QuestionDialog({
   onDraft,
   grant,
   onGrant,
+  openedAt,
   onClose,
 }: {
   itemId: string;
@@ -122,6 +133,7 @@ function QuestionDialog({
   onDraft: (d: Draft) => void;
   grant: GrantProposalFields | undefined;
   onGrant: (grant: GrantProposalFields) => void;
+  openedAt: number;
   onClose: () => void;
 }) {
   const formId = useId();
@@ -310,7 +322,13 @@ function QuestionDialog({
         </fieldset>
 
         {approving && grant && (
-          <GrantAnswerEditor grant={grant} onChange={onGrant} onKeyDown={sendOnCtrlEnter} />
+          <GrantAnswerEditor
+            itemId={itemId}
+            openedAt={openedAt}
+            grant={grant}
+            onChange={onGrant}
+            onKeyDown={sendOnCtrlEnter}
+          />
         )}
 
         {isOther ? (
@@ -360,26 +378,33 @@ const splitLines = (value: string) =>
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
-const redLineText = (grant: GrantProposalFields) =>
-  grant.red_lines
-    .map((line) => {
-      const parts = [line.operation, line.target ?? '', line.environment ?? ''];
-      while (parts.at(-1) === '') parts.pop();
-      return parts.join(' | ');
-    })
-    .join('\n');
-
 /** The proposal is visible and editable before the same answer confirms it. */
 function GrantAnswerEditor({
+  itemId,
+  openedAt,
   grant,
   onChange,
   onKeyDown,
 }: {
+  itemId: string;
+  openedAt: number;
   grant: GrantProposalFields;
   onChange: (grant: GrantProposalFields) => void;
   onKeyDown: (event: KeyboardEvent) => void;
 }) {
   const update = (patch: Partial<GrantProposalFields>) => onChange({ ...grant, ...patch });
+  const updateRedLine = (index: number, patch: Partial<GrantProposalFields['red_lines'][number]>) =>
+    update({
+      red_lines: grant.red_lines.map((line, i) => (i === index ? { ...line, ...patch } : line)),
+    });
+  const widerScope =
+    grant.scope.kind !== 'item' || grant.scope.id !== itemId || grant.descendants.length > 0;
+  const longerExpiry = Date.parse(grant.expires_at) > openedAt + 30 * 86_400_000;
+  const warnings = [
+    widerScope ? 'scope extends beyond this item' : null,
+    grant.max_uses > 1 ? 'more than one use' : null,
+    longerExpiry ? 'expiry is more than 30 days away' : null,
+  ].filter(Boolean);
   return (
     <fieldset className="q-grant-fields" onKeyDown={onKeyDown}>
       <legend className="q-head">Typed grant to confirm with this answer</legend>
@@ -387,6 +412,12 @@ function GrantAnswerEditor({
         Review every field. Your answer confirms this grant with your provenance. Action-time checks
         still apply.
       </p>
+      {warnings.length > 0 && (
+        <p className="q-grant-warning" role="alert">
+          Wider authority: {warnings.join('; ')}. Confirm these edits are intentional before
+          sending.
+        </p>
+      )}
       <div className="q-grant-grid">
         <label>
           Project
@@ -501,27 +532,54 @@ function GrantAnswerEditor({
             onChange={(e) => update({ descendants: splitLines(e.target.value) })}
           />
         </label>
-        <label className="q-grant-wide">
-          Red lines (one per line: operation | target | environment)
-          <textarea
-            className="input"
-            defaultValue={redLineText(grant)}
-            onChange={(e) =>
-              update({
-                red_lines: splitLines(e.target.value).map((line) => {
-                  const [operation, target, environment] = line
-                    .split('|')
-                    .map((part) => part.trim());
-                  return {
-                    operation: operation ?? '',
-                    ...(target ? { target } : {}),
-                    ...(environment ? { environment } : {}),
-                  };
-                }),
-              })
-            }
-          />
-        </label>
+        <div className="q-grant-wide q-grant-redlines">
+          <span>Red lines</span>
+          {grant.red_lines.map((line, index) => (
+            <div className="q-grant-redline" key={index}>
+              <label>
+                Red line {index + 1} operation
+                <input
+                  className="input"
+                  value={line.operation}
+                  onChange={(e) => updateRedLine(index, { operation: e.target.value })}
+                  required
+                />
+              </label>
+              <label>
+                Red line {index + 1} target (optional)
+                <input
+                  className="input"
+                  value={line.target ?? ''}
+                  onChange={(e) => updateRedLine(index, { target: e.target.value || undefined })}
+                />
+              </label>
+              <label>
+                Red line {index + 1} environment (optional)
+                <input
+                  className="input"
+                  value={line.environment ?? ''}
+                  onChange={(e) =>
+                    updateRedLine(index, { environment: e.target.value || undefined })
+                  }
+                />
+              </label>
+              <Button
+                type="button"
+                variant="default"
+                onClick={() => update({ red_lines: grant.red_lines.filter((_, i) => i !== index) })}
+              >
+                Remove red line {index + 1}
+              </Button>
+            </div>
+          ))}
+          <Button
+            type="button"
+            variant="default"
+            onClick={() => update({ red_lines: [...grant.red_lines, { operation: '' }] })}
+          >
+            Add red line
+          </Button>
+        </div>
         <label className="q-grant-wide">
           Delegated routine choices (one per line)
           <textarea

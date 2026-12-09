@@ -635,11 +635,18 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           proposed.grant.operation !== input.gap.operation ||
           proposed.grant.target !== input.gap.target ||
           proposed.grant.environment !== input.gap.environment ||
-          proposed.grant.role !== input.gap.role
+          proposed.grant.role !== input.gap.role ||
+          proposed.grant.scope.kind !== 'item' ||
+          proposed.grant.scope.id !== item.id ||
+          proposed.grant.descendants.length !== 0 ||
+          proposed.grant.supersedes_id != null ||
+          proposed.grant.max_uses !== 1 ||
+          Date.parse(proposed.grant.expires_at) <= Date.parse(w.now) ||
+          Date.parse(proposed.grant.expires_at) > Date.parse(w.now) + 30 * 86_400_000
         ) {
           throw new ToolError(
             'validation',
-            'A proposed grant needs an action gap, an approval option and matching exact action fields.',
+            'A proposed grant needs a matching action gap and approval option, and must cover only this item for one use within 30 days.',
           );
         }
       }

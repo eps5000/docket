@@ -1,5 +1,6 @@
 /** DKT-334: the GF-354 Dev apply can be authorized in one owner answer. */
 import { afterEach, describe, expect, it } from 'vitest';
+import type { GrantProposalFields } from '@docket/shared';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness | undefined;
@@ -77,11 +78,7 @@ async function ask(
   return { run_id, result };
 }
 
-async function answer(
-  question_id: string,
-  option: string,
-  grant?: ReturnType<typeof proposedGrant>,
-) {
+async function answer(question_id: string, option: string, grant?: GrantProposalFields) {
   return h!.server.request('/api/items/RCP-17/answer', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -215,6 +212,138 @@ describe('DKT-334 one-answer typed grant', () => {
       expectOk(await h.call('list_grants', { item_id: 'RCP-17' })).structured.grants as unknown[],
     ).toEqual([]);
     expect((await answer(question_id, 'Approve one Dev apply', proposal)).status).toBe(200);
+  });
+
+  it.each([
+    [
+      'project scope',
+      (grant: ReturnType<typeof proposedGrant>) => ({
+        ...grant,
+        scope: { kind: 'project', id: null },
+      }),
+    ],
+    [
+      'descendants',
+      (grant: ReturnType<typeof proposedGrant>) => ({ ...grant, descendants: ['RCP-18'] }),
+    ],
+    ['multiple uses', (grant: ReturnType<typeof proposedGrant>) => ({ ...grant, max_uses: 2 })],
+    [
+      'superseding another grant',
+      (grant: ReturnType<typeof proposedGrant>) => ({ ...grant, supersedes_id: 'grant_other' }),
+    ],
+    [
+      'long expiry',
+      (grant: ReturnType<typeof proposedGrant>) => ({
+        ...grant,
+        expires_at: new Date(h!.server.clock.now().getTime() + 31 * 86_400_000).toISOString(),
+      }),
+    ],
+  ])('refuses an agent proposal with %s', async (_label, widen) => {
+    h = await startHarness();
+    const grant = proposedGrant(new Date(h.server.clock.now().getTime() + 3_600_000).toISOString());
+    const { result } = await ask(widen(grant) as ReturnType<typeof proposedGrant>);
+    expectToolError(result, 'validation');
+    expect(
+      h.server.runtime.db.sqlite
+        .prepare('SELECT id FROM questions WHERE item_id = ?')
+        .all('RCP-17'),
+    ).toEqual([]);
+  });
+
+  it('allows the owner to widen scope, uses and expiry in the answer', async () => {
+    h = await startHarness();
+    const proposal = proposedGrant(
+      new Date(h.server.clock.now().getTime() + 3_600_000).toISOString(),
+    );
+    const { result } = await ask(proposal);
+    const question_id = expectOk(result).structured.question_id as string;
+    const edited = {
+      ...proposal,
+      scope: { kind: 'project' as const, id: null },
+      max_uses: 2,
+      expires_at: new Date(h.server.clock.now().getTime() + 31 * 86_400_000).toISOString(),
+    };
+    const response = await answer(question_id, 'Approve one Dev apply', edited);
+    expect(response.status, await response.clone().text()).toBe(200);
+    const grants = expectOk(await h.call('list_grants', { item_id: 'RCP-17' })).structured
+      .grants as { scope: { kind: string }; max_uses: number; expires_at: string }[];
+    expect(grants[0]).toMatchObject({
+      scope: { kind: 'project' },
+      max_uses: 2,
+      expires_at: edited.expires_at,
+    });
+  });
+
+  it('refuses an agent-authenticated answer and creates no grant', async () => {
+    h = await startHarness();
+    const proposal = proposedGrant(
+      new Date(h.server.clock.now().getTime() + 3_600_000).toISOString(),
+    );
+    const { result } = await ask(proposal);
+    const question_id = expectOk(result).structured.question_id as string;
+    const response = await h.server.app.request('http://localhost/api/items/RCP-17/answer', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${h.server.runtime.secrets.agentToken()}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ question_id, option: 'Approve one Dev apply', grant: proposal }),
+    });
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(h.server.runtime.db.sqlite.prepare('SELECT id FROM owner_grants').all()).toEqual([]);
+  });
+
+  it('refuses agent-supplied source fields in a proposed grant', async () => {
+    h = await startHarness();
+    const proposal = proposedGrant(
+      new Date(h.server.clock.now().getTime() + 3_600_000).toISOString(),
+    );
+    const { result } = await ask(proposal, 'action', proposal.target, {
+      approve_option: 'Approve one Dev apply',
+      grant: {
+        ...proposal,
+        source_kind: 'answer',
+        source_ref: 'q_forged',
+        source_event_seq: 1,
+        source_version: 1,
+      },
+    });
+    expectToolError(result, 'validation');
+    expect(
+      h.server.runtime.db.sqlite
+        .prepare('SELECT id FROM questions WHERE item_id = ?')
+        .all('RCP-17'),
+    ).toEqual([]);
+  });
+
+  it('invalidates a grant when the unread owner answer is undone', async () => {
+    h = await startHarness();
+    const proposal = proposedGrant(
+      new Date(h.server.clock.now().getTime() + 3_600_000).toISOString(),
+    );
+    const { run_id, result } = await ask(proposal);
+    const question_id = expectOk(result).structured.question_id as string;
+    const response = await answer(question_id, 'Approve one Dev apply', proposal);
+    expect(response.status).toBe(200);
+    const { mutation_id } = (await response.json()) as { mutation_id: string };
+    const undone = await h.server.request(`/api/mutations/${mutation_id}/undo`, { method: 'POST' });
+    expect(undone.status, await undone.clone().text()).toBe(200);
+    const source = h.server.runtime.db.sqlite
+      .prepare("SELECT data FROM events WHERE json_extract(data, '$.undo_of') = ?")
+      .get(mutation_id);
+    expect(source).toBeTruthy();
+    expectToolError(
+      await h.call('reserve_grant_action', {
+        item_id: 'RCP-17',
+        run_id,
+        operation: proposal.operation,
+        target: proposal.target,
+        environment: proposal.environment,
+        role: proposal.role,
+        action_key: 'after-undo',
+      }),
+      'forbidden',
+    );
   });
 
   it('rejects an action proposal whose grant does not match the asked boundary', async () => {

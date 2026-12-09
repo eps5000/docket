@@ -69,6 +69,22 @@ test('owner edits a proposed grant in Needs you; answer creates exact authority 
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('textbox', { name: 'Exact target' })).toHaveValue(grant.target);
     await expectAxeClean(page, 'DKT-334 grant answer', { include: '.dlg' });
+    await dialog.getByRole('combobox', { name: 'Scope' }).selectOption('project');
+    await dialog.getByRole('spinbutton', { name: 'Use limit' }).fill('2');
+    await dialog
+      .getByRole('textbox', { name: 'Expires (ISO date and time)' })
+      .fill(new Date(Date.now() + 31 * 86_400_000).toISOString());
+    await expect(dialog.getByRole('alert')).toContainText('scope extends beyond this item');
+    await expect(dialog.getByRole('alert')).toContainText('more than one use');
+    await expect(dialog.getByRole('alert')).toContainText('expiry is more than 30 days away');
+    await expectAxeClean(page, 'DKT-334 widened grant warning', { include: '.dlg' });
+    await dialog.getByRole('combobox', { name: 'Scope' }).selectOption('item');
+    await dialog.getByRole('textbox', { name: 'Scope ID' }).fill('RCP-17');
+    await dialog.getByRole('spinbutton', { name: 'Use limit' }).fill('1');
+    await dialog
+      .getByRole('textbox', { name: 'Expires (ISO date and time)' })
+      .fill(grant.expires_at);
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
     await dialog.getByRole('textbox', { name: 'Exact target' }).fill('shared-dev:gf-354-reviewed');
     await dialog.getByRole('button', { name: 'Send answer' }).click();
     await expect(dialog).toHaveCount(0);
