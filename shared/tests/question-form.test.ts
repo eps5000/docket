@@ -264,6 +264,6 @@ describe('schema cost', () => {
     // The required action/non-action union accounts for the growth; retain
     // the exact field bounds and privacy guards within the spec's 450 cap.
     expect(tokens - base).toBeLessThanOrEqual(200);
-    expect(tokens).toBeLessThanOrEqual(440);
+    expect(tokens).toBeLessThanOrEqual(450);
   });
 });

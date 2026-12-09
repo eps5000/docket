@@ -293,7 +293,11 @@ describe('source-pinned typed grants', () => {
     await user.type(screen.getByLabelText('Exact operation'), 'deploy');
     await user.type(screen.getByLabelText('Exact target'), 'service');
     await user.type(screen.getByLabelText('Environment'), 'dev');
-    await user.type(screen.getByLabelText('Role'), 'implementer');
+    expect(
+      Array.from(screen.getByRole('combobox', { name: 'Role' }).querySelectorAll('option')).map(
+        (option) => option.value,
+      ),
+    ).toEqual(['agent']);
     await user.type(screen.getByLabelText('Required outcome'), 'Healthy service');
     await user.type(
       screen.getByLabelText('Red lines (one per line: operation | target | environment)'),
@@ -322,7 +326,7 @@ describe('source-pinned typed grants', () => {
         operation: 'deploy',
         target: 'service',
         environment: 'dev',
-        role: 'implementer',
+        role: 'agent',
         red_lines: [{ operation: 'delete' }],
         delegated_choices: ['rerun a local check'],
         owner_only_choices: ['change host'],
@@ -339,7 +343,6 @@ describe('source-pinned typed grants', () => {
     await user.type(screen.getByLabelText('Exact operation'), 'deploy');
     await user.type(screen.getByLabelText('Exact target'), 'service');
     await user.type(screen.getByLabelText('Environment'), 'dev');
-    await user.type(screen.getByLabelText('Role'), 'implementer');
     await user.type(screen.getByLabelText('Required outcome'), 'Healthy service');
     await user.type(screen.getByLabelText('Expiry'), '2099-01-01T00:00');
     await user.click(screen.getByRole('button', { name: 'Review typed grant' }));

@@ -112,6 +112,10 @@ export const BEFORE_TEXT = 12_990;
 /** DKT-335: reason and settlement_plan inputs, per-gap read fields, and shorter
  * update_item copy move catalogs from 12,628 → 12,631 text-only and 17,028 →
  * 17,031 structured (+3 each). Existing caps still hold. */
+/** DKT-338: ask_owner role copy retains its answer-read hint and moves the
+ * 59-tool catalogs from 12,631 → 12,636 text-only and 17,031 → 17,036
+ * structured (+5 each).
+ * Existing 12,719 / 17,038 caps do not rise. */
 const STRUCTURED_BUDGET = 17_038;
 const TEXT_BUDGET = 12_719;
 /** DKT-328: owner-only set_status override and its event type add 13 tokens to
