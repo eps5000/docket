@@ -1,6 +1,6 @@
 import { useNoProjects } from '../../app/useBootstrap';
 import { NoProjectsPointer } from '../needs-you/Welcome';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import {
@@ -16,7 +16,7 @@ import { useBootstrap } from '../../app/useBootstrap';
 import { apiClient } from '../../app/queryClient';
 import { QueryState } from '../../app/QueryState';
 import { useShell } from '../../app/ShellState';
-import { queryKeys } from '../../lib/api';
+import { fetchWork, queryKeys } from '../../lib/api';
 import { paths, type WorkLayout } from '../../lib/paths';
 import { BoardLayout } from './BoardLayout';
 import { EpicsRow } from './EpicsRow';
@@ -69,6 +69,7 @@ export function readWorkParams(params: URLSearchParams) {
  * Board and List, US4 Map, US8 Timeline.
  */
 export function Work() {
+  const queryClient = useQueryClient();
   const { scope } = useShell();
   const [params, setParams] = useSearchParams();
   const location = useLocation();
@@ -128,7 +129,7 @@ export function Work() {
   }, [first, firstQuery.data, firstQuery.isError, qKey]);
   const fullQuery = useQuery({
     queryKey: queryKeys.work(q),
-    queryFn: () => apiClient['work.get']({ query: q }),
+    queryFn: () => fetchWork(q, queryClient.getQueryData<WorkResponse>(queryKeys.work(q))),
     enabled: !first || fullFor === qKey,
     refetchInterval: 30_000,
     refetchOnMount: 'always',

@@ -185,42 +185,52 @@ export const cardGithubSchema = z.object({
 });
 export type CardGithub = z.infer<typeof cardGithubSchema>;
 
-/** A row on Work (board, list, map): what the cards and the list need beyond the summary. */
-export const workItemSchema = itemSummarySchema.extend({
-  activity: cardActivitySchema.nullable().optional(),
-  github: cardGithubSchema.nullable().optional(),
-  /** The lead's park, when it is parked (B20). */
-  lead_parked: leadParkedSchema.nullable().optional(),
-  /**
-   * Decision 61: the lead's partial exit, while it waits on the producer: the
-   * card's "Finished partly: N items left", with each item's why. Absent otherwise.
-   */
-  finished_partly: z.object({ left: z.number().int(), reasons: z.array(z.string()) }).optional(),
-  /** Decision 42: the story's producer, and whether it is between workers. */
-  producer: z.object({ name: z.string(), between_workers: z.boolean() }).optional(),
-  /** Review cards with a ready packet open the packet screen directly (UI_SPEC §6.2.1). */
-  packet_ready: z.boolean(),
-  for_you: z.boolean(),
-  last_activity_at: z.string(),
-  /**
-   * Decision 36 (UI_SPEC §6.3.6; B39): the card's small markers, "overlap" (an
-   * undecided overlap question) and "conflict ahead" (an open radar finding).
-   * Present only when one is true.
-   */
-  shared_flags: z.object({ overlap: z.boolean(), conflict: z.boolean() }).optional(),
-  /**
-   * Decision 48, on Ready items only: whether it can start now, and if not,
-   * what it waits on in words. Derived; the stored status doesn't change.
-   */
-  ready_state: z.object({ startable: z.boolean(), waiting_on: z.string().nullable() }).optional(),
-  /**
-   * Decision 57, on open items with an open blocker only: Queued, Blocked (and
-   * why) or Held, from the server's one classification. Derived; display only.
-   */
-  wait: itemWaitSchema.optional(),
-  /** Decision 62: it joined its epic after the epic started (the map marks it). Present only when true. */
-  added_midflight: z.literal(true).optional(),
-});
+/** A Work row keeps only fields rendered by Board, List or Map; the item page owns details. */
+export const workItemSchema = itemSummarySchema
+  .omit({
+    unblocks: true,
+    planned_start: true,
+    planned_end: true,
+    effort: true,
+    jira_key: true,
+    version: true,
+    updated_at: true,
+  })
+  .extend({
+    activity: cardActivitySchema.nullable().optional(),
+    github: cardGithubSchema.nullable().optional(),
+    /** The lead's park, when it is parked (B20). */
+    lead_parked: leadParkedSchema.nullable().optional(),
+    /**
+     * Decision 61: the lead's partial exit, while it waits on the producer: the
+     * card's "Finished partly: N items left", with each item's why. Absent otherwise.
+     */
+    finished_partly: z.object({ left: z.number().int(), reasons: z.array(z.string()) }).optional(),
+    /** Decision 42: the story's producer, and whether it is between workers. */
+    producer: z.object({ name: z.string(), between_workers: z.boolean() }).optional(),
+    /** Review cards with a ready packet open the packet screen directly (UI_SPEC §6.2.1). */
+    packet_ready: z.boolean(),
+    for_you: z.boolean(),
+    last_activity_at: z.string(),
+    /**
+     * Decision 36 (UI_SPEC §6.3.6; B39): the card's small markers, "overlap" (an
+     * undecided overlap question) and "conflict ahead" (an open radar finding).
+     * Present only when one is true.
+     */
+    shared_flags: z.object({ overlap: z.boolean(), conflict: z.boolean() }).optional(),
+    /**
+     * Decision 48, on Ready items only: whether it can start now, and if not,
+     * what it waits on in words. Derived; the stored status doesn't change.
+     */
+    ready_state: z.object({ startable: z.boolean(), waiting_on: z.string().nullable() }).optional(),
+    /**
+     * Decision 57, on open items with an open blocker only: Queued, Blocked (and
+     * why) or Held, from the server's one classification. Derived; display only.
+     */
+    wait: itemWaitSchema.optional(),
+    /** Decision 62: it joined its epic after the epic started (the map marks it). Present only when true. */
+    added_midflight: z.literal(true).optional(),
+  });
 export type WorkItem = z.infer<typeof workItemSchema>;
 
 /** An Activity row: the event row agents see, plus who kind of actor it was. */

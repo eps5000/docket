@@ -13,6 +13,7 @@ import {
   WORKSPACE_STATES,
   type DecisionRecord,
   type EpicCard as EpicCardData,
+  type ItemSummary,
   type WorkItem,
 } from '@docket/shared';
 import {
@@ -63,7 +64,7 @@ import './kit.css';
 // ---- Fixtures (shapes from design/sample-data.json) ----
 
 const NOW = new Date('2026-11-06T11:00:00Z');
-const base: WorkItem = {
+const base: WorkItem & ItemSummary = {
   id: 'RCP-14',
   project: 'RCP',
   type: 'Implementation',

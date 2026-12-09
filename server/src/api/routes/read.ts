@@ -8,7 +8,11 @@
  * `layout=timeline` takes its `timeline` section from the forecast service (US8).
  */
 import type { Env, Hono } from 'hono';
+import { createHash, randomUUID } from 'node:crypto';
 import { defineRoute, type RouteDeps } from '../define.js';
+
+// A restarted process must not reuse a validator for a restored database with the same event seq.
+const workGeneration = randomUUID();
 
 export function readRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
   defineRoute(api, 'bootstrap.get', deps, ({ services, read }) => services.views.bootstrap(read));
@@ -35,7 +39,21 @@ export function readRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
     services.views.brief(read, query),
   );
 
-  defineRoute(api, 'work.get', deps, ({ services, read, query }) => {
+  defineRoute(api, 'work.get', deps, ({ c, services, read, query }) => {
+    // The event primary key answers this without constructing or scanning the Work board.
+    const latest = read.db.sqlite
+      .prepare('SELECT seq FROM events ORDER BY seq DESC LIMIT 1')
+      .get() as { seq: number } | undefined;
+    const queryHash = createHash('sha256').update(JSON.stringify(query)).digest('hex').slice(0, 16);
+    const etag = `"work-${workGeneration}-${queryHash}-${latest?.seq ?? 0}"`;
+    if (c.req.header('if-none-match') === etag) {
+      return new Response(null, {
+        status: 304,
+        headers: { etag, 'cache-control': 'private, no-cache' },
+      });
+    }
+    c.header('etag', etag);
+    c.header('cache-control', 'private, no-cache');
     const work = services.views.work(read, query);
     if (query.layout !== 'timeline') return work;
     return { ...work, timeline: services.forecast.timeline(read, query) };

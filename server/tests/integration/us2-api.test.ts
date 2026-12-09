@@ -211,6 +211,44 @@ describe('GET /api/needs-you', () => {
 });
 
 describe('GET /api/work', () => {
+  it('revalidates unchanged Work without a body and returns changed rows after an event', async () => {
+    const path = '/api/work?quick=active&layout=board';
+    const first = await s.request(path, { headers: { cookie } });
+    expect(first.status).toBe(200);
+    const etag = first.headers.get('etag');
+    expect(etag).toBeTruthy();
+    const board = workResponse.parse(await first.json());
+    expect(board.items[0]).not.toHaveProperty('version');
+    expect(board.items[0]).not.toHaveProperty('planned_start');
+    const detail = await get(`/api/items/${board.items[0]!.id}`, itemDetailResponse);
+    expect(detail.item).toHaveProperty('version');
+
+    const unchanged = await s.request(path, {
+      headers: { cookie, 'if-none-match': etag! },
+    });
+    expect(unchanged.status).toBe(304);
+    expect((await unchanged.arrayBuffer()).byteLength).toBe(0);
+    const otherLayout = await s.request('/api/work?quick=active&layout=list', {
+      headers: { cookie, 'if-none-match': etag! },
+    });
+    expect(otherLayout.status).toBe(200);
+
+    const item = board.items[0]!;
+    const newTitle = `${item.title} refreshed`;
+    sql().prepare('UPDATE items SET title = ? WHERE id = ?').run(newTitle, item.id);
+    sql()
+      .prepare(
+        `INSERT INTO events (at, actor_kind, project_key, item_id, type, summary, data, mutation_id)
+         VALUES (?, 'owner', ?, ?, 'item.updated', 'Work changed', '{}', 'mut_work_etag')`,
+      )
+      .run(NOW.toISOString(), item.project, item.id);
+    const changed = await s.request(path, { headers: { cookie, 'if-none-match': etag! } });
+    expect(changed.status).toBe(200);
+    expect(changed.headers.get('etag')).not.toBe(etag);
+    const updated = workResponse.parse(await changed.json());
+    expect(updated.items.find((row) => row.id === item.id)?.title).toBe(newTitle);
+  });
+
   it('first board/list cards are a subset of the complete Active view with full column totals', async () => {
     const full = await get('/api/work?quick=active&layout=board', workResponse);
     for (const layout of ['board', 'list']) {
@@ -278,8 +316,10 @@ describe('GET /api/work', () => {
       expect(e.children.for_you, e.id).toBe(kids);
     }
     expect(w.epics.reduce((n, e) => n + e.children.for_you, 0)).toBeGreaterThan(0);
-    // Links among the items shown, with the effective rule and whether each clears.
-    expect(w.links).toEqual(
+    // Board does not transfer map-only edges; Map retains the complete link contract.
+    expect(w.links).toEqual([]);
+    const map = await get('/api/work?layout=map', workResponse);
+    expect(map.links).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ from: 'RCP-19', to: 'RCP-16', satisfied_when: 'merged' }),
         expect.objectContaining({ from: 'DOC-7', to: 'DOC-8', type: 'blocks', cleared: false }),

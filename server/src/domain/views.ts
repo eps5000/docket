@@ -2488,15 +2488,16 @@ export function createViewsService(
       const filter_counts = workFilterCounts(filter, facts);
       const items = rows.filter((_, k) => workFilterPasses(filter, facts[k]!));
 
-      // The map: links among the items, plus blockers from outside the view (UI_SPEC §6.3.4).
-      const shown = new Set(items.map((i) => i.id));
+      // Only Map renders edges and outside blockers. Board/List fetch the item page on demand.
+      const mapLayout = input.layout === 'map';
+      const shown = new Set(mapLayout ? items.map((i) => i.id) : []);
       const outsideIds = new Set<string>();
       for (const id of shown) {
         for (const l of s.index.blockers.get(id) ?? []) {
           if (!shown.has(l.from_id)) outsideIds.add(l.from_id);
         }
       }
-      const outside = summarize(ctx, rowsById(r.db, outsideIds));
+      const outside = mapLayout ? summarize(ctx, rowsById(r.db, outsideIds)) : [];
       // Work may return hundreds of cards, while its first render shows 60.
       // Project a bounded page after filtering; later cards keep their ordinary
       // Work data and get their full workflow state on the item page.
@@ -2510,11 +2511,13 @@ export function createViewsService(
         r.now,
         deps.config,
       );
-      const links = linkEdges(r.db, s.index, shown, 'touching').filter(
-        (e) =>
-          (shown.has(e.from) && shown.has(e.to)) ||
-          (e.type === 'blocks' && shown.has(e.to) && outsideIds.has(e.from)),
-      );
+      const links = mapLayout
+        ? linkEdges(r.db, s.index, shown, 'touching').filter(
+            (e) =>
+              (shown.has(e.from) && shown.has(e.to)) ||
+              (e.type === 'blocks' && shown.has(e.to) && outsideIds.has(e.from)),
+          )
+        : [];
 
       // The Epics row: non-archived epics in scope, with their children's progress.
       const epicRows = [...s.items.values()]
