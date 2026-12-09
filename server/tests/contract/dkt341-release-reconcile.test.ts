@@ -1,0 +1,145 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { expectOk, startHarness, type ContractHarness } from './harness.js';
+import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import { evaluate } from '../../src/domain/workflow/engine.js';
+import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
+
+let h: ContractHarness;
+beforeEach(async () => {
+  h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'build' } });
+});
+afterEach(async () => {
+  await h.close();
+});
+
+const sql = () => h.server.runtime.db.sqlite;
+
+async function readyTicket() {
+  const epic = (
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Epic',
+        title: 'DKT-341 epic',
+        status: 'planning',
+        outcome_md: 'Deliver the ticket.',
+        acceptance: ['The ticket is delivered.'],
+      }),
+    ).structured.item as { id: string }
+  ).id;
+  expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }));
+  sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);
+  sql().prepare('INSERT INTO workflow_grandfathered (epic_id) VALUES (?)').run(epic);
+  const ticket = (
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Implementation',
+        title: 'DKT-341 ticket',
+        status: 'planning',
+        epic,
+        outcome_md: 'Deliver a reviewed change.',
+        acceptance: ['The reviewed change is delivered.'],
+        shared: 'none',
+      }),
+    ).structured.item as { id: string }
+  ).id;
+  sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(ticket);
+  return ticket;
+}
+
+function mergedPr(ticket: string) {
+  const at = h.server.runtime.clock().toISOString();
+  sql()
+    .prepare(
+      `INSERT INTO github_prs
+       (id,repo,number,title,head_branch,state,ci,opened_at,remote_updated_at,created_at,updated_at)
+       VALUES ('example/repo#341','example/repo',341,'Merged PR','dkt-341','merged','passed',?,?,?,?)`,
+    )
+    .run(at, at, at, at);
+  sql()
+    .prepare(
+      "INSERT INTO github_pr_links (id,pr_id,item_id,kind,created_at,updated_at) VALUES ('prlink341','example/repo#341',?,'primary',?,?)",
+    )
+    .run(ticket, at, at);
+}
+
+async function ownerRelease(ticket: string) {
+  const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
+  });
+  const cookies = parseSetCookies(unlock);
+  const version = (sql().prepare('SELECT version FROM items WHERE id = ?').get(ticket) as { version: number })
+    .version;
+  const response = await h.server.app.request(`${ORIGIN}/api/items/${ticket}/release`, {
+    method: 'POST',
+    headers: {
+      cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`,
+      'x-docket-csrf': cookies.docket_csrf!.value,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ expected_version: version }),
+  });
+  expect(response.status).toBe(200);
+}
+
+describe('DKT-341 release and reconciliation', () => {
+  it('releases an owner lead without pin and follows delivered engine status', async () => {
+    const ticket = await readyTicket();
+    expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b));
+    mergedPr(ticket);
+    expect(evaluate(h.server.runtime.db, ticket, h.server.runtime.clock().toISOString()).status).toBe(
+      'progress',
+    );
+
+    await ownerRelease(ticket);
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'progress',
+      status_pin: null,
+    });
+    expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'finisher' }, h.b));
+    expectOk(
+      await h.call(
+        'set_checks',
+        { id: ticket, checks: [{ text: 'Merged proof', state: 'pass', evidence: 'Merged head verified' }] },
+        h.b,
+      ),
+    );
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'done',
+      status_pin: null,
+    });
+  });
+
+  it('reconciles unpinned Ready to computed Done in one pass', async () => {
+    const ticket = await readyTicket();
+    expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b));
+    mergedPr(ticket);
+    expectOk(
+      await h.call(
+        'set_checks',
+        { id: ticket, checks: [{ text: 'Merged proof', state: 'pass', evidence: 'Merged head verified' }] },
+        h.b,
+      ),
+    );
+    sql().prepare("UPDATE items SET status = 'ready', closed_at = NULL, closed_by = NULL WHERE id = ?").run(ticket);
+    sql()
+      .prepare(
+        "INSERT INTO workflow_cutover_disagreements (item_id, stored_status, computed_status) VALUES (?, 'ready', 'done')",
+      )
+      .run(ticket);
+    expect(evaluate(h.server.runtime.db, ticket, h.server.runtime.clock().toISOString())).toMatchObject({
+      status: 'done',
+      flags: { pinned: false, disagrees: true },
+    });
+
+    const moved = reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 25 }).moved;
+    expect(moved).toContainEqual({ id: ticket, from: 'ready', to: 'done' });
+    expect(sql().prepare('SELECT status, status_pin FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'done',
+      status_pin: null,
+    });
+  });
+});
