@@ -326,7 +326,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
   ],
   put_document: [
     ['name', 'kind'],
-    ['item_id', 'project', 'content_text', 'content_base64', 'mime'],
+    ['item_id', 'project', 'content_text', 'content_base64', 'mime', 'reopen_approval', 'reason'],
   ],
   link_artifact: [
     ['id', 'kind', 'label'],
@@ -827,6 +827,7 @@ describe('tools/list: output schemas (§4, §5, §6)', () => {
       'ready_owner_only',
       'readiness_unchecked',
       'clarify_incomplete',
+      'approved_document_protected',
       'engine_owned',
       'takeover_risky',
       'takeover_needs_triage',
