@@ -92,7 +92,12 @@ export function evaluateFacts(
               : null;
     if (
       floor &&
-      !(storedStatus === 'review' && (facts.owner_scope_findings_open || opts.allow_release_reset))
+      !(
+        storedStatus === 'review' &&
+        (facts.owner_scope_findings_open ||
+          facts.review_bug_closed_since_packet ||
+          opts.allow_release_reset)
+      )
     ) {
       const floorIndex = steps.findIndex((step) => step.substatus === floor);
       if (index > floorIndex) index = floorIndex;

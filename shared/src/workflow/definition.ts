@@ -50,12 +50,13 @@ export const RELEASE_DIRECT_CLEAR = all(
   'release_review_checklist_complete',
 );
 export const RELEASE_ENTRY_CLEAR = all('all_build_tickets_done', RELEASE_DIRECT_CLEAR);
-export const RELEASE_CLEAR = all(
+const RELEASE_BUILD_CLEAR = all(
   RELEASE_ENTRY_CLEAR,
   not('owner_scope_findings_open'),
   not('owner_bug_findings_open'),
   not('owner_bug_findings_since_packet'),
 );
+export const RELEASE_CLEAR = all(RELEASE_BUILD_CLEAR, not('review_bug_closed_since_packet'));
 const planningExited = any(
   'grandfathered',
   'epic_past_planning',
@@ -69,7 +70,7 @@ const planningExited = any(
  */
 export const DOCKET_DEFAULT: WorkflowDefinition = {
   id: 'docket-default',
-  version: 7,
+  version: 8,
   switches: { review_env: 'docket-dev', promote_command: null, smoke_command: null },
   epic: [
     {
@@ -193,7 +194,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'release_checks',
       status: 'progress',
       phase: 'release',
-      when: all(planningExited, RELEASE_CLEAR, 'all_build_tickets_done'),
+      when: all(planningExited, RELEASE_BUILD_CLEAR, 'all_build_tickets_done'),
       next_owner: 'producer',
       next_action: {
         if: 'checkpoint_named',
