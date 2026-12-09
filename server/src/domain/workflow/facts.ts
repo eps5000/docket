@@ -25,7 +25,12 @@ import {
   requireItem,
   type ItemRow,
 } from '../model.js';
-import { decisionsOf, latestPacketOf, roundOutcome } from '../packets.js';
+import {
+  decisionsOf,
+  latestPacketOf,
+  reviewedBugClosedSincePacket,
+  roundOutcome,
+} from '../packets.js';
 import { postmortemHold } from '../postmortem.js';
 import { releaseDetails, releaseGates, releaseTicketOf } from '../release.js';
 import { remainingTicketResources } from '../resource-cleanup.js';
@@ -657,15 +662,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     const currentPacket = latestPacketOf(db, itemId);
     // A completed Bug after the current packet changed the build the owner
     // reviewed. Only epics with a human review item need a replacement round.
-    facts.review_bug_closed_since_packet =
-      !!currentPacket &&
-      !!db.sqlite.prepare('SELECT 1 FROM hr_items WHERE item_id = ? LIMIT 1').get(itemId) &&
-      !!db.sqlite
-        .prepare(
-          `SELECT 1 FROM items WHERE epic_id = ? AND type = 'Bug' AND status = 'done'
-           AND closed_at > ? LIMIT 1`,
-        )
-        .get(itemId, currentPacket.created_at);
+    facts.review_bug_closed_since_packet = reviewedBugClosedSincePacket(db, itemId, currentPacket);
     // A decided findings round is not a fresh review packet. A new open round
     // is required after its Build tickets finish; withdrawn rounds do not count.
     facts.release_packet_sent = releaseWriter

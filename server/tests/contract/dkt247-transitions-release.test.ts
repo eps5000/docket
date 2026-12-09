@@ -657,6 +657,15 @@ describe('DKT-267 Release writer', () => {
       }),
     );
     expect([status(epic), state(epic).substatus]).toEqual(['review', 'owner_review']);
+    expect(
+      sql().prepare('SELECT round, state FROM packets WHERE item_id = ? ORDER BY round').all(epic),
+    ).toEqual([
+      { round: 1, state: 'decided' },
+      { round: 2, state: 'open' },
+    ]);
+    expect(sql().prepare('SELECT state FROM hr_items WHERE id = ?').get(review[0]!.id)).toEqual({
+      state: 'ready',
+    });
   });
 
   it('keeps bug findings in Review and requires a new packet after the bug is Done', async () => {
