@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   grantProposalFields,
   QUESTION_FORM,
@@ -20,6 +20,68 @@ interface Draft {
   picked: Picked;
   note: string;
   other: string;
+}
+
+const draftKey = (questionId: string) => `docket.question-answer.${questionId}`;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+const isStringList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+
+function isGrantDraft(value: unknown): value is GrantProposalFields {
+  if (!isRecord(value) || !isRecord(value.scope)) return false;
+  const strings = [
+    'project',
+    'operation',
+    'target',
+    'environment',
+    'role',
+    'required_outcome',
+    'expires_at',
+  ];
+  const lists = ['descendants', 'delegated_choices', 'owner_only_choices'];
+  return (
+    strings.every((key) => typeof value[key] === 'string') &&
+    lists.every((key) => isStringList(value[key])) &&
+    typeof value.max_uses === 'number' &&
+    (value.scope.kind === 'item' || value.scope.kind === 'project') &&
+    (value.scope.id === null || typeof value.scope.id === 'string') &&
+    Array.isArray(value.red_lines) &&
+    value.red_lines.every(
+      (line: unknown) =>
+        isRecord(line) &&
+        typeof line.operation === 'string' &&
+        (line.target === undefined || typeof line.target === 'string') &&
+        (line.environment === undefined || typeof line.environment === 'string'),
+    )
+  );
+}
+
+function restoreDraft(
+  questionId: string,
+  form: QuestionForm,
+): { draft: Draft; grant: GrantProposalFields | undefined } {
+  const fallback = {
+    draft: { picked: recommendedOption(form).label, note: '', other: '' },
+    grant: form.proposed_grant?.grant,
+  };
+  try {
+    const saved: unknown = JSON.parse(sessionStorage.getItem(draftKey(questionId)) ?? 'null');
+    if (!isRecord(saved) || !isRecord(saved.draft)) return fallback;
+    const { picked, note, other } = saved.draft;
+    if (typeof note !== 'string' || typeof other !== 'string') return fallback;
+    if (
+      picked !== null &&
+      (typeof picked !== 'string' || !form.options.some((option) => option.label === picked))
+    )
+      return fallback;
+    return {
+      draft: { picked: picked === null ? OTHER : (picked as string), note, other },
+      grant: form.proposed_grant && isGrantDraft(saved.grant) ? saved.grant : fallback.grant,
+    };
+  } catch {
+    return fallback;
+  }
 }
 
 export const recommendedOption = (form: QuestionForm) =>
@@ -47,12 +109,22 @@ export function QuestionAnswer({
 }) {
   const [open, setOpen] = useState(false);
   const [openedAt, setOpenedAt] = useState(0);
-  const [draft, setDraft] = useState<Draft>(() => ({
-    picked: recommendedOption(form).label,
-    note: '',
-    other: '',
-  }));
-  const [grant, setGrant] = useState<GrantProposalFields | undefined>(form.proposed_grant?.grant);
+  const [restored] = useState(() => restoreDraft(questionId, form));
+  const [draft, setDraft] = useState<Draft>(restored.draft);
+  const [grant, setGrant] = useState<GrantProposalFields | undefined>(restored.grant);
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        draftKey(questionId),
+        JSON.stringify({
+          draft: { ...draft, picked: draft.picked === OTHER ? null : draft.picked },
+          grant,
+        }),
+      );
+    } catch {
+      // Storage can be unavailable or full; the in-memory draft still works.
+    }
+  }, [questionId, draft, grant]);
   return (
     <>
       <Button
@@ -78,6 +150,14 @@ export function QuestionAnswer({
           onGrant={setGrant}
           openedAt={openedAt}
           onClose={() => setOpen(false)}
+          onSent={() => {
+            try {
+              sessionStorage.removeItem(draftKey(questionId));
+            } catch {
+              // The answer was sent; storage cleanup is best effort.
+            }
+            setOpen(false);
+          }}
         />
       )}
     </>
@@ -124,6 +204,7 @@ function QuestionDialog({
   onGrant,
   openedAt,
   onClose,
+  onSent,
 }: {
   itemId: string;
   questionId: string;
@@ -135,6 +216,7 @@ function QuestionDialog({
   onGrant: (grant: GrantProposalFields) => void;
   openedAt: number;
   onClose: () => void;
+  onSent: () => void;
 }) {
   const formId = useId();
   const groupName = useId();
@@ -174,7 +256,7 @@ function QuestionDialog({
       `Answer posted to ${itemId}. Delivery is pending.`,
     );
     setBusy(false);
-    if (res) onClose();
+    if (res) onSent();
   };
 
   const onSubmit = (e: FormEvent) => {

@@ -7,6 +7,7 @@ export const TOAST_UNDO_MS = 6000;
 export interface ToastData {
   id: number;
   message: string;
+  tone?: 'error';
   /** Present when the change can be undone: shows *Undo* and stays 6 s. */
   onUndo?: () => void;
 }
@@ -23,7 +24,11 @@ export function Toast({ toast, onDismiss }: { toast: ToastData; onDismiss: (id: 
     return () => clearTimeout(t);
   }, [toast.id, undoable]);
   return (
-    <div className="toast" data-toast={toast.id}>
+    <div
+      className={`toast${toast.tone === 'error' ? ' toast-error' : ''}`}
+      data-toast={toast.id}
+      role={toast.tone === 'error' ? 'alert' : undefined}
+    >
       <span>{toast.message}</span>
       {toast.onUndo && (
         <button
@@ -42,7 +47,7 @@ export function Toast({ toast, onDismiss }: { toast: ToastData; onDismiss: (id: 
 
 /**
  * Bottom-right toast region. It is always in the DOM as a polite live region
- * (`role=status`), so screen readers announce each toast (UI_SPEC §11).
+ * (`role=status`); error toasts use `role=alert` for an immediate announcement.
  */
 export function ToastRegion({
   toasts,

@@ -1,8 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
-import { ToastRegion } from '../components/kit';
-import type { StreamChange } from '../lib/api';
+import { Button, ToastRegion } from '../components/kit';
+import { queryKeys, type StreamChange } from '../lib/api';
 import { CONNECTION_TEXT, useConnection, useFocusKeeper } from '../lib/live';
 import { Notifier, tabTitle } from '../lib/notifications';
 import { paths } from '../lib/paths';
@@ -39,11 +39,28 @@ export function AppShell() {
   const queryClient = useQueryClient();
   const { openTab, setLastPage, setPaletteOpen } = useShell();
   const boot = useBootstrap();
+  const webVersion = import.meta.env.VITE_DOCKET_VERSION as string | undefined;
+  const needsReload = !!webVersion && !!boot.data && boot.data.server_version !== webVersion;
   const toastList = useToasts();
   const viewRef = useRef<HTMLElement>(null);
   const first = useRef(true);
   const activeId = itemIdFromPath(location.pathname);
   const here = `${location.pathname}${location.search}`;
+
+  // One shell-owned poll catches deploys even when no item event arrives. A focus
+  // refresh covers a tab that slept through the interval.
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible')
+        void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    };
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [queryClient]);
 
   // Session gate: a 401 anywhere means locked; come back here after unlocking.
   const hereRef = useRef(here);
@@ -133,6 +150,16 @@ export function AppShell() {
           {/* B56: not on Overview. The tabs stay in ShellState, so they're back on the next page. */}
           {location.pathname !== paths.overview() && <TabStrip activeId={activeId} />}
           <main className="view" id="main" ref={viewRef} tabIndex={-1}>
+            {needsReload && (
+              <div className="livebanner live-unreachable buildbanner" role="alert">
+                <span>
+                  Docket was updated. Reload this page before answering or making changes.
+                </span>
+                <Button size="sm" onClick={() => window.location.reload()}>
+                  Reload page
+                </Button>
+              </div>
+            )}
             {connection !== 'ok' && (
               <div
                 className={`livebanner live-${connection}`}
@@ -143,7 +170,7 @@ export function AppShell() {
               </div>
             )}
             {/* Unreachable: every write action in the view is disabled (UI_SPEC §7). */}
-            <fieldset className="livefs" disabled={connection === 'unreachable'}>
+            <fieldset className="livefs" disabled={connection === 'unreachable' || needsReload}>
               <Outlet />
             </fieldset>
           </main>

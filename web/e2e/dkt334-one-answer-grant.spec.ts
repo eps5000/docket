@@ -60,6 +60,12 @@ test('owner edits a proposed grant in Needs you; answer creates exact authority 
       proposed_grant: { approve_option: 'Approve one Dev apply', grant },
     });
     expect(asked.isError, asked.text).toBe(false);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+    await expect(page.locator('[data-row="question"][data-item="RCP-17"]')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      1440,
+    );
     await page.setViewportSize({ width: 1024, height: 768 });
     await page.goto('/');
     await page
