@@ -587,7 +587,8 @@ describe('DKT-267 Release writer', () => {
       }),
     );
     expect(state(epic).substatus).toBe('release_checks');
-    expect(state(epic).next_action).toContain('production smoke');
+    expect(state(epic).next_action).toContain('"Production smoke"');
+    expect(state(epic).next_action).toContain('commit 2b7dd6b2; deployed version 0.4.1-dev.626');
     const packet = await h.call('submit_packet', {
       id: epic,
       run_id: runId,
@@ -600,10 +601,15 @@ describe('DKT-267 Release writer', () => {
       code: 'validation',
       details: { reason: 'nothing_declared' },
     });
-    expect(packet.content.find((part) => part.type === 'text')?.text).toContain('production smoke');
+    const refusal = packet.content.find((part) => part.type === 'text')?.text;
+    expect(refusal).toContain('"Production smoke"');
+    expect(refusal).toContain('commit 2b7dd6b2; deployed version 0.4.1-dev.626');
     const manual = await h.call('set_status', { id: epic, status: 'done', run_id: runId });
     expect(manual.structuredContent).toMatchObject({ code: 'engine_owned' });
-    expect(manual.content.find((part) => part.type === 'text')?.text).toContain('production smoke');
+    expect(manual.content.find((part) => part.type === 'text')?.text).toContain('"Production smoke"');
+    expect(manual.content.find((part) => part.type === 'text')?.text).toContain(
+      'commit 2b7dd6b2; deployed version 0.4.1-dev.626',
+    );
   });
 
   it('does not close a no-review epic with failed production smoke', async () => {
