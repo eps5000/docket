@@ -87,6 +87,26 @@ async function releaseFixture() {
   return { epic, ticket, runId };
 }
 
+const RELEASE_HEAD = 'a'.repeat(40);
+const RESULTING_MAIN = 'b'.repeat(40);
+function recordMergedReleaseHead(ticket: string) {
+  const at = h.server.runtime.clock().toISOString();
+  sql()
+    .prepare(
+      `INSERT INTO github_prs (id, repo, number, title, head_branch, state, head_sha, merged_sha,
+        ci, opened_at, remote_updated_at, merged_at, created_at, updated_at)
+       VALUES ('test/release#1', 'test/release', 1, 'Build release', 'feature/build', 'merged', ?, ?,
+        'passed', ?, ?, ?, ?, ?)`,
+    )
+    .run(RELEASE_HEAD, RESULTING_MAIN, at, at, at, at, at);
+  sql()
+    .prepare(
+      `INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at)
+       VALUES ('test/release#1|ticket', 'test/release#1', ?, 'primary', ?, ?)`,
+    )
+    .run(ticket, at, at);
+}
+
 function trigger(id: string) {
   h.server.runtime.write.run(
     { actor: OWNER_ACTOR, operation: 'release fact arrived', args: {} },
@@ -512,7 +532,8 @@ describe('DKT-267 Release writer', () => {
   it('closes an epic with no human review through recorded production smoke', async () => {
     await h.close();
     h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
-    const { epic, runId } = await releaseFixture();
+    const { epic, ticket, runId } = await releaseFixture();
+    recordMergedReleaseHead(ticket);
     sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
     const checks = expectOk(
       await h.call('set_checks', {
@@ -525,9 +546,9 @@ describe('DKT-267 Release writer', () => {
             evidence: 'Dev smoke passed',
           },
           {
-            text: 'Record production digest and smoke results',
+            text: 'Production smoke on the deployed release',
             state: 'pass',
-            evidence: 'Production digest matched; smoke passed',
+            evidence: `Main ${RESULTING_MAIN.slice(0, 12)}; deployed version 0.4.1-dev.626; smoke passed`,
           },
         ],
       }),
@@ -592,6 +613,67 @@ describe('DKT-267 Release writer', () => {
             evidence: 'Smoke failed',
           },
         ],
+      }),
+    );
+    expect(status(epic)).toBe('progress');
+    expect(state(epic).status).not.toBe('done');
+  });
+
+  it('does not close with an unfinished release check beside passing production smoke', async () => {
+    const { epic, ticket, runId } = await releaseFixture();
+    recordMergedReleaseHead(ticket);
+    sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
+    expectOk(
+      await h.call('set_checks', {
+        id: epic,
+        run_id: runId,
+        checks: [
+          {
+            text: 'Production smoke on the deployed release',
+            state: 'pass',
+            evidence: `Commit ${RELEASE_HEAD}; deployed version 0.4.1-dev.626; smoke passed`,
+          },
+          { text: 'Verify the integrated journey', state: 'todo' },
+        ],
+      }),
+    );
+    expect(status(epic)).toBe('progress');
+    expect(state(epic).status).not.toBe('done');
+  });
+
+  it('does not treat a dev-only check mentioning production as production smoke', async () => {
+    const { epic, ticket, runId } = await releaseFixture();
+    recordMergedReleaseHead(ticket);
+    sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
+    expectOk(
+      await h.call('set_checks', {
+        id: epic,
+        run_id: runId,
+        checks: [
+          {
+            text: 'Smoke on docket-dev before production',
+            state: 'pass',
+            evidence: `Main ${RESULTING_MAIN}; deployed version 0.4.1-dev.626; dev smoke passed`,
+          },
+        ],
+      }),
+    );
+    expect(status(epic)).toBe('progress');
+    expect(state(epic).status).not.toBe('done');
+  });
+
+  it.each([
+    [`Main ${'c'.repeat(40)}; deployed version 0.4.1-dev.626; smoke passed`, 'unlinked commit'],
+    [`Main ${RESULTING_MAIN}; smoke passed`, 'missing deployed version'],
+  ])('does not close with %s (%s)', async (evidence) => {
+    const { epic, ticket, runId } = await releaseFixture();
+    recordMergedReleaseHead(ticket);
+    sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
+    expectOk(
+      await h.call('set_checks', {
+        id: epic,
+        run_id: runId,
+        checks: [{ text: 'Production smoke on the deployed release', state: 'pass', evidence }],
       }),
     );
     expect(status(epic)).toBe('progress');
