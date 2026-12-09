@@ -432,7 +432,7 @@ describe('the answer dialog', () => {
       environment: '',
       role: '',
       required_outcome: '',
-      red_lines: [{ operation: '' }],
+      red_lines: [{ operation: '', target: '', environment: '' }],
       delegated_choices: [],
       owner_only_choices: [''],
       max_uses: 1,
@@ -450,7 +450,7 @@ describe('the answer dialog', () => {
     expect(summary.textContent).toContain('may (missing) on (missing) only in (missing)');
     expect(summary.textContent).toContain('for epic (missing)');
     expect(summary.textContent).toContain('until (missing)');
-    expect(summary.textContent).toContain('it may never (missing)');
+    expect(summary.textContent).toContain('it may never (missing) on (missing) in (missing)');
     expect(summary.textContent).toContain('you decide: (missing)');
   });
   it('warns when the owner widens scope, uses and expiry without blocking the answer', async () => {
