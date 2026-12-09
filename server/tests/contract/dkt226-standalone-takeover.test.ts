@@ -1,0 +1,141 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
+import { ORIGIN } from '../integration/harness.js';
+
+const KEY = 'test-host-capability-at-least-thirty-two-chars';
+const ITEM = 'RCP-17';
+const PATH = 'C:/w/rcp-17-recovery';
+const BRANCH = 'u/rcp-17-recovery';
+const SHA = 'a'.repeat(40);
+let h: ContractHarness;
+
+beforeEach(async () => {
+  h = await startHarness({ env: { DOCKET_HOST_RECEIPT_KEY: KEY } });
+  h.server.runtime.db.sqlite
+    .prepare('UPDATE items SET epic_id = NULL, status = ? WHERE id = ?')
+    .run('ready', ITEM);
+  h.server.runtime.db.sqlite
+    .prepare('DELETE FROM links WHERE to_id = ? AND type = ?')
+    .run(ITEM, 'blocks');
+});
+afterEach(async () => h.close());
+
+const sql = () => h.server.runtime.db.sqlite;
+const runId = (result: Awaited<ReturnType<ContractHarness['call']>>) =>
+  (expectOk(result).structured as { run_id: string }).run_id;
+const release = (key?: string, headers: Record<string, string> = {}) =>
+  h.server.app.request(`${ORIGIN}/agent/standalone-lead-release`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(key ? { 'x-docket-host-capability': key } : {}),
+      ...headers,
+    },
+    body: JSON.stringify({ id: ITEM, reason: 'Lost MCP session.' }),
+  });
+
+function cleanHostFacts(uncommitted = 0, unpushed = 0) {
+  const rt = h.server.runtime;
+  sql()
+    .prepare("UPDATE projects SET repo_path = 'C:/repo', main_branch = 'main' WHERE key = 'RCP'")
+    .run();
+  const scanId = `scan226-${Math.random().toString(36).slice(2)}`;
+  rt.services.sync.ingest(rt.write, 'worktrees', {
+    records: [
+      {
+        key: `tree:RCP:${scanId}:${PATH}`,
+        kind: 'tree',
+        project: 'RCP',
+        scan_id: scanId,
+        path: PATH,
+        branch: BRANCH,
+        head: SHA,
+        is_main: false,
+        locked: false,
+        read: 'ok',
+        uncommitted_files: uncommitted,
+        unpushed_commits: unpushed,
+        merged: false,
+        last_git_at: null,
+      },
+      {
+        key: `scan:RCP:${scanId}`,
+        kind: 'scan',
+        project: 'RCP',
+        scan_id: scanId,
+        repo_path: 'C:/repo',
+        main_branch: 'main',
+        status: 'ok',
+        complete: true,
+        tree_count: 1,
+        checked_at: rt.clock().toISOString(),
+        main_path: null,
+      },
+    ] as unknown as { key: string }[],
+    run: { ok: true, interval_ms: 180_000 },
+  });
+}
+
+async function claimHolder() {
+  const old = runId(
+    await h.call(
+      'claim_lead',
+      {
+        id: ITEM,
+        agent_label: 'rcp-17-implementer',
+        branch: BRANCH,
+        workspace: { path: PATH, branch: BRANCH, base_ref: 'origin/main' },
+      },
+      h.b,
+    ),
+  );
+  expectOk(
+    await h.call(
+      'report_commit',
+      { id: ITEM, sha: SHA, branch: BRANCH, pushed: true, run_id: old },
+      h.b,
+    ),
+  );
+  return old;
+}
+
+describe('DKT-226 standalone lead recovery', () => {
+  it('releases a stale lead with host proof, then the same label reclaims without its old MCP session ID (DKT-348)', async () => {
+    const old = await claimHolder();
+    expectOk(await h.call('park_run', { run_id: old, reason: 'MCP kernel lost.' }, h.b));
+    await h.b.close();
+    h.server.clock.advance(121 * 60_000);
+    cleanHostFacts();
+
+    const response = await release(KEY);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ id: ITEM, released_run_id: old });
+    expect(sql().prepare('SELECT state, end_reason FROM runs WHERE id = ?').get(old)).toEqual({
+      state: 'interrupted',
+      end_reason: 'released',
+    });
+    const newClient = await h.connect({ name: 'codex-mcp-client', version: '0.50.0' });
+    const next = runId(
+      await h.call('claim_lead', { id: ITEM, agent_label: 'rcp-17-implementer' }, newClient),
+    );
+    expect(next).not.toBe(old);
+  });
+
+  it('refuses host release and a different agent while the lead is live', async () => {
+    const old = await claimHolder();
+    cleanHostFacts();
+    const response = await release(KEY);
+    expect(response.status).toBe(409);
+    expect((await response.json()).error.details.failed).toContain('live_holder');
+    expectToolError(await h.call('claim_lead', { id: ITEM, agent_label: 'stranger' }), 'conflict');
+    expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(old)).toEqual({
+      state: 'open',
+    });
+  });
+
+  it('rejects missing or mixed host credentials', async () => {
+    await claimHolder();
+    expect((await release()).status).toBe(403);
+    expect((await release(KEY, { authorization: 'Bearer agent-token' })).status).toBe(403);
+  });
+});
