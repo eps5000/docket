@@ -83,6 +83,7 @@ test('two batches actually containing the same PR remain ambiguous', () => {
     title: 'merge queue: merged #603: DKT-298',
     author: { login: 'app/mergify' },
     headRefName: 'mergify/merge-queue/a96066ade1',
+    state: 'OPEN',
   };
   assert.throws(
     () =>
@@ -91,6 +92,43 @@ test('two batches actually containing the same PR remain ambiguous', () => {
         603,
       ),
     /ambiguous_batch/,
+  );
+});
+
+test('closed prior attempt and open retry select open batch', () => {
+  const prior = {
+    number: 706,
+    title: 'merge queue: checking #703 on main (aaaaaaa)',
+    author: { login: 'app/mergify' },
+    headRefName: 'mergify/merge-queue/old',
+    headRefOid: B,
+    baseRefName: 'main',
+    state: 'CLOSED',
+  };
+  const retry = {
+    ...prior,
+    number: 708,
+    headRefName: 'mergify/merge-queue/retry',
+    headRefOid: C,
+    state: 'OPEN',
+  };
+  assert.equal(selectBatch([retry, prior], 703)?.number, 708);
+  assert.equal(selectBatch([prior, retry], 703)?.number, 708);
+});
+
+test('newest closed attempt is selected when no batch is open', () => {
+  const prior = {
+    number: 706,
+    title: 'merge queue: checking #703 on main (aaaaaaa)',
+    author: { login: 'app/mergify' },
+    headRefName: 'mergify/merge-queue/old',
+    headRefOid: B,
+    baseRefName: 'main',
+    state: 'CLOSED',
+  };
+  assert.equal(
+    selectBatch([prior, { ...prior, number: 708, headRefOid: C }], 703)?.number,
+    708,
   );
 });
 const request = {
@@ -141,6 +179,18 @@ function fake(overrides = {}) {
   };
   return { port, calls };
 }
+
+test('genuinely ambiguous open batches surface ambiguous_batch', async () => {
+  const { port } = fake({
+    remote: async () => A,
+    batch: async () => {
+      throw new Error('ambiguous_batch');
+    },
+  });
+  const outcome = await advance(request, port, { queued: true });
+  assert.equal(outcome.state, 'held');
+  assert.equal(outcome.reason, 'ambiguous_batch');
+});
 
 test('one push, replay, queue, exact batch suite and resulting main', async () => {
   let remote = null;
