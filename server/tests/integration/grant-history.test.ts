@@ -33,7 +33,7 @@ function grant(target: string) {
       operation: 'deploy',
       target,
       environment: 'test',
-      role: 'implementer',
+      role: 'agent',
       required_outcome: 'Healthy service',
       red_lines: [],
       delegated_choices: [],
@@ -47,6 +47,8 @@ function grant(target: string) {
 describe('bounded owner grant history projection', () => {
   it('shows lifecycle and source reasons without private target, choices or receipts', () => {
     const active = grant('C:/private/scratch/token.txt');
+    // A previously confirmed non-agent row remains visible and unchanged.
+    d.sql.prepare("UPDATE owner_grants SET role = 'implementer' WHERE id = ?").run(active.id);
     const withdrawn = grant('secret://private-output');
     d.sql.prepare("UPDATE owner_grants SET status = 'withdrawn' WHERE id = ?").run(withdrawn.id);
     const superseded = grant('private path');

@@ -1,5 +1,11 @@
 /** Typed owner authority. Decision prose and agent notes never become grants. */
-import { ToolError, type GrantHistoryRow, type OwnerGrant } from '@docket/shared';
+import {
+  GRANT_ROLE,
+  GRANT_ROLE_MESSAGE,
+  ToolError,
+  type GrantHistoryRow,
+  type OwnerGrant,
+} from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { buildLinkVersionBumps } from './decision-provenance.js';
 import type { ReadContext } from './contracts.js';
@@ -416,6 +422,7 @@ export function evaluateGrant(
 export function confirmGrant(w: WriteContext, input: ConfirmGrantInput): OwnerGrant {
   if (w.actor.kind !== 'owner')
     throw new ToolError('forbidden', 'Only the owner can confirm a grant.');
+  if (input.role !== GRANT_ROLE) throw new ToolError('validation', GRANT_ROLE_MESSAGE);
   if (input.max_uses < 1 || input.max_uses > 100 || input.expires_at <= w.now) {
     throw new ToolError('validation', 'A grant needs a future expiry and 1–100 uses.');
   }
@@ -531,8 +538,7 @@ export function reserveGrant(
   if (!run || run.item_id !== action.item_id || run.state !== 'open') {
     throw new ToolError('forbidden', 'The asking run must be open on this item.');
   }
-  if (action.role !== 'agent')
-    throw new ToolError('forbidden', 'This tool reserves agent actions only.');
+  if (action.role !== GRANT_ROLE) throw new ToolError('forbidden', GRANT_ROLE_MESSAGE);
   // A replay of the same action returns its original reservation even after the
   // last permitted use has been spent. A new key can never reuse that slot.
   const prior = w.db.sqlite

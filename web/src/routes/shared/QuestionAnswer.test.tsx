@@ -236,7 +236,7 @@ describe('the answer dialog', () => {
       operation: 'apply_migration',
       target: 'shared-dev:gf-354',
       environment: 'dev',
-      role: 'implementer',
+      role: 'agent',
       required_outcome: 'Apply one reviewed migration.',
       red_lines: [],
       delegated_choices: [],
@@ -267,6 +267,11 @@ describe('the answer dialog', () => {
     });
     const dialog = within(await open(user));
     await user.click(dialog.getByRole('button', { name: 'Edit details' }));
+    expect(
+      Array.from(dialog.getByRole('combobox', { name: 'Role' }).querySelectorAll('option')).map(
+        (option) => option.value,
+      ),
+    ).toEqual(['', 'agent']);
     const target = dialog.getByRole<HTMLInputElement>('textbox', { name: 'Exact target' });
     expect(target.value).toBe(grant.target);
     await user.clear(target);
@@ -309,7 +314,7 @@ describe('the answer dialog', () => {
       operation: 'apply_migration',
       target: 'shared-dev:gf-354',
       environment: 'dev',
-      role: 'implementer',
+      role: 'agent',
       required_outcome: 'Apply one reviewed migration.',
       red_lines: [{ operation: 'drop_database' }],
       delegated_choices: [],
@@ -405,7 +410,11 @@ describe('the answer dialog', () => {
       'true',
     );
     expect(dialog.getByRole('textbox', { name: 'Exact target' })).toBeTruthy();
-    expect(bodies).toEqual([]);
+    expect(dialog.getByRole<HTMLSelectElement>('combobox', { name: 'Role' }).value).toBe('');
+    await user.type(dialog.getByRole('textbox', { name: 'Exact target' }), 'shared-dev:gf-354');
+    await user.selectOptions(dialog.getByRole('combobox', { name: 'Role' }), 'agent');
+    await user.click(dialog.getByRole('button', { name: 'Send answer' }));
+    await waitFor(() => expect(bodies[0]).toMatchObject({ grant: { role: 'agent' } }));
   });
   it('names missing fields in an invalid grant summary', async () => {
     const grant = {
