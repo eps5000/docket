@@ -26,6 +26,8 @@ import {
   resourceCleanupRecord,
   registerCleanupRecord,
   type GithubPrRecord,
+  type GithubQueueRecord,
+  type GithubQueueInventoryRecord,
   type GithubRecord,
   type GithubRepoRecord,
   type GithubWorkflowRun,
@@ -84,6 +86,8 @@ const BRANCH_WITHHELD = 'withheld';
 const FILE_WITHHELD = '(a file name withheld: it looks like it contains a secret)';
 const MAX_EVENT_OBJECTS = 50;
 const MAX_CI_SNAPSHOTS = 200;
+const QUEUE_WINDOW_MS = 60 * 60_000;
+const MAX_QUEUE_BATCHES = 120;
 
 type CiSnapshot = {
   head_sha: string | null;
@@ -109,6 +113,61 @@ type DeliveryCiSnapshot = {
 };
 
 type GithubRepoObservation = { last_sync_at?: string | null; error?: string | null };
+
+type QueueBatch = GithubQueueRecord;
+
+/** Two consecutive observed batch heads with the same failed required job. */
+export function githubMergeQueueTroubles(
+  db: Db,
+  now: string,
+  inScope: (project: string) => boolean,
+): { repo: string; job: string; runs: QueueBatch[]; episode_run_id: number }[] {
+  if (!githubSourceFactsUsable(githubStatus(db, now))) return [];
+  const detail = parseDetail(sourceRow(db, 'github'));
+  const batches = (detail.queue_batches ?? []) as QueueBatch[];
+  const inventories = (detail.queue_inventory ?? {}) as Record<string, GithubQueueInventoryRecord>;
+  const connected = connectedRepos(db).filter((repo) => repo.projects.some(inScope));
+  const trouble: { repo: string; job: string; runs: QueueBatch[]; episode_run_id: number }[] = [];
+  for (const repo of connected) {
+    if (githubRepoStale(db, repo.repo, now)) continue;
+    const inventory = inventories[repo.repo.toLowerCase()];
+    if (
+      !inventory?.complete ||
+      inventory.numbers.length !== 2 ||
+      Date.parse(now) - Date.parse(inventory.at) > STALE_MIN_MS
+    )
+      continue;
+    const recent = batches
+      .filter(
+        (batch) =>
+          batch.repo.toLowerCase() === repo.repo.toLowerCase() &&
+          Date.parse(now) - Date.parse(batch.completed_at) >= 0 &&
+          Date.parse(now) - Date.parse(batch.completed_at) <= QUEUE_WINDOW_MS,
+      )
+      .sort((a, b) => b.number - a.number);
+    const latest = recent.find((batch) => batch.number === inventory.numbers[0]);
+    const second = recent.find((batch) => batch.number === inventory.numbers[1]);
+    if (!latest || !second || latest.status !== 'failed' || second.status !== 'failed') continue;
+    const same = latest.failed_jobs.find((job) =>
+      second.failed_jobs.some((older) => older.name === job.name),
+    );
+    if (same) {
+      let oldest = second;
+      for (const batch of recent.filter((batch) => batch.number < second.number)) {
+        if (batch.status !== 'failed' || !batch.failed_jobs.some((job) => job.name === same.name))
+          break;
+        oldest = batch;
+      }
+      trouble.push({
+        repo: repo.repo,
+        job: same.name,
+        runs: [latest, second],
+        episode_run_id: oldest.run_id,
+      });
+    }
+  }
+  return trouble;
+}
 
 function githubRepoObservationStale(
   fact: GithubRepoObservation | undefined,
@@ -533,6 +592,48 @@ export function publishGithubSyncHealth(write: WritePath, now: string): boolean 
   return true;
 }
 
+/** One coordinator feed event when a repository enters or leaves repeated queue failure. */
+export function publishGithubMergeQueueHealth(write: WritePath, now: string): boolean {
+  const active = new Map(
+    githubMergeQueueTroubles(write.db, now, () => true).map((row) => [row.repo.toLowerCase(), row]),
+  );
+  const repos = connectedRepos(write.db).map((row) => row.repo.toLowerCase());
+  let changed = false;
+  for (const repo of repos) {
+    const prior = write.db.sqlite
+      .prepare(
+        "SELECT json_extract(data, '$.failed') AS failed FROM events INDEXED BY events_item_type_seq WHERE item_id IS NULL AND type = 'github.merge_queue_health_changed' AND json_extract(data, '$.repo') = ? ORDER BY seq DESC LIMIT 1",
+      )
+      .get(repo) as { failed: number } | undefined;
+    const row = active.get(repo);
+    if (!!prior?.failed === !!row) continue;
+    if (!row && !prior) continue;
+    write.run(
+      {
+        actor: SYSTEM_ACTOR,
+        operation: 'github.merge_queue_health_changed',
+        args: { repo, failed: !!row },
+      },
+      (w) =>
+        w.event({
+          type: 'github.merge_queue_health_changed',
+          summary: row
+            ? `Merge queue repeatedly failed ${row.job} in ${repo}`
+            : `Merge queue failure cleared in ${repo}`,
+          data: {
+            source: 'github',
+            repo,
+            failed: !!row,
+            job: row?.job ?? null,
+            runs: row?.runs.map((run) => run.run_id) ?? [],
+          },
+        }),
+    );
+    changed = true;
+  }
+  return changed;
+}
+
 function githubSettings(db: Db, now: string): GithubSettingsResponse {
   const status = githubStatus(db, now);
   const detail = parseDetail(sourceRow(db, 'github')).repos as
@@ -719,6 +820,29 @@ const githubHandler: SyncHandler<GithubRecord> = {
         else dropped += 1;
         continue;
       }
+      if (record.kind === 'queue') {
+        if (
+          record.key !== `queue:${record.repo}#${record.number}` ||
+          findSecret(record.head_branch, { known }) ||
+          record.failed_jobs.some((job) => findSecret(job.name, { known }))
+        ) {
+          dropped += 1;
+          continue;
+        }
+        records.push(record);
+        continue;
+      }
+      if (record.kind === 'queue_inventory') {
+        if (
+          record.key !== `queue-inventory:${record.repo}` ||
+          new Set(record.numbers).size !== record.numbers.length
+        ) {
+          dropped += 1;
+          continue;
+        }
+        records.push(record);
+        continue;
+      }
       if (record.key !== `${record.repo}#${record.number}` || isMergeQueuePr(record)) {
         dropped += 1;
         continue;
@@ -822,7 +946,46 @@ const githubHandler: SyncHandler<GithubRecord> = {
     const deliverySnapshots = {
       ...((previous.delivery_ci_by_pr ?? {}) as Record<string, DeliveryCiSnapshot>),
     };
+    const queueByBatch = new Map<string, QueueBatch>(
+      ((previous.queue_batches ?? []) as QueueBatch[]).map((batch) => [
+        `${batch.repo.toLowerCase()}#${batch.number}`,
+        batch,
+      ]),
+    );
+    const queueInventory = {
+      ...((previous.queue_inventory ?? {}) as Record<string, GithubQueueInventoryRecord>),
+    };
     for (const record of records) {
+      if (record.kind === 'queue_inventory') {
+        const key = record.repo.toLowerCase();
+        const at = Date.parse(record.at);
+        if (!connected.has(key) || !Number.isFinite(at) || at > Date.parse(now) + 5 * 60_000)
+          continue;
+        const old = queueInventory[key];
+        if (!old || at >= Date.parse(old.at)) queueInventory[key] = record;
+        continue;
+      }
+      if (record.kind === 'queue') {
+        if (!connected.has(record.repo.toLowerCase())) continue;
+        const at = Date.parse(record.completed_at);
+        const observed = Date.parse(record.observed_at);
+        if (
+          !Number.isFinite(at) ||
+          !Number.isFinite(observed) ||
+          at > Date.parse(now) + 5 * 60_000 ||
+          observed > Date.parse(now) + 5 * 60_000
+        )
+          continue;
+        const key = `${record.repo.toLowerCase()}#${record.number}`;
+        const old = queueByBatch.get(key);
+        if (
+          !old ||
+          at > Date.parse(old.completed_at) ||
+          (at === Date.parse(old.completed_at) && record.attempt >= old.attempt)
+        )
+          queueByBatch.set(key, record);
+        continue;
+      }
       if (record.kind !== 'pr') continue;
       const id = `${record.repo}#${record.number}`.toLowerCase();
       const prior = snapshots[id];
@@ -941,7 +1104,24 @@ const githubHandler: SyncHandler<GithubRecord> = {
         .sort((a, b) => b[1].observed_at.localeCompare(a[1].observed_at))
         .slice(0, MAX_CI_SNAPSHOTS),
     );
-    return { ...previous, repos: kept, ci_by_pr: bounded, delivery_ci_by_pr: boundedDelivery };
+    const queue_batches = [...queueByBatch.values()]
+      .filter(
+        (batch) =>
+          connected.has(batch.repo.toLowerCase()) &&
+          Date.parse(now) - Date.parse(batch.completed_at) <= QUEUE_WINDOW_MS,
+      )
+      .sort((a, b) => b.completed_at.localeCompare(a.completed_at) || b.number - a.number)
+      .slice(0, MAX_QUEUE_BATCHES);
+    return {
+      ...previous,
+      repos: kept,
+      ci_by_pr: bounded,
+      delivery_ci_by_pr: boundedDelivery,
+      queue_batches,
+      queue_inventory: Object.fromEntries(
+        Object.entries(queueInventory).filter(([repo]) => connected.has(repo)),
+      ),
+    };
   },
 };
 
@@ -1791,7 +1971,10 @@ export function createSyncService(deps: ServiceDeps): SyncService {
       } else {
         report(write.db, name, body.run, counts.accepted, detail, now);
       }
-      if (name === 'github') publishGithubSyncHealth(write, now);
+      if (name === 'github') {
+        publishGithubSyncHealth(write, now);
+        publishGithubMergeQueueHealth(write, now);
+      }
       return { ...counts, ignored: counts.ignored + dropped };
     },
 

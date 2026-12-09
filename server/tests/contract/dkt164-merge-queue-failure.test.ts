@@ -1,15 +1,18 @@
 import type { SyncIngestBody } from '@docket/shared';
 import { afterEach, expect, it } from 'vitest';
+import { publishGithubMergeQueueHealth } from '../../src/domain/sync.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
-import { addProject, startDomain, type Domain } from '../us1-helpers.js';
+import { addProject, minutes, startDomain, type Domain } from '../us1-helpers.js';
 
 const REPO = 'acme/web-app';
 let d: Domain;
+let seen: Map<number, ReturnType<typeof batch>>;
 
 afterEach(() => d?.cleanup());
 
 function start() {
   d = startDomain({ seed: false });
+  seen = new Map();
   addProject(d, 'GF');
   d.write(OWNER_ACTOR, (w, svc) => svc.sync.setGithub(w, { enabled: true }));
   const project = d.services.sync.github(d.read()).projects.find((row) => row.key === 'GF')!;
@@ -42,8 +45,27 @@ function batch(number: number, status: 'failed' | 'passed', job = 'server unit t
 }
 
 function ingest(...records: ReturnType<typeof batch>[]) {
+  for (const record of records) seen.set(record.number, record);
   d.services.sync.ingest(d.server.runtime.write, 'github', {
-    records: records as unknown as SyncIngestBody['records'],
+    records: [
+      ...records,
+      {
+        kind: 'queue_inventory',
+        key: `queue-inventory:${REPO}`,
+        repo: REPO,
+        numbers: [...seen.keys()].sort((a, b) => b - a).slice(0, 2),
+        complete: true,
+        at: d.clock.now().toISOString(),
+      },
+      {
+        kind: 'repo',
+        key: `repo:${REPO}`,
+        repo: REPO,
+        ok: true,
+        error: null,
+        at: d.clock.now().toISOString(),
+      },
+    ] as unknown as SyncIngestBody['records'],
     run: { ok: true, interval_ms: 60_000 },
   });
 }
@@ -85,9 +107,80 @@ it('names the job and recent runs and clears on a passing batch', () => {
 it('emits one event per failure and recovery transition', () => {
   start();
   ingest(batch(101, 'failed'), batch(102, 'failed'));
+  const firstId = problems()[0]?.id;
   ingest(batch(101, 'failed'), batch(102, 'failed'));
+  ingest(batch(103, 'failed'));
+  expect(problems()[0]?.id).toBe(firstId);
   expect(transitions()).toHaveLength(1);
-  ingest(batch(103, 'passed'));
-  ingest(batch(103, 'passed'));
+  ingest(batch(104, 'passed'));
+  ingest(batch(104, 'passed'));
   expect(transitions()).toHaveLength(2);
+  ingest(batch(105, 'failed'), batch(106, 'failed'));
+  expect(problems()[0]?.id).not.toBe(firstId);
+  expect(transitions()).toHaveLength(3);
+});
+
+it('requires consecutive failures of one job within one hour', () => {
+  start();
+  ingest(batch(101, 'failed'));
+  d.clock.advance(minutes(61));
+  ingest(batch(102, 'failed'));
+  expect(problems()).toHaveLength(0);
+  ingest(batch(103, 'failed', 'shared and web tests'));
+  expect(problems()).toHaveLength(0);
+  ingest(batch(104, 'failed'));
+  expect(problems()).toHaveLength(0);
+  ingest(batch(105, 'failed'));
+  expect(problems()).toHaveLength(1);
+});
+
+it('counts a retried batch once and lets its passing attempt clear the Problem', () => {
+  start();
+  ingest(batch(101, 'failed'));
+  ingest({ ...batch(101, 'failed'), run_id: 2001, attempt: 2 });
+  expect(problems()).toHaveLength(0);
+  ingest(batch(102, 'failed'));
+  expect(problems()).toHaveLength(1);
+  ingest({ ...batch(102, 'passed'), run_id: 2002, attempt: 2 });
+  expect(problems()).toHaveLength(0);
+});
+
+it('clears the feed when the source stops reporting', () => {
+  start();
+  ingest(batch(101, 'failed'), batch(102, 'failed'));
+  expect(problems()).toHaveLength(1);
+  d.clock.advance(minutes(16));
+  expect(problems()).toHaveLength(0);
+  expect(publishGithubMergeQueueHealth(d.server.runtime.write, d.clock.now().toISOString())).toBe(
+    true,
+  );
+  expect(transitions()).toHaveLength(2);
+});
+
+it('does not bridge an unread newer batch to call older failures consecutive', () => {
+  start();
+  ingest(batch(101, 'failed'), batch(102, 'failed'));
+  expect(problems()).toHaveLength(1);
+  d.services.sync.ingest(d.server.runtime.write, 'github', {
+    records: [
+      {
+        kind: 'queue_inventory',
+        key: `queue-inventory:${REPO}`,
+        repo: REPO,
+        numbers: [103, 102],
+        complete: true,
+        at: d.clock.now().toISOString(),
+      },
+      {
+        kind: 'repo',
+        key: `repo:${REPO}`,
+        repo: REPO,
+        ok: true,
+        error: null,
+        at: d.clock.now().toISOString(),
+      },
+    ] as SyncIngestBody['records'],
+    run: { ok: true, interval_ms: 60_000 },
+  });
+  expect(problems()).toHaveLength(0);
 });

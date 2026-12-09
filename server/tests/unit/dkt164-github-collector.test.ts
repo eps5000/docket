@@ -1,6 +1,11 @@
 import { expect, it } from 'vitest';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const { collectWith } = await import('../../../tools/docket-sync/lib/github.mjs');
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const { collectWith } = await import(
+  /* @vite-ignore */ pathToFileURL(join(root, 'tools', 'docket-sync', 'lib', 'github.mjs')).href
+);
 
 const NOW = Date.parse('2026-11-23T12:00:00Z');
 const repo = 'acme/web';
@@ -79,6 +84,13 @@ it('collects exact failed queue jobs', async () => {
         },
       ],
     }),
+    commitPulls: async () => [
+      {
+        number: queue.number,
+        head: { sha, ref: queue.headRefName },
+        base: { repo: { full_name: repo } },
+      },
+    ],
   };
   const result = await collectWith(
     gh,
@@ -93,6 +105,12 @@ it('collects exact failed queue jobs', async () => {
   expect(result.records).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
+        kind: 'queue_inventory',
+        repo,
+        numbers: [516],
+        complete: true,
+      }),
+      expect.objectContaining({
         kind: 'queue',
         repo,
         number: 516,
@@ -103,4 +121,46 @@ it('collects exact failed queue jobs', async () => {
     ]),
   );
   expect(calls).toContain(`runs:${queue.headRefName}`);
+
+  const original = gh.workflowRuns;
+  gh.workflowRuns = async (repoName, filter) => {
+    const result = await original(repoName, filter);
+    return {
+      workflow_runs: result.workflow_runs.map((run) => ({
+        ...run,
+        pull_requests: [{ number: 999, head: { sha } }],
+      })),
+    };
+  };
+  const ambiguous = await collectWith(
+    gh,
+    {
+      state: { repos: { [repo]: { main_backfill: { version: 2, phase: 'done' } } } },
+      settings: { enabled: true, repos: [{ repo, projects: ['GF'] }] },
+      log: () => {},
+      signal: undefined,
+    },
+    () => NOW,
+  );
+  expect(ambiguous.records.some((record: { kind: string }) => record.kind === 'queue')).toBe(false);
+
+  gh.workflowRuns = async (repoName, filter) => {
+    const result = await original(repoName, filter);
+    return {
+      workflow_runs: result.workflow_runs.map((run) => ({ ...run, pull_requests: [] })),
+    };
+  };
+  const linkedByCommit = await collectWith(
+    gh,
+    {
+      state: { repos: { [repo]: { main_backfill: { version: 2, phase: 'done' } } } },
+      settings: { enabled: true, repos: [{ repo, projects: ['GF'] }] },
+      log: () => {},
+      signal: undefined,
+    },
+    () => NOW,
+  );
+  expect(linkedByCommit.records.some((record: { kind: string }) => record.kind === 'queue')).toBe(
+    true,
+  );
 });

@@ -164,7 +164,50 @@ export const githubRepoRecord = z.strictObject({
 });
 export type GithubRepoRecord = z.infer<typeof githubRepoRecord>;
 
-export const githubRecord = z.discriminatedUnion('kind', [githubPrRecord, githubRepoRecord]);
+/** Exact terminal CI observation for a Mergify batch, not a work PR. */
+export const githubQueueRecord = z.strictObject({
+  key: z.string().max(300),
+  kind: z.literal('queue'),
+  repo: repoName,
+  number: z.number().int().positive(),
+  head_branch: z
+    .string()
+    .regex(/^mergify\/merge-queue\//i)
+    .max(255),
+  head_sha: z.string().regex(/^[0-9a-f]{40}$/i),
+  run_id: z.number().int().positive(),
+  attempt: z.number().int().positive(),
+  status: z.enum(['failed', 'passed']),
+  failed_jobs: z
+    .array(
+      z.strictObject({
+        name: z.string().min(1).max(80),
+        conclusion: z.enum(['failure', 'timed_out', 'action_required']),
+      }),
+    )
+    .max(12),
+  completed_at: isoTime,
+  observed_at: isoTime,
+});
+export type GithubQueueRecord = z.infer<typeof githubQueueRecord>;
+
+/** The newest batch PR identities, including ones whose Actions run is not yet verified. */
+export const githubQueueInventoryRecord = z.strictObject({
+  key: z.string().max(300),
+  kind: z.literal('queue_inventory'),
+  repo: repoName,
+  numbers: z.array(z.number().int().positive()).max(2),
+  complete: z.boolean(),
+  at: isoTime,
+});
+export type GithubQueueInventoryRecord = z.infer<typeof githubQueueInventoryRecord>;
+
+export const githubRecord = z.discriminatedUnion('kind', [
+  githubPrRecord,
+  githubRepoRecord,
+  githubQueueRecord,
+  githubQueueInventoryRecord,
+]);
 export type GithubRecord = z.infer<typeof githubRecord>;
 
 // ---- The worktrees source (B68) ----

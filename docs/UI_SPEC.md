@@ -344,6 +344,7 @@ Questions and review cards precede problem groups. Agent-file drift has its own 
      - rows have an amber tint, and clicking a row opens the item;
    - **Problems · N:** at most 5 rows, then "N more". Each row has icon, ID link + title, a reason of **up to two lines with the key fact first**, and its action. The server writes the reason as facts joined by " · "; each fact is kept whole, so the line wraps between facts and a fact that doesn't fit is hidden whole rather than cut (the full reason is in `title`). A single long fact (an error message) ends in an ellipsis. **Recovery rows** (orphaned resources, unpushed work, parked, ready to resume) show the worktree's `WorkspaceStateChip` after the title.
      - **GitHub sync needs attention (DKT-346):** an enabled collector that fails or stops reporting appears here as a coordinator Problem, with an *Open Settings* action and no owner-action badge. Its explanation says to restart Docket Sync, or run `gh auth login` on the sync host when authentication failed. It clears after a healthy report.
+     - **Merge queue repeatedly failed (DKT-164):** a coordinator Problem names the required CI job and two recent batch and Actions run numbers, with an *Open GitHub* action and no owner-action badge. It clears after a passing batch or when its observation is no longer current.
 
      | Problem | Action |
      |---|---|
