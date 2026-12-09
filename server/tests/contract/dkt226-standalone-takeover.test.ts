@@ -102,17 +102,33 @@ async function claimHolder() {
 describe('DKT-226 standalone lead recovery', () => {
   it('releases a stale lead with host proof, then the same label reclaims without its old MCP session ID (DKT-348)', async () => {
     const old = await claimHolder();
-    expectOk(await h.call('park_run', { run_id: old, reason: 'MCP kernel lost.' }, h.b));
-    await h.b.close();
+    sql()
+      .prepare('UPDATE runs SET lease_expires_at = ? WHERE id = ?')
+      .run(new Date(h.server.clock.now().getTime() + 4 * 60 * 60_000).toISOString(), old);
+    const session = (
+      sql().prepare('SELECT session_id FROM runs WHERE id = ?').get(old) as { session_id: string }
+    ).session_id;
+    await h.server.runtime.mcp.close();
+    expect(h.server.runtime.mcp.hasStream(session)).toBe(false);
+    cleanHostFacts();
+    const tooRecent = await release(KEY);
+    expect(tooRecent.status).toBe(409);
+    expect(
+      ((await tooRecent.json()) as { error: { details: { failed: string[] } } }).error.details
+        .failed,
+    ).toContain('recent_activity');
     h.server.clock.advance(121 * 60_000);
     cleanHostFacts();
 
     const response = await release(KEY);
-    expect(response.status).toBe(200);
+    expect(response.status, JSON.stringify(await response.clone().json())).toBe(200);
     expect(await response.json()).toMatchObject({ id: ITEM, released_run_id: old });
     expect(sql().prepare('SELECT state, end_reason FROM runs WHERE id = ?').get(old)).toEqual({
       state: 'interrupted',
       end_reason: 'released',
+    });
+    expect(sql().prepare('SELECT status_pin FROM items WHERE id = ?').get(ITEM)).toEqual({
+      status_pin: null,
     });
     const newClient = await h.connect({ name: 'codex-mcp-client', version: '0.50.0' });
     const next = runId(
@@ -126,7 +142,15 @@ describe('DKT-226 standalone lead recovery', () => {
     cleanHostFacts();
     const response = await release(KEY);
     expect(response.status).toBe(409);
-    expect((await response.json()).error.details.failed).toContain('live_holder');
+    const body = (await response.json()) as { error: { details: { failed: string[] } } };
+    expect(body.error.details.failed).toContain('live_holder');
+    expect(
+      (
+        sql()
+          .prepare("SELECT count(*) AS n FROM events WHERE item_id = ? AND type = 'claim.rejected'")
+          .get(ITEM) as { n: number }
+      ).n,
+    ).toBe(1);
     expectToolError(await h.call('claim_lead', { id: ITEM, agent_label: 'stranger' }), 'conflict');
     expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(old)).toEqual({
       state: 'open',
@@ -137,5 +161,50 @@ describe('DKT-226 standalone lead recovery', () => {
     await claimHolder();
     expect((await release()).status).toBe(403);
     expect((await release(KEY, { authorization: 'Bearer agent-token' })).status).toBe(403);
+  });
+
+  it('preserves the DKT-158 silence, worktree, Review and packet refusals', async () => {
+    const old = await claimHolder();
+    expectOk(await h.call('park_run', { run_id: old, reason: 'MCP kernel lost.' }, h.b));
+    cleanHostFacts();
+    let response = await release(KEY);
+    expect(response.status).toBe(409);
+    expect(
+      ((await response.json()) as { error: { details: { failed: string[] } } }).error.details
+        .failed,
+    ).toContain('recent_activity');
+
+    h.server.clock.advance(121 * 60_000);
+    cleanHostFacts(1, 0);
+    response = await release(KEY);
+    expect(response.status).toBe(409);
+    expect(
+      ((await response.json()) as { error: { details: { failed: string[] } } }).error.details
+        .failed,
+    ).toEqual(['dirty_worktree']);
+
+    cleanHostFacts(0, 0);
+    sql().prepare('UPDATE items SET status = ? WHERE id = ?').run('review', ITEM);
+    response = await release(KEY);
+    expect(response.status).toBe(409);
+    expect(
+      ((await response.json()) as { error: { details: { failed: string[] } } }).error.details
+        .failed,
+    ).toContain('in_review');
+
+    sql().prepare('UPDATE items SET status = ? WHERE id = ?').run('progress', ITEM);
+    sql()
+      .prepare(
+        "INSERT INTO packets (id, item_id, round, content_hash, created_by, state, created_at, updated_at) VALUES ('pkt_226', ?, 1, 'abc', 'codex', 'open', ?, ?)",
+      )
+      .run(ITEM, h.server.clock.now().toISOString(), h.server.clock.now().toISOString());
+    response = await release(KEY);
+    expect(response.status).toBe(409);
+    expect(
+      ((await response.json()) as { error: { details: { failed: string[] } } }).error.details
+        .failed,
+    ).toContain('open_packet');
+    sql().prepare("DELETE FROM packets WHERE id = 'pkt_226'").run();
+    expect((await release(KEY)).status).toBe(200);
   });
 });
