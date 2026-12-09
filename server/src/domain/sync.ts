@@ -108,17 +108,25 @@ type DeliveryCiSnapshot = {
   observed_at: string;
 };
 
-function githubRepoStale(db: Db, repo: string, now: string): boolean {
-  const source = sourceRow(db, 'github');
-  const detail = parseDetail(source).repos as
-    Record<string, { last_sync_at?: string | null; error?: string | null }> | undefined;
-  const fact = detail?.[repo.toLowerCase()];
+type GithubRepoObservation = { last_sync_at?: string | null; error?: string | null };
+
+function githubRepoObservationStale(
+  fact: GithubRepoObservation | undefined,
+  source: SourceRow | undefined,
+  now: string,
+): boolean {
   return (
     !fact?.last_sync_at ||
     !!fact.error ||
     !Number.isFinite(Date.parse(fact.last_sync_at)) ||
     Date.parse(now) - Date.parse(fact.last_sync_at) > staleAfter(source)
   );
+}
+
+function githubRepoStale(db: Db, repo: string, now: string): boolean {
+  const source = sourceRow(db, 'github');
+  const detail = parseDetail(source).repos as Record<string, GithubRepoObservation> | undefined;
+  return githubRepoObservationStale(detail?.[repo.toLowerCase()], source, now);
 }
 
 function runsFromSnapshot(
@@ -468,11 +476,10 @@ export function githubSyncTrouble(
   const status = githubStatus(db, now);
   if (!githubSourceFactsUsable(status))
     return { kind: 'collector', since: row.last_success_at ?? row.created_at };
-  const detail = parseDetail(row).repos as
-    Record<string, { last_sync_at?: string | null; error?: string | null }> | undefined;
+  const detail = parseDetail(row).repos as Record<string, GithubRepoObservation> | undefined;
   for (const repo of repos) {
-    if (!githubRepoStale(db, repo.repo, now)) continue;
     const observed = detail?.[repo.repo.toLowerCase()];
+    if (!githubRepoObservationStale(observed, row, now)) continue;
     return {
       kind: observed?.error === 'gh_signed_out' ? 'auth' : 'collector',
       since: observed?.last_sync_at ?? row.created_at,
@@ -484,12 +491,21 @@ export function githubSyncTrouble(
 /** Emit one durable coordinator signal per unhealthy/clear transition, including silent stops. */
 export function publishGithubSyncHealth(write: WritePath, now: string): boolean {
   const trouble = githubSyncTrouble(write.db, now, () => true);
+  const source = sourceRow(write.db, 'github');
+  const sourceUsable = githubSourceFactsUsable(githubStatus(write.db, now));
+  const detail = parseDetail(source).repos as Record<string, GithubRepoObservation> | undefined;
+  const unusableRepos = connectedRepos(write.db)
+    .map((repo) => repo.repo.toLowerCase())
+    .filter((repo) => githubRepoObservationStale(detail?.[repo], source, now))
+    .sort();
+  const signature = JSON.stringify({ source_usable: sourceUsable, unusable_repos: unusableRepos });
   const previous = write.db.sqlite
     .prepare(
-      "SELECT json_extract(data, '$.failed') AS failed FROM events INDEXED BY events_item_type_seq WHERE item_id IS NULL AND type = 'github.sync_health_changed' ORDER BY seq DESC LIMIT 1",
+      "SELECT json_extract(data, '$.failed') AS failed, json_extract(data, '$.signature') AS signature FROM events INDEXED BY events_item_type_seq WHERE item_id IS NULL AND type = 'github.sync_health_changed' ORDER BY seq DESC LIMIT 1",
     )
-    .get() as { failed: number } | undefined;
-  if ((!previous && !trouble) || (previous && !!previous.failed === !!trouble)) return false;
+    .get() as { failed: number; signature: string | null } | undefined;
+  if (!trouble && !previous?.failed) return false;
+  if (previous?.signature === signature) return false;
   const fix =
     trouble?.kind === 'auth'
       ? 'restart Docket Sync or run gh auth login'
@@ -504,7 +520,14 @@ export function publishGithubSyncHealth(write: WritePath, now: string): boolean 
       w.event({
         type: 'github.sync_health_changed',
         summary: trouble ? `GitHub sync unhealthy; ${fix}` : 'GitHub sync problem cleared',
-        data: { source: 'github', failed: !!trouble, fix: trouble ? fix : null },
+        data: {
+          source: 'github',
+          failed: !!trouble,
+          fix: trouble ? fix : null,
+          source_usable: sourceUsable,
+          unusable_repos: unusableRepos,
+          signature,
+        },
       }),
   );
   return true;

@@ -5,7 +5,7 @@ import { definitionFor } from './definition-for.js';
 /** A terminal transition must remain visible after its child leaves the open set. */
 export const STATE_SEQS_SQL = `WITH roots AS (SELECT value AS id FROM json_each(?)),
   github AS (SELECT max(seq) AS seq FROM events INDEXED BY events_item_type_seq
-    WHERE item_id IS NULL AND type IN ('sync.ingested', 'github.sync_health_changed'))
+    WHERE item_id IS NULL AND type IN ('sync.ingested', 'github.sync_health_changed', 'github.settings_changed'))
   SELECT roots.id,
     max(
       coalesce((SELECT max(seq) FROM events WHERE item_id = roots.id), 0),

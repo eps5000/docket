@@ -5,6 +5,7 @@ import { computeFacts, pageTicketFacts } from '../../src/domain/workflow/facts.j
 import { stateToken } from '../../src/domain/workflow/token.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
+import { seedFreshGithubSource } from './fresh-github-source.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -333,4 +334,131 @@ it('raises a Problem and feed event for an errored repository under a fresh sour
     .prepare("UPDATE sync_sources SET last_report_at = ? WHERE name = 'github'")
     .run(new Date(Date.parse(now) + 2 * 60_000).toISOString());
   expect(problem()?.id).toBe(neverSucceededId);
+});
+
+it('signals each repository fact-source transition while another repository remains failed', async () => {
+  const sql = h.server.runtime.db.sqlite;
+  const now = h.server.runtime.clock().toISOString();
+  sql
+    .prepare(
+      "INSERT INTO projects (id, key, name, short_name, color, next_seq, default_satisfied_when, version, created_at, updated_at) VALUES ('prj_GF', 'GF', 'Gameflow', 'GF', '#3b5bdb', 1, 'done', 1, ?, ?)",
+    )
+    .run(now, now);
+  const ticket = (
+    expectOk(
+      await h.call('create_item', {
+        project: 'GF',
+        type: 'Implementation',
+        title: 'Second repository PR',
+        status: 'planning',
+        outcome_md: 'Deliver a change.',
+        acceptance: ['The PR is merged.'],
+        shared: 'none',
+      }),
+    ).structured.item as { id: string }
+  ).id;
+  const later = new Date(Date.parse(now) + 16 * 60_000).toISOString();
+  const repos = (at: string) => ({
+    'example/a': { last_sync_at: at, error: 'network' },
+    'example/b': { last_sync_at: at, error: null },
+  });
+  sql
+    .prepare(
+      "INSERT INTO settings (key, value, created_at, updated_at) VALUES ('github_connection', ?, ?, ?)",
+    )
+    .run(JSON.stringify({ enabled: true }), now, now);
+  for (const [project, repo] of [
+    ['RCP', 'example/a'],
+    ['GF', 'example/b'],
+  ])
+    sql
+      .prepare(
+        'INSERT INTO project_git (project_key, github_repo, branch_rule, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+      )
+      .run(project, repo, 'off', now, now);
+  sql
+    .prepare(
+      "INSERT INTO sync_sources (name, interval_ms, last_report_at, last_success_at, records_total, detail, created_at, updated_at) VALUES ('github', 60000, ?, ?, 1, ?, ?, ?)",
+    )
+    .run(now, now, JSON.stringify({ repos: repos(now) }), now, now);
+  sql
+    .prepare(
+      "INSERT INTO github_prs (id, repo, number, title, head_branch, state, ci, opened_at, remote_updated_at, created_at, updated_at) VALUES ('example/b#346', 'example/b', 346, 'PR', 'branch', 'open', 'pending', ?, ?, ?, ?)",
+    )
+    .run(now, now, now, now);
+  sql
+    .prepare(
+      "INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at) VALUES (?, 'example/b#346', ?, 'primary', ?, ?)",
+    )
+    .run(`example/b#346|${ticket}`, ticket, now, now);
+  expect(publishGithubSyncHealth(h.server.runtime.write, now)).toBe(true);
+  expect(computeFacts(h.server.runtime.db, ticket, now).pr_open).toBe(true);
+  const aFailed = stateToken(h.server.runtime.db, ticket);
+  expect(publishGithubSyncHealth(h.server.runtime.write, later)).toBe(true);
+  expect(stateToken(h.server.runtime.db, ticket)).not.toBe(aFailed);
+  expect(computeFacts(h.server.runtime.db, ticket, later).pr_open).toBe(false);
+  sql
+    .prepare(
+      "UPDATE sync_sources SET last_report_at = ?, last_success_at = ?, detail = ? WHERE name = 'github'",
+    )
+    .run(later, later, JSON.stringify({ repos: repos(later) }));
+  const sourceFailed = stateToken(h.server.runtime.db, ticket);
+  expect(publishGithubSyncHealth(h.server.runtime.write, later)).toBe(true);
+  expect(stateToken(h.server.runtime.db, ticket)).not.toBe(sourceFailed);
+  expect(computeFacts(h.server.runtime.db, ticket, later).pr_open).toBe(true);
+  const onlyAFailed = stateToken(h.server.runtime.db, ticket);
+  sql.prepare("UPDATE sync_sources SET detail = ? WHERE name = 'github'").run(
+    JSON.stringify({
+      repos: {
+        'example/a': { last_sync_at: later, error: 'network' },
+        'example/b': { last_sync_at: later, error: 'network' },
+      },
+    }),
+  );
+  expect(publishGithubSyncHealth(h.server.runtime.write, later)).toBe(true);
+  expect(stateToken(h.server.runtime.db, ticket)).not.toBe(onlyAFailed);
+  expect(computeFacts(h.server.runtime.db, ticket, later).pr_open).toBe(false);
+  expect(
+    sql
+      .prepare(
+        "SELECT json_extract(data, '$.signature') AS signature FROM events WHERE type = 'github.sync_health_changed' ORDER BY seq",
+      )
+      .all(),
+  ).toHaveLength(4);
+});
+
+it('advances a primary-linked ticket token when GitHub settings change', async () => {
+  const ticket = (
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Implementation',
+        title: 'Connection change',
+        status: 'planning',
+        outcome_md: 'Deliver a change.',
+        acceptance: ['The PR is merged.'],
+        shared: 'none',
+      }),
+    ).structured.item as { id: string }
+  ).id;
+  const sql = h.server.runtime.db.sqlite;
+  const now = h.server.runtime.clock().toISOString();
+  sql
+    .prepare(
+      "INSERT INTO github_prs (id, repo, number, title, head_branch, state, ci, opened_at, remote_updated_at, created_at, updated_at) VALUES ('example/repo#346', 'example/repo', 346, 'PR', 'branch', 'open', 'pending', ?, ?, ?, ?)",
+    )
+    .run(now, now, now, now);
+  sql
+    .prepare(
+      "INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at) VALUES (?, 'example/repo#346', ?, 'primary', ?, ?)",
+    )
+    .run(`example/repo#346|${ticket}`, ticket, now, now);
+  seedFreshGithubSource(h.server.runtime.db, now);
+  expect(computeFacts(h.server.runtime.db, ticket, now).pr_open).toBe(true);
+  const before = stateToken(h.server.runtime.db, ticket);
+  h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'turn GitHub off', args: {} }, (w) =>
+    h.server.runtime.services.sync.setGithub(w, { enabled: false }),
+  );
+  expect(stateToken(h.server.runtime.db, ticket)).not.toBe(before);
+  expect(computeFacts(h.server.runtime.db, ticket, now).pr_open).toBe(false);
 });
