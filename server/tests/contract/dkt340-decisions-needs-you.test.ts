@@ -1,0 +1,43 @@
+import { needsYouCount, type NeedsYouResponse } from '@docket/shared';
+import { afterEach, expect, it } from 'vitest';
+import { expectOk, startHarness, type ContractHarness } from './harness.js';
+
+let h: ContractHarness | undefined;
+afterEach(async () => {
+  await h?.close();
+  h = undefined;
+});
+
+it('keeps recorded decisions on /api/decisions without Needs You or for-you count', async () => {
+  h = await startHarness();
+  const request = (path: string) => h!.server.request(path);
+  const beforeNeeds = (await (await request('/api/needs-you?scope=RCP')).json()) as NeedsYouResponse;
+  const beforeBootstrap = (await (await request('/api/bootstrap')).json()) as {
+    counts: { for_you: number };
+    projects: { key: string; counts: { for_you: number } }[];
+  };
+  const record = expectOk(
+    await h.call('publish_decision', {
+      project: 'RCP',
+      scope: { kind: 'project' },
+      title: 'Recorded convention',
+      decision: 'Use the agreed convention.',
+      rationale: 'The agent recorded existing guidance.',
+    }),
+  ).structured.decision as { id: string };
+
+  const decisions = (await (await request('/api/decisions?project=RCP')).json()) as {
+    items: { id: string }[];
+  };
+  expect(decisions.items.some((decision) => decision.id === record.id)).toBe(true);
+
+  const needs = (await (await request('/api/needs-you?scope=RCP')).json()) as NeedsYouResponse;
+  expect(needs.project_decisions ?? []).toEqual([]);
+  expect(needs.project_decision_groups ?? []).toEqual([]);
+  expect(needsYouCount(needs)).toBe(needsYouCount(beforeNeeds));
+  const bootstrap = (await (await request('/api/bootstrap')).json()) as typeof beforeBootstrap;
+  expect(bootstrap.counts.for_you).toBe(beforeBootstrap.counts.for_you);
+  expect(bootstrap.projects.find((project) => project.key === 'RCP')?.counts.for_you).toBe(
+    beforeBootstrap.projects.find((project) => project.key === 'RCP')?.counts.for_you,
+  );
+});
