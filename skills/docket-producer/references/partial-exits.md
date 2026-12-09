@@ -5,7 +5,7 @@
 
 ## Approved task-contract policy
 
-Use the approved plan's task boundaries and contract versions. Before dispatch, resolve the current base and exact contract document version. Each contract names its parent slice, outcome, allowed files and interface, focused and integration proof, cited spec sections, model, budget and stop action. Start one fresh build session per task; a short brief points at Docket and the contract. Do not copy whole specs or a previous chat. Record starting prompt components separately so the tool catalog remains visible.
+Use `workplan.md`'s task boundaries and contract versions, checked against the approved design. Before dispatch, resolve the current base and exact contract document version. Each contract names its parent slice, outcome, allowed files and interface, focused and integration proof, cited spec sections, model, budget and stop action. Start one fresh build session per task; a short brief points at Docket and the contract. Do not copy whole specs or a previous chat. Record starting prompt components separately so the tool catalog remains visible.
 
 When a measured budget stop returns a partial handoff, inspect recorded counters, coverage, custody and unfinished acceptance. Re-slice the outstanding outcome into a new contract and fresh session before considering a different model. The host stop tool owns stop conditions; held or unknown is not a completed stop. Keep unmerged work in custody until the successor has an exact head and owner.
 

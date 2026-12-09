@@ -46,7 +46,7 @@ Order work by the graph, not by ticket number or what looks interesting.
 - **What's stuck upstream:** `bottlenecks` names unowned Inbox or Planning tickets holding up real work. Shape or assign those first.
 - **The longest chain:** `dependency_subgraph { id, depth: 3 }` on the epic. Move its first ticket.
 
-**Docket moves the epic and Build tickets to Ready together after the verified planning set.** Clarify always asks the owner, who confirms outcomes before approving the spec, plan and prototype set once. No ticket starts while its epic is Inbox or Planning. Read `workflow_state.next_action`; on `engine_owned`, satisfy its gate instead of moving status. The verifier reference covers readiness.
+**Docket moves the epic and Build tickets to Ready together after the verified planning set.** Clarify always asks the owner, who confirms outcomes before approving the spec, plan and prototype set once; agents keep the ticket map in unpinned workplan.md. No ticket starts while its epic is Inbox or Planning. Read `workflow_state.next_action`; on `engine_owned`, satisfy its gate instead of moving status. The verifier reference covers readiness.
 
 Before Ready and again before the Release, start a read-only verifier who did not plan the epic. Read the verifier reference for its boundaries and report path.
 
