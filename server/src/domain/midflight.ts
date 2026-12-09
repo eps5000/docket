@@ -222,9 +222,9 @@ function approvedGaps(db: Db, epicIds: readonly string[]): Map<string, ApprovedG
     known_gaps: string;
   }[]) {
     const s = storedGaps(r.known_gaps);
-    if (!s?.approved) continue;
+    if (!s?.gaps.some((g) => g.approved)) continue;
     const list = out.get(r.epic) ?? [];
-    for (const g of s.gaps) list.push({ item: r.id, gap: g.gap });
+    for (const g of s.gaps) if (g.approved) list.push({ item: r.id, gap: g.gap });
     out.set(r.epic, list);
   }
   return out;

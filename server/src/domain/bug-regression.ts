@@ -15,7 +15,7 @@ export interface RegressionCheck {
 }
 
 export function acceptedNoTestGap(gaps: StoredGaps | null): boolean {
-  return !!gaps?.approved && gaps.gaps.some((g) => GAP.test(g.gap.trim()) && !g.settled);
+  return !!gaps?.gaps.some((g) => !!g.approved && GAP.test(g.gap.trim()) && !g.settled);
 }
 
 export function regressionTest(checks: readonly RegressionCheck[]) {

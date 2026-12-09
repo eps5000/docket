@@ -1050,7 +1050,7 @@
   },
   {
     "name": "update_item",
-    "description": "Edit an item with expected_version. Use set_status or set_plan for those fields. known_gaps names work left; move_acceptance moves Ready lines. midflight_reason and midflight_note explain late work. postmortem belongs to an Epic.",
+    "description": "Edit with expected_version. known_gaps: append one in progress/review with reason and settlement_plan; earlier gaps only settle. Other fields patch.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1164,6 +1164,14 @@
               "gap": {
                 "type": "string",
                 "maxLength": 200
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "settlement_plan": {
+                "type": "string",
+                "maxLength": 500
               },
               "settled": {
                 "type": "string",

@@ -758,7 +758,15 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         if (edit.changed) {
           set.known_gaps = edit.value;
           const brief = (g: StoredGaps | null) =>
-            (g?.gaps ?? []).map((x) => ({ gap: x.gap, settled: x.settled }));
+            (g?.gaps ?? []).map((x) => ({
+              gap: x.gap,
+              reason: x.reason,
+              settlement_plan: x.settlement_plan,
+              settled: x.settled,
+              approved: x.approved,
+              added_by: x.added_by,
+              added_at: x.added_at,
+            }));
           changed.known_gaps = { old: brief(was), new: brief(edit.value) };
         }
       }
