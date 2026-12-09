@@ -9,7 +9,7 @@ Fix it yourself without its `run_id`: `update_run_status { id, coordinator: "<yo
 
 ## A worker that stops to wait and goes quiet
 
-For a parked lead on an epic or its ticket, its recorded coordinator re-records the replacement with `update_item { id: <epic>, producer }` after the producer grace (or the owner re-records it). The replacement then calls `release_lead { id, run_id, reason, take_over: true }` from its own live run. Follow triage for `takeover_needs_triage`; escalate only `takeover_risky` with Docket's reasons. See `docket-producer`'s takeover reference.
+For a parked lead on an epic or its ticket, its recorded coordinator re-records the replacement with `update_item { id: <epic>, producer }` after the producer grace (or the owner re-records it). If every item is held, the replacement claims the parked epic first; that claim applies takeover checks and grants its lead run. It then uses `release_lead { id, run_id, reason, take_over: true }` on held tickets. Follow triage for `takeover_needs_triage`; escalate only `takeover_risky` with Docket's reasons. See `docket-producer`'s takeover reference.
 
 Don't keep it alive or watch its lease. Park it for a limited time: `update_run_status { id, coordinator, park_minutes: 120, park_reason, waiting_on }`.
 

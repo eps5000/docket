@@ -123,8 +123,14 @@ function cleanHostFacts() {
 }
 
 describe('host coordinator replaces an epic producer (DKT-315)', () => {
-  it('recovers old runs without orchestrator, then takes over epic and ticket and claims', async () => {
-    await oldProducer();
+  it('recovers a fully held epic without another lead or an owner step (DKT-333)', async () => {
+    sql()
+      .prepare("UPDATE items SET epic_id = 'RCP-2' WHERE epic_id = 'RCP-1' AND id <> 'RCP-16'")
+      .run();
+    expect(sql().prepare("SELECT id FROM items WHERE epic_id = 'RCP-1'").all()).toEqual([
+      { id: 'RCP-16' },
+    ]);
+    const oldEpicLead = await oldProducer();
     const worker = runId(
       await h.call(
         'claim_lead',
@@ -178,17 +184,20 @@ describe('host coordinator replaces an epic producer (DKT-315)', () => {
         .get(),
     ).toEqual({ type: 'note.added' });
     cleanHostFacts();
+    // DKT-333: every item in this epic is held. The replacement has no lead
+    // elsewhere and must first recover the parked epic through its own claim.
     const replacement = runId(
-      await h.call('claim_lead', { id: 'RCP-2', agent_label: 'new-producer' }),
+      await h.call('claim_lead', { id: 'RCP-1', agent_label: 'new-producer' }),
     );
-    expectOk(
-      await h.call('release_lead', {
-        id: 'RCP-1',
-        run_id: replacement,
-        reason: 'Old producer stopped.',
-        take_over: true,
-      }),
-    );
+    expect(
+      sql().prepare('SELECT state, end_reason FROM runs WHERE id = ?').get(oldEpicLead),
+    ).toEqual({ state: 'interrupted', end_reason: 'released' });
+    expect(
+      sql().prepare('SELECT item_id, is_lead FROM runs WHERE id = ?').get(replacement),
+    ).toEqual({ item_id: 'RCP-1', is_lead: 1 });
+    expect(
+      sql().prepare("SELECT item_id FROM runs WHERE label = 'new-producer' AND is_lead = 1").all(),
+    ).toEqual([{ item_id: 'RCP-1' }]);
     expectOk(
       await h.call('release_lead', {
         id: 'RCP-16',
@@ -197,12 +206,91 @@ describe('host coordinator replaces an epic producer (DKT-315)', () => {
         take_over: true,
       }),
     );
-    expect(runId(await h.call('claim_lead', { id: 'RCP-1', agent_label: 'new-producer' }))).toMatch(
-      /^run_/,
-    );
     expect(
       runId(await h.call('claim_lead', { id: 'RCP-16', agent_label: 'new-worker' }, h.b)),
     ).toMatch(/^run_/);
+  });
+
+  it('keeps an unrelated claimant out of a parked epic after replacement', async () => {
+    const old = await oldProducer();
+    h.server.clock.advance(121 * MIN);
+    expect((await replace(KEY)).status).toBe(200);
+    cleanHostFacts();
+    expectToolError(
+      await h.call('claim_lead', { id: 'RCP-1', agent_label: 'stranger' }),
+      'conflict',
+    );
+    expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(old)).toEqual({
+      state: 'parked',
+    });
+  });
+
+  it('refuses a recent parked holder even for the replacement producer', async () => {
+    const old = await oldProducer();
+    h.server.clock.advance(121 * MIN);
+    expect((await replace(KEY)).status).toBe(200);
+    cleanHostFacts();
+    sql()
+      .prepare('UPDATE runs SET last_signal_at = ? WHERE id = ?')
+      .run(h.server.runtime.clock().toISOString(), old);
+    const refusal = expectToolError(
+      await h.call('claim_lead', { id: 'RCP-1', agent_label: 'new-producer' }),
+      'takeover_risky',
+    );
+    expect(refusal.details?.failed).toEqual(['recent_activity']);
+    expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(old)).toEqual({
+      state: 'parked',
+    });
+  });
+
+  it('requires a verified clean worktree for the replacement epic claim', async () => {
+    const old = await oldProducer();
+    h.server.clock.advance(121 * MIN);
+    expect((await replace(KEY)).status).toBe(200);
+    const refusal = expectToolError(
+      await h.call('claim_lead', { id: 'RCP-1', agent_label: 'new-producer' }),
+      'takeover_needs_triage',
+    );
+    expect(refusal.details?.failed).toEqual(['unknown_worktree']);
+    expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(old)).toEqual({
+      state: 'parked',
+    });
+  });
+
+  it('keeps a live or reviewed epic with its old lead', async () => {
+    const old = await oldProducer();
+    h.server.clock.advance(121 * MIN);
+    expect((await replace(KEY)).status).toBe(200);
+    cleanHostFacts();
+    sql()
+      .prepare("UPDATE runs SET state = 'open', lease_expires_at = ? WHERE id = ?")
+      .run(new Date(h.server.runtime.clock().getTime() + 60 * MIN).toISOString(), old);
+    expectToolError(
+      await h.call('claim_lead', { id: 'RCP-1', agent_label: 'new-producer' }),
+      'conflict',
+    );
+    sql().prepare("UPDATE runs SET state = 'parked' WHERE id = ?").run(old);
+    sql().prepare("UPDATE items SET status = 'review' WHERE id = 'RCP-1'").run();
+    const refusal = expectToolError(
+      await h.call('claim_lead', { id: 'RCP-1', agent_label: 'new-producer' }),
+      'takeover_risky',
+    );
+    expect(refusal.details?.failed).toEqual(['in_review']);
+    expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(old)).toEqual({
+      state: 'parked',
+    });
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-1'").run();
+    const now = h.server.runtime.clock().toISOString();
+    sql()
+      .prepare(
+        "INSERT INTO packets (id, item_id, round, content_hash, created_by, state, created_at, updated_at) VALUES ('pkt_dkt333', 'RCP-1', 1, 'abc', 'codex', 'open', ?, ?)",
+      )
+      .run(now, now);
+    const packet = expectToolError(
+      await h.call('claim_lead', { id: 'RCP-1', agent_label: 'new-producer' }),
+      'takeover_risky',
+    );
+    expect(packet.details?.failed).toEqual(['open_packet']);
   });
 
   it('rejects missing and invalid capability, and agent credentials do not confer it', async () => {
