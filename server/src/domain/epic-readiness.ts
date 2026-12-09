@@ -36,7 +36,15 @@ import type { ServiceDeps } from './contracts.js';
 import { assertEpicPlanningReady } from './epic-planning.js';
 import { assertKnockOnsReady, assertNoCrossEpicTicketLinks } from './readiness.js';
 import { newId } from './ids.js';
-import { activeLead, callerName, ms, requireItem, type ItemRow } from './model.js';
+import {
+  activeLead,
+  assertCallerRun,
+  callerName,
+  leaseExpired,
+  ms,
+  requireItem,
+  type ItemRow,
+} from './model.js';
 import { hasDeclared } from './shared-changes.js';
 import { clearShaping, needsShapingOf } from './shaping.js';
 import { readySnapshot } from './ready-acceptance.js';
@@ -168,11 +176,7 @@ export function editGaps(
   }
   if (append) {
     const lead = activeLead(w.db, item.id);
-    const actorRun =
-      w.actor.run_id &&
-      (w.db.sqlite
-        .prepare('SELECT item_id, parent_run_id FROM runs WHERE id = ?')
-        .get(w.actor.run_id) as { item_id: string; parent_run_id: string | null } | undefined);
+    const actorRun = assertCallerRun(w.db, w.actor, w.now);
     if (
       !lead ||
       !actorRun ||
@@ -182,6 +186,12 @@ export function editGaps(
       throw new ToolError(
         'forbidden',
         `Only ${item.id}'s lead or its child run can append a known gap.`,
+      );
+    }
+    if (leaseExpired(lead, w.now)) {
+      throw new ToolError(
+        'conflict',
+        `${item.id}'s lead lease has expired; claim the lead again before appending a known gap.`,
       );
     }
     const fresh = input[current.length]!;

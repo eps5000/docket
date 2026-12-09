@@ -238,6 +238,59 @@ describe('known gaps over MCP (decision 58)', () => {
         }
       ).known_gaps.gaps[0]?.added_by,
     ).toContain('review-worker');
+
+    sql().prepare("UPDATE runs SET state = 'finished' WHERE id = ?").run(child);
+    expectToolError(
+      await h.call(
+        'update_item',
+        {
+          id,
+          expected_version: version(id),
+          known_gaps: [
+            { gap: 'Review risk' },
+            { gap: 'Ended child gap', reason: 'Child ended', settlement_plan: 'Reclaim' },
+          ],
+          run_id: child,
+        },
+        h.b,
+      ),
+      'conflict',
+    );
+  });
+
+  it('refuses an append by a child whose parent lead lease has expired', async () => {
+    const id = await create('Bug');
+    const lead = expectOk(await h.call('claim_lead', { id, agent_label: 'lead' })).structured
+      .run_id as string;
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(id);
+    const child = expectOk(
+      await h.call('start_run', { id, parent_run_id: lead, agent_label: 'child' }, h.b),
+    ).structured.run_id as string;
+    sql()
+      .prepare("UPDATE runs SET lease_expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?")
+      .run(lead);
+    expectToolError(
+      await h.call(
+        'update_item',
+        {
+          id,
+          expected_version: version(id),
+          known_gaps: [{ gap: 'Late risk', reason: 'Lead expired', settlement_plan: 'Reclaim' }],
+          run_id: child,
+        },
+        h.b,
+      ),
+      'conflict',
+    );
+    expectToolError(
+      await h.call('update_item', {
+        id,
+        expected_version: version(id),
+        known_gaps: [{ gap: 'Lead risk', reason: 'Lead expired', settlement_plan: 'Reclaim' }],
+        run_id: lead,
+      }),
+      'conflict',
+    );
   });
 
   it('set_status ready with open gaps asks the owner once; approval moves it; the implementer reads them', async () => {
