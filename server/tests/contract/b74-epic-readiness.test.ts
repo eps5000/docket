@@ -47,6 +47,34 @@ beforeEach(async () => {
 afterEach(() => h.close());
 
 describe('known gaps over MCP (decision 58)', () => {
+  it('appends two known gaps in one update_item call', async () => {
+    const id = await create('Bug');
+    const run_id = expectOk(await h.call('claim_lead', { id, agent_label: 'bug-fixer' })).structured
+      .run_id as string;
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(id);
+    const appended = [
+      { gap: 'First late risk', reason: 'Review found it', settlement_plan: 'Resolve before Done' },
+      { gap: 'Second late risk', reason: 'Audit found it', settlement_plan: 'Resolve before Done' },
+    ];
+
+    expectOk(
+      await h.call('update_item', {
+        id,
+        expected_version: version(id),
+        known_gaps: appended,
+        run_id,
+      }),
+    );
+    const item = expectOk(await h.call('get_item', { id, fields: ['known_gaps'] })).structured
+      .item as { known_gaps: { gaps: Record<string, unknown>[]; open: number; approved: unknown } };
+    expect(item.known_gaps.open).toBe(2);
+    expect(item.known_gaps.approved).toBeNull();
+    for (const [index, gap] of item.known_gaps.gaps.entries()) {
+      expect(gap).toMatchObject({ ...appended[index], settled: null, approved: null });
+      expect(gap.added_by).toContain('bug-fixer');
+    }
+  });
+
   it('appends a review-found gap to an in-progress Bug and records the append in activity', async () => {
     const id = await create('Bug');
     const original = {
