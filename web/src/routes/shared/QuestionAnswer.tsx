@@ -1,5 +1,11 @@
 import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { QUESTION_FORM, TEXT_LIMITS, type QuestionForm } from '@docket/shared';
+import {
+  grantProposalFields,
+  QUESTION_FORM,
+  TEXT_LIMITS,
+  type GrantProposalFields,
+  type QuestionForm,
+} from '@docket/shared';
 import { Button, Dialog, DialogCancel } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { showToast } from '../../lib/undo';
@@ -45,6 +51,7 @@ export function QuestionAnswer({
     note: '',
     other: '',
   }));
+  const [grant, setGrant] = useState<GrantProposalFields | undefined>(form.proposed_grant?.grant);
   return (
     <>
       <Button size="sm" variant="primary" aria-label={buttonLabel} onClick={() => setOpen(true)}>
@@ -58,6 +65,8 @@ export function QuestionAnswer({
           form={form}
           draft={draft}
           onDraft={setDraft}
+          grant={grant}
+          onGrant={setGrant}
           onClose={() => setOpen(false)}
         />
       )}
@@ -101,6 +110,8 @@ function QuestionDialog({
   form,
   draft,
   onDraft,
+  grant,
+  onGrant,
   onClose,
 }: {
   itemId: string;
@@ -109,6 +120,8 @@ function QuestionDialog({
   form: QuestionForm;
   draft: Draft;
   onDraft: (d: Draft) => void;
+  grant: GrantProposalFields | undefined;
+  onGrant: (grant: GrantProposalFields) => void;
   onClose: () => void;
 }) {
   const formId = useId();
@@ -120,6 +133,7 @@ function QuestionDialog({
   const [busy, setBusy] = useState(false);
   const steer = useSteer(itemId);
   const isOther = draft.picked === OTHER;
+  const approving = !!form.proposed_grant && draft.picked === form.proposed_grant.approve_option;
 
   const send = async () => {
     if (busy) return;
@@ -130,12 +144,17 @@ function QuestionDialog({
       return;
     }
     const note = draft.note.trim();
+    if (approving && !grantProposalFields.safeParse(grant).success) {
+      showToast('Review the grant fields and enter valid exact values before approving.');
+      return;
+    }
     const body = isOther
       ? { question_id: questionId, text: other }
       : {
           question_id: questionId,
           option: draft.picked as string,
           ...(note ? { note } : {}),
+          ...(approving && grant ? { grant } : {}),
         };
     setBusy(true);
     const res = await steer(
@@ -290,6 +309,10 @@ function QuestionDialog({
           </label>
         </fieldset>
 
+        {approving && grant && (
+          <GrantAnswerEditor grant={grant} onChange={onGrant} onKeyDown={sendOnCtrlEnter} />
+        )}
+
         {isOther ? (
           <>
             <label className="f" htmlFor={otherId}>
@@ -329,5 +352,201 @@ function QuestionDialog({
         )}
       </form>
     </Dialog>
+  );
+}
+
+const splitLines = (value: string) =>
+  value
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+const redLineText = (grant: GrantProposalFields) =>
+  grant.red_lines
+    .map((line) => {
+      const parts = [line.operation, line.target ?? '', line.environment ?? ''];
+      while (parts.at(-1) === '') parts.pop();
+      return parts.join(' | ');
+    })
+    .join('\n');
+
+/** The proposal is visible and editable before the same answer confirms it. */
+function GrantAnswerEditor({
+  grant,
+  onChange,
+  onKeyDown,
+}: {
+  grant: GrantProposalFields;
+  onChange: (grant: GrantProposalFields) => void;
+  onKeyDown: (event: KeyboardEvent) => void;
+}) {
+  const update = (patch: Partial<GrantProposalFields>) => onChange({ ...grant, ...patch });
+  return (
+    <fieldset className="q-grant-fields" onKeyDown={onKeyDown}>
+      <legend className="q-head">Typed grant to confirm with this answer</legend>
+      <p className="q-text">
+        Review every field. Your answer confirms this grant with your provenance. Action-time checks
+        still apply.
+      </p>
+      <div className="q-grant-grid">
+        <label>
+          Project
+          <input
+            className="input"
+            value={grant.project}
+            onChange={(e) => update({ project: e.target.value })}
+            required
+          />
+        </label>
+        <label>
+          Scope
+          <select
+            className="input"
+            value={grant.scope.kind}
+            onChange={(e) =>
+              update({
+                scope: {
+                  kind: e.target.value as GrantProposalFields['scope']['kind'],
+                  id: e.target.value === 'project' ? null : grant.scope.id,
+                },
+              })
+            }
+          >
+            <option value="item">Item</option>
+            <option value="epic">Epic</option>
+            <option value="project">Project</option>
+          </select>
+        </label>
+        {grant.scope.kind !== 'project' && (
+          <label>
+            Scope ID
+            <input
+              className="input"
+              value={grant.scope.id ?? ''}
+              onChange={(e) => update({ scope: { ...grant.scope, id: e.target.value } })}
+              required
+            />
+          </label>
+        )}
+        <label>
+          Exact operation
+          <input
+            className="input"
+            value={grant.operation}
+            onChange={(e) => update({ operation: e.target.value })}
+            required
+          />
+        </label>
+        <label>
+          Exact target
+          <input
+            className="input"
+            value={grant.target}
+            onChange={(e) => update({ target: e.target.value })}
+            required
+          />
+        </label>
+        <label>
+          Environment
+          <input
+            className="input"
+            value={grant.environment}
+            onChange={(e) => update({ environment: e.target.value })}
+            required
+          />
+        </label>
+        <label>
+          Role
+          <input
+            className="input"
+            value={grant.role}
+            onChange={(e) => update({ role: e.target.value })}
+            required
+          />
+        </label>
+        <label>
+          Use limit
+          <input
+            className="input"
+            type="number"
+            min={1}
+            max={100}
+            value={grant.max_uses}
+            onChange={(e) => update({ max_uses: Number(e.target.value) })}
+            required
+          />
+        </label>
+        <label>
+          Expires (ISO date and time)
+          <input
+            className="input"
+            value={grant.expires_at}
+            onChange={(e) => update({ expires_at: e.target.value })}
+            required
+          />
+        </label>
+        <label className="q-grant-wide">
+          Required outcome
+          <textarea
+            className="input"
+            value={grant.required_outcome}
+            onChange={(e) => update({ required_outcome: e.target.value })}
+            required
+          />
+        </label>
+        <label className="q-grant-wide">
+          Descendant item IDs (one per line)
+          <textarea
+            className="input"
+            defaultValue={grant.descendants.join('\n')}
+            onChange={(e) => update({ descendants: splitLines(e.target.value) })}
+          />
+        </label>
+        <label className="q-grant-wide">
+          Red lines (one per line: operation | target | environment)
+          <textarea
+            className="input"
+            defaultValue={redLineText(grant)}
+            onChange={(e) =>
+              update({
+                red_lines: splitLines(e.target.value).map((line) => {
+                  const [operation, target, environment] = line
+                    .split('|')
+                    .map((part) => part.trim());
+                  return {
+                    operation: operation ?? '',
+                    ...(target ? { target } : {}),
+                    ...(environment ? { environment } : {}),
+                  };
+                }),
+              })
+            }
+          />
+        </label>
+        <label className="q-grant-wide">
+          Delegated routine choices (one per line)
+          <textarea
+            className="input"
+            defaultValue={grant.delegated_choices.join('\n')}
+            onChange={(e) => update({ delegated_choices: splitLines(e.target.value) })}
+          />
+        </label>
+        <label className="q-grant-wide">
+          Owner-only choices (one per line)
+          <textarea
+            className="input"
+            defaultValue={grant.owner_only_choices.join('\n')}
+            onChange={(e) => update({ owner_only_choices: splitLines(e.target.value) })}
+          />
+        </label>
+        <label className="q-grant-wide">
+          Supersedes grant ID (optional)
+          <input
+            className="input"
+            value={grant.supersedes_id ?? ''}
+            onChange={(e) => update({ supersedes_id: e.target.value || null })}
+          />
+        </label>
+      </div>
+    </fieldset>
   );
 }

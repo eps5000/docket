@@ -15,7 +15,7 @@ const proposedGrant = (expires_at: string) => ({
   operation: 'apply_migration',
   target: 'shared-dev:gf-354',
   environment: 'dev',
-  role: 'implementer',
+  role: 'agent',
   required_outcome: 'Apply the reviewed GF-354 migration once on shared Dev.',
   red_lines: [{ operation: 'drop_database' }],
   delegated_choices: [],
@@ -24,7 +24,12 @@ const proposedGrant = (expires_at: string) => ({
   expires_at,
 });
 
-async function ask(proposed: ReturnType<typeof proposedGrant>, gapKind: 'action' | 'non_action' = 'action') {
+async function ask(
+  proposed: ReturnType<typeof proposedGrant>,
+  gapKind: 'action' | 'non_action' = 'action',
+  gapTarget = proposed.target,
+  proposedGrantOverride?: unknown,
+) {
   const run_id = expectOk(
     await h!.call('claim_lead', { id: 'RCP-17', agent_label: 'gf354-implementer' }),
   ).structured.run_id as string;
@@ -53,7 +58,7 @@ async function ask(proposed: ReturnType<typeof proposedGrant>, gapKind: 'action'
         ? {
             kind: 'action',
             operation: proposed.operation,
-            target: proposed.target,
+            target: gapTarget,
             environment: proposed.environment,
             role: proposed.role,
             uncovered_field: 'exact_grant',
@@ -64,12 +69,19 @@ async function ask(proposed: ReturnType<typeof proposedGrant>, gapKind: 'action'
             choice: 'Dev timing',
             boundary: 'Planning choice only',
           },
-    proposed_grant: { approve_option: 'Approve one Dev apply', grant: proposed },
+    proposed_grant: proposedGrantOverride ?? {
+      approve_option: 'Approve one Dev apply',
+      grant: proposed,
+    },
   });
   return { run_id, result };
 }
 
-async function answer(question_id: string, option: string, grant?: ReturnType<typeof proposedGrant>) {
+async function answer(
+  question_id: string,
+  option: string,
+  grant?: ReturnType<typeof proposedGrant>,
+) {
   return h!.server.request('/api/items/RCP-17/answer', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -80,7 +92,9 @@ async function answer(question_id: string, option: string, grant?: ReturnType<ty
 describe('DKT-334 one-answer typed grant', () => {
   it('GF-354 regression: creates owner-sourced grant from an edited answer and admits one exact reserve', async () => {
     h = await startHarness();
-    const proposal = proposedGrant(new Date(h.server.clock.now().getTime() + 3_600_000).toISOString());
+    const proposal = proposedGrant(
+      new Date(h.server.clock.now().getTime() + 3_600_000).toISOString(),
+    );
     const { run_id, result } = await ask(proposal);
     const question_id = expectOk(result).structured.question_id as string;
     const edited = { ...proposal, target: 'shared-dev:gf-354-reviewed' };
@@ -95,6 +109,13 @@ describe('DKT-334 one-answer typed grant', () => {
       source_kind: 'answer',
       source_ref: question_id,
     });
+    const source = h.server.runtime.db.sqlite
+      .prepare(
+        'SELECT actor_kind, type FROM events WHERE seq = (SELECT source_event_seq FROM owner_grants WHERE id = ?)',
+      )
+      .get(grants[0]!.id) as { actor_kind: string; type: string };
+    expect(source).toEqual({ actor_kind: 'owner', type: 'question.answered' });
+    expectOk(await h.call('get_item', { id: 'RCP-17', run_id }));
     const reserve = await h.call('reserve_grant_action', {
       item_id: 'RCP-17',
       run_id,
@@ -121,30 +142,111 @@ describe('DKT-334 one-answer typed grant', () => {
 
   it('does not create authority when the owner chooses Do not apply', async () => {
     h = await startHarness();
-    const proposal = proposedGrant(new Date(h.server.clock.now().getTime() + 3_600_000).toISOString());
+    const proposal = proposedGrant(
+      new Date(h.server.clock.now().getTime() + 3_600_000).toISOString(),
+    );
     const { result } = await ask(proposal);
     const question_id = expectOk(result).structured.question_id as string;
     const response = await answer(question_id, 'Do not apply');
     expect(response.status).toBe(200);
-    expect((expectOk(await h.call('list_grants', { item_id: 'RCP-17' })).structured.grants as unknown[])).toEqual([]);
+    expect(
+      expectOk(await h.call('list_grants', { item_id: 'RCP-17' })).structured.grants as unknown[],
+    ).toEqual([]);
   });
 
   it('rejects a grant attached to the refusal and leaves the question unanswered', async () => {
     h = await startHarness();
-    const proposal = proposedGrant(new Date(h.server.clock.now().getTime() + 3_600_000).toISOString());
+    const proposal = proposedGrant(
+      new Date(h.server.clock.now().getTime() + 3_600_000).toISOString(),
+    );
     const { result } = await ask(proposal);
     const question_id = expectOk(result).structured.question_id as string;
     const response = await answer(question_id, 'Do not apply', proposal);
     expect(response.status).toBe(400);
-    const row = h.server.runtime.db.sqlite.prepare('SELECT answered_at FROM questions WHERE id = ?').get(question_id) as { answered_at: string | null };
+    const row = h.server.runtime.db.sqlite
+      .prepare('SELECT answered_at FROM questions WHERE id = ?')
+      .get(question_id) as { answered_at: string | null };
     expect(row.answered_at).toBeNull();
-    expect((expectOk(await h.call('list_grants', { item_id: 'RCP-17' })).structured.grants as unknown[])).toEqual([]);
+    expect(
+      expectOk(await h.call('list_grants', { item_id: 'RCP-17' })).structured.grants as unknown[],
+    ).toEqual([]);
+  });
+
+  it('requires the typed grant with approval and refuses free-text authority', async () => {
+    h = await startHarness();
+    const proposal = proposedGrant(
+      new Date(h.server.clock.now().getTime() + 3_600_000).toISOString(),
+    );
+    const { result } = await ask(proposal);
+    const question_id = expectOk(result).structured.question_id as string;
+    expect((await answer(question_id, 'Approve one Dev apply')).status).toBe(400);
+    const freeText = await h.server.request('/api/items/RCP-17/answer', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ question_id, text: 'I approve.', grant: proposal }),
+    });
+    expect(freeText.status).toBe(400);
+    const row = h.server.runtime.db.sqlite
+      .prepare('SELECT answered_at FROM questions WHERE id = ?')
+      .get(question_id) as { answered_at: string | null };
+    expect(row.answered_at).toBeNull();
+    expect(
+      expectOk(await h.call('list_grants', { item_id: 'RCP-17' })).structured.grants as unknown[],
+    ).toEqual([]);
+  });
+
+  it('rolls back the answer when an edited grant fails existing expiry checks', async () => {
+    h = await startHarness();
+    const proposal = proposedGrant(
+      new Date(h.server.clock.now().getTime() + 3_600_000).toISOString(),
+    );
+    const { result } = await ask(proposal);
+    const question_id = expectOk(result).structured.question_id as string;
+    const expired = {
+      ...proposal,
+      expires_at: new Date(h.server.clock.now().getTime() - 1000).toISOString(),
+    };
+    expect((await answer(question_id, 'Approve one Dev apply', expired)).status).toBe(400);
+    const row = h.server.runtime.db.sqlite
+      .prepare('SELECT answered_at FROM questions WHERE id = ?')
+      .get(question_id) as { answered_at: string | null };
+    expect(row.answered_at).toBeNull();
+    expect(
+      expectOk(await h.call('list_grants', { item_id: 'RCP-17' })).structured.grants as unknown[],
+    ).toEqual([]);
+    expect((await answer(question_id, 'Approve one Dev apply', proposal)).status).toBe(200);
+  });
+
+  it('rejects an action proposal whose grant does not match the asked boundary', async () => {
+    h = await startHarness();
+    const proposal = proposedGrant(
+      new Date(h.server.clock.now().getTime() + 3_600_000).toISOString(),
+    );
+    const { result } = await ask(proposal, 'action', 'other-target');
+    expectToolError(result, 'validation');
   });
 
   it('rejects a proposed grant on a non-action question', async () => {
     h = await startHarness();
-    const proposal = proposedGrant(new Date(h.server.clock.now().getTime() + 3_600_000).toISOString());
+    const proposal = proposedGrant(
+      new Date(h.server.clock.now().getTime() + 3_600_000).toISOString(),
+    );
     const { result } = await ask(proposal, 'non_action');
     expectToolError(result, 'validation');
+  });
+
+  it('strictly validates a compact tools/list proposal before storing the question', async () => {
+    h = await startHarness();
+    const proposal = proposedGrant(
+      new Date(h.server.clock.now().getTime() + 3_600_000).toISOString(),
+    );
+    const { result } = await ask(proposal, 'action', proposal.target, {
+      approve_option: 'Approve one Dev apply',
+    });
+    expectToolError(result, 'validation');
+    const questions = h.server.runtime.db.sqlite
+      .prepare('SELECT id FROM questions WHERE item_id = ?')
+      .all('RCP-17');
+    expect(questions).toEqual([]);
   });
 });

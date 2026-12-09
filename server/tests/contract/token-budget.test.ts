@@ -105,6 +105,10 @@ export const BEFORE_TEXT = 12_990;
  */
 /** DKT-246 adds the optional Planning substatus to bounded reads: 17,020 → 17,030
  * structured (+10), text-only 12,708 → 12,708 (+0). Keep the eight-token margin. */
+/** DKT-334: a bounded proposed_grant input and shorter ask_owner copy move the
+ * tools/list catalogs from 12,613 → 12,628 text-only and 17,013 → 17,028
+ * structured (+15 each), measured against current main. Both existing caps
+ * still hold; the complete proposal is validated by the server. */
 const STRUCTURED_BUDGET = 17_038;
 const TEXT_BUDGET = 12_719;
 /** DKT-328: owner-only set_status override and its event type add 13 tokens to

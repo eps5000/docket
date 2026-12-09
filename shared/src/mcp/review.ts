@@ -269,6 +269,8 @@ export const askOwnerInput = mutationInput({
   recommendation_reason: text(QUESTION_FORM.recommendation_reason),
   details: text(QUESTION_FORM.details).optional(),
   gap: ownerGapSchema,
+  /** Full shape is checked by the service; keep the tools/list definition bounded. */
+  proposed_grant: z.any().optional(),
   form: planningFormInputSchema.optional(),
   mid_epic_cause: z.enum(['planning_gap', 'execution_miss']).optional(),
 }).superRefine(checkQuestionForm);

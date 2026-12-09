@@ -85,6 +85,70 @@ const open = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('the answer dialog', () => {
+  it('shows an editable typed grant on approval and sends the edited fields with the one answer', async () => {
+    const grant = {
+      project: 'RCP',
+      scope: { kind: 'item' as const, id: 'RCP-17' },
+      descendants: [],
+      operation: 'apply_migration',
+      target: 'shared-dev:gf-354',
+      environment: 'dev',
+      role: 'implementer',
+      required_outcome: 'Apply one reviewed migration.',
+      red_lines: [],
+      delegated_choices: [],
+      owner_only_choices: ['rollback_migration'],
+      max_uses: 1,
+      expires_at: '2026-12-10T12:00:00.000Z',
+    };
+    const user = setup({
+      ...form,
+      options: [
+        {
+          label: 'Approve one Dev apply',
+          description: 'Approve.',
+          consequences: 'One use.',
+          recommended: true,
+        },
+        { label: 'Do not apply', description: 'Decline.', consequences: 'No grant.' },
+      ],
+      gap: {
+        kind: 'action',
+        operation: grant.operation,
+        target: grant.target,
+        environment: grant.environment,
+        role: grant.role,
+        uncovered_field: 'exact_grant',
+      },
+      proposed_grant: { approve_option: 'Approve one Dev apply', grant },
+    });
+    const dialog = within(await open(user));
+    const target = dialog.getByRole<HTMLInputElement>('textbox', { name: 'Exact target' });
+    expect(target.value).toBe(grant.target);
+    await user.clear(target);
+    await user.type(target, 'shared-dev:gf-354-reviewed');
+    await user.type(
+      dialog.getByRole('textbox', { name: /Red lines/ }),
+      'drop_database | | dev{Enter}delete_volume',
+    );
+    await user.click(dialog.getByRole('button', { name: 'Send answer' }));
+    await waitFor(() =>
+      expect(bodies).toEqual([
+        {
+          question_id: 'q_1',
+          option: 'Approve one Dev apply',
+          grant: {
+            ...grant,
+            target: 'shared-dev:gf-354-reviewed',
+            red_lines: [
+            { operation: 'drop_database', environment: 'dev' },
+              { operation: 'delete_volume' },
+            ],
+          },
+        },
+      ]),
+    );
+  });
   it('shows the re-approval changed lines and links both full versions', async () => {
     const user = setup({
       ...form,
