@@ -28,6 +28,7 @@
  */
 import { createHash } from 'node:crypto';
 import {
+  GRANT_ROLE_MESSAGE,
   ToolError,
   findInternalRef,
   formatChoice,
@@ -606,7 +607,9 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       if (parsedProposal && !parsedProposal.success) {
         throw new ToolError(
           'validation',
-          'The proposed typed grant has invalid or missing fields.',
+          parsedProposal.error.issues.some((issue) => issue.path.join('.') === 'grant.role')
+            ? GRANT_ROLE_MESSAGE
+            : 'The proposed typed grant has invalid or missing fields.',
         );
       }
       const proposedGrant = parsedProposal?.data;

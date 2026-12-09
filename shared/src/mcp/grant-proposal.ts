@@ -2,6 +2,9 @@
 import { z } from 'zod';
 import { objectId, projectKey, text } from './common.js';
 
+export const GRANT_ROLE = 'agent';
+export const GRANT_ROLE_MESSAGE = `Grant role must be ${GRANT_ROLE}.`;
+
 const exact = z
   .string()
   .trim()
@@ -16,7 +19,7 @@ export const grantProposalFields = z.strictObject({
   operation: exact,
   target: exact,
   environment: exact,
-  role: exact,
+  role: exact.refine((role): boolean => role === GRANT_ROLE, GRANT_ROLE_MESSAGE),
   required_outcome: text(2000),
   red_lines: z
     .array(
