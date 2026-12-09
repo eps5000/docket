@@ -79,6 +79,40 @@ async function bug(epic: string) {
 }
 
 describe('DKT-327 Review Bug build', () => {
+  it('keeps a Planning epic in Planning when a ticket joins or leaves it', async () => {
+    const epic = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'Planning epic awaiting its owner',
+          status: 'planning',
+          outcome_md: 'Deliver the planned work.',
+          acceptance: ['The work is verified.'],
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const ticket = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Implementation',
+          title: 'Existing standalone work',
+          status: 'planning',
+          outcome_md: 'Deliver the existing work.',
+          acceptance: ['The work is verified.'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    expectOk(await h.call('update_item', { id: ticket, expected_version: version(ticket), epic }));
+    expect(status(epic)).toBe('planning');
+    expectOk(
+      await h.call('update_item', { id: ticket, expected_version: version(ticket), epic: null }),
+    );
+    expect(status(epic)).toBe('planning');
+  });
+
   it('lets an agent-filed Review bug reach claimable while holding epic Done', async () => {
     const epic = await epicInReview();
     const finding = await bug(epic);
