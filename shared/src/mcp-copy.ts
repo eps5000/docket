@@ -54,7 +54,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   create_item:
     'Create an Inbox or Planning item. Pass outcome_md, acceptance and shared or it Needs shaping. split_from uses 1-based acceptance positions. A late epic ticket lands in Inbox.',
   update_item:
-    'Edit with expected_version. known_gaps: append one in progress/review with reason and settlement_plan; earlier gaps only settle. Other fields patch.',
+    'Edit with expected_version. known_gaps: append in progress/review with reason and settlement_plan; earlier gaps only settle. Other fields patch.',
   set_status:
     'Move an item through its gates. For done, pass changed_files and branch; for owner review, use submit_packet. Details: docket-worker status-moves.',
   link_items:

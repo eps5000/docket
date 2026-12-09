@@ -1050,7 +1050,7 @@
   },
   {
     "name": "update_item",
-    "description": "Edit with expected_version. known_gaps: append one in progress/review with reason and settlement_plan; earlier gaps only settle. Other fields patch.",
+    "description": "Edit with expected_version. known_gaps: append in progress/review with reason and settlement_plan; earlier gaps only settle. Other fields patch.",
     "inputSchema": {
       "type": "object",
       "properties": {

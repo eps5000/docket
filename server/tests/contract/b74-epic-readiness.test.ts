@@ -54,8 +54,28 @@ describe('known gaps over MCP (decision 58)', () => {
     sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(id);
     const appended = [
       { gap: 'First late risk', reason: 'Review found it', settlement_plan: 'Resolve before Done' },
-      { gap: 'Second late risk', reason: 'Audit found it', settlement_plan: 'Resolve before Done' },
+      {
+        gap: 'no automated test: timeout unavailable; process fix: capture timeout fixture',
+        reason: 'Audit found an untested path',
+        settlement_plan: 'Capture a timeout fixture before Done',
+      },
     ];
+
+    const invalid = expectToolError(
+      await h.call('update_item', {
+        id,
+        expected_version: version(id),
+        known_gaps: [appended[0], { gap: appended[1]!.gap, reason: appended[1]!.reason }],
+        run_id,
+      }),
+      'validation',
+    );
+    expect(invalid.message).toContain(
+      'Appended known gap 2 needs a nonblank reason and settlement_plan',
+    );
+    expect(sql().prepare('SELECT known_gaps FROM items WHERE id = ?').get(id)).toMatchObject({
+      known_gaps: null,
+    });
 
     expectOk(
       await h.call('update_item', {
@@ -69,6 +89,7 @@ describe('known gaps over MCP (decision 58)', () => {
       .item as { known_gaps: { gaps: Record<string, unknown>[]; open: number; approved: unknown } };
     expect(item.known_gaps.open).toBe(2);
     expect(item.known_gaps.approved).toBeNull();
+    expect(bugRegressionOf(h.server.runtime.db, id).ready).toBe(false);
     for (const [index, gap] of item.known_gaps.gaps.entries()) {
       expect(gap).toMatchObject({ ...appended[index], settled: null, approved: null });
       expect(gap.added_by).toContain('bug-fixer');
