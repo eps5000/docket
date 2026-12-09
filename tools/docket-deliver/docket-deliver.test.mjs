@@ -189,6 +189,66 @@ test('genuinely ambiguous open batches surface ambiguous_batch', async () => {
   assert.equal(outcome.reason, 'ambiguous_batch');
 });
 
+test('deliberate delivery errors surface their code and safe message', async () => {
+  for (const code of [
+    'checks_not_bounded',
+    'comments_not_bounded',
+    'invalid_merge_time',
+    'executable_missing',
+  ]) {
+    const { port } = fake({
+      remote: async () => A,
+      batch: async () => {
+        throw new Error(code);
+      },
+    });
+    const outcome = await advance(request, port, { queued: true });
+    assert.equal(outcome.reason, code);
+    assert.deepEqual(outcome.evidence, { message: code });
+  }
+  const unknown = fake({
+    remote: async () => A,
+    batch: async () => {
+      throw new Error('sensitive host detail');
+    },
+  });
+  const outcome = await advance(request, unknown.port, { queued: true });
+  assert.equal(outcome.reason, 'host_read_or_write_failed');
+  assert.deepEqual(outcome.evidence, {});
+});
+
+test('requeue window ignores a closed batch from before this round', async () => {
+  const queuedAt = '2026-12-09T21:00:00Z';
+  const prior = {
+    number: 706,
+    title: 'merge queue: checking #42 on main (aaaaaaa)',
+    author: { login: 'app/mergify' },
+    headRefName: 'mergify/merge-queue/old',
+    headRefOid: B,
+    baseRefName: 'main',
+    state: 'CLOSED',
+    createdAt: '2026-12-09T20:00:00Z',
+  };
+  const candidates = [prior];
+  const { port } = fake({
+    remote: async () => A,
+    batch: async (since) => selectBatch(candidates, 42, since),
+  });
+  const ledger = { queued: true, queuedAt };
+  assert.equal((await advance(request, port, ledger)).reason, 'awaiting_batch');
+  assert.equal(ledger.batchNumber, undefined);
+  candidates.push({
+    ...prior,
+    number: 708,
+    headRefName: 'mergify/merge-queue/retry',
+    headRefOid: C,
+    state: 'OPEN',
+    createdAt: '2026-12-09T21:02:00Z',
+  });
+  assert.equal((await advance(request, port, ledger)).reason, 'awaiting_merge');
+  assert.equal(ledger.batchNumber, 708);
+});
+
 test('one push, replay, queue, exact batch suite and resulting main', async () => {
   let remote = null;
   let comment = false;
