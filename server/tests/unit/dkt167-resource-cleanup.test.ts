@@ -1609,6 +1609,44 @@ describe('finished resource cleanup', () => {
     expect(fake).toHaveBeenCalledTimes(51);
   });
 
+  it('holds an absurd reported worker total before paging', async () => {
+    const f = fixture();
+    f.setRemoved();
+    const target = { ...f.target, dispatch_id: undefined, repo_path: '' };
+    const fake = vi.fn(async () =>
+      JSON.stringify({
+        ok: true,
+        result: {
+          workers: Array.from({ length: 100 }, (_, index) => ({ dispatchId: `ctx_${index}` })),
+          scope: { source: 'all' },
+          warnings:
+            'Showing 100 of 1000000 Dispatches, newest first; more are on later pages. Follow page.nextCursor with --cursor.',
+          nextCursor: 'next',
+        },
+      }),
+    );
+    const result = await collect(
+      {
+        settings: { targets: [target] },
+        state: {},
+        signal: new AbortController().signal,
+      },
+      {
+        root: f.root,
+        makePorts: (signal: AbortSignal) => ({
+          ...f.ports,
+          current: async () => target,
+          workers: hostPorts('orca', signal, fake, 'git').workers,
+        }),
+      },
+    );
+    expect(result.records[0]).toMatchObject({
+      state: 'triage',
+      reason: 'legacy_worker_inventory_unknown',
+    });
+    expect(fake).toHaveBeenCalledTimes(1);
+  });
+
   it('releases the exact settled worker and removes a clean merged worktree', async () => {
     const f = fixture();
     f.worker.worker.residualResources = [

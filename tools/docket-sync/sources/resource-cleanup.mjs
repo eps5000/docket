@@ -25,6 +25,9 @@ const ORCA_COMMAND_TIMEOUT_MS = 15_000;
 // The observed 37-page host inventory takes 28-40 s. Four seconds per page
 // gives it a separate 148 s budget, below the source's 3-minute cadence.
 const WORKER_INVENTORY_PAGE_BUDGET_MS = 4_000;
+// Above 50,000 reported Dispatches, hold rather than spend over 33 minutes
+// or keep an unbounded inventory in memory. Never infer absence from a prefix.
+const WORKER_INVENTORY_MAX_PAGES = 500;
 const RUN = /^run_[A-Za-z0-9_-]{1,96}$/;
 const DISPATCH = /^ctx_[A-Za-z0-9_-]{1,96}$/;
 const SHA = /^[0-9a-f]{40}$/i;
@@ -402,7 +405,12 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
           const total = Number(totals[0][1]);
           expectedPages = Math.ceil(total / 100);
           const budget = expectedPages * WORKER_INVENTORY_PAGE_BUDGET_MS;
-          if (!Number.isSafeInteger(total) || expectedPages < 2 || budget > 2_147_483_647)
+          if (
+            !Number.isSafeInteger(total) ||
+            expectedPages < 2 ||
+            expectedPages > WORKER_INVENTORY_MAX_PAGES ||
+            budget > 2_147_483_647
+          )
             throw new Error('worker_inventory_overflow');
           inventorySignal = AbortSignal.any([signal, AbortSignal.timeout(budget)].filter(Boolean));
         }
