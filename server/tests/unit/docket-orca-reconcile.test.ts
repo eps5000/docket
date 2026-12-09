@@ -171,6 +171,29 @@ function fixture(
 }
 
 describe('one-dispatch Orca-side cleanup', () => {
+  it('admits an exact target in a complete inventory larger than 80', async () => {
+    const f = fixture();
+    const source = f.ports.docketSource;
+    f.ports.docketSource = async () => {
+      const result = await source();
+      return {
+        settings: {
+          targets: [
+            ...Array.from({ length: 119 }, (_, index) => ({
+              run_id: `run_other_${index}`,
+              dispatch_id: `ctx_other_${index}`,
+              path: `${path}_${index}`,
+              main_branch: 'main',
+            })),
+            ...result.settings.targets,
+          ],
+          more: false,
+        },
+      };
+    };
+    expect(await f.run()).toMatchObject({ status: 'ready', action: 'release' });
+  });
+
   it('inspects without action and releases only the exact settled agent when executed', async () => {
     const f = fixture();
     expect(await f.run()).toMatchObject({ status: 'ready', action: 'release' });

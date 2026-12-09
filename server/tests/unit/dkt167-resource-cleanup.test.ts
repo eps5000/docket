@@ -736,6 +736,83 @@ function fixture() {
 }
 
 describe('finished resource cleanup', () => {
+  it('uses one independent 40-page inventory for absent legacy targets after 20 seconds', async () => {
+    vi.useFakeTimers();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    });
+    try {
+      const f = fixture();
+      f.setRemoved();
+      const targets = [
+        { ...f.target, dispatch_id: undefined, repo_path: '' },
+        { ...f.target, run_id: 'run_other_legacy', dispatch_id: undefined, repo_path: '' },
+      ];
+      const execute = vi.fn(
+        async (_exe: string, args: string[], opts: { signal?: AbortSignal }) => {
+          await new Promise<void>((resolve, reject) => {
+            if (opts.signal?.aborted) return reject(new Error('aborted'));
+            const onAbort = () => {
+              clearTimeout(timer);
+              reject(new Error('aborted'));
+            };
+            opts.signal?.addEventListener('abort', onAbort, { once: true });
+            const timer = setTimeout(() => {
+              opts.signal?.removeEventListener('abort', onAbort);
+              resolve();
+            }, 525);
+          });
+          const cursor = args.indexOf('--cursor');
+          const page = cursor < 0 ? 0 : Number(args[cursor + 1]);
+          return JSON.stringify({
+            ok: true,
+            result: {
+              workers: Array.from({ length: 100 }, (_, index) => ({
+                dispatchId: `ctx_inventory_${page}_${index}`,
+                workspace: `repo::${f.root}/unrelated_${page}_${index}`,
+              })),
+              scope: { source: 'all' },
+              warnings:
+                page < 39
+                  ? 'Showing 100 of 4000 Dispatches, newest first; more are on later pages. Follow page.nextCursor with --cursor.'
+                  : [],
+              nextCursor: page < 39 ? String(page + 1) : null,
+            },
+          });
+        },
+      );
+      const pending = collect(
+        {
+          settings: { targets },
+          state: {},
+          signal: new AbortController().signal,
+          docket: { hostList: async () => ({ rows: [] }) },
+        },
+        {
+          root: f.root,
+          makePorts: (signal: AbortSignal) => ({
+            ...f.ports,
+            current: async (target: (typeof targets)[number]) => target,
+            workers: hostPorts('orca', signal, execute, 'git').workers,
+          }),
+        },
+      );
+      await vi.advanceTimersByTimeAsync(21_100);
+      const result = await pending;
+      expect(execute).toHaveBeenCalledTimes(40);
+      expect(result.records).toHaveLength(2);
+      expect(result.records.map((record: { state: string }) => record.state)).toEqual([
+        'clean',
+        'clean',
+      ]);
+    } finally {
+      timeout.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it('records absence for a settled recorded dispatch without host mutation', async () => {
     const f = fixture();
     rmSync(f.target.path, { recursive: true });
@@ -1478,9 +1555,10 @@ describe('finished resource cleanup', () => {
       JSON.stringify({
         ok: true,
         result: {
-          workers: [],
+          workers: Array.from({ length: 100 }, (_, index) => ({ dispatchId: `ctx_${index}` })),
           scope: { source: 'all' },
-          warnings: [],
+          warnings:
+            'Showing 100 of 300 Dispatches, newest first; more are on later pages. Follow page.nextCursor with --cursor.',
           nextCursor: 'repeat',
         },
       }),
@@ -1506,6 +1584,67 @@ describe('finished resource cleanup', () => {
     );
     expect(await hostPorts('orca', undefined, fake, 'git').workers()).toHaveLength(101);
     expect(fake).toHaveBeenCalledTimes(2);
+  });
+
+  it('scales the complete worker inventory beyond 50 pages', async () => {
+    const fake = vi.fn(async (_exe: string, args: string[]) => {
+      const cursor = args.indexOf('--cursor');
+      const page = cursor < 0 ? 0 : Number(args[cursor + 1]);
+      return JSON.stringify({
+        ok: true,
+        result: {
+          workers: Array.from({ length: 100 }, (_, index) => ({
+            dispatchId: `ctx_page_${page}_${index}`,
+          })),
+          scope: { source: 'all' },
+          warnings:
+            page < 50
+              ? 'Showing 100 of 5100 Dispatches, newest first; more are on later pages. Follow page.nextCursor with --cursor.'
+              : [],
+          nextCursor: page < 50 ? String(page + 1) : null,
+        },
+      });
+    });
+    expect(await hostPorts('orca', undefined, fake, 'git').workers()).toHaveLength(5100);
+    expect(fake).toHaveBeenCalledTimes(51);
+  });
+
+  it('holds an absurd reported worker total before paging', async () => {
+    const f = fixture();
+    f.setRemoved();
+    const target = { ...f.target, dispatch_id: undefined, repo_path: '' };
+    const fake = vi.fn(async () =>
+      JSON.stringify({
+        ok: true,
+        result: {
+          workers: Array.from({ length: 100 }, (_, index) => ({ dispatchId: `ctx_${index}` })),
+          scope: { source: 'all' },
+          warnings:
+            'Showing 100 of 1000000 Dispatches, newest first; more are on later pages. Follow page.nextCursor with --cursor.',
+          nextCursor: 'next',
+        },
+      }),
+    );
+    const result = await collect(
+      {
+        settings: { targets: [target] },
+        state: {},
+        signal: new AbortController().signal,
+      },
+      {
+        root: f.root,
+        makePorts: (signal: AbortSignal) => ({
+          ...f.ports,
+          current: async () => target,
+          workers: hostPorts('orca', signal, fake, 'git').workers,
+        }),
+      },
+    );
+    expect(result.records[0]).toMatchObject({
+      state: 'triage',
+      reason: 'legacy_worker_inventory_unknown',
+    });
+    expect(fake).toHaveBeenCalledTimes(1);
   });
 
   it('releases the exact settled worker and removes a clean merged worktree', async () => {
