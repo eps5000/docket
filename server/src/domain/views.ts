@@ -41,6 +41,7 @@ import {
   activityRowSchema,
   ToolError,
   OPEN_STATUSES,
+  DEFAULT_WORK_FILTER,
   LEGACY_WORK_FILTERS,
   needsYouCount,
   workFilterCounts,
@@ -331,6 +332,119 @@ export function scoped(r: ReadContext, windows: RunWindows, scope: Scope): Scope
     index: new BlockIndex(r.db),
     items: new Map(rows.map((row) => [row.id, row])),
     inScope: (key) => !!key && (scope === 'all' || key === scope),
+  };
+}
+
+/** A small, accurate first screen for the default Board and List before the full Work read. */
+function firstWork(
+  r: ReadContext,
+  s: Scoped,
+  layout: WorkResponse['layout'],
+  config: ServiceDeps['config'],
+  att: { packets: { has(id: string): boolean }; questions: { has(id: string): boolean } },
+): WorkResponse {
+  const active = [...s.items.values()]
+    .filter(
+      (item) =>
+        item.type !== 'Epic' &&
+        item.archived_at === null &&
+        item.status !== 'done' &&
+        item.status !== 'canceled',
+    )
+    .sort(byPriorityThenId);
+  const ready = readyStates(
+    r.db,
+    s.index,
+    active.filter((item) => item.status === 'ready').map((item) => item.id),
+  );
+  const selected =
+    layout === 'list'
+      ? active.slice(0, 12)
+      : [
+          ...(['inbox', 'planning', 'progress', 'review'] as const).flatMap((status) =>
+            active.filter((item) => item.status === status).slice(0, 8),
+          ),
+          ...active
+            .filter((item) => item.status === 'ready' && ready.get(item.id)?.startable)
+            .slice(0, 8),
+          ...active
+            .filter((item) => item.status === 'ready' && !ready.get(item.id)?.startable)
+            .slice(0, 8),
+        ];
+  const ctx = { db: s.db, windows: s.windows, now: s.now, index: s.index };
+  const summaries = summarize(ctx, selected);
+  const parked = leadParkedOf(s.db, summaries, s.now, s.index);
+  const partly = finishedPartlyOf(
+    r.db,
+    selected.map((item) => item.id),
+  );
+  const flags = sharedFlagsOf(r.db);
+  const producers = producersByItem(r.db);
+  const kinds = waitKindsOf(r.db, s.now, s.index, config);
+  kinds.reader.primeLeads([...s.items.keys()]);
+  const workflowWindow = new Set(active.slice(0, 60).map((item) => item.id));
+  const workflow = pageWorkflowStates(
+    r.db,
+    selected.filter((item) => workflowWindow.has(item.id)).map((item) => item.id),
+    r.now,
+    config,
+  );
+  const lastActivity = new Map<string, string>();
+  for (const e of r.db.sqlite
+    .prepare(
+      `SELECT wanted.value AS item_id,
+              (SELECT e.at FROM events e WHERE e.item_id = wanted.value
+                 AND ${workEventSql('e')} ORDER BY e.at DESC LIMIT 1) AS at
+       FROM json_each(?) AS wanted`,
+    )
+    .all(JSON.stringify(selected.map((item) => item.id))) as {
+    item_id: string;
+    at: string | null;
+  }[]) {
+    if (e.at) lastActivity.set(e.item_id, e.at);
+  }
+  const items: WorkItem[] = summaries.map((item) => {
+    const wait = kinds.of(item.id);
+    const ready_state = ready.get(item.id);
+    const shared_flags = flags.get(item.id);
+    const producer = producers.get(item.id);
+    return {
+      ...item,
+      ...(wait ? { wait } : {}),
+      ...(ready_state ? { ready_state } : {}),
+      ...(partly.has(item.id) ? { finished_partly: partly.get(item.id)! } : {}),
+      ...(shared_flags ? { shared_flags } : {}),
+      ...(producer ? { producer } : {}),
+      lead_parked: parked(item),
+      packet_ready: att.packets.has(item.id),
+      for_you: att.packets.has(item.id) || att.questions.has(item.id),
+      last_activity_at: lastActivity.get(item.id) ?? item.updated_at,
+      workflow_state: workflow.get(item.id),
+    };
+  });
+  return {
+    layout,
+    preview: true,
+    items,
+    board_counts: {
+      inbox: active.filter((item) => item.status === 'inbox').length,
+      planning: active.filter((item) => item.status === 'planning').length,
+      ready: active.filter((item) => item.status === 'ready').length,
+      progress: active.filter((item) => item.status === 'progress').length,
+      review: active.filter((item) => item.status === 'review').length,
+      done: 0,
+      canceled: 0,
+      startable: active.filter((item) => item.status === 'ready' && ready.get(item.id)?.startable)
+        .length,
+      waiting: active.filter((item) => item.status === 'ready' && !ready.get(item.id)?.startable)
+        .length,
+    },
+    epics: [],
+    // The web hides filter counts until the complete response; these are placeholders only.
+    filter_counts: workFilterCounts(DEFAULT_WORK_FILTER, []),
+    links: [],
+    outside: [],
+    timeline: null,
   };
 }
 
@@ -2247,6 +2361,18 @@ export function createViewsService(
 
     work(r, input): WorkResponse {
       const s = scoped(r, windows(), input.scope);
+      if (
+        input.first === '1' &&
+        input.quick === 'active' &&
+        !input.epic &&
+        !input.label &&
+        !input.onboarding &&
+        !input.has &&
+        !input.show &&
+        !input.type &&
+        (input.layout === 'board' || input.layout === 'list')
+      )
+        return firstWork(r, s, input.layout, deps.config, attention(s));
       const att = attention(s);
       const deferred = deferredOf(s);
       const ctx = { db: s.db, windows: s.windows, now: s.now, index: s.index };

@@ -1,7 +1,7 @@
 import { useNoProjects } from '../../app/useBootstrap';
 import { NoProjectsPointer } from '../needs-you/Welcome';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import {
   ONBOARDING_CHANGES,
@@ -102,12 +102,41 @@ export function Work() {
     // Decision 67: only these types.
     ...(filter.types?.length ? { type: filter.types.join(',') } : {}),
   };
-  const query = useQuery({
+  const first =
+    (layout === 'board' || layout === 'list') &&
+    filter.quick === 'active' &&
+    filter.has.length === 0 &&
+    filter.show.length === 0 &&
+    !filter.types?.length &&
+    !epic &&
+    !label &&
+    !onboarding;
+  const firstQuery = useQuery({
+    queryKey: queryKeys.work({ ...q, first: first ? '1' : undefined }),
+    queryFn: () => apiClient['work.get']({ query: { ...q, first: first ? '1' : undefined } }),
+    enabled: first,
+    // The complete read is the fallback; waiting through preview retries delays it.
+    retry: false,
+  });
+  const qKey = JSON.stringify(q);
+  const [fullFor, setFullFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!first || (!firstQuery.data && !firstQuery.isError)) return;
+    // Let the first commit paint before the complete response competes for the main thread.
+    const timer = setTimeout(() => setFullFor(qKey), firstQuery.isError ? 0 : 500);
+    return () => clearTimeout(timer);
+  }, [first, firstQuery.data, firstQuery.isError, qKey]);
+  const fullQuery = useQuery({
     queryKey: queryKeys.work(q),
     queryFn: () => apiClient['work.get']({ query: q }),
+    enabled: !first || fullFor === qKey,
     refetchInterval: 30_000,
     refetchOnMount: 'always',
   });
+  const query =
+    !first || fullQuery.data || fullQuery.isError || (firstQuery.isError && fullFor === qKey)
+      ? fullQuery
+      : firstQuery;
   const set = (patch: Record<string, string | undefined>) => {
     const next = new URLSearchParams(params);
     for (const [k, v] of Object.entries(patch)) {
@@ -122,6 +151,17 @@ export function Work() {
     setParams(withWorkFilter(params, f), { state: SETTLED });
   };
   const data: WorkResponse | undefined = query.data;
+  const remaining =
+    data?.preview && data.board_counts
+      ? data.board_counts.inbox +
+        data.board_counts.planning +
+        data.board_counts.ready +
+        data.board_counts.progress +
+        data.board_counts.review +
+        data.board_counts.done +
+        data.board_counts.canceled -
+        data.items.length
+      : 0;
   const noProjects = useNoProjects();
 
   if (noProjects) {
@@ -159,7 +199,7 @@ export function Work() {
           epic={epic}
           label={label}
           epics={data?.epics ?? []}
-          counts={data?.filter_counts}
+          counts={data?.preview ? undefined : data?.filter_counts}
           onChange={set}
           onFilter={setFilter}
         />
@@ -182,17 +222,26 @@ export function Work() {
       <QueryState query={query} skeleton={<WorkSkeleton layout={layout} />}>
         {(d) => (
           <>
-            {layout !== 'timeline' && <EpicsRow key={scope} epics={d.epics} current={epic} />}
+            {layout !== 'timeline' &&
+              (d.preview ? (
+                <div className="epicrow">
+                  <Skeleton lines={1} delayMs={0} label="Loading epics" />
+                </div>
+              ) : (
+                <EpicsRow key={scope} epics={d.epics} current={epic} />
+              ))}
             {label && layout !== 'timeline' && <LabelCallout label={label} />}
             {layout === 'board' && (
               <BoardLayout
                 items={d.items}
-                hiddenDone={filter.show.includes('done') ? 0 : d.filter_counts.show.done}
+                counts={d.board_counts}
+                remaining={remaining}
+                hiddenDone={filter.show.includes('done') ? 0 : (d.filter_counts?.show.done ?? 0)}
                 onShowDone={() => setFilter(toggleWorkFilter(filter, 'done'))}
                 showCanceled={filter.show.includes('canceled')}
               />
             )}
-            {layout === 'list' && <ListLayout items={d.items} />}
+            {layout === 'list' && <ListLayout items={d.items} remaining={remaining} />}
             {layout === 'map' && <MapLayout data={d} scoped={!!epic || !!label} />}
             {layout === 'timeline' && (
               <TimelineLayout timeline={d.timeline} epic={epic} label={label} />
