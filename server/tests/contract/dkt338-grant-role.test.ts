@@ -1,5 +1,6 @@
 /** DKT-338: an approved grant must have a role reserve_grant_action can use. */
 import { afterEach, describe, expect, it } from 'vitest';
+import { GRANT_ROLE_MESSAGE } from '@docket/shared';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness | undefined;
@@ -70,7 +71,7 @@ describe('DKT-338 grant role gate', () => {
       });
 
     const invalid = await ask('gf-354-operator via gardenops and gf_migrator');
-    expect(expectToolError(invalid, 'validation').message).toMatch(/role.*agent/i);
+    expect(expectToolError(invalid, 'validation').message).toBe(GRANT_ROLE_MESSAGE);
     expect(h.server.runtime.db.sqlite.prepare('SELECT count(*) AS n FROM questions').get()).toEqual(
       beforeQuestions,
     );
@@ -83,6 +84,20 @@ describe('DKT-338 grant role gate', () => {
     });
     expect(response.status, await response.clone().text()).toBe(200);
     expectOk(await h.call('get_item', { id: 'RCP-17', run_id }));
+    expect(
+      expectToolError(
+        await h.call('reserve_grant_action', {
+          item_id: 'RCP-17',
+          run_id,
+          operation: 'apply_migration',
+          target: 'shared-dev:gf-354',
+          environment: 'dev',
+          role: 'operator',
+          action_key: 'gf354-wrong-role',
+        }),
+        'forbidden',
+      ).message,
+    ).toBe(GRANT_ROLE_MESSAGE);
     const reservation = expectOk(
       await h.call('reserve_grant_action', {
         item_id: 'RCP-17',

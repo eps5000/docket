@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
+  GRANT_ROLE,
   grantProposalFields,
   QUESTION_FORM,
   TEXT_LIMITS,
@@ -618,14 +619,14 @@ function GrantAnswerEditor({
           Role
           <select
             className="input"
-            value={grant.role === 'agent' ? 'agent' : ''}
-            onChange={() => update({ role: 'agent' })}
+            value={grant.role === GRANT_ROLE ? GRANT_ROLE : ''}
+            onChange={() => update({ role: GRANT_ROLE })}
             required
           >
             <option value="" disabled>
               Select role
             </option>
-            <option value="agent">Agent</option>
+            <option value={GRANT_ROLE}>Agent</option>
           </select>
         </label>
         <label>

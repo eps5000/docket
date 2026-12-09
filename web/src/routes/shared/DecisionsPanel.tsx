@@ -2,6 +2,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-quer
 import { useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
+  GRANT_ROLE,
   LIMITS,
   type DecisionRecord,
   type DecisionScopeKind,
@@ -611,7 +612,7 @@ function GrantForm({
   const [operation, setOperation] = useState('');
   const [target, setTarget] = useState('');
   const [environment, setEnvironment] = useState('');
-  const role = 'agent';
+  const role = GRANT_ROLE;
   const [outcome, setOutcome] = useState('');
   const [descendants, setDescendants] = useState('');
   const [redLines, setRedLines] = useState('');
@@ -785,8 +786,8 @@ function GrantForm({
           </label>
           <label>
             Role
-            <select className="input" defaultValue="agent">
-              <option value="agent">Agent</option>
+            <select className="input" defaultValue={GRANT_ROLE}>
+              <option value={GRANT_ROLE}>Agent</option>
             </select>
           </label>
           <label>

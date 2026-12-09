@@ -28,6 +28,7 @@
  */
 import { createHash } from 'node:crypto';
 import {
+  GRANT_ROLE_MESSAGE,
   ToolError,
   findInternalRef,
   formatChoice,
@@ -607,7 +608,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         throw new ToolError(
           'validation',
           parsedProposal.error.issues.some((issue) => issue.path.join('.') === 'grant.role')
-            ? 'Proposed grant role must be agent.'
+            ? GRANT_ROLE_MESSAGE
             : 'The proposed typed grant has invalid or missing fields.',
         );
       }
