@@ -90,11 +90,11 @@ describe('DKT-342 Bug regression evidence feedback', () => {
     const state = evaluate(h.server.runtime.db, id, now);
     expect(state.next_action).toContain('RED <sha>; GREEN <sha>');
     expect(state.next_action).toContain('Regression test');
-    expect(state.blocking).toContain('bug_regression_complete');
-    expect(computeFacts(h.server.runtime.db, id, now).bug_regression_complete).toBe(false);
-    expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.bug_regression_complete).toBe(
-      false,
-    );
+    expect(state.blocking).toContain('bug_regression_incomplete');
+    expect(computeFacts(h.server.runtime.db, id, now).bug_regression_incomplete).toBe(true);
+    expect(
+      pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.bug_regression_incomplete,
+    ).toBe(true);
 
     expectOk(
       await h.call('update_check', {
@@ -105,7 +105,9 @@ describe('DKT-342 Bug regression evidence feedback', () => {
         run_id,
       }),
     );
-    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(id)).toEqual({ status: 'done' });
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'done',
+    });
     expect(evaluate(h.server.runtime.db, id, now).substatus).toBe('delivered');
   });
 });

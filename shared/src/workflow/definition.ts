@@ -70,7 +70,7 @@ const planningExited = any(
  */
 export const DOCKET_DEFAULT: WorkflowDefinition = {
   id: 'docket-default',
-  version: 8,
+  version: 9,
   switches: { review_env: 'docket-dev', promote_command: null, smoke_command: null },
   epic: [
     {
@@ -363,6 +363,15 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       next_action: null,
     },
     {
+      substatus: 'regression_evidence',
+      status: 'progress',
+      phase: 'build',
+      when: all('pr_merged', 'bug_regression_incomplete'),
+      next_owner: 'implementer',
+      blocking: { present: ['bug_regression_incomplete'] },
+      next_action: 'Record RED <sha>; GREEN <sha> on the Regression test check for {id}',
+    },
+    {
       substatus: 'checkpoint',
       status: 'review',
       phase: 'build',
@@ -495,6 +504,15 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       ),
       next_owner: null,
       next_action: null,
+    },
+    {
+      substatus: 'regression_evidence',
+      status: 'progress',
+      phase: 'build',
+      when: all('pr_merged', 'bug_regression_incomplete'),
+      next_owner: 'implementer',
+      blocking: { present: ['bug_regression_incomplete'] },
+      next_action: 'Record RED <sha>; GREEN <sha> on the Regression test check for {id}',
     },
     {
       substatus: 'checkpoint',

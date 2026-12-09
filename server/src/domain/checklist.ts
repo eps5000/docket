@@ -66,6 +66,7 @@ import {
 import type { InverseOp, WriteContext } from './write.js';
 import { siteOrigin } from '../import/jira/client.js';
 import { applyTransitions } from './workflow/transitions.js';
+import { assertRegressionCheckEvidence } from './bug-regression.js';
 
 const isOwner = (addedBy: string) => addedBy === 'owner';
 
@@ -782,6 +783,7 @@ export function createChecklistService(deps: ServiceDeps): ChecklistService {
       if (c.after_review && c.state !== 'skipped' && input.state === 'skipped') {
         requireAfterReviewSkipReason(input.evidence);
       }
+      assertRegressionCheckEvidence(item.type, c.text, input.state, input.evidence ?? c.evidence);
       const set: Record<string, unknown> = { state: input.state };
       if (input.evidence !== undefined) set.evidence = input.evidence;
       if (input.provenance !== undefined) set.provenance = input.provenance;
