@@ -65,17 +65,17 @@ async function waitReady(timeoutMs = 60_000): Promise<void> {
 /** A fresh sample seed in the running container. */
 export async function resetSeededContainer(): Promise<void> {
   if (process.env.DOCKET_E2E_NO_RESET === '1') return;
-  assertDisposable();
-  docker(['stop', '--time', '10', CONTAINER]);
+  const id = assertDisposable();
+  docker(['stop', '--time', '10', id]);
   // The image's entrypoint is the server; run the cleanup in a throwaway
   // container that shares the volume, as the same non-root user.
   const volumes = docker([
     'inspect',
     '--format',
     '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}',
-    CONTAINER,
+    id,
   ]);
-  const image = docker(['inspect', '--format', '{{.Config.Image}}', CONTAINER]);
+  const image = docker(['inspect', '--format', '{{.Config.Image}}', id]);
   docker([
     'run',
     '--rm',
@@ -87,7 +87,7 @@ export async function resetSeededContainer(): Promise<void> {
     '-c',
     'rm -rf /data/docket.db /data/docket.db-wal /data/docket.db-shm /data/docs',
   ]);
-  docker(['start', CONTAINER]);
+  docker(['start', id]);
   await waitReady();
 }
 
@@ -110,7 +110,7 @@ export function protectedResetTarget(
   return volume === 'docket-dev-data' || !ci || !ciResetAllowed;
 }
 
-export function assertDisposable(): void {
+export function assertDisposable(): string {
   // Hosted CI deliberately names its fresh runner container `docket`. A local
   // container with a protected service name is never an e2e reset target.
   const ci = !!process.env.CI;
@@ -136,11 +136,11 @@ export function assertDisposable(): void {
       `Refusing to reset "${CONTAINER}": it wasn't started with DOCKET_SEED=sample, so it may be a real instance.`,
     );
   }
+  const id = docker(['inspect', '--format', '{{.Id}}', CONTAINER]);
   if (!ci && process.env.DOCKET_E2E_ISOLATION) {
     const labels = JSON.parse(
       docker(['inspect', '--format', '{{json .Config.Labels}}', CONTAINER]),
     ) as Record<string, string>;
-    const id = docker(['inspect', '--format', '{{.Id}}', CONTAINER]);
     if (
       id !== process.env.DOCKET_E2E_REGISTER_CONTAINER_ID ||
       labels['com.docket.e2e.request'] !== process.env.DOCKET_E2E_REGISTER_REQUEST ||
@@ -152,6 +152,7 @@ export function assertDisposable(): void {
       throw new Error('Refusing to reset a container outside this local e2e run');
     }
   }
+  return id;
 }
 
 /** Reset the container once before this file's tests. */

@@ -334,6 +334,7 @@ export function createDockerHost({
   project = 'docket-e2e',
   containerName = 'docket-e2e',
   volumeName = 'docket-e2e-data',
+  imageName = 'docket:e2e',
   worktreePath = null,
   startedAt = null,
   hostId = 'local',
@@ -344,6 +345,8 @@ export function createDockerHost({
     !/^docket-e2e(?:-[a-z0-9-]{1,48})?$/.test(project) ||
     containerName !== project ||
     volumeName !== `${project}-data` ||
+    (project !== 'docket-e2e' &&
+      imageName !== `docket:e2e-${project.slice('docket-e2e-'.length)}`) ||
     (project !== 'docket-e2e' && (!worktreePath || !Number.isFinite(Date.parse(startedAt))))
   )
     throw problem('container_scope_invalid');
@@ -355,6 +358,7 @@ export function createDockerHost({
         DOCKET_E2E_REQUEST_KEY: key,
         DOCKET_E2E_CONTAINER: containerName,
         DOCKET_E2E_VOLUME: volumeName,
+        DOCKET_E2E_IMAGE: imageName,
         DOCKET_E2E_WORKTREE: worktreePath ?? '',
         DOCKET_E2E_STARTED_AT: startedAt ?? '',
         DOCKET_E2E_ALLOWED_HOSTS: `127.0.0.1:${process.env.DOCKET_HOST_PORT ?? 7420},127.0.0.1:7420`,
@@ -368,6 +372,7 @@ export function createDockerHost({
     project,
     containerName,
     volumeName,
+    imageName,
     worktreePath,
     startedAt,
     protectedContainer: (intent) =>
@@ -433,7 +438,10 @@ export function createDockerHost({
       await docker(['start', id]);
     },
     async down(key) {
-      await runCompose(['down', '--volumes'], key);
+      await runCompose(
+        ['down', '--volumes', ...(project === 'docket-e2e' ? [] : ['--rmi', 'all'])],
+        key,
+      );
     },
     async assertSoleContainer(id) {
       const rows = (
@@ -466,7 +474,7 @@ export async function verifyDockerContainer(observation, { intent, host, require
     labels?.[E2E_REQUEST_LABEL] !== intent.request_key ||
     labels?.['com.docker.compose.project'] !== host.project ||
     labels?.['com.docker.compose.service'] !== 'docket' ||
-    observation?.Config?.Image !== 'docket:e2e' ||
+    observation?.Config?.Image !== host.imageName ||
     !observation?.Config?.Env?.includes('DOCKET_SEED=sample') ||
     !Array.isArray(mounts) ||
     mounts.some((mount) => PROTECTED_VOLUMES.has(mount?.Name)) ||

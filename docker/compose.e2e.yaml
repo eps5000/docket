@@ -6,8 +6,9 @@
 # The harness removes its container with `… down` after verifying its request label.
 services:
   docket:
-    image: docket:e2e
+    image: ${DOCKET_E2E_IMAGE:-docket:e2e}
     container_name: ${DOCKET_E2E_CONTAINER:-docket-e2e}
+    restart: 'no'
     ports: !override
       - '127.0.0.1:${DOCKET_HOST_PORT:-7420}:7420'
     labels:

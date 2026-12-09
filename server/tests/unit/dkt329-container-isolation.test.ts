@@ -1,5 +1,8 @@
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createServer } from 'node:net';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { createLocalIsolation, releaseLocalIsolation } from '../../../web/e2e/isolation.js';
 
@@ -22,6 +25,30 @@ it('derives distinct identities and free ports for two worktrees', async () => {
   expect(second.baseURL).toBe(`http://127.0.0.1:${second.port}`);
   releaseLocalIsolation(first);
   releaseLocalIsolation(second);
+});
+
+it('reclaims a dead process port lock and locks an explicitly requested port', async () => {
+  const port = await new Promise<number>((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (!address || typeof address === 'string') return reject(new Error('no TCP port'));
+      server.close(() => resolve(address.port));
+    });
+  });
+  const lock = join(tmpdir(), `docket-e2e-port-${port}.lock`);
+  writeFileSync(lock, JSON.stringify({ nonce: 'old', pid: 999999 }), { flag: 'wx' });
+  const isolation = await createLocalIsolation('C:/worktrees/one', 'new-run', { hostPort: port });
+  try {
+    expect(isolation.port).toBe(port);
+    expect(JSON.parse(readFileSync(lock, 'utf8')).nonce).toBe('new-run');
+    await expect(
+      createLocalIsolation('C:/worktrees/two', 'other-run', { hostPort: port }),
+    ).rejects.toThrow('requested_port_reserved');
+  } finally {
+    releaseLocalIsolation(isolation);
+  }
 });
 
 it('starts two isolated projects concurrently', async () => {
@@ -53,7 +80,7 @@ it('starts two isolated projects concurrently', async () => {
           Name: `/${env.DOCKET_E2E_CONTAINER}`,
           Created: '2026-12-09T18:00:00Z',
           Config: {
-            Image: 'docket:e2e',
+            Image: env.DOCKET_E2E_IMAGE,
             Env: ['DOCKET_SEED=sample'],
             Labels: {
               [source.E2E_REQUEST_LABEL]: env.DOCKET_E2E_REQUEST_KEY,
@@ -88,6 +115,7 @@ it('starts two isolated projects concurrently', async () => {
     project: 'docket-e2e-one',
     containerName: 'docket-e2e-one',
     volumeName: 'docket-e2e-one-data',
+    imageName: 'docket:e2e-one',
     worktreePath: 'C:/worktrees/one',
     startedAt: '2026-12-09T18:00:00Z',
   });
@@ -97,6 +125,7 @@ it('starts two isolated projects concurrently', async () => {
     project: 'docket-e2e-two',
     containerName: 'docket-e2e-two',
     volumeName: 'docket-e2e-two-data',
+    imageName: 'docket:e2e-two',
     worktreePath: 'C:/worktrees/two',
     startedAt: '2026-12-09T18:00:00Z',
   });
@@ -118,6 +147,8 @@ it('starts two isolated projects concurrently', async () => {
   ]);
   expect(rows.size).toBe(2);
   expect(a.container_id).not.toBe(b.container_id);
+  expect((rows.get('docket-e2e-one')?.Config as { Image: string }).Image).toBe('docket:e2e-one');
+  expect((rows.get('docket-e2e-two')?.Config as { Image: string }).Image).toBe('docket:e2e-two');
   await source.stopDockerE2e({ docket: null, host: first, started: a });
   expect(rows.size).toBe(1);
   expect(rows.has('docket-e2e-two')).toBe(true);

@@ -7,24 +7,35 @@ const cleanup = await import(
     .href
 );
 
-it('lists only old managed instances whose worktree is gone', async () => {
+it('lists every managed instance with bounded cleanup reasons', async () => {
   const docker = async (args: string[]) => {
-    if (args[0] === 'ps') return `${'a'.repeat(64)}\n${'b'.repeat(64)}`;
+    if (args[0] === 'ps') return ['a', 'b', 'c', 'd'].map((letter) => letter.repeat(64)).join('\n');
     if (args[0] === 'inspect') {
       const id = args.at(-1);
-      return JSON.stringify([container(id!, id?.startsWith('a') ? '/gone' : '/active')]);
+      const row = container(id!, id?.startsWith('b') ? '/active' : '/gone');
+      if (id?.startsWith('c')) {
+        row.Created = '2026-12-09T17:00:00Z';
+        row.Config.Labels['com.docket.e2e.started'] = '2026-12-09T17:00:00Z';
+      }
+      if (id?.startsWith('d')) row.Created = '2026-12-09T09:00:01Z';
+      return JSON.stringify([row]);
     }
     throw new Error('unexpected command');
   };
-  const found = await cleanup.listStaleContainers({
+  const found = await cleanup.listManagedContainers({
     docker,
     now: new Date('2026-12-09T18:00:00Z'),
     pathExists: (path: string) => path === '/active',
   });
-  expect(found.map((row: { id: string }) => row.id)).toEqual(['a'.repeat(64)]);
+  expect(found.map((row: { reasons: string[] }) => row.reasons)).toEqual([
+    [],
+    ['worktree_live'],
+    ['too_young'],
+    ['build_window'],
+  ]);
 });
 
-it('removes one exact stale container and volume, never a live worktree', async () => {
+it('removes one old exact instance after confirmation, even in a live worktree', async () => {
   const calls: string[][] = [];
   const docker = async (args: string[]) => {
     calls.push(args);
@@ -36,15 +47,23 @@ it('removes one exact stale container and volume, never a live worktree', async 
   const options = {
     docker,
     now: new Date('2026-12-09T18:00:00Z'),
-    pathExists: () => false,
+    pathExists: () => true,
+    confirmedStale: true,
   };
   await cleanup.removeStaleContainer('a'.repeat(64), options);
   expect(calls.some((args) => args[0] === 'rm' && args[2] === 'a'.repeat(64))).toBe(true);
   expect(calls.some((args) => args[0] === 'volume' && args[1] === 'rm')).toBe(true);
+  expect(calls.some((args) => args[0] === 'image' && args[1] === 'rm')).toBe(true);
   calls.length = 0;
   await expect(
-    cleanup.removeStaleContainer('a'.repeat(64), { ...options, pathExists: () => true }),
-  ).rejects.toThrow('worktree_still_exists');
+    cleanup.removeStaleContainer('a'.repeat(64), { ...options, confirmedStale: false }),
+  ).rejects.toThrow('stale_confirmation_required');
+  await expect(
+    cleanup.removeStaleContainer('a'.repeat(64), {
+      ...options,
+      now: new Date('2026-12-09T09:00:00Z'),
+    }),
+  ).rejects.toThrow('container_not_proven_stale');
   expect(calls.some((args) => args[0] === 'rm')).toBe(false);
 });
 
@@ -54,7 +73,7 @@ function container(id: string, worktree: string) {
     Name: '/docket-e2e-test',
     Created: '2026-12-09T08:00:00Z',
     Config: {
-      Image: 'docket:e2e',
+      Image: 'docket:e2e-test',
       Env: ['DOCKET_SEED=sample'],
       Labels: {
         'com.docket.e2e.managed': '1',

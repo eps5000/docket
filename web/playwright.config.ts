@@ -7,7 +7,21 @@ const ci = !!process.env.CI;
 // CI owns a prestarted container. Local Playwright runs reserve their own
 // identities and ports before the config or any test module reads the URL.
 if (!ci && process.env.DOCKET_E2E_NO_START !== '1' && !process.env.DOCKET_E2E_ISOLATION) {
-  const isolation = await createLocalIsolation(fileURLToPath(new URL('..', import.meta.url)));
+  const requestedURL = process.env.DOCKET_BASE_URL ? new URL(process.env.DOCKET_BASE_URL) : null;
+  if (requestedURL && (requestedURL.protocol !== 'http:' || requestedURL.hostname !== '127.0.0.1'))
+    throw new Error('Local e2e URL must use HTTP on 127.0.0.1');
+  const urlPort = requestedURL ? Number(requestedURL.port || 80) : undefined;
+  const envPort = process.env.DOCKET_HOST_PORT ? Number(process.env.DOCKET_HOST_PORT) : undefined;
+  if (urlPort !== undefined && envPort !== undefined && urlPort !== envPort)
+    throw new Error('DOCKET_BASE_URL and DOCKET_HOST_PORT select different ports');
+  const isolation = await createLocalIsolation(
+    fileURLToPath(new URL('..', import.meta.url)),
+    undefined,
+    {
+      hostPort: envPort ?? urlPort,
+      kitPort: process.env.DOCKET_KIT_PORT ? Number(process.env.DOCKET_KIT_PORT) : undefined,
+    },
+  );
   process.once('exit', () => {
     try {
       releaseLocalIsolation(isolation);
@@ -19,6 +33,7 @@ if (!ci && process.env.DOCKET_E2E_NO_START !== '1' && !process.env.DOCKET_E2E_IS
   process.env.DOCKET_E2E_PROJECT = isolation.project;
   process.env.DOCKET_E2E_CONTAINER = isolation.container;
   process.env.DOCKET_E2E_VOLUME = isolation.volume;
+  process.env.DOCKET_E2E_IMAGE = `docket:e2e-${isolation.project.slice('docket-e2e-'.length)}`;
   process.env.DOCKET_E2E_WORKTREE = isolation.worktreePath;
   process.env.DOCKET_E2E_STARTED_AT = isolation.startedAt;
   process.env.DOCKET_HOST_PORT ??= String(isolation.port);

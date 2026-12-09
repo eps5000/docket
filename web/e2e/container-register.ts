@@ -41,6 +41,7 @@ async function dependencies() {
     project: E2E_PROJECT,
     containerName: E2E_CONTAINER,
     volumeName: process.env.DOCKET_E2E_VOLUME ?? 'docket-e2e-data',
+    imageName: process.env.DOCKET_E2E_IMAGE ?? 'docket:e2e',
     worktreePath: process.env.DOCKET_E2E_WORKTREE ?? null,
     startedAt: process.env.DOCKET_E2E_STARTED_AT ?? null,
   });
