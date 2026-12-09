@@ -24,6 +24,20 @@ const problem = (
 });
 
 describe('Needs you actor counts', () => {
+  it('ignores recorded decision fields from an older server response', () => {
+    const view = {
+      for_you_now: [],
+      problems: [],
+      deferred: [],
+      planning_queue: [],
+      agent_counts: {},
+      project_decisions: [{ id: 'dec_new' }],
+      project_decision_groups: [{ project: 'DKT', decisions: [{ id: 'dec_old' }] }],
+    } as unknown as NeedsYouResponse;
+    expect(needsYouCount(view)).toBe(0);
+    expect(ownerNeedsYouCount(view)).toBe(0);
+  });
+
   it('counts pending review moves when they are the only owner actions', () => {
     const empty: NeedsYouResponse = {
       for_you_now: [],

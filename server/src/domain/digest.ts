@@ -113,7 +113,7 @@ function waitingText(on: WaitingOn): string | null {
 }
 
 /** What waits on the owner, as one list: packets and questions first. */
-export function ownerRows(view: NeedsYouResponse, now: string): Digest['owner']['rows'] {
+export function ownerRows(view: NeedsYouResponse, _now: string): Digest['owner']['rows'] {
   if (view.owner_actions)
     return view.owner_actions.map((x) => ({
       kind: x.kind,
@@ -141,17 +141,6 @@ export function ownerRows(view: NeedsYouResponse, now: string): Digest['owner'][
   }
   for (const x of view.resolutions ?? []) {
     rows.push({ kind: 'resolution', item_id: x.item_id, text: x.kind });
-  }
-  for (const x of view.project_decisions ?? []) {
-    const overdue =
-      x.provenance === 'relayed' &&
-      x.authority === 'agent' &&
-      Date.parse(now) - Date.parse(x.created_at) > 24 * 60 * 60 * 1000;
-    rows.push({
-      kind: overdue ? 'relayed_decision' : 'decision',
-      item_id: null,
-      text: overdue ? `Relayed instruction waiting for your confirmation: ${x.title}` : x.title,
-    });
   }
   for (const x of view.onboarding_reviews ?? []) {
     rows.push({ kind: 'onboarding', item_id: null, text: x.id });

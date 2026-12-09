@@ -61,9 +61,7 @@ export function ownerActionParts(v: NeedsYouResponse) {
       (v.overlaps?.length ?? 0) +
       (v.undeclared_holds?.length ?? 0) +
       (v.design_reviews?.length ?? 0) +
-      (v.resolutions?.length ?? 0) +
-      (v.project_decisions?.length ?? 0) +
-      (v.project_decision_groups?.length ?? 0),
+      (v.resolutions?.length ?? 0),
     problems: v.problems.filter((p) => needsYouProblemActor(p) === 'owner').length,
   };
 }

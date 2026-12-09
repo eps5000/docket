@@ -23,7 +23,6 @@ export const HANDLED_ROW_EXTRAS = [
   'overlap',
   'undeclared_hold',
   'resolution',
-  'decision',
   'self_readied',
   'planning',
   'agent_file',
@@ -329,12 +328,6 @@ function highRiskKind(
   )
     return 'backup_recovery';
   return null;
-}
-
-function governanceChoice(value: string): { change: string; effect: string } | null {
-  const change = value.match(/^Rule change:\s*(.+)$/im)?.[1]?.trim();
-  const effect = value.match(/^Effect:\s*(.+)$/im)?.[1]?.trim();
-  return change && effect ? { change, effect } : null;
 }
 
 /** Stable entity keys keep several cards about one ticket, resource or install
@@ -871,59 +864,6 @@ export function routeNeedsYou(
       row.created_at,
     );
   }
-  for (const row of view.project_decisions ?? []) {
-    const rule =
-      row.scope.kind === 'project' &&
-      row.authority === 'agent' &&
-      row.provenance !== 'relayed' &&
-      !row.confirmed_at
-        ? governanceChoice(row.decision_md)
-        : null;
-    if (rule) {
-      addOwner({
-        id: `rule:${row.project}:${row.id}`,
-        kind: 'governance',
-        reason: `Unconfirmed project-wide rule ${row.id}`,
-        action_text: `Approve ${row.project} rule ${rule.change} (effect: ${rule.effect}), or send it back.`,
-        sources: [row.id],
-        target: `/projects/${encodeURIComponent(row.project)}/decisions`,
-        item_id: null,
-      });
-      continue;
-    }
-    addHandled(
-      {
-        id: `decision:${row.id}`,
-        kind: 'decision',
-        reason: row.title,
-        resolver: row.provenance === 'relayed' ? 'docket' : 'producer',
-        next_step:
-          row.provenance === 'relayed'
-            ? 'Keep the relayed decision in history; no new owner choice.'
-            : 'Document a concrete rule change and effect if owner confirmation is needed.',
-        target: `/projects/${encodeURIComponent(row.project)}/decisions`,
-        item_id: null,
-        escalated: false,
-      },
-      row.provenance === 'relayed' ? undefined : row.created_at,
-    );
-  }
-  for (const group of view.project_decision_groups ?? [])
-    for (const row of group.decisions) {
-      addHandled(
-        {
-          id: `decision:${row.id}`,
-          kind: 'decision',
-          reason: row.title,
-          resolver: 'docket',
-          next_step: 'Keep the older decision in history; no new owner choice.',
-          target: `/projects/${encodeURIComponent(group.project)}/decisions`,
-          item_id: null,
-          escalated: false,
-        },
-        undefined,
-      );
-    }
   for (const row of view.self_readied ?? []) {
     addHandled(
       {

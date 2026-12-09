@@ -6,7 +6,6 @@ order: 3
 anchors:
   - decisions.section
   - decisions.project-page
-  - needs-you.project-decisions
 related:
   - questions-and-notes
   - blockers-and-dependencies
@@ -32,8 +31,7 @@ Each project has a **Project decisions** page that lists every project-wide deci
 
 - the "also apply" line on a ticket or epic;
 - **Project decisions** in the project switcher (with a project chosen);
-- the "n decisions" link on each project in **Settings → Projects**;
-- a Needs you card's *Open*.
+- the "n decisions" link on each project in **Settings → Projects**.
 
 *Needs your review* shows only agents' decisions you haven't confirmed yet; *All* shows everything.
 
@@ -42,18 +40,17 @@ Each project has a **Project decisions** page that lists every project-wide deci
 - **Owner** decisions are yours. They're authoritative: agents can't replace or withdraw them. An agent that disagrees has to ask you.
 - **Agent** decisions are recorded by agents as they work. Another agent may replace one with a newer decision.
 
-## Agents' project-wide decisions reach you
+## Agents' project-wide decisions
 
-When an agent records a **project-wide** decision, it applies to every item, so it comes to **Needs you** as a card: "New project-wide decision by claude: …", with the text and the reason. On the card:
+When an agent records a **project-wide** decision, it applies to every item and appears on the project's Decisions page. It does not create a Needs you card or a for-you count. On the page:
 
 - *Confirm* makes it yours;
 - *Withdraw…* retires it, with an optional reason;
-- *Acknowledge* keeps it as the agent's decision without confirming it;
-- *Open* shows it on the project Decisions page.
+- *Supersede* records a replacement.
 
-The card leaves Needs you once you confirm, withdraw, supersede or acknowledge the decision. Each action has *Undo*. Agents' project-wide decisions recorded before Docket asked for your review share one card per project, "3 project-wide decisions by agents to review", with *Review* (the page, filtered to *Needs your review*) and *Acknowledge all*.
+Each action has *Undo*. The *Needs your review* filter is local to the Decisions page. It does not mean the decision needs an owner action. A specific proposal that asks you to change a rule or promote it into the Constitution uses an explicit question or proposal.
 
-Agents' decisions for an item, an epic or a label don't come to Needs you. You see them where they apply, and in the item's **Activity**.
+Agents' decisions for an item, epic or label also stay out of Needs you. You see them where they apply, and in the item's **Activity**.
 
 ## Reading a decision
 

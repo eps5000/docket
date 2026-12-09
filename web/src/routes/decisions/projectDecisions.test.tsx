@@ -3,9 +3,8 @@
  * Decision 38 (B44): a ticket or epic lists its own scopes' decisions and
  * one "N project decisions also apply · View" line instead of the project
  * ones; the project Decisions page with *All* / *Needs your review*, its
- * actions and their Undo, and `?decision=`; the Needs you cards (one per new
- * agent project decision, one grouped card for older ones) and the
- * switcher's *Project decisions*.
+ * actions and their Undo, and `?decision=`; recorded decisions create no Needs You cards.
+ * The switcher still opens *Project decisions*.
  */
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
@@ -20,7 +19,6 @@ import { ShellStateProvider } from '../../app/ShellState';
 import { STORAGE_KEYS } from '../../lib/persistence';
 import { toasts } from '../../lib/undo';
 import { DecisionsPanel } from '../shared/DecisionsPanel';
-import { ProjectDecisionCards } from '../needs-you/ProjectDecisionCards';
 import { QuestionBanner } from '../items/ItemBanners';
 
 const json = (status: number, body: unknown) =>
@@ -690,138 +688,5 @@ describe('the project Decisions page', () => {
     expect(entries(again)).toEqual(['Project decisions', 'New project']);
     await user.click(within(again).getByRole('menuitem', { name: 'Project decisions' }));
     expect(router.state.location.pathname).toBe('/projects/RCP/decisions');
-  });
-});
-
-describe('Needs you: agents’ project-wide decisions', () => {
-  it('an epic relayed instruction asks for confirmation or correction without acknowledgement', async () => {
-    const user = userEvent.setup();
-    wrap(
-      <ProjectDecisionCards
-        cards={[
-          rec('dec_relay', {
-            scope: { kind: 'epic', id: 'RCP-1' },
-            title: 'Keep review',
-            provenance: 'relayed',
-            relayed_from: 'owner in chat, 2026-11-27',
-          }),
-        ]}
-        groups={[]}
-      />,
-    );
-    const card = document.querySelector('[data-project-decision-card="dec_relay"]') as HTMLElement;
-    const c = within(card);
-    expect(
-      c.getByRole('heading', { name: /Relayed owner instruction: is this what you said\?/ }),
-    ).toBeTruthy();
-    expect(c.getByText('Says it came from: owner in chat, 2026-11-27')).toBeTruthy();
-    expect(c.getByRole('link', { name: '◆ RCP-1' }).getAttribute('href')).toBe('/items/RCP-1');
-    expect(c.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
-    await user.click(c.getByRole('button', { name: 'Supersede…' }));
-    expect(c.getByRole('form', { name: 'Supersede relayed instruction' })).toBeTruthy();
-    expect(c.getByLabelText('Decision')).toHaveProperty('value', 'Text of dec_relay.');
-    await user.click(c.getByRole('button', { name: 'Save owner decision' }));
-    await waitFor(() =>
-      expect(
-        calls.find((x) => x.path === '/api/decisions' && x.method === 'POST')?.body,
-      ).toMatchObject({
-        scope: { kind: 'epic', id: 'RCP-1' },
-        supersedes: 'dec_relay',
-        decision: 'Text of dec_relay.',
-      }),
-    );
-    await user.click(c.getByRole('button', { name: 'Yes, confirm' }));
-    await waitFor(() =>
-      expect(calls.find((x) => x.path === '/api/decisions/dec_relay/confirm')?.body).toEqual({
-        expected_version: 1,
-      }),
-    );
-    await user.click(c.getByRole('button', { name: 'Withdraw…' }));
-    await user.click(c.getByRole('button', { name: 'Withdraw' }));
-    await waitFor(() =>
-      expect(calls.find((x) => x.path === '/api/decisions/dec_relay/withdraw')?.body).toMatchObject(
-        { reason: "That's not what I said" },
-      ),
-    );
-  });
-
-  it('a card per new decision: the text, the reason, Confirm, Withdraw…, Acknowledge and Open', async () => {
-    const user = userEvent.setup();
-    wrap(
-      <ProjectDecisionCards
-        cards={[
-          rec('dec_n', {
-            title: 'Prototypes for owner review',
-            author: 'claude · orca-w3',
-            decision_md: 'Build a prototype first.',
-            rationale_md: 'The owner reviews UI early.',
-          }),
-        ]}
-        groups={[]}
-      />,
-    );
-    const card = document.querySelector('[data-project-decision-card="dec_n"]') as HTMLElement;
-    const c = within(card);
-    expect(
-      c.getByRole('heading', {
-        name: 'New project-wide decision by claude · orca-w3: Prototypes for owner review',
-      }),
-    ).toBeTruthy();
-    expect(c.getByText('Build a prototype first.')).toBeTruthy();
-    expect(card.querySelector('.pdec-why')!.textContent).toBe('Why: The owner reviews UI early.');
-    expect(c.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe(
-      '/projects/RCP/decisions?decision=dec_n',
-    );
-    // Withdraw… asks for an optional reason inline.
-    await user.click(c.getByRole('button', { name: 'Withdraw…' }));
-    expect(document.activeElement).toBe(c.getByLabelText('Reason for withdrawing (optional)'));
-    await user.click(c.getByRole('button', { name: 'Keep it' }));
-    await user.click(c.getByRole('button', { name: 'Acknowledge' }));
-    await waitFor(() =>
-      expect(calls.find((x) => x.path === '/api/decisions/acknowledge')?.body).toEqual({
-        decision_ids: ['dec_n'],
-      }),
-    );
-    await waitFor(() =>
-      expect(toasts.snapshot().map((t) => t.message)).toContain(
-        'Acknowledged “Prototypes for owner review”. It stays an agent decision.',
-      ),
-    );
-    expect(c.getByRole('button', { name: 'Confirm' })).toBeTruthy();
-  });
-
-  it('older ones share one card: the first 3 titles, Review and Acknowledge all', async () => {
-    const user = userEvent.setup();
-    const decisions = ['A', 'B', 'C', 'D'].map((t) => ({
-      id: `dec_${t}`,
-      title: `Rule ${t}`,
-      author: 'codex',
-    }));
-    wrap(<ProjectDecisionCards cards={[]} groups={[{ project: 'RCP', decisions }]} />);
-    const card = document.querySelector('[data-project-decision-group="RCP"]') as HTMLElement;
-    const c = within(card);
-    expect(
-      c.getByRole('heading', { name: '4 project-wide decisions by agents to review' }),
-    ).toBeTruthy();
-    expect(Array.from(card.querySelectorAll('.pdec-list li')).map((l) => l.textContent)).toEqual([
-      'Rule A · codex',
-      'Rule B · codex',
-      'Rule C · codex',
-      'and 1 more',
-    ]);
-    expect(c.getByRole('link', { name: 'Review' }).getAttribute('href')).toBe(
-      '/projects/RCP/decisions?filter=review',
-    );
-    await user.click(c.getByRole('button', { name: 'Acknowledge all' }));
-    await waitFor(() =>
-      expect(calls.find((x) => x.path === '/api/decisions/acknowledge')?.body).toEqual({
-        decision_ids: ['dec_A', 'dec_B', 'dec_C', 'dec_D'],
-      }),
-    );
-  });
-
-  it('nothing to review renders nothing', () => {
-    const { container } = wrap(<ProjectDecisionCards cards={[]} groups={[]} />);
-    expect(container.querySelector('[data-card="project-decisions"]')).toBeNull();
   });
 });

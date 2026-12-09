@@ -440,12 +440,10 @@ describe('finish_onboarding and the owner review', () => {
       changes,
       workflow_proposal_id: proposal.proposal_id,
     });
-    // The review card, and (decision 38) the agent's project decision "Metric units".
-    expect((needs.project_decisions as { title: string }[]).map((d) => d.title)).toEqual([
-      'Metric units',
-    ]);
+    // The onboarding review is the owner action; its recorded project decision is not.
+    expect(needs.project_decisions ?? []).toEqual([]);
     const boot = (await owner('GET', '/api/bootstrap')).body.counts as { for_you: number };
-    expect(boot.for_you).toBe(bootBefore.for_you + 2);
+    expect(boot.for_you).toBe(bootBefore.for_you + 1);
     const listed = (await owner('GET', '/api/onboarding?project=GF')).body.sessions as S[];
     expect(listed.map((s) => s.id)).toEqual([session_id]);
 

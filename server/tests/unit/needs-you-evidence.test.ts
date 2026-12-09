@@ -377,7 +377,7 @@ describe('DKT-181 evidence-gated owner actions', () => {
     );
   });
 
-  it('routes a concrete new project rule and Epic Ready review, leaving relayed history handled', () => {
+  it('routes Epic Ready review but not a recorded project rule or relay', () => {
     const decision = {
       id: 'dec_1',
       project: 'DKT',
@@ -413,11 +413,8 @@ describe('DKT-181 evidence-gated owner actions', () => {
     );
     expect(routed.owner_actions?.map((a) => a.action_text)).toEqual([
       'Approve DKT-3 Epic Ready with gaps one acceptance check, or send it back.',
-      'Approve DKT rule producers pick up within one day (effect: missed handoffs escalate), or send it back.',
     ]);
-    expect(routed.handled_by_others).toMatchObject([
-      { id: 'decision:dec_2', resolver: 'docket', escalated: false },
-    ]);
+    expect(routed.handled_by_others).toEqual([]);
   });
 
   it('routes a changed Workflow proposal with a bounded summary and exact target', () => {

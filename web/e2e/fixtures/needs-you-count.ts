@@ -114,8 +114,6 @@ export async function needsYouTitle(page: Page, scope = 'all'): Promise<string> 
     (view.overlaps?.length ?? 0) +
     (view.undeclared_holds?.length ?? 0) +
     (view.design_reviews?.length ?? 0) +
-    (view.resolutions?.length ?? 0) +
-    (view.project_decisions?.length ?? 0) +
-    (view.project_decision_groups?.length ?? 0);
+    (view.resolutions?.length ?? 0);
   return n > 0 ? `(${n}) Docket` : 'Docket';
 }

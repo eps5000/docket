@@ -83,7 +83,7 @@ const question = (item_id = 'DKT-2'): Extract<ForYouRow, { kind: 'question' }> =
 });
 
 describe('DKT-181 computed owner routing', () => {
-  it('keeps relayed history and generic agent decisions out of owner rows', () => {
+  it('keeps all recorded decisions out of owner and handled rows', () => {
     const decision = {
       id: 'dcn_generic',
       project: 'GF',
@@ -108,7 +108,8 @@ describe('DKT-181 computed owner routing', () => {
       ] as unknown as NonNullable<NeedsYouResponse['project_decisions']>,
     };
     const routed = routeNeedsYou(view, db, 'all', NOW);
-    expect(routed.owner_actions?.map((row) => row.sources[0])).toEqual(['dcn_rule']);
+    expect(routed.owner_actions).toEqual([]);
+    expect(routed.handled_by_others).toEqual([]);
   });
   it('shows a GF confirm-outcomes form in an RCP scoped page and digest', () => {
     const d = startDomain();
@@ -157,7 +158,7 @@ describe('DKT-181 computed owner routing', () => {
         page.for_you_now.some((r) => r.kind === 'question' && r.question_id === asked.question_id),
       ).toBe(true);
       expect(owner.some((r) => r.sources.includes(asked.question_id!))).toBe(true);
-      expect(page.project_decisions?.some((r) => r.id === decision.id)).toBe(true);
+      expect(page.project_decisions ?? []).toEqual([]);
       expect(owner.some((r) => r.sources.includes(decision.id))).toBe(false);
       const digest = d.services.digest.get(d.read(actor), { project: 'RCP' });
       expect(digest.owner.rows.some((r) => r.item_id === epic.id)).toBe(true);
