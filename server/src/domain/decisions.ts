@@ -16,10 +16,10 @@
  *   `.withdrawn` and (decision 38) `.acknowledged`, on the scope item (epic
  *   or item scope) or on the project. Each carries its inverse, so every
  *   owner action is undoable (§5.11).
- * - **Needs you (decision 38; B44; FR-406):** active agent project records
- *   and relayed records of any scope are cards (`projectReviews`). Only
- *   ordinary project records can be acknowledged. Older project records
- *   (`review_grouped`, migration 0014) share one card per project.
+ * - **Needs you (DKT-340):** recorded decisions do not become cards. Only a
+ *   concrete agent project rule proposal with `Rule change:` and `Effect:`
+ *   lines routes to a governance owner action. Historical acknowledgement
+ *   and grouped-review fields remain stored without a migration.
  */
 import { ToolError, type DecisionRecord, type DecisionScopeKind, LIMITS } from '@docket/shared';
 import type { Db } from '../db/client.js';
@@ -196,56 +196,6 @@ export function ofScope(
   )
     .map((row) => recordView(db, row))
     .filter((row) => opts.includeInactive || row.status === 'active');
-}
-
-// ---- Needs you: agents' project-wide records to review (decision 38) ----
-
-/** Agent project records and relayed records of any scope needing owner review. */
-const TO_REVIEW = `d.authority = 'agent' AND d.status = 'active'
-  AND (d.provenance = 'relayed' OR (d.scope_kind = 'project' AND d.acknowledged_at IS NULL))
-  AND d.project_key IN (SELECT key FROM projects WHERE deleted_at IS NULL)`;
-
-/**
- * Needs you's project-decision cards in scope: one per new agent record
- * (newest first), and one per project for the records that predate the card.
- */
-export function projectReviews(
-  db: Db,
-  scope: string,
-): {
-  cards: DecisionRecord[];
-  groups: { project: string; decisions: { id: string; title: string; author: string }[] }[];
-} {
-  const inScope = scope === 'all' ? '' : 'AND d.project_key = ?';
-  const args = scope === 'all' ? [] : [scope];
-  const cards = (
-    db.sqlite
-      .prepare(
-        `${SELECT} WHERE ${TO_REVIEW} AND (d.review_grouped = 0 OR d.provenance = 'relayed') ${inScope}
-         ORDER BY d.created_at DESC, d.id DESC`,
-      )
-      .all(...args) as DecisionDbRow[]
-  )
-    .map((row) => recordView(db, row))
-    .filter((row) => row.status === 'active');
-  const grouped = db.sqlite
-    .prepare(
-      `SELECT d.id, d.project_key, d.title, d.author FROM decision_records d
-       WHERE ${TO_REVIEW} AND d.review_grouped = 1 AND d.provenance IS NOT 'relayed' ${inScope}
-       ORDER BY d.project_key, d.created_at DESC, d.id DESC`,
-    )
-    .all(...args) as { id: string; project_key: string; title: string; author: string }[];
-  const groups = new Map<string, { id: string; title: string; author: string }[]>();
-  for (const { project_key, ...d } of grouped) {
-    if (decisionById(db, d.id)?.status !== 'active') continue;
-    const list = groups.get(project_key) ?? [];
-    list.push(d);
-    groups.set(project_key, list);
-  }
-  return {
-    cards,
-    groups: [...groups].map(([project, decisions]) => ({ project, decisions })),
-  };
 }
 
 // ---- Validation helpers ----

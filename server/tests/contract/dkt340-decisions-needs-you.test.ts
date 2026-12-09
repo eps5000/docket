@@ -44,3 +44,31 @@ it('keeps recorded decisions on /api/decisions without Needs You or for-you coun
   };
   expect(digest.owner.rows.some((row) => row.text.includes('Recorded convention'))).toBe(false);
 });
+
+it('keeps a concrete project rule proposal as a governance owner action', async () => {
+  h = await startHarness();
+  const published = expectOk(
+    await h.call('publish_decision', {
+      project: 'RCP',
+      scope: { kind: 'project' },
+      title: 'Import rule proposal',
+      decision: 'Rule change: use CSV\nEffect: imports use one format',
+      rationale: 'This changes project policy.',
+    }),
+  ).structured.decision as { id: string };
+  const needs = (await (
+    await h.server.request('/api/needs-you?scope=RCP')
+  ).json()) as NeedsYouResponse;
+  expect(needs.project_decisions ?? []).toEqual([]);
+  expect(needs.owner_actions).toContainEqual(
+    expect.objectContaining({
+      kind: 'governance',
+      sources: [published.id],
+      action_text: 'Approve RCP rule use CSV (effect: imports use one format), or send it back.',
+    }),
+  );
+  const digest = expectOk(await h.call('get_digest', { project: 'RCP' })).structured as {
+    owner: { rows: { kind: string; text: string }[] };
+  };
+  expect(digest.owner.rows.some((row) => row.kind === 'governance')).toBe(true);
+});

@@ -46,6 +46,25 @@ it('keeps new and older grouped records on the Decisions page without Needs You 
   expect(forYou()).toBe(before);
 });
 
+it('keeps project records in agent context after acknowledgement', () => {
+  const item = d.write(agent, (w, s) =>
+    s.items.create(w, {
+      project: 'TST',
+      type: 'Story',
+      title: 'A story',
+      priority: 2,
+      status: 'planning',
+    }),
+  ).id;
+  const record = publish('Project convention');
+  d.write(OWNER_ACTOR, (w, s) => s.decisions.acknowledge(w, { decision_ids: [record.id] }));
+  const ctx = d.services.context.getContext(d.read(agent), { id: item, budget: 'medium' });
+  expect(ctx.decisions.map((row) => row.id)).toContain(record.id);
+  expect(Object.keys(ctx.decisions.find((row) => row.id === record.id)!)).not.toContain(
+    'acknowledged_at',
+  );
+});
+
 it('keeps confirm, withdraw and acknowledge undoable without creating owner attention', () => {
   const a = publish('A');
   const before = forYou();

@@ -330,6 +330,25 @@ function highRiskKind(
   return null;
 }
 
+function governanceChoice(value: string): { change: string; effect: string } | null {
+  const change = value.match(/^Rule change:\s*(.+)$/im)?.[1]?.trim();
+  const effect = value.match(/^Effect:\s*(.+)$/im)?.[1]?.trim();
+  return change && effect ? { change, effect } : null;
+}
+
+/** Explicit project-rule proposals are owner asks; ordinary records are not. */
+function governanceProposals(db: Db): { id: string; project_key: string; decision_md: string }[] {
+  return db.sqlite
+    .prepare(
+      `SELECT d.id, d.project_key, d.decision_md FROM decision_records d
+       JOIN projects p ON p.key = d.project_key
+       WHERE d.scope_kind = 'project' AND d.authority = 'agent' AND d.status = 'active'
+         AND d.confirmed_at IS NULL AND d.acknowledged_at IS NULL
+         AND d.provenance IS NOT 'relayed' AND p.deleted_at IS NULL`,
+    )
+    .all() as { id: string; project_key: string; decision_md: string }[];
+}
+
 /** Stable entity keys keep several cards about one ticket, resource or install
  * from asking the owner twice. Owner entries win over handled entries. */
 export function routeNeedsYou(
@@ -864,6 +883,21 @@ export function routeNeedsYou(
       row.created_at,
     );
   }
+  // Focused ticket routing does not import global project-rule proposals.
+  if (!focus)
+    for (const row of governanceProposals(db)) {
+      const rule = governanceChoice(row.decision_md);
+      if (!rule) continue;
+      addOwner({
+        id: `rule:${row.project_key}:${row.id}`,
+        kind: 'governance',
+        reason: `Unconfirmed project-wide rule ${row.id}`,
+        action_text: `Approve ${row.project_key} rule ${rule.change} (effect: ${rule.effect}), or send it back.`,
+        sources: [row.id],
+        target: `/projects/${encodeURIComponent(row.project_key)}/decisions`,
+        item_id: null,
+      });
+    }
   for (const row of view.self_readied ?? []) {
     addHandled(
       {

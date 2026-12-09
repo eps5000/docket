@@ -42,13 +42,13 @@ Each project has a **Project decisions** page that lists every project-wide deci
 
 ## Agents' project-wide decisions
 
-When an agent records a **project-wide** decision, it applies to every item and appears on the project's Decisions page. It does not create a Needs you card or a for-you count. On the page:
+When an agent records a **project-wide** decision, it applies to every item and appears on the project's Decisions page. An ordinary record does not create a Needs you card or a for-you count. A concrete rule proposal with both `Rule change:` and `Effect:` lines still asks you to approve it or send it back. On the page:
 
 - *Confirm* makes it yours;
 - *Withdraw…* retires it, with an optional reason;
 - *Supersede* records a replacement.
 
-Each action has *Undo*. The *Needs your review* filter is local to the Decisions page. It does not mean the decision needs an owner action. A specific proposal that asks you to change a rule or promote it into the Constitution uses an explicit question or proposal.
+Each action has *Undo*. The *Needs your review* filter is local to the Decisions page. It does not by itself mean the decision needs an owner action. A specific Constitution promotion request uses an explicit question or proposal.
 
 Agents' decisions for an item, epic or label also stay out of Needs you. You see them where they apply, and in the item's **Activity**.
 
