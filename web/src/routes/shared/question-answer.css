@@ -104,6 +104,22 @@
   border: 1px solid var(--line-2);
   border-radius: 8px;
 }
+.tl .q-grant-intro {
+  margin: 0 0 12px;
+}
+.tl .q-grant-summary {
+  margin: 0 0 6px;
+  color: var(--ink);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.tl .q-grant-help {
+  margin: 0 0 8px;
+  color: var(--ink-2);
+}
+.tl .q-grant-intro .q-grant-fields {
+  margin: 10px 0 0;
+}
 .tl .q-grant-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));

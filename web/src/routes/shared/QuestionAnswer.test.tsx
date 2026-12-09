@@ -121,12 +121,18 @@ describe('the answer dialog', () => {
     };
     let user = setup(grantForm);
     let dialog = within(await open(user));
+    await user.click(dialog.getByRole('button', { name: 'Edit details' }));
     await user.clear(dialog.getByRole('textbox', { name: 'Exact target' }));
     await user.type(dialog.getByRole('textbox', { name: 'Exact target' }), 'shared-dev:edited');
     await user.type(dialog.getByLabelText('Add a note (optional)'), 'Use the reviewed change.');
     cleanup();
     user = setup(grantForm);
     dialog = within(await open(user));
+    expect(dialog.getByText(/shared-dev:edited/)).toBeTruthy();
+    expect(dialog.getByRole('button', { name: 'Edit details' }).getAttribute('aria-expanded')).toBe(
+      'false',
+    );
+    await user.click(dialog.getByRole('button', { name: 'Edit details' }));
     expect(dialog.getByRole<HTMLInputElement>('textbox', { name: 'Exact target' }).value).toBe(
       'shared-dev:edited',
     );
@@ -204,6 +210,7 @@ describe('the answer dialog', () => {
       proposed_grant: { approve_option: 'Approve one Dev apply', grant },
     });
     const dialog = within(await open(user));
+    await user.click(dialog.getByRole('button', { name: 'Edit details' }));
     const target = dialog.getByRole<HTMLInputElement>('textbox', { name: 'Exact target' });
     expect(target.value).toBe(grant.target);
     await user.clear(target);
@@ -256,11 +263,22 @@ describe('the answer dialog', () => {
     };
     const user = setup({
       ...form,
-      options: [{ label: 'Approve one Dev apply', description: 'Approve.', consequences: 'One use.', recommended: true }],
+      options: [
+        {
+          label: 'Approve one Dev apply',
+          description: 'Approve.',
+          consequences: 'One use.',
+          recommended: true,
+        },
+      ],
       proposed_grant: { approve_option: 'Approve one Dev apply', grant },
     });
     const dialog = within(await open(user));
-    expect(dialog.getByText(/apply migration.*shared-dev:gf-354.*once.*December 10, 2026.*never in production/i)).toBeTruthy();
+    expect(
+      dialog.getByText(
+        /apply migration.*shared-dev:gf-354.*once.*December 10, 2026.*never in production/i,
+      ),
+    ).toBeTruthy();
     const details = dialog.getByRole('button', { name: 'Edit details' });
     expect(details.getAttribute('aria-expanded')).toBe('false');
     expect(dialog.queryByRole('textbox', { name: 'Exact target' })).toBeNull();
@@ -272,6 +290,38 @@ describe('the answer dialog', () => {
     expect(details.getAttribute('aria-expanded')).toBe('false');
     await user.click(dialog.getByRole('button', { name: 'Send answer' }));
     await waitFor(() => expect(bodies[0]).toMatchObject({ grant }));
+  });
+  it('opens Edit details when a proposed grant needs correction', async () => {
+    const grant = {
+      project: 'GF',
+      scope: { kind: 'item' as const, id: 'RCP-17' },
+      descendants: [],
+      operation: 'apply_migration',
+      target: '',
+      environment: 'dev',
+      role: 'implementer',
+      required_outcome: 'Apply the reviewed migration.',
+      red_lines: [],
+      delegated_choices: [],
+      owner_only_choices: [],
+      max_uses: 1,
+      expires_at: '2026-12-10T12:00:00.000Z',
+    };
+    const user = setup({
+      ...form,
+      options: [
+        { label: 'Approve', description: 'Approve.', consequences: 'One use.', recommended: true },
+      ],
+      proposed_grant: { approve_option: 'Approve', grant },
+    });
+    const dialog = within(await open(user));
+    expect(dialog.queryByRole('textbox', { name: 'Exact target' })).toBeNull();
+    await user.click(dialog.getByRole('button', { name: 'Send answer' }));
+    expect(dialog.getByRole('button', { name: 'Edit details' }).getAttribute('aria-expanded')).toBe(
+      'true',
+    );
+    expect(dialog.getByRole('textbox', { name: 'Exact target' })).toBeTruthy();
+    expect(bodies).toEqual([]);
   });
   it('warns when the owner widens scope, uses and expiry without blocking the answer', async () => {
     const grant = {
@@ -304,6 +354,7 @@ describe('the answer dialog', () => {
     });
     const dialog = within(await open(user));
     expect(dialog.queryByRole('alert')).toBeNull();
+    await user.click(dialog.getByRole('button', { name: 'Edit details' }));
     await user.selectOptions(dialog.getByRole('combobox', { name: 'Scope' }), 'project');
     await user.clear(dialog.getByRole('spinbutton', { name: 'Use limit' }));
     await user.type(dialog.getByRole('spinbutton', { name: 'Use limit' }), '2');
@@ -313,6 +364,11 @@ describe('the answer dialog', () => {
     expect(dialog.getByRole('alert').textContent).toContain('scope extends beyond this item');
     expect(dialog.getByRole('alert').textContent).toContain('more than one use');
     expect(dialog.getByRole('alert').textContent).toContain('expiry is more than 30 days away');
+    await user.click(dialog.getByRole('button', { name: 'Edit details' }));
+    expect(dialog.getByRole('button', { name: 'Edit details' }).getAttribute('aria-expanded')).toBe(
+      'false',
+    );
+    expect(dialog.getByRole('alert').textContent).toContain('more than one use');
     await user.click(dialog.getByRole('button', { name: 'Send answer' }));
     await waitFor(() =>
       expect(bodies).toEqual([

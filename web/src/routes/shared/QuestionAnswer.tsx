@@ -225,9 +225,12 @@ function QuestionDialog({
   const otherRef = useRef<HTMLTextAreaElement>(null);
   const checkedRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [editingGrant, setEditingGrant] = useState(false);
+  const grantDetailsId = useId();
   const steer = useSteer(itemId);
   const isOther = draft.picked === OTHER;
   const approving = !!form.proposed_grant && draft.picked === form.proposed_grant.approve_option;
+  const grantWarningLines = approving && grant ? grantWarnings(grant, itemId, openedAt) : [];
 
   const send = async () => {
     if (busy) return;
@@ -239,6 +242,7 @@ function QuestionDialog({
     }
     const note = draft.note.trim();
     if (approving && !grantProposalFields.safeParse(grant).success) {
+      setEditingGrant(true);
       showToast('Review the grant fields and enter valid exact values before approving.');
       return;
     }
@@ -404,13 +408,32 @@ function QuestionDialog({
         </fieldset>
 
         {approving && grant && (
-          <GrantAnswerEditor
-            itemId={itemId}
-            openedAt={openedAt}
-            grant={grant}
-            onChange={onGrant}
-            onKeyDown={sendOnCtrlEnter}
-          />
+          <div className="q-grant-intro">
+            <p className="q-grant-summary">{grantSummary(grant)}</p>
+            {grantWarningLines.length > 0 && (
+              <p className="q-grant-warning" role="alert">
+                Wider authority: {grantWarningLines.join('; ')}. Confirm these edits are intentional
+                before sending.
+              </p>
+            )}
+            <p className="q-grant-help">
+              You can approve this grant as shown, or edit its exact limits.
+            </p>
+            <Button
+              type="button"
+              variant="default"
+              aria-expanded={editingGrant}
+              aria-controls={grantDetailsId}
+              onClick={() => setEditingGrant((open) => !open)}
+            >
+              Edit details
+            </Button>
+            <div id={grantDetailsId}>
+              {editingGrant && (
+                <GrantAnswerEditor grant={grant} onChange={onGrant} onKeyDown={sendOnCtrlEnter} />
+              )}
+            </div>
+          </div>
         )}
 
         {isOther ? (
@@ -460,16 +483,49 @@ const splitLines = (value: string) =>
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
+const grantWarnings = (grant: GrantProposalFields, itemId: string, openedAt: number) =>
+  [
+    grant.scope.kind !== 'item' || grant.scope.id !== itemId || grant.descendants.length > 0
+      ? 'scope extends beyond this item'
+      : null,
+    grant.max_uses > 1 ? 'more than one use' : null,
+    Date.parse(grant.expires_at) > openedAt + 30 * 86_400_000
+      ? 'expiry is more than 30 days away'
+      : null,
+  ].filter(Boolean);
+
+function grantSummary(grant: GrantProposalFields) {
+  const role = grant.role.replaceAll('_', ' ');
+  const article = /^[aeiou]/i.test(role) ? 'An' : 'A';
+  const operation = grant.operation.replaceAll('_', ' ');
+  const scope =
+    grant.scope.kind === 'project'
+      ? `across project ${grant.project}`
+      : `for ${grant.scope.kind} ${grant.scope.id ?? 'unspecified'}`;
+  const descendants = grant.descendants.length
+    ? ` and ${grant.descendants.length} descendant ${grant.descendants.length === 1 ? 'item' : 'items'}`
+    : '';
+  const expires = new Date(grant.expires_at);
+  const until = Number.isNaN(expires.getTime())
+    ? grant.expires_at
+    : new Intl.DateTimeFormat('en-US', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        timeZone: 'UTC',
+        timeZoneName: 'short',
+      }).format(expires);
+  const production = /^(prod|production)$/i.test(grant.environment) ? '' : ', never in production';
+  return `${article} ${role} may ${operation} to ${grant.target} in ${grant.environment} ${scope}${descendants} ${grant.max_uses === 1 ? 'once' : `up to ${grant.max_uses} times`} until ${until}${production}.`;
+}
 /** The proposal is visible and editable before the same answer confirms it. */
 function GrantAnswerEditor({
-  itemId,
-  openedAt,
   grant,
   onChange,
   onKeyDown,
 }: {
-  itemId: string;
-  openedAt: number;
   grant: GrantProposalFields;
   onChange: (grant: GrantProposalFields) => void;
   onKeyDown: (event: KeyboardEvent) => void;
@@ -479,27 +535,10 @@ function GrantAnswerEditor({
     update({
       red_lines: grant.red_lines.map((line, i) => (i === index ? { ...line, ...patch } : line)),
     });
-  const widerScope =
-    grant.scope.kind !== 'item' || grant.scope.id !== itemId || grant.descendants.length > 0;
-  const longerExpiry = Date.parse(grant.expires_at) > openedAt + 30 * 86_400_000;
-  const warnings = [
-    widerScope ? 'scope extends beyond this item' : null,
-    grant.max_uses > 1 ? 'more than one use' : null,
-    longerExpiry ? 'expiry is more than 30 days away' : null,
-  ].filter(Boolean);
   return (
     <fieldset className="q-grant-fields" onKeyDown={onKeyDown}>
       <legend className="q-head">Typed grant to confirm with this answer</legend>
-      <p className="q-text">
-        Review every field. Your answer confirms this grant with your provenance. Action-time checks
-        still apply.
-      </p>
-      {warnings.length > 0 && (
-        <p className="q-grant-warning" role="alert">
-          Wider authority: {warnings.join('; ')}. Confirm these edits are intentional before
-          sending.
-        </p>
-      )}
+      <p className="q-text">These exact fields will be sent with your answer.</p>
       <div className="q-grant-grid">
         <label>
           Project
