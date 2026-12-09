@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 import { FACT_NAMES, type FactName } from '@docket/shared';
 import { evaluateFacts } from '../../src/domain/workflow/engine.js';
@@ -6,13 +6,17 @@ import { computeFacts, pageTicketFacts } from '../../src/domain/workflow/facts.j
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
+import * as workflowEngine from '../../src/domain/workflow/engine.js';
 import { applyTransitions } from '../../src/domain/workflow/transitions.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
   h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'build' } });
 });
-afterEach(async () => h.close());
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await h.close();
+});
 
 const sql = () => h.server.runtime.db.sqlite;
 
@@ -73,14 +77,33 @@ async function readyBuild() {
 }
 
 describe('DKT-266 Build writer', () => {
-  it('keeps Progress to Ready ticket reconciliation under Build-only writes', async () => {
+  it('routes a Progress ticket computing Ready through Build-only engine writes', async () => {
     const { ticket } = await readyBuild();
-    const run_id = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
-      .structured.run_id as string;
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(ticket);
     expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toEqual({
       status: 'progress',
     });
-    expectOk(await h.call('release_lead', { id: ticket, run_id, reason: 'Hand back.' }, h.b));
+    const original = workflowEngine.evaluate;
+    // Simulate a later definition/fact result. Today's working fact follows
+    // stored Progress, so a synthetic Ready isolates the engine writer group.
+    vi.spyOn(workflowEngine, 'evaluate').mockImplementation((db, id, now, opts) => {
+      const state = original(db, id, now, opts);
+      return id === ticket
+        ? { ...state, status: 'ready', flags: { ...state.flags, disagrees: true } }
+        : state;
+    });
+    const moved = h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'test.reconcile', args: {} },
+      (w) =>
+        applyTransitions(
+          w,
+          [ticket],
+          { reconcile_reason: 'periodic' },
+          w.now,
+          h.server.runtime.config,
+        ),
+    ).result.moved;
+    expect(moved).toEqual([{ id: ticket, from: 'progress', to: 'ready' }]);
     expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toEqual({
       status: 'ready',
     });
