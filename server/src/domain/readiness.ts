@@ -23,7 +23,12 @@
  *   stored in Inbox for triage, so a producer can't skip triage by creating
  *   straight into Planning (`midflight.ts` defines "started").
  */
-import { ToolError, type ReadinessResult, type ReadinessWhy } from '@docket/shared';
+import {
+  ToolError,
+  type KnockOnResult,
+  type ReadinessResult,
+  type ReadinessWhy,
+} from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { normaliseLabel, sessionFingerprint } from './epic-producer.js';
 import { newId } from './ids.js';
@@ -32,7 +37,8 @@ import { epicStartedAt, midflightTicketOf } from './midflight.js';
 import type { ScopeReason } from '@docket/shared';
 import { getRun, ms, requireItem, type ItemRow } from './model.js';
 import { resolveSwitches } from './workflow-switches.js';
-import { hasDeclared } from './shared-changes.js';
+import { computedKnockOns, hasDeclared } from './shared-changes.js';
+import type { RegisteredTarget } from './knock-on-matching.js';
 import type { WriteContext } from './write.js';
 
 /** What the reply says when a mid-flight agent create is stored in Inbox. */
@@ -113,6 +119,7 @@ export function readinessTargets(
     if (input.readiness === 'pass' && item.type !== 'Epic') {
       assertNoCrossEpicTicketLinks(w.db, item);
       assertDeclarations(w.db, [item]);
+      assertKnockOnsReady(w.db, [item], 'readiness');
     }
     return { result: input.readiness, label: label.slice(0, 40), tickets: [item] };
   }
@@ -138,6 +145,7 @@ export function readinessTargets(
   if (input.readiness === 'pass') {
     for (const ticket of tickets) assertNoCrossEpicTicketLinks(w.db, ticket);
     assertDeclarations(w.db, tickets);
+    assertKnockOnsReady(w.db, tickets, 'readiness');
   }
   return { result: input.readiness, label: label.slice(0, 40), tickets };
 }
@@ -223,6 +231,56 @@ function assertDeclarations(db: Db, tickets: ItemRow[]): void {
     `Cannot record readiness: pass: shared changes are not declared for ${undeclared.join(', ')}. Call declare_shared_changes for each ticket (or declare none), then check again.`,
     { details: { undeclared_tickets: undeclared } },
   );
+}
+
+/** Use B's catalog and alias semantics while treating absent packet files as
+ * expected during Planning. The packet's unknown_files state applies at hand-off. */
+export function knockOnsForReadiness(
+  db: Db,
+  ticket: ItemRow,
+  registryCache?: Map<string, RegisteredTarget[]>,
+): KnockOnResult {
+  return computedKnockOns(db, ticket, true, registryCache);
+}
+
+/** Every caller runs within its mutation's BEGIN IMMEDIATE transaction. */
+export function assertKnockOnsReady(
+  db: Db,
+  tickets: ItemRow[],
+  action: 'readiness' | 'ready' = 'ready',
+  registryCache = new Map<string, RegisteredTarget[]>(),
+): void {
+  const checks = tickets.map((ticket) => {
+    const check = knockOnsForReadiness(db, ticket, registryCache);
+    return { ticket: ticket.id, check, missing: check.missing };
+  });
+  const blocked = checks.filter(({ missing }) => missing.length > 0);
+  if (!blocked.length) return;
+  const named = blocked.map(
+    ({ ticket, missing }) =>
+      `${ticket}: ${missing
+        .slice(0, 3)
+        .map((row) => row.required)
+        .join(', ')}`,
+  );
+  throw new ToolError(
+    action === 'readiness' ? 'validation' : 'not_declared',
+    `Missing computed knock-ons block ${action === 'readiness' ? 'readiness: pass' : 'Ready'} for ${named.join('; ')}. Add those required parts to the named tickets with declare_shared_changes, then check again.`,
+    { details: { knock_on_tickets: checks } },
+  );
+}
+
+export function assertEpicTicketKnockOnsReady(
+  db: Db,
+  epicId: string,
+  registryCache?: Map<string, RegisteredTarget[]>,
+): void {
+  const tickets = db.sqlite
+    .prepare(
+      "SELECT * FROM items WHERE epic_id = ? AND type <> 'Release' AND status IN ('inbox', 'planning', 'ready') AND archived_at IS NULL ORDER BY id",
+    )
+    .all(epicId) as ItemRow[];
+  assertKnockOnsReady(db, tickets, 'ready', registryCache);
 }
 
 /** FR-305: one result per ticket at its current version, pointing at the note. */

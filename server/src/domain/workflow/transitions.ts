@@ -11,6 +11,7 @@ import { definitionFor } from './definition-for.js';
 import { withWorkflowStatusWrite } from './status-write-marker.js';
 import { midflightTicketOf } from '../midflight.js';
 import { keepsCutoverStatus } from './cutover.js';
+import { assertEpicTicketKnockOnsReady, assertKnockOnsReady } from '../readiness.js';
 import {
   acceptedNoTestGap,
   bugRegressionOf,
@@ -186,6 +187,7 @@ export function applyTransitions(
   }
   if (!config) throw new Error('Engine transition requires config');
   const moved: { id: string; from: Status; to: Status }[] = [];
+  const registryCache: Parameters<typeof assertKnockOnsReady>[3] = new Map();
   for (const id of new Set(itemIds)) {
     const item = requireItem(w.db, id);
     if (item.type === 'Release') continue;
@@ -212,6 +214,10 @@ export function applyTransitions(
     if (!engineWrites(config, group)) continue;
     if (item.type === 'Bug' && to === 'ready' && !bugRegressionOf(w.db, id).ready) continue;
     if (item.type === 'Bug' && to === 'done' && !bugRegressionOf(w.db, id).done) continue;
+    if (from === 'planning' && to === 'ready') {
+      if (item.type === 'Epic') assertEpicTicketKnockOnsReady(w.db, item.id, registryCache);
+      else assertKnockOnsReady(w.db, [item], 'ready', registryCache);
+    }
     const inverse = withWorkflowStatusWrite(w.db.sqlite, () =>
       w.update('items', id, {
         status: to,

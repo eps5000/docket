@@ -181,9 +181,10 @@ export function evaluateKnockOns(input: KnockOnInput): KnockOnResult {
     (a, b) => a.required.localeCompare(b.required) || a.trigger.localeCompare(b.trigger),
   );
   const limit = Number.isInteger(input.limit) && input.limit! > 0 ? Math.min(20, input.limit!) : 20;
-  const displayed = allMissing.slice(0, limit);
   const unknown = [...unmapped].sort();
-  const displayedUnmapped = unknown.slice(0, limit - displayed.length);
+  // A mapping_needed result must show a key to map even when missing rows fill the limit.
+  const displayedUnmapped = unknown.slice(0, limit);
+  const displayed = allMissing.slice(0, limit - displayedUnmapped.length);
   const totalMissing = allMissing.length + unknown.length;
   const shown = displayed.length + displayedUnmapped.length;
   const state =
