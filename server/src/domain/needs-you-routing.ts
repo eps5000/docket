@@ -374,6 +374,7 @@ function* governanceProposals(
         if (decisionBuildState(db, row.building_ticket_id, row.build_kind).state !== 'retired')
           yield row;
       }
+      if (rows.length < GOVERNANCE_PROPOSALS_PAGE_LIMIT) break;
     }
   }
 }
