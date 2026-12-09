@@ -780,6 +780,117 @@ describe('DKT-267 Release writer', () => {
     });
   });
 
+  it('requires a new owner packet after an agent-filed Review Bug is fixed', async () => {
+    const { epic, ticket, runId } = await releaseFixture();
+    sql()
+      .prepare('UPDATE workflow_event_summary SET first_progress_at = ? WHERE item_id = ?')
+      .run(h.server.clock.now().toISOString(), ticket);
+    const review = expectOk(
+      await h.call('declare_human_review', {
+        id: epic,
+        items: ['Walk the release'],
+        run_id: runId,
+      }),
+    ).structured.human_review as { id: string }[];
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'a'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+        checked: [],
+      }),
+    );
+    const owner = await ownerApi();
+    expect(
+      (
+        await owner(`/api/review/${epic}/decisions`, {
+          round: 1,
+          verdicts: [{ hr_item_id: review[0]!.id, kind: 'approve' }],
+        })
+      ).status,
+    ).toBe(200);
+    expect(state(epic).substatus).toBe('promoting');
+
+    h.server.clock.advance(1_000);
+    const bug = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Bug',
+          title: 'Agent found an unreviewed defect',
+          epic,
+          outcome_md: 'Repair the defect.',
+          acceptance: ['Regression test: agent-review-bug.test.ts'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    expect(sql().prepare('SELECT from_review FROM items WHERE id = ?').get(bug)).toEqual({
+      from_review: null,
+    });
+    expectOk(
+      await h.call('set_checks', {
+        id: bug,
+        checks: [
+          {
+            text: 'Regression test: agent-review-bug.test.ts',
+            state: 'pass',
+            evidence: 'RED oldhead; GREEN newhead',
+          },
+        ],
+      }),
+    );
+    const version = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(bug) as {
+        version: number;
+      }
+    ).version;
+    expectOk(
+      await h.call('update_item', {
+        id: bug,
+        expected_version: version,
+        midflight_reason: 'defect',
+        midflight_note: 'Found after the accepted packet.',
+      }),
+    );
+    sql()
+      .prepare("UPDATE items SET status = 'done', closed_at = ? WHERE id = ?")
+      .run(h.server.clock.now().toISOString(), bug);
+    trigger(epic);
+    expect(
+      computeFacts(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
+        config: h.server.runtime.config,
+      }).review_bug_closed_since_packet,
+    ).toBe(true);
+    expect(state(epic)).toMatchObject({
+      status: 'progress',
+      substatus: 'release_checks',
+      next_action: expect.stringContaining('send the release packet'),
+    });
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'b'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version retest.'],
+        checked: [],
+      }),
+    );
+    expect([status(epic), state(epic).substatus]).toEqual(['review', 'owner_review']);
+    expect(
+      sql().prepare('SELECT round, state FROM packets WHERE item_id = ? ORDER BY round').all(epic),
+    ).toEqual([
+      { round: 1, state: 'decided' },
+      { round: 2, state: 'open' },
+    ]);
+    expect(sql().prepare('SELECT state FROM hr_items WHERE id = ?').get(review[0]!.id)).toEqual({
+      state: 'ready',
+    });
+  });
+
   it('keeps bug findings in Review and requires a new packet after the bug is Done', async () => {
     const { epic, ticket, runId } = await releaseFixture();
     sql()

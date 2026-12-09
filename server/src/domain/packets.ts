@@ -123,6 +123,25 @@ export function latestPacketOf(db: Db, itemId: string): PacketRow | undefined {
     .get(itemId) as PacketRow | undefined;
 }
 
+/** A reviewed build changed after its packet. The packet's decision remains
+ * historical, but approved review items need another round before promotion. */
+export function reviewedBugClosedSincePacket(
+  db: Db,
+  epicId: string,
+  packet: PacketRow | undefined,
+): boolean {
+  return (
+    !!packet &&
+    !!db.sqlite.prepare('SELECT 1 FROM hr_items WHERE item_id = ? LIMIT 1').get(epicId) &&
+    !!db.sqlite
+      .prepare(
+        `SELECT 1 FROM items WHERE epic_id = ? AND type = 'Bug' AND status = 'done'
+         AND closed_at > ? LIMIT 1`,
+      )
+      .get(epicId, packet.created_at)
+  );
+}
+
 export function openPacketOf(db: Db, itemId: string): PacketRow | undefined {
   return db.sqlite
     .prepare("SELECT * FROM packets WHERE item_id = ? AND state = 'open'")
@@ -465,8 +484,13 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         );
       }
       const all = hrRows(w.db, item.id);
-      const declared = all.filter((h) => h.state === 'declared');
-      if (declared.length === 0) {
+      const reReview =
+        builtInRelease &&
+        reviewedBugClosedSincePacket(w.db, item.id, latestPacketOf(w.db, item.id));
+      const eligible = all.filter(
+        (h) => h.state === 'declared' || (reReview && h.state === 'approved'),
+      );
+      if (eligible.length === 0) {
         const next =
           item.type === 'Epic' && engineWrites(deps.config, 'release')
             ? 'Pass check "Production smoke" with evidence like "commit 2b7dd6b2; deployed version 0.4.1-dev.626+g2b7dd6b" (use the actual merged SHA and deployed version); finish release checks so the engine closes it.'
@@ -478,7 +502,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         );
       }
       assertVerifyTarget(w.db, item, input.how[0]);
-      let chosen = declared;
+      let chosen = eligible;
       if (input.hr_item_ids) {
         chosen = [];
         for (const id of [...new Set(input.hr_item_ids)]) {
@@ -490,10 +514,10 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
               { details: { fields: { hr_item_ids: 'unknown id' }, unknown_id: id } },
             );
           }
-          if (h.state !== 'declared') {
+          if (!eligible.some((candidate) => candidate.id === h.id)) {
             throw new ToolError(
               'validation',
-              `${id} is ${h.state}; only declared items go into a packet. Leave it out of hr_item_ids.`,
+              `${id} is ${h.state}; only declared items or approved items needing re-review go into a packet. Leave it out of hr_item_ids.`,
               { details: { fields: { hr_item_ids: `${id} is ${h.state}` } } },
             );
           }
