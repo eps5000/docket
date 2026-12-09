@@ -46,9 +46,14 @@ import type { InverseOp, WriteContext } from './write.js';
 
 export interface StoredGap {
   gap: string;
+  reason?: string | null;
+  settlement_plan?: string | null;
   settled: string | null;
   settled_by?: string | null;
   settled_at?: string | null;
+  added_by?: string | null;
+  added_at?: string | null;
+  approved?: { decision_id: string; at: string } | null;
 }
 
 export interface StoredGaps {
@@ -69,7 +74,13 @@ export function storedGaps(raw: unknown): StoredGaps | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Partial<StoredGaps>;
   if (!Array.isArray(v.gaps) || v.gaps.length === 0) return null;
-  return { gaps: v.gaps, approved: v.approved ?? null };
+  const approved = v.approved ?? null;
+  // Old rows recorded approval once for the list. Keep that authority on each
+  // original gap when a later append makes the list itself unapproved.
+  return {
+    gaps: v.gaps.map((g) => ({ ...g, approved: g.approved === undefined ? approved : g.approved })),
+    approved,
+  };
 }
 
 export const openGaps = (s: StoredGaps | null): StoredGap[] =>
@@ -80,7 +91,16 @@ export function knownGapsView(raw: unknown): KnownGaps | undefined {
   const s = storedGaps(raw);
   if (!s) return undefined;
   return {
-    gaps: s.gaps.map((g, i) => ({ n: i + 1, gap: g.gap, settled: g.settled ?? null })),
+    gaps: s.gaps.map((g, i) => ({
+      n: i + 1,
+      gap: g.gap,
+      reason: g.reason ?? null,
+      settlement_plan: g.settlement_plan ?? null,
+      settled: g.settled ?? null,
+      approved: g.approved ?? null,
+      added_by: g.added_by ?? null,
+      added_at: g.added_at ?? null,
+    })),
     open: openGaps(s).length,
     approved: s.approved,
   };
@@ -94,8 +114,7 @@ export function gapsOf(db: Db, id: string): StoredGaps | null {
 }
 
 /** True when the owner's approval covers every open gap: nothing more to ask. */
-export const gapsCleared = (s: StoredGaps | null) =>
-  openGaps(s).length === 0 || s?.approved != null;
+export const gapsCleared = (s: StoredGaps | null) => openGaps(s).every((g) => !!g.approved);
 
 const sameTexts = (a: readonly { gap: string }[], b: readonly { gap: string }[]) =>
   a.length === b.length && a.every((g, i) => g.gap === b[i]!.gap);
@@ -105,39 +124,103 @@ const UNSHAPED_STATUSES: readonly Status[] = ['inbox', 'planning'];
 /**
  * `update_item known_gaps`: the new stored value. In Inbox or Planning the list
  * is replaced, and changing a gap clears the owner's approval. Past Planning
- * the gaps are fixed (the owner approved them, or the ticket had none): only
- * each one's `settled` note may change. A `settled` left out keeps its note.
+ * Ready permits settlement only. In progress and Review permit the lead or a
+ * child run to append one unapproved gap with a reason and settlement plan.
+ * Earlier entries remain immutable except for settlement.
  */
 export function editGaps(
   w: WriteContext,
   item: Pick<ItemRow, 'id' | 'status'>,
-  input: readonly { gap: string; settled?: string | undefined }[],
+  input: readonly {
+    gap: string;
+    reason?: string | undefined;
+    settlement_plan?: string | undefined;
+    settled?: string | undefined;
+  }[],
 ): { value: StoredGaps | null; changed: boolean } {
   const before = gapsOf(w.db, item.id);
   const current = before?.gaps ?? [];
   const who = callerName(w.db, w.actor);
   const shaping = UNSHAPED_STATUSES.includes(item.status);
-  if (!shaping && !sameTexts(current, input)) {
+  const append =
+    (item.status === 'progress' || item.status === 'review') &&
+    input.length === current.length + 1 &&
+    current.every((g, i) => g.gap === input[i]?.gap);
+  const planningShapeKept =
+    sameTexts(current, input) &&
+    current.every(
+      (g, i) =>
+        (input[i]?.reason ?? g.reason ?? null) === (g.reason ?? null) &&
+        (input[i]?.settlement_plan ?? g.settlement_plan ?? null) === (g.settlement_plan ?? null),
+    );
+  if (!shaping && !sameTexts(current, input) && !append) {
     throw new ToolError(
       'validation',
-      current.length === 0
-        ? `${item.id} is ${item.status}, so it has no known gaps to add. To name gaps, move it back to Planning; moving it to Ready again then needs the owner's approval.`
-        : `${item.id} is ${item.status}: the owner approved its known gaps, so you can only record how each was settled. Send the same ${current.length} gaps in order, each with settled.`,
+      item.status === 'ready'
+        ? current.length === 0
+          ? `${item.id} is ready, so it has no known gaps to add. To name gaps, move it back to Planning; moving it to Ready again then needs the owner's approval.`
+          : `${item.id} is ready: keep the same ${current.length} gaps in order and change only settled. To add one, move it back to Planning.`
+        : current.length === 0
+          ? `${item.id} is ${item.status}; known gaps may be appended only in progress or review by the lead or a child run.`
+          : `${item.id} is ${item.status}: keep existing gaps in order and change only settled; in progress or review the lead or a child run may append one gap.`,
       { details: { status: item.status, known_gaps: current.map((g) => g.gap) } },
     );
   }
-  const gaps = input.map((g): StoredGap => {
-    const old = current.find((c) => c.gap === g.gap);
+  if (append) {
+    const lead = activeLead(w.db, item.id);
+    const actorRun =
+      w.actor.run_id &&
+      (w.db.sqlite
+        .prepare('SELECT item_id, parent_run_id FROM runs WHERE id = ?')
+        .get(w.actor.run_id) as { item_id: string; parent_run_id: string | null } | undefined);
+    if (
+      !lead ||
+      !actorRun ||
+      actorRun.item_id !== item.id ||
+      (w.actor.run_id !== lead.id && actorRun.parent_run_id !== lead.id)
+    ) {
+      throw new ToolError(
+        'forbidden',
+        `Only ${item.id}'s lead or its child run can append a known gap.`,
+      );
+    }
+    const fresh = input[current.length]!;
+    if (!fresh.reason?.trim() || !fresh.settlement_plan?.trim() || fresh.settled !== undefined) {
+      throw new ToolError(
+        'validation',
+        'An appended gap needs a reason and settlement_plan and starts open.',
+      );
+    }
+  }
+  const gaps = input.map((g, i): StoredGap => {
+    const old = shaping ? current.find((c) => c.gap === g.gap) : current[i];
+    if (
+      !shaping &&
+      old &&
+      ((g.reason !== undefined && g.reason !== (old.reason ?? undefined)) ||
+        (g.settlement_plan !== undefined &&
+          g.settlement_plan !== (old.settlement_plan ?? undefined)))
+    ) {
+      throw new ToolError(
+        'validation',
+        `Existing known gap ${i + 1} is immutable except for settled.`,
+      );
+    }
     const settled = g.settled ?? old?.settled ?? null;
     const same = settled === (old?.settled ?? null);
     return {
       gap: g.gap,
+      reason: g.reason ?? old?.reason ?? null,
+      settlement_plan: g.settlement_plan ?? old?.settlement_plan ?? null,
       settled,
       settled_by: same ? (old?.settled_by ?? null) : settled ? who : null,
       settled_at: same ? (old?.settled_at ?? null) : settled ? w.now : null,
+      added_by: old?.added_by ?? (append && i === current.length ? who : null),
+      added_at: old?.added_at ?? (append && i === current.length ? w.now : null),
+      approved: shaping && !planningShapeKept ? null : (old?.approved ?? null),
     };
   });
-  const textsKept = sameTexts(current, gaps);
+  const textsKept = shaping ? planningShapeKept : sameTexts(current, gaps);
   const value: StoredGaps | null =
     gaps.length === 0 ? null : { gaps, approved: textsKept ? (before?.approved ?? null) : null };
   const changed = JSON.stringify(value) !== JSON.stringify(before);
@@ -350,7 +433,9 @@ export function approveGaps(
     ...(opts.note ? { rationale: clip(opts.note, LIMITS.rationale_md) } : {}),
   });
   const approved = { decision_id: record.id, at: w.now };
-  const set: Record<string, unknown> = { known_gaps: { ...gaps, approved } };
+  const set: Record<string, unknown> = {
+    known_gaps: { gaps: gaps.gaps.map((g) => (!g.settled ? { ...g, approved } : g)), approved },
+  };
   if (moved) {
     Object.assign(set, clearShaping(w.db, item.id), readySnapshot(w, item.id));
   }
@@ -431,7 +516,9 @@ export function onGapsAnswer(
 /** Moving back to Planning clears the approval: the next Ready needs it again. */
 export function clearApproval(db: Db, id: string): Record<string, unknown> {
   const gaps = gapsOf(db, id);
-  return gaps?.approved ? { known_gaps: { ...gaps, approved: null } } : {};
+  return gaps?.approved || gaps?.gaps.some((g) => g.approved)
+    ? { known_gaps: { gaps: gaps.gaps.map((g) => ({ ...g, approved: null })), approved: null } }
+    : {};
 }
 
 // ---- The epic start check ----

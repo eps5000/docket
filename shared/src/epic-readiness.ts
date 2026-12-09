@@ -16,14 +16,25 @@
 import { z } from 'zod';
 
 /** At most this many gaps, each this long; a settled note this long. */
-export const KNOWN_GAPS = { max: 6, gap: 200, settled: 500 } as const;
+export const KNOWN_GAPS = {
+  max: 6,
+  gap: 200,
+  settled: 500,
+  reason: 500,
+  settlement_plan: 500,
+} as const;
 
 export const knownGapSchema = z.object({
   /** 1-based, in the order the ticket lists them. */
   n: z.number().int(),
   gap: z.string(),
+  reason: z.string().nullable().optional(),
+  settlement_plan: z.string().nullable().optional(),
   /** How the implementer settled it; null while open. */
   settled: z.string().nullable(),
+  approved: z.object({ decision_id: z.string(), at: z.string() }).nullable().optional(),
+  added_by: z.string().nullable().optional(),
+  added_at: z.string().nullable().optional(),
 });
 export type KnownGap = z.infer<typeof knownGapSchema>;
 

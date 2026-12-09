@@ -8,6 +8,9 @@
 import { GAP_APPROVE_OPTION } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { bugRegressionOf } from '../../src/domain/bug-regression.js';
+import { releaseGates } from '../../src/domain/release.js';
+import { computeFacts } from '../../src/domain/workflow/facts.js';
 import {
   expectOk,
   expectToolError,
@@ -44,6 +47,199 @@ beforeEach(async () => {
 afterEach(() => h.close());
 
 describe('known gaps over MCP (decision 58)', () => {
+  it('appends a review-found gap to an in-progress Bug and records the append in activity', async () => {
+    const id = await create('Bug');
+    const original = {
+      gap: 'no automated test: original path cannot be replayed; process fix: capture the fixture',
+    };
+    expectOk(
+      await h.call('update_item', { id, expected_version: version(id), known_gaps: [original] }),
+    );
+    const approved = { decision_id: 'dec_original', at: '2026-12-09T00:00:00.000Z' };
+    sql()
+      .prepare('UPDATE items SET known_gaps = ? WHERE id = ?')
+      .run(JSON.stringify({ gaps: [{ ...original, settled: null }], approved }), id);
+    const run_id = expectOk(await h.call('claim_lead', { id, agent_label: 'bug-fixer' })).structured
+      .run_id as string;
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(id);
+    const appended = {
+      gap: 'no automated test: timeout path is unproven; process fix: add timeout coverage',
+      reason: 'Review found an untested timeout path',
+      settlement_plan: 'Add a focused timeout test before closeout',
+    };
+
+    expectOk(
+      await h.call('update_item', {
+        id,
+        expected_version: version(id),
+        known_gaps: [original, appended],
+        run_id,
+      }),
+    );
+    const item = expectOk(await h.call('get_item', { id, fields: ['known_gaps'] })).structured
+      .item as {
+      known_gaps: {
+        open: number;
+        approved: { decision_id: string } | null;
+        gaps: {
+          gap: string;
+          reason?: string;
+          settlement_plan?: string;
+          approved?: { decision_id: string } | null;
+        }[];
+      };
+    };
+    expect(item.known_gaps.open).toBe(2);
+    expect(item.known_gaps.approved).toBeNull();
+    expect(item.known_gaps.gaps[0]?.approved?.decision_id).toBe(approved.decision_id);
+    expect(item.known_gaps.gaps[1]).toMatchObject({ ...appended, approved: null });
+    expect(bugRegressionOf(h.server.runtime.db, id).done).toBe(true);
+    const event = sql()
+      .prepare(
+        "SELECT actor_kind, at, data FROM events WHERE item_id = ? AND type = 'item.updated' ORDER BY seq DESC LIMIT 1",
+      )
+      .get(id) as { actor_kind: string; at: string; data: string };
+    expect(event.actor_kind).toBe('agent');
+    expect(event.at).toBeTruthy();
+    expect(JSON.parse(event.data).changed.known_gaps.new).toHaveLength(2);
+
+    expectToolError(
+      await h.call('update_item', {
+        id,
+        expected_version: version(id),
+        known_gaps: [appended, original],
+        run_id,
+      }),
+      'validation',
+    );
+    expectToolError(
+      await h.call('update_item', {
+        id,
+        expected_version: version(id),
+        known_gaps: [appended],
+        run_id,
+      }),
+      'validation',
+    );
+    expectToolError(
+      await h.call('update_item', {
+        id,
+        expected_version: version(id),
+        known_gaps: [{ ...original, gap: 'rewritten' }, appended],
+        run_id,
+      }),
+      'validation',
+    );
+    expectToolError(
+      await h.call('update_item', {
+        id,
+        expected_version: version(id),
+        known_gaps: [original, { ...appended, reason: 'rewritten reason' }],
+        run_id,
+      }),
+      'validation',
+    );
+    expectToolError(
+      await h.call('update_item', {
+        id,
+        expected_version: version(id),
+        known_gaps: [
+          original,
+          appended,
+          {
+            gap: 'Unauthorized third gap',
+            reason: 'No bound run',
+            settlement_plan: 'Claim the lead',
+          },
+        ],
+      }),
+      'forbidden',
+    );
+
+    const epic = await create('Epic');
+    sql().prepare('INSERT INTO workflow_grandfathered (epic_id) VALUES (?)').run(epic);
+    sql().prepare("UPDATE runs SET state = 'finished' WHERE id = ?").run(run_id);
+    sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(epic);
+    sql().prepare("UPDATE items SET epic_id = ?, status = 'done' WHERE id = ?").run(epic, id);
+    const epicItem = { id: epic, epic_id: null, type: 'Epic' } as const;
+    expect(
+      releaseGates(h.server.runtime.db, h.server.runtime.config, epicItem).some(
+        (g) => g.gate === 'unsettled' && g.items.includes(id),
+      ),
+    ).toBe(true);
+    expect(
+      computeFacts(h.server.runtime.db, epic, new Date().toISOString(), {
+        config: h.server.runtime.config,
+      }).terminal_cleanup_pending,
+    ).toBe(true);
+
+    expectOk(
+      await h.call('update_item', {
+        id,
+        expected_version: version(id),
+        known_gaps: [
+          { ...original, settled: 'Original exception resolved' },
+          { ...appended, settled: 'Timeout test added' },
+        ],
+      }),
+    );
+    expect(bugRegressionOf(h.server.runtime.db, id).done).toBe(false);
+    expect(
+      releaseGates(h.server.runtime.db, h.server.runtime.config, epicItem).some(
+        (g) => g.gate === 'unsettled',
+      ),
+    ).toBe(false);
+    expect(
+      computeFacts(h.server.runtime.db, epic, new Date().toISOString(), {
+        config: h.server.runtime.config,
+      }).terminal_cleanup_pending,
+    ).toBe(false);
+  });
+
+  it('lets a child run append a gap during Review and requires a reason and plan', async () => {
+    const id = await create('Bug');
+    const lead = expectOk(await h.call('claim_lead', { id, agent_label: 'lead' })).structured
+      .run_id as string;
+    sql().prepare("UPDATE items SET status = 'review' WHERE id = ?").run(id);
+    const child = expectOk(
+      await h.call('start_run', { id, parent_run_id: lead, agent_label: 'review-worker' }, h.b),
+    ).structured.run_id as string;
+    expectToolError(
+      await h.call(
+        'update_item',
+        {
+          id,
+          expected_version: version(id),
+          known_gaps: [{ gap: 'Review risk', reason: 'Late finding' }],
+          run_id: child,
+        },
+        h.b,
+      ),
+      'validation',
+    );
+    expectOk(
+      await h.call(
+        'update_item',
+        {
+          id,
+          expected_version: version(id),
+          known_gaps: [
+            { gap: 'Review risk', reason: 'Late finding', settlement_plan: 'Resolve before Done' },
+          ],
+          run_id: child,
+        },
+        h.b,
+      ),
+    );
+    expect(
+      (
+        expectOk(await h.call('get_item', { id, fields: ['known_gaps'] })).structured.item as {
+          known_gaps: { gaps: { added_by: string }[] };
+        }
+      ).known_gaps.gaps[0]?.added_by,
+    ).toContain('review-worker');
+  });
+
   it('set_status ready with open gaps asks the owner once; approval moves it; the implementer reads them', async () => {
     const id = await create('Task');
     expectOk(await h.call('declare_shared_changes', { id, none: true }));
