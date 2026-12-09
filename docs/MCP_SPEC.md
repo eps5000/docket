@@ -43,7 +43,7 @@ Workflow: Inbox → Planning → Ready → In progress → Review → Done.
 - Your plan is the item's checklist, not new tickets: set_plan with one-line steps, update_step as you go. Split work into a new ticket only when a step needs its own blocker, owner or review.
 - Record what you verify yourself with set_checks. Record subagent work with log_subagent; say whether you observed it or are relaying it.
 - If the owner must verify something by hand, declare it with declare_human_review, ideally during Planning. The item cannot close while any human review item is undecided.
-- Report each commit for the item it belongs to (report_commit). When the work is built and your checks pass, hand off with submit_packet. If there is no human review, close it with set_status "done".
+- Report each commit for the item it belongs to (report_commit). When the work is built and your checks pass, submit_packet only for declared human review. Without human review, close a ticket with set_status "done"; an epic closes through the engine when its evidenced release checks pass, including production smoke.
 - Decide technical, reversible choices yourself. If only the owner can decide, ask_owner in plain words for someone who hasn't seen this work, then stop; the answer arrives in get_item.
 - Pass run_id on every call while you are working; it keeps your claim alive and shows you as live. Call finish_run when you stop.
 - Say where your work lives: pass workspace (worktree path, branch, base) to claim_lead, push work in progress at every checklist step, and report_commit with pushed true.
@@ -302,6 +302,8 @@ Checks on every write, inspired by tersl-memory's lint rules:
 TypeScript notation. The zod source of truth lives in `shared/`.
 
 `workflow_state` is computed for `get_item`, `get_context`, paginated `search_items` rows, and capped `get_digest` rows. `Status` uses the stored API spellings (`progress` means In progress). `substatus` is never a client write. The definition ID and version identify which rules evaluated this state; `token` is the change cursor described in §3.2. The two template substitutions in `next_action` are `{id}` and `{blocking}`; blocking fact names are rendered through the shared plain-language label map. When Done or Canceled is fully settled, `next_owner` and `next_action` are null; pending postmortem, clean-up or an owner decision retains a real actor and action. Owner waits, problems, manual owner pins, and historical planning are flags alongside the substatus, not replacement steps. `grandfathered` identifies the migration cohort; `planning_historical` marks an epic past Planning unless the owner has moved it back to Planning; `planning_legacy` also covers epics that reached Build without a submitted set.
+
+For an epic with no declared human review item or packet, `smoke_passed` requires a passed agent check whose text starts with `Production smoke`. Its evidence must name a 7–40 character commit SHA prefix that uniquely matches a merged PR head or resulting main SHA linked to the epic or its Build tickets, and must name a deployed version or SHA-256 image digest. Other release checks and Build tickets must also be complete. The Release engine then moves the epic to Done without a packet, owner acceptance or promotion. The evidence is agent reported; no host authenticated deployment receipt is required by this rule. A declared human review item keeps `smoke_passed` tied to the owner-accepted promotion's passing smoke receipt. In `release_checks`, `next_action` directs an unreviewed epic to record production smoke and complete its checks; a reviewed epic is directed to send the packet. `submit_packet` with no declared review item names the engine close path for epics, while the `set_status` refusal names the same computed next action. Definition version 7 invalidates earlier state tokens.
 
 ```ts
 type WorkflowState = {
@@ -1215,7 +1217,7 @@ B38 implemented the registry, `declare_shared_changes` and `list_shared_parts`. 
 - **Agents never decide for the owner:** no tool writes an overlap decision or the Overlap handling setting, and agents have no route to the owner's decide or overrule.
 - **Undeclared files at hand-off:** a part that's safe joins the declaration as Docket's (`declared_by: docket`), and `held_undeclared` / `not_declared` are returned only for what needs the owner.
 
-**Hand-off** means `submit_packet` (a packet for human review) or `set_status` to `done` (closing an item with no human review). Earlier drafts named `submit_for_review` and `handoff`, which aren't Docket tools (B38 correction, agreed with the coordinator).
+**Hand-off** means `submit_packet` for a declared human review or `set_status` to `done` for a ticket with no human review. An epic with no human review closes through the workflow engine after its evidenced release checks, including a passed production smoke check; its lead does not submit a packet or call `set_status`. Earlier drafts named `submit_for_review` and `handoff`, which aren't Docket tools (B38 correction, agreed with the coordinator).
 
 **B38 resolutions** (agreed with the coordinator, or settled in the build and listed in the PR):
 - **Keys** are `<kind>:<name>`, where kind is `table`, `model`, `endpoint`, `file`, `other`, `agent_file`, `workflow`, `tool`, `budget` or `doc`, normalised so one part has one key:
