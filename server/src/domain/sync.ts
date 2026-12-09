@@ -505,7 +505,7 @@ export function publishGithubSyncHealth(write: WritePath, now: string): boolean 
     )
     .get() as { failed: number; signature: string | null } | undefined;
   if (!trouble && !previous?.failed) return false;
-  if (previous?.signature === signature) return false;
+  if (previous?.signature === signature && !!previous.failed === !!trouble) return false;
   const fix =
     trouble?.kind === 'auth'
       ? 'restart Docket Sync or run gh auth login'

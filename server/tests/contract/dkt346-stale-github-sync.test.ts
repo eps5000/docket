@@ -462,3 +462,47 @@ it('advances a primary-linked ticket token when GitHub settings change', async (
   expect(stateToken(h.server.runtime.db, ticket)).not.toBe(before);
   expect(computeFacts(h.server.runtime.db, ticket, now).pr_open).toBe(false);
 });
+
+it('clears a failed feed signal when GitHub turns off and reopens it when the dead helper turns on', () => {
+  const sql = h.server.runtime.db.sqlite;
+  const now = h.server.runtime.clock().toISOString();
+  sql
+    .prepare(
+      "INSERT INTO settings (key, value, created_at, updated_at) VALUES ('github_connection', ?, ?, ?)",
+    )
+    .run(JSON.stringify({ enabled: true }), now, now);
+  sql
+    .prepare(
+      "INSERT INTO project_git (project_key, github_repo, branch_rule, created_at, updated_at) VALUES ('RCP', 'example/repo', 'off', ?, ?)",
+    )
+    .run(now, now);
+  sql
+    .prepare(
+      "INSERT INTO sync_sources (name, interval_ms, last_report_at, last_success_at, last_error, records_total, detail, created_at, updated_at) VALUES ('github', 60000, ?, ?, 'network', 1, ?, ?, ?)",
+    )
+    .run(
+      now,
+      now,
+      JSON.stringify({ repos: { 'example/repo': { last_sync_at: now, error: null } } }),
+      now,
+      now,
+    );
+  const toggle = (enabled: boolean) =>
+    h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'toggle GitHub', args: { enabled } },
+      (w) => h.server.runtime.services.sync.setGithub(w, { enabled }),
+    );
+  expect(publishGithubSyncHealth(h.server.runtime.write, now)).toBe(true);
+  toggle(false);
+  expect(publishGithubSyncHealth(h.server.runtime.write, now)).toBe(true);
+  expect(publishGithubSyncHealth(h.server.runtime.write, now)).toBe(false);
+  toggle(true);
+  expect(publishGithubSyncHealth(h.server.runtime.write, now)).toBe(true);
+  expect(
+    sql
+      .prepare(
+        "SELECT json_extract(data, '$.failed') AS failed FROM events WHERE type = 'github.sync_health_changed' ORDER BY seq",
+      )
+      .all(),
+  ).toEqual([{ failed: 1 }, { failed: 0 }, { failed: 1 }]);
+});
