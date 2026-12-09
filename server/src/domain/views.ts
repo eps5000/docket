@@ -30,6 +30,7 @@ import {
   PARKED_AUDIT_FRESH_MS,
 } from './orca-audit-freshness.js';
 import { workEventSql } from './activity.js';
+import { githubSyncTrouble } from './sync.js';
 import { COMPAT_SURFACES, resultMode } from './compat.js';
 import { readdirSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -1189,6 +1190,19 @@ function problemsOf({
   const title = (id: string) => items.get(id)?.title ?? null;
   const sql = s.db.sqlite;
 
+  const githubTrouble = githubSyncTrouble(s.db, now, s.inScope);
+  if (githubTrouble) {
+    push({
+      ...base,
+      kind: 'github_sync',
+      id: `github_sync:${githubTrouble.since}`,
+      item_id: null,
+      title: null,
+      reason: 'GitHub sync is unhealthy; PR facts use reported artifacts or stay unknown',
+      explanation: explain.github_sync({ auth: githubTrouble.kind === 'auth' }),
+    });
+  }
+
   // DKT-136: an overdue check-in goes to the producer first, and is the one problem for its
   // run: a lead silent past its own check-in is that problem, not a stale run for the owner.
   const overdue = new Set(checkIns.map((o) => o.run.id));
@@ -2061,7 +2075,9 @@ export function createViewsService(
       .filter((i) => i.status === 'planning' && i.archived_at === null)
       .sort(byPriorityThenId);
     // Decision 37: acknowledged problems leave Needs you; agent problems wait for the agents.
-    const problems = all.filter((p) => !p.acknowledged && !handledByAgents(p));
+    const problems = all.filter(
+      (p) => !p.acknowledged && (!handledByAgents(p) || p.kind === 'github_sync'),
+    );
     const open = new Set(all.map((p) => p.id));
     const resolutions = openResolutions(r.db, new Set(s.items.keys())).filter(
       (x) => x.problem_id === null || open.has(x.problem_id),
@@ -2079,7 +2095,9 @@ export function createViewsService(
     const view: NeedsYouResponse = {
       for_you_now: forYou,
       problems,
-      agent_problems: all.filter((p) => !p.acknowledged && handledByAgents(p)),
+      agent_problems: all.filter(
+        (p) => !p.acknowledged && handledByAgents(p) && p.kind !== 'github_sync',
+      ),
       acknowledged: all.filter((p) => p.acknowledged),
       resolutions,
       deferred: deferred.rows,

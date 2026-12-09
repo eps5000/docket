@@ -29,6 +29,7 @@ import { Markdown } from './Markdown';
 export const PROBLEM_TITLES: Record<Problem['kind'], string> = {
   stale_run: 'Lead agent silent',
   failed_run: 'Lead run failed',
+  github_sync: 'GitHub sync needs attention',
   promote_failed: 'Release promotion failed',
   cycle: 'Dependency cycle',
   cross_epic_link: 'Ticket link across epics',

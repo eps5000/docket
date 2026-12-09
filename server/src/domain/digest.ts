@@ -705,7 +705,7 @@ export function createDigestService(deps: ServiceDeps): DigestService {
       const uniqueVisible = [...new Set(visibleIds)];
       const workflowDb = workflowPageDb(r.db);
       primePlanningApprovalPage(workflowDb, uniqueVisible);
-      const workflowSnapshots = pageTicketFacts(r.db, uniqueVisible);
+      const workflowSnapshots = pageTicketFacts(r.db, uniqueVisible, true, undefined, r.now);
       const tokenSeqs = stateSeqs(r.db, uniqueVisible);
       const workflowDefinition = definitionFor(workflowDb, input.project);
       const ownerCache = new Map<string, ReturnType<typeof evaluate>['next_owner']>();

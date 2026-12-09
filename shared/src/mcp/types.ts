@@ -106,6 +106,7 @@ export const workflowStateSchema = z.object({
     .nullable(),
   next_action: z.string().nullable(),
   blocking: z.array(z.enum(FACT_NAMES)),
+  pr_fact_source: z.enum(['sync', 'reported', 'unknown']).optional(),
   flags: z.object({
     owner_waits: z.number().int(),
     problems: z.number().int(),

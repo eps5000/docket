@@ -34,6 +34,7 @@ const ownerFixtures = {
 const handledFixtures = {
   stale_run: true,
   failed_run: true,
+  github_sync: true,
   cycle: true,
   cross_epic_link: true,
   date_risk: true,
