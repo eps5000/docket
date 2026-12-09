@@ -154,7 +154,52 @@ describe('run in parallel', () => {
     expect(needs.overlaps_handled).toMatchObject({ count: 1 });
   });
 
-  it('a file-only overlap claims too', async () => {
+  it('append-mostly spec declarations overlap without a merged blocker', async () => {
+    const api = await start();
+    expect(
+      (
+        await api('POST', '/api/projects/RCP/shared-parts', {
+          key: 'doc:global/docs/BUILD_SPEC.md#DKT-347',
+          paths: ['docs/BUILD_SPEC.md'],
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await api('POST', '/api/projects/RCP/shared-parts', {
+          key: 'file:docs/BUILD_SPEC.md',
+          paths: ['docs/BUILD_SPEC.md'],
+        })
+      ).status,
+    ).toBe(200);
+    const { first, second, result } = await pair(
+      [{ part: 'doc:global/docs/BUILD_SPEC.md#DKT-347', change: 'change' }],
+      [{ part: 'file:docs/BUILD_SPEC.md', change: 'change' }],
+    );
+    expectOk(result);
+    expect(rowFor(first, second)).toMatchObject({
+      outcome: 'parallel',
+      reason: 'file_only',
+      link_id: null,
+    });
+    expect(blockers(second)).toEqual([]);
+  });
+
+  it('a typed code overlap still gets a merged blocker', async () => {
+    await start();
+    const { first, second, result } = await pair(
+      [{ part: 'model:Token.a', change: 'change' }],
+      [{ part: 'model:Token.a', change: 'change' }],
+    );
+    expectToolError(result, 'seam_conflict');
+    expect(rowFor(first, second)).toMatchObject({
+      outcome: 'sequence',
+      link_id: expect.any(String),
+    });
+    expect(blockers(second)).toEqual([`${first}:merged`]);
+  });
+
+  it('ordinary file-only overlaps keep running in parallel', async () => {
     await start();
     const { first, second, result } = await pair(
       [{ part: 'file:src/shared.ts', change: 'change' }],
@@ -162,6 +207,45 @@ describe('run in parallel', () => {
     );
     expectOk(result);
     expect(rowFor(first, second)).toMatchObject({ outcome: 'parallel', reason: 'file_only' });
+  });
+
+  it('keeps a pre-existing Docket blocker when a document pair is reclassified', async () => {
+    const api = await start();
+    expect(
+      (
+        await api('POST', '/api/projects/RCP/shared-parts', {
+          key: 'doc:global/docs/BUILD_SPEC.md#DKT-347',
+          paths: ['docs/BUILD_SPEC.md'],
+        })
+      ).status,
+    ).toBe(200);
+    const { first, second, result } = await pair(
+      [{ part: 'doc:global/docs/BUILD_SPEC.md#DKT-347', change: 'change' }],
+      [{ part: 'doc:global/docs/BUILD_SPEC.md#DKT-347', change: 'change' }],
+    );
+    expectOk(result);
+    const linked = expectOk(
+      await h!.call('link_items', {
+        from: first,
+        to: second,
+        type: 'blocks',
+        satisfied_when: 'merged',
+      }),
+    );
+    const linkId = linked.structured.link_id as string;
+    sql()
+      .prepare(
+        "UPDATE part_overlaps SET state = 'sequenced', outcome = 'sequence', reason = 'bare_part', link_id = ?, decided_by = 'docket' WHERE id = ?",
+      )
+      .run(linkId, rowFor(first, second)!.id);
+    expectOk(
+      await h!.call('declare_shared_changes', {
+        id: second,
+        changes: [{ part: 'doc:global/docs/BUILD_SPEC.md#DKT-347', change: 'change' }],
+      }),
+    );
+    expect(blockers(second)).toEqual([`${first}:merged`]);
+    expect(rowFor(first, second)).toMatchObject({ state: 'sequenced', link_id: linkId });
   });
 
   it('existing declarations keep working as bare parts', async () => {
