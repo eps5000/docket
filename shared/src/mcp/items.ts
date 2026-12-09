@@ -137,7 +137,7 @@ export const updateItemInput = mutationInput({
   effort: z.number().min(0).nullable().optional(),
   /**
    * Decision 58 and DKT-335: what implementation will settle. Planning
-   * replaces the list; an active lead or child may append one in progress or
+   * replaces the list; an active lead or child may append gaps in progress or
    * review with a reason and plan. Existing entries only settle.
    */
   known_gaps: z
