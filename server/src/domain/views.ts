@@ -382,9 +382,10 @@ function firstWork(
   const producers = producersByItem(r.db);
   const kinds = waitKindsOf(r.db, s.now, s.index, config);
   kinds.reader.primeLeads([...s.items.keys()]);
+  const workflowWindow = new Set(active.slice(0, 60).map((item) => item.id));
   const workflow = pageWorkflowStates(
     r.db,
-    selected.map((item) => item.id),
+    selected.filter((item) => workflowWindow.has(item.id)).map((item) => item.id),
     r.now,
     config,
   );

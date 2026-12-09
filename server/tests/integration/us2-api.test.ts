@@ -221,11 +221,9 @@ describe('GET /api/work', () => {
       expect(first.items.every((item) => full.items.some((row) => row.id === item.id))).toBe(true);
       for (const item of first.items) {
         const complete = full.items.find((row) => row.id === item.id)!;
-        // The complete response may omit workflow detail beyond its first 60 rows.
+        // Both paths use the same first-60 workflow window; map-only metadata is excluded.
         const compared = { ...item };
         const expected = { ...complete };
-        delete compared.workflow_state;
-        delete expected.workflow_state;
         delete compared.added_midflight;
         delete expected.added_midflight;
         expect(compared).toEqual(expected);

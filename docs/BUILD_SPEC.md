@@ -1871,7 +1871,7 @@ Every rule in §5 has tests:
 - A full lifecycle: create → plan → claim → subagent log → checks → declare review → commit → packet → owner decision through `/api` → done.
 
 ### End to end (Playwright against a seeded container, Chromium)
-The dedicated `perf-browser` CI job loads the canonical 20-project/5,000-item/100,000-event fixture into the production image and measures seven cold first layouts per Work board and list in headless Chromium. Both medians must stay under 1 s; the test records response bytes and checks Work at 1440×900 with axe in light and dark themes.
+The dedicated `perf-browser` CI job loads the canonical 20-project/5,000-item/100,000-event fixture into the production image and measures seven cold first layouts per Work board and list in headless Chromium. Here cold means a new tab in a warmed browser context (the Overview visit has loaded the app bundle); it does not mean an empty browser cache. Both medians must stay under 1 s. The test records both preview and complete response bytes, checks the preview and complete Work views at 1440×900 with axe in light and dark themes, and proves a failed preview falls back to the complete response. The complete response still transfers about 3.6 MB for Active and up to 4.5 MB for All on each visit and 30-second refetch; reducing that cost is follow-up work.
 Port the prototype's scenario checks; the list below matches what the prototype verifies today. Each bullet is a test:
 
 - **Needs you:**

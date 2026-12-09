@@ -89,7 +89,7 @@ test.describe('owner views at scale (T143)', () => {
   test('Work board and list cold first layout stays under 1 s at canonical scale', async ({
     browser,
   }) => {
-    test.setTimeout(360_000);
+    test.setTimeout(480_000);
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await context.addInitScript(() => {
       localStorage.setItem('docket.notifications', 'off');
@@ -113,7 +113,8 @@ test.describe('owner views at scale (T143)', () => {
       { name: 'list', path: '/work?layout=list' },
     ]) {
       const samples: number[] = [];
-      const bytes: number[] = [];
+      const previewBytes: number[] = [];
+      const completeBytes: number[] = [];
       for (let round = 0; round < 7; round++) {
         const page = await context.newPage();
         const response = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/work');
@@ -132,13 +133,13 @@ test.describe('owner views at scale (T143)', () => {
             () => (window as typeof window & { __workFirstLayout: number }).__workFirstLayout,
           ),
         );
-        bytes.push((await (await response).body()).byteLength);
+        previewBytes.push((await (await response).body()).byteLength);
         // Keep each cold sample independent of the preceding page's complete background read.
-        await complete;
+        completeBytes.push((await (await complete).body()).byteLength);
         await page.close();
       }
       console.log(
-        `Work ${name} canonical cold first layout: ${samples.map(Math.round).join(', ')} ms; response ${Math.round(median(bytes))} bytes`,
+        `Work ${name} canonical cold first layout (new tab, warmed browser context): ${samples.map(Math.round).join(', ')} ms; preview ${Math.round(median(previewBytes))} bytes; complete ${Math.round(median(completeBytes))} bytes`,
       );
       expect(median(samples), `${name} cold first layout`).toBeLessThan(BUDGET_MS);
     }
@@ -147,6 +148,14 @@ test.describe('owner views at scale (T143)', () => {
       { name: 'list', path: '/work?layout=list' },
     ]) {
       const page = await context.newPage();
+      let releaseComplete!: () => void;
+      const completeGate = new Promise<void>((resolve) => {
+        releaseComplete = resolve;
+      });
+      await page.route('**/api/work?**', async (route) => {
+        if (!new URL(route.request().url()).searchParams.has('first')) await completeGate;
+        await route.continue();
+      });
       const complete = page.waitForResponse((r) => {
         const url = new URL(r.url());
         return url.pathname === '/api/work' && !url.searchParams.has('first');
@@ -155,8 +164,16 @@ test.describe('owner views at scale (T143)', () => {
       await expect(
         page.locator(name === 'board' ? '.board .tcard' : 'table tbody tr').first(),
       ).toBeVisible();
+      const layout = page.locator(`[data-layout="${name}"]`);
+      await expect(layout).toHaveAttribute('aria-busy', 'true');
+      await expect(page.locator('p[role="status"]')).toContainText(/Loading \d+ more/);
+      const previewAxe = await axeInThemes(page);
+      for (const result of previewAxe)
+        expect(result.serious, `${name} preview ${result.theme} axe`).toEqual([]);
+      releaseComplete();
       const work = await (await complete).json();
       expect(work.items.length).toBeGreaterThan(100);
+      await expect(layout).toHaveAttribute('aria-busy', 'false');
       const axe = await axeInThemes(page);
       for (const result of axe) expect(result.serious, `${name} ${result.theme} axe`).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -164,6 +181,17 @@ test.describe('owner views at scale (T143)', () => {
       );
       await page.close();
     }
+    const fallback = await context.newPage();
+    await fallback.route('**/api/work?**', async (route) => {
+      if (new URL(route.request().url()).searchParams.has('first')) {
+        await route.fulfill({ status: 500, body: 'preview unavailable' });
+      } else {
+        await route.continue();
+      }
+    });
+    await fallback.goto('/work');
+    await expect(fallback.locator('.board .tcard').first()).toBeVisible();
+    await fallback.close();
     await context.close();
   });
 
