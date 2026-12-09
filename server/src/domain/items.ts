@@ -813,10 +813,15 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           ...(moved ? { moved_acceptance: moved.data } : {}),
         },
       });
-      if (midflightSeq || pendingPostmortemSeq || changed.epic_id)
+      const affectedEpics = changed.epic_id
+        ? [before.epic_id, input.epic]
+            .filter((id): id is string => !!id)
+            .filter((id) => ['ready', 'progress', 'review'].includes(requireItem(w.db, id).status))
+        : [];
+      if (midflightSeq || pendingPostmortemSeq || affectedEpics.length > 0)
         applyTransitions(
           w,
-          [before.epic_id, input.epic, before.id].filter((id): id is string => !!id),
+          [...affectedEpics, ...(midflightSeq || pendingPostmortemSeq ? [before.id] : [])],
           { event_seq: updatedSeq },
           w.now,
           deps.config,
