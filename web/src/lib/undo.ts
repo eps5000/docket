@@ -103,19 +103,33 @@ export function recordMutation(m: MutationRecord): void {
   if (recorded.size > 50) recorded.delete(recorded.keys().next().value as string);
 }
 
-/** Undo a mutation through `POST /api/mutations/:id/undo`, then refetch everything. */
-export async function undoMutation(mutationId: string): Promise<boolean> {
+/**
+ * Undo a mutation through `POST /api/mutations/:id/undo`, then refetch everything.
+ * By default it resolves once every active query has refetched. With
+ * `background: true` it invalidates them without waiting, so a caller that
+ * refreshes its own query (the Roadmap) answers as soon as the undo succeeds.
+ */
+export async function undoMutation(
+  mutationId: string,
+  opts: { background?: boolean } = {},
+): Promise<boolean> {
   if (!deps) throw new Error('configureUndo() has not been called');
+  const { queryClient } = deps;
+  const refetchAll = async () => {
+    const done = queryClient.invalidateQueries({ queryKey: queryKeys.all });
+    if (opts.background) void done.catch(() => {});
+    else await done;
+  };
   try {
     await deps.client['mutations.undo']({ params: { id: mutationId } });
     recorded.delete(mutationId);
-    await deps.queryClient.invalidateQueries({ queryKey: queryKeys.all });
+    await refetchAll();
     toasts.show(UNDONE_MESSAGE);
     return true;
   } catch (err) {
     // 409: too late, already undone, or changed since. The server's message says which.
     if (isConflict(err)) {
-      await deps.queryClient.invalidateQueries({ queryKey: queryKeys.all });
+      await refetchAll();
       toasts.show(err.message);
       return false;
     }

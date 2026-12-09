@@ -2973,6 +2973,7 @@
                     "item.created",
                     "item.updated",
                     "item.status_changed",
+                    "item.regression_override",
                     "item.archived",
                     "item.unarchived",
                     "item.split",
@@ -4214,6 +4215,43 @@
                 "type": "null"
               }
             ]
+          },
+          "pending_proposals": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer"
+              },
+              "rows": {
+                "maxItems": 5,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "summary": {
+                      "type": "string"
+                    },
+                    "target": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "summary",
+                    "target"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "total",
+              "rows"
+            ],
+            "additionalProperties": false
           },
           "workflow": {
             "anyOf": [
@@ -6615,6 +6653,7 @@
                 "item.created",
                 "item.updated",
                 "item.status_changed",
+                "item.regression_override",
                 "item.archived",
                 "item.unarchived",
                 "item.split",
@@ -7157,6 +7196,9 @@
                 },
                 "text": {
                   "type": "string"
+                },
+                "target": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -7198,6 +7240,9 @@
                   ]
                 },
                 "fix": {
+                  "type": "string"
+                },
+                "target": {
                   "type": "string"
                 }
               },
@@ -12103,6 +12148,7 @@
               "item.created",
               "item.updated",
               "item.status_changed",
+              "item.regression_override",
               "item.archived",
               "item.unarchived",
               "item.split",

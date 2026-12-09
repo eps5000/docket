@@ -194,6 +194,8 @@ export const setStatusInput = mutationInput({
   expected_version: expectedVersion.optional(),
   /** Required for canceled and reopen. */
   reason: text(TEXT_LIMITS.note).optional(),
+  /** Owner-only, recorded when overriding a Bug's regression gate at Ready or Done. */
+  override_reason: text(LIMITS.shared_decision_note).optional(),
   /**
    * Decision 36 (MCP_SPEC §5.15): when closing as done, the files the work
    * changed (repo-relative, ≤ 2,000) and its branch. Ignored for other moves.

@@ -197,4 +197,64 @@ test.describe('Agent proposals (US14)', () => {
     await expect(page.locator('[data-proposals]')).toHaveCount(0);
     expect((await read()).version_id).toBe(current.version_id);
   });
+
+  test('DKT-227 long Workflow proposal stays one row and opens its readable diff', async ({
+    ownerPage: page,
+  }) => {
+    const before = await agent.call('get_agent_files', { project: 'RCP', file: 'workflow' });
+    expect(before.isError, before.text).toBe(false);
+    const version = (
+      before.structured.files as { version_id: string | null; content: string }[]
+    )[0]!;
+    const content = `${version.content}\n${Array.from({ length: 18 }, (_, n) => `## Handoff ${n}\nKeep the exact result.`).join('\n')}\n`;
+    const proposed = await agent.call('propose_agent_file_change', {
+      project: 'RCP',
+      file: 'workflow',
+      content,
+      reason: 'Clarify the handoff after review\n## Full reason stays on Agent Files',
+      based_on_version_id: version.version_id,
+      run_id: run,
+    });
+    expect(proposed.isError, proposed.text).toBe(false);
+    const id = proposed.structured.proposal_id as string;
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // This file's legacy fixture removes routed actions for older journeys.
+    // Exercise the current API response for this regression.
+    await page.unroute('**/api/needs-you**');
+    await page.goto('/');
+    const row = page.locator(`[data-owner-actions] a[href$="#${id}"]`);
+    await expect(row).toBeVisible();
+    await expect(row).toContainText('Workflow notes');
+    expect((await row.textContent())!.length).toBeLessThanOrEqual(200);
+    expect(await row.evaluate((element) => element.getBoundingClientRect().height)).toBeLessThan(
+      80,
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      1440,
+    );
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await expectAxeClean(page, `DKT-227 Needs You ${theme}`);
+    }
+
+    await row.click();
+    await expect(page).toHaveURL(new RegExp(`/agent-files\\?file=workflow#${id}$`));
+    const proposal = page.locator(`[data-proposal="${id}"]`);
+    await expect(proposal).toBeVisible();
+    const diff = proposal.getByRole('region', { name: 'Workflow notes: the proposed change' });
+    expect(await diff.locator('[data-op="add"]').count()).toBeGreaterThanOrEqual(36);
+    await expect(diff).toContainText('## Handoff 17');
+    expect((await diff.textContent())!).not.toContain('\\n');
+    await expect(
+      proposal.getByRole('button', { name: 'Approve the change to Workflow notes' }),
+    ).toBeVisible();
+    await expect(proposal.getByRole('button', { name: 'Decline… (Workflow notes)' })).toBeVisible();
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await expectAxeClean(page, `DKT-227 Agent Files ${theme}`);
+    }
+    await proposal.getByRole('button', { name: 'Decline… (Workflow notes)' }).click();
+    await proposal.getByRole('button', { name: 'Decline proposal' }).click();
+  });
 });

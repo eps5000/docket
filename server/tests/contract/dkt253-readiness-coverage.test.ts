@@ -21,6 +21,10 @@ const checkedInputs = [
     markers: ['checks.updated', 'check.updated'],
   },
   {
+    line: 'A Bug has a `Regression test: <test path or name>` acceptance line and a matching agent check, or an owner-approved `no automated test: <reason>; process fix: <fix>` known gap.',
+    markers: ['$.changed.acceptance', 'checks.updated', 'check.updated', '$.changed.known_gaps'],
+  },
+  {
     line: 'Human review only for what the owner does personally.',
     markers: ['human_review.declared', 'human_review.updated', 'human_review.removed'],
   },

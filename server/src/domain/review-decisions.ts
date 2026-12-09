@@ -119,7 +119,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
     parent: ItemRow,
     opts: {
       type: 'Bug' | 'Implementation';
-      status: 'ready' | 'inbox';
+      status: 'ready' | 'planning' | 'inbox';
       title: string;
       description: string;
       fromReview: { item_id: string; round: number; hr_item_id: string };
@@ -147,6 +147,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         description_md: opts.description,
         outcome_md: '',
         status: opts.status,
+        regression_gate: opts.type === 'Bug',
         priority: parent.priority,
         epic_id: epic,
         from_review: opts.fromReview,
@@ -346,7 +347,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           if (v.into === 'bug') {
             resultRef = createFromReview(w, j, item, {
               type: 'Bug',
-              status: 'ready',
+              status: 'planning',
               title: bugTitle(note!),
               description: `${note!}\n\nFrom your human review of ${item.id}, round ${packet.round}:\n\n> ${h.text}`,
               fromReview: { item_id: item.id, round: packet.round, hr_item_id: h.id },
@@ -625,10 +626,18 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
             objects: [{ kind: 'run', id: lead.id }],
           });
         }
-        for (const op of ownerManualStatusMove(w, item.id, 'done', deps.config, {
-          closed_by: 'owner',
-          closed_at: w.now,
-        }))
+        for (const op of ownerManualStatusMove(
+          w,
+          item.id,
+          'done',
+          deps.config,
+          {
+            closed_by: 'owner',
+            closed_at: w.now,
+          },
+          undefined,
+          input.override_reason,
+        ))
           j.add(op);
         // Decision 36: Done ends the item's leases and its overlaps (not part of the undo).
         onItemClosed(w, item.id, 'done');

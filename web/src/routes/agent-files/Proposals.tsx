@@ -79,10 +79,15 @@ export function ProposalsSection({
   const mine = all.filter((p) => p.project === project);
   const elsewhere = project ? [] : groupByProject(all.filter((p) => p.project !== null));
 
-  // `#proposals` (Needs you, the row chips): bring the section into view once it's there.
+  // Bring async proposal content into view after the list loads.
   const shown = mine.length + elsewhere.length > 0;
   useEffect(() => {
-    if (shown && location.hash === '#proposals') ref.current?.scrollIntoView({ block: 'start' });
+    if (!shown) return;
+    if (location.hash === '#proposals') ref.current?.scrollIntoView({ block: 'start' });
+    else if (location.hash.startsWith('#afp_'))
+      document
+        .getElementById(decodeURIComponent(location.hash.slice(1)))
+        ?.scrollIntoView({ block: 'start' });
   }, [shown, location.hash]);
 
   if (!shown) return null;
@@ -216,7 +221,7 @@ function ProposalCard({ p, projectName }: { p: Proposal; projectName: string | n
   );
 
   return (
-    <Card className="afproposal pad" data-proposal={p.id}>
+    <Card id={p.id} className="afproposal pad" data-proposal={p.id}>
       <article aria-labelledby={`${p.id}-h`}>
         <div className="row wrap afphead">
           <h3 id={`${p.id}-h`} className="mono">

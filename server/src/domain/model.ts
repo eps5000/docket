@@ -373,6 +373,7 @@ interface ItemCore {
   id: string;
   project_key: string;
   status: Status;
+  regression_gate?: number | boolean;
   type: ItemSummary['type'];
 }
 

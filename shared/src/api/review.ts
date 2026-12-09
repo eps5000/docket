@@ -12,7 +12,7 @@ import {
   REVIEW_MOVE_STATES,
 } from '../enums.js';
 import { itemId, objectId, projectKey, text } from '../mcp/common.js';
-import { TEXT_LIMITS } from '../mcp/limits.js';
+import { LIMITS, TEXT_LIMITS } from '../mcp/limits.js';
 import {
   humanReviewStateSchema,
   itemSummarySchema,
@@ -185,6 +185,8 @@ export const decideBody = input({
   /** The round being decided; a different open round is `conflict`. */
   round: z.number().int().min(1),
   verdicts: z.array(verdictInputSchema).min(1).max(50),
+  /** Owner-only reason when approving a Bug without its RED/GREEN evidence. */
+  override_reason: text(LIMITS.shared_decision_note).optional(),
 });
 export const decideResponse = ownerMutationOutput({
   /** `progress` for changes or a built-in Release awaiting promotion; `done` only when closed. */

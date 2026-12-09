@@ -59,7 +59,9 @@ import {
   type Status,
 } from '@docket/shared';
 import type { ContextService, ReadContext, ServiceDeps } from './contracts.js';
-import { effectiveNotes } from './agent-files.js';
+import { currentTarget, effectiveNotes } from './agent-files.js';
+import { targetName } from './agent-proposals.js';
+import { proposalActionText, proposalTarget } from './needs-you-routing.js';
 import { inScopeOf, labelsOf } from './decisions.js';
 import { applicableGrants, rejectedGrants } from './owner-grants.js';
 import { canDeliverAnswer } from './messages.js';
@@ -157,6 +159,7 @@ interface Full {
   blockers: Bundle['blockers'];
   dependents: Bundle['dependents'];
   step: Step | null;
+  pending_proposals: NonNullable<Bundle['pending_proposals']>;
   workflow: Bundle['workflow'];
   shared: ContextShared;
   problems: NonNullable<Bundle['problems']>;
@@ -188,6 +191,38 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
   const { db } = r;
   const sql = db.sqlite;
   const row = requireItem(db, id);
+  const proposals = sql
+    .prepare(
+      `SELECT p.id, p.project_key, p.file_key, p.content, p.reason,
+    count(*) OVER() AS total FROM agent_file_proposals p JOIN runs ru ON ru.id = p.run_id
+    WHERE ru.item_id = ? AND p.state = 'pending' ORDER BY p.created_at DESC, p.id DESC LIMIT 5`,
+    )
+    .all(id) as {
+    id: string;
+    project_key: string | null;
+    file_key: string;
+    content: string;
+    reason: string;
+    total: number;
+  }[];
+  const pending_proposals = {
+    total: proposals[0]?.total ?? 0,
+    rows: proposals.map((proposal) => {
+      const project = proposal.project_key ?? 'default';
+      const current = currentTarget(db, proposal.file_key, proposal.project_key);
+      return {
+        id: proposal.id,
+        summary: proposalActionText(
+          project,
+          targetName(proposal.file_key),
+          proposal.reason,
+          current?.content ?? '',
+          proposal.content,
+        ),
+        target: proposalTarget(project, proposal.file_key, proposal.id),
+      };
+    }),
+  };
   const pause = projectPause(db, row.project_key);
   const labels = labelsOf(db, row.id);
 
@@ -384,6 +419,7 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
     blockers,
     dependents,
     step,
+    pending_proposals,
     // DKT-60 FR-202: the project's own notes, else Docket's default, labelled.
     workflow: (() => {
       const wf = effectiveNotes(db, row.project_key);
@@ -606,6 +642,7 @@ export function assemble(
     blockers: [...unresolved],
     dependents: [],
     current_step: null,
+    pending_proposals: undefined,
     workflow: null,
     planning_docs: [],
     last_review: null,
@@ -663,6 +700,12 @@ export function assemble(
   const stepMarker = (st: Step) =>
     `current step ${st.id}${st.details_md ? ` and its details` : ''}; read it with get_step ${id} ${st.id}`;
   if (full.step) pending.set('step', stepMarker(full.step));
+  const proposalFallbackTarget = full.pending_proposals.rows[0]?.target ?? '/agent-files';
+  if (full.pending_proposals.total > 0)
+    pending.set(
+      'proposals',
+      `${full.pending_proposals.total} pending agent-file proposals; open ${proposalFallbackTarget}`,
+    );
   const problemsMarker = (n: number, m: number) =>
     `${[n > 0 ? plural(n, 'problem') : null, m > 0 ? plural(m, 'proposed resolution') : null]
       .filter(Boolean)
@@ -850,6 +893,25 @@ export function assemble(
         b.current_step = null;
         done('step', stepMarker(source));
       }
+    }
+  }
+
+  // Short proposal previews point to the full line diff; never paste replacement text.
+  if (room && full.pending_proposals.total > 0) {
+    pending.delete('proposals');
+    b.pending_proposals = { ...full.pending_proposals, rows: [...full.pending_proposals.rows] };
+    while (b.pending_proposals.rows.length > 0 && !fits()) b.pending_proposals.rows.pop();
+    if (b.pending_proposals.rows.length === 0) {
+      delete b.pending_proposals;
+      done(
+        'proposals',
+        `${full.pending_proposals.total} pending agent-file proposals; open ${proposalFallbackTarget}`,
+      );
+    } else if (b.pending_proposals.rows.length < full.pending_proposals.total) {
+      done(
+        'proposals',
+        `${full.pending_proposals.total - b.pending_proposals.rows.length} more pending proposals; open ${proposalFallbackTarget}`,
+      );
     }
   }
 

@@ -16,6 +16,8 @@ New tickets in a running epic land in Inbox. For a bug handoff, check for an exi
 
 An incomplete investigation holds only that Bug. For non-bug work during Build, use `verifier.md`: the verifier applies the scope test and asks the owner only if the approved design's letter or spirit fails. An owner add, defer or drop decision never blocks unrelated Build work.
 
+Before moving a Bug to Ready here, name the same `Regression test: <test path or name>` in its acceptance criteria and agent checks. If automation is impossible, record `no automated test: <reason>; process fix: <fix>` as a known gap and obtain the owner's approval. Done requires distinct RED and GREEN commit evidence on the passing check, or that approved gap.
+
 At triage, set `update_item { midflight_reason, midflight_note }` on every ticket added after the epic started. The note names the evidence for the reason. A missing reason holds the Release. When two reasons fit, take the first supported test: owner added scope; earlier record named the gap; an outside cause arrived after planning; the plan was right and this epic's build was wrong; otherwise planning missed it. Unclear evidence fails its test, so uncertainty ends at `planning_miss`.
 
 | Reason          | Use when                                                                                                               | Don't use when                                                    |

@@ -23,11 +23,15 @@ import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoadmapRow } from '@docket/shared';
-import { createAppQueryClient } from '../../app/queryClient';
+import {
+  apiClient,
+  createAppQueryClient,
+  queryClient as appQueryClient,
+} from '../../app/queryClient';
 import { appRoutes } from '../../app/router';
 import { ShellStateProvider } from '../../app/ShellState';
 import { STORAGE_KEYS } from '../../lib/persistence';
-import { toasts } from '../../lib/undo';
+import { configureUndo, toasts } from '../../lib/undo';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -846,6 +850,43 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
     ).toBe(true);
     await waitFor(() => expect(live()).toBe('Undone. DKT-2 is back at global position 3.'));
     await waitFor(() => expect(document.activeElement).toBe(moveButton('DKT-2')));
+  });
+
+  it('undo-slow-unrelated (DKT-326): Undo announces and shows the restored order without waiting for a slow Needs You refetch', async () => {
+    const user = userEvent.setup();
+    renderAt('/roadmap');
+    await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
+    await waitFor(() =>
+      expect(requests.some((r) => r.path.startsWith('/api/needs-you'))).toBe(true),
+    );
+    await chooseMove(user, 'DKT-2', 'Move up');
+    await loaded(['DKT-1', 'DKT-2', 'GF-1', 'GF-2']);
+    // From here the shell's Needs You read (an unrelated active query) hangs until released.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const fake = vi.mocked(fetch);
+    const serve = fake.getMockImplementation()!;
+    fake.mockImplementation(async (input, init) => {
+      const res = serve(input, init);
+      if (new URL(String(input), 'http://docket.test').pathname === '/api/needs-you') await gate;
+      return res;
+    });
+    const needsYouBefore = requests.filter((r) => r.path.startsWith('/api/needs-you')).length;
+    // Undo refetches through the page's own query client, as in the app.
+    configureUndo({ client: apiClient, queryClient });
+    try {
+      await act(async () => toasts.snapshot().at(-1)!.onUndo!());
+      await waitFor(() => expect(live()).toBe('Undone. DKT-2 is back at global position 3.'));
+      await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
+      expect(toasts.snapshot().some((t) => t.message === 'Undone.')).toBe(true);
+      // The unrelated query was still invalidated, and its refetch is still pending.
+      expect(requests.filter((r) => r.path.startsWith('/api/needs-you')).length).toBeGreaterThan(
+        needsYouBefore,
+      );
+    } finally {
+      release();
+      configureUndo({ client: apiClient, queryClient: appQueryClient });
+    }
   });
 
   it('undo-promote-focus: Undo of a promotion pages the candidates back to it, announces it and focuses its Add control', async () => {

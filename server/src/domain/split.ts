@@ -311,6 +311,7 @@ export function splitItem(
       description_md: input.description_md ?? '',
       outcome_md: input.outcome_md ?? '',
       status,
+      regression_gate: input.type === 'Bug',
       priority: input.priority ?? source.priority,
       epic_id: source.epic_id,
       planned_start: input.planned_start ?? null,
