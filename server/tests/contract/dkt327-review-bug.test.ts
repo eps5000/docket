@@ -79,6 +79,42 @@ async function bug(epic: string) {
 }
 
 describe('DKT-327 Review Bug build', () => {
+  it('does not undo a Ready epic when tickets join or leave before Build starts', async () => {
+    const epic = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'Owner-readied epic',
+          status: 'planning',
+          outcome_md: 'Deliver the planned work.',
+          acceptance: ['The work is verified.'],
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const ticket = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Implementation',
+          title: 'Later planned work',
+          status: 'planning',
+          outcome_md: 'Deliver the later work.',
+          acceptance: ['The later work is verified.'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    // An owner's Ready move precedes the changed membership in this regression.
+    db().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(epic);
+    expectOk(await h.call('update_item', { id: ticket, expected_version: version(ticket), epic }));
+    expect(status(epic)).toBe('ready');
+    expectOk(
+      await h.call('update_item', { id: ticket, expected_version: version(ticket), epic: null }),
+    );
+    expect(status(epic)).toBe('ready');
+  });
+
   it('keeps a Planning epic in Planning when a ticket joins or leaves it', async () => {
     const epic = (
       expectOk(
