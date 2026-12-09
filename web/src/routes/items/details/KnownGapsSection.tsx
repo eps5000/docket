@@ -17,7 +17,9 @@ export function KnownGapsSection({ data }: { data: ItemDetailResponse }) {
   const approval = k.approved
     ? `approved by you ${formatDay(k.approved.at)}`
     : k.open > 0
-      ? 'needs your approval to move to Ready'
+      ? shaping
+        ? 'needs your approval to move to Ready'
+        : 'open gaps to settle'
       : 'all settled';
   return (
     <Section
@@ -36,6 +38,17 @@ export function KnownGapsSection({ data }: { data: ItemDetailResponse }) {
           {k.gaps.map((g) => (
             <li key={g.n} data-gap={g.settled ? 'settled' : 'open'}>
               <span>{g.gap}</span>
+              {g.reason && (
+                <div className="src">
+                  <b>Reason:</b> {g.reason}
+                </div>
+              )}
+              {g.settlement_plan && (
+                <div className="src">
+                  <b>Settlement plan:</b> {g.settlement_plan}
+                </div>
+              )}
+              {g.approved && <div className="src">Approved by you {formatDay(g.approved.at)}</div>}
               <div className="src">
                 {g.settled ? (
                   <>

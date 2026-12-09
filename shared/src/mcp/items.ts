@@ -136,13 +136,16 @@ export const updateItemInput = mutationInput({
   planned_end: date.nullable().optional(),
   effort: z.number().min(0).nullable().optional(),
   /**
-   * Decision 58: what implementation will settle. Replaces the list; on a
-   * ticket the owner approved, only `settled` may change.
+   * Decision 58 and DKT-335: what implementation will settle. Planning
+   * replaces the list; an active lead or child may append one in progress or
+   * review with a reason and plan. Existing entries only settle.
    */
   known_gaps: z
     .array(
       z.strictObject({
         gap: text(KNOWN_GAPS.gap),
+        reason: text(KNOWN_GAPS.reason).optional(),
+        settlement_plan: text(KNOWN_GAPS.settlement_plan).optional(),
         settled: text(KNOWN_GAPS.settled).optional(),
       }),
     )

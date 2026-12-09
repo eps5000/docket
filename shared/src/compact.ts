@@ -602,7 +602,8 @@ export function knownGapLines(k: KnownGaps, toShape = false): string[] {
   return [
     head,
     ...k.gaps.map(
-      (g) => `${I1}${g.n}. ${g.gap}${SEP}${g.settled ? `settled: ${g.settled}` : 'open'}`,
+      (g) =>
+        `${I1}${g.n}. ${g.gap}${g.reason ? `${SEP}reason: ${g.reason}` : ''}${g.settlement_plan ? `${SEP}plan: ${g.settlement_plan}` : ''}${SEP}${g.settled ? `settled: ${g.settled}` : 'open'}${g.approved ? `${SEP}approved ${g.approved.decision_id}` : ''}`,
     ),
   ];
 }

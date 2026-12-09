@@ -2690,7 +2690,54 @@
                     "gap": {
                       "type": "string"
                     },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "settlement_plan": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "settled": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "approved": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "decision_id": {
+                              "type": "string"
+                            },
+                            "at": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "decision_id",
+                            "at"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "added_by": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "added_at": {
                       "type": [
                         "string",
                         "null"
@@ -5052,7 +5099,54 @@
                     "gap": {
                       "type": "string"
                     },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "settlement_plan": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "settled": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "approved": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "decision_id": {
+                              "type": "string"
+                            },
+                            "at": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "decision_id",
+                            "at"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "added_by": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "added_at": {
                       "type": [
                         "string",
                         "null"
