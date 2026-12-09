@@ -99,8 +99,14 @@ export function applyUndo(ctx: WriteContext, mutationId: string): { undone: stri
   // events deliberately have no inverse; every other event still needs one.
   const ownerDoneStatus = events.find((e) => {
     if (e.type !== 'item.status_changed' || e.actor_kind !== 'owner' || !e.inverse) return false;
-    const data = e.data ? (JSON.parse(e.data) as { status?: { new?: string } }) : {};
-    return data.status?.new === 'done';
+    const data = e.data
+      ? (JSON.parse(e.data) as {
+          status?: { new?: string };
+          owner_bug_done_undo?: boolean;
+          engine?: boolean;
+        })
+      : {};
+    return data.status?.new === 'done' && data.owner_bug_done_undo === true && !data.engine;
   });
   const auditOnly = (e: StoredEvent) => {
     if (!ownerDoneStatus || e.item_id !== ownerDoneStatus.item_id || e.actor_kind !== 'owner')

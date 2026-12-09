@@ -1,5 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { applyTransitions } from '../../src/domain/workflow/transitions.js';
+import * as workflowEngine from '../../src/domain/workflow/engine.js';
 import { parseSetCookies } from '../integration/harness.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
@@ -24,7 +26,10 @@ const runState = (id: string) =>
 beforeEach(async () => {
   h = await startHarness();
 });
-afterEach(() => h.close());
+afterEach(() => {
+  vi.restoreAllMocks();
+  h.close();
+});
 
 async function createBug() {
   return (
@@ -154,6 +159,128 @@ describe('DKT-331 owner no-packet Bug Done', () => {
       )
       .get(id) as { n: number };
     expect(overrideCount.n).toBeGreaterThanOrEqual(2);
+    h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test.reconcile', args: {} }, (w) =>
+      applyTransitions(w, [id], { reconcile_reason: 'periodic' }, w.now, h.server.runtime.config),
+    );
+    expect(storedStatus(id)).toEqual(beforeDone);
+  });
+
+  it('keeps an unpinned Bug in progress after status-only Undo and reconciliation', async () => {
+    const id = await createBug();
+    const headers = await ownerHeaders();
+    expect(
+      (await patch(id, headers, { status: 'ready', override_reason: 'Manual path.' })).status,
+    ).toBe(200);
+    expectOk(await h.call('claim_lead', { id, agent_label: 'bug-fixer' }));
+    const beforeDone = storedStatus(id);
+    expect(beforeDone.status_pin).toBeNull();
+    const closed = await patch(id, headers, { status: 'done', override_reason: 'Manual close.' });
+    expect(closed.status).toBe(200);
+    const mutationId = ((await closed.json()) as { mutation_id: string }).mutation_id;
+    const undone = await h.server.request(`/api/mutations/${mutationId}/undo`, {
+      method: 'POST',
+      headers,
+      body: '{}',
+    });
+    expect(undone.status).toBe(200);
+    h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test.reconcile', args: {} }, (w) =>
+      applyTransitions(w, [id], { reconcile_reason: 'periodic' }, w.now, h.server.runtime.config),
+    );
+    expect(storedStatus(id)).toEqual(beforeDone);
+  });
+
+  it('refuses Undo for an owner write where the engine moved an item to Done and ended a lease', async () => {
+    const other = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'build' } });
+    try {
+      const sql = other.server.runtime.db.sqlite;
+      const id = (
+        expectOk(
+          await other.call('create_item', {
+            project: 'RCP',
+            type: 'Implementation',
+            title: 'Engine close',
+            status: 'planning',
+            outcome_md: 'Done.',
+            acceptance: ['Done.'],
+            shared: 'none',
+          }),
+        ).structured.item as { id: string }
+      ).id;
+      sql.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(id);
+      const runId = expectOk(await other.call('claim_lead', { id, agent_label: 'builder' }))
+        .structured.run_id as string;
+      const now = other.server.runtime.clock().toISOString();
+      sql
+        .prepare(
+          `INSERT INTO part_leases
+        (id, project_key, part_key, item_id, run_id, taken_at, expires_at,
+         ended_at, end_reason, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
+        )
+        .run(
+          'lease_engine_done',
+          'RCP',
+          'file:synthetic',
+          id,
+          runId,
+          now,
+          '2099-01-01T00:00:00.000Z',
+          now,
+          now,
+        );
+      const original = workflowEngine.evaluate;
+      vi.spyOn(workflowEngine, 'evaluate').mockImplementation((db, target, at, opts) => {
+        const state = original(db, target, at, opts);
+        return target === id
+          ? { ...state, status: 'done', flags: { ...state.flags, disagrees: true } }
+          : state;
+      });
+      const write = other.server.runtime.write.run(
+        { actor: OWNER_ACTOR, operation: 'test.engine-close', args: {} },
+        (w) => {
+          const inverse = w.update('items', id, { priority: 1 });
+          const seq = w.event({
+            type: 'item.updated',
+            summary: 'Evidence arrived',
+            item_id: id,
+            project_key: 'RCP',
+            inverse: [inverse],
+          });
+          return applyTransitions(w, [id], { event_seq: seq }, w.now, other.server.runtime.config);
+        },
+      );
+      expect(write.result.moved).toEqual([{ id, from: 'progress', to: 'done' }]);
+      const engineStatus = sql
+        .prepare("SELECT data FROM events WHERE mutation_id = ? AND type = 'item.status_changed'")
+        .get(write.mutation_id) as { data: string };
+      expect(JSON.parse(engineStatus.data)).toMatchObject({ engine: true });
+      expect(JSON.parse(engineStatus.data)).not.toHaveProperty('owner_bug_done_undo');
+      expect(
+        sql.prepare('SELECT end_reason FROM part_leases WHERE id = ?').get('lease_engine_done'),
+      ).toMatchObject({ end_reason: 'done' });
+      const unlock = await other.server.request('/api/session/unlock', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ key: other.server.runtime.secrets.ownerKey() }),
+      });
+      const cookies = parseSetCookies(unlock);
+      const response = await other.server.request(`/api/mutations/${write.mutation_id}/undo`, {
+        method: 'POST',
+        headers: {
+          cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`,
+          'x-docket-csrf': cookies.docket_csrf!.value,
+          'content-type': 'application/json',
+        },
+        body: '{}',
+      });
+      expect(response.status).toBe(400);
+      expect(await response.text()).toContain("can't be undone");
+      expect(
+        (sql.prepare('SELECT status FROM items WHERE id = ?').get(id) as { status: string }).status,
+      ).toBe('done');
+    } finally {
+      await other.close();
+    }
   });
 
   it('refuses Undo when another owner edit changed the item after Done', async () => {
