@@ -8,9 +8,12 @@
  * `layout=timeline` takes its `timeline` section from the forecast service (US8).
  */
 import type { Env, Hono } from 'hono';
+import { createHash, randomUUID } from 'node:crypto';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 export function readRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
+  // A new server/database must not reuse an old validator with the same counters.
+  const workGeneration = randomUUID();
   defineRoute(api, 'bootstrap.get', deps, ({ services, read }) => services.views.bootstrap(read));
 
   defineRoute(api, 'needsYou.get', deps, ({ services, read, query }) =>
@@ -35,7 +38,28 @@ export function readRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
     services.views.brief(read, query),
   );
 
-  defineRoute(api, 'work.get', deps, ({ services, read, query }) => {
+  defineRoute(api, 'work.get', deps, ({ c, services, read, query }) => {
+    // The event primary key and connection counters answer this without building Work.
+    // total_changes catches signal/presence updates that deliberately emit no event;
+    // data_version catches commits made by another SQLite connection.
+    const latest = read.db.sqlite
+      .prepare(
+        'SELECT (SELECT seq FROM events ORDER BY seq DESC LIMIT 1) AS seq, total_changes() AS writes',
+      )
+      .get() as { seq: number | null; writes: number };
+    const externalWrites = read.db.sqlite.pragma('data_version', { simple: true }) as number;
+    // Current activity, leases, wait kinds and forecasts can change as time passes.
+    const minute = Math.floor(Date.parse(read.now) / 60_000);
+    const queryHash = createHash('sha256').update(JSON.stringify(query)).digest('hex').slice(0, 16);
+    const etag = `"work-${workGeneration}-${queryHash}-${latest.seq ?? 0}-${latest.writes}-${externalWrites}-${minute}"`;
+    if (c.req.header('if-none-match') === etag) {
+      return new Response(null, {
+        status: 304,
+        headers: { etag, 'cache-control': 'private, no-cache' },
+      });
+    }
+    c.header('etag', etag);
+    c.header('cache-control', 'private, no-cache');
     const work = services.views.work(read, query);
     if (query.layout !== 'timeline') return work;
     return { ...work, timeline: services.forecast.timeline(read, query) };

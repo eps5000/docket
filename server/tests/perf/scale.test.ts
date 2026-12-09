@@ -343,6 +343,30 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
     expect(slow).toEqual([]);
   }, 600_000);
 
+  it('Work complete and unchanged-refetch bytes', async () => {
+    const COMPLETE_BUDGET_BYTES = 3_000_000;
+    for (const layout of ['board', 'list'] as const) {
+      const path = `${ORIGIN}/api/work?scope=all&quick=active&layout=${layout}`;
+      const complete = await h.server.app.request(path, { headers: { cookie } });
+      const body = await complete.arrayBuffer();
+      console.log(`Work ${layout} complete: ${body.byteLength} bytes`);
+      expect(complete.status).toBe(200);
+      expect(body.byteLength, `${layout} complete response bytes`).toBeLessThan(
+        COMPLETE_BUDGET_BYTES,
+      );
+
+      const etag = complete.headers.get('etag');
+      expect(etag, `${layout} ETag`).toBeTruthy();
+      const unchanged = await h.server.app.request(path, {
+        headers: { cookie, 'if-none-match': etag! },
+      });
+      const unchangedBytes = (await unchanged.arrayBuffer()).byteLength;
+      console.log(`Work ${layout} unchanged refetch: ${unchangedBytes} bytes`);
+      expect(unchanged.status, `${layout} unchanged status`).toBe(304);
+      expect(unchangedBytes, `${layout} unchanged response bytes`).toBe(0);
+    }
+  }, 600_000);
+
   it('agent calls have a p95 under 500 ms', async () => {
     const ready = sql()
       .prepare(
