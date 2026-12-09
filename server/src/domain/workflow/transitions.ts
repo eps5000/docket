@@ -10,7 +10,7 @@ import { computeFacts } from './facts.js';
 import { definitionFor } from './definition-for.js';
 import { withWorkflowStatusWrite } from './status-write-marker.js';
 import { midflightTicketOf } from '../midflight.js';
-import { keepsCutoverStatus } from './cutover.js';
+import { cutoverBlocksTransition } from './cutover.js';
 import { assertEpicTicketKnockOnsReady, assertKnockOnsReady } from '../readiness.js';
 import {
   acceptedNoTestGap,
@@ -138,7 +138,10 @@ export function applyTransitions(
   w: WriteContext,
   itemIds: readonly string[],
   cause:
-    | { event_seq: number; release_reset?: boolean }
+    | {
+        event_seq: number;
+        release_reset?: boolean;
+      }
     | { reconcile_reason: 'startup' | 'periodic' }
     | {
         manual: {
@@ -146,13 +149,14 @@ export function applyTransitions(
           to: Status;
           otherFields: Record<string, unknown>;
           overrideReason?: string;
+          release_projection?: boolean;
         };
       },
   now: string,
   config?: Config,
 ): { moved: { id: string; from: Status; to: Status }[]; inverse?: InverseOp } {
   if ('manual' in cause) {
-    const { id, to, otherFields, overrideReason } = cause.manual;
+    const { id, to, otherFields, overrideReason, release_projection } = cause.manual;
     const item = requireItem(w.db, id);
     const from = item.status;
     if (overrideReason && w.actor.kind !== 'owner')
@@ -165,7 +169,8 @@ export function applyTransitions(
         : to === 'done' && !regression.done
           ? overrideReason
           : null;
-    if (to === 'ready' && !regressionOverride && !approvedGap) assertBugRegressionReady(w.db, id);
+    if (to === 'ready' && !release_projection && !regressionOverride && !approvedGap)
+      assertBugRegressionReady(w.db, id);
     if (to === 'done' && !regressionOverride) assertBugRegressionDone(w.db, id);
     const closure =
       to === 'done' && from !== 'done'
@@ -193,7 +198,6 @@ export function applyTransitions(
     const item = requireItem(w.db, id);
     if (item.type === 'Release') continue;
     if (item.status_pin || item.status === 'canceled' || item.status === 'done') continue;
-    if (keepsCutoverStatus(w.db, id, item.status)) continue;
     const state = evaluate(w.db, id, now, {
       config,
       allow_release_reset:
@@ -207,6 +211,7 @@ export function applyTransitions(
     if (to === from) continue;
     // A legacy Planning cohort is not a request to return to Inbox (DKT-304).
     if (from === 'planning' && to === 'inbox') continue;
+    if (cutoverBlocksTransition(w.db, id, from, to)) continue;
     const group: Group =
       item.epic_id && midflightTicketOf(w.db, item) && (to === 'ready' || to === 'planning')
         ? 'build'
@@ -263,6 +268,21 @@ export function manualStatusMove(
     w,
     [id],
     { manual: { id, to: to as Status, otherFields, overrideReason } },
+    w.now,
+  ).inverse!;
+}
+
+/** A lead release temporarily projects Progress to Ready so the engine can
+ * compute the post-release state. This projection is not a readiness request. */
+export function releaseStatusProjection(
+  w: WriteContext,
+  id: string,
+  otherFields: Record<string, unknown>,
+): InverseOp {
+  return applyTransitions(
+    w,
+    [id],
+    { manual: { id, to: 'ready', otherFields, release_projection: true } },
     w.now,
   ).inverse!;
 }

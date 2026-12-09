@@ -107,6 +107,7 @@ import {
   applyTransitions,
   manualStatusMove,
   ownerStatusPinFields,
+  releaseStatusProjection,
 } from './workflow/transitions.js';
 import {
   producerHold,
@@ -1448,8 +1449,15 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         if (item.type === 'Epic' && deps.config.engineWrites.length > 0)
           applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
         else if (deps.config.engineWrites.includes('build')) {
-          const inverse = manualStatusMove(w, item.id, 'ready');
-          w.event({
+          // Project away the working-status fact after the lead ends. The
+          // engine then chooses Ready, Progress or Done from the remaining
+          // evidence; releasing a claim is not an owner status override.
+          const inverse = releaseStatusProjection(w, item.id, {
+            status_pin: null,
+            status_pin_at: null,
+            status_pin_by: null,
+          });
+          const statusSeq = w.event({
             type: 'item.status_changed',
             summary: `${item.id} moved from progress to ready: lead released`,
             item_id: item.id,
@@ -1457,6 +1465,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
             data: { status: { old: 'progress', new: 'ready' }, run_id: run.id },
             inverse: [inverse],
           });
+          applyTransitions(w, [item.id], { event_seq: statusSeq }, w.now, deps.config);
         } else moveItem(w, item.id, item.project_key, 'progress', 'ready', 'lead released');
       } else w.update('items', item.id, {});
       return summary(w, item.id);
@@ -1480,10 +1489,12 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         );
       }
       if (item.status === 'progress') {
-        const inverse = manualStatusMove(w, item.id, 'ready', {
-          ...ownerStatusPinFields(w, item.id, 'ready', deps.config, 'build'),
+        const inverse = releaseStatusProjection(w, item.id, {
+          status_pin: null,
+          status_pin_at: null,
+          status_pin_by: null,
         });
-        w.event({
+        const statusSeq = w.event({
           type: 'item.status_changed',
           summary: `${item.id} moved from progress to ready: lead claim released by you${input.reason ? ` (${input.reason})` : ''}`,
           item_id: item.id,
@@ -1491,6 +1502,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           data: { status: { old: 'progress', new: 'ready' }, run_id: lead.id },
           inverse: [inverse],
         });
+        if (deps.config.engineWrites.includes('build'))
+          applyTransitions(w, [item.id], { event_seq: statusSeq }, w.now, deps.config);
       }
       return summary(w, item.id);
     },

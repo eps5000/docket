@@ -284,7 +284,7 @@ describe('DKT-312 epic Ready boundary', () => {
     },
   );
 
-  it('DKT-291 preserves owner pins, grandfathered Progress, and Planning', async () => {
+  it('DKT-291 preserves owner pins, grandfathered Progress, Planning and dormant cutover rows', async () => {
     const { epic, ticket } = await confirmedPlanning('legacy Release already Ready (GF-230)');
     const db = h.server.runtime.db.sqlite;
     putHistoricalClaimBeforeApproval(epic, ticket);

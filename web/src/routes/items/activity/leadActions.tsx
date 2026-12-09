@@ -5,7 +5,7 @@
  * call it.
  */
 import { useState } from 'react';
-import { OPEN_RUN_STATES, type ItemDetailResponse, type Run } from '@docket/shared';
+import { OPEN_RUN_STATES, STATUS_LABELS, type ItemDetailResponse, type Run } from '@docket/shared';
 import { Button, Dialog, DialogCancel, leadName } from '../../../components/kit';
 import { apiClient } from '../../../app/queryClient';
 import { plural } from '../../../lib/format';
@@ -82,7 +82,8 @@ export function useReleaseLead(data: ItemDetailResponse) {
             }),
       epic
         ? `Released ${leadName(run)}’s claim. ${item.id} stays ${startedEpic ? 'In progress' : item.status === 'planning' ? 'in Planning' : 'Ready'} for its next producer.`
-        : `Released ${leadName(run)}’s claim. ${item.id} is back in Ready.`,
+        : (result) =>
+            `Released ${leadName(run)}’s claim. ${item.id} is now ${STATUS_LABELS[result.item.status]}.`,
     );
     setBusy(false);
     if (res) setReleasing(null);
@@ -115,7 +116,7 @@ export function silentFor(since: string, now: Date = new Date()): string {
 /**
  * *Release lead claim* (UI_SPEC §6.3.2): a destructive dialog whose focus
  * starts on Cancel. It says what releasing does: the run is interrupted,
- * not finished; its work stays; the item goes back to Ready.
+ * not finished; its work stays; the item follows its remaining work.
  */
 function ReleaseDialog({
   itemId,
@@ -163,7 +164,7 @@ function ReleaseDialog({
         <li>
           {epic
             ? `keep ${itemId} ${epicStatus === 'progress' ? 'In progress' : epicStatus === 'planning' ? 'in Planning' : 'Ready'} so another producer can claim it immediately`
-            : `move ${itemId} back to Ready so another agent can claim it`}
+            : `update ${itemId} from its remaining work`}
         </li>
       </ul>
       <div className="src">
