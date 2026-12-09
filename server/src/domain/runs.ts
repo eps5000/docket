@@ -88,7 +88,7 @@ import { ownerActionForWait, personWaitNextStep } from './person-wait.js';
 import { WaitReader } from './wait.js';
 import { assertDesignCleared } from './design-review.js';
 import { checkProducerClaim, setProducerGraceMs } from './epic-producer.js';
-import { takeOver } from './claim-takeover.js';
+import { isClaimantRecordedProducer, takeOver, takeOverForEpicClaim } from './claim-takeover.js';
 import { settleClaim } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { claimBranchHint } from './project-git.js';
@@ -1147,30 +1147,43 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         // The lease ran out before the sweeper got to it: end it now, then claim.
         expire(w, lead);
       } else if (lead) {
-        const holder = actorName({ kind: 'agent', client: lead.client, label: lead.label });
-        const current = {
-          lead_client: lead.client,
-          lead_label: lead.label,
-          run_id: lead.id,
-          last_signal_at: lead.last_signal_at,
-          lease_expires_at: lead.lease_expires_at,
-        };
-        const lease = lead.lease_expires_at
-          ? ` (lease until ${utcTime(lead.lease_expires_at, w.now)})`
-          : '';
-        throw new ClaimConflict(
-          `${item.id} is led by ${holder}${lease}. Pick another item.`,
-          current,
-          (rw) => {
-            rw.event({
-              type: 'claim.rejected',
-              summary: `Lead claim by ${callerName(rw.db, rw.actor)} rejected (lease held by ${holder})`,
-              item_id: item.id,
-              project_key: item.project_key,
-              data: { conflict: current },
-            });
-          },
-        );
+        const claimantLabel = input.agent_label ?? w.actor.label ?? null;
+        if (
+          item.type === 'Epic' &&
+          lead.state === 'parked' &&
+          w.actor.kind === 'agent' &&
+          isClaimantRecordedProducer(w, item.id, claimantLabel, w.actor.session_id ?? null)
+        ) {
+          takeOverForEpicClaim(w, item, lead, claimantLabel, {
+            takeoverAfterMs: deps.config.takeoverAfterMs,
+            summary: (id) => summary(w, id),
+          });
+        } else {
+          const holder = actorName({ kind: 'agent', client: lead.client, label: lead.label });
+          const current = {
+            lead_client: lead.client,
+            lead_label: lead.label,
+            run_id: lead.id,
+            last_signal_at: lead.last_signal_at,
+            lease_expires_at: lead.lease_expires_at,
+          };
+          const lease = lead.lease_expires_at
+            ? ` (lease until ${utcTime(lead.lease_expires_at, w.now)})`
+            : '';
+          throw new ClaimConflict(
+            `${item.id} is led by ${holder}${lease}. Pick another item.`,
+            current,
+            (rw) => {
+              rw.event({
+                type: 'claim.rejected',
+                summary: `Lead claim by ${callerName(rw.db, rw.actor)} rejected (lease held by ${holder})`,
+                item_id: item.id,
+                project_key: item.project_key,
+                data: { conflict: current },
+              });
+            },
+          );
+        }
       }
 
       // Decision 42: between workers, the story is its producer's. One active lead still holds.

@@ -95,7 +95,7 @@ For a detailed look at one worker, use `get_item { id, view: "summary" }`. Don't
 - **When a worker has to wait for you,** it parks with `waiting_on: { orchestrator: true }`. It keeps its claim, and its worktree counts as **in use**. Send it work when you're ready; its next write un-parks it.
 - **`run.resume_ready`:** Docket **can't push into a session and hasn't told the worker.** Send its recorded dispatch the event's `instruction`: continue under the same `run_id`, `heartbeat` first, don't claim.
 - **A paused project** (`paused:` in `get_digest`): don't dispatch or resume there. Only the owner lifts it.
-- **A parked old epic producer:** after checking its custody, run `node tools/docket-producer-replace.mjs EPIC-ID NEW-PRODUCER` on the Docket host, then the replacement producer takes over the epic and tickets with `release_lead { take_over: true }`.
+- **A parked old epic producer:** after checking its custody, run `node tools/docket-producer-replace.mjs EPIC-ID NEW-PRODUCER` on the Docket host. The replacement claims the parked epic, then takes over its tickets with `release_lead { take_over: true }`.
 - **Never answer for the owner,** and never push work on a canceled item: that's the owner's call.
 - Fixing a run's status, time-limited parks, wait flags, splits and anything else: read the parked-workers reference.
 
