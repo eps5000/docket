@@ -187,7 +187,13 @@ export function applyTransitions(
         summary: `You overrode the Bug regression gate for ${id} at ${to}: ${regressionOverride}`,
         item_id: id,
         project_key: item.project_key,
-        data: { transition: to, reason: regressionOverride },
+        // The Done override remains a durable audit fact when its status move
+        // is undone. Undo recognizes this event only alongside that move.
+        data: {
+          transition: to,
+          reason: regressionOverride,
+          ...(to === 'done' && w.actor.kind === 'owner' ? { undo_status_only: true } : {}),
+        },
       });
     return { moved: [{ id, from, to }], inverse };
   }

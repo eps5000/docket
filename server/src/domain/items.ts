@@ -1340,7 +1340,12 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
                 : `${who} gave up the lead on ${item.id}`,
           item_id: item.id,
           project_key: project,
-          data: { run_id: lead.id, end_reason: endReason },
+          data: {
+            run_id: lead.id,
+            end_reason: endReason,
+            // Undo of an owner Done restores the item, never an ended run.
+            ...(to === 'done' && !agent ? { undo_status_only: true } : {}),
+          },
           objects: [{ kind: 'run', id: lead.id }],
         });
         // Decision 61: closing as Done is a complete exit.
@@ -1386,9 +1391,18 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         set.closed_by = null;
         set.closed_at = null;
       }
-      if (w.actor.kind === 'owner')
-        ownerManualStatusMove(w, item.id, to, deps.config, set, undefined, input.override_reason);
-      else manualStatusMove(w, item.id, to, set);
+      const statusInverse =
+        w.actor.kind === 'owner'
+          ? ownerManualStatusMove(
+              w,
+              item.id,
+              to,
+              deps.config,
+              set,
+              undefined,
+              input.override_reason,
+            )
+          : [manualStatusMove(w, item.id, to, set)];
       w.event({
         type: 'item.status_changed',
         summary: `${who} moved ${item.id} from ${from} to ${to}${input.reason ? `: ${input.reason}` : ''}`,
@@ -1403,6 +1417,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
             ? { changed_files: input.changed_files.length }
             : {}),
         },
+        // DKT-331: only the owner Bug Done move offers status-only Undo. The
+        // inverse contains the previous stored status and exact pin fields.
+        ...(item.type === 'Bug' && to === 'done' && !agent ? { inverse: statusInverse } : {}),
       });
       // B41: the close's branch joins the item's reported branches.
       if (to === 'done') addReportedBranch(w, item.id, input.branch);
