@@ -25,12 +25,12 @@ export function reconcileWorkflowBatch(
     .all(opts.after, limit) as { id: string }[];
   const moved: Move[] = [];
   for (const { id } of rows) {
-    // Reads stay pure. A mismatch is re-evaluated under the write lock below.
-    const state = evaluate(runtime.db, id, runtime.clock().toISOString(), {
-      config: runtime.config,
-    });
-    if (!state.flags.disagrees || state.flags.pinned || state.flags.grandfathered) continue;
     try {
+      // Reads stay pure. A mismatch is re-evaluated under the write lock below.
+      const state = evaluate(runtime.db, id, runtime.clock().toISOString(), {
+        config: runtime.config,
+      });
+      if (!state.flags.disagrees || state.flags.pinned || state.flags.grandfathered) continue;
       const result = runtime.write.run(
         {
           actor: SYSTEM_ACTOR,
@@ -48,10 +48,10 @@ export function reconcileWorkflowBatch(
       ).result;
       moved.push(...result.moved);
     } catch (error) {
-      // A live readiness or knock-on gate can reject this candidate. The next
-      // cycle re-evaluates it; unrelated candidates must still proceed.
-      if (!(error instanceof ToolError)) throw error;
-      runtime.log(`Workflow reconciliation held by ${error.code}.`);
+      // One malformed candidate cannot strand every item behind it. The next
+      // periodic cycle revisits the same item after the source is corrected.
+      const reason = error instanceof ToolError ? error.code : 'unexpected_error';
+      runtime.log(`Workflow reconciliation skipped ${id}: ${reason}.`);
     }
   }
   return {

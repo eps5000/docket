@@ -1,16 +1,24 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { computeFacts } from '../../src/domain/workflow/facts.js';
 import { evaluate, evaluateFacts } from '../../src/domain/workflow/engine.js';
+import * as workflowEngine from '../../src/domain/workflow/engine.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 import { legacyRelease } from '../release-helpers.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
-import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
+import {
+  reconcileWorkflowBatch,
+  startWorkflowReconciler,
+} from '../../src/jobs/workflow-reconcile.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
   h = await startHarness();
 });
-afterEach(() => h.close());
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  await h.close();
+});
 
 async function item(type: 'Epic' | 'Implementation', epic?: string) {
   return (
@@ -315,6 +323,11 @@ describe('DKT-312 epic Ready boundary', () => {
     });
 
     const planning = await item('Epic');
+    expect(
+      evaluate(h.server.runtime.db, planning, h.server.runtime.clock().toISOString(), {
+        config: h.server.runtime.config,
+      }),
+    ).toMatchObject({ status: 'inbox', flags: { disagrees: true } });
     reconcileCycle();
     expect(db.prepare('SELECT status FROM items WHERE id = ?').get(planning)).toEqual({
       status: 'planning',
@@ -337,6 +350,87 @@ describe('DKT-312 epic Ready boundary', () => {
     const second = reconcileWorkflowBatch(h.server.runtime, { after: first.after, limit: 1 });
     expect(second.scanned).toBeLessThanOrEqual(1);
     expect(second.after).not.toBe(first.after);
+  });
+
+  it('DKT-291 advances past a poisoned item and still evaluates the next one', () => {
+    const runtime = h.server.runtime;
+    const rows = runtime.db.sqlite
+      .prepare(
+        "SELECT id FROM items WHERE status NOT IN ('done', 'canceled') AND status_pin IS NULL ORDER BY id LIMIT 2",
+      )
+      .all() as { id: string }[];
+    expect(rows).toHaveLength(2);
+    const original = workflowEngine.evaluate;
+    const seen: string[] = [];
+    vi.spyOn(workflowEngine, 'evaluate').mockImplementation((db, id, now, opts) => {
+      seen.push(id);
+      if (id === rows[0]!.id) throw new Error('poisoned item');
+      return original(db, id, now, opts);
+    });
+    const logs: string[] = [];
+    runtime.log = (line) => logs.push(line);
+    const result = reconcileWorkflowBatch(runtime, { after: '', limit: 2 });
+    expect(result).toMatchObject({ after: rows[1]!.id, scanned: 2 });
+    expect(seen).toEqual(rows.map((row) => row.id));
+    expect(logs).toContain(`Workflow reconciliation skipped ${rows[0]!.id}: unexpected_error.`);
+  });
+
+  it('DKT-291 starts a bounded cycle, advances its cursor, then rescans after five minutes', async () => {
+    const { epic, ticket } = await confirmedPlanning('legacy Release already Ready (GF-230)');
+    putHistoricalClaimBeforeApproval(epic, ticket);
+    const db = h.server.runtime.db.sqlite;
+    db.prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
+    const count = (
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM items WHERE status NOT IN ('done', 'canceled') AND status_pin IS NULL",
+        )
+        .get() as { n: number }
+    ).n;
+    const rank = (
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM items WHERE id <= ? AND status NOT IN ('done', 'canceled') AND status_pin IS NULL",
+        )
+        .get(epic) as { n: number }
+    ).n;
+    vi.useFakeTimers();
+    const worker = startWorkflowReconciler(h.server.runtime, {
+      batchSize: 1,
+      tickMs: 1000,
+      rescanMs: 300_000,
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(rank * 1000);
+      expect(db.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
+        status: 'ready',
+      });
+      const startupEvent = db
+        .prepare(
+          "SELECT data FROM events WHERE item_id = ? AND type = 'item.status_changed' ORDER BY seq DESC LIMIT 1",
+        )
+        .get(epic) as { data: string };
+      expect(JSON.parse(startupEvent.data)).toMatchObject({ reconcile_reason: 'startup' });
+      await vi.advanceTimersByTimeAsync((count + 1) * 1000);
+      db.prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(db.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
+        status: 'progress',
+      });
+      vi.setSystemTime(new Date(Date.now() + 300_000));
+      await vi.advanceTimersByTimeAsync((rank + 2) * 1000);
+      expect(db.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
+        status: 'ready',
+      });
+      const periodicEvent = db
+        .prepare(
+          "SELECT data FROM events WHERE item_id = ? AND type = 'item.status_changed' ORDER BY seq DESC LIMIT 1",
+        )
+        .get(epic) as { data: string };
+      expect(JSON.parse(periodicEvent.data)).toMatchObject({ reconcile_reason: 'periodic' });
+    } finally {
+      worker.stop();
+    }
   });
   it.each(['legacy Release already Ready (GF-230)', 'open child PRs (GF-483)'])(
     'returns a re-planned epic to Ready when %s has only pre-approval claims',

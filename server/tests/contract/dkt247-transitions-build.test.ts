@@ -73,6 +73,18 @@ async function readyBuild() {
 }
 
 describe('DKT-266 Build writer', () => {
+  it('keeps Progress to Ready ticket reconciliation under Build-only writes', async () => {
+    const { ticket } = await readyBuild();
+    const run_id = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
+      .structured.run_id as string;
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'progress',
+    });
+    expectOk(await h.call('release_lead', { id: ticket, run_id, reason: 'Hand back.' }, h.b));
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ticket)).toEqual({
+      status: 'ready',
+    });
+  });
   it('keeps an epic in Build when its producer releases the epic claim', async () => {
     const { epic, ticket } = await readyBuild();
     const producerRun = (

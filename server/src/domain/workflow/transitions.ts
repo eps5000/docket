@@ -210,7 +210,7 @@ export function applyTransitions(
     const group: Group =
       item.epic_id && midflightTicketOf(w.db, item) && (to === 'ready' || to === 'planning')
         ? 'build'
-        : to === 'ready' || to === 'planning'
+        : (to === 'ready' && (from !== 'progress' || item.type === 'Epic')) || to === 'planning'
           ? 'planning'
           : item.type !== 'Epic'
             ? 'build'
