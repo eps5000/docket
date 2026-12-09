@@ -39,3 +39,24 @@ export function keepsCutoverStatus(db: Db, itemId: string, status: Status): bool
     .get(itemId) as { stored_status: Status } | undefined;
   return row?.stored_status === status;
 }
+
+/** A cutover snapshot protects dormant work. Once the item has a later event,
+ * the engine may reconcile it. Ready -> Planning additionally needs a change
+ * from the cutover computation, rather than merely repeating that snapshot. */
+export function cutoverBlocksTransition(db: Db, itemId: string, from: Status, to: Status): boolean {
+  const row = db.sqlite
+    .prepare(
+      'SELECT stored_status, computed_status FROM workflow_cutover_disagreements WHERE item_id = ?',
+    )
+    .get(itemId) as { stored_status: Status; computed_status: Status } | undefined;
+  if (!row || row.stored_status !== from) return false;
+  const cutover = db.sqlite
+    .prepare('SELECT value FROM workflow_meta WHERE key = ?')
+    .get(CAPTURED) as { value: string } | undefined;
+  if (!cutover) return true;
+  const active = db.sqlite
+    .prepare('SELECT 1 FROM events INDEXED BY events_item_at WHERE item_id = ? AND at > ? LIMIT 1')
+    .get(itemId, cutover.value);
+  if (!active) return true;
+  return from === 'ready' && to === 'planning' && row.computed_status === to;
+}

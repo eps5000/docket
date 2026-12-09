@@ -650,7 +650,7 @@ function Overlays() {
               mark run r-58 as <b>interrupted</b>, not finished
             </li>
             <li>keep its checklist, log and partial work on the ticket</li>
-            <li>move RCP-15 back to Ready so another agent can claim it</li>
+            <li>update RCP-15 from its remaining work</li>
           </ul>
           <div className="src">
             If codex comes back, it gets a conflict response with the current state.
