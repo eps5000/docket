@@ -446,6 +446,8 @@ export const workQuery = input({
   /** Decision 67: only these ticket types, comma-separated (any of them). */
   type: csvOf(WORK_TYPES).optional(),
   layout: workLayoutSchema.default('board'),
+  /** Board/list first layout: visible cards first, then the complete response. */
+  first: z.literal('1').optional(),
   /**
    * The onboarding review card's links (decision 31; UI_SPEC §6.7d; B30
    * contract change): only the items this session (`onb_…`) created or
@@ -500,12 +502,30 @@ export type Timeline = z.infer<typeof timelineSchema>;
 export const workResponse = jsonResponse({
   layout: workLayoutSchema,
   items: z.array(workItemSchema),
+  /** The first visible board/list cards are followed by a complete response. */
+  preview: z.literal(true).optional(),
+  /** Full column totals while `first=1` returns only visible cards. */
+  board_counts: z
+    .object({
+      inbox: z.number().int(),
+      planning: z.number().int(),
+      ready: z.number().int(),
+      progress: z.number().int(),
+      review: z.number().int(),
+      done: z.number().int(),
+      canceled: z.number().int(),
+      startable: z.number().int(),
+      waiting: z.number().int(),
+    })
+    .optional(),
   /** Non-archived epics in scope (the Epics row; not shown on Timeline). */
   epics: z.array(epicCardSchema),
   /**
    * B43: the counts for the chips and the Filters menu, over the epic and
    * label scope (`workFilterCounts`): each chip and check counts what you'd
    * see with it chosen; each show counts the items it adds.
+   * In a `preview` response these values are placeholders; the UI hides them
+   * until the complete response arrives.
    */
   filter_counts: z.object({
     quick: z.record(z.enum(WORK_QUICK), z.number().int()),

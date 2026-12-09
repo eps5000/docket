@@ -353,6 +353,55 @@ jobs:
           retention-days: 14
           overwrite: true
 
+  # DKT-325: a fresh canonical fixture and the production image, measured in Chromium.
+  perf-browser:
+    name: canonical Work first layout
+    needs: [plan, image]
+    if: ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true)) && needs.plan.outputs.mode != 'tree-match'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+
+      - uses: ./.github/actions/setup
+
+      - uses: ./.github/actions/e2e-setup
+
+      - name: Generate the canonical 20/5,000/100,000 fixture
+        env:
+          DOCKET_PERF_KEEP: ${{ runner.temp }}/work-scale
+        run: pnpm --filter @docket/server exec vitest run --config vitest.perf.config.ts -t 'has the data set'
+
+      - name: Start the fixture container
+        run: |
+          docker volume create docket-work-perf
+          docker run --rm --user root \
+            -v "$RUNNER_TEMP/work-scale:/fixture:ro" -v docket-work-perf:/data \
+            --entrypoint sh docket:local -c 'cp -a /fixture/. /data/ && chown -R 10001:10001 /data'
+          docker run -d --name docket-work-perf -p 127.0.0.1:7420:7420 \
+            -v docket-work-perf:/data docket:local
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:7420/healthz; then exit 0; fi
+            sleep 1
+          done
+          docker logs docket-work-perf
+          exit 1
+
+      - name: Canonical browser first-layout performance
+        env:
+          DOCKET_E2E_PERF: '1'
+          DOCKET_E2E_NO_START: '1'
+          DOCKET_E2E_KIT: '0'
+        run: pnpm --filter @docket/web exec playwright test e2e/perf-scale.spec.ts -g 'Work board and list cold'
+
+      - name: Stop the fixture container
+        if: always()
+        run: |
+          docker rm -f docket-work-perf || true
+          docker volume rm docket-work-perf || true
+
   # Aggregate checks. `always()` makes them report even when a job they need failed, was
   # cancelled or was skipped; the gate script then fails them. On a draft PR (not a queue
   # draft) they are skipped instead, like every other job.
@@ -374,7 +423,7 @@ jobs:
 
   e2e:
     name: e2e
-    needs: [plan, image, e2e-shard, e2e-system]
+    needs: [plan, image, e2e-shard, e2e-system, perf-browser]
     if: always() && ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true))
     runs-on: ubuntu-latest
     timeout-minutes: 5
