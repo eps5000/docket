@@ -191,6 +191,8 @@ export function createApiClient(opts: ApiClientOptions = {}): ApiClient {
   const baseUrl = opts.baseUrl ?? '';
   const cookies = opts.cookies ?? browserCookies;
   let csrfCookieName = CSRF_COOKIE_NAME;
+  const webVersion = import.meta.env.VITE_DOCKET_VERSION as string | undefined;
+  let serverVersion: string | undefined;
 
   async function request<K extends RouteId>(id: K, input: RouteInput<K>): Promise<ClientResult<K>> {
     const route = API_ROUTES[id] as ApiRouteDef;
@@ -202,6 +204,9 @@ export function createApiClient(opts: ApiClientOptions = {}): ApiClient {
     const headers: Record<string, string> = { accept: 'application/json' };
     let payload: BodyInit | undefined;
     if (isMutation(route)) {
+      if (webVersion && serverVersion && webVersion !== serverVersion) {
+        throw new Error('Error: Docket was updated; reload this page before making changes.');
+      }
       if (route.bodyKind === 'multipart') {
         const form = new FormData();
         for (const [key, value] of Object.entries(body ?? {})) {
@@ -236,6 +241,9 @@ export function createApiClient(opts: ApiClientOptions = {}): ApiClient {
     if (!res.ok) throw await toError(id, res);
     if (route.response.kind !== 'json') return res as ClientResult<K>;
     const result = (await res.json()) as ClientResult<K>;
+    if (id === 'bootstrap.get') {
+      serverVersion = (result as { server_version?: string }).server_version;
+    }
     const mutationId = (result as { mutation_id?: unknown }).mutation_id;
     if (isMutation(route) && typeof mutationId === 'string') {
       opts.onMutation?.({ mutation_id: mutationId, route: id, undoable: route.undoable });

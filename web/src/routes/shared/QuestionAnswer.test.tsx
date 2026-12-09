@@ -10,6 +10,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { QuestionForm } from '@docket/shared';
 import { createAppQueryClient } from '../../app/queryClient';
+import { toasts } from '../../lib/undo';
 import { QuestionAnswer, RecommendedLine } from './QuestionAnswer';
 
 const form: QuestionForm = {
@@ -36,6 +37,8 @@ let bodies: unknown[] = [];
 
 beforeEach(() => {
   bodies = [];
+  sessionStorage.clear();
+  toasts.reset();
   // user-event's radio arrow keys need CSS.escape, which jsdom doesn't have.
   vi.stubGlobal('CSS', { escape: (s: string) => s.replace(/[^\w-]/g, '\\$&') });
   vi.stubGlobal(
@@ -60,6 +63,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
+  toasts.reset();
   vi.unstubAllGlobals();
 });
 
@@ -85,6 +90,82 @@ const open = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('the answer dialog', () => {
+  it('restores an edited grant and note after a page reload', async () => {
+    const grant = {
+      project: 'RCP',
+      scope: { kind: 'item' as const, id: 'RCP-17' },
+      descendants: [],
+      operation: 'apply_migration',
+      target: 'shared-dev:gf-354',
+      environment: 'dev',
+      role: 'agent',
+      required_outcome: 'Apply one reviewed migration.',
+      red_lines: [],
+      delegated_choices: [],
+      owner_only_choices: [],
+      max_uses: 1,
+      expires_at: '2026-12-10T12:00:00.000Z',
+    };
+    const grantForm: QuestionForm = {
+      ...form,
+      options: [
+        {
+          label: 'Approve one apply',
+          description: 'Approve.',
+          consequences: 'One use.',
+          recommended: true,
+        },
+        { label: 'Do not apply', description: 'Decline.', consequences: 'No grant.' },
+      ],
+      proposed_grant: { approve_option: 'Approve one apply', grant },
+    };
+    let user = setup(grantForm);
+    let dialog = within(await open(user));
+    await user.clear(dialog.getByRole('textbox', { name: 'Exact target' }));
+    await user.type(dialog.getByRole('textbox', { name: 'Exact target' }), 'shared-dev:edited');
+    await user.type(dialog.getByLabelText('Add a note (optional)'), 'Use the reviewed change.');
+    cleanup();
+    user = setup(grantForm);
+    dialog = within(await open(user));
+    expect(dialog.getByRole<HTMLInputElement>('textbox', { name: 'Exact target' }).value).toBe(
+      'shared-dev:edited',
+    );
+    expect(dialog.getByLabelText<HTMLTextAreaElement>('Add a note (optional)').value).toBe(
+      'Use the reviewed change.',
+    );
+    await user.click(dialog.getByRole('button', { name: 'Send answer' }));
+    await waitFor(() =>
+      expect(bodies[0]).toMatchObject({
+        grant: { target: 'shared-dev:edited' },
+        note: 'Use the reviewed change.',
+      }),
+    );
+    await waitFor(() => expect(sessionStorage.getItem('docket.question-answer.q_1')).toBeNull());
+  });
+
+  it('uses an error toast when the server refuses an answer', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: { code: 'validation', message: 'Reload this page before retrying.' },
+            }),
+            { status: 400, headers: { 'content-type': 'application/json' } },
+          ),
+      ),
+    );
+    const user = setup();
+    const dialog = within(await open(user));
+    await user.click(dialog.getByRole('button', { name: 'Send answer' }));
+    await waitFor(() =>
+      expect(toasts.snapshot()[0]).toMatchObject({
+        message: 'Reload this page before retrying.',
+        tone: 'error',
+      }),
+    );
+  });
   it('shows an editable typed grant on approval and sends the edited fields with the one answer', async () => {
     const grant = {
       project: 'RCP',

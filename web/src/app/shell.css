@@ -555,6 +555,12 @@
   background: var(--bad-soft);
   color: var(--bad);
 }
+.tl .buildbanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
 /* The view's wrapper: disabled while the service is unreachable, otherwise invisible. */
 .tl .livefs {
   border: 0;

@@ -27,6 +27,8 @@ COPY web/ web/
 # (BUILD_SPEC §5.17, §5.18).
 COPY docs/help/ docs/help/
 COPY docs/templates/WORKFLOW-starter.md docs/templates/WORKFLOW-starter.md
+ARG DOCKET_VERSION=0.0.0-local
+ENV VITE_DOCKET_VERSION=$DOCKET_VERSION
 RUN pnpm -r build
 
 # A self-contained server with production dependencies only.
