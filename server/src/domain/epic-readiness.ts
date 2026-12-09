@@ -133,7 +133,7 @@ const UNSHAPED_STATUSES: readonly Status[] = ['inbox', 'planning'];
  * `update_item known_gaps`: the new stored value. In Inbox or Planning the list
  * is replaced, and changing a gap clears the owner's approval. Past Planning
  * Ready permits settlement only. In progress and Review permit the lead or a
- * child run to append one unapproved gap with a reason and settlement plan.
+ * child run to append unapproved gaps with reasons and settlement plans.
  * Earlier entries remain immutable except for settlement.
  */
 export function editGaps(
@@ -152,7 +152,7 @@ export function editGaps(
   const shaping = UNSHAPED_STATUSES.includes(item.status);
   const append =
     (item.status === 'progress' || item.status === 'review') &&
-    input.length === current.length + 1 &&
+    input.length > current.length &&
     current.every((g, i) => g.gap === input[i]?.gap);
   const planningShapeKept =
     sameTexts(current, input) &&
@@ -167,10 +167,10 @@ export function editGaps(
       item.status === 'ready'
         ? current.length === 0
           ? `${item.id} is ready, so it has no known gaps to add. To name gaps, move it back to Planning; moving it to Ready again then needs the owner's approval.`
-          : `${item.id} is ready: keep the same ${current.length} gaps in order and change only settled. To add one, move it back to Planning.`
+          : `${item.id} is ready: keep the same ${current.length} gaps in order and change only settled. To add gaps, move it back to Planning.`
         : current.length === 0
-          ? `${item.id} is ${item.status}; known gaps may be appended only in progress or review by the lead or a child run.`
-          : `${item.id} is ${item.status}: keep existing gaps in order and change only settled; in progress or review the lead or a child run may append one gap.`,
+          ? `${item.id} is ${item.status}; to add gaps, send new gaps with reason and settlement_plan from the live lead or a child run while in progress or review.`
+          : `${item.id} is ${item.status}: send all ${current.length} existing gaps unchanged and in order (except settled), then add new gaps with reason and settlement_plan from the live lead or a child run while in progress or review.`,
       { details: { status: item.status, known_gaps: current.map((g) => g.gap) } },
     );
   }
@@ -194,12 +194,14 @@ export function editGaps(
         `${item.id}'s lead lease has expired; claim the lead again before appending a known gap.`,
       );
     }
-    const fresh = input[current.length]!;
-    if (!fresh.reason?.trim() || !fresh.settlement_plan?.trim() || fresh.settled !== undefined) {
-      throw new ToolError(
-        'validation',
-        'An appended gap needs a reason and settlement_plan and starts open.',
-      );
+    for (let i = current.length; i < input.length; i++) {
+      const fresh = input[i]!;
+      if (!fresh.reason?.trim() || !fresh.settlement_plan?.trim() || fresh.settled !== undefined) {
+        throw new ToolError(
+          'validation',
+          `Appended known gap ${i + 1} needs a nonblank reason and settlement_plan and must start open (omit settled).`,
+        );
+      }
     }
   }
   const gaps = input.map((g, i): StoredGap => {
@@ -225,8 +227,8 @@ export function editGaps(
       settled,
       settled_by: same ? (old?.settled_by ?? null) : settled ? who : null,
       settled_at: same ? (old?.settled_at ?? null) : settled ? w.now : null,
-      added_by: old?.added_by ?? (append && i === current.length ? who : null),
-      added_at: old?.added_at ?? (append && i === current.length ? w.now : null),
+      added_by: old?.added_by ?? (append && i >= current.length ? who : null),
+      added_at: old?.added_at ?? (append && i >= current.length ? w.now : null),
       approved: shaping && !planningShapeKept ? null : (old?.approved ?? null),
     };
   });
