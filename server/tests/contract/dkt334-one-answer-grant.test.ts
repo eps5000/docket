@@ -1,0 +1,150 @@
+/** DKT-334: the GF-354 Dev apply can be authorized in one owner answer. */
+import { afterEach, describe, expect, it } from 'vitest';
+import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
+
+let h: ContractHarness | undefined;
+afterEach(async () => {
+  await h?.close();
+  h = undefined;
+});
+
+const proposedGrant = (expires_at: string) => ({
+  project: 'RCP',
+  scope: { kind: 'item' as const, id: 'RCP-17' },
+  descendants: [],
+  operation: 'apply_migration',
+  target: 'shared-dev:gf-354',
+  environment: 'dev',
+  role: 'implementer',
+  required_outcome: 'Apply the reviewed GF-354 migration once on shared Dev.',
+  red_lines: [{ operation: 'drop_database' }],
+  delegated_choices: [],
+  owner_only_choices: ['rollback_migration'],
+  max_uses: 1,
+  expires_at,
+});
+
+async function ask(proposed: ReturnType<typeof proposedGrant>, gapKind: 'action' | 'non_action' = 'action') {
+  const run_id = expectOk(
+    await h!.call('claim_lead', { id: 'RCP-17', agent_label: 'gf354-implementer' }),
+  ).structured.run_id as string;
+  const result = await h!.call('ask_owner', {
+    id: 'RCP-17',
+    run_id,
+    question: 'May I apply the reviewed migration to shared Dev once?',
+    context: 'The reviewed migration is ready for one shared Dev apply.',
+    why_it_matters: 'Shared Dev changes need your exact approval.',
+    options: [
+      {
+        label: 'Approve one Dev apply',
+        description: 'Allow one bounded migration apply.',
+        consequences: 'The agent can reserve one use of the confirmed grant.',
+        recommended: true,
+      },
+      {
+        label: 'Do not apply',
+        description: 'Leave shared Dev as it is.',
+        consequences: 'No grant is created.',
+      },
+    ],
+    recommendation_reason: 'The migration has been reviewed.',
+    gap:
+      gapKind === 'action'
+        ? {
+            kind: 'action',
+            operation: proposed.operation,
+            target: proposed.target,
+            environment: proposed.environment,
+            role: proposed.role,
+            uncovered_field: 'exact_grant',
+          }
+        : {
+            kind: 'non_action',
+            category: 'work_scope',
+            choice: 'Dev timing',
+            boundary: 'Planning choice only',
+          },
+    proposed_grant: { approve_option: 'Approve one Dev apply', grant: proposed },
+  });
+  return { run_id, result };
+}
+
+async function answer(question_id: string, option: string, grant?: ReturnType<typeof proposedGrant>) {
+  return h!.server.request('/api/items/RCP-17/answer', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ question_id, option, ...(grant ? { grant } : {}) }),
+  });
+}
+
+describe('DKT-334 one-answer typed grant', () => {
+  it('GF-354 regression: creates owner-sourced grant from an edited answer and admits one exact reserve', async () => {
+    h = await startHarness();
+    const proposal = proposedGrant(new Date(h.server.clock.now().getTime() + 3_600_000).toISOString());
+    const { run_id, result } = await ask(proposal);
+    const question_id = expectOk(result).structured.question_id as string;
+    const edited = { ...proposal, target: 'shared-dev:gf-354-reviewed' };
+    const response = await answer(question_id, 'Approve one Dev apply', edited);
+    expect(response.status, await response.clone().text()).toBe(200);
+
+    const grants = expectOk(await h.call('list_grants', { item_id: 'RCP-17' })).structured
+      .grants as { id: string; target: string; source_kind: string; source_ref: string }[];
+    expect(grants).toHaveLength(1);
+    expect(grants[0]).toMatchObject({
+      target: edited.target,
+      source_kind: 'answer',
+      source_ref: question_id,
+    });
+    const reserve = await h.call('reserve_grant_action', {
+      item_id: 'RCP-17',
+      run_id,
+      operation: edited.operation,
+      target: edited.target,
+      environment: edited.environment,
+      role: edited.role,
+      action_key: 'gf354-dev-apply',
+    });
+    expectOk(reserve);
+    expectToolError(
+      await h.call('reserve_grant_action', {
+        item_id: 'RCP-17',
+        run_id,
+        operation: proposal.operation,
+        target: proposal.target,
+        environment: proposal.environment,
+        role: proposal.role,
+        action_key: 'gf354-original-target',
+      }),
+      'forbidden',
+    );
+  });
+
+  it('does not create authority when the owner chooses Do not apply', async () => {
+    h = await startHarness();
+    const proposal = proposedGrant(new Date(h.server.clock.now().getTime() + 3_600_000).toISOString());
+    const { result } = await ask(proposal);
+    const question_id = expectOk(result).structured.question_id as string;
+    const response = await answer(question_id, 'Do not apply');
+    expect(response.status).toBe(200);
+    expect((expectOk(await h.call('list_grants', { item_id: 'RCP-17' })).structured.grants as unknown[])).toEqual([]);
+  });
+
+  it('rejects a grant attached to the refusal and leaves the question unanswered', async () => {
+    h = await startHarness();
+    const proposal = proposedGrant(new Date(h.server.clock.now().getTime() + 3_600_000).toISOString());
+    const { result } = await ask(proposal);
+    const question_id = expectOk(result).structured.question_id as string;
+    const response = await answer(question_id, 'Do not apply', proposal);
+    expect(response.status).toBe(400);
+    const row = h.server.runtime.db.sqlite.prepare('SELECT answered_at FROM questions WHERE id = ?').get(question_id) as { answered_at: string | null };
+    expect(row.answered_at).toBeNull();
+    expect((expectOk(await h.call('list_grants', { item_id: 'RCP-17' })).structured.grants as unknown[])).toEqual([]);
+  });
+
+  it('rejects a proposed grant on a non-action question', async () => {
+    h = await startHarness();
+    const proposal = proposedGrant(new Date(h.server.clock.now().getTime() + 3_600_000).toISOString());
+    const { result } = await ask(proposal, 'non_action');
+    expectToolError(result, 'validation');
+  });
+});
