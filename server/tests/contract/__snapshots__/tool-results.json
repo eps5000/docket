@@ -455,6 +455,14 @@
                     ]
                   }
                 },
+                "pr_fact_source": {
+                  "type": "string",
+                  "enum": [
+                    "sync",
+                    "reported",
+                    "unknown"
+                  ]
+                },
                 "flags": {
                   "type": "object",
                   "properties": {
@@ -928,6 +936,14 @@
                     "standalone_ready"
                   ]
                 }
+              },
+              "pr_fact_source": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "reported",
+                  "unknown"
+                ]
               },
               "flags": {
                 "type": "object",
@@ -3393,6 +3409,14 @@
               ]
             }
           },
+          "pr_fact_source": {
+            "type": "string",
+            "enum": [
+              "sync",
+              "reported",
+              "unknown"
+            ]
+          },
           "flags": {
             "type": "object",
             "properties": {
@@ -5799,6 +5823,14 @@
                   ]
                 }
               },
+              "pr_fact_source": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "reported",
+                  "unknown"
+                ]
+              },
               "flags": {
                 "type": "object",
                 "properties": {
@@ -6344,6 +6376,14 @@
                 "standalone_ready"
               ]
             }
+          },
+          "pr_fact_source": {
+            "type": "string",
+            "enum": [
+              "sync",
+              "reported",
+              "unknown"
+            ]
           },
           "flags": {
             "type": "object",
@@ -7904,6 +7944,14 @@
                         ]
                       }
                     },
+                    "pr_fact_source": {
+                      "type": "string",
+                      "enum": [
+                        "sync",
+                        "reported",
+                        "unknown"
+                      ]
+                    },
                     "flags": {
                       "type": "object",
                       "properties": {
@@ -8671,6 +8719,14 @@
                   ]
                 }
               },
+              "pr_fact_source": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "reported",
+                  "unknown"
+                ]
+              },
               "flags": {
                 "type": "object",
                 "properties": {
@@ -9165,6 +9221,14 @@
                   ]
                 }
               },
+              "pr_fact_source": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "reported",
+                  "unknown"
+                ]
+              },
               "flags": {
                 "type": "object",
                 "properties": {
@@ -9658,6 +9722,14 @@
                     "standalone_ready"
                   ]
                 }
+              },
+              "pr_fact_source": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "reported",
+                  "unknown"
+                ]
               },
               "flags": {
                 "type": "object",
@@ -10304,6 +10376,14 @@
                   ]
                 }
               },
+              "pr_fact_source": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "reported",
+                  "unknown"
+                ]
+              },
               "flags": {
                 "type": "object",
                 "properties": {
@@ -10808,6 +10888,14 @@
                     "standalone_ready"
                   ]
                 }
+              },
+              "pr_fact_source": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "reported",
+                  "unknown"
+                ]
               },
               "flags": {
                 "type": "object",
@@ -12891,6 +12979,14 @@
                   ]
                 }
               },
+              "pr_fact_source": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "reported",
+                  "unknown"
+                ]
+              },
               "flags": {
                 "type": "object",
                 "properties": {
@@ -14797,6 +14893,14 @@
                         ]
                       }
                     },
+                    "pr_fact_source": {
+                      "type": "string",
+                      "enum": [
+                        "sync",
+                        "reported",
+                        "unknown"
+                      ]
+                    },
                     "flags": {
                       "type": "object",
                       "properties": {
@@ -16152,6 +16256,14 @@
                         ]
                       }
                     },
+                    "pr_fact_source": {
+                      "type": "string",
+                      "enum": [
+                        "sync",
+                        "reported",
+                        "unknown"
+                      ]
+                    },
                     "flags": {
                       "type": "object",
                       "properties": {
@@ -17408,6 +17520,14 @@
                           "standalone_ready"
                         ]
                       }
+                    },
+                    "pr_fact_source": {
+                      "type": "string",
+                      "enum": [
+                        "sync",
+                        "reported",
+                        "unknown"
+                      ]
                     },
                     "flags": {
                       "type": "object",

@@ -39,6 +39,7 @@ import { cardGithubOf, githubPrFactsUsable } from '../sync.js';
 import { planningApprovalFacts, usesLegacyPlanningBridge } from './planning-approval.js';
 
 export type FactSet = Record<FactName, boolean>;
+export type PrFactSource = 'sync' | 'reported' | 'unknown';
 
 /** An owner review Bug is already an approved finding on its epic. */
 function ownerReviewBug(type: string, epicId: string | null, fromReview: string | null): boolean {
@@ -51,11 +52,13 @@ function ownerReviewBug(type: string, epicId: string | null, fromReview: string 
 }
 export interface FactOptions {
   config?: Config;
+  pr_source?: { value: PrFactSource };
 }
 
 export interface TicketFactSnapshot {
   item: Pick<ItemRow, 'id' | 'type' | 'status' | 'epic_id' | 'project_key'>;
   facts: FactSet;
+  pr_fact_source: PrFactSource;
   owner_waits: number;
   problems: number;
   blocker_id?: string;
@@ -339,6 +342,12 @@ export function pageTicketFacts(
     const prState =
       (observation && freshRepos.get(observation.repo) ? observation.state : null) ??
       row.reported_pr_state;
+    const prFactSource: PrFactSource =
+      observation && freshRepos.get(observation.repo)
+        ? 'sync'
+        : row.reported_pr_state
+          ? 'reported'
+          : 'unknown';
     facts.pr_open = prState === 'open';
     facts.pr_merged = prState === 'merged';
     facts.reached_review_env = pageReviewEnv(row.project_key) === 'merge' && facts.pr_merged;
@@ -404,6 +413,7 @@ export function pageTicketFacts(
         project_key: row.project_key,
       },
       facts,
+      pr_fact_source: prFactSource,
       owner_waits: row.owner_waits,
       problems: 0,
       ...(blockerId ? { blocker_id: blockerId } : {}),
@@ -562,6 +572,8 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
             )
             .get(itemId, itemId) as { state: string } | undefined);
     const prState = (pr && !pr.stale ? pr.state : null) ?? reportedPr?.state;
+    if (opts.pr_source)
+      opts.pr_source.value = pr && !pr.stale ? 'sync' : reportedPr ? 'reported' : 'unknown';
     facts.pr_open = prState === 'open';
     facts.pr_merged = prState === 'merged';
     facts.reached_review_env = reviewEnvFor(db, item.project_key) === 'merge' && facts.pr_merged;

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { readContext } from '../../src/domain/contracts.js';
-import { publishGithubSyncHealth } from '../../src/domain/sync.js';
+import { githubSyncTrouble, publishGithubSyncHealth } from '../../src/domain/sync.js';
 import { computeFacts, pageTicketFacts } from '../../src/domain/workflow/facts.js';
 import { stateToken } from '../../src/domain/workflow/token.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
@@ -81,6 +81,17 @@ it('uses a reported merged PR when the synced GitHub source is stale', async () 
     expect(facts.pr_open).toBe(false);
     expect(facts.pr_merged).toBe(true);
   }
+  expect(
+    (
+      (
+        expectOk(await h.call('get_item', { id: ticket })).structured.item as {
+          workflow_state: { pr_fact_source?: string };
+        }
+      ).workflow_state as {
+        pr_fact_source?: string;
+      }
+    ).pr_fact_source,
+  ).toBe('reported');
   const before = stateToken(h.server.runtime.db, ticket);
   const silentProblem = h.server.runtime.services.views
     .needsYou(readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()), {
@@ -132,7 +143,18 @@ it('alerts Overview and the coordinator feed when GitHub collection fails, then 
     .run(now, now);
   const ingest = (run: { ok: boolean; error?: string; interval_ms: number }) =>
     h.server.runtime.services.sync.ingest(h.server.runtime.write, 'github', {
-      records: [],
+      records: run.ok
+        ? [
+            {
+              key: 'repo:eps5000/docket',
+              kind: 'repo' as const,
+              repo: 'eps5000/docket',
+              ok: true,
+              error: null,
+              at: now,
+            },
+          ]
+        : [],
       run,
     });
   const view = () =>
@@ -154,4 +176,161 @@ it('alerts Overview and the coordinator feed when GitHub collection fails, then 
   ).toEqual([expect.objectContaining({ summary: expect.stringMatching(/gh auth login/) })]);
   ingest({ ok: true, interval_ms: 60_000 });
   expect(problem()).toBeUndefined();
+  expect(
+    sql
+      .prepare("SELECT summary FROM events WHERE type = 'github.sync_health_changed' ORDER BY seq")
+      .all(),
+  ).toEqual([
+    expect.objectContaining({ summary: expect.stringMatching(/gh auth login/) }),
+    expect.objectContaining({ summary: expect.stringMatching(/cleared/) }),
+  ]);
+});
+
+it('changes the known token when a silent source crosses the PR fact freshness boundary', async () => {
+  const ticket = (
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Implementation',
+        title: 'Freshness boundary',
+        status: 'planning',
+        outcome_md: 'Deliver a change.',
+        acceptance: ['The change is merged.'],
+        shared: 'none',
+      }),
+    ).structured.item as { id: string }
+  ).id;
+  const sql = h.server.runtime.db.sqlite;
+  const now = h.server.runtime.clock().toISOString();
+  const fourMinutesAgo = new Date(Date.parse(now) - 4 * 60_000).toISOString();
+  const sixteenMinutesLater = new Date(Date.parse(now) + 12 * 60_000).toISOString();
+  sql
+    .prepare(
+      "INSERT INTO settings (key, value, created_at, updated_at) VALUES ('github_connection', ?, ?, ?)",
+    )
+    .run(JSON.stringify({ enabled: true }), now, now);
+  sql
+    .prepare(
+      "INSERT INTO project_git (project_key, github_repo, branch_rule, created_at, updated_at) VALUES ('RCP', 'eps5000/docket', 'warn', ?, ?)",
+    )
+    .run(now, now);
+  sql
+    .prepare(
+      "INSERT INTO sync_sources (name, interval_ms, last_report_at, last_success_at, records_total, detail, created_at, updated_at) VALUES ('github', 60000, ?, ?, 1, ?, ?, ?)",
+    )
+    .run(
+      fourMinutesAgo,
+      fourMinutesAgo,
+      JSON.stringify({ repos: { 'eps5000/docket': { last_sync_at: fourMinutesAgo } } }),
+      now,
+      now,
+    );
+  sql
+    .prepare(
+      "INSERT INTO github_prs (id, repo, number, title, head_branch, state, ci, opened_at, remote_updated_at, created_at, updated_at) VALUES (?, 'eps5000/docket', 346, 'PR', 'branch', 'open', 'pending', ?, ?, ?, ?)",
+    )
+    .run('eps5000/docket#346', now, now, now, now);
+  sql
+    .prepare(
+      "INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at) VALUES (?, ?, ?, 'primary', ?, ?)",
+    )
+    .run(`eps5000/docket#346|${ticket}`, 'eps5000/docket#346', ticket, now, now);
+  expect(githubSyncTrouble(h.server.runtime.db, now, () => true)).toBeNull();
+  expect(publishGithubSyncHealth(h.server.runtime.write, now)).toBe(false);
+  expect(computeFacts(h.server.runtime.db, ticket, now).pr_open).toBe(true);
+  expect(
+    (
+      expectOk(await h.call('get_item', { id: ticket })).structured.item as {
+        workflow_state: { pr_fact_source?: string };
+      }
+    ).workflow_state.pr_fact_source,
+  ).toBe('sync');
+  const before = stateToken(h.server.runtime.db, ticket);
+  expect(githubSyncTrouble(h.server.runtime.db, sixteenMinutesLater, () => true)).not.toBeNull();
+  expect(publishGithubSyncHealth(h.server.runtime.write, sixteenMinutesLater)).toBe(true);
+  expect(stateToken(h.server.runtime.db, ticket)).not.toBe(before);
+  expect(computeFacts(h.server.runtime.db, ticket, sixteenMinutesLater).pr_open).toBe(false);
+  vi.spyOn(h.server.runtime, 'clock').mockReturnValue(new Date(sixteenMinutesLater));
+  expect(
+    (
+      expectOk(await h.call('get_item', { id: ticket, known: before })).structured
+        .workflow_state as { pr_fact_source?: string }
+    ).pr_fact_source,
+  ).toBe('unknown');
+  sql
+    .prepare(
+      "UPDATE sync_sources SET last_report_at = ?, last_success_at = ?, detail = ? WHERE name = 'github'",
+    )
+    .run(
+      sixteenMinutesLater,
+      sixteenMinutesLater,
+      JSON.stringify({ repos: { 'eps5000/docket': { last_sync_at: sixteenMinutesLater } } }),
+    );
+  expect(publishGithubSyncHealth(h.server.runtime.write, sixteenMinutesLater)).toBe(true);
+  expect(
+    sql
+      .prepare(
+        "SELECT json_extract(data, '$.failed') AS failed FROM events WHERE type = 'github.sync_health_changed' ORDER BY seq",
+      )
+      .all(),
+  ).toEqual([{ failed: 1 }, { failed: 0 }]);
+  const recoveredToken = stateToken(h.server.runtime.db, ticket);
+  sql.prepare("UPDATE sync_sources SET detail = ? WHERE name = 'github'").run(
+    JSON.stringify({
+      repos: { 'eps5000/docket': { last_sync_at: sixteenMinutesLater, error: 'network' } },
+    }),
+  );
+  expect(githubSyncTrouble(h.server.runtime.db, sixteenMinutesLater, () => true)).not.toBeNull();
+  expect(publishGithubSyncHealth(h.server.runtime.write, sixteenMinutesLater)).toBe(true);
+  expect(stateToken(h.server.runtime.db, ticket)).not.toBe(recoveredToken);
+  expect(computeFacts(h.server.runtime.db, ticket, sixteenMinutesLater).pr_open).toBe(false);
+});
+
+it('raises a Problem and feed event for an errored repository under a fresh source', () => {
+  const sql = h.server.runtime.db.sqlite;
+  const now = h.server.runtime.clock().toISOString();
+  sql
+    .prepare(
+      "INSERT INTO settings (key, value, created_at, updated_at) VALUES ('github_connection', ?, ?, ?)",
+    )
+    .run(JSON.stringify({ enabled: true }), now, now);
+  sql
+    .prepare(
+      "INSERT INTO project_git (project_key, github_repo, branch_rule, created_at, updated_at) VALUES ('RCP', 'eps5000/docket', 'warn', ?, ?)",
+    )
+    .run(now, now);
+  sql
+    .prepare(
+      "INSERT INTO sync_sources (name, interval_ms, last_report_at, last_success_at, records_total, detail, created_at, updated_at) VALUES ('github', 60000, ?, ?, 1, ?, ?, ?)",
+    )
+    .run(
+      now,
+      now,
+      JSON.stringify({ repos: { 'eps5000/docket': { last_sync_at: now, error: 'network' } } }),
+      now,
+      now,
+    );
+  const problem = () =>
+    h.server.runtime.services.views
+      .needsYou(readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()), {
+        scope: 'RCP',
+      })
+      .problems.find((row) => row.kind === 'github_sync');
+  const id = problem()?.id;
+  expect(id).toBeDefined();
+  expect(publishGithubSyncHealth(h.server.runtime.write, now)).toBe(true);
+  sql
+    .prepare("UPDATE sync_sources SET last_report_at = ? WHERE name = 'github'")
+    .run(new Date(Date.parse(now) + 60_000).toISOString());
+  expect(problem()?.id).toBe(id);
+  sql
+    .prepare(
+      "UPDATE sync_sources SET last_success_at = NULL, last_error = 'network' WHERE name = 'github'",
+    )
+    .run();
+  const neverSucceededId = problem()?.id;
+  sql
+    .prepare("UPDATE sync_sources SET last_report_at = ? WHERE name = 'github'")
+    .run(new Date(Date.parse(now) + 2 * 60_000).toISOString());
+  expect(problem()?.id).toBe(neverSucceededId);
 });
