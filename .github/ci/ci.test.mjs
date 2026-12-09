@@ -319,6 +319,26 @@ describe('shards', () => {
     );
     assert.ok(GATE_JOBS.e2e.includes('perf-browser'));
   });
+
+  it('browser install-deps jobs pin a supported runner', () => {
+    const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+    const setup = readFileSync('.github/actions/e2e-setup/action.yml', 'utf8');
+    assert.match(setup, /playwright install-deps chromium/);
+    const jobs = workflow.split(/(?=^  [a-z][a-z0-9-]*:\s*$)/m);
+    const browserJobs = jobs.filter((job) =>
+      /\.\/\.github\/actions\/e2e-setup|playwright install-deps/.test(job),
+    );
+    assert.deepEqual(
+      browserJobs.map((job) => job.match(/^  ([a-z][a-z0-9-]*):/m)?.[1]).sort(),
+      ['e2e-shard', 'e2e-system', 'perf-browser'].sort(),
+    );
+    for (const job of browserJobs) {
+      const name = job.match(/^  ([a-z][a-z0-9-]*):/m)?.[1];
+      const runner = job.match(/^\s+runs-on:\s*(\S+)/m)?.[1];
+      assert.notEqual(runner, 'ubuntu-latest', `${name} cannot use the moving runner`);
+      assert.equal(runner, 'ubuntu-24.04', `${name} must use the pinned image`);
+    }
+  });
 });
 
 describe('event classification', () => {

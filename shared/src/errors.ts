@@ -36,6 +36,7 @@ export const ERROR_CODES = [
   'readiness_unchecked',
   // DKT-258: a planning set cannot be submitted before the owner confirms outcomes.
   'clarify_incomplete',
+  'approved_document_protected',
   // DKT-247: the workflow engine owns this status move.
   'engine_owned',
   // DKT-158 (MCP_SPEC §5.4): a producer's takeover of a stale ticket claim, refused because it
@@ -82,6 +83,7 @@ export const HTTP_STATUS: Record<ErrorCode, number> = {
   ready_owner_only: 403,
   readiness_unchecked: 400,
   clarify_incomplete: 409,
+  approved_document_protected: 409,
   engine_owned: 409,
   takeover_risky: 409,
   takeover_needs_triage: 409,
