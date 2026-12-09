@@ -311,6 +311,7 @@
               "description_md",
               "outcome_md",
               "acceptance",
+              "owner_steps",
               "links",
               "checklist",
               "runs",
@@ -1079,6 +1080,42 @@
             "type": "string",
             "maxLength": 500
           }
+        },
+        "owner_steps": {
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "host_install",
+                  "release_review",
+                  "owner_decision",
+                  "epic_ready"
+                ]
+              },
+              "target": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "kind",
+              "target",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "owner_steps_reason": {
+          "type": "string",
+          "maxLength": 4000
         },
         "priority": {
           "type": "number",

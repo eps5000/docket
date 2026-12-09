@@ -40,6 +40,7 @@ import { resolveSwitches } from './workflow-switches.js';
 import { computedKnockOns, hasDeclared } from './shared-changes.js';
 import type { RegisteredTarget } from './knock-on-matching.js';
 import type { WriteContext } from './write.js';
+import { missingHostInstallSteps } from './owner-step-requirements.js';
 
 /** What the reply says when a mid-flight agent create is stored in Inbox. */
 export const MIDFLIGHT_INBOX_NOTE = 'added mid-flight: stored in Inbox for triage';
@@ -255,19 +256,30 @@ export function assertKnockOnsReady(
     return { ticket: ticket.id, check, missing: check.missing };
   });
   const blocked = checks.filter(({ missing }) => missing.length > 0);
-  if (!blocked.length) return;
-  const named = blocked.map(
-    ({ ticket, missing }) =>
-      `${ticket}: ${missing
-        .slice(0, 3)
-        .map((row) => row.required)
-        .join(', ')}`,
+  if (blocked.length) {
+    const named = blocked.map(
+      ({ ticket, missing }) =>
+        `${ticket}: ${missing
+          .slice(0, 3)
+          .map((row) => row.required)
+          .join(', ')}`,
+    );
+    throw new ToolError(
+      action === 'readiness' ? 'validation' : 'not_declared',
+      `Missing computed knock-ons block ${action === 'readiness' ? 'readiness: pass' : 'Ready'} for ${named.join('; ')}. Add those required parts to the named tickets with declare_shared_changes, then check again.`,
+      { details: { knock_on_tickets: checks } },
+    );
+  }
+  const ownerStepsMissing = tickets.flatMap((ticket) =>
+    missingHostInstallSteps(db, ticket).map((target) => ({ ticket: ticket.id, target })),
   );
-  throw new ToolError(
-    action === 'readiness' ? 'validation' : 'not_declared',
-    `Missing computed knock-ons block ${action === 'readiness' ? 'readiness: pass' : 'Ready'} for ${named.join('; ')}. Add those required parts to the named tickets with declare_shared_changes, then check again.`,
-    { details: { knock_on_tickets: checks } },
-  );
+  if (ownerStepsMissing.length) {
+    throw new ToolError(
+      action === 'readiness' ? 'validation' : 'not_declared',
+      `Missing owner step for ${ownerStepsMissing.map(({ ticket, target }) => `${ticket}: ${target}`).join('; ')}. Declare each host-install owner step with update_item owner_steps, then check again.`,
+      { details: { owner_steps_missing: ownerStepsMissing } },
+    );
+  }
 }
 
 export function assertEpicTicketKnockOnsReady(

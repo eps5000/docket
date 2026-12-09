@@ -21,6 +21,7 @@ import { branchInput, changedFilesInput, sharedPartKey } from './shared-changes.
 import {
   itemSummarySchema,
   itemTypeInputSchema,
+  ownerStepKindSchema,
   prioritySchema,
   satisfiedWhenSchema,
   statusSchema,
@@ -36,6 +37,11 @@ export const labelNameSchema = z
 const acceptance = z.array(text(TEXT_LIMITS.step));
 const labels = z.array(labelNameSchema);
 const expectedVersion = z.number().int().min(0);
+const ownerStepInput = z.strictObject({
+  kind: ownerStepKindSchema,
+  target: text(200),
+  text: text(TEXT_LIMITS.step),
+});
 
 // ---- Splitting a ticket (decision 48; MCP_SPEC §5.3) ----
 
@@ -124,6 +130,10 @@ export const updateItemInput = mutationInput({
   description_md: longText(TEXT_LIMITS.markdown).optional(),
   outcome_md: longText(TEXT_LIMITS.markdown).optional(),
   acceptance: acceptance.optional(),
+  /** DKT-206: explicit future owner work; current source-backed steps are derived on reads. */
+  owner_steps: z.array(ownerStepInput).max(12).optional(),
+  /** Required for an append after Planning; earlier steps are protected. */
+  owner_steps_reason: text(TEXT_LIMITS.note).optional(),
   priority: prioritySchema.optional(),
   /** `null` clears it. */
   epic: itemId.nullable().optional(),

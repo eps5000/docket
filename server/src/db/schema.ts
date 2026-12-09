@@ -281,6 +281,8 @@ export const items = sqliteTable(
     title: text('title').notNull(),
     description_md: text('description_md').notNull().default(''),
     outcome_md: text('outcome_md').notNull().default(''),
+    /** DKT-206: explicit future owner steps; derived steps stay in their source records. */
+    owner_steps: text('owner_steps', { mode: 'json' }),
     status: text('status', { enum: STATUSES }).notNull(),
     /** DKT-328: pre-Ready Bugs and new Bugs require regression evidence; older in-flight Bugs are grandfathered. */
     regression_gate: integer('regression_gate', { mode: 'boolean' }).notNull().default(false),
