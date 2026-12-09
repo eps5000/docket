@@ -14,6 +14,9 @@ import { orcaExecutable } from './docket-sync/sources/orca-presence.mjs';
 const RUN = /^run_[A-Za-z0-9_-]{1,96}$/;
 const DISPATCH = /^ctx_[A-Za-z0-9_-]{1,96}$/;
 const RETENTION_MS = 2 * 60_000;
+// The orca-audit source returns at most 160 targets and marks larger reads
+// incomplete. An incomplete read cannot prove an exact run is unique.
+const ORCA_AUDIT_TARGET_LIMIT = 160;
 
 const time = (value) => {
   if (typeof value !== 'string') return NaN;
@@ -73,7 +76,11 @@ export function decide(target, worker, now = Date.now()) {
 
 function targetFrom(source, run, runId, dispatchId) {
   const configured = source?.settings?.targets;
-  if (!Array.isArray(configured) || configured.length > 80 || source?.settings?.more !== false)
+  if (
+    !Array.isArray(configured) ||
+    configured.length > ORCA_AUDIT_TARGET_LIMIT ||
+    source?.settings?.more !== false
+  )
     return null;
   const matches = configured.filter((row) => row.run_id === runId);
   if (
@@ -118,7 +125,7 @@ async function readTarget(ports, runId, dispatchId) {
   }
   if (
     !Array.isArray(source?.settings?.targets) ||
-    source.settings.targets.length > 80 ||
+    source.settings.targets.length > ORCA_AUDIT_TARGET_LIMIT ||
     source.settings.more !== false ||
     source.settings.targets.filter((row) => row.run_id === runId).length !== 1 ||
     source.settings.targets.find((row) => row.run_id === runId)?.dispatch_id !== dispatchId

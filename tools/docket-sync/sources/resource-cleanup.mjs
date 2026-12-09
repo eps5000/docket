@@ -21,6 +21,8 @@ export const intervalMs = 3 * 60_000;
 export const batchSize = 10;
 export const independent = true;
 export const enabled = (settings) => settings?.enabled === true;
+const ORCA_COMMAND_TIMEOUT_MS = 15_000;
+const WORKER_INVENTORY_PAGE_LIMIT = 50;
 const RUN = /^run_[A-Za-z0-9_-]{1,96}$/;
 const DISPATCH = /^ctx_[A-Za-z0-9_-]{1,96}$/;
 const SHA = /^[0-9a-f]{40}$/i;
@@ -320,7 +322,7 @@ function run(exe, args, { cwd, env, signal, allowFailure = false } = {}) {
         signal,
         shell: false,
         windowsHide: true,
-        timeout: 15_000,
+        timeout: ORCA_COMMAND_TIMEOUT_MS,
         maxBuffer: 1024 * 1024,
       },
       (error, stdout) => (error && !allowFailure ? reject(error) : resolve(stdout)),
@@ -354,7 +356,7 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
       const rows = [];
       const cursors = new Set();
       let cursor;
-      for (let page = 0; page < 50; page += 1) {
+      for (let page = 0; page < WORKER_INVENTORY_PAGE_LIMIT; page += 1) {
         const result = await orca([
           'orchestration',
           'worker-list',
@@ -1327,7 +1329,24 @@ export async function collect({ settings, state, log, signal, docket }, options 
   ];
   const offset = (state?.offset ?? 0) % Math.max(1, targets.length);
   const chosen = [...targets.slice(offset), ...targets.slice(0, offset)].slice(0, 10);
+  const makePorts = options.makePorts ?? ((portSignal) => hostPorts(orcaExecutable(), portSignal));
   let workerInventory;
+  if (
+    !options.ports &&
+    chosen.some(({ registered, target }) => !registered && !target.dispatch_id)
+  ) {
+    // A complete inventory can take many pages. Bound the pass by the page cap
+    // and per-command timeout, then start each target's 20 s clock afterward.
+    const inventorySignal = AbortSignal.any(
+      [signal, AbortSignal.timeout(WORKER_INVENTORY_PAGE_LIMIT * ORCA_COMMAND_TIMEOUT_MS)].filter(
+        Boolean,
+      ),
+    );
+    workerInventory = makePorts(inventorySignal)
+      .workers()
+      .catch(() => null);
+    await workerInventory;
+  }
   const records = [];
   for (const { registered: isRegistered, target } of chosen) {
     if (signal?.aborted) break;
@@ -1348,7 +1367,7 @@ export async function collect({ settings, state, log, signal, docket }, options 
         )
       )
         continue;
-      const ports = options.ports ?? hostPorts(orcaExecutable(), targetSignal);
+      const ports = options.ports ?? makePorts(targetSignal);
       const result =
         target.state === 'unknown' && target.custody === 'held'
           ? await settleHeld(target, ports, root, docket, targetSignal, options)
@@ -1373,7 +1392,7 @@ export async function collect({ settings, state, log, signal, docket }, options 
     } else {
       // A path match never grants cleanup authority. A complete fresh absence
       // read may only clear the historical close gate; it cannot mutate a host.
-      const originalPorts = options.ports ?? hostPorts(orcaExecutable(), targetSignal);
+      const originalPorts = options.ports ?? makePorts(targetSignal);
       const ports = {
         ...originalPorts,
         workers: () => (workerInventory ??= originalPorts.workers()),

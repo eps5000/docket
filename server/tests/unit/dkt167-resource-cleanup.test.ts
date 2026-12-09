@@ -736,6 +736,57 @@ function fixture() {
 }
 
 describe('finished resource cleanup', () => {
+  it('uses one independent 40-page inventory for absent legacy targets after 20 seconds', async () => {
+    const f = fixture();
+    f.setRemoved();
+    const targets = [
+      { ...f.target, dispatch_id: undefined, repo_path: '' },
+      { ...f.target, run_id: 'run_other_legacy', dispatch_id: undefined, repo_path: '' },
+    ];
+    const execute = vi.fn(async (_exe: string, args: string[]) => {
+      await new Promise((resolve) => setTimeout(resolve, 525));
+      const cursor = args.indexOf('--cursor');
+      const page = cursor < 0 ? 0 : Number(args[cursor + 1]);
+      return JSON.stringify({
+        ok: true,
+        result: {
+          workers: Array.from({ length: 100 }, (_, index) => ({
+            dispatchId: `ctx_inventory_${page}_${index}`,
+            workspace: `repo::${f.root}/unrelated_${page}_${index}`,
+          })),
+          scope: { source: 'all' },
+          warnings:
+            page < 39
+              ? 'Showing 100 of 4000 Dispatches, newest first; more are on later pages. Follow page.nextCursor with --cursor.'
+              : [],
+          nextCursor: page < 39 ? String(page + 1) : null,
+        },
+      });
+    });
+    const result = await collect(
+      {
+        settings: { targets },
+        state: {},
+        signal: new AbortController().signal,
+        docket: { hostList: async () => ({ rows: [] }) },
+      },
+      {
+        root: f.root,
+        makePorts: (signal: AbortSignal) => ({
+          ...f.ports,
+          current: async (target: (typeof targets)[number]) => target,
+          workers: hostPorts('orca', signal, execute, 'git').workers,
+        }),
+      },
+    );
+    expect(execute).toHaveBeenCalledTimes(40);
+    expect(result.records).toHaveLength(2);
+    expect(result.records.map((record: { state: string }) => record.state)).toEqual([
+      'clean',
+      'clean',
+    ]);
+  }, 35_000);
+
   it('records absence for a settled recorded dispatch without host mutation', async () => {
     const f = fixture();
     rmSync(f.target.path, { recursive: true });
