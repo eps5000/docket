@@ -320,8 +320,8 @@ describe('DKT-247 read-only workflow engine', () => {
     const state = evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString(), {
       config: h.server.runtime.config,
     });
-    expect(state.definition).toEqual({ id: 'docket-default', version: 8 });
-    expect(state.token).toMatch(new RegExp(`^ws1\\.8\\.${id}\\.\\d+$`));
+    expect(state.definition).toEqual({ id: 'docket-default', version: 9 });
+    expect(state.token).toMatch(new RegExp(`^ws1\\.9\\.${id}\\.\\d+$`));
     expect(state.substatus).toBe('idea');
   });
 

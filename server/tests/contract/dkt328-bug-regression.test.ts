@@ -158,7 +158,7 @@ describe('DKT-328 Bug regression gate', () => {
     const check = db().prepare('SELECT id FROM agent_checks WHERE item_id = ?').get(id) as {
       id: string;
     };
-    expectOk(
+    expectToolError(
       await h.call('update_check', {
         id,
         check_id: check.id,
@@ -166,6 +166,7 @@ describe('DKT-328 Bug regression gate', () => {
         evidence: 'RED 1234567; GREEN 1234567',
         run_id,
       }),
+      'validation',
     );
     expectToolError(await h.call('set_status', { id, status: 'done', run_id }), 'validation');
     expect(status(id)).toBe('progress');

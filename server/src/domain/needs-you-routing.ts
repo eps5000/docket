@@ -23,7 +23,6 @@ export const HANDLED_ROW_EXTRAS = [
   'overlap',
   'undeclared_hold',
   'resolution',
-  'decision',
   'self_readied',
   'planning',
   'agent_file',
@@ -335,6 +334,19 @@ function governanceChoice(value: string): { change: string; effect: string } | n
   const change = value.match(/^Rule change:\s*(.+)$/im)?.[1]?.trim();
   const effect = value.match(/^Effect:\s*(.+)$/im)?.[1]?.trim();
   return change && effect ? { change, effect } : null;
+}
+
+/** Explicit project-rule proposals are owner asks; ordinary records are not. */
+function governanceProposals(db: Db): { id: string; project_key: string; decision_md: string }[] {
+  return db.sqlite
+    .prepare(
+      `SELECT d.id, d.project_key, d.decision_md FROM decision_records d
+       JOIN projects p ON p.key = d.project_key
+       WHERE d.scope_kind = 'project' AND d.authority = 'agent' AND d.status = 'active'
+         AND d.confirmed_at IS NULL AND d.acknowledged_at IS NULL
+         AND d.provenance IS NOT 'relayed' AND p.deleted_at IS NULL`,
+    )
+    .all() as { id: string; project_key: string; decision_md: string }[];
 }
 
 /** Stable entity keys keep several cards about one ticket, resource or install
@@ -871,58 +883,20 @@ export function routeNeedsYou(
       row.created_at,
     );
   }
-  for (const row of view.project_decisions ?? []) {
-    const rule =
-      row.scope.kind === 'project' &&
-      row.authority === 'agent' &&
-      row.provenance !== 'relayed' &&
-      !row.confirmed_at
-        ? governanceChoice(row.decision_md)
-        : null;
-    if (rule) {
+  // Focused ticket routing does not import global project-rule proposals.
+  if (!focus)
+    for (const row of governanceProposals(db)) {
+      const rule = governanceChoice(row.decision_md);
+      if (!rule) continue;
       addOwner({
-        id: `rule:${row.project}:${row.id}`,
+        id: `rule:${row.project_key}:${row.id}`,
         kind: 'governance',
         reason: `Unconfirmed project-wide rule ${row.id}`,
-        action_text: `Approve ${row.project} rule ${rule.change} (effect: ${rule.effect}), or send it back.`,
+        action_text: `Approve ${row.project_key} rule ${rule.change} (effect: ${rule.effect}), or send it back.`,
         sources: [row.id],
-        target: `/projects/${encodeURIComponent(row.project)}/decisions`,
+        target: `/projects/${encodeURIComponent(row.project_key)}/decisions`,
         item_id: null,
       });
-      continue;
-    }
-    addHandled(
-      {
-        id: `decision:${row.id}`,
-        kind: 'decision',
-        reason: row.title,
-        resolver: row.provenance === 'relayed' ? 'docket' : 'producer',
-        next_step:
-          row.provenance === 'relayed'
-            ? 'Keep the relayed decision in history; no new owner choice.'
-            : 'Document a concrete rule change and effect if owner confirmation is needed.',
-        target: `/projects/${encodeURIComponent(row.project)}/decisions`,
-        item_id: null,
-        escalated: false,
-      },
-      row.provenance === 'relayed' ? undefined : row.created_at,
-    );
-  }
-  for (const group of view.project_decision_groups ?? [])
-    for (const row of group.decisions) {
-      addHandled(
-        {
-          id: `decision:${row.id}`,
-          kind: 'decision',
-          reason: row.title,
-          resolver: 'docket',
-          next_step: 'Keep the older decision in history; no new owner choice.',
-          target: `/projects/${encodeURIComponent(group.project)}/decisions`,
-          item_id: null,
-          escalated: false,
-        },
-        undefined,
-      );
     }
   for (const row of view.self_readied ?? []) {
     addHandled(

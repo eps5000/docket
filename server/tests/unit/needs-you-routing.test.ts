@@ -83,7 +83,7 @@ const question = (item_id = 'DKT-2'): Extract<ForYouRow, { kind: 'question' }> =
 });
 
 describe('DKT-181 computed owner routing', () => {
-  it('keeps relayed history and generic agent decisions out of owner rows', () => {
+  it('routes a concrete project rule proposal but no ordinary or relayed decision', () => {
     const decision = {
       id: 'dcn_generic',
       project: 'GF',
@@ -107,8 +107,32 @@ describe('DKT-181 computed owner routing', () => {
         },
       ] as unknown as NonNullable<NeedsYouResponse['project_decisions']>,
     };
-    const routed = routeNeedsYou(view, db, 'all', NOW);
-    expect(routed.owner_actions?.map((row) => row.sources[0])).toEqual(['dcn_rule']);
+    const governanceDb = {
+      sqlite: {
+        prepare: (sql: string) => ({
+          all: () =>
+            sql.includes('FROM decision_records d')
+              ? [
+                  {
+                    id: 'dcn_rule',
+                    project_key: 'GF',
+                    decision_md: 'Rule change: use CSV\nEffect: imports use one format',
+                  },
+                ]
+              : [],
+        }),
+      },
+    } as unknown as Db;
+    const routed = routeNeedsYou(view, governanceDb, 'all', NOW);
+    expect(routed.owner_actions).toEqual([
+      expect.objectContaining({
+        kind: 'governance',
+        id: 'rule:GF:dcn_rule',
+        action_text: 'Approve GF rule use CSV (effect: imports use one format), or send it back.',
+        sources: ['dcn_rule'],
+      }),
+    ]);
+    expect(routed.handled_by_others).toEqual([]);
   });
   it('shows a GF confirm-outcomes form in an RCP scoped page and digest', () => {
     const d = startDomain();
@@ -157,7 +181,7 @@ describe('DKT-181 computed owner routing', () => {
         page.for_you_now.some((r) => r.kind === 'question' && r.question_id === asked.question_id),
       ).toBe(true);
       expect(owner.some((r) => r.sources.includes(asked.question_id!))).toBe(true);
-      expect(page.project_decisions?.some((r) => r.id === decision.id)).toBe(true);
+      expect(page.project_decisions ?? []).toEqual([]);
       expect(owner.some((r) => r.sources.includes(decision.id))).toBe(false);
       const digest = d.services.digest.get(d.read(actor), { project: 'RCP' });
       expect(digest.owner.rows.some((r) => r.item_id === epic.id)).toBe(true);

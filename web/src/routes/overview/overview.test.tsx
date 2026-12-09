@@ -442,12 +442,6 @@ describe('every owner action still works from Overview', () => {
       /\/api\/resolutions\/prs_1\/decide$/,
     ],
     [
-      'project decision group: Acknowledge all',
-      '.needs-you',
-      'Acknowledge all',
-      /\/api\/decisions\/acknowledge$/,
-    ],
-    [
       'problem: Acknowledge',
       '[data-group="owner-problems"]',
       'Acknowledge',
@@ -475,14 +469,11 @@ describe('every owner action still works from Overview', () => {
     await waitFor(() => expect(sent.some((c) => request.test(c.path))).toBe(true));
   });
 
-  it('a project decision card: Confirm, Withdraw and Acknowledge are there', async () => {
+  it('does not render recorded decisions from a legacy Needs You response', async () => {
     renderAt();
     const needsYou = await section();
-    const decision = needsYou.querySelector('[data-project-decision-card="dcn_1"]');
-    const buttons = within(decision as HTMLElement);
-    for (const name of ['Confirm', 'Withdraw…', 'Acknowledge']) {
-      expect(buttons.getByRole('button', { name })).toBeTruthy();
-    }
+    expect(needsYou.querySelector('[data-project-decision-card]')).toBeNull();
+    expect(needsYou.querySelector('[data-project-decision-group]')).toBeNull();
   });
 
   it('a packet opens its review, and a question takes an answer inline', async () => {
@@ -855,7 +846,7 @@ describe('the badge', () => {
     renderAt();
     await section();
     const n = needsYouCount(needs);
-    expect(n).toBe(10);
+    expect(n).toBe(8);
     const parts = ownerActionParts(needs);
     expect(parts.reviews + parts.questions + parts.decisions + parts.problems).toBe(n);
     await waitFor(() => expect(nav().querySelector('.badge')?.textContent).toContain(String(n)));
@@ -1238,7 +1229,7 @@ describe('text equivalents', () => {
 });
 
 describe('computed owner actions', () => {
-  it('keeps cross-project decisions visible and links to other owner items from a scoped view', async () => {
+  it('links to other owner items from a scoped view without rendering recorded decisions', async () => {
     sessionStorage.setItem(STORAGE_KEYS.scope, 'RCP');
     needs = quiet({
       owner_actions: [
@@ -1256,7 +1247,7 @@ describe('computed owner actions', () => {
     });
     renderAt();
     expect(await screen.findByText(/1 owner item in other projects/)).toBeTruthy();
-    expect(screen.getByText(/New project-wide decision by claude/)).toBeTruthy();
+    expect(screen.queryByText(/New project-wide decision by claude/)).toBeNull();
   });
   it('shows the engine substatus and next owner in compact owner rows', async () => {
     needs = quiet({

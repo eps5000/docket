@@ -333,6 +333,7 @@ export function pageTicketFacts(
     facts.pr_open = prState === 'open';
     facts.pr_merged = prState === 'merged';
     facts.reached_review_env = pageReviewEnv(row.project_key) === 'merge' && facts.pr_merged;
+    facts.bug_regression_incomplete = !regressionDone;
     facts.agent_checks_evidenced =
       (!!row.checks_evidenced ||
         (row.type === 'Bug' &&
@@ -554,6 +555,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.pr_open = prState === 'open';
     facts.pr_merged = prState === 'merged';
     facts.reached_review_env = reviewEnvFor(db, item.project_key) === 'merge' && facts.pr_merged;
+    facts.bug_regression_incomplete = !regression.done;
     facts.agent_checks_evidenced =
       !!db.sqlite
         .prepare(

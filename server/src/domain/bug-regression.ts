@@ -7,6 +7,33 @@ const TEST = /^Regression test: (\S.+|\S)$/i;
 const EVIDENCE = /^RED ([0-9a-f]{7,40}); GREEN ([0-9a-f]{7,40})$/i;
 const GAP = /^no automated test: (\S.+|\S); process fix: (\S.+|\S)$/i;
 
+export function validRegressionEvidence(evidence: string | null | undefined): boolean {
+  const commits = EVIDENCE.exec(evidence?.trim() ?? '');
+  return !!commits && commits[1]!.toLowerCase() !== commits[2]!.toLowerCase();
+}
+
+export function regressionGateOf(db: Db, id: string): boolean {
+  const row = db.sqlite.prepare('SELECT regression_gate FROM items WHERE id = ?').get(id) as
+    { regression_gate: number } | undefined;
+  return !!row?.regression_gate;
+}
+
+export function assertRegressionCheckEvidence(
+  type: string,
+  regressionGate: boolean,
+  text: string,
+  state: RegressionCheck['state'],
+  evidence: string | null | undefined,
+): void {
+  if (type !== 'Bug' || !regressionGate || !TEST.test(text.trim()) || state !== 'pass') return;
+  if (validRegressionEvidence(evidence)) return;
+  throw new ToolError(
+    'validation',
+    'Replace this Bug regression check evidence with RED <sha>; GREEN <sha> using distinct 7–40 character commit SHAs, for example RED 1234567; GREEN 89abcde.',
+    { details: { fields: { evidence: 'Use RED <sha>; GREEN <sha> with distinct commit SHAs.' } } },
+  );
+}
+
 export interface RegressionCheck {
   text: string;
   state: 'todo' | 'pass' | 'fail' | 'skipped';
@@ -29,8 +56,7 @@ export function regressionComplete(
   if (acceptedNoTestGap(gaps)) return true;
   return checks.some((check) => {
     if (!TEST.test(check.text.trim()) || !check.declared || check.state !== 'pass') return false;
-    const commits = EVIDENCE.exec(check.evidence?.trim() ?? '');
-    return !!commits && commits[1]!.toLowerCase() !== commits[2]!.toLowerCase();
+    return validRegressionEvidence(check.evidence);
   });
 }
 
