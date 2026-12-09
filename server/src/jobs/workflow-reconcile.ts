@@ -66,6 +66,9 @@ export function startWorkflowReconciler(
   runtime: Runtime,
   opts: { batchSize?: number; tickMs?: number; rescanMs?: number } = {},
 ): { stop(): void } {
+  // The sample dataset is a frozen acceptance fixture with intentionally
+  // historical statuses. Keep its narrated states stable for UI tests and demos.
+  if (runtime.config.seed === 'sample') return { stop: () => {} };
   let after = '';
   let reason: 'startup' | 'periodic' = 'startup';
   let nextCycleAt = 0;

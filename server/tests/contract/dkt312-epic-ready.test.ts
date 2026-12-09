@@ -375,6 +375,27 @@ describe('DKT-312 epic Ready boundary', () => {
     expect(logs).toContain(`Workflow reconciliation skipped ${rows[0]!.id}: unexpected_error.`);
   });
 
+  it('DKT-291 preserves the frozen sample seed while its server runs', async () => {
+    const { epic, ticket } = await confirmedPlanning('legacy Release already Ready (GF-230)');
+    putHistoricalClaimBeforeApproval(epic, ticket);
+    const db = h.server.runtime.db.sqlite;
+    db.prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
+    const runtime = {
+      ...h.server.runtime,
+      config: { ...h.server.runtime.config, seed: 'sample' as const },
+    };
+    vi.useFakeTimers();
+    const worker = startWorkflowReconciler(runtime, { batchSize: 25, tickMs: 1000 });
+    try {
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(db.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
+        status: 'progress',
+      });
+    } finally {
+      worker.stop();
+    }
+  });
+
   it('DKT-291 starts a bounded cycle, advances its cursor, then rescans after five minutes', async () => {
     const { epic, ticket } = await confirmedPlanning('legacy Release already Ready (GF-230)');
     putHistoricalClaimBeforeApproval(epic, ticket);
