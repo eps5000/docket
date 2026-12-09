@@ -650,7 +650,8 @@ describe('ingest', () => {
     start();
     const { changes } = d.server.runtime;
     const cursor = d.row<{ seq: number }>('SELECT max(seq) AS seq FROM events').seq;
-    ingest([pr(16)]);
+    const at = d.clock.now().toISOString();
+    ingest([pr(16), { key: `repo:${REPO}`, kind: 'repo', repo: REPO, ok: true, error: null, at }]);
     expect((await changes.wait({ cursor, timeoutMs: 1 })).status).toBe('timeout');
     expect((await changes.wait({ cursor, timeoutMs: 1, types: ['sync.ingested'] })).status).toBe(
       'changed',

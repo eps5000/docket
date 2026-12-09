@@ -90,6 +90,7 @@ function ingestMerged(other: ContractHarness, ticket: string, number: number) {
   const at = h.server.runtime.clock().toISOString();
   return other.server.runtime.services.sync.ingest(other.server.runtime.write, 'github', {
     records: [
+      { key: 'repo:example/repo', kind: 'repo', repo: 'example/repo', ok: true, error: null, at },
       {
         key: `example/repo#${number}`,
         kind: 'pr',
@@ -228,6 +229,14 @@ describe('DKT-266 Build transaction races', () => {
         Promise.resolve().then(() =>
           other.server.runtime.services.sync.ingest(other.server.runtime.write, 'github', {
             records: [
+              {
+                key: 'repo:example/repo',
+                kind: 'repo',
+                repo: 'example/repo',
+                ok: true,
+                error: null,
+                at,
+              },
               {
                 key: 'example/repo#269',
                 kind: 'pr',

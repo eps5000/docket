@@ -88,7 +88,7 @@ export function knownDelta(
 } {
   const db = workflowPageDb(r.db);
   const ids = [...new Set([id, ...state.ids])];
-  const snapshots = pageTicketFacts(r.db, ids);
+  const snapshots = pageTicketFacts(r.db, ids, true, undefined, r.now);
   const seqs = stateSeqs(r.db, ids);
   const definition = definitionFor(db, requireItem(db, id).project_key);
   const owner_cache = new Map<string, WorkflowState['next_owner']>();

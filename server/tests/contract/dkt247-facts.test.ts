@@ -27,6 +27,29 @@ const create = async (type: 'Epic' | 'Implementation') =>
 const sql = () => h.server.runtime.db.sqlite;
 const now = () => h.server.runtime.clock().toISOString();
 const facts = (id: string) => computeFacts(h.server.runtime.db, id, now());
+const freshGithub = () => {
+  sql()
+    .prepare(
+      "INSERT INTO settings (key, value, created_at, updated_at) VALUES ('github_connection', ?, ?, ?)",
+    )
+    .run(JSON.stringify({ enabled: true }), now(), now());
+  sql()
+    .prepare(
+      "INSERT INTO project_git (project_key, github_repo, branch_rule, created_at, updated_at) VALUES ('RCP', 'eps5000/docket', 'warn', ?, ?)",
+    )
+    .run(now(), now());
+  sql()
+    .prepare(
+      "INSERT INTO sync_sources (name, interval_ms, last_report_at, last_success_at, records_total, detail, created_at, updated_at) VALUES ('github', 60000, ?, ?, 1, ?, ?, ?)",
+    )
+    .run(
+      now(),
+      now(),
+      JSON.stringify({ repos: { 'eps5000/docket': { last_sync_at: now() } } }),
+      now(),
+      now(),
+    );
+};
 const legacyEpic = (id: string) =>
   sql().prepare('INSERT INTO planning_approval_legacy_epics (epic_id) VALUES (?)').run(id);
 const flips = (before: ReturnType<typeof facts>, after: ReturnType<typeof facts>) =>
@@ -341,6 +364,7 @@ describe('DKT-247 workflow facts', () => {
   });
 
   it('flips pr_open from a synced GitHub primary link', async () => {
+    freshGithub();
     const ticket = await create('Implementation');
     const before = facts(ticket);
     sql()
@@ -359,6 +383,7 @@ describe('DKT-247 workflow facts', () => {
   });
 
   it('flips pr_merged when a synced closed PR becomes merged', async () => {
+    freshGithub();
     const ticket = await create('Implementation');
     sql()
       .prepare(
@@ -420,7 +445,7 @@ describe('DKT-247 workflow facts', () => {
     );
     for (const observed of [
       facts(ticket),
-      pageTicketFacts(h.server.runtime.db, [ticket]).get(ticket)!.facts,
+      pageTicketFacts(h.server.runtime.db, [ticket], true, undefined, now()).get(ticket)!.facts,
     ]) {
       expect(observed.pr_open).toBe(false);
       expect(observed.pr_merged).toBe(false);
@@ -428,6 +453,7 @@ describe('DKT-247 workflow facts', () => {
   });
 
   it('prefers a synced GitHub PR over a conflicting reported PR', async () => {
+    freshGithub();
     const ticket = await create('Implementation');
     sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(ticket);
     const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'fact-builder' }))
@@ -453,7 +479,7 @@ describe('DKT-247 workflow facts', () => {
       .run(`eps5000/docket#902|${ticket}`, 'eps5000/docket#902', ticket, now(), now());
     for (const observed of [
       facts(ticket),
-      pageTicketFacts(h.server.runtime.db, [ticket]).get(ticket)!.facts,
+      pageTicketFacts(h.server.runtime.db, [ticket], true, undefined, now()).get(ticket)!.facts,
     ]) {
       expect(observed.pr_open).toBe(true);
       expect(observed.pr_merged).toBe(false);

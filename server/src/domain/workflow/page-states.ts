@@ -26,7 +26,7 @@ export function pageWorkflowStates(
   if (!existing.length) return states;
   const pageDb = workflowPageDb(db);
   primePlanningApprovalPage(pageDb, existing);
-  const snapshots = pageTicketFacts(db, existing);
+  const snapshots = pageTicketFacts(db, existing, true, undefined, now);
   const seqs = stateSeqs(db, existing);
   const definitions = new Map<string, ReturnType<typeof definitionFor>>();
   const ownerCache = new Map<string, WorkflowState['next_owner']>();

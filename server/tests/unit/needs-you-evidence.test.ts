@@ -404,16 +404,21 @@ describe('DKT-181 evidence-gated owner actions', () => {
     const governanceDb = {
       sqlite: {
         prepare: (sql: string) => ({
-          all: () =>
-            sql.includes('FROM decision_records d')
+          all: (_project?: string, cursor?: number) => {
+            if (sql.includes('FROM projects')) return [{ key: 'DKT' }];
+            return cursor === 0
               ? [
                   {
+                    cursor: 1,
                     id: decision.id,
                     project_key: decision.project,
                     decision_md: decision.decision_md,
+                    building_ticket_id: null,
+                    build_kind: null,
                   },
                 ]
-              : [],
+              : [];
+          },
         }),
       },
     } as unknown as Db;

@@ -52,6 +52,8 @@ export interface WorkflowState {
   next_owner: NextOwner | null;
   next_action: string | null;
   blocking: FactName[];
+  /** The evidence currently determining this ticket's PR facts. */
+  pr_fact_source?: 'sync' | 'reported' | 'unknown';
   flags: {
     owner_waits: number;
     problems: number;

@@ -12,7 +12,7 @@ import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { activeLead, BlockIndex, requireItem } from '../model.js';
 import { definitionFor } from './definition-for.js';
-import { computeFacts, type FactSet, type TicketFactSnapshot } from './facts.js';
+import { computeFacts, type FactSet, type PrFactSource, type TicketFactSnapshot } from './facts.js';
 import { planningOwnerWaits } from './planning-approval.js';
 import { stateSeqs, tokenFor } from './token.js';
 
@@ -161,7 +161,10 @@ export function evaluate(
 ): WorkflowState {
   const item = opts.snapshot?.item ?? requireItem(db, itemId);
   const definition = opts.definition ?? definitionFor(db, item.project_key);
-  const facts = opts.snapshot?.facts ?? computeFacts(db, itemId, now, { config: opts.config });
+  const prSource: { value: PrFactSource } = { value: 'unknown' };
+  const facts =
+    opts.snapshot?.facts ??
+    computeFacts(db, itemId, now, { config: opts.config, pr_source: prSource });
   const question_waits =
     opts.snapshot?.owner_waits ??
     (
@@ -242,6 +245,8 @@ export function evaluate(
     });
   }
   state.flags.problems = opts.snapshot?.problems ?? (facts.promote_failed ? 1 : 0);
+  if (item.type !== 'Epic' && item.type !== 'Release')
+    state.pr_fact_source = opts.snapshot?.pr_fact_source ?? prSource.value;
   return state;
 }
 

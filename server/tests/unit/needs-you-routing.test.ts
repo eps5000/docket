@@ -110,16 +110,21 @@ describe('DKT-181 computed owner routing', () => {
     const governanceDb = {
       sqlite: {
         prepare: (sql: string) => ({
-          all: () =>
-            sql.includes('FROM decision_records d')
+          all: (_project?: string, cursor?: number) => {
+            if (sql.includes('FROM projects')) return [{ key: 'GF' }];
+            return cursor === 0
               ? [
                   {
+                    cursor: 1,
                     id: 'dcn_rule',
                     project_key: 'GF',
                     decision_md: 'Rule change: use CSV\nEffect: imports use one format',
+                    building_ticket_id: null,
+                    build_kind: null,
                   },
                 ]
-              : [],
+              : [];
+          },
         }),
       },
     } as unknown as Db;
