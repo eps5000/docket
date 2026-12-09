@@ -42,9 +42,9 @@ export const toasts = {
     return toastList;
   },
   /** Show a toast; returns its id. At most 3 stay on screen. */
-  show(message: string, opts: { onUndo?: () => void } = {}): number {
+  show(message: string, opts: { onUndo?: () => void; tone?: 'error' } = {}): number {
     const id = nextId++;
-    const toast: ToastData = opts.onUndo ? { id, message, onUndo: opts.onUndo } : { id, message };
+    const toast: ToastData = { id, message, ...opts };
     toastList = [...toastList, toast].slice(-3);
     emit();
     return id;
@@ -67,8 +67,8 @@ export function useToasts(): readonly ToastData[] {
 }
 
 /** An info toast (3.2 s). */
-export function showToast(message: string): number {
-  return toasts.show(message);
+export function showToast(message: string, opts: { tone?: 'error' } = {}): number {
+  return toasts.show(message, opts);
 }
 
 // ---- Copy (UI_SPEC §7) ----

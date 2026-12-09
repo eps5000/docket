@@ -77,6 +77,24 @@ describe('Work conditional reads', () => {
   });
 });
 
+it('blocks a stale web bundle from sending an owner mutation after bootstrap detects an update', async () => {
+  vi.stubEnv('VITE_DOCKET_VERSION', 'old-build');
+  try {
+    const { fetch, sent } = fakeFetch(200, { server_version: 'new-build' });
+    const client = createApiClient({ fetch, cookies: () => COOKIES });
+    await client['bootstrap.get']({});
+    await expect(
+      client['items.answer']({
+        params: { id: 'RCP-17' },
+        body: { question_id: 'q_1', option: 'Approve one apply' },
+      }),
+    ).rejects.toThrow('reload this page before making changes');
+    expect(sent).toHaveLength(1);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 describe('CSRF', () => {
   it('reads the docket_csrf cookie', () => {
     expect(csrfToken(COOKIES)).toBe('abc123-_x');
