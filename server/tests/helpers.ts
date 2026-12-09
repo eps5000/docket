@@ -216,6 +216,8 @@ export function before0032<T>(row: T): T {
   delete rest.status_pin_by;
   // DKT-328 (0059): the gate is absent from these historical item fixtures.
   delete rest.regression_gate;
+  // DKT-206 (0060): future owner steps are absent from historical item fixtures.
+  delete rest.owner_steps;
   const info =
     typeof type_info === 'string'
       ? (JSON.parse(type_info) as { inferred?: boolean; original?: string })
