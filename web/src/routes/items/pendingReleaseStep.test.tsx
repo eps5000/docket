@@ -98,6 +98,7 @@ it('GF-539 shape shows pending Production smoke on item and Work', () => {
   );
 
   expect(screen.getByText(/4\/4 passed/)).toBeTruthy();
+  expect(screen.getByText(/1 release step pending/)).toBeTruthy();
   expect(screen.getAllByText(/Waiting for: Production smoke/)).toHaveLength(2);
   expect(screen.getAllByText(/merged commit and deployed version/)).toHaveLength(2);
 });

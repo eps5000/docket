@@ -203,6 +203,21 @@ describe('DKT-247 read-only workflow engine', () => {
     expect(advanced.pending_steps).toEqual([]);
   });
 
+  it('does not request Production smoke again when other release checks remain after smoke', () => {
+    const incompleteChecklist = releaseReady.filter(
+      (fact) => fact !== 'release_checklist_complete',
+    );
+    const state = evaluateFacts(
+      'GF-539',
+      'Epic',
+      'progress',
+      facts('grandfathered', 'smoke_passed', ...incompleteChecklist),
+    );
+    expect(state.substatus).toBe('release_checks');
+    expect(state.pending_steps).toEqual([]);
+    expect(state.next_action).toMatch(/finish the remaining release checks/i);
+  });
+
   it.each(epicCases)('evaluates epic $step', ({ step, status, owner, facts: enabled }) => {
     const state = evaluateFacts('RCP-1', 'Epic', 'inbox', facts(...enabled));
     expect([state.status, state.substatus, state.next_owner]).toEqual([status, step, owner]);
