@@ -3,10 +3,15 @@ import { requireItem } from '../model.js';
 import { definitionFor } from './definition-for.js';
 
 /** A terminal transition must remain visible after its child leaves the open set. */
-export const STATE_SEQS_SQL = `WITH roots AS (SELECT value AS id FROM json_each(?))
+export const STATE_SEQS_SQL = `WITH roots AS (SELECT value AS id FROM json_each(?)),
+  github AS (SELECT max(seq) AS seq FROM events INDEXED BY events_item_type_seq
+    WHERE item_id IS NULL AND type IN ('sync.ingested', 'github.sync_health_changed'))
   SELECT roots.id,
     max(
       coalesce((SELECT max(seq) FROM events WHERE item_id = roots.id), 0),
+      coalesce((SELECT github.seq FROM github WHERE EXISTS
+        (SELECT 1 FROM github_pr_links l INDEXED BY github_pr_links_item
+         WHERE l.item_id = roots.id AND l.kind = 'primary' LIMIT 1)), 0),
       coalesce((SELECT max(CASE WHEN child.status NOT IN ('done', 'canceled')
         THEN coalesce((SELECT max(seq) FROM events WHERE item_id = child.id), 0)
         ELSE max(

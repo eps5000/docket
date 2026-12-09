@@ -313,6 +313,7 @@ interface SourceRow {
   last_error: string | null;
   records_total: number;
   detail: string | null;
+  updated_at: string;
 }
 
 const sourceRow = (db: Db, name: string) =>
@@ -438,6 +439,69 @@ function githubStatus(db: Db, nowIso: string): GithubStatus {
   if (olderThan(row?.last_report_at, limit, now)) return { ...base, state: 'helper_not_running' };
   if (last_error) return { ...base, state: GH_ERROR_STATES[last_error] ?? 'error' };
   return { ...base, state: last_sync_at ? 'connected' : 'helper_not_running' };
+}
+
+/** A primary PR's stored state is workflow evidence only while both source and repo are fresh. */
+export function githubPrFactsUsable(db: Db, now: string, repo: string): boolean {
+  const status = githubStatus(db, now);
+  return (
+    status.enabled &&
+    !!status.last_sync_at &&
+    !status.stale &&
+    status.state === 'connected' &&
+    !githubRepoStale(db, repo, now)
+  );
+}
+
+/** Read-time health for Overview; a silent collector needs no successful ingest to be noticed. */
+export function githubSyncTrouble(
+  db: Db,
+  now: string,
+  inScope: (project: string) => boolean,
+): { kind: 'auth' | 'collector'; since: string } | null {
+  if (!githubEnabled(db) || !connectedRepos(db).some((repo) => repo.projects.some(inScope)))
+    return null;
+  const row = sourceRow(db, 'github');
+  if (!row) return null;
+  if (row.last_error)
+    return {
+      kind: row.last_error === 'gh_signed_out' ? 'auth' : 'collector',
+      since: row.last_success_at ?? row.last_report_at ?? row.updated_at,
+    };
+  const overdueMs = Math.max(3 * 60_000, (row.interval_ms ?? 60_000) * 3);
+  return olderThan(row.last_report_at, overdueMs, Date.parse(now)) ||
+    olderThan(row.last_success_at, staleAfter(row), Date.parse(now))
+    ? { kind: 'collector', since: row.last_success_at ?? row.updated_at }
+    : null;
+}
+
+/** Emit one durable coordinator signal per unhealthy/clear transition, including silent stops. */
+export function publishGithubSyncHealth(write: WritePath, now: string): boolean {
+  const trouble = githubSyncTrouble(write.db, now, () => true);
+  const previous = write.db.sqlite
+    .prepare(
+      "SELECT json_extract(data, '$.failed') AS failed FROM events INDEXED BY events_item_type_seq WHERE item_id IS NULL AND type = 'github.sync_health_changed' ORDER BY seq DESC LIMIT 1",
+    )
+    .get() as { failed: number } | undefined;
+  if ((!previous && !trouble) || (previous && !!previous.failed === !!trouble)) return false;
+  const fix =
+    trouble?.kind === 'auth'
+      ? 'restart Docket Sync or run gh auth login'
+      : 'restart Docket Sync; if authentication failed, run gh auth login';
+  write.run(
+    {
+      actor: SYSTEM_ACTOR,
+      operation: 'github.sync_health_changed',
+      args: { failed: !!trouble, category: trouble?.kind ?? 'clear' },
+    },
+    (w) =>
+      w.event({
+        type: 'github.sync_health_changed',
+        summary: trouble ? `GitHub sync unhealthy; ${fix}` : 'GitHub sync problem cleared',
+        data: { source: 'github', failed: !!trouble, fix: trouble ? fix : null },
+      }),
+  );
+  return true;
 }
 
 function githubSettings(db: Db, now: string): GithubSettingsResponse {
@@ -1672,6 +1736,7 @@ export function createSyncService(deps: ServiceDeps): SyncService {
       } else {
         report(write.db, name, body.run, counts.accepted, detail, now);
       }
+      if (name === 'github') publishGithubSyncHealth(write, now);
       return { ...counts, ignored: counts.ignored + dropped };
     },
 

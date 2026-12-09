@@ -144,6 +144,7 @@ export type ForYouRow = z.infer<typeof forYouRowSchema>;
 export const PROBLEM_KINDS = [
   'stale_run',
   'failed_run',
+  'github_sync',
   'cycle',
   'cross_epic_link',
   'date_risk',
