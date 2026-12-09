@@ -176,7 +176,9 @@ describe('DKT-334 one-answer typed grant', () => {
     );
     const { result } = await ask(proposal);
     const question_id = expectOk(result).structured.question_id as string;
-    expect((await answer(question_id, 'Approve one Dev apply')).status).toBe(400);
+    const missingGrant = await answer(question_id, 'Approve one Dev apply');
+    expect(missingGrant.status).toBe(400);
+    expect((await missingGrant.json()).error.message).toMatch(/Error:.*Reload this page/i);
     const freeText = await h.server.request('/api/items/RCP-17/answer', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

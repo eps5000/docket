@@ -21,10 +21,11 @@ let locked = false;
 const calls: string[] = [];
 /** When set, `GET /api/bootstrap` answers with these projects (B32's first run). */
 let bootProjects: unknown[] | null = null;
+let bootVersion = '0.0.0';
 /** When set, `GET /api/needs-you` answers with this (decision 41's badge). */
 let needsYou: unknown = null;
 const bootstrap = () => ({
-  server_version: '0.0.0',
+  server_version: bootVersion,
   server_time: '2026-11-18T10:00:00.000Z',
   projects: bootProjects,
   labels: [],
@@ -36,6 +37,7 @@ const bootstrap = () => ({
 beforeEach(() => {
   locked = false;
   bootProjects = null;
+  bootVersion = '0.0.0';
   needsYou = null;
   calls.length = 0;
   sessionStorage.clear();
@@ -64,6 +66,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   delete document.body.dataset.theme;
 });
 
@@ -79,6 +82,15 @@ function renderAt(path: string) {
   );
   return router;
 }
+
+it('asks an open tab to reload when the server build changes', async () => {
+  vi.stubEnv('VITE_DOCKET_VERSION', '0.0.0-old');
+  bootProjects = [];
+  bootVersion = '0.0.0-new';
+  renderAt('/');
+  expect(await screen.findByRole('button', { name: 'Reload page' })).toBeTruthy();
+  expect(screen.getByText(/Docket was updated.*reload/i)).toBeTruthy();
+});
 
 describe('the Needs you count (owner decision 41)', () => {
   const project = {
