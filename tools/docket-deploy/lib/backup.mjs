@@ -34,7 +34,7 @@ for (const name of names) {
 }
 process.stdout.write(JSON.stringify(expired));`;
 
-/** Returns `{ archive, bytes, prior }`; throws with the reason to hold. */
+/** Returns the archive, bytes and prior-backup counts; throws with the reason to hold. */
 export async function takeBackup(sys, cfg) {
   const prior = await listBackups(sys, cfg.container);
   const r = await sys.run('docker', ['exec', cfg.container, 'docket', 'backup', 'now'], {
@@ -101,7 +101,13 @@ export async function takeBackup(sys, cfg) {
       throw new Error(`earlier backups no longer present: ${missing.join(', ')}`);
   }
   if (!Number.isSafeInteger(bytes) || bytes <= 0) throw new Error('backup archive is empty');
-  return { archive, bytes, prior: prior.length };
+  return {
+    archive,
+    bytes,
+    prior: prior.length,
+    kept: prior.length - missing.length,
+    pruned: missing.length,
+  };
 }
 
 /** Candidate CLI snapshots a read-only production mount into host scratch. */

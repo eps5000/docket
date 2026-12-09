@@ -1047,6 +1047,9 @@ describe('deploy: each gate turned red holds before production changes (exit 2)'
     });
     expect(pruned.code, JSON.stringify(lines(pruned.h))).toBe(0);
     expect(swapped(pruned.h)).toBe(true);
+    expect(lines(pruned.h).find((line) => line.stage === 'backup')?.detail).toContain(
+      '1 earlier backup kept; 1 retention-pruned',
+    );
 
     const mixed = await deploy({
       backups: [expired, retained],
@@ -1077,15 +1080,11 @@ describe('deploy: each gate turned red holds before production changes (exit 2)'
     expect(swapped(invalidTimestamp.h)).toBe(false);
   });
   it('retention cutoff uses the container local timezone', () => {
-    const run = (timezone: string, names: string[]) =>
-      spawnSync(
-        process.execPath,
-        ['-e', RETENTION_CHECK, '--', '14', '2026-11-30T03:00:00.000Z', ...names],
-        {
-          encoding: 'utf8',
-          env: { ...process.env, TZ: timezone },
-        },
-      );
+    const run = (timezone: string, names: string[], now = '2026-11-30T03:00:00.000Z') =>
+      spawnSync(process.execPath, ['-e', RETENTION_CHECK, '--', '14', now, ...names], {
+        encoding: 'utf8',
+        env: { ...process.env, TZ: timezone },
+      });
     const chicago = run('America/Chicago', [
       'docket-20261115-2059.tar.gz',
       'docket-20261115-2100.tar.gz',
@@ -1095,6 +1094,20 @@ describe('deploy: each gate turned red holds before production changes (exit 2)'
     const utc = run('UTC', ['docket-20261116-0259.tar.gz', 'docket-20261116-0300.tar.gz']);
     expect(utc.status, utc.stderr).toBe(0);
     expect(JSON.parse(utc.stdout)).toEqual(['docket-20261116-0259.tar.gz']);
+    const spring = run(
+      'America/Chicago',
+      ['docket-20260308-0059.tar.gz', 'docket-20260308-0100.tar.gz'],
+      '2026-03-22T07:00:00.000Z',
+    );
+    expect(spring.status, spring.stderr).toBe(0);
+    expect(JSON.parse(spring.stdout)).toEqual(['docket-20260308-0059.tar.gz']);
+    const legacy = run('America/Chicago', [
+      'tasklite-20261115-2059-2.tar.gz',
+      'tasklite-20261115-2059-N.tar.gz',
+      'tasklite-.tar.gz',
+    ]);
+    expect(legacy.status, legacy.stderr).toBe(0);
+    expect(JSON.parse(legacy.stdout)).toEqual(['tasklite-20261115-2059-2.tar.gz']);
   });
 });
 
