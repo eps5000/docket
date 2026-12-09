@@ -657,6 +657,9 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
         .get(itemId, item.status, latestSetApproval?.approved_at ?? '');
     const releaseWriter = !!opts.config?.engineWrites.includes('release');
     const currentPacket = latestPacketOf(db, itemId);
+    facts.checkpoint_named = !!db.sqlite
+      .prepare('SELECT 1 FROM hr_items WHERE item_id = ? LIMIT 1')
+      .get(itemId);
     // A decided findings round is not a fresh review packet. A new open round
     // is required after its Build tickets finish; withdrawn rounds do not count.
     facts.release_packet_sent = releaseWriter
@@ -733,6 +736,17 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     });
     facts.release_unsettled_none = !releaseHolds.some((gate) => gate.gate === 'unsettled');
     facts.release_checklist_complete = !releaseHolds.some((gate) => gate.gate === 'checklist');
+    if (!facts.checkpoint_named && !currentPacket) {
+      // No owner acceptance exists on this path. A passed, evidenced production
+      // smoke check supplies the release fact that a promotion receipt supplies
+      // on reviewed epics. The full checklist remains a separate Done gate.
+      facts.smoke_passed = checkRows(db, itemId).some(
+        (check) =>
+          check.state === 'pass' &&
+          !!check.evidence?.trim() &&
+          /\bproduction\b.*\bsmoke\b|\bsmoke\b.*\bproduction\b/i.test(check.text),
+      );
+    }
     // Review ignores unfinished steps and checks explicitly deferred until
     // after review. Reuse the first gate evaluation and read only its checklist
     // for this narrower fact, rather than recomputing every epic release gate.

@@ -467,9 +467,13 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       const all = hrRows(w.db, item.id);
       const declared = all.filter((h) => h.state === 'declared');
       if (declared.length === 0) {
+        const next =
+          item.type === 'Epic' && engineWrites(deps.config, 'release')
+            ? 'Record passing production smoke and other release checks; the workflow engine closes it when all gates pass.'
+            : 'Close it with set_status "done" instead.';
         throw new ToolError(
           'validation',
-          `${item.id} has no declared human review items, so there is nothing for the owner to verify. Close it with set_status "done" instead.`,
+          `${item.id} has no declared human review items, so there is nothing for the owner to verify. ${next}`,
           { details: { reason: 'nothing_declared' } },
         );
       }
