@@ -318,6 +318,9 @@ export function createSearchService(deps: ServiceDeps): SearchService {
         ? pageTicketFacts(
             r.db,
             pageItems.map((item) => item.id),
+            true,
+            undefined,
+            r.now,
           )
         : new Map();
       const tokenSeqs = wantsWorkflow

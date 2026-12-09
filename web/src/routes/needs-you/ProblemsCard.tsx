@@ -74,6 +74,12 @@ export const PROBLEM_ROWS: Record<
     tone: 'bad',
     actions: [{ label: 'Inspect', kind: 'link', to: itemTab('activity') }],
   },
+  github_sync: {
+    help: 'problems.github_sync',
+    icon: 'server',
+    tone: 'warn',
+    actions: [{ label: 'Open Settings', kind: 'link', to: () => paths.settings() }],
+  },
   promote_failed: {
     help: 'problems.promote_failed',
     icon: 'failed',

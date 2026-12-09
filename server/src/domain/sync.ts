@@ -108,17 +108,25 @@ type DeliveryCiSnapshot = {
   observed_at: string;
 };
 
-function githubRepoStale(db: Db, repo: string, now: string): boolean {
-  const source = sourceRow(db, 'github');
-  const detail = parseDetail(source).repos as
-    Record<string, { last_sync_at?: string | null; error?: string | null }> | undefined;
-  const fact = detail?.[repo.toLowerCase()];
+type GithubRepoObservation = { last_sync_at?: string | null; error?: string | null };
+
+function githubRepoObservationStale(
+  fact: GithubRepoObservation | undefined,
+  source: SourceRow | undefined,
+  now: string,
+): boolean {
   return (
     !fact?.last_sync_at ||
     !!fact.error ||
     !Number.isFinite(Date.parse(fact.last_sync_at)) ||
     Date.parse(now) - Date.parse(fact.last_sync_at) > staleAfter(source)
   );
+}
+
+function githubRepoStale(db: Db, repo: string, now: string): boolean {
+  const source = sourceRow(db, 'github');
+  const detail = parseDetail(source).repos as Record<string, GithubRepoObservation> | undefined;
+  return githubRepoObservationStale(detail?.[repo.toLowerCase()], source, now);
 }
 
 function runsFromSnapshot(
@@ -178,8 +186,7 @@ export function cardGithubOf(
   const ticketSet = new Set(ticketIds);
   const epicSet = new Set(epicIds);
   const status = githubStatus(db, now);
-  const sourceStale =
-    !status.enabled || !status.last_sync_at || status.stale || status.state !== 'connected';
+  const sourceStale = !githubSourceFactsUsable(status);
   const snapshots = parseDetail(sourceRow(db, 'github')).ci_by_pr as
     Record<string, CiSnapshot> | undefined;
   const repoStaleness = new Map<string, boolean>();
@@ -313,6 +320,8 @@ interface SourceRow {
   last_error: string | null;
   records_total: number;
   detail: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 const sourceRow = (db: Db, name: string) =>
@@ -438,6 +447,90 @@ function githubStatus(db: Db, nowIso: string): GithubStatus {
   if (olderThan(row?.last_report_at, limit, now)) return { ...base, state: 'helper_not_running' };
   if (last_error) return { ...base, state: GH_ERROR_STATES[last_error] ?? 'error' };
   return { ...base, state: last_sync_at ? 'connected' : 'helper_not_running' };
+}
+
+const githubSourceFactsUsable = (status: GithubStatus) =>
+  status.enabled && !!status.last_sync_at && !status.stale && status.state === 'connected';
+
+/** A primary PR's stored state is workflow evidence only while both source and repo are fresh. */
+export function githubPrFactsUsable(db: Db, now: string, repo: string): boolean {
+  return githubSourceFactsUsable(githubStatus(db, now)) && !githubRepoStale(db, repo, now);
+}
+
+/** Read-time health for Overview; a silent collector needs no successful ingest to be noticed. */
+export function githubSyncTrouble(
+  db: Db,
+  now: string,
+  inScope: (project: string) => boolean,
+): { kind: 'auth' | 'collector'; since: string } | null {
+  if (!githubEnabled(db)) return null;
+  const repos = connectedRepos(db).filter((repo) => repo.projects.some(inScope));
+  if (!repos.length) return null;
+  const row = sourceRow(db, 'github');
+  if (!row) return { kind: 'collector', since: 'initial' };
+  if (row.last_error)
+    return {
+      kind: row.last_error === 'gh_signed_out' ? 'auth' : 'collector',
+      since: row.last_success_at ?? row.created_at,
+    };
+  const status = githubStatus(db, now);
+  if (!githubSourceFactsUsable(status))
+    return { kind: 'collector', since: row.last_success_at ?? row.created_at };
+  const detail = parseDetail(row).repos as Record<string, GithubRepoObservation> | undefined;
+  for (const repo of repos) {
+    const observed = detail?.[repo.repo.toLowerCase()];
+    if (!githubRepoObservationStale(observed, row, now)) continue;
+    return {
+      kind: observed?.error === 'gh_signed_out' ? 'auth' : 'collector',
+      since: observed?.last_sync_at ?? row.created_at,
+    };
+  }
+  return null;
+}
+
+/** Emit one durable coordinator signal per unhealthy/clear transition, including silent stops. */
+export function publishGithubSyncHealth(write: WritePath, now: string): boolean {
+  const trouble = githubSyncTrouble(write.db, now, () => true);
+  const source = sourceRow(write.db, 'github');
+  const sourceUsable = githubSourceFactsUsable(githubStatus(write.db, now));
+  const detail = parseDetail(source).repos as Record<string, GithubRepoObservation> | undefined;
+  const unusableRepos = connectedRepos(write.db)
+    .map((repo) => repo.repo.toLowerCase())
+    .filter((repo) => githubRepoObservationStale(detail?.[repo], source, now))
+    .sort();
+  const signature = JSON.stringify({ source_usable: sourceUsable, unusable_repos: unusableRepos });
+  const previous = write.db.sqlite
+    .prepare(
+      "SELECT json_extract(data, '$.failed') AS failed, json_extract(data, '$.signature') AS signature FROM events INDEXED BY events_item_type_seq WHERE item_id IS NULL AND type = 'github.sync_health_changed' ORDER BY seq DESC LIMIT 1",
+    )
+    .get() as { failed: number; signature: string | null } | undefined;
+  if (!trouble && !previous?.failed) return false;
+  if (previous?.signature === signature && !!previous.failed === !!trouble) return false;
+  const fix =
+    trouble?.kind === 'auth'
+      ? 'restart Docket Sync or run gh auth login'
+      : 'restart Docket Sync; if authentication failed, run gh auth login';
+  write.run(
+    {
+      actor: SYSTEM_ACTOR,
+      operation: 'github.sync_health_changed',
+      args: { failed: !!trouble, category: trouble?.kind ?? 'clear' },
+    },
+    (w) =>
+      w.event({
+        type: 'github.sync_health_changed',
+        summary: trouble ? `GitHub sync unhealthy; ${fix}` : 'GitHub sync problem cleared',
+        data: {
+          source: 'github',
+          failed: !!trouble,
+          fix: trouble ? fix : null,
+          source_usable: sourceUsable,
+          unusable_repos: unusableRepos,
+          signature,
+        },
+      }),
+  );
+  return true;
 }
 
 function githubSettings(db: Db, now: string): GithubSettingsResponse {
@@ -1606,20 +1699,46 @@ export function createSyncService(deps: ServiceDeps): SyncService {
     ingest(write, name, body, hostVerified = false) {
       const handler = handlerOf(name);
       const { records, dropped } = handler.clean(body.records, deps.secrets.known());
-      const { result } = write.run(
-        {
-          actor: SYSTEM_ACTOR,
-          operation: 'sync.ingest',
-          args: { source: name, records },
-        },
-        (w) => handler.ingest(w, records, deps.config, hostVerified),
-      );
+      let preparedGithubDetail: Record<string, unknown> | null = null;
+      const ingestRecords = () =>
+        write.run(
+          {
+            actor: SYSTEM_ACTOR,
+            operation: 'sync.ingest',
+            args: { source: name, records },
+          },
+          (w) => handler.ingest(w, records, deps.config, hostVerified),
+        );
+      const { result } =
+        name === 'github'
+          ? write.db.sqlite
+              .transaction(() => {
+                const now = write.now().toISOString();
+                preparedGithubDetail =
+                  handler.detail?.(
+                    write.db,
+                    records,
+                    parseDetail(sourceRow(write.db, name)),
+                    now,
+                    deps.config,
+                    hostVerified,
+                  ) ?? null;
+                // Source freshness is bookkeeping outside WritePath's event
+                // transaction, but is atomic with the PR's engine transition.
+                report(write.db, name, body.run, 0, preparedGithubDetail, now);
+                return ingestRecords();
+              })
+              .immediate()
+          : ingestRecords();
       const { refreshRunIds, quietObservations, ...counts } = result;
       const before = parseDetail(sourceRow(write.db, name));
       const now = write.now().toISOString();
-      const detail = handler.detail
-        ? handler.detail(write.db, records, before, now, deps.config, hostVerified)
-        : null;
+      const detail =
+        name === 'github'
+          ? preparedGithubDetail
+          : handler.detail
+            ? handler.detail(write.db, records, before, now, deps.config, hostVerified)
+            : null;
       // Like run signals and source status, repeat presence is freshness
       // bookkeeping. It must not manufacture an event merely to renew a clock.
       if (quietObservations?.length) {
@@ -1672,6 +1791,7 @@ export function createSyncService(deps: ServiceDeps): SyncService {
       } else {
         report(write.db, name, body.run, counts.accepted, detail, now);
       }
+      if (name === 'github') publishGithubSyncHealth(write, now);
       return { ...counts, ignored: counts.ignored + dropped };
     },
 

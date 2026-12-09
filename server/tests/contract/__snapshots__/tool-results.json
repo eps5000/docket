@@ -455,6 +455,14 @@
                     ]
                   }
                 },
+                "pr_fact_source": {
+                  "type": "string",
+                  "enum": [
+                    "sync",
+                    "reported",
+                    "unknown"
+                  ]
+                },
                 "flags": {
                   "type": "object",
                   "properties": {
@@ -928,6 +936,14 @@
                     "standalone_ready"
                   ]
                 }
+              },
+              "pr_fact_source": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "reported",
+                  "unknown"
+                ]
               },
               "flags": {
                 "type": "object",
@@ -3130,6 +3146,7 @@
                     "run.activity_declared",
                     "run.check_in_overdue",
                     "sync.ingested",
+                    "github.sync_health_changed",
                     "github.settings_changed",
                     "update.requested",
                     "update.canceled",
@@ -3391,6 +3408,14 @@
                 "standalone_ready"
               ]
             }
+          },
+          "pr_fact_source": {
+            "type": "string",
+            "enum": [
+              "sync",
+              "reported",
+              "unknown"
+            ]
           },
           "flags": {
             "type": "object",
@@ -5798,6 +5823,14 @@
                   ]
                 }
               },
+              "pr_fact_source": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "reported",
+                  "unknown"
+                ]
+              },
               "flags": {
                 "type": "object",
                 "properties": {
@@ -6344,6 +6377,14 @@
               ]
             }
           },
+          "pr_fact_source": {
+            "type": "string",
+            "enum": [
+              "sync",
+              "reported",
+              "unknown"
+            ]
+          },
           "flags": {
             "type": "object",
             "properties": {
@@ -6868,6 +6909,7 @@
                 "run.activity_declared",
                 "run.check_in_overdue",
                 "sync.ingested",
+                "github.sync_health_changed",
                 "github.settings_changed",
                 "update.requested",
                 "update.canceled",
@@ -7902,6 +7944,14 @@
                         ]
                       }
                     },
+                    "pr_fact_source": {
+                      "type": "string",
+                      "enum": [
+                        "sync",
+                        "reported",
+                        "unknown"
+                      ]
+                    },
                     "flags": {
                       "type": "object",
                       "properties": {
@@ -8669,6 +8719,14 @@
                   ]
                 }
               },
+              "pr_fact_source": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "reported",
+                  "unknown"
+                ]
+              },
               "flags": {
                 "type": "object",
                 "properties": {
@@ -9163,6 +9221,14 @@
                   ]
                 }
               },
+              "pr_fact_source": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "reported",
+                  "unknown"
+                ]
+              },
               "flags": {
                 "type": "object",
                 "properties": {
@@ -9656,6 +9722,14 @@
                     "standalone_ready"
                   ]
                 }
+              },
+              "pr_fact_source": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "reported",
+                  "unknown"
+                ]
               },
               "flags": {
                 "type": "object",
@@ -10302,6 +10376,14 @@
                   ]
                 }
               },
+              "pr_fact_source": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "reported",
+                  "unknown"
+                ]
+              },
               "flags": {
                 "type": "object",
                 "properties": {
@@ -10806,6 +10888,14 @@
                     "standalone_ready"
                   ]
                 }
+              },
+              "pr_fact_source": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "reported",
+                  "unknown"
+                ]
               },
               "flags": {
                 "type": "object",
@@ -12381,6 +12471,7 @@
               "run.activity_declared",
               "run.check_in_overdue",
               "sync.ingested",
+              "github.sync_health_changed",
               "github.settings_changed",
               "update.requested",
               "update.canceled",
@@ -12887,6 +12978,14 @@
                     "standalone_ready"
                   ]
                 }
+              },
+              "pr_fact_source": {
+                "type": "string",
+                "enum": [
+                  "sync",
+                  "reported",
+                  "unknown"
+                ]
               },
               "flags": {
                 "type": "object",
@@ -14794,6 +14893,14 @@
                         ]
                       }
                     },
+                    "pr_fact_source": {
+                      "type": "string",
+                      "enum": [
+                        "sync",
+                        "reported",
+                        "unknown"
+                      ]
+                    },
                     "flags": {
                       "type": "object",
                       "properties": {
@@ -16149,6 +16256,14 @@
                         ]
                       }
                     },
+                    "pr_fact_source": {
+                      "type": "string",
+                      "enum": [
+                        "sync",
+                        "reported",
+                        "unknown"
+                      ]
+                    },
                     "flags": {
                       "type": "object",
                       "properties": {
@@ -17405,6 +17520,14 @@
                           "standalone_ready"
                         ]
                       }
+                    },
+                    "pr_fact_source": {
+                      "type": "string",
+                      "enum": [
+                        "sync",
+                        "reported",
+                        "unknown"
+                      ]
                     },
                     "flags": {
                       "type": "object",

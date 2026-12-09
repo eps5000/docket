@@ -867,7 +867,7 @@ export function renderItemRow(item: ItemSummaryView, _opts: RenderOptions = {}):
 }
 
 function workflowStateText(state: NonNullable<ItemSummaryView['workflow_state']>): string {
-  return `workflow ${state.phase}/${state.substatus}; next ${state.next_owner ?? 'none'}${state.next_action ? `: ${state.next_action}` : ''}${state.flags.disagrees ? '; disagrees' : ''}${state.token ? `; token ${state.token}` : ''}`;
+  return `workflow ${state.phase}/${state.substatus}; next ${state.next_owner ?? 'none'}${state.next_action ? `: ${state.next_action}` : ''}${state.pr_fact_source ? `; PR facts ${state.pr_fact_source}` : ''}${state.flags.disagrees ? '; disagrees' : ''}${state.token ? `; token ${state.token}` : ''}`;
 }
 
 // ---- Decisions, context, events ----
