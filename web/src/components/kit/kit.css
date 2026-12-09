@@ -1384,6 +1384,11 @@
   box-shadow: var(--shadow);
   animation: tltoast 0.2s ease-out;
 }
+.tl .toast-error {
+  background: var(--bad-soft);
+  color: var(--bad);
+  border: 1px solid var(--bad);
+}
 .tl .toast button {
   background: none;
   border: 1px solid color-mix(in srgb, var(--panel) 50%, transparent);

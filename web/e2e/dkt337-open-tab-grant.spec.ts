@@ -12,6 +12,9 @@ test('an old tab sees a reload prompt before answering', async ({ ownerPage: pag
   await page.goto('/');
   await expect(page.getByRole('alert')).toContainText('Docket was updated');
   await expect(page.getByRole('button', { name: 'Reload page' })).toBeVisible();
+  await expect(page.locator('fieldset.livefs')).toHaveAttribute('disabled', '');
+  await expect(page.getByRole('button', { name: 'Move to Ready (RCP-2)' })).toBeDisabled();
+  await expectAxeClean(page, 'DKT-337 stale build banner');
 });
 
 test('the item banner reviews and sends a proposed grant', async ({ ownerPage: page }) => {

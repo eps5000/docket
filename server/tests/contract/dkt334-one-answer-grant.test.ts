@@ -198,7 +198,8 @@ describe('DKT-334 one-answer typed grant', () => {
     const missingGrant = await answer(question_id, 'Approve one Dev apply');
     expect(missingGrant.status).toBe(400);
     const missingGrantBody = (await missingGrant.json()) as { error: { message: string } };
-    expect(missingGrantBody.error.message).toMatch(/Error:.*reload this page/i);
+    expect(missingGrantBody.error.message).toMatch(/reload this page/i);
+    expect(missingGrantBody.error.message).not.toMatch(/^Error:/);
     const freeText = await h.server.request('/api/items/RCP-17/answer', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

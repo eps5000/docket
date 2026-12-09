@@ -21,7 +21,9 @@ export function useSteer(itemId: string) {
       try {
         return await runOwnerMutation(fn, { success, refetch: [queryKeys.item(itemId)] });
       } catch (err) {
-        showToast(err instanceof Error && err.message ? err.message : 'Couldn’t save. Try again.');
+        showToast(err instanceof Error && err.message ? err.message : 'Couldn’t save. Try again.', {
+          tone: 'error',
+        });
         return null;
       } finally {
         await Promise.all([

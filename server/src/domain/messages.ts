@@ -863,7 +863,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         throw new ToolError(
           'validation',
           approving
-            ? 'Error: Approval omitted the typed grant; reload this page, review the grant fields, and send the answer again.'
+            ? 'Approval omitted the typed grant; reload this page, review the grant fields, and send the answer again.'
             : 'Only the proposed approval option can confirm a typed grant.',
         );
       }
