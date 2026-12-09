@@ -363,6 +363,14 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       next_action: null,
     },
     {
+      substatus: 'checkpoint',
+      status: 'review',
+      phase: 'build',
+      when: all('reached_review_env', 'checkpoint_named', not('checkpoint_decided')),
+      next_owner: 'owner',
+      next_action: 'Review the planned checkpoint on {id}',
+    },
+    {
       substatus: 'regression_evidence',
       status: 'progress',
       phase: 'build',
@@ -370,14 +378,6 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       next_owner: 'implementer',
       blocking: { present: ['bug_regression_incomplete'] },
       next_action: 'Record RED <sha>; GREEN <sha> on the Regression test check for {id}',
-    },
-    {
-      substatus: 'checkpoint',
-      status: 'review',
-      phase: 'build',
-      when: all('reached_review_env', 'checkpoint_named', not('checkpoint_decided')),
-      next_owner: 'owner',
-      next_action: 'Review the planned checkpoint on {id}',
     },
     {
       substatus: 'reaching_review_env',
@@ -506,6 +506,14 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       next_action: null,
     },
     {
+      substatus: 'checkpoint',
+      status: 'review',
+      phase: 'build',
+      when: all('reached_review_env', 'checkpoint_named', not('checkpoint_decided')),
+      next_owner: 'owner',
+      next_action: 'Review the planned checkpoint on {id}',
+    },
+    {
       substatus: 'regression_evidence',
       status: 'progress',
       phase: 'build',
@@ -513,14 +521,6 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       next_owner: 'implementer',
       blocking: { present: ['bug_regression_incomplete'] },
       next_action: 'Record RED <sha>; GREEN <sha> on the Regression test check for {id}',
-    },
-    {
-      substatus: 'checkpoint',
-      status: 'review',
-      phase: 'build',
-      when: all('reached_review_env', 'checkpoint_named', not('checkpoint_decided')),
-      next_owner: 'owner',
-      next_action: 'Review the planned checkpoint on {id}',
     },
     {
       substatus: 'reaching_review_env',

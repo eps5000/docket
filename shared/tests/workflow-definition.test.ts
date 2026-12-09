@@ -35,8 +35,8 @@ const ticketRows = [
   ['parked', 'progress'],
   ['in_merge', 'progress'],
   ['reaching_review_env', 'progress'],
-  ['checkpoint', 'review'],
   ['regression_evidence', 'progress'],
+  ['checkpoint', 'review'],
   ['delivered', 'done'],
   ['canceled', 'canceled'],
 ] as const;
@@ -138,8 +138,8 @@ describe('Docket default workflow definition', () => {
       { from: 'park' },
       'implementer',
       'implementer',
-      'owner',
       'implementer',
+      'owner',
       null,
       null,
     ];

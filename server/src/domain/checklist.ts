@@ -66,7 +66,7 @@ import {
 import type { InverseOp, WriteContext } from './write.js';
 import { siteOrigin } from '../import/jira/client.js';
 import { applyTransitions } from './workflow/transitions.js';
-import { assertRegressionCheckEvidence } from './bug-regression.js';
+import { assertRegressionCheckEvidence, regressionGateOf } from './bug-regression.js';
 
 const isOwner = (addedBy: string) => addedBy === 'owner';
 
@@ -637,6 +637,7 @@ export function createChecklistService(deps: ServiceDeps): ChecklistService {
     setChecks(w, input) {
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
+      const regressionGate = item.type === 'Bug' && regressionGateOf(w.db, item.id);
       const rows = checkRows(w.db, item.id);
       const byId = new Map(rows.map((c) => [c.id, c]));
       const inputs = input.checks ?? [];
@@ -667,6 +668,13 @@ export function createChecklistService(deps: ServiceDeps): ChecklistService {
           if (isOwner(c.added_by)) throw ownerOnly('check', c.id);
           set.text = check.text;
         }
+        assertRegressionCheckEvidence(
+          item.type,
+          regressionGate,
+          check.text ?? c.text,
+          check.state ?? c.state,
+          check.evidence ?? c.evidence,
+        );
         if (check.state !== undefined && check.state !== c.state) set.state = check.state;
         if (check.evidence !== undefined && check.evidence !== c.evidence)
           set.evidence = check.evidence;
@@ -696,6 +704,13 @@ export function createChecklistService(deps: ServiceDeps): ChecklistService {
         if (check.after_review && check.state === 'skipped') {
           requireAfterReviewSkipReason(check.evidence);
         }
+        assertRegressionCheckEvidence(
+          item.type,
+          regressionGate,
+          check.text,
+          check.state ?? 'todo',
+          check.evidence,
+        );
         const id = newId('chk', ms(w.now));
         created.set(id, {
           text: check.text,
@@ -773,6 +788,7 @@ export function createChecklistService(deps: ServiceDeps): ChecklistService {
     updateCheck(w, input) {
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
+      const regressionGate = item.type === 'Bug' && regressionGateOf(w.db, item.id);
       const c = checkRows(w.db, item.id).find((x) => x.id === input.check_id);
       if (!c) {
         throw new ToolError(
@@ -783,7 +799,13 @@ export function createChecklistService(deps: ServiceDeps): ChecklistService {
       if (c.after_review && c.state !== 'skipped' && input.state === 'skipped') {
         requireAfterReviewSkipReason(input.evidence);
       }
-      assertRegressionCheckEvidence(item.type, c.text, input.state, input.evidence ?? c.evidence);
+      assertRegressionCheckEvidence(
+        item.type,
+        regressionGate,
+        c.text,
+        input.state,
+        input.evidence ?? c.evidence,
+      );
       const set: Record<string, unknown> = { state: input.state };
       if (input.evidence !== undefined) set.evidence = input.evidence;
       if (input.provenance !== undefined) set.provenance = input.provenance;

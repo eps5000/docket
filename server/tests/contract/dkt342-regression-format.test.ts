@@ -114,8 +114,23 @@ describe('DKT-342 Bug regression evidence feedback', () => {
         run_id,
       }),
     );
+    expectOk(
+      await h.call('set_checks', {
+        id,
+        checks: [
+          {
+            id: check_id,
+            state: 'pass',
+            evidence: 'Passing with links to the failing and fixed builds',
+          },
+        ],
+        run_id,
+      }),
+    );
     expectOk(await h.call('set_status', { id, status: 'done', run_id }));
-    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(id)).toEqual({ status: 'done' });
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'done',
+    });
   });
 
   it('keeps an undecided owner checkpoint in Review after a merged Bug with old prose evidence', async () => {
@@ -142,7 +157,9 @@ describe('DKT-342 Bug regression evidence feedback', () => {
     const state = evaluate(h.server.runtime.db, id, h.server.clock.now().toISOString());
     expect(state.substatus).toBe('checkpoint');
     expect(state.next_owner).toBe('owner');
-    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(id)).toEqual({ status: 'review' });
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'review',
+    });
   });
 
   it('routes the GF-583 merged Bug to its regression gate, then Done after corrected evidence', async () => {

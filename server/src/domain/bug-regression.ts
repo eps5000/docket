@@ -12,13 +12,20 @@ export function validRegressionEvidence(evidence: string | null | undefined): bo
   return !!commits && commits[1]!.toLowerCase() !== commits[2]!.toLowerCase();
 }
 
+export function regressionGateOf(db: Db, id: string): boolean {
+  const row = db.sqlite.prepare('SELECT regression_gate FROM items WHERE id = ?').get(id) as
+    { regression_gate: number } | undefined;
+  return !!row?.regression_gate;
+}
+
 export function assertRegressionCheckEvidence(
   type: string,
+  regressionGate: boolean,
   text: string,
   state: RegressionCheck['state'],
   evidence: string | null | undefined,
 ): void {
-  if (type !== 'Bug' || !TEST.test(text.trim()) || state !== 'pass') return;
+  if (type !== 'Bug' || !regressionGate || !TEST.test(text.trim()) || state !== 'pass') return;
   if (validRegressionEvidence(evidence)) return;
   throw new ToolError(
     'validation',
