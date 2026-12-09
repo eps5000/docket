@@ -24,6 +24,13 @@ const failed = new Set([
   'NEUTRAL',
   'STALE',
 ]);
+const deliberateErrors = new Set([
+  'ambiguous_batch',
+  'checks_not_bounded',
+  'comments_not_bounded',
+  'invalid_merge_time',
+  'executable_missing',
+]);
 
 export function validate(request) {
   if (
@@ -138,13 +145,10 @@ export async function advance(request, port, ledger) {
     if (r.profile.kind === 'direct') return await direct(r, port, ledger, pr);
     return await mergify(r, port, ledger, pr);
   } catch (error) {
-    return hold(
-      error?.code === 'denied'
-        ? 'denied_access'
-        : error?.message === 'ambiguous_batch'
-          ? 'ambiguous_batch'
-          : 'host_read_or_write_failed',
-    );
+    if (error?.code === 'denied') return hold('denied_access');
+    if (deliberateErrors.has(error?.message))
+      return hold(error.message, { message: error.message });
+    return hold('host_read_or_write_failed');
   }
 }
 
@@ -165,7 +169,7 @@ async function mergify(r, port, ledger, pr) {
     ledger.queuedAt = new Date().toISOString();
     return wait('queued', { head: r.head, checks: headChecks });
   }
-  const batch = await port.batch();
+  const batch = await port.batch(ledger.queuedAt);
   if (!batch) {
     if (ledger.batchHead || pr.state === 'MERGED') return hold('dequeued_or_batch_missing');
     const queueState = await port.queueState();
@@ -426,7 +430,8 @@ export function queueStateFromChecks(checkRuns) {
   return 'unknown';
 }
 
-export function selectBatch(pulls, prNumber) {
+export function selectBatch(pulls, prNumber, queuedAt) {
+  const queuedTime = Date.parse(queuedAt ?? '');
   const matches = pulls.flatMap((p) => {
     if (
       !['mergify', 'app/mergify'].includes(p.author?.login) ||
@@ -441,7 +446,17 @@ export function selectBatch(pulls, prNumber) {
       )?.[1];
     if (!membership) return [];
     const included = [...membership.matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
-    return included.includes(prNumber) ? [{ p, included }] : [];
+    if (!included.includes(prNumber)) return [];
+    // A closed draft from before this queue attempt is history. Waiting for
+    // the retry draft must not pin the ledger to that earlier batch.
+    if (
+      p.state?.toUpperCase() === 'CLOSED' &&
+      Number.isFinite(queuedTime) &&
+      Number.isFinite(Date.parse(p.createdAt ?? '')) &&
+      Date.parse(p.createdAt) < queuedTime
+    )
+      return [];
+    return [{ p, included }];
   });
   const open = matches.filter(({ p }) => p.state?.toUpperCase() === 'OPEN');
   if (open.length > 1) throw new Error('ambiguous_batch');
@@ -537,7 +552,7 @@ export function livePort(r) {
         r.worktree,
       );
     },
-    batch: async () => {
+    batch: async (queuedAt) => {
       const x = await gh(
         'pr',
         'list',
@@ -550,9 +565,9 @@ export function livePort(r) {
         '--limit',
         '20',
         '--json',
-        'number,title,headRefName,headRefOid,baseRefName,state,mergeCommit,mergedAt,author',
+        'number,title,headRefName,headRefOid,baseRefName,state,mergeCommit,mergedAt,createdAt,author',
       );
-      return selectBatch(x, r.pr);
+      return selectBatch(x, r.pr, queuedAt);
     },
     main: async () => {
       const ref = await gh('api', endpoint('git/ref/heads/main'));

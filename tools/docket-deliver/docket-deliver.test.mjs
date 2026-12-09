@@ -218,7 +218,7 @@ test('deliberate delivery errors surface their code and safe message', async () 
 });
 
 test('requeue window ignores a closed batch from before this round', async () => {
-  const queuedAt = '2026-12-09T21:00:00Z';
+  const queuedAt = new Date(Date.now() - 60_000).toISOString();
   const prior = {
     number: 706,
     title: 'merge queue: checking #42 on main (aaaaaaa)',
@@ -227,7 +227,7 @@ test('requeue window ignores a closed batch from before this round', async () =>
     headRefOid: B,
     baseRefName: 'main',
     state: 'CLOSED',
-    createdAt: '2026-12-09T20:00:00Z',
+    createdAt: new Date(Date.now() - 60 * 60_000).toISOString(),
   };
   const candidates = [prior];
   const { port } = fake({
@@ -243,7 +243,7 @@ test('requeue window ignores a closed batch from before this round', async () =>
     headRefName: 'mergify/merge-queue/retry',
     headRefOid: C,
     state: 'OPEN',
-    createdAt: '2026-12-09T21:02:00Z',
+    createdAt: new Date().toISOString(),
   });
   assert.equal((await advance(request, port, ledger)).reason, 'awaiting_merge');
   assert.equal(ledger.batchNumber, 708);
