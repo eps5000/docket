@@ -96,7 +96,9 @@ import {
 } from './links.js';
 import { pendingProposalCount } from './agent-proposals.js';
 import { pendingReviewMoves } from './human-review.js';
-import { itemDesignReviews } from './design-review.js';
+import { assertDesignCleared, itemDesignReviews } from './design-review.js';
+import { bugRegressionOf } from './bug-regression.js';
+import { decidedPacketAwaitsMerge } from './review-merge.js';
 import { CREATED_BY_SQL, onboardingItemIds, readySessions } from './onboarding.js';
 import { driftProblems, runInstructions } from './drift.js';
 import { readyStates } from './next-work.js';
@@ -145,7 +147,13 @@ import {
 import { parseQuestionForm } from './question-form.js';
 import { epicWaits } from './epic-picks.js';
 import { epicReadiness, readinessOf, unshapedByEpic } from './epic-readiness.js';
-import { epicReleaseState, epicReleases, releaseDetails, releaseHoldOf } from './release.js';
+import {
+  assertReleaseClear,
+  epicReleaseState,
+  epicReleases,
+  releaseDetails,
+  releaseHoldOf,
+} from './release.js';
 import { epicMidflight, midflightByEpic, selfReadiedRows } from './midflight.js';
 import { postmortemOf } from './postmortem.js';
 import { epicPlanningOf } from './epic-planning.js';
@@ -2721,6 +2729,29 @@ export function createViewsService(
               firstPacketStep?.match(/^(?:1\.\s*)?Verify target:\s*(.+)$/i)?.[1]?.trim() ?? null,
           }
         : null;
+      // Only the owner PATCH Bug path can use this control. Keep the read-side
+      // affordance aligned with the non-mutating close gates; PATCH rechecks them
+      // at action time, so a stale page still receives a clear refusal.
+      let ownerDoneAvailable =
+        row.type === 'Bug' &&
+        (row.status === 'progress' || row.status === 'review') &&
+        item.human_review.declared === 0 &&
+        item.human_review.ready === 0 &&
+        open_packet === null &&
+        !decidedPacketAwaitsMerge(r.db, row.id);
+      if (ownerDoneAvailable) {
+        try {
+          assertDesignCleared(r.db, row, 'close', true);
+          assertReleaseClear(r.db, deps.config, row, 'done');
+        } catch (error) {
+          if (!(error instanceof ToolError)) throw error;
+          ownerDoneAvailable = false;
+        }
+      }
+      const owner_done = {
+        available: ownerDoneAvailable,
+        requires_override: ownerDoneAvailable && !bugRegressionOf(r.db, row.id).done,
+      };
 
       const fromReviewRaw = (
         sql.prepare('SELECT from_review FROM items WHERE id = ?').get(row.id) as {
@@ -2838,6 +2869,7 @@ export function createViewsService(
       );
       return {
         item,
+        owner_done,
         children: children.map((child) => ({
           ...child,
           workflow_state: pageStates.get(child.id),

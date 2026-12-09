@@ -577,6 +577,13 @@ export type RunInstructions = z.infer<typeof runInstructionsSchema>;
 
 export const itemDetailResponse = jsonResponse({
   item: itemSchema,
+  /** DKT-331: server-checked owner Done affordance for a no-packet Bug. */
+  owner_done: z
+    .strictObject({
+      available: z.boolean(),
+      requires_override: z.boolean(),
+    })
+    .optional(),
   /** DKT-135: the item's activity lines and evidence, the same reading Work and Map show. */
   card_activity: cardActivitySchema.nullable().optional(),
   /** For an epic: its children, each with whether it's for you ("n for you", UI_SPEC §6.3). Empty otherwise. */

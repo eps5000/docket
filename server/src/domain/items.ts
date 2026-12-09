@@ -188,6 +188,9 @@ const joinWords = (words: string[]) =>
   words.length <= 1 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)!}`;
 
 export function createItemsService(deps: ServiceDeps): ItemsService {
+  // Only the item-page owner PATCH may attach the DKT-331 status-only Undo
+  // marker. The same write context can contain engine status events.
+  const ownerBugDonePatch = new WeakSet<WriteContext>();
   const windows = () => windowsOf(deps.config);
   const summary = (w: { db: WriteContext['db']; now: string }, id: string): ItemSummary =>
     summaryOf({ db: w.db, windows: windows(), now: w.now }, id);
@@ -851,12 +854,17 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         );
         if (extra.length)
           throw new ToolError('validation', 'Close the Bug separately from other item edits.');
-        deps.services().items.setStatus(w, {
-          id: before.id,
-          status: 'done',
-          expected_version: input.expected_version,
-          override_reason: input.override_reason,
-        });
+        ownerBugDonePatch.add(w);
+        try {
+          deps.services().items.setStatus(w, {
+            id: before.id,
+            status: 'done',
+            expected_version: input.expected_version,
+            override_reason: input.override_reason,
+          });
+        } finally {
+          ownerBugDonePatch.delete(w);
+        }
         return itemText(w, before.id);
       }
       // DKT-60 FR-112 (contract DKT-63): the owner's set or clear is DKT-68's (epic-producer.ts).
@@ -1340,7 +1348,12 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
                 : `${who} gave up the lead on ${item.id}`,
           item_id: item.id,
           project_key: project,
-          data: { run_id: lead.id, end_reason: endReason },
+          data: {
+            run_id: lead.id,
+            end_reason: endReason,
+            // Undo of an owner Done restores the item, never an ended run.
+            ...(to === 'done' && !agent ? { undo_status_only: true } : {}),
+          },
           objects: [{ kind: 'run', id: lead.id }],
         });
         // Decision 61: closing as Done is a complete exit.
@@ -1386,9 +1399,20 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         set.closed_by = null;
         set.closed_at = null;
       }
-      if (w.actor.kind === 'owner')
-        ownerManualStatusMove(w, item.id, to, deps.config, set, undefined, input.override_reason);
-      else manualStatusMove(w, item.id, to, set);
+      const statusInverse =
+        w.actor.kind === 'owner'
+          ? ownerManualStatusMove(
+              w,
+              item.id,
+              to,
+              deps.config,
+              set,
+              undefined,
+              input.override_reason,
+            )
+          : [manualStatusMove(w, item.id, to, set)];
+      const ownerBugDoneUndo =
+        ownerBugDonePatch.has(w) && item.type === 'Bug' && to === 'done' && !agent;
       w.event({
         type: 'item.status_changed',
         summary: `${who} moved ${item.id} from ${from} to ${to}${input.reason ? `: ${input.reason}` : ''}`,
@@ -1402,7 +1426,11 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           ...(to === 'done' && input.changed_files
             ? { changed_files: input.changed_files.length }
             : {}),
+          ...(ownerBugDoneUndo ? { owner_bug_done_undo: true } : {}),
         },
+        // DKT-331: only the owner Bug Done move offers status-only Undo. The
+        // inverse contains the previous stored status and exact pin fields.
+        ...(ownerBugDoneUndo ? { inverse: statusInverse } : {}),
       });
       // B41: the close's branch joins the item's reported branches.
       if (to === 'done') addReportedBranch(w, item.id, input.branch);

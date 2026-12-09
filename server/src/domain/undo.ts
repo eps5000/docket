@@ -94,7 +94,33 @@ export function applyUndo(ctx: WriteContext, mutationId: string): { undone: stri
   if (events.some((e) => e.data && 'undo_of' in (JSON.parse(e.data) as object))) {
     throw new ToolError('validation', "An undo can't be undone. Make the change again instead.");
   }
-  if (events.some((e) => e.inverse === null)) {
+  // DKT-331: the owner Bug Done mutation can undo its item status while the
+  // ended run, lease and regression override remain in history. Those audit
+  // events deliberately have no inverse; every other event still needs one.
+  const ownerDoneStatus = events.find((e) => {
+    if (e.type !== 'item.status_changed' || e.actor_kind !== 'owner' || !e.inverse) return false;
+    const data = e.data
+      ? (JSON.parse(e.data) as {
+          status?: { new?: string };
+          owner_bug_done_undo?: boolean;
+          engine?: boolean;
+        })
+      : {};
+    return data.status?.new === 'done' && data.owner_bug_done_undo === true && !data.engine;
+  });
+  const auditOnly = (e: StoredEvent) => {
+    if (!ownerDoneStatus || e.item_id !== ownerDoneStatus.item_id || e.actor_kind !== 'owner')
+      return false;
+    const data = e.data
+      ? (JSON.parse(e.data) as { undo_status_only?: boolean; end_reason?: string })
+      : {};
+    return (
+      (['run.ended', 'item.regression_override'].includes(e.type) &&
+        data.undo_status_only === true) ||
+      (e.type === 'lease.ended' && data.end_reason === 'done')
+    );
+  };
+  if (events.some((e) => e.inverse === null && !auditOnly(e))) {
     throw new ToolError('validation', "This change can't be undone.");
   }
   const alreadyUndone = sqlite
@@ -150,6 +176,7 @@ export function applyUndo(ctx: WriteContext, mutationId: string): { undone: stri
 
   // Apply the inverses, newest first.
   for (const event of [...events].reverse()) {
+    if (auditOnly(event)) continue;
     const ops = JSON.parse(event.inverse!) as InverseOp[];
     for (const op of [...ops].reverse()) {
       if (op.op === 'update') {
@@ -162,6 +189,7 @@ export function applyUndo(ctx: WriteContext, mutationId: string): { undone: stri
     }
   }
   for (const event of events) {
+    if (auditOnly(event)) continue;
     ctx.event({
       type: event.type,
       summary: `Undid: ${event.summary}`,
