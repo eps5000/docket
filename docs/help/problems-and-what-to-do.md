@@ -6,6 +6,7 @@ order: 4
 anchors:
   - problems.stale_run
   - problems.failed_run
+  - problems.github_sync
   - problems.promote_failed
   - problems.cycle
   - problems.date_risk
@@ -128,6 +129,7 @@ Each choice reaches the agent as a note from you, and in its context. Each also 
 | Agent files changed outside Docket | You | **Review**: adopt, restore or keep local. See [Agent files](/help/agent-files). |
 | Extra backup copy failed | You | Check the extra backup folder in Settings. |
 | Backup failed or overdue | You | Check free space on the data volume, then take a backup now. It clears on the next good backup. See [Backups](/help/backups-restore-export). |
+| GitHub sync stopped or failed | Your Docket operator or coordinator | Restart Docket Sync. If GitHub authentication failed, run `gh auth login` on the sync host, then restart it. PR workflow facts use attributed reported artifacts or stay unknown until sync recovers. |
 | Two items overlap, and it needs you | You | Docket handles most overlaps itself. You get a card for a dependency loop, a dispute over who owns a part, or one still unresolved after a day. **Run one after the other**, or **They're compatible** (on a waiting one, **Keep this order** or **Run in parallel**). See [Shared changes and conflicts](/help/shared-changes-and-conflicts). |
 | Changes an approved design | You | Always comes to you, and that item waits while other work continues. **Approve the design change**, or **Send back** with a note. See [Shared changes and conflicts](/help/shared-changes-and-conflicts). |
 | Changed shared parts it didn't declare, and it needs you | You | Docket records the safe ones itself. For the rest: **Add to the declaration**, or **Send back**. |

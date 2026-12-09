@@ -63,6 +63,7 @@ import {
   type RadarRunResult,
 } from '../domain/radar.js';
 import { hostGitPasses } from '../domain/host-git.js';
+import { publishGithubSyncHealth } from '../domain/sync.js';
 import { planRunActivity } from '../domain/run-activity.js';
 import {
   applyWaitCheck,
@@ -380,6 +381,11 @@ export function startSweeper(
         );
     } catch (err) {
       report('idle check', err);
+    }
+    try {
+      publishGithubSyncHealth(runtime.write, runtime.clock().toISOString());
+    } catch (err) {
+      report('GitHub sync health', err);
     }
   }, opts.sweepMs ?? SWEEP_MS);
   let pinging = false;

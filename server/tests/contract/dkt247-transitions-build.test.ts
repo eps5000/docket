@@ -8,6 +8,7 @@ import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
 import * as workflowEngine from '../../src/domain/workflow/engine.js';
 import { applyTransitions } from '../../src/domain/workflow/transitions.js';
+import { seedFreshGithubSource } from './fresh-github-source.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -43,6 +44,7 @@ async function ownerApi() {
 }
 
 async function readyBuild() {
+  seedFreshGithubSource(h.server.runtime.db, h.server.runtime.clock().toISOString());
   const epic = (
     expectOk(
       await h.call('create_item', {

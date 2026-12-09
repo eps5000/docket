@@ -35,10 +35,11 @@ import { postmortemHold } from '../postmortem.js';
 import { releaseDetails, releaseGates, releaseTicketOf } from '../release.js';
 import { remainingTicketResources } from '../resource-cleanup.js';
 import { shapingMissing } from '../shaping.js';
-import { cardGithubOf } from '../sync.js';
+import { cardGithubOf, githubPrFactsUsable } from '../sync.js';
 import { planningApprovalFacts, usesLegacyPlanningBridge } from './planning-approval.js';
 
 export type FactSet = Record<FactName, boolean>;
+export type PrFactSource = 'sync' | 'reported' | 'unknown';
 
 /** An owner review Bug is already an approved finding on its epic. */
 function ownerReviewBug(type: string, epicId: string | null, fromReview: string | null): boolean {
@@ -51,11 +52,13 @@ function ownerReviewBug(type: string, epicId: string | null, fromReview: string 
 }
 export interface FactOptions {
   config?: Config;
+  pr_source?: { value: PrFactSource };
 }
 
 export interface TicketFactSnapshot {
   item: Pick<ItemRow, 'id' | 'type' | 'status' | 'epic_id' | 'project_key'>;
   facts: FactSet;
+  pr_fact_source: PrFactSource;
   owner_waits: number;
   problems: number;
   blocker_id?: string;
@@ -70,6 +73,7 @@ export function pageTicketFacts(
   ids: readonly string[],
   includeRelated = true,
   reviewEnvs = new Map<string, string>(),
+  now = new Date().toISOString(),
 ): Map<string, TicketFactSnapshot> {
   const out = new Map<string, TicketFactSnapshot>();
   if (ids.length === 0) return out;
@@ -86,9 +90,10 @@ export function pageTicketFacts(
       (SELECT r.waiting_on FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_waiting_on,
       (SELECT count(*) FROM questions q WHERE q.item_id = i.id AND q.answered_at IS NULL AND q.withdrawn_at IS NULL) AS owner_waits,
       EXISTS (SELECT 1 FROM links l WHERE l.to_id = i.id AND l.type = 'blocks') AS has_link,
-      (SELECT p.state FROM github_pr_links l JOIN github_prs p ON p.id = l.pr_id
+      (SELECT json_object('state', p.state, 'repo', p.repo) FROM github_pr_links l
+       JOIN github_prs p ON p.id = l.pr_id
        WHERE l.item_id = i.id AND l.kind = 'primary'
-       ORDER BY p.remote_updated_at DESC, p.number DESC LIMIT 1) AS pr_state,
+       ORDER BY p.remote_updated_at DESC, p.number DESC LIMIT 1) AS pr_observation,
       (SELECT a.state FROM artifacts a INDEXED BY artifacts_reported_pr
        JOIN runs r ON r.id = a.run_id AND r.item_id = i.id
        WHERE a.item_id = i.id AND a.kind = 'pr' AND a.run_id IS NOT NULL
@@ -126,7 +131,7 @@ export function pageTicketFacts(
     lead_waiting_on: string | null;
     owner_waits: number;
     has_link: number;
-    pr_state: string | null;
+    pr_observation: string | null;
     reported_pr_state: string | null;
     has_hr: number;
     has_checks: number;
@@ -296,6 +301,7 @@ export function pageTicketFacts(
       kinds.push(decision);
       decisionKinds.set(decision.packet_id, kinds);
     }
+  const freshRepos = new Map<string, boolean>();
   for (const row of rows) {
     const facts = Object.fromEntries(FACT_NAMES.map((name) => [name, false])) as FactSet;
     facts.item_canceled = row.status === 'canceled';
@@ -329,7 +335,19 @@ export function pageTicketFacts(
       ['ready', 'progress', 'review', 'done'].includes(row.status) ||
       gapsCleared(storedGaps(row.known_gaps));
     facts.epic_build_open = !!row.epic_id && (buildOpen.get(row.epic_id) ?? false);
-    const prState = row.pr_state ?? row.reported_pr_state;
+    const syncedPr = row.pr_observation as string | null;
+    const observation = syncedPr ? (JSON.parse(syncedPr) as { state: string; repo: string }) : null;
+    if (observation && !freshRepos.has(observation.repo))
+      freshRepos.set(observation.repo, githubPrFactsUsable(db, now, observation.repo));
+    const prState =
+      (observation && freshRepos.get(observation.repo) ? observation.state : null) ??
+      row.reported_pr_state;
+    const prFactSource: PrFactSource =
+      observation && freshRepos.get(observation.repo)
+        ? 'sync'
+        : row.reported_pr_state
+          ? 'reported'
+          : 'unknown';
     facts.pr_open = prState === 'open';
     facts.pr_merged = prState === 'merged';
     facts.reached_review_env = pageReviewEnv(row.project_key) === 'merge' && facts.pr_merged;
@@ -395,6 +413,7 @@ export function pageTicketFacts(
         project_key: row.project_key,
       },
       facts,
+      pr_fact_source: prFactSource,
       owner_waits: row.owner_waits,
       problems: 0,
       ...(blockerId ? { blocker_id: blockerId } : {}),
@@ -419,7 +438,7 @@ export function pageTicketFacts(
   }
   if (includeRelated) {
     const outside = [...new Set(blockerByItem.values())].filter((id) => !out.has(id));
-    const related = pageTicketFacts(db, outside, false, reviewEnvs);
+    const related = pageTicketFacts(db, outside, false, reviewEnvs, now);
     for (const snapshot of out.values())
       if (snapshot.blocker_id)
         snapshot.blocker_snapshot =
@@ -540,18 +559,21 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       scope.note_event_seq > (shape?.seq ?? 0);
     facts.owner_scope_answered = !!scope?.owner_choice;
     const pr = cardGithubOf(db, now, [itemId], []).tickets.get(itemId);
-    const reportedPr = pr
-      ? null
-      : (db.sqlite
-          .prepare(
-            `SELECT a.state FROM artifacts a INDEXED BY artifacts_reported_pr
+    const reportedPr =
+      pr && !pr.stale
+        ? null
+        : (db.sqlite
+            .prepare(
+              `SELECT a.state FROM artifacts a INDEXED BY artifacts_reported_pr
              JOIN runs r ON r.id = a.run_id AND r.item_id = ?
              WHERE a.item_id = ? AND a.kind = 'pr' AND a.run_id IS NOT NULL
                AND a.state IN ('open', 'merged')
              ORDER BY a.created_at DESC, a.id DESC LIMIT 1`,
-          )
-          .get(itemId, itemId) as { state: string } | undefined);
-    const prState = pr?.state ?? reportedPr?.state;
+            )
+            .get(itemId, itemId) as { state: string } | undefined);
+    const prState = (pr && !pr.stale ? pr.state : null) ?? reportedPr?.state;
+    if (opts.pr_source)
+      opts.pr_source.value = pr && !pr.stale ? 'sync' : reportedPr ? 'reported' : 'unknown';
     facts.pr_open = prState === 'open';
     facts.pr_merged = prState === 'merged';
     facts.reached_review_env = reviewEnvFor(db, item.project_key) === 'merge' && facts.pr_merged;

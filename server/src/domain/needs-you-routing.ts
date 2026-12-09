@@ -3,6 +3,7 @@ import type { Db } from '../db/client.js';
 import type { Config } from '../config.js';
 import { currentTarget } from './agent-files.js';
 import { targetName } from './agent-proposals.js';
+import { decisionBuildState, type BuildKind } from './decision-retirement.js';
 import { ownerActionForWait, personWaitNextStep } from './person-wait.js';
 import { cleanupDetail, currentCleanupRecord } from './resource-cleanup.js';
 import { heldResourceTriage } from './held-resource-triage.js';
@@ -45,6 +46,7 @@ const problemRowsFor = (view: NeedsYouResponse) => [
 export const PROBLEM_RESOLVERS = {
   stale_run: ['producer', 'Verify custody, then use the safe takeover path.'],
   failed_run: ['producer', 'Read the failure and redispatch or return the ticket to Ready.'],
+  github_sync: ['coordinator', 'Restart Docket Sync, or run gh auth login on its host.'],
   cycle: ['producer', 'Correct the erroneous dependency or prepare a scope choice.'],
   cross_epic_link: [
     'producer',
@@ -119,6 +121,7 @@ const HOUR = 60 * 60_000;
 export const HANDLING_LIMIT_MS: Record<Problem['kind'], number> = {
   stale_run: 2 * HOUR,
   failed_run: 4 * HOUR,
+  github_sync: 2 * HOUR,
   cycle: 24 * HOUR,
   cross_epic_link: 24 * HOUR,
   date_risk: 24 * HOUR,
@@ -337,16 +340,45 @@ function governanceChoice(value: string): { change: string; effect: string } | n
 }
 
 /** Explicit project-rule proposals are owner asks; ordinary records are not. */
-function governanceProposals(db: Db): { id: string; project_key: string; decision_md: string }[] {
-  return db.sqlite
-    .prepare(
-      `SELECT d.id, d.project_key, d.decision_md FROM decision_records d
-       JOIN projects p ON p.key = d.project_key
-       WHERE d.scope_kind = 'project' AND d.authority = 'agent' AND d.status = 'active'
-         AND d.confirmed_at IS NULL AND d.acknowledged_at IS NULL
-         AND d.provenance IS NOT 'relayed' AND p.deleted_at IS NULL`,
-    )
-    .all() as { id: string; project_key: string; decision_md: string }[];
+export const GOVERNANCE_PROPOSALS_PAGE_LIMIT = 128;
+export const GOVERNANCE_PROPOSALS_PAGE_SQL = `SELECT d.rowid AS cursor, d.id, d.project_key,
+  d.decision_md, d.building_ticket_id, d.build_kind
+  FROM decision_records d INDEXED BY decision_records_scope
+  WHERE d.project_key = ? AND d.scope_kind = 'project' AND d.scope_id IS NULL
+    AND d.authority = 'agent' AND d.status = 'active' AND d.review_grouped = 0
+    AND d.confirmed_at IS NULL AND d.acknowledged_at IS NULL
+    AND d.provenance IS NOT 'relayed' AND d.rowid > ?
+  ORDER BY d.rowid LIMIT ?`;
+
+/** Page through each live project's scope index without truncating owner asks. */
+function* governanceProposals(
+  db: Db,
+  scope: string,
+): Generator<{ id: string; project_key: string; decision_md: string }> {
+  const projects = db.sqlite
+    .prepare("SELECT key FROM projects WHERE deleted_at IS NULL AND (? = 'all' OR key = ?)")
+    .all(scope, scope) as { key: string }[];
+  const page = db.sqlite.prepare(GOVERNANCE_PROPOSALS_PAGE_SQL);
+  for (const project of projects) {
+    let cursor = 0;
+    for (;;) {
+      const rows = page.all(project.key, cursor, GOVERNANCE_PROPOSALS_PAGE_LIMIT) as {
+        cursor: number;
+        id: string;
+        project_key: string;
+        decision_md: string;
+        building_ticket_id: string | null;
+        build_kind: BuildKind | null;
+      }[];
+      if (rows.length === 0) break;
+      for (const row of rows) {
+        cursor = row.cursor;
+        if (decisionBuildState(db, row.building_ticket_id, row.build_kind).state !== 'retired')
+          yield row;
+      }
+      if (rows.length < GOVERNANCE_PROPOSALS_PAGE_LIMIT) break;
+    }
+  }
 }
 
 /** Stable entity keys keep several cards about one ticket, resource or install
@@ -885,7 +917,7 @@ export function routeNeedsYou(
   }
   // Focused ticket routing does not import global project-rule proposals.
   if (!focus)
-    for (const row of governanceProposals(db)) {
+    for (const row of governanceProposals(db, scope)) {
       const rule = governanceChoice(row.decision_md);
       if (!rule) continue;
       addOwner({

@@ -3,6 +3,7 @@ import { expectOk, startHarness, type ContractHarness } from './harness.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
 import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
+import { seedFreshGithubSource } from './fresh-github-source.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -50,6 +51,7 @@ async function readyTicket() {
 
 function mergedPr(ticket: string) {
   const at = h.server.runtime.clock().toISOString();
+  seedFreshGithubSource(h.server.runtime.db, at);
   sql()
     .prepare(
       `INSERT INTO github_prs

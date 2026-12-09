@@ -83,6 +83,7 @@ test('two batches actually containing the same PR remain ambiguous', () => {
     title: 'merge queue: merged #603: DKT-298',
     author: { login: 'app/mergify' },
     headRefName: 'mergify/merge-queue/a96066ade1',
+    state: 'OPEN',
   };
   assert.throws(
     () =>
@@ -92,6 +93,40 @@ test('two batches actually containing the same PR remain ambiguous', () => {
       ),
     /ambiguous_batch/,
   );
+});
+
+test('closed prior attempt and open retry select open batch', () => {
+  const prior = {
+    number: 706,
+    title: 'merge queue: checking #703 on main (aaaaaaa)',
+    author: { login: 'app/mergify' },
+    headRefName: 'mergify/merge-queue/old',
+    headRefOid: B,
+    baseRefName: 'main',
+    state: 'CLOSED',
+  };
+  const retry = {
+    ...prior,
+    number: 708,
+    headRefName: 'mergify/merge-queue/retry',
+    headRefOid: C,
+    state: 'OPEN',
+  };
+  assert.equal(selectBatch([retry, prior], 703)?.number, 708);
+  assert.equal(selectBatch([prior, retry], 703)?.number, 708);
+});
+
+test('newest closed attempt is selected when no batch is open', () => {
+  const prior = {
+    number: 706,
+    title: 'merge queue: checking #703 on main (aaaaaaa)',
+    author: { login: 'app/mergify' },
+    headRefName: 'mergify/merge-queue/old',
+    headRefOid: B,
+    baseRefName: 'main',
+    state: 'CLOSED',
+  };
+  assert.equal(selectBatch([prior, { ...prior, number: 708, headRefOid: C }], 703)?.number, 708);
 });
 const request = {
   repo: 'eps5000/docket',
@@ -141,6 +176,78 @@ function fake(overrides = {}) {
   };
   return { port, calls };
 }
+
+test('genuinely ambiguous open batches surface ambiguous_batch', async () => {
+  const { port } = fake({
+    remote: async () => A,
+    batch: async () => {
+      throw new Error('ambiguous_batch');
+    },
+  });
+  const outcome = await advance(request, port, { queued: true });
+  assert.equal(outcome.state, 'held');
+  assert.equal(outcome.reason, 'ambiguous_batch');
+});
+
+test('deliberate delivery errors surface their code and safe message', async () => {
+  for (const code of [
+    'checks_not_bounded',
+    'comments_not_bounded',
+    'invalid_merge_time',
+    'executable_missing',
+  ]) {
+    const { port } = fake({
+      remote: async () => A,
+      batch: async () => {
+        throw new Error(code);
+      },
+    });
+    const outcome = await advance(request, port, { queued: true });
+    assert.equal(outcome.reason, code);
+    assert.deepEqual(outcome.evidence, { message: code });
+  }
+  const unknown = fake({
+    remote: async () => A,
+    batch: async () => {
+      throw new Error('sensitive host detail');
+    },
+  });
+  const outcome = await advance(request, unknown.port, { queued: true });
+  assert.equal(outcome.reason, 'host_read_or_write_failed');
+  assert.deepEqual(outcome.evidence, {});
+});
+
+test('requeue window ignores a closed batch from before this round', async () => {
+  const queuedAt = new Date(Date.now() - 60_000).toISOString();
+  const prior = {
+    number: 706,
+    title: 'merge queue: checking #42 on main (aaaaaaa)',
+    author: { login: 'app/mergify' },
+    headRefName: 'mergify/merge-queue/old',
+    headRefOid: B,
+    baseRefName: 'main',
+    state: 'CLOSED',
+    createdAt: new Date(Date.now() - 60 * 60_000).toISOString(),
+  };
+  const candidates = [prior];
+  const { port } = fake({
+    remote: async () => A,
+    batch: async (since) => selectBatch(candidates, 42, since),
+  });
+  const ledger = { queued: true, queuedAt };
+  assert.equal((await advance(request, port, ledger)).reason, 'awaiting_batch');
+  assert.equal(ledger.batchNumber, undefined);
+  candidates.push({
+    ...prior,
+    number: 708,
+    headRefName: 'mergify/merge-queue/retry',
+    headRefOid: C,
+    state: 'OPEN',
+    createdAt: new Date().toISOString(),
+  });
+  assert.equal((await advance(request, port, ledger)).reason, 'awaiting_merge');
+  assert.equal(ledger.batchNumber, 708);
+});
 
 test('one push, replay, queue, exact batch suite and resulting main', async () => {
   let remote = null;

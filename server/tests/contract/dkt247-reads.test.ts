@@ -10,6 +10,7 @@ import {
 } from '../../src/domain/workflow/planning-approval.js';
 import { stateSeqs } from '../../src/domain/workflow/token.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
+import { seedFreshGithubSource } from './fresh-github-source.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -110,6 +111,7 @@ describe('DKT-247 workflow state reads', () => {
     const db = h.server.runtime.db;
     const sql = db.sqlite;
     const now = h.server.runtime.clock().toISOString();
+    seedFreshGithubSource(h.server.runtime.db, now, 'realistic/repo');
     const page = expectOk(await h.call('search_items', { project: 'STR', limit: 50 })).structured
       .items as { id: string }[];
     const ids = page.map((item) => item.id);
@@ -217,7 +219,7 @@ describe('DKT-247 workflow state reads', () => {
         }) as typeof statement;
       });
       try {
-        const snapshots = pageTicketFacts(db, subset);
+        const snapshots = pageTicketFacts(db, subset, true, undefined, now);
         const tokenSeqs = stateSeqs(db, subset);
         const ownerCache = new Map<string, ReturnType<typeof engine.evaluate>['next_owner']>();
         for (const id of subset) {
@@ -239,8 +241,8 @@ describe('DKT-247 workflow state reads', () => {
     const half = measured(ids.slice(0, 25));
     const full = measured(ids);
     expect(full.snapshots.size).toBe(50);
-    expect(half.queries).toBe(14);
-    expect(full.queries).toBe(14);
+    expect(half.queries).toBe(18);
+    expect(full.queries).toBe(18);
     expect(full.plans.length).toBeGreaterThan(0);
     expect(full.plans.filter((detail) => /\bSCAN (?:items|events|i|e)\b/i.test(detail))).toEqual(
       [],
