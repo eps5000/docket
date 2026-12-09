@@ -44,12 +44,15 @@ import {
   utcTime,
   type ItemRow,
   type RunRow,
+  summaryOf,
+  windowsOf,
 } from './model.js';
 import { auditFreshAt, PARKED_AUDIT_FRESH_MS } from './orca-audit-freshness.js';
 import { openPacketOf } from './packets.js';
 import { parseJson, storedWorkspace, treeKey, workspaceFacts } from './recovery-model.js';
 import type { WriteContext } from './write.js';
-import { manualStatusMove } from './workflow/transitions.js';
+import type { Config } from '../config.js';
+import { releaseStatusProjection } from './workflow/transitions.js';
 
 /** Each condition a takeover can fail, in the order a refusal names them (the tie-break). */
 export const TAKEOVER_FAILURES = [
@@ -312,6 +315,36 @@ export function takeOverForEpicClaim(
   });
 }
 
+/** The host capability, rather than an agent label, authorizes standalone recovery. */
+export function releaseStandaloneLeadForHost(
+  w: WriteContext,
+  input: { id: string; reason: string },
+  config: Config,
+  hasStream: (sessionId: string) => boolean,
+): { id: string; released_run_id: string; item: ItemSummary } {
+  if (w.actor.kind !== 'system')
+    throw new ToolError('forbidden', 'Standalone lead release requires the host coordinator.');
+  const item = requireItem(w.db, input.id) as unknown as ItemRow;
+  if (item.type === 'Epic' || item.epic_id)
+    throw new ToolError('validation', 'Host lead release applies only to standalone tickets.');
+  const holder = activeLead(w.db, item.id);
+  if (!holder) throw new ToolError('conflict', `${item.id} has no lead claim to release.`);
+  const summary = (id: string) =>
+    summaryOf({ db: w.db, windows: windowsOf(config), now: w.now }, id);
+  const result = releaseStaleHolder(w, item, holder, {
+    producerScope: null,
+    producerOk: true,
+    byRunId: null,
+    who: 'host coordinator',
+    authority: 'host capability verified for this standalone ticket',
+    reason: input.reason,
+    takeoverAfterMs: config.takeoverAfterMs,
+    sessionGone: !!holder.session_id && !hasStream(holder.session_id),
+    summary,
+  });
+  return { id: item.id, released_run_id: holder.id, item: result };
+}
+
 function releaseStaleHolder(
   w: WriteContext,
   item: ItemRow,
@@ -321,8 +354,10 @@ function releaseStaleHolder(
     producerOk: boolean;
     byRunId: string | null;
     who: string;
+    authority?: string;
     reason: string;
     takeoverAfterMs: number;
+    sessionGone?: boolean;
     summary: (id: string) => ItemSummary;
   },
 ): ItemSummary {
@@ -330,7 +365,7 @@ function releaseStaleHolder(
   const lastSignal = lastSignalOf(w, holder);
   const silentMs = ms(w.now) - ms(lastSignal);
   const waitMs = gone ? 0 : opts.takeoverAfterMs;
-  const live = holder.state !== 'parked' && !leaseExpired(holder, w.now);
+  const live = holder.state !== 'parked' && !leaseExpired(holder, w.now) && !opts.sessionGone;
   const tree = worktreeOf(w, holder, item, lastSignal);
   const failed = TAKEOVER_FAILURES.filter((f) => {
     switch (f) {
@@ -354,9 +389,19 @@ function releaseStaleHolder(
   });
 
   const holderName = actorName({ kind: 'agent', client: holder.client, label: holder.label });
-  const state = live ? 'live' : holder.state === 'parked' ? 'parked' : 'lease expired';
+  const state = live
+    ? 'live'
+    : holder.state === 'parked'
+      ? 'parked'
+      : opts.sessionGone
+        ? 'MCP session gone'
+        : 'lease expired';
   const stateSince =
-    holder.state === 'parked' ? holder.parked_at : live ? null : holder.lease_expires_at;
+    holder.state === 'parked'
+      ? holder.parked_at
+      : live || opts.sessionGone
+        ? null
+        : holder.lease_expires_at;
   if (failed.length > 0) {
     const triage = failed.every((f) => WORKTREE_FAILURES.includes(f));
     const code: ErrorCode = triage ? 'takeover_needs_triage' : 'takeover_risky';
@@ -407,7 +452,11 @@ function releaseStaleHolder(
     objects: [{ kind: 'run', id: holder.id }],
   });
   if (item.status === 'progress') {
-    manualStatusMove(w, item.id, 'ready');
+    releaseStatusProjection(w, item.id, {
+      status_pin: null,
+      status_pin_at: null,
+      status_pin_by: null,
+    });
     w.event({
       type: 'item.status_changed',
       summary: `${item.id} moved from progress to ready: taken over by ${who}`,
@@ -417,7 +466,7 @@ function releaseStaleHolder(
     });
   } else w.update('items', item.id, {});
   const text = [
-    `Takeover checks passed for ${item.id}: ${who} is ${opts.producerScope}'s recorded producer;`,
+    `Takeover checks passed for ${item.id}: ${opts.authority ?? `${who} is ${opts.producerScope}'s recorded producer`};`,
     `${holderName} was ${state}${stateSince ? ` since ${utcTime(stateSince, w.now)}` : ''}, silent since ${utcTime(lastSignal, w.now)}`,
     gone ? '(Orca reported its worker lost);' : `(at least ${Math.round(waitMs / 60_000)} min);`,
     `worktree ${tree.path ?? '?'} on ${tree.branch ?? '?'} clean and pushed at ${tree.head_sha?.slice(0, 7) ?? '?'} (${tree.source === 'host' ? 'host check' : 'workspace record'});`,
