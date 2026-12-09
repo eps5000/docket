@@ -3550,7 +3550,7 @@
   },
   {
     "name": "put_document",
-    "description": "Store a document on an item or project; the same name makes a new version. content_text, or content_base64 up to 25 MB (larger: POST to /agent-upload, then pass document_version_id).",
+    "description": "Version an item or project document. Inline up to 25 MB; larger: POST /agent-upload.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3585,6 +3585,13 @@
         "mime": {
           "type": "string",
           "maxLength": 120
+        },
+        "reopen_approval": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 1000
         },
         "run_id": {
           "type": "string"
