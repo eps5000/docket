@@ -13,6 +13,8 @@ import {
   WaitChip,
   Button,
   Chip,
+  Dialog,
+  DialogCancel,
   EpicDepsLine,
   EpicMidflightLine,
   EpicReadinessLine,
@@ -63,8 +65,11 @@ function ClosedProvenance({ item }: { item: ItemDetailResponse['item'] }) {
 export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse }) {
   const prioId = useId();
   const overrideId = useId();
+  const doneReasonId = useId();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
+  const [doneOpen, setDoneOpen] = useState(false);
+  const [doneReason, setDoneReason] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
   const [regressionRefusal, setRegressionRefusal] = useState<{
     id: string;
@@ -163,6 +168,41 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
       () => apiClient['items.unarchive']({ params: { id: item.id } }),
       `${item.id} is back in your views.`,
     );
+  const closeDoneDialog = () => {
+    if (busy) return;
+    setDoneOpen(false);
+    setDoneReason('');
+  };
+  const markDone = async () => {
+    setBusy(true);
+    try {
+      const result = await runOwnerMutation(
+        () =>
+          apiClient['items.patch']({
+            params: { id: item.id },
+            body: {
+              expected_version: item.version,
+              status: 'done',
+              ...(data?.owner_done?.requires_override
+                ? { override_reason: doneReason.trim() }
+                : {}),
+            },
+          }),
+        { success: `Marked ${item.id} Done.`, refetch: [queryKeys.item(item.id)] },
+      );
+      if (result) {
+        setDoneOpen(false);
+        setDoneReason('');
+        await queryClient.invalidateQueries({ queryKey: queryKeys.all });
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Couldn’t mark Done. Try again.', {
+        tone: 'error',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="tk-head" data-section="header">
       <div className="grow">
@@ -298,6 +338,11 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
             </>
           )}
           {data && <BackToPlanning data={data} />}
+          {item.type === 'Bug' && open && data?.owner_done?.available && (
+            <Button size="sm" disabled={busy} onClick={() => setDoneOpen(true)}>
+              Mark Done
+            </Button>
+          )}
           {item.status === 'done' &&
             (item.archived ? (
               <>
@@ -318,6 +363,52 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
             ))}
           {open && data && <CancelMenu data={data} />}
         </div>
+        {doneOpen && data?.owner_done?.available && (
+          <Dialog
+            title={`Mark ${item.id} Done?`}
+            onClose={closeDoneDialog}
+            destructive
+            footer={
+              <>
+                <DialogCancel disabled={busy} onClick={closeDoneDialog} />
+                <Button
+                  variant="primary"
+                  disabled={busy || (data.owner_done.requires_override && !doneReason.trim())}
+                  onClick={() => void markDone()}
+                >
+                  Mark Done
+                </Button>
+              </>
+            }
+          >
+            <p>
+              {item.id} moves from {item.status === 'review' ? 'Review' : 'In progress'} to Done.
+            </p>
+            {item.lead && (
+              <p>
+                {item.lead.label ?? item.lead.client}’s agent run ends. Its work record stays in
+                Activity.
+              </p>
+            )}
+            <p>
+              Undo restores the previous status and pin, but Undo cannot revive an ended agent run
+              or erase an owner override event. An agent must claim again to continue.
+            </p>
+            {data.owner_done.requires_override && (
+              <>
+                <p>The Bug regression test gate is not met. Give your reason to override it.</p>
+                <label htmlFor={doneReasonId}>Owner override reason</label>
+                <textarea
+                  id={doneReasonId}
+                  className="input"
+                  maxLength={1000}
+                  value={doneReason}
+                  onChange={(event) => setDoneReason(event.target.value)}
+                />
+              </>
+            )}
+          </Dialog>
+        )}
         {workflow?.next_owner && workflow.next_action && (
           <p className="src workflow-next">
             next: {workflow.next_owner} · {workflow.next_action}
