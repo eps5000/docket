@@ -96,6 +96,46 @@ describe('known gaps over MCP (decision 58)', () => {
     }
   });
 
+  it('preserves an approved existing gap when appending two more', async () => {
+    const id = await create('Bug');
+    const original = { gap: 'Original risk' };
+    expectOk(
+      await h.call('update_item', { id, expected_version: version(id), known_gaps: [original] }),
+    );
+    const approved = { decision_id: 'dec_original', at: '2026-12-09T00:00:00.000Z' };
+    sql()
+      .prepare('UPDATE items SET known_gaps = ? WHERE id = ?')
+      .run(JSON.stringify({ gaps: [{ ...original, settled: null }], approved }), id);
+    const run_id = expectOk(await h.call('claim_lead', { id, agent_label: 'bug-fixer' })).structured
+      .run_id as string;
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(id);
+    const appended = [
+      { gap: 'Second risk', reason: 'Found later', settlement_plan: 'Resolve before Done' },
+      { gap: 'Third risk', reason: 'Found later', settlement_plan: 'Resolve before Done' },
+    ];
+
+    expectOk(
+      await h.call('update_item', {
+        id,
+        expected_version: version(id),
+        known_gaps: [original, ...appended],
+        run_id,
+      }),
+    );
+    const gaps = (
+      expectOk(await h.call('get_item', { id, fields: ['known_gaps'] })).structured.item as {
+        known_gaps: {
+          approved: unknown;
+          gaps: { gap: string; approved: { decision_id: string } | null }[];
+        };
+      }
+    ).known_gaps;
+    expect(gaps.approved).toBeNull();
+    expect(gaps.gaps.map((gap) => gap.gap)).toEqual([original.gap, ...appended.map((g) => g.gap)]);
+    expect(gaps.gaps[0]?.approved?.decision_id).toBe(approved.decision_id);
+    expect(gaps.gaps.slice(1).map((gap) => gap.approved)).toEqual([null, null]);
+  });
+
   it('appends a review-found gap to an in-progress Bug and records the append in activity', async () => {
     const id = await create('Bug');
     const original = {
