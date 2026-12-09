@@ -816,7 +816,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       const affectedEpics = changed.epic_id
         ? [before.epic_id, input.epic]
             .filter((id): id is string => !!id)
-            .filter((id) => ['ready', 'progress', 'review'].includes(requireItem(w.db, id).status))
+            .filter((id) => ['progress', 'review'].includes(requireItem(w.db, id).status))
         : [];
       if (midflightSeq || pendingPostmortemSeq || affectedEpics.length > 0)
         applyTransitions(
