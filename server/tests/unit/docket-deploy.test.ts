@@ -5,6 +5,7 @@
  * scripts applied is turned red here and must hold before production changes.
  */
 import { dirname, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
@@ -16,6 +17,7 @@ const { runDeploy } = await load('lib/deploy.mjs');
 const { loadConfig, describeConfig } = await load('lib/config.mjs');
 const { toolsFrom, migrationsFrom } = await load('lib/expect.mjs');
 const { main, parseArgs } = await load('docket-deploy.mjs');
+const { RETENTION_CHECK } = await load('lib/backup.mjs');
 
 const SHA = '9418ac5'.padEnd(40, 'e');
 const DIGEST = 'sha256:' + 'b'.repeat(64);
@@ -124,7 +126,8 @@ function fakeHost(over: Record<string, unknown> = {}) {
       Options: null,
     },
     containerMounts: [{ Type: 'volume', Name: 'docket-data', Destination: '/data' }],
-    receipt: '{"volume":{"last_error":null,"last_archive":"docket-20261130-0300.tar.gz","last_success_at":"2026-11-30T03:00:00.000Z"}}',
+    receipt:
+      '{"volume":{"last_error":null,"last_archive":"docket-20261130-0300.tar.gz","last_success_at":"2026-11-30T03:00:00.000Z"}}',
     loseBackup: false,
     devMigrations: 31,
     devItems: 120,
@@ -245,6 +248,30 @@ function fakeHost(over: Record<string, unknown> = {}) {
       if (a0 === 'exec') {
         const container = args.includes('-w') ? args[3] : args[1];
         const js = args.includes('-e') ? (args[args.indexOf('-e') + 1] ?? '') : '';
+        if (args[2] === 'node' && args[3] === '-e' && js.includes('const cutoff')) {
+          const input = args.slice(args.indexOf('--') + 1);
+          const cutoff = Date.parse(input[1]!) - Number(input[0]) * 86_400_000;
+          return ok(
+            JSON.stringify(
+              input.slice(2).filter((name) => {
+                const match = /^(?:docket|tasklite)-(\d{8})-(\d{4}|\d{6})(?:-\d+)?\.tar\.gz$/.exec(
+                  name,
+                );
+                if (!match) return false;
+                const stamp = match[1]! + match[2]!;
+                const taken = Date.UTC(
+                  Number(stamp.slice(0, 4)),
+                  Number(stamp.slice(4, 6)) - 1,
+                  Number(stamp.slice(6, 8)),
+                  Number(stamp.slice(8, 10)),
+                  Number(stamp.slice(10, 12)),
+                  Number(stamp.slice(12, 14) || 0),
+                );
+                return taken < cutoff;
+              }),
+            ),
+          );
+        }
         if (js.includes('part_leases')) {
           h.onCensus(++h.censusReads);
           const c = { ...h.census };
@@ -1018,7 +1045,7 @@ describe('deploy: each gate turned red holds before production changes (exit 2)'
       backups: [expired, retained],
       pruneBackups: [expired],
     });
-    expect(pruned.code).toBe(0);
+    expect(pruned.code, JSON.stringify(lines(pruned.h))).toBe(0);
     expect(swapped(pruned.h)).toBe(true);
 
     const mixed = await deploy({
@@ -1028,6 +1055,46 @@ describe('deploy: each gate turned red holds before production changes (exit 2)'
     expect(mixed.code).toBe(2);
     expect(lines(mixed.h).find((line) => line.result === 'hold')?.detail).toContain(retained);
     expect(swapped(mixed.h)).toBe(false);
+
+    const malformed = await deploy({
+      backups: ['unrecognized-20261115-0300.tar.gz'],
+      pruneBackups: ['unrecognized-20261115-0300.tar.gz'],
+    });
+    expect(malformed.code).toBe(2);
+    expect(swapped(malformed.h)).toBe(false);
+
+    const unknownPolicy = await deploy({ backupKeepDays: 0 });
+    expect(unknownPolicy.code).toBe(2);
+    expect(lines(unknownPolicy.h).find((line) => line.result === 'hold')?.detail).toContain(
+      'backup retention policy is not confirmed',
+    );
+
+    const invalidTimestamp = await deploy({
+      receipt:
+        '{"volume":{"last_error":null,"last_archive":"docket-20261130-0300.tar.gz","last_success_at":"not-a-time"}}',
+    });
+    expect(invalidTimestamp.code).toBe(2);
+    expect(swapped(invalidTimestamp.h)).toBe(false);
+  });
+  it('retention cutoff uses the container local timezone', () => {
+    const run = (timezone: string, names: string[]) =>
+      spawnSync(
+        process.execPath,
+        ['-e', RETENTION_CHECK, '--', '14', '2026-11-30T03:00:00.000Z', ...names],
+        {
+          encoding: 'utf8',
+          env: { ...process.env, TZ: timezone },
+        },
+      );
+    const chicago = run('America/Chicago', [
+      'docket-20261115-2059.tar.gz',
+      'docket-20261115-2100.tar.gz',
+    ]);
+    expect(chicago.status, chicago.stderr).toBe(0);
+    expect(JSON.parse(chicago.stdout)).toEqual(['docket-20261115-2059.tar.gz']);
+    const utc = run('UTC', ['docket-20261116-0259.tar.gz', 'docket-20261116-0300.tar.gz']);
+    expect(utc.status, utc.stderr).toBe(0);
+    expect(JSON.parse(utc.stdout)).toEqual(['docket-20261116-0259.tar.gz']);
   });
 });
 
