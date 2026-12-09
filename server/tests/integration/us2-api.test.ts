@@ -27,6 +27,7 @@ import {
 import type { z } from 'zod';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadSampleSeed } from '../../src/db/seed/loader.js';
+import { openDb } from '../../src/db/client.js';
 import { NOW } from '../us1-helpers.js';
 import { TestClock } from '../helpers.js';
 import { createTestServer, parseSetCookies, readUntil, type TestServer } from './harness.js';
@@ -247,6 +248,57 @@ describe('GET /api/work', () => {
     expect(changed.headers.get('etag')).not.toBe(etag);
     const updated = workResponse.parse(await changed.json());
     expect(updated.items.find((row) => row.id === item.id)?.title).toBe(newTitle);
+  });
+
+  it('invalidates Work after signal, presence and time changes without new events', async () => {
+    const path = '/api/work?quick=active&layout=board';
+    const validator = async (known?: string) => {
+      const response = await s.request(path, {
+        headers: { cookie, ...(known ? { 'if-none-match': known } : {}) },
+      });
+      return { status: response.status, etag: response.headers.get('etag') };
+    };
+    const eventSeq = () =>
+      (sql().prepare('SELECT seq FROM events ORDER BY seq DESC LIMIT 1').get() as { seq: number })
+        .seq;
+    const unchangedEvents = eventSeq();
+    const run = sql().prepare('SELECT id FROM runs LIMIT 1').get() as { id: string };
+    const initial = await validator();
+    expect(initial.status).toBe(200);
+    expect(initial.etag).toBeTruthy();
+
+    sql().prepare('UPDATE runs SET last_signal_at = ? WHERE id = ?').run(NOW.toISOString(), run.id);
+    expect(eventSeq()).toBe(unchangedEvents);
+    const signal = await validator(initial.etag!);
+    expect(signal.status).toBe(200);
+    expect(signal.etag).not.toBe(initial.etag);
+
+    sql()
+      .prepare('UPDATE runs SET orca_presence_at = ? WHERE id = ?')
+      .run(NOW.toISOString(), run.id);
+    expect(eventSeq()).toBe(unchangedEvents);
+    const presence = await validator(signal.etag!);
+    expect(presence.status).toBe(200);
+    expect(presence.etag).not.toBe(signal.etag);
+
+    const otherConnection = openDb(s.runtime.db.path);
+    try {
+      otherConnection.sqlite
+        .prepare('UPDATE runs SET last_signal_at = ? WHERE id = ?')
+        .run(new Date(NOW.getTime() + 1_000).toISOString(), run.id);
+    } finally {
+      otherConnection.sqlite.close();
+    }
+    expect(eventSeq()).toBe(unchangedEvents);
+    const external = await validator(presence.etag!);
+    expect(external.status).toBe(200);
+    expect(external.etag).not.toBe(presence.etag);
+
+    s.clock.advance(s.runtime.config.liveWindowMs + 1_000);
+    expect(eventSeq()).toBe(unchangedEvents);
+    const elapsed = await validator(external.etag!);
+    expect(elapsed.status).toBe(200);
+    expect(elapsed.etag).not.toBe(external.etag);
   });
 
   it('first board/list cards are a subset of the complete Active view with full column totals', async () => {
