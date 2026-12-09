@@ -40,7 +40,7 @@ For a non-bug ticket added during Build, the verifier who did not shape it tests
 | 4. Pain           | It resolves a real pain point, preferably one that grows if deferred. | It is speculative or creates a new problem. |
 | 5. Future options | It preserves future options.                                          | It constrains the design unnecessarily.     |
 
-**Ordered tie-break:** first test letter and spirit. A failure of either goes to the owner as one add, defer or drop decision; Build continues elsewhere. If both pass and the remaining tests are unclear, a reversible addition proceeds with the verifier's reasoning recorded as a decision. An owner add updates the spec and plan versions without a new planning round.
+**Ordered tie-break:** first test letter and spirit. A failure of either goes to the owner as one add, defer or drop decision; Build continues elsewhere. If both pass and the remaining tests are unclear, a reversible addition proceeds with the verifier's reasoning recorded as a decision. For an owner add, update spec.md or plan.md with `reopen_approval: true` and a reason citing the Add decision. Include its decision ID in the changed document so the approval pin advances without a new planning round.
 
 Bugs skip the scope test. The producer writes them up and dispatches an implementer or fixer, never fixes them. For a mid-Build Design or Exploration ticket, ask why planning did not settle it. Tag an owner question `planning_gap` when Clarify missed it or `execution_miss` when execution missed the approved plan; carry it to the postmortem after Done.
 

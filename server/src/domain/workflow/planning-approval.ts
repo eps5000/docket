@@ -134,7 +134,7 @@ function approvalFactsFromRows(
       documents.some((doc) => doc.name === 'plan.md') &&
       documents.every((doc) => currentByName.get(doc.name) === doc.document_version_id) &&
       latest
-        .filter((doc) => doc.name.startsWith('prototype'))
+        .filter((doc) => doc.name.toLowerCase().startsWith('prototype'))
         .every((doc) => documents.some((pin) => pin.name === doc.name));
   }
   return {
@@ -372,7 +372,12 @@ export function assertDesignDocumentWritable(
        AND approved_at IS NOT NULL AND invalidated_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1`,
     )
     .get(epicId) as { documents_json: string } | undefined;
-  if (!row || !pins(row.documents_json).some((doc) => doc.name === name)) return;
+  if (
+    !row ||
+    (!name.toLowerCase().startsWith('prototype') &&
+      !pins(row.documents_json).some((doc) => doc.name === name))
+  )
+    return;
   if (!reopenApproval)
     throw new ToolError(
       'approved_document_protected',
@@ -441,7 +446,7 @@ export function invalidateOnDocumentChange(
     | undefined;
   if (!row || row.invalidated_at) return null;
   const old = pins(row.documents_json).find((doc) => doc.name === name);
-  if (!old && !name.startsWith('prototype')) return null;
+  if (!old && !name.toLowerCase().startsWith('prototype')) return null;
   if (old?.document_version_id === newVersion) return null;
   if (fullPath && (name === 'spec.md' || name === 'plan.md') && row.decision_id) {
     const scope = w.db.sqlite

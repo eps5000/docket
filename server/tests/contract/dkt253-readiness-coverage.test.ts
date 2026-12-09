@@ -10,6 +10,14 @@ const readinessSource = readFileSync(
   new URL('../../src/domain/readiness.ts', import.meta.url),
   'utf8',
 );
+const planningPlan = readFileSync(
+  new URL('../../../skills/docket-planner/references/planning-plan.md', import.meta.url),
+  'utf8',
+);
+const planningBreakdown = readFileSync(
+  new URL('../../../skills/docket-planner/references/planning-breakdown.md', import.meta.url),
+  'utf8',
+);
 
 // Keep this inventory exact: adding a verifier input to the reference requires
 // a currency rule and a behavioral regression in the same change.
@@ -48,6 +56,25 @@ const checkedInputs = [
 ] as const;
 
 describe('DKT-253 readiness reference coverage', () => {
+  it('keeps the ticket map in the unpinned work plan and checks new scope against approved design', () => {
+    expect(planningPlan).toContain(
+      'name: "workplan.md" }` for the ticket map, waves, task contracts, file ownership and sequencing',
+    );
+    expect(planningPlan).toContain('It is never approval-pinned.');
+    expect(planningBreakdown).toContain(
+      'Update `workplan.md` with ticket IDs, task contracts, ownership and waves',
+    );
+    expect(reference).toContain(
+      'Use the approved design as the source of truth for every requirement, constraint and outcome.',
+    );
+    expect(reference).toContain(
+      'report any extra outcome as new scope, not a breakdown correction.',
+    );
+    expect(reference).toContain(
+      'Work-plan edits and verifier-driven ticket corrections do not reopen design approval.',
+    );
+  });
+
   it('accounts for every ticket input the independent verifier reads', () => {
     const section = reference.split('**Each ticket.**')[1]!.split('An Exploration')[0]!;
     const bullets = [...section.matchAll(/^- (.+)$/gm)].map((match) => match[1]);

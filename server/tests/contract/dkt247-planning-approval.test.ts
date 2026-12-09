@@ -241,6 +241,35 @@ describe('DKT-290 approved design and mutable work plan', () => {
     expect(facts(id).approval_current).toBe(true);
   });
 
+  it.each(['prototype-mobile.html', 'Prototype-mobile.html'])(
+    'protects a new %s after approval and accepts a reasoned reopen',
+    async (name) => {
+      const { id, runId } = await approvedPlanningEpic();
+      const input = {
+        item_id: id,
+        name,
+        kind: 'planning',
+        content_text: '<h1>Mobile design</h1>',
+        run_id: runId,
+      };
+      expectToolError(await h.call('put_document', input), 'approved_document_protected');
+      expect(
+        h.server.runtime.db.sqlite
+          .prepare('SELECT count(*) AS n FROM documents WHERE item_id = ? AND name = ?')
+          .get(id, name),
+      ).toEqual({ n: 0 });
+      expect(facts(id).approval_current).toBe(true);
+      expectOk(
+        await h.call('put_document', {
+          ...input,
+          reopen_approval: true,
+          reason: 'Add a new owner-visible mobile prototype.',
+        }),
+      );
+      expect(facts(id).approval_current).toBe(false);
+    },
+  );
+
   it('requires a reason to reopen approval and shows it in the next request', async () => {
     const { id, runId, owner, documents } = await approvedPlanningEpic();
     expectToolError(
