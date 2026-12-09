@@ -285,6 +285,8 @@ const CONTAINER_ID = /^[a-f0-9]{64}$/;
 const PROTECTED_CONTAINERS = new Set(['docket', 'docket-dev']);
 const PROTECTED_VOLUMES = new Set(['docket-data', 'tasklite-data', 'docket-dev-data']);
 export const E2E_REQUEST_LABEL = 'com.docket.e2e.request';
+export const E2E_WORKTREE_LABEL = 'com.docket.e2e.worktree';
+export const E2E_STARTED_LABEL = 'com.docket.e2e.started';
 
 /** Fixed categories keep Docker's paths, build output and credentials out of diagnostics. */
 function dockerFailureDiagnostic(error, stderr) {
@@ -331,13 +333,21 @@ export function createDockerHost({
   composeFiles,
   project = 'docket-e2e',
   containerName = 'docket-e2e',
+  volumeName = 'docket-e2e-data',
+  imageName = 'docket:e2e',
+  worktreePath = null,
+  startedAt = null,
   hostId = 'local',
 } = {}) {
   if (
     !Array.isArray(composeFiles) ||
     composeFiles.length < 2 ||
-    project !== 'docket-e2e' ||
-    containerName !== 'docket-e2e'
+    !/^docket-e2e(?:-[a-z0-9-]{1,48})?$/.test(project) ||
+    containerName !== project ||
+    volumeName !== `${project}-data` ||
+    (project !== 'docket-e2e' &&
+      imageName !== `docket:e2e-${project.slice('docket-e2e-'.length)}`) ||
+    (project !== 'docket-e2e' && (!worktreePath || !Number.isFinite(Date.parse(startedAt))))
   )
     throw problem('container_scope_invalid');
   const composeArgs = ['compose', '-p', project, ...composeFiles.flatMap((file) => ['-f', file])];
@@ -346,6 +356,11 @@ export function createDockerHost({
       [...composeArgs, ...args],
       {
         DOCKET_E2E_REQUEST_KEY: key,
+        DOCKET_E2E_CONTAINER: containerName,
+        DOCKET_E2E_VOLUME: volumeName,
+        DOCKET_E2E_IMAGE: imageName,
+        DOCKET_E2E_WORKTREE: worktreePath ?? '',
+        DOCKET_E2E_STARTED_AT: startedAt ?? '',
         DOCKET_E2E_ALLOWED_HOSTS: `127.0.0.1:${process.env.DOCKET_HOST_PORT ?? 7420},127.0.0.1:7420`,
         DOCKET_SEED: 'sample',
         DOCKET_SEED_STRESS: process.env.DOCKET_SEED_STRESS ?? '1',
@@ -356,6 +371,10 @@ export function createDockerHost({
     hostId,
     project,
     containerName,
+    volumeName,
+    imageName,
+    worktreePath,
+    startedAt,
     protectedContainer: (intent) =>
       intent.kind !== 'container' ||
       intent.host_id !== hostId ||
@@ -419,7 +438,10 @@ export function createDockerHost({
       await docker(['start', id]);
     },
     async down(key) {
-      await runCompose(['down'], key);
+      await runCompose(
+        ['down', '--volumes', ...(project === 'docket-e2e' ? [] : ['--rmi', 'all'])],
+        key,
+      );
     },
     async assertSoleContainer(id) {
       const rows = (
@@ -452,11 +474,14 @@ export async function verifyDockerContainer(observation, { intent, host, require
     labels?.[E2E_REQUEST_LABEL] !== intent.request_key ||
     labels?.['com.docker.compose.project'] !== host.project ||
     labels?.['com.docker.compose.service'] !== 'docket' ||
-    observation?.Config?.Image !== 'docket:e2e' ||
+    observation?.Config?.Image !== host.imageName ||
     !observation?.Config?.Env?.includes('DOCKET_SEED=sample') ||
     !Array.isArray(mounts) ||
     mounts.some((mount) => PROTECTED_VOLUMES.has(mount?.Name)) ||
-    !mounts.some((mount) => mount?.Destination === '/data' && mount?.Name === 'docket-e2e-data') ||
+    !mounts.some((mount) => mount?.Destination === '/data' && mount?.Name === host.volumeName) ||
+    (host.worktreePath && labels?.['com.docket.e2e.managed'] !== '1') ||
+    (host.worktreePath && labels?.[E2E_WORKTREE_LABEL] !== host.worktreePath) ||
+    (host.startedAt && labels?.[E2E_STARTED_LABEL] !== host.startedAt) ||
     (requireCreated && observation?.State?.Status !== 'created') ||
     !Number.isFinite(Date.parse(observation?.Created ?? ''))
   )
@@ -1055,8 +1080,17 @@ export async function inventoryWorkers({ docket, signal }, options = {}) {
 /** Read-only e2e Compose census. Other Docker paths remain a named coverage hold. */
 export async function inventoryContainers({ docket, signal }, options = {}) {
   const docker = options.docker ?? dockerCall;
-  const [exact, raw, engineRaw] = await Promise.all([
+  const [exact, raw, legacyRaw, engineRaw] = await Promise.all([
     exactRegisterRows(docket, signal),
+    docker([
+      'ps',
+      '-a',
+      '--no-trunc',
+      '--filter',
+      'label=com.docket.e2e.managed=1',
+      '--format',
+      '{{.ID}}|{{.Names}}',
+    ]),
     docker([
       'ps',
       '-a',
@@ -1070,7 +1104,9 @@ export async function inventoryContainers({ docket, signal }, options = {}) {
   ]);
   if (!exact || !engineRaw || engineRaw.length > 200) return null;
   const engine = `eng_${createHash('sha256').update(engineRaw).digest('hex').slice(0, 32)}`;
-  const lines = raw ? raw.split(/\r?\n/).filter(Boolean) : [];
+  const lines = [
+    ...new Set([raw, legacyRaw].flatMap((value) => value?.split(/\r?\n/).filter(Boolean) ?? [])),
+  ];
   if (lines.length > 1000) return null;
   const owned = new Set(
     exact

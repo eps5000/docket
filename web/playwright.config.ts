@@ -1,11 +1,50 @@
 import { defineConfig, devices } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { createLocalIsolation, releaseLocalIsolation } from './e2e/isolation';
+
+const ci = !!process.env.CI;
+// CI owns a prestarted container. Local Playwright runs reserve their own
+// identities and ports before the config or any test module reads the URL.
+if (!ci && process.env.DOCKET_E2E_NO_START !== '1' && !process.env.DOCKET_E2E_ISOLATION) {
+  const requestedURL = process.env.DOCKET_BASE_URL ? new URL(process.env.DOCKET_BASE_URL) : null;
+  if (requestedURL && (requestedURL.protocol !== 'http:' || requestedURL.hostname !== '127.0.0.1'))
+    throw new Error('Local e2e URL must use HTTP on 127.0.0.1');
+  const urlPort = requestedURL ? Number(requestedURL.port || 80) : undefined;
+  const envPort = process.env.DOCKET_HOST_PORT ? Number(process.env.DOCKET_HOST_PORT) : undefined;
+  if (urlPort !== undefined && envPort !== undefined && urlPort !== envPort)
+    throw new Error('DOCKET_BASE_URL and DOCKET_HOST_PORT select different ports');
+  const isolation = await createLocalIsolation(
+    fileURLToPath(new URL('..', import.meta.url)),
+    undefined,
+    {
+      hostPort: envPort ?? urlPort,
+      kitPort: process.env.DOCKET_KIT_PORT ? Number(process.env.DOCKET_KIT_PORT) : undefined,
+    },
+  );
+  process.once('exit', () => {
+    try {
+      releaseLocalIsolation(isolation);
+    } catch {
+      // Teardown reports its own error; process exit must not mask it.
+    }
+  });
+  process.env.DOCKET_E2E_ISOLATION = JSON.stringify(isolation);
+  process.env.DOCKET_E2E_PROJECT = isolation.project;
+  process.env.DOCKET_E2E_CONTAINER = isolation.container;
+  process.env.DOCKET_E2E_VOLUME = isolation.volume;
+  process.env.DOCKET_E2E_IMAGE = `docket:e2e-${isolation.project.slice('docket-e2e-'.length)}`;
+  process.env.DOCKET_E2E_WORKTREE = isolation.worktreePath;
+  process.env.DOCKET_E2E_STARTED_AT = isolation.startedAt;
+  process.env.DOCKET_HOST_PORT ??= String(isolation.port);
+  process.env.DOCKET_BASE_URL ??= `http://127.0.0.1:${process.env.DOCKET_HOST_PORT}`;
+  process.env.DOCKET_KIT_PORT ??= String(isolation.kitPort);
+}
 
 const baseURL = process.env.DOCKET_BASE_URL ?? 'http://127.0.0.1:7420';
 /** The kit gallery is dev and test builds only, so its spec runs against a Vite dev server. */
 const kitPort = Number(process.env.DOCKET_KIT_PORT ?? 5179);
 const kitURL = `http://127.0.0.1:${kitPort}`;
-const ci = !!process.env.CI;
 /**
  * Decision 32: the default run is local trust. `DOCKET_E2E_PROTECTED=1` runs
  * only the `@protected` specs, against an instance with DOCKET_PROTECTED_MODE=on.
@@ -33,6 +72,9 @@ if (kitServer) {
  */
 export default defineConfig({
   testDir: './e2e',
+  ...(!ci && process.env.DOCKET_E2E_PROJECT
+    ? { outputDir: `../test-results/${process.env.DOCKET_E2E_PROJECT}` }
+    : {}),
   forbidOnly: ci,
   retries: ci ? 1 : 0,
   workers: 1,
