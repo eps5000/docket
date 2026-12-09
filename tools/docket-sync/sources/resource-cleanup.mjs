@@ -22,7 +22,9 @@ export const batchSize = 10;
 export const independent = true;
 export const enabled = (settings) => settings?.enabled === true;
 const ORCA_COMMAND_TIMEOUT_MS = 15_000;
-const WORKER_INVENTORY_PAGE_LIMIT = 50;
+// The observed 37-page host inventory takes 28-40 s. Four seconds per page
+// gives it a separate 148 s budget, below the source's 3-minute cadence.
+const WORKER_INVENTORY_PAGE_BUDGET_MS = 4_000;
 const RUN = /^run_[A-Za-z0-9_-]{1,96}$/;
 const DISPATCH = /^ctx_[A-Za-z0-9_-]{1,96}$/;
 const SHA = /^[0-9a-f]{40}$/i;
@@ -334,10 +336,14 @@ const orcaEnv = () =>
   Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^ORCA_/i.test(key)));
 
 export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe = findGit()) {
-  const orca = async (args) => {
+  const orca = async (args, commandSignal = signal) => {
     if (!exe) throw new Error('orca_unavailable');
     const result = JSON.parse(
-      await execute(exe, [...args, '--json'], { env: orcaEnv(), signal, allowFailure: true }),
+      await execute(exe, [...args, '--json'], {
+        env: orcaEnv(),
+        signal: commandSignal,
+        allowFailure: true,
+      }),
     );
     if (result?.ok !== true)
       throw Object.assign(new Error('orca_unavailable'), { code: result?.error?.code });
@@ -356,14 +362,19 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
       const rows = [];
       const cursors = new Set();
       let cursor;
-      for (let page = 0; page < WORKER_INVENTORY_PAGE_LIMIT; page += 1) {
-        const result = await orca([
-          'orchestration',
-          'worker-list',
-          '--limit',
-          '100',
-          ...(cursor ? ['--cursor', cursor] : []),
-        ]);
+      let expectedPages = 1;
+      let inventorySignal = signal;
+      for (let page = 0; page < expectedPages; page += 1) {
+        const result = await orca(
+          [
+            'orchestration',
+            'worker-list',
+            '--limit',
+            '100',
+            ...(cursor ? ['--cursor', cursor] : []),
+          ],
+          inventorySignal,
+        );
         if (
           result?.scope?.source !== 'all' ||
           !Array.isArray(result.workers) ||
@@ -371,14 +382,14 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
         )
           throw new Error('worker_inventory_unknown');
         const warnings = result.warnings ? [result.warnings].flat() : [];
+        const totals = warnings.map((warning) =>
+          /^Showing 100 of ([1-9]\d*) Dispatches, newest first; more are on later pages\. Follow page\.nextCursor with --cursor\.$/.exec(
+            warning,
+          ),
+        );
         if (
           warnings.some(
-            (warning) =>
-              !result.nextCursor ||
-              result.workers.length !== 100 ||
-              !/^Showing 100 of [1-9]\d* Dispatches, newest first; more are on later pages\. Follow page\.nextCursor with --cursor\.$/.test(
-                warning,
-              ),
+            (_, index) => !result.nextCursor || result.workers.length !== 100 || !totals[index],
           )
         )
           throw new Error('worker_inventory_warning');
@@ -386,6 +397,16 @@ export function hostPorts(exe = orcaExecutable(), signal, execute = run, gitExe 
           throw new Error('worker_inventory_malformed');
         rows.push(...result.workers);
         if (!result.nextCursor) return rows;
+        if (page === 0) {
+          if (totals.length !== 1) throw new Error('worker_inventory_warning');
+          const total = Number(totals[0][1]);
+          expectedPages = Math.ceil(total / 100);
+          const budget = expectedPages * WORKER_INVENTORY_PAGE_BUDGET_MS;
+          if (!Number.isSafeInteger(total) || expectedPages < 2 || budget > 2_147_483_647)
+            throw new Error('worker_inventory_overflow');
+          inventorySignal = AbortSignal.any([signal, AbortSignal.timeout(budget)].filter(Boolean));
+        }
+        if (page + 1 >= expectedPages) throw new Error('worker_inventory_overflow');
         if (cursors.has(result.nextCursor)) throw new Error('worker_inventory_cursor');
         cursors.add(result.nextCursor);
         cursor = result.nextCursor;
@@ -1335,14 +1356,9 @@ export async function collect({ settings, state, log, signal, docket }, options 
     !options.ports &&
     chosen.some(({ registered, target }) => !registered && !target.dispatch_id)
   ) {
-    // A complete inventory can take many pages. Bound the pass by the page cap
-    // and per-command timeout, then start each target's 20 s clock afterward.
-    const inventorySignal = AbortSignal.any(
-      [signal, AbortSignal.timeout(WORKER_INVENTORY_PAGE_LIMIT * ORCA_COMMAND_TIMEOUT_MS)].filter(
-        Boolean,
-      ),
-    );
-    workerInventory = makePorts(inventorySignal)
+    // Fetch before starting any target's 20 s clock. workers() derives its own
+    // deadline from Orca's total and holds on an incomplete inventory.
+    workerInventory = makePorts(signal)
       .workers()
       .catch(() => null);
     await workerInventory;
