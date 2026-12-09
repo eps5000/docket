@@ -509,6 +509,132 @@ describe('DKT-267 Release writer', () => {
     expect(state(epic).substatus).not.toBe('release_checks');
   });
 
+  it('closes an epic with no human review through recorded production smoke', async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
+    const { epic, runId } = await releaseFixture();
+    sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
+    const checks = expectOk(
+      await h.call('set_checks', {
+        id: epic,
+        run_id: runId,
+        checks: [
+          {
+            text: 'Stage the release and record smoke results',
+            state: 'pass',
+            evidence: 'Dev smoke passed',
+          },
+          {
+            text: 'Record production digest and smoke results',
+            state: 'pass',
+            evidence: 'Production digest matched; smoke passed',
+          },
+        ],
+      }),
+    ).structured.checks as { id: string; text: string }[];
+    expect(checks).toHaveLength(2);
+    expect(status(epic)).toBe('done');
+    expect(state(epic)).toMatchObject({ status: 'done', substatus: 'postmortem_pending' });
+    const event = sql()
+      .prepare(
+        "SELECT data FROM events WHERE item_id = ? AND type = 'item.status_changed' ORDER BY seq DESC LIMIT 1",
+      )
+      .get(epic) as { data: string };
+    expect(JSON.parse(event.data)).toMatchObject({
+      engine: true,
+      status: { old: 'progress', new: 'done' },
+    });
+  });
+
+  it('points a no-review epic without production smoke at the missing release evidence', async () => {
+    const { epic, runId } = await releaseFixture();
+    sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
+    expectOk(
+      await h.call('set_checks', {
+        id: epic,
+        run_id: runId,
+        checks: [
+          { text: 'Stage and smoke the release', state: 'pass', evidence: 'Dev smoke passed' },
+        ],
+      }),
+    );
+    expect(state(epic).substatus).toBe('release_checks');
+    expect(state(epic).next_action).toContain('production smoke');
+    const packet = await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    });
+    expect(packet.structuredContent).toMatchObject({
+      code: 'validation',
+      details: { reason: 'nothing_declared' },
+    });
+    expect(packet.content.find((part) => part.type === 'text')?.text).toContain('production smoke');
+    const manual = await h.call('set_status', { id: epic, status: 'done', run_id: runId });
+    expect(manual.structuredContent).toMatchObject({ code: 'engine_owned' });
+    expect(manual.content.find((part) => part.type === 'text')?.text).toContain('production smoke');
+  });
+
+  it('does not close a no-review epic with failed production smoke', async () => {
+    const { epic, runId } = await releaseFixture();
+    sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
+    expectOk(
+      await h.call('set_checks', {
+        id: epic,
+        run_id: runId,
+        checks: [
+          {
+            text: 'Record production digest and smoke results',
+            state: 'fail',
+            evidence: 'Smoke failed',
+          },
+        ],
+      }),
+    );
+    expect(status(epic)).toBe('progress');
+    expect(state(epic).status).not.toBe('done');
+  });
+
+  it('keeps a declared-review epic waiting for owner acceptance despite passing smoke checks', async () => {
+    const { epic, runId } = await releaseFixture();
+    sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
+    expectOk(
+      await h.call('declare_human_review', {
+        id: epic,
+        items: ['Judge the release'],
+        run_id: runId,
+      }),
+    );
+    expectOk(
+      await h.call('set_checks', {
+        id: epic,
+        run_id: runId,
+        checks: [
+          {
+            text: 'Record production digest and smoke results',
+            state: 'pass',
+            evidence: 'Smoke passed',
+          },
+        ],
+      }),
+    );
+    expect([status(epic), state(epic).substatus]).toEqual(['progress', 'release_checks']);
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'a'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+        checked: [],
+      }),
+    );
+    expect([status(epic), state(epic).substatus]).toEqual(['review', 'owner_review']);
+  });
+
   it('moves a packet to Review, and acceptance waits in promoting', async () => {
     const { epic, runId } = await releaseFixture();
     const review = expectOk(
