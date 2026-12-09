@@ -1,7 +1,14 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { baseURL, composeFile, e2eComposeFile, pushE2eComposeFile } from './container';
+import {
+  baseURL,
+  composeFile,
+  e2eComposeFile,
+  pushE2eComposeFile,
+  E2E_PROJECT,
+  E2E_CONTAINER,
+} from './container';
 
 const sourcePath = fileURLToPath(
   new URL('../../tools/docket-sync/sources/resource-register.mjs', import.meta.url),
@@ -31,6 +38,12 @@ async function dependencies() {
   const { createDocket } = await import(docketPath);
   const host = source.createDockerHost({
     composeFiles: [composeFile, e2eComposeFile, pushE2eComposeFile],
+    project: E2E_PROJECT,
+    containerName: E2E_CONTAINER,
+    volumeName: process.env.DOCKET_E2E_VOLUME ?? 'docket-e2e-data',
+    imageName: process.env.DOCKET_E2E_IMAGE ?? 'docket:e2e',
+    worktreePath: process.env.DOCKET_E2E_WORKTREE ?? null,
+    startedAt: process.env.DOCKET_E2E_STARTED_AT ?? null,
   });
   const docket = createDocket({
     baseUrl: process.env.DOCKET_REGISTER_URL ?? 'http://127.0.0.1:7420',

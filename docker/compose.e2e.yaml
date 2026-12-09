@@ -1,22 +1,27 @@
 # A disposable Docket for the end-to-end tests (web/e2e): its own container, image and
 # volume, with the sample seed and the stress project. The tests reset its database before each spec file, so it
 # must never be your real instance. web/e2e/global-setup.ts starts it when nothing answers
-# on 127.0.0.1:7420:
-#   docker compose -p docket-e2e -f docker/compose.yaml -f docker/compose.e2e.yaml up -d --build --wait
+# on its reserved loopback port. The harness supplies the project, container,
+# volume, worktree label, and start time; do not use this override for real data.
 # The harness removes its container with `… down` after verifying its request label.
 services:
   docket:
-    image: docket:e2e
-    container_name: docket-e2e
+    image: ${DOCKET_E2E_IMAGE:-docket:e2e}
+    container_name: ${DOCKET_E2E_CONTAINER:-docket-e2e}
+    restart: 'no'
     ports: !override
       - '127.0.0.1:${DOCKET_HOST_PORT:-7420}:7420'
     labels:
       com.docket.e2e.request: ${DOCKET_E2E_REQUEST_KEY:-}
+      com.docket.e2e.managed: '1'
+      com.docket.e2e.worktree: ${DOCKET_E2E_WORKTREE:-}
+      com.docket.e2e.started: ${DOCKET_E2E_STARTED_AT:-}
     environment:
+      DOCKET_DATA_VOLUME: ${DOCKET_E2E_VOLUME:-docket-e2e-data}
       DOCKET_SEED: sample
       DOCKET_ALLOWED_HOSTS: ${DOCKET_E2E_ALLOWED_HOSTS:-127.0.0.1:7420,localhost:7420}
       # B35: the stress project (STR) too, so layout checks see realistic data.
       DOCKET_SEED_STRESS: '1'
 volumes:
   docket-data:
-    name: docket-e2e-data
+    name: ${DOCKET_E2E_VOLUME:-docket-e2e-data}
