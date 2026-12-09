@@ -74,6 +74,16 @@ test('unknown Mergify merge-queue title raises a named delivery error', async ()
     headRefName: 'mergify/merge-queue/ef01bba',
     state: 'OPEN',
   };
+  const unrelated = {
+    ...unknown,
+    number: 721,
+    title: 'merge queue: checking batch #999 on main (ef01bba)',
+  };
+  assert.equal(selectBatch([unrelated], 717), null);
+  assert.equal(
+    selectBatch([{ ...unrelated, title: 'merge queue: checking batch #7170 on main' }], 717),
+    null,
+  );
   assert.throws(() => selectBatch([unknown], 717), /unrecognized_batch_title/);
   const { port } = fake({ remote: async () => A, batch: async () => selectBatch([unknown], 717) });
   const outcome = await advance(request, port, { queued: true });

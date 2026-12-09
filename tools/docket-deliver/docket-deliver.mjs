@@ -446,7 +446,12 @@ export function selectBatch(pulls, prNumber, queuedAt) {
       /^merge queue:\s*(?:merged|checking)\s+(#\d+(?:\s*(?:,|\+)\s*#\d+)*)(?=:|\s+(?:together\s+)?on main\b)/i.exec(
         title,
       )?.[1];
-    if (!membership && /^merge queue\b/i.test(title)) throw new Error('unrecognized_batch_title');
+    if (
+      !membership &&
+      /^merge queue\b/i.test(title) &&
+      new RegExp(`#${prNumber}(?!\\d)`).test(title)
+    )
+      throw new Error('unrecognized_batch_title');
     if (!membership) return [];
     const included = [...membership.matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
     if (!included.includes(prNumber)) return [];
