@@ -4,6 +4,7 @@ import { evaluate, evaluateFacts } from '../../src/domain/workflow/engine.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 import { legacyRelease } from '../release-helpers.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -213,7 +214,65 @@ async function confirmedPlanning(caseName: string) {
   return { epic, ticket };
 }
 
+function putHistoricalClaimBeforeApproval(epic: string, ticket: string) {
+  const db = h.server.runtime.db.sqlite;
+  const approval = db.prepare("SELECT approved_at FROM planning_approvals WHERE epic_id = ? AND kind = 'set' ORDER BY created_at DESC, id DESC LIMIT 1").get(epic) as { approved_at: string };
+  const claimAt = new Date(Date.parse(approval.approved_at) - 1000).toISOString();
+  db.prepare("UPDATE runs SET state = 'interrupted', created_at = ? WHERE id = ?").run(claimAt, `run_prior_${ticket}`);
+}
+
 describe('DKT-312 epic Ready boundary', () => {
+  it.each(['legacy Release already Ready (GF-230)', 'open child PRs (GF-483)'])(
+    'DKT-291 reconciles stored Progress to computed Ready without an item event for %s',
+    async (caseName) => {
+      const { epic, ticket } = await confirmedPlanning(caseName);
+      const db = h.server.runtime.db.sqlite;
+      putHistoricalClaimBeforeApproval(epic, ticket);
+      db.prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
+      expect(evaluate(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
+        config: h.server.runtime.config,
+      })).toMatchObject({ status: 'ready', flags: { disagrees: true } });
+      const before = (db.prepare('SELECT max(seq) AS seq FROM events WHERE item_id = ?').get(epic) as { seq: number }).seq;
+
+      const pass = reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 50 });
+      expect(pass.moved).toContainEqual({ id: epic, from: 'progress', to: 'ready' });
+      expect(db.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({ status: 'ready' });
+      const event = db.prepare('SELECT type, data FROM events WHERE item_id = ? AND seq > ? ORDER BY seq').all(epic, before) as { type: string; data: string }[];
+      expect(event).toHaveLength(1);
+      expect(event[0]!.type).toBe('item.status_changed');
+      expect(JSON.parse(event[0]!.data)).toMatchObject({ engine: true, reconcile_reason: 'periodic' });
+      expect(reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 50 }).moved).toEqual([]);
+    },
+  );
+
+  it('DKT-291 preserves owner pins, grandfathered Progress, and Planning', async () => {
+    const { epic, ticket } = await confirmedPlanning('legacy Release already Ready (GF-230)');
+    const db = h.server.runtime.db.sqlite;
+    putHistoricalClaimBeforeApproval(epic, ticket);
+    db.prepare("UPDATE items SET status = 'progress', status_pin = 'progress' WHERE id = ?").run(epic);
+    reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 50 });
+    expect(db.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({ status: 'progress' });
+    db.prepare('UPDATE items SET status_pin = NULL WHERE id = ?').run(epic);
+    db.prepare('INSERT INTO workflow_grandfathered (epic_id) VALUES (?)').run(epic);
+    reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 50 });
+    expect(db.prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({ status: 'progress' });
+
+    const planning = await item('Epic');
+    reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 50 });
+    expect(db.prepare('SELECT status FROM items WHERE id = ?').get(planning)).toEqual({ status: 'planning' });
+  });
+
+  it('DKT-291 uses an indexed, bounded keyset batch', async () => {
+    const db = h.server.runtime.db.sqlite;
+    const plan = db.prepare("EXPLAIN QUERY PLAN SELECT id FROM items WHERE id > ? ORDER BY id LIMIT ?").all('', 1) as { detail: string }[];
+    expect(plan.some((row) => row.detail.includes('items') && row.detail.includes('id>?'))).toBe(true);
+    const first = reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 1 });
+    expect(first.scanned).toBe(1);
+    expect(first.after).not.toBe('');
+    const second = reconcileWorkflowBatch(h.server.runtime, { after: first.after, limit: 1 });
+    expect(second.scanned).toBeLessThanOrEqual(1);
+    expect(second.after).not.toBe(first.after);
+  });
   it.each(['legacy Release already Ready (GF-230)', 'open child PRs (GF-483)'])(
     'returns a re-planned epic to Ready when %s has only pre-approval claims',
     async (caseName) => {
