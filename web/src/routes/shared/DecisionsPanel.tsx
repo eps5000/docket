@@ -2,6 +2,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-quer
 import { useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
+  GRANT_ROLE,
   LIMITS,
   type DecisionRecord,
   type DecisionScopeKind,
@@ -611,7 +612,7 @@ function GrantForm({
   const [operation, setOperation] = useState('');
   const [target, setTarget] = useState('');
   const [environment, setEnvironment] = useState('');
-  const [role, setRole] = useState('');
+  const role = GRANT_ROLE;
   const [outcome, setOutcome] = useState('');
   const [descendants, setDescendants] = useState('');
   const [redLines, setRedLines] = useState('');
@@ -644,7 +645,6 @@ function GrantForm({
     operation.trim() &&
     target.trim() &&
     environment.trim() &&
-    role.trim() &&
     outcome.trim() &&
     Number.isInteger(maxUses) &&
     maxUses > 0 &&
@@ -672,7 +672,7 @@ function GrantForm({
               operation: operation.trim(),
               target: target.trim(),
               environment: environment.trim(),
-              role: role.trim(),
+              role,
               required_outcome: outcome.trim(),
               red_lines: redLineRows,
               delegated_choices: grantLines(delegated),
@@ -730,7 +730,7 @@ function GrantForm({
           </p>
           <p>
             Operation: {operation.trim()} · Target: {target.trim()} · Environment:{' '}
-            {environment.trim()} · Role: {role.trim()}
+            {environment.trim()} · Role: {role}
           </p>
           <p>
             Scope: {scope?.kind} {scope?.id} · Descendants:{' '}
@@ -786,12 +786,9 @@ function GrantForm({
           </label>
           <label>
             Role
-            <input
-              className="input"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              required
-            />
+            <select className="input" defaultValue={GRANT_ROLE}>
+              <option value={GRANT_ROLE}>Agent</option>
+            </select>
           </label>
           <label>
             Required outcome
