@@ -233,7 +233,7 @@ describe('DKT-352 upcoming owner-step grants', () => {
     h.server.runtime.db.sqlite
       .prepare("UPDATE owner_grants SET expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?")
       .run(grant.grant.id);
-    expectToolError(await reserve(id, run_id, 'expired'), 'forbidden');
+    expectToolError(await reserve(id, run_id, 'expired'), 'conflict');
   });
 
   it('rejects a stored grant widened beyond its declaration or seven-day bound', async () => {
