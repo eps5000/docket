@@ -192,7 +192,7 @@ export async function runDeploy(sys, cfg, opts = {}) {
       'pass',
       stageOnly
         ? `stage wrote backup ${backup.archive} (${backup.bytes} bytes) to host scratch from a read-only production mount; production untouched`
-        : `created verified ${backup.archive} (${backup.bytes} bytes); ${backup.prior} earlier backups kept`,
+        : `created verified ${backup.archive} (${backup.bytes} bytes); ${backup.kept} earlier backup${backup.kept === 1 ? '' : 's'} kept; ${backup.pruned} retention-pruned`,
       backup,
     );
 
