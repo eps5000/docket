@@ -19,6 +19,7 @@ export const HELP_ANCHORS = {
   'problems.stale_run': 'Problems row: stale run',
   'problems.failed_run': 'Problems row: failed run',
   'problems.github_sync': 'Problems row: GitHub sync failure',
+  'problems.merge_queue_failure': 'Problems row: repeated merge queue failure',
   'problems.promote_failed': 'Problems row: release promotion failed',
   'problems.cycle': 'Problems row: dependency cycle',
   'problems.date_risk': 'Problems row: date risk',

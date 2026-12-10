@@ -3191,7 +3191,7 @@ process.exit(c === 'stop' ? ${stopCode} : 0);
       m.noKills();
     }, 30_000);
 
-    it('Install runs the hidden launcher, unelevated and interactive, and does not start', async () => {
+    it('Install registers the headless launcher on Windows, unelevated and interactive, and does not start', async () => {
       const m = managed();
       const result = await m.run('Install', {});
       expect(result.code).toBe(0);
@@ -3203,10 +3203,15 @@ process.exit(c === 'stop' ? ${stopCode} : 0);
       });
       expect((await finish(help)).code).toBe(0);
       const calls = m.calls();
-      expect(calls).not.toMatch(/conhost/i);
-      expect(calls).toMatch(
-        /New-ScheduledTaskAction -Execute \S*powershell\.exe -Argument -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "[^"]*launch\.ps1" -Node "/,
-      );
+      if (process.platform === 'win32') {
+        expect(calls).toMatch(
+          /New-ScheduledTaskAction -Execute \S*conhost\.exe -Argument --headless "[^"]*powershell\.exe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "[^"]*launch\.ps1" -Node "/,
+        );
+      } else {
+        expect(calls).toMatch(
+          /New-ScheduledTaskAction -Execute \S*powershell\.exe -Argument -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "[^"]*launch\.ps1" -Node "/,
+        );
+      }
       expect(calls).toContain('-LogonType Interactive -RunLevel Limited');
       expect(calls).toContain('Register-ScheduledTask');
       expect(calls).not.toContain('Start-ScheduledTask');

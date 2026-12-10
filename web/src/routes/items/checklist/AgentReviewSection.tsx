@@ -14,6 +14,7 @@ export function AgentReviewSection({ kind, data }: { kind: ItemKind; data: ItemD
   const steer = useSteer(data.item.id);
   const checks = data.item.checklist.checks;
   const passed = checks.filter((c) => c.state === 'pass').length;
+  const releasePending = data.item.workflow_state?.pending_steps?.length ?? 0;
   const open = !['done', 'canceled'].includes(data.item.status);
   const add = (text: string) =>
     void steer(
@@ -29,7 +30,7 @@ export function AgentReviewSection({ kind, data }: { kind: ItemKind; data: ItemD
     <Section
       sectionKey="agentrev"
       title="Agent review"
-      summary={`${passed}/${checks.length} passed · what the agent verifies itself`}
+      summary={`${passed}/${checks.length} passed${releasePending ? ` · ${releasePending} release step${releasePending === 1 ? '' : 's'} pending` : ''} · what the agent verifies itself`}
     >
       {checks.length === 0 ? (
         <EmptyState

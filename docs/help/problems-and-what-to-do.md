@@ -7,6 +7,7 @@ anchors:
   - problems.stale_run
   - problems.failed_run
   - problems.github_sync
+  - problems.merge_queue_failure
   - problems.promote_failed
   - problems.cycle
   - problems.date_risk
@@ -51,6 +52,8 @@ Every problem says three things, in plain words:
 Agents read the same words in `get_context`, so you and they agree on what to do.
 
 A **Release promotion failed** problem means the configured promote or smoke command failed after you accepted the release. The epic producer inspects the host runner and recovery state, then prepares a new owner-reviewed attempt. Docket does not retry the command automatically.
+
+A **Merge queue repeatedly failed** problem names the required CI job and two recent batch runs. The coordinator and affected PR implementers inspect those GitHub Actions runs and fix the cause. A passing batch clears the problem; a single failed batch does not raise it.
 
 ## Who sees a problem first
 

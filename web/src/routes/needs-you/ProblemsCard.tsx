@@ -80,6 +80,21 @@ export const PROBLEM_ROWS: Record<
     tone: 'warn',
     actions: [{ label: 'Open Settings', kind: 'link', to: () => paths.settings() }],
   },
+  merge_queue_failure: {
+    help: 'problems.merge_queue_failure',
+    icon: 'failed',
+    tone: 'bad',
+    actions: [
+      {
+        label: 'Open GitHub',
+        kind: 'link',
+        to: (p) => {
+          const repo = p.id?.split(':')[1];
+          return repo ? `https://github.com/${repo}/actions` : paths.settings();
+        },
+      },
+    ],
+  },
   promote_failed: {
     help: 'problems.promote_failed',
     icon: 'failed',

@@ -389,6 +389,49 @@
                     "null"
                   ]
                 },
+                "pending_steps": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "satisfied_by": {
+                        "type": "string"
+                      },
+                      "actor": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "owner",
+                              "producer",
+                              "planner",
+                              "verifier",
+                              "implementer",
+                              "coordinator",
+                              "promote_runner"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "label",
+                      "satisfied_by",
+                      "actor"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
                 "blocking": {
                   "type": "array",
                   "items": {
@@ -872,6 +915,49 @@
                   "string",
                   "null"
                 ]
+              },
+              "pending_steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "satisfied_by": {
+                      "type": "string"
+                    },
+                    "actor": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "producer",
+                            "planner",
+                            "verifier",
+                            "implementer",
+                            "coordinator",
+                            "promote_runner"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "label",
+                    "satisfied_by",
+                    "actor"
+                  ],
+                  "additionalProperties": false
+                }
               },
               "blocking": {
                 "type": "array",
@@ -3151,6 +3237,7 @@
                     "run.check_in_overdue",
                     "sync.ingested",
                     "github.sync_health_changed",
+                    "github.merge_queue_health_changed",
                     "github.settings_changed",
                     "update.requested",
                     "update.canceled",
@@ -3346,6 +3433,49 @@
               "string",
               "null"
             ]
+          },
+          "pending_steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "satisfied_by": {
+                  "type": "string"
+                },
+                "actor": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "owner",
+                        "producer",
+                        "planner",
+                        "verifier",
+                        "implementer",
+                        "coordinator",
+                        "promote_runner"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "label",
+                "satisfied_by",
+                "actor"
+              ],
+              "additionalProperties": false
+            }
           },
           "blocking": {
             "type": "array",
@@ -5764,6 +5894,49 @@
                   "null"
                 ]
               },
+              "pending_steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "satisfied_by": {
+                      "type": "string"
+                    },
+                    "actor": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "producer",
+                            "planner",
+                            "verifier",
+                            "implementer",
+                            "coordinator",
+                            "promote_runner"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "label",
+                    "satisfied_by",
+                    "actor"
+                  ],
+                  "additionalProperties": false
+                }
+              },
               "blocking": {
                 "type": "array",
                 "items": {
@@ -6319,6 +6492,49 @@
               "string",
               "null"
             ]
+          },
+          "pending_steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "satisfied_by": {
+                  "type": "string"
+                },
+                "actor": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "owner",
+                        "producer",
+                        "planner",
+                        "verifier",
+                        "implementer",
+                        "coordinator",
+                        "promote_runner"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "label",
+                "satisfied_by",
+                "actor"
+              ],
+              "additionalProperties": false
+            }
           },
           "blocking": {
             "type": "array",
@@ -6922,6 +7138,7 @@
                 "run.check_in_overdue",
                 "sync.ingested",
                 "github.sync_health_changed",
+                "github.merge_queue_health_changed",
                 "github.settings_changed",
                 "update.requested",
                 "update.canceled",
@@ -7890,6 +8107,49 @@
                         "null"
                       ]
                     },
+                    "pending_steps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "satisfied_by": {
+                            "type": "string"
+                          },
+                          "actor": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "owner",
+                                  "producer",
+                                  "planner",
+                                  "verifier",
+                                  "implementer",
+                                  "coordinator",
+                                  "promote_runner"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "label",
+                          "satisfied_by",
+                          "actor"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "blocking": {
                       "type": "array",
                       "items": {
@@ -8667,6 +8927,49 @@
                   "null"
                 ]
               },
+              "pending_steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "satisfied_by": {
+                      "type": "string"
+                    },
+                    "actor": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "producer",
+                            "planner",
+                            "verifier",
+                            "implementer",
+                            "coordinator",
+                            "promote_runner"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "label",
+                    "satisfied_by",
+                    "actor"
+                  ],
+                  "additionalProperties": false
+                }
+              },
               "blocking": {
                 "type": "array",
                 "items": {
@@ -9171,6 +9474,49 @@
                   "null"
                 ]
               },
+              "pending_steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "satisfied_by": {
+                      "type": "string"
+                    },
+                    "actor": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "producer",
+                            "planner",
+                            "verifier",
+                            "implementer",
+                            "coordinator",
+                            "promote_runner"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "label",
+                    "satisfied_by",
+                    "actor"
+                  ],
+                  "additionalProperties": false
+                }
+              },
               "blocking": {
                 "type": "array",
                 "items": {
@@ -9674,6 +10020,49 @@
                   "string",
                   "null"
                 ]
+              },
+              "pending_steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "satisfied_by": {
+                      "type": "string"
+                    },
+                    "actor": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "producer",
+                            "planner",
+                            "verifier",
+                            "implementer",
+                            "coordinator",
+                            "promote_runner"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "label",
+                    "satisfied_by",
+                    "actor"
+                  ],
+                  "additionalProperties": false
+                }
               },
               "blocking": {
                 "type": "array",
@@ -10330,6 +10719,49 @@
                   "null"
                 ]
               },
+              "pending_steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "satisfied_by": {
+                      "type": "string"
+                    },
+                    "actor": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "producer",
+                            "planner",
+                            "verifier",
+                            "implementer",
+                            "coordinator",
+                            "promote_runner"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "label",
+                    "satisfied_by",
+                    "actor"
+                  ],
+                  "additionalProperties": false
+                }
+              },
               "blocking": {
                 "type": "array",
                 "items": {
@@ -10844,6 +11276,49 @@
                   "string",
                   "null"
                 ]
+              },
+              "pending_steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "satisfied_by": {
+                      "type": "string"
+                    },
+                    "actor": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "producer",
+                            "planner",
+                            "verifier",
+                            "implementer",
+                            "coordinator",
+                            "promote_runner"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "label",
+                    "satisfied_by",
+                    "actor"
+                  ],
+                  "additionalProperties": false
+                }
               },
               "blocking": {
                 "type": "array",
@@ -12496,6 +12971,7 @@
               "run.check_in_overdue",
               "sync.ingested",
               "github.sync_health_changed",
+              "github.merge_queue_health_changed",
               "github.settings_changed",
               "update.requested",
               "update.canceled",
@@ -12936,6 +13412,49 @@
                   "string",
                   "null"
                 ]
+              },
+              "pending_steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "satisfied_by": {
+                      "type": "string"
+                    },
+                    "actor": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "producer",
+                            "planner",
+                            "verifier",
+                            "implementer",
+                            "coordinator",
+                            "promote_runner"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "label",
+                    "satisfied_by",
+                    "actor"
+                  ],
+                  "additionalProperties": false
+                }
               },
               "blocking": {
                 "type": "array",
@@ -14853,6 +15372,49 @@
                         "null"
                       ]
                     },
+                    "pending_steps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "satisfied_by": {
+                            "type": "string"
+                          },
+                          "actor": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "owner",
+                                  "producer",
+                                  "planner",
+                                  "verifier",
+                                  "implementer",
+                                  "coordinator",
+                                  "promote_runner"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "label",
+                          "satisfied_by",
+                          "actor"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "blocking": {
                       "type": "array",
                       "items": {
@@ -16218,6 +16780,49 @@
                         "null"
                       ]
                     },
+                    "pending_steps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "satisfied_by": {
+                            "type": "string"
+                          },
+                          "actor": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "owner",
+                                  "producer",
+                                  "planner",
+                                  "verifier",
+                                  "implementer",
+                                  "coordinator",
+                                  "promote_runner"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "label",
+                          "satisfied_by",
+                          "actor"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "blocking": {
                       "type": "array",
                       "items": {
@@ -17484,6 +18089,49 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "pending_steps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "satisfied_by": {
+                            "type": "string"
+                          },
+                          "actor": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "owner",
+                                  "producer",
+                                  "planner",
+                                  "verifier",
+                                  "implementer",
+                                  "coordinator",
+                                  "promote_runner"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "label",
+                          "satisfied_by",
+                          "actor"
+                        ],
+                        "additionalProperties": false
+                      }
                     },
                     "blocking": {
                       "type": "array",
