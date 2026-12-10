@@ -2553,12 +2553,14 @@ export function createViewsService(
         }
       }
       // Match the engine's all_build_tickets_done fact, including canceled
-      // children and epics whose stored status disagrees with the engine.
+      // children and open epics whose stored status disagrees with the engine.
       // A definition guard test requires every Epic pending step to depend on
       // that fact before this Work projection may use it as a cheap prefilter.
+      // Done Epics are excluded; their pending-step integrity gap is recorded
+      // on DKT-350 for a separate Done transition guard.
       const releases = epicReleases(
         r.db,
-        epicRows.map((e) => e.id),
+        epicRows.filter((e) => e.status !== 'done' && e.status !== 'canceled').map((e) => e.id),
       );
       // Work may return hundreds of ticket cards, while its first render shows 60.
       // Later tickets get their full workflow state on the item page.
@@ -2569,7 +2571,13 @@ export function createViewsService(
           ...workflowPage.map((item) => item.id),
           ...outside.slice(0, Math.max(0, 60 - workflowPage.length)).map((item) => item.id),
           ...epicRows
-            .filter((epic) => releases.get(epic.id)?.left === 0 && buildChildPresent.has(epic.id))
+            .filter(
+              (epic) =>
+                epic.status !== 'done' &&
+                epic.status !== 'canceled' &&
+                releases.get(epic.id)?.left === 0 &&
+                buildChildPresent.has(epic.id),
+            )
             .map((epic) => epic.id),
         ],
         r.now,
@@ -2608,7 +2616,7 @@ export function createViewsService(
         const kids = children.get(e.id) ?? [];
         const readiness = readinessOf(e, unshaped.get(e.id));
         const added = midflight.get(e.id);
-        const release = e.status === 'done' ? undefined : releases.get(e.id);
+        const release = releases.get(e.id);
         const by_status: EpicCard['children']['by_status'] = {};
         for (const k of kids) by_status[k.status] = (by_status[k.status] ?? 0) + 1;
         return {
