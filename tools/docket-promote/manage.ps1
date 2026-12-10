@@ -66,11 +66,15 @@ function AssertTask($Paths,[string]$Name,$Owner) {
   }
   return $tasks
 }
+function ExactArgument([string]$Line,[string]$Value) {
+  return [regex]::IsMatch($Line, '(^|\s)("' + [regex]::Escape($Value) + '"|' +
+    [regex]::Escape($Value) + ')(?=\s|$)', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+}
 function Live($Paths,$Owner) {
   $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction Stop)
   $found = @($processes | Where-Object {
     $line = [string]$_.CommandLine
-    $line.Contains(('"' + $Paths.Program + '"')) -and $line -match '(^|\s)serve(\s|$)'
+    (ExactArgument $line $Paths.Program) -and (ExactArgument $line 'serve')
   })
   if ($found.Count -gt 1) { throw 'More than one promote runner process is present.' }
   if ($found.Count -eq 1 -and [string]$found[0].ExecutablePath -ine [string]$Owner.node) {
