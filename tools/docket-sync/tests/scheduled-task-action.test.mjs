@@ -122,6 +122,40 @@ test('CLI generates a concrete task action and rejects a missing conhost', () =>
   }
 });
 
+test('CLI emits ASCII-only JSON for a non-ASCII launcher path', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dkt245-unicode-'));
+  try {
+    const host = join(dir, 'conhost.exe');
+    writeFileSync(host, 'fixture');
+    const launcher = 'C:\\Users\\Jos\u00e9\\docket sync\\launch.ps1';
+    const argumentsLine = `-WindowStyle Hidden -File "${launcher}"`;
+    const result = spawnSync(
+      process.execPath,
+      [
+        helper,
+        '--powershell',
+        powershell,
+        '--arguments-base64',
+        Buffer.from(argumentsLine, 'utf8').toString('base64'),
+        '--conhost',
+        host,
+        '--build',
+        '17763',
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /\\u00e9/i);
+    assert.doesNotMatch(result.stdout, /[^\x00-\x7f]/);
+    assert.equal(
+      JSON.parse(result.stdout).arguments,
+      `--headless "${powershell}" ${argumentsLine}`,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Updater replaces a legacy action even when its config is unchanged', () => {
   const source = readFileSync(join(tools, 'docket-deploy/manage.ps1'), 'utf8');
   assert.match(source, /\$sameAction\s*=\s*\(\[string\]\$registeredAction\.Execute/);
