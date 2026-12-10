@@ -85,7 +85,8 @@ const FILES: Record<string, { lines: number; why: string }> = {
   'shared/tests/install.test.ts': { lines: 8, why: 'old markers and names' },
   // Docs that explain the rename and the compatibility rules.
   'README.md': { lines: 8, why: '"Moving from Task Lite"' },
-  'docs/BUILD_SPEC.md': { lines: 5, why: '§5.17 old-name rules, decision R1' },
+  'docs/BUILD_SPEC.md': { lines: 4, why: '§5.17 old-name rules' },
+  'docs/decisions/history.md': { lines: 1, why: 'moved historical decision R1' },
   'docs/help/agent-files.md': { lines: 1, why: 'the old-folder removal' },
   'docs/help/backups-restore-export.md': { lines: 1, why: 'old backups and volume' },
   'specs/001-task-lite-v1/spec.md': { lines: 1, why: 'FR-125 names the old skill folders' },
