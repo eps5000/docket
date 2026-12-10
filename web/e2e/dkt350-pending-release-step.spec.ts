@@ -82,18 +82,19 @@ test('pending production step fits Work and passes axe on item and Work in both 
   await expect(card).toContainText('merged commit and deployed version');
   const epicCard = page.locator('[data-card="epics"] .epiccard').filter({ hasText: 'RCP-1' });
   await expect(epicCard).toContainText('Waiting for: Production smoke');
-  await expect(epicCard).toContainText('merged commit and deployed version');
+  await expect(epicCard).toHaveAttribute('title', /merged commit and deployed version/);
   await expectAxeClean(page, 'pending release Work');
   await card.scrollIntoViewIfNeeded();
   const bounds = await card.boundingBox();
   expect(bounds).not.toBeNull();
   expect(bounds!.y).toBeGreaterThanOrEqual(0);
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(1440);
-  expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(900);
+  // scrollIntoViewIfNeeded can leave a fractional pixel at the viewport edge.
+  expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(901);
   await epicCard.scrollIntoViewIfNeeded();
   const epicBounds = await epicCard.boundingBox();
   expect(epicBounds).not.toBeNull();
   expect(epicBounds!.x + epicBounds!.width).toBeLessThanOrEqual(1440);
-  expect(epicBounds!.y + epicBounds!.height).toBeLessThanOrEqual(900);
+  expect(epicBounds!.y + epicBounds!.height).toBeLessThanOrEqual(901);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
 });

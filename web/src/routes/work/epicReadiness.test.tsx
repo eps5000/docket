@@ -127,14 +127,15 @@ const card = (over: Partial<EpicCardData> = {}): EpicCardData =>
   }) as EpicCardData;
 
 describe('the epic card and page (decision 58)', () => {
-  it('the card says Not ready to start in words, one link with the tickets as its tooltip', () => {
+  it('the card shortens Not ready and keeps the tickets in its description', () => {
     render(
       <MemoryRouter>
         <EpicCard epic={card({ readiness: { state: 'not_ready', unshaped: UNSHAPED } })} />
       </MemoryRouter>,
     );
-    const note = screen.getByText(/Not ready to start: 2 unshaped tickets/);
-    expect(note.closest('[data-epic-readiness]')!.getAttribute('title')).toContain('TST-3');
+    const note = document.querySelector('[data-epic-signal="readiness"]')!;
+    expect(note.textContent).toContain('Not ready: 2 unshaped');
+    expect(note.closest('a')!.getAttribute('title')).toContain('TST-3');
     expect(screen.getAllByRole('link')).toHaveLength(1);
   });
 
@@ -144,7 +145,7 @@ describe('the epic card and page (decision 58)', () => {
         <EpicCard epic={card()} />
       </MemoryRouter>,
     );
-    expect(container.querySelector('[data-epic-readiness]')).toBeNull();
+    expect(container.querySelector('[data-epic-signal="readiness"]')).toBeNull();
   });
 
   it('the epic page links each unshaped ticket with its status', () => {

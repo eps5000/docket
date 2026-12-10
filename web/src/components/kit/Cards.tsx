@@ -1,11 +1,10 @@
 /**
  * TicketCard and EpicCard (UI_SPEC §4, §6.2.1).
  */
-import { useId } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
   STATUS_LABELS,
-  waitCountsText,
   type EpicCard as EpicCardData,
   type LeadParked,
   type WorkItem,
@@ -17,14 +16,10 @@ import { BlockedChip, Chip, WaitChip } from './Chip';
 import { Priority, RolloutMark, RunLine, TypeIcon, parkedReason } from './Badges';
 import { Label } from './Label';
 import { StatusBar } from './StatusBar';
-import { EpicDepsNote } from './EpicDeps';
-import { EpicReadinessNote } from './EpicReadiness';
-import { EpicReleaseNote } from './EpicRelease';
+import { epicDepsNames, epicDepsText } from './EpicDeps';
 import { FinishedPartlyNote } from './FinishedPartly';
-import { EpicMidflightNote } from './EpicMidflight';
 import { ActivityDetails, GithubCiLinks, WorkActivity } from './WorkActivity';
 import { WorkflowLine } from './WorkflowLine';
-import { ReleaseWait } from './ReleaseWait';
 import { QuietLeadClock } from './QuietLead';
 import { StatusChip } from './Chip';
 
@@ -246,78 +241,177 @@ export function SharedFlags({ flags }: { flags: WorkItem['shared_flags'] }) {
   );
 }
 
-/** An epic with no tickets (B35): "No tickets yet · In progress", on its card and its page. */
+/** An epic with no tickets (B35), on its page. */
 export function epicEmptyText(status: EpicCardData['status']): string {
   return `No tickets yet · ${STATUS_LABELS[status]}`;
 }
 
 /**
- * 4px `--t-epic` left edge; title + ID; mini progress bar; "n/N done · Status · N for you".
- * With no tickets: no bar, and "No tickets yet · Status".
+ * Keep complete signals in priority order. The line never clips a word: trailing
+ * signals become +N, while the tooltip and description retain every signal.
  */
+export function fitEpicSignals(
+  widths: number[],
+  available: number,
+  plusWidth: number,
+  gap: number,
+) {
+  const total =
+    widths.reduce((sum, width) => sum + width, 0) + Math.max(0, widths.length - 1) * gap;
+  if (total <= available) return { visible: widths.length, hidden: 0 };
+  for (let visible = widths.length - 1; visible >= 0; visible--) {
+    const used = widths.slice(0, visible).reduce((sum, width) => sum + width, 0);
+    if (used + visible * gap + plusWidth <= available) {
+      return { visible, hidden: widths.length - visible };
+    }
+  }
+  return { visible: 0, hidden: widths.length };
+}
+
+type EpicSignal = { key: string; text: string; detail?: string; tone?: string };
+
+function epicSignals(epic: EpicCardData, forYou: number): EpicSignal[] {
+  const signals: EpicSignal[] = [];
+  const add = (key: string, text: string, detail?: string, tone?: string) =>
+    signals.push({ key, text, detail, tone });
+  const { queued = 0, blocked = 0 } = epic.children;
+  if (forYou > 0) add('for-you', `${forYou} for you`, undefined, 'warn');
+  if (epic.child_activity?.live || epic.activity?.live) add('live', 'Live', undefined, 'ok');
+  else if (epic.activity && epic.activity.kind === 'on_hold')
+    add('on-hold', 'On hold', epic.activity.line1.text, 'warn');
+  if (blocked > 0) add('blocked', `Blocked ${blocked}`, undefined, 'bad');
+  if (epic.release?.open_bugs)
+    add(
+      'release',
+      `Release waits on ${epic.release.open_bugs} bug${epic.release.open_bugs === 1 ? '' : 's'}`,
+      epic.release.id ? `Release ${epic.release.id}` : undefined,
+      'bad',
+    );
+  for (const step of epic.workflow_state?.pending_steps ?? [])
+    add('waiting', `Waiting for: ${step.label}`, step.satisfied_by, 'info');
+  if (epic.midflight?.untriaged)
+    add(
+      'untriaged',
+      `${epic.midflight.untriaged} untriaged`,
+      epic.midflight.added
+        .filter((ticket) => ticket.untriaged)
+        .map((ticket) => `${ticket.id} ${ticket.title}`)
+        .join(', '),
+      'warn',
+    );
+  if (epic.readiness?.state === 'not_ready')
+    add(
+      'readiness',
+      `Not ready: ${epic.readiness.unshaped.length} unshaped`,
+      epic.readiness.unshaped.map((ticket) => `${ticket.id} ${ticket.title}`).join(', '),
+    );
+  if (epic.waits_on?.length) add('deps', epicDepsText(epic.waits_on), epicDepsNames(epic.waits_on));
+  if (epic.github?.checks_status === 'failed')
+    add('pr-checks', 'PR checks failed', undefined, 'bad');
+  if (queued > 0) add('queued', `Queued ${queued}`);
+  return signals;
+}
+
+/** 4px epic edge and the approved three-line tile (DKT-375 Option A). */
 export function EpicCard({
   epic,
-  forYou = 0,
+  forYou = epic.children.for_you,
   current = false,
+  matched,
 }: {
   epic: EpicCardData;
   forYou?: number;
   current?: boolean;
+  matched?: { count: number; word: string };
 }) {
-  const { total, done, by_status, queued = 0, blocked = 0 } = epic.children;
-  const depsId = useId();
+  const { total, done, by_status } = epic.children;
+  const descriptionId = useId();
+  const lineRef = useRef<HTMLSpanElement>(null);
+  const plusRef = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState<number>(Number.MAX_SAFE_INTEGER);
+  const matchingKey = matched?.word.toLowerCase().replace(/\s+/g, '-');
+  const signals = epicSignals(epic, forYou).filter(
+    (signal) =>
+      !(['for-you', 'blocked', 'queued'].includes(signal.key) && signal.key === matchingKey),
+  );
+  if (matched)
+    signals.unshift({ key: 'matched', text: `${matched.count} ${matched.word}`, tone: 'info' });
+  const description = signals
+    .map((signal) => `${signal.text}${signal.detail ? ` (${signal.detail})` : ''}`)
+    .join('; ');
+
+  useLayoutEffect(() => {
+    const line = lineRef.current;
+    if (!line) return;
+    const fit = () => {
+      const parts = [...line.querySelectorAll<HTMLElement>('[data-epic-signal]')];
+      const widths = parts.map((part) => part.getBoundingClientRect().width);
+      const gap = Number.parseFloat(getComputedStyle(line).columnGap) || 0;
+      const plusWidth = plusRef.current?.getBoundingClientRect().width ?? 0;
+      setVisible(fitEpicSignals(widths, line.clientWidth, plusWidth, gap).visible);
+    };
+    fit();
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
+    resize?.observe(line);
+    return () => resize?.disconnect();
+  }, [epic, forYou, matched?.count, matched?.word]);
+
   return (
     <div className="epiccard-wrap">
       <Link
         className={total === 0 ? 'epiccard empty' : 'epiccard'}
         to={paths.item(epic.id)}
         aria-current={current || undefined}
-        aria-describedby={epic.waits_on?.length ? depsId : undefined}
+        aria-describedby={description ? descriptionId : undefined}
+        title={[epic.title, description].filter(Boolean).join('\n')}
       >
-        <span className="row" style={{ gap: 6, minWidth: 0 }}>
+        <span className="epiccard-line epiccard-title" data-epic-line="title">
           <TypeIcon type="Epic" />
-          <span className="et" title={epic.title}>
-            {epic.title}
-          </span>
-          <span className="mono muted" style={{ marginLeft: 'auto' }}>
-            {epic.id}
+          <span className="et">{epic.title}</span>
+        </span>
+        <span className="epiccard-line epiccard-progress src" data-epic-line="progress">
+          <span className="mono muted">{epic.id}</span>
+          {total > 0 && <StatusBar counts={by_status} label={`${done} of ${total} done`} mini />}
+          <span>
+            {total > 0 ? `${done}/${total}` : 'No tickets'} · {STATUS_LABELS[epic.status]}
           </span>
         </span>
-        {/* An epic with no tickets has no bar (B35): "0/0 done" over an empty bar read as broken. */}
-        {total > 0 && <StatusBar counts={by_status} label={`${done} of ${total} done`} mini />}
-        <WorkActivity activity={epic.activity} github={epic.github} />
-        {epic.child_activity && (
-          <span className="epic-child-activity">
-            <span className="src">Child progress</span>
-            <WorkActivity activity={epic.child_activity} />
+        <span
+          className="epiccard-line epiccard-attention src"
+          data-epic-line="attention"
+          ref={lineRef}
+          aria-hidden="true"
+        >
+          {signals.map((signal, index) => (
+            <span
+              key={`${signal.key}-${index}`}
+              className={`epiccard-signal${signal.tone ? ` ${signal.tone}` : ''}`}
+              data-epic-signal={signal.key}
+              data-fit-hidden={index >= visible || undefined}
+            >
+              {signal.text}
+            </span>
+          ))}
+          {signals.length > visible && (
+            <span className="epiccard-plus" data-has-visible={visible > 0 || undefined}>
+              +{signals.length - visible}
+            </span>
+          )}
+          <span
+            className="epiccard-plus-measure"
+            data-has-visible="true"
+            ref={plusRef}
+            aria-hidden="true"
+          >
+            +{signals.length}
           </span>
-        )}
-        <span className="src">
-          {total === 0
-            ? epicEmptyText(epic.status)
-            : `${done}/${total} done · ${STATUS_LABELS[epic.status]}`}
-          {/* Decision 57: what waits its turn, and what needs attention, in words. */}
-          {queued + blocked > 0 && (
-            <span data-epic-waits=""> · {waitCountsText({ queued, blocked })}</span>
-          )}
-          {forYou > 0 && (
-            <>
-              {' · '}
-              <b style={{ color: 'var(--warn)' }}>{forYou} for you</b>
-            </>
-          )}
         </span>
-        <ReleaseWait state={epic.workflow_state} />
-        {epic.waits_on && <EpicDepsNote waits={epic.waits_on} namesId={depsId} />}
-        {/* Decision 58: Not ready to start, or Started with N unshaped tickets. */}
-        {epic.readiness && <EpicReadinessNote readiness={epic.readiness} />}
-        {/* Decision 62: tickets added after it started, and how many are untriaged. */}
-        {epic.midflight && <EpicMidflightNote midflight={epic.midflight} />}
-        {/* Decision 64: the open bugs holding its release. */}
-        {epic.release && <EpicReleaseNote release={epic.release} />}
       </Link>
-      {epic.activity && <ActivityDetails activity={epic.activity} subject={epic.id} />}
-      <GithubCiLinks github={epic.github} />
+      {description && (
+        <span id={descriptionId} hidden>
+          {description}
+        </span>
+      )}
     </div>
   );
 }
