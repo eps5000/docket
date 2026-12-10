@@ -238,6 +238,7 @@ it('shows a failed build and allows a new request after proving no container was
           outputTail: 'failed to solve: missing build input',
         });
       const key = env.DOCKET_E2E_REQUEST_KEY;
+      if (!key) throw new Error('missing request key');
       rows.set(key, {
         Id: f.id,
         Name: '/docket-e2e',
@@ -310,6 +311,69 @@ it('shows a failed build and allows a new request after proving no container was
   } finally {
     console.warn = oldWarn;
   }
+});
+
+it('retains only a bounded redacted tail of both Docker build streams', async () => {
+  const secret = 'super-private-value';
+  const request = 'req_veryprivate12345678';
+  const stdout = `${Array.from({ length: 80 }, (_, i) => `build line ${i}`).join('\n')}\nstdout marker ${secret}`;
+  const stderr = `failed to solve: missing input\nAPI_TOKEN=unlistedsecret\nAuthorization: Bearer abc.def.123\nrequest ${request}`;
+  const execute = (
+    _file: string,
+    _args: string[],
+    _options: unknown,
+    callback: (error: Error, stdout: string, stderr: string) => void,
+  ) => callback(new Error('Docker failed'), stdout, stderr);
+  const failure = await source
+    .dockerCall(
+      ['compose', 'create', '--build'],
+      { BUILD_SECRET: secret, DOCKET_E2E_REQUEST_KEY: request },
+      30_000,
+      execute,
+    )
+    .then(
+      () => null,
+      (error: unknown) => error,
+    );
+  expect(failure).toMatchObject({ diagnostic: 'build_failed' });
+  const tail = (failure as { outputTail: string }).outputTail;
+  expect(tail).toContain('failed to solve: missing input');
+  expect(tail).toContain('stdout marker [REDACTED]');
+  expect(tail).not.toContain(secret);
+  expect(tail).not.toContain(request);
+  expect(tail).not.toContain('unlistedsecret');
+  expect(tail).not.toContain('abc.def.123');
+  expect(tail.length).toBeLessThanOrEqual(4096);
+  expect(tail.split('\n').length).toBeLessThanOrEqual(40);
+});
+
+it('keeps a failed build held when label inspection cannot prove absence', async () => {
+  const f = fixture();
+  let creates = 0;
+  let inspections = 0;
+  const host = {
+    ...f.host,
+    async createContainer() {
+      creates++;
+      throw Object.assign(new Error('docker_unavailable'), { diagnostic: 'build_failed' });
+    },
+    async inspectContainer() {
+      if (++inspections === 1) throw new Error('Docker inspection failed');
+      return null;
+    },
+  };
+  await expect(
+    source.startDockerE2e({
+      docket: f.docket,
+      ledger: f.ledger,
+      host,
+      intent: f.intent,
+      requestKey: f.requestKey,
+    }),
+  ).rejects.toMatchObject({ code: 'container_outcome_unknown' });
+  expect((await f.ledger.read(f.requestKey))?.phase).toBe('action_started');
+  expect(f.row.state).toBe('unknown');
+  expect(creates).toBe(1);
 });
 
 it('runs with a named coverage hold when Docket is unreachable', async () => {
