@@ -969,7 +969,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           assertEpicPlanningReady(w, before, { skipKnockOns: !!input.override_reason });
         if (to === 'ready' && !input.override_reason) assertReadyGate(w.db, before, true);
         if (to === 'ready' && before.type !== 'Epic' && !input.override_reason)
-          assertKnockOnsReady(w.db, [before]);
+          assertKnockOnsReady(w.db, [before], 'ready', undefined, true);
         // Decision 58: open known gaps move to Ready only with the owner's approval.
         if (to === 'ready' && !gapsCleared(gapsOf(w.db, before.id))) {
           if (!input.approve_gaps) {

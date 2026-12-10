@@ -56,6 +56,11 @@ describe('DKT-206 host-installed owner steps', () => {
       'tools/docket-promote',
     ]);
     expect(() => assertKnockOnsReady(h.server.runtime.db, [item])).toThrowError(
+      'Declare the owner steps on each ticket first.',
+    );
+    expect(() =>
+      assertKnockOnsReady(h.server.runtime.db, [item], 'ready', undefined, true),
+    ).toThrowError(
       'Declare the owner steps on each ticket first, or give a reason to override Ready.',
     );
   });

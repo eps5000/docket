@@ -250,6 +250,7 @@ export function assertKnockOnsReady(
   tickets: ItemRow[],
   action: 'readiness' | 'ready' = 'ready',
   registryCache = new Map<string, RegisteredTarget[]>(),
+  ownerCanOverride = false,
 ): void {
   const checks = tickets.map((ticket) => {
     const check = knockOnsForReadiness(db, ticket, registryCache);
@@ -274,9 +275,15 @@ export function assertKnockOnsReady(
     missingHostInstallSteps(db, ticket).map((target) => ({ ticket: ticket.id, target })),
   );
   if (ownerStepsMissing.length) {
+    const next =
+      action === 'readiness'
+        ? 'Declare each host-install owner step on its ticket first, then check again.'
+        : ownerCanOverride
+          ? 'Declare the owner steps on each ticket first, or give a reason to override Ready.'
+          : 'Declare the owner steps on each ticket first.';
     throw new ToolError(
       action === 'readiness' ? 'validation' : 'not_declared',
-      `Missing owner step for ${ownerStepsMissing.map(({ ticket, target }) => `${ticket}: ${target}`).join('; ')}. ${action === 'ready' ? 'Declare the owner steps on each ticket first, or give a reason to override Ready.' : 'Declare each host-install owner step on its ticket first, then check again.'}`,
+      `Missing owner step for ${ownerStepsMissing.map(({ ticket, target }) => `${ticket}: ${target}`).join('; ')}. ${next}`,
       { details: { owner_steps_missing: ownerStepsMissing } },
     );
   }
