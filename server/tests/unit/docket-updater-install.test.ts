@@ -217,6 +217,36 @@ describe('updater installation with fake service commands', { timeout: TEST_LIMI
       expect(powershell('Verify', env, 'Running').code).toBe(0);
     }));
 
+  it('Windows accepts a live updater whose lock write matches its start despite old creation time', () =>
+    isolated((dir) => {
+      const source = join(dir, 'source config.json');
+      const app = join(dir, 'install');
+      const task = join(dir, 'fake-task.json');
+      const calls = join(dir, 'calls.txt');
+      config(source);
+      writeFileSync(calls, '');
+      const env = {
+        INSTALL_ROOT: app,
+        SOURCE_CONFIG: source,
+        FAKE_TASK_STATE: task,
+        FAKE_CALLS: calls,
+        FAKE_LOCK_PROCESS: '1',
+        FAKE_LOCK_CREATED: '2026-11-30T16:23:09.000Z',
+        FAKE_LOCK_WRITTEN: '2026-12-09T18:11:07.750Z',
+        FAKE_PROCESS_STARTED: '2026-12-09T18:11:07.430Z',
+      };
+      expect(powershell('Install', env).code).toBe(0);
+      const originalTask = jsonFile(task);
+      writeFileSync(task, JSON.stringify({ ...originalTask, state: 'Running' }));
+      writeFileSync(join(app, 'state', 'updater.lock'), '24192');
+
+      const proof = powershell('Verify', env, 'Running');
+      expect(proof.code, proof.output).toBe(0);
+      const wrongProgram = powershell('Verify', { ...env, FAKE_BAD_PROGRAM: '1' }, 'Running');
+      expect(wrongProgram.code).toBe(1);
+      expect(wrongProgram.output).toContain('another process');
+    }));
+
   it('Windows owns a copied config and state, updates changed settings, and retains only logs', () =>
     isolated((dir) => {
       const source = join(dir, 'source config.json');
