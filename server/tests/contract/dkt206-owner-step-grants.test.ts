@@ -1,4 +1,5 @@
 /** DKT-352: future host installs use owner-confirmed, declaration-bound authority. */
+import type { NeedsYouResponse } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
@@ -77,6 +78,9 @@ async function reserve(id: string, run_id: string, action_key: string, extra = {
 describe('DKT-352 upcoming owner-step grants', () => {
   it('binds one server-derived use to the declaration and permits reservation only after merge', async () => {
     const { id, declared_at } = await ticket();
+    const beforeNeeds = (await (
+      await h.server.request('/api/needs-you?scope=DKT')
+    ).json()) as NeedsYouResponse;
     const now = h.server.clock.now();
     const response = await preapprove(id, declared_at);
     expect(response.status, await response.clone().text()).toBe(200);
@@ -109,6 +113,10 @@ describe('DKT-352 upcoming owner-step grants', () => {
       )
       .get(grant.id);
     expect(source).toEqual({ actor_kind: 'owner', type: 'owner_step.preapproved' });
+    const afterNeeds = (await (
+      await h.server.request('/api/needs-you?scope=DKT')
+    ).json()) as NeedsYouResponse;
+    expect(afterNeeds.owner_actions).toEqual(beforeNeeds.owner_actions);
 
     const run_id = expectOk(await h.call('claim_lead', { id, agent_label: 'host-implementer' }))
       .structured.run_id as string;

@@ -12,6 +12,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-254 and DKT-206 add response fields and optional MCP inputs; existing web requests and writes retain their meaning. Withdrawn proposals are absent from the web pending-proposals query.',
   },
+  {
+    version: 1,
+    digest: 'e42a8df8897ac7f6d4aa62b0426adfc7f777c1e76a43e1186d4725c785dbd701',
+    compatible_reason:
+      'DKT-352 adds an owner-only preapproval route and optional Overview row state. Existing requests and response fields retain their meaning; old tabs cannot invoke the new route. The new web bundle identity prompts a reload.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
