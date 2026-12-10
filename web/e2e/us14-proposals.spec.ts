@@ -4,9 +4,10 @@
  *
  * One walkthrough, in order:
  * 1. an agent (the SDK client) reads `docket-worker` for RCP and proposes
- *    a change; nothing changes; Needs you shows "1 agent file change
- *    proposed", which opens Agent files; All projects links to Recipe App's
- *    proposals; the file row has a "1 proposal" chip; the proposal shows the
+ *    a project override; nothing changes; Needs you shows "1 agent file change
+ *    proposed · 1 shadows future bundled updates", which opens Agent files;
+ *    All projects links to Recipe App's proposals; the file row has a
+ *    "1 proposal" chip; the proposal shows the
  *    agent, its item, the reason and the diff; *Approve* saves Recipe App's
  *    copy, whose history says "proposed by … · approved by owner";
  * 2. the agent proposes again from the version it read before (the copy has
@@ -76,6 +77,7 @@ async function propose(content: string, reason: string, based_on: string) {
     file: WORKER,
     content,
     reason,
+    project_override: 'Recipe App intentionally keeps this project-only rule.',
     based_on_version_id: based_on,
     run_id: run,
   });
@@ -100,7 +102,9 @@ test.describe('Agent proposals (US14)', () => {
     expect((await read()).version_id).toBe(firstRead.version_id);
 
     await page.goto('/');
-    const line = page.getByRole('link', { name: '1 agent file change proposed' });
+    const line = page.getByRole('link', {
+      name: '1 agent file change proposed · 1 shadows future bundled updates',
+    });
     await expect(line).toBeVisible();
     await shoot(page, '1-needs-you', page.locator('[data-card="health"]'));
     await line.click();
@@ -123,6 +127,10 @@ test.describe('Agent proposals (US14)', () => {
     await expect(c.getByRole('heading', { name: 'docket-worker' })).toBeVisible();
     await expect(c.getByText('Proposed by codex · orca-w3 on RCP-17')).toBeVisible();
     await expect(c.getByText('RCP-17 broke CI on lint; lint before each commit.')).toBeVisible();
+    await expect(c.getByText('project-only, shadows future bundled updates')).toBeVisible();
+    await expect(
+      c.getByText('Override reason: Recipe App intentionally keeps this project-only rule.'),
+    ).toBeVisible();
     const diff = c.getByRole('region', { name: 'docket-worker: the proposed change' });
     await expect(diff).toContainText('Run `pnpm lint` before each commit.');
     await expect(diff).toContainText('lines added, 0 lines removed');

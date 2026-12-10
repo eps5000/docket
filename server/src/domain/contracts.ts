@@ -686,6 +686,8 @@ export interface AgentProposalsService {
     w: WriteContext,
     input: RouteParams<'proposals.decline'> & RouteBody<'proposals.decline'>,
   ): Proposal;
+  /** Proposer-only retraction of a pending proposal through withdraw_decision. */
+  withdraw(w: WriteContext, input: { proposal_id: string; reason: string }): Proposal;
 }
 
 /** One instruction report, as `claim_lead` or the push-folder check produced it. */
