@@ -216,8 +216,9 @@ Before asking the owner to review, put a review packet on the owning Docket tick
   through the owning ticket, and updates the governing document, the shared code and the snapshot
   tests.
 - A PR that changes a rule, a tool contract or a screen MUST update the governing document
-  (BUILD_SPEC, MCP_SPEC or UI_SPEC) in the same PR. A PR that changes a decision MUST add a row to
-  BUILD_SPEC §14.
+  (BUILD_SPEC, MCP_SPEC or UI_SPEC) in the same PR. A PR that changes a decision MUST add one
+  ticket-keyed file under `docs/decisions/`, following its README. BUILD_SPEC §14 links the
+  historical table and the decision-file directory; do not append a row there.
 - MCP description strings live in `shared/mcp-copy.ts`, and they change only together with
   MCP_SPEC.md.
 - **Before a feature is called done,** its acceptance criteria pass with evidence on its Docket
