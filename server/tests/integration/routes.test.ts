@@ -62,6 +62,7 @@ const B2_ROUTES: readonly RouteId[] = [
   'reviewMoves.approveAll',
   'overview.get',
   'delivery.get',
+  'estimateTrends.get',
   'overview.items',
   'brief.get',
   'work.get',
@@ -284,6 +285,9 @@ const VALID: Record<RouteId, Req> = {
   'session.rotateKey': {},
   'bootstrap.get': {},
   'delivery.get': {
+    query: { project: 'RCP', start: '2026-11-01T00:00:00.000Z', end: '2026-11-02T00:00:00.000Z' },
+  },
+  'estimateTrends.get': {
     query: { project: 'RCP', start: '2026-11-01T00:00:00.000Z', end: '2026-11-02T00:00:00.000Z' },
   },
   'projects.pause': { params: { key: 'RCP' }, body: { reason: 'Synthetic pause' } },

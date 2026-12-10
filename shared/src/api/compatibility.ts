@@ -30,6 +30,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-367 adds optional per-phase actuals to the ticket item read, computed on read. Existing requests and response fields retain their meaning; an old tab simply does not show them.',
   },
+  {
+    version: 1,
+    digest: '8f54c20a0f7b186d2a2285d8dd3461b9671ef4e16c53d260fd7ee215b7082906',
+    compatible_reason:
+      'DKT-370 adds a read-only estimates trends route. Existing routes and response fields retain their meaning; an old tab does not request the new report.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
