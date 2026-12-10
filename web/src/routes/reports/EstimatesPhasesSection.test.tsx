@@ -7,7 +7,7 @@ import type { EstimateTrendsResponse, TicketActuals, TrendMeasures } from '@dock
 import { EstimatesPhasesSection, trendsWindow } from './EstimatesPhasesSection';
 import { fetchGf538Postmortem, parseGf538Postmortem, type Gf538Baseline } from './gf538Baseline';
 import type { apiClient } from '../../app/queryClient';
-import postmortemV4 from './fixtures/gf538-postmortem-v4.md?raw';
+import postmortemV4 from './fixtures/gf538-postmortem-v4.txt?raw';
 
 afterEach(cleanup);
 
@@ -272,6 +272,11 @@ describe('Estimates and phases report', () => {
     expect(await fetchGf538Postmortem(client)).toEqual({
       state: 'unavailable',
       reason: 'postmortem measures unparseable',
+    });
+    content.mockRejectedValueOnce(new Error('network unavailable'));
+    expect(await fetchGf538Postmortem(client)).toEqual({
+      state: 'unavailable',
+      reason: 'postmortem could not load',
     });
   });
 

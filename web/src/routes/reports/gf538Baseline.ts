@@ -125,6 +125,6 @@ export async function fetchGf538Postmortem(client = apiClient): Promise<Gf538Bas
         }
       : { state: 'unavailable', reason: 'postmortem measures unparseable' };
   } catch {
-    return { state: 'unavailable', reason: 'postmortem not recorded' };
+    return { state: 'unavailable', reason: 'postmortem could not load' };
   }
 }
