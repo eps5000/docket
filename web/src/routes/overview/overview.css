@@ -212,6 +212,9 @@
   .tl .ov-head-actions {
     flex-wrap: wrap;
   }
+  .tl .overview .dash-row.two {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .tl .ov-delivery-speed .sectionhead {
     flex-wrap: wrap;
   }

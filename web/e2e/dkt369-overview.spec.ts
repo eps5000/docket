@@ -56,6 +56,16 @@ test('card, Needs you and both themes fit at desktop and phone widths', async ({
     return { pixels: document.documentElement.scrollWidth - width, offenders };
   });
   expect(allOverflow.pixels, JSON.stringify(allOverflow.offenders)).toBeLessThanOrEqual(0);
+  const lowerColumns = await page
+    .locator('.overview .dash-row.two')
+    .evaluate((row) => getComputedStyle(row).gridTemplateColumns.split(' ').length);
+  expect(lowerColumns).toBe(1);
+  const deferredButton = page.getByRole('button', { name: 'Create test ticket' });
+  if (await deferredButton.count()) {
+    const buttonBox = await deferredButton.first().boundingBox();
+    expect(buttonBox).not.toBeNull();
+    expect(buttonBox!.x + buttonBox!.width).toBeLessThanOrEqual(390);
+  }
   await expectAxeClean(page, 'DKT-369 All projects at phone width');
   await page.setViewportSize({ width: 1440, height: 900 });
   const allNeedsBox = await page.locator('#needs-you').boundingBox();
