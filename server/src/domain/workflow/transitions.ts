@@ -19,6 +19,12 @@ import {
   assertBugRegressionReady,
 } from '../bug-regression.js';
 import { storedGaps } from '../epic-readiness.js';
+import {
+  assertEpicTicketsEstimated,
+  assertEstimated,
+  baselineFields,
+  estimateMissing,
+} from '../estimate.js';
 
 type Move = `${Status}->${Status}`;
 type Group = Config['engineWrites'][number];
@@ -172,6 +178,10 @@ export function applyTransitions(
     if (to === 'ready' && !release_projection && !regressionOverride && !approvedGap)
       assertBugRegressionReady(w.db, id);
     if (to === 'done' && !regressionOverride) assertBugRegressionDone(w.db, id);
+    // DKT-365: a first Ready needs the estimate and keeps it as the baseline.
+    const firstReady =
+      to === 'ready' && !release_projection && (from === 'inbox' || from === 'planning');
+    if (firstReady) assertEstimated(item);
     const closure =
       to === 'done' && from !== 'done'
         ? { closed_at: now, closed_by: w.actor.kind === 'owner' ? 'owner' : 'agent' }
@@ -179,7 +189,12 @@ export function applyTransitions(
           ? { closed_at: null, closed_by: null }
           : {};
     const inverse = withWorkflowStatusWrite(w.db.sqlite, () =>
-      w.update('items', id, { ...closure, ...otherFields, status: to }),
+      w.update('items', id, {
+        ...closure,
+        ...(firstReady ? baselineFields(item) : {}),
+        ...otherFields,
+        status: to,
+      }),
     );
     if (regressionOverride)
       w.event({
@@ -231,13 +246,19 @@ export function applyTransitions(
     if (!engineWrites(config, group)) continue;
     if (item.type === 'Bug' && to === 'ready' && !bugRegressionOf(w.db, id).ready) continue;
     if (item.type === 'Bug' && to === 'done' && !bugRegressionOf(w.db, id).done) continue;
+    const firstReady = to === 'ready' && (from === 'inbox' || from === 'planning');
+    // DKT-365: the epic's Ready refusal names these; a later one waits for its estimate.
+    if (firstReady && estimateMissing(item)) continue;
     if (from === 'planning' && to === 'ready') {
-      if (item.type === 'Epic') assertEpicTicketKnockOnsReady(w.db, item.id, registryCache);
-      else assertKnockOnsReady(w.db, [item], 'ready', registryCache);
+      if (item.type === 'Epic') {
+        assertEpicTicketKnockOnsReady(w.db, item.id, registryCache);
+        assertEpicTicketsEstimated(w.db, item.id);
+      } else assertKnockOnsReady(w.db, [item], 'ready', registryCache);
     }
     const inverse = withWorkflowStatusWrite(w.db.sqlite, () =>
       w.update('items', id, {
         status: to,
+        ...(firstReady ? baselineFields(item) : {}),
         ...(to === 'done'
           ? { closed_at: now, closed_by: w.actor.kind === 'owner' ? 'owner' : 'agent' }
           : {}),

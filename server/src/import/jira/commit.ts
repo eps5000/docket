@@ -38,6 +38,7 @@ import { openProject } from '../../domain/projects.js';
 import type { WriteContext } from '../../domain/write.js';
 import type { ImportPlan, PlannedItem } from './types.js';
 import { REPORT_LEGEND } from './report.js';
+import { ESTIMATED_TYPES } from '../../domain/estimate.js';
 
 export const DATES_SET_BY = 'Jira import';
 
@@ -274,6 +275,7 @@ function insertItem(
     outcome_md: '',
     status: item.status,
     regression_gate: item.type === 'Bug' && ['inbox', 'planning'].includes(item.status),
+    estimate_gate: ESTIMATED_TYPES.has(item.type) && ['inbox', 'planning'].includes(item.status),
     priority: item.priority,
     epic_id: item.epic_key ? ids.get(item.epic_key)! : null,
     planned_start: item.planned_start,

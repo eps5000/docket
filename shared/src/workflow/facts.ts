@@ -51,6 +51,8 @@ export const FACT_NAMES = [
   'pr_merged',
   'reached_review_env',
   'bug_regression_incomplete',
+  // DKT-365: a gated Implementation or Bug ticket in Inbox or Planning has no estimate.
+  'estimate_missing',
   'agent_checks_evidenced',
   'no_undecided_human_review',
   'checkpoint_named',
@@ -120,6 +122,7 @@ export const BLOCKING_FACT_LABELS: Record<FactName, string> = {
   pr_merged: 'pull request awaiting merge',
   reached_review_env: 'review environment',
   bug_regression_incomplete: 'Bug regression evidence (RED <sha>; GREEN <sha>)',
+  estimate_missing: 'estimate in hours (build, review, land)',
   agent_checks_evidenced: 'agent check evidence',
   no_undecided_human_review: 'human review decision',
   checkpoint_named: 'named checkpoint',

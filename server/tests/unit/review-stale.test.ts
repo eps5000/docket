@@ -13,6 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { In } from '../../src/domain/contracts.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { FIXTURE_ESTIMATE } from '../helpers.js';
 import {
   declareNone,
   emptyPostmortem,
@@ -251,6 +252,10 @@ describe('the deferred list (deferred_reviews, Needs you)', () => {
       s.items.setStatus(w, { id: followId!, status: 'planning' } as In<'set_status'>),
     );
     declareNone(d, followId!); // the Ready gate (decision 36)
+    // DKT-365: the follow-up ticket is shaped with its estimate.
+    d.sql
+      .prepare('UPDATE items SET estimate = ? WHERE id = ?')
+      .run(JSON.stringify(FIXTURE_ESTIMATE), followId!);
     ownerReady(d, followId!); // DKT-60 FR-303: no notes, so the owner readies it
     const { run_id } = d.write(agent, (w, s) =>
       s.runs.claim(w, { id: followId! } as In<'claim_lead'>),

@@ -58,6 +58,7 @@ import { parseJson } from './recovery-model.js';
 import { namesCoordinator } from './run-activity.js';
 import { syncOverlaps, type OverlapLinks } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
+import { ESTIMATED_TYPES } from './estimate.js';
 
 export interface SplitInput {
   id: string;
@@ -312,6 +313,7 @@ export function splitItem(
       outcome_md: input.outcome_md ?? '',
       status,
       regression_gate: input.type === 'Bug',
+      estimate_gate: ESTIMATED_TYPES.has(input.type),
       priority: input.priority ?? source.priority,
       epic_id: source.epic_id,
       planned_start: input.planned_start ?? null,

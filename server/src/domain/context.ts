@@ -81,6 +81,7 @@ import { storedActivity } from './run-activity.js';
 import { WaitReader } from './wait.js';
 import { waitKindsOf } from './wait-kind.js';
 import { ownerStepsOf } from './owner-step-requirements.js';
+import { estimateView } from './estimate.js';
 
 const WAIT_KINDS: ReadonlySet<string> = new Set(WAIT_FLAG_KINDS);
 
@@ -412,6 +413,10 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
           }
         : null,
       version: row.version,
+      ...(() => {
+        const estimate = estimateView(row);
+        return estimate ? { estimate } : {};
+      })(),
       unread_owner_notes: notes.n,
     },
     decisions: inScopeOf(db, { ...row, labels }),

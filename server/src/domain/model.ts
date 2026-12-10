@@ -671,6 +671,14 @@ export interface ItemRow {
   dates_set_by: string | null;
   dates_set_at: string | null;
   effort: number | null;
+  /** DKT-365: `{build, review, land}` hours (JSON text), who set it and when, or null. */
+  estimate?: string | null;
+  estimate_set_by?: string | null;
+  estimate_set_at?: string | null;
+  /** DKT-365: the estimate at the first Ready (JSON text), or null. */
+  estimate_baseline?: string | null;
+  /** DKT-365: Ready needs an estimate (SQLite boolean). */
+  estimate_gate?: number | boolean;
   closed_by: 'owner' | 'agent' | 'imported' | null;
   closed_at: string | null;
   archived_at: string | null;

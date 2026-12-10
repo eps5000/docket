@@ -19,6 +19,7 @@ import { KNOWN_GAPS } from '../epic-readiness.js';
 import { LABEL_NAME_RE, LIMITS, TEXT_LIMITS } from './limits.js';
 import { branchInput, changedFilesInput, sharedPartKey } from './shared-changes.js';
 import {
+  estimateHoursSchema,
   itemSummarySchema,
   itemTypeInputSchema,
   ownerStepKindSchema,
@@ -87,6 +88,8 @@ export const createItemInput = mutationInput({
   planned_start: date.optional(),
   planned_end: date.optional(),
   effort: z.number().min(0).optional(),
+  /** DKT-365: hours per phase; Implementation and Bug need it before Ready. */
+  estimate: estimateHoursSchema.optional(),
   /** Creates `blocks` links; cycle-checked. */
   blocked_by: z.array(itemId).optional(),
   /** Decision 48: create this ticket by splitting an existing one, in one step. */
@@ -145,6 +148,8 @@ export const updateItemInput = mutationInput({
   planned_start: date.nullable().optional(),
   planned_end: date.nullable().optional(),
   effort: z.number().min(0).nullable().optional(),
+  /** DKT-365: replaces the estimate; the first Ready's stays as the baseline. */
+  estimate: estimateHoursSchema.optional(),
   /**
    * Decision 58 and DKT-335: what implementation will settle. Planning
    * replaces the list; an active lead or child may append gaps in progress or

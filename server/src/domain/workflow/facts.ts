@@ -35,6 +35,7 @@ import { postmortemHold } from '../postmortem.js';
 import { releaseDetails, releaseGates, releaseTicketOf } from '../release.js';
 import { remainingTicketResources } from '../resource-cleanup.js';
 import { shapingMissing } from '../shaping.js';
+import { estimateBlocksReady } from '../estimate.js';
 import { cardGithubOf, githubPrFactsUsable } from '../sync.js';
 import { planningApprovalFacts, usesLegacyPlanningBridge } from './planning-approval.js';
 import { scopeChangeSeq, scopeChangeSeqs } from './scope-currency.js';
@@ -82,6 +83,7 @@ export function pageTicketFacts(
     .prepare(
       `
     SELECT i.id, i.type, i.status, i.epic_id, i.project_key, i.outcome_md, i.regression_gate,
+      i.estimate, i.estimate_gate,
       i.shared_none_at, i.archived_at, i.split_from, i.status_pin,
       i.midflight_reason, i.from_review, i.known_gaps,
       s.last_join_at, s.last_join_epic_id, s.last_shape_change_seq,
@@ -126,6 +128,8 @@ export function pageTicketFacts(
     from_review: string | null;
     known_gaps: string | null;
     regression_gate: number;
+    estimate: string | null;
+    estimate_gate: number;
     has_acceptance: number;
     has_shared: number;
     lead_state: string | null;
@@ -361,6 +365,7 @@ export function pageTicketFacts(
     facts.pr_merged = prState === 'merged';
     facts.reached_review_env = pageReviewEnv(row.project_key) === 'merge' && facts.pr_merged;
     facts.bug_regression_incomplete = !regressionDone;
+    facts.estimate_missing = estimateBlocksReady(row);
     facts.agent_checks_evidenced =
       (!!row.checks_evidenced ||
         (row.type === 'Bug' &&
@@ -594,6 +599,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.pr_merged = prState === 'merged';
     facts.reached_review_env = reviewEnvFor(db, item.project_key) === 'merge' && facts.pr_merged;
     facts.bug_regression_incomplete = !regression.done;
+    facts.estimate_missing = estimateBlocksReady(item);
     facts.agent_checks_evidenced =
       !!db.sqlite
         .prepare(

@@ -119,7 +119,13 @@ export const BEFORE_TEXT = 12_990;
 /** DKT-206 T87, after DKT-290: typed owner steps plus five concise tool
  * descriptions move 12,632 → 12,600 text and 17,032 → 17,000 structured.
  * Details remain in docket-worker and docket-coordinator references; both caps stay. */
-const STRUCTURED_BUDGET = 17_038;
+/** DKT-365 (docs/decisions/DKT-365.md): the optional `estimate { build, review, land }`
+ * on create_item and update_item, and one create_item sentence naming it, measured
+ * against main 4377b026: text-only 12,594 → 12,689 (+95), structured 17,001 → 17,096
+ * (+95). The structured cap rises by exactly 95, 17,038 → 17,133, keeping its
+ * 37-token margin; the text-only cap still holds (30 left). Per tool: create_item
+ * 572 → 625, update_item 705 → 745 of the unchanged 750 cap. */
+const STRUCTURED_BUDGET = 17_133;
 const TEXT_BUDGET = 12_719;
 /** DKT-254 T93, after DKT-206: project_override and proposal_id plus trimmed
  * copy move text 12,600 → 12,594 and structured 17,000 → 17,001. Caps unchanged. */

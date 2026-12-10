@@ -24,6 +24,26 @@ const seedParentOf = new Map(
     .map((item) => [item.id, item.epic!]),
 );
 
+/**
+ * DKT-365: journeys give new Implementation and Bug tickets this estimate, so
+ * the estimate Ready gate stays out of their contract (as in the server's
+ * contract harness). Pass `estimate` yourself, even `null`, to opt out.
+ */
+const FIXTURE_ESTIMATE = { build: 1, review: 0.5, land: 0.25 };
+const ESTIMATED = new Set(['Implementation', 'Bug', 'Story', 'Task']);
+function fixtureEstimate(tool: string, args: Record<string, unknown>): Record<string, unknown> {
+  const fill = (a: Record<string, unknown>) =>
+    ESTIMATED.has(String(a.type)) && !('estimate' in a) ? { ...a, estimate: FIXTURE_ESTIMATE } : a;
+  if (tool === 'create_item') return fill(args);
+  if (tool !== 'apply_batch' || !Array.isArray(args.operations)) return args;
+  return {
+    ...args,
+    operations: (args.operations as { op?: string; args?: Record<string, unknown> }[]).map((op) =>
+      op?.op === 'create_item' && op.args ? { ...op, args: fill(op.args) } : op,
+    ),
+  };
+}
+
 export interface ToolCallResult {
   isError: boolean;
   /** `structuredContent`: the tool's result, or the ToolError `{code, message}` when `isError`. */
@@ -86,6 +106,7 @@ export async function connectAgent(name = 'e2e-agent', version = '0.0.0'): Promi
           }
         }
       }
+      args = fixtureEstimate(tool, args);
       const res = (await client.callTool({ name: tool, arguments: args })) as {
         isError?: boolean;
         structuredContent?: Record<string, unknown>;
