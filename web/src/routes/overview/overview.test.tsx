@@ -304,6 +304,7 @@ const metrics = (over: Partial<OverviewResponse> = {}): OverviewResponse => ({
     },
   ],
   last_backup_at: '2026-11-20T07:00:00.000Z',
+  owner_steps_ahead: { count: 0, queued: 0, in_progress: 0, rows: [] },
   ...over,
 });
 
