@@ -244,21 +244,21 @@ export function Work() {
                   <Skeleton lines={1} delayMs={0} label="Loading epics" />
                 </div>
               ) : (
-              <EpicsRow
-                key={scope}
-                epics={d.epics}
-                current={epic}
-                filter={filter}
-                counts={d.filter_counts}
-                total={baseQuery.data?.filter_counts.quick.active}
-                layout={layout}
-                loose={d.loose_matched}
-                ticketTotal={d.epics.reduce(
-                  (sum, card) => sum + (card.matched ?? 0),
-                  d.loose_matched?.count ?? 0,
-                )}
-                onFilter={setFilter}
-              />
+                <EpicsRow
+                  key={scope}
+                  epics={d.epics}
+                  current={epic}
+                  filter={filter}
+                  counts={d.filter_counts}
+                  total={baseQuery.data?.filter_counts.quick.active}
+                  layout={layout}
+                  loose={d.loose_matched}
+                  ticketTotal={d.epics.reduce(
+                    (sum, card) => sum + (card.matched ?? 0),
+                    d.loose_matched?.count ?? 0,
+                  )}
+                  onFilter={setFilter}
+                />
               ))}
             {label && layout !== 'timeline' && <LabelCallout label={label} />}
             {layout !== 'timeline' && (
@@ -266,14 +266,15 @@ export function Work() {
                 <div className="ticketpanel-head">
                   <h2>
                     Tickets ·{' '}
-                    {
-                      d.preview && d.board_counts
-                        ? d.board_counts.inbox + d.board_counts.planning + d.board_counts.ready +
-                          d.board_counts.progress + d.board_counts.review
-                        : (ticketData ?? d).items.filter(
-                            (item) => item.status !== 'done' && item.status !== 'canceled',
-                          ).length
-                    }{' '}
+                    {d.preview && d.board_counts
+                      ? d.board_counts.inbox +
+                        d.board_counts.planning +
+                        d.board_counts.ready +
+                        d.board_counts.progress +
+                        d.board_counts.review
+                      : (ticketData ?? d).items.filter(
+                          (item) => item.status !== 'done' && item.status !== 'canceled',
+                        ).length}{' '}
                     open
                   </h2>
                   <span className="src">
@@ -314,7 +315,9 @@ export function Work() {
                     remaining={remaining}
                   />
                 )}
-                {layout === 'list' && <ListLayout items={(ticketData ?? d).items} remaining={remaining} />}
+                {layout === 'list' && (
+                  <ListLayout items={(ticketData ?? d).items} remaining={remaining} />
+                )}
                 {layout === 'map' && (
                   <MapLayout
                     data={{ ...(ticketData ?? d), epics: scopeEpics }}

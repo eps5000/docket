@@ -93,8 +93,7 @@ export function EpicsRow({
       {filtered && (
         <p className="src work-scope-note" role="status">
           Showing {totalTiles} {totalTiles === 1 ? 'epic' : 'epics'} with {word} tickets (
-          {ticketTotal} tickets), of {baseline}. The {layout} below still
-          shows every ticket.
+          {ticketTotal} tickets), of {baseline}. The {layout} below still shows every ticket.
         </p>
       )}
       <div className="epicrow" ref={grid}>

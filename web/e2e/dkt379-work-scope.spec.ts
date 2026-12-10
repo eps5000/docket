@@ -97,7 +97,9 @@ test('List and Map keep a Done ticket when the Epics panel is blocked', async ({
 
   await page.goto('/work?layout=list&quick=blocked');
   await expect(page.locator('[data-layout="list"]')).toBeVisible();
-  await expect(tickets(page).locator('table').getByRole('link', { name: doneId, exact: true })).toBeVisible();
+  await expect(
+    tickets(page).locator('table').getByRole('link', { name: doneId, exact: true }),
+  ).toBeVisible();
   await expect(epics(page).getByRole('button', { name: /^Blocked/ })).toHaveAttribute(
     'aria-pressed',
     'true',
