@@ -41,9 +41,9 @@ test('estimates section keeps its tables scrollable and axe-clean in both themes
   await expect(ticketTable).toBeVisible();
   expect(await ticketTable.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   await expectAxeClean(page, 'expanded delivery estimates');
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
-    ),
-  ).toBe(true);
+  const width = await page.evaluate(() => ({
+    document: document.documentElement.scrollWidth,
+    viewport: document.documentElement.clientWidth,
+  }));
+  expect(width.document, JSON.stringify(width)).toBeLessThanOrEqual(width.viewport + 1);
 });

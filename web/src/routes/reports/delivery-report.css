@@ -40,6 +40,9 @@
   gap: 12px;
   min-width: 0;
 }
+.tl .delivery-report .estimates-card {
+  overflow-x: clip;
+}
 .tl .delivery-report .estimates-scroll {
   overflow-x: auto;
   max-width: 100%;

@@ -298,7 +298,7 @@ export function EstimatesPhasesSection({
     data.ticket_rows.filter((ticket) => ids.includes(ticket.id));
   const gfBaseline = gf538InScope(data.project, data.start, data.end);
   return (
-    <Card padded>
+    <Card padded className="estimates-card">
       <h2>Estimates and phases</h2>
       <p className="src">
         Closed tickets in the selected UTC window. Each measure comes from the estimates route; p50
