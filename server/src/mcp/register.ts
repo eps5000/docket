@@ -179,13 +179,18 @@ function isParked(runtime: Runtime, runId: string): boolean {
  * call's own handler, so the handler sees a running run. A call naming a run
  * that isn't parked writes nothing. Only mutating tools call this (decision 42).
  */
-export function resumeIfParked(runtime: Runtime, actor: Actor, runId: string): void {
+export function resumeIfParked(
+  runtime: Runtime,
+  actor: Actor,
+  runId: string,
+  allowDoneClose = false,
+): void {
   if (!isParked(runtime, runId)) return;
   // Decision 53: the call still records its work, and the run stays parked.
   const read = readContext(runtime.db, actor, runtime.clock());
   if (runtime.services.runs.pausedParkNote(read, runId)) return;
   runtime.write.run({ actor, operation: 'run.resume', args: { run_id: runId } }, (w) =>
-    runtime.services.runs.resume(w, { run_id: runId }),
+    runtime.services.runs.resume(w, { run_id: runId, allowDoneClose }),
   );
 }
 
@@ -276,7 +281,12 @@ export async function callTool(
       // Decision 42: only work resumes a parked run: a mutating tool naming it (§5.16). Reads,
       // get_item included, leave its state, lease and park alone. park_run itself re-parks.
       if (tool.kind === 'mutating' && tool.name !== 'park_run') {
-        resumeIfParked(runtime, actor, signal.run_id);
+        resumeIfParked(
+          runtime,
+          actor,
+          signal.run_id,
+          ['heartbeat', 'finish_run', 'release_lead'].includes(tool.name),
+        );
       }
       runtime.services.runs.recordSignal(read, {
         run_id: signal.run_id,

@@ -495,9 +495,17 @@ export function createRunsService(deps: ServiceDeps): RunsService {
    * coordinator ending their own time-limited park (decision 44) hands back the
    * short lease expiry would, so ending it early can't stretch a dead run's claim.
    */
-  function resumeRun(w: WriteContext, run: RunRow, by?: RunStatusUpdate): void {
+  function resumeRun(
+    w: WriteContext,
+    run: RunRow,
+    by?: RunStatusUpdate,
+    allowDoneClose = false,
+  ): void {
     const item = requireItem(w.db, run.item_id);
-    if (item.type !== 'Epic') assertTicketStartAllowed(w.db, item, deps.config, w.now);
+    // A parked lead can still report or close after its ticket reaches Done.
+    // The start gate remains in claim() and startRun() for new work.
+    if (item.type !== 'Epic' && !(allowDoneClose && item.status === 'done'))
+      assertTicketStartAllowed(w.db, item, deps.config, w.now);
     const asked = w.db.sqlite
       .prepare(
         'SELECT 1 FROM questions WHERE run_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
@@ -1911,7 +1919,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       if (projectPause(w.db, requireItem(w.db, run.item_id).project_key)) {
         return { resumed: false };
       }
-      resumeRun(w, run);
+      resumeRun(w, run, undefined, input.allowDoneClose);
       return { resumed: true };
     },
 

@@ -315,7 +315,7 @@ export function takeOverForEpicClaim(
   });
 }
 
-/** The host capability, rather than an agent label, authorizes standalone recovery. */
+/** The host capability, rather than an agent label, authorizes ticket recovery. */
 export function releaseStandaloneLeadForHost(
   w: WriteContext,
   input: { id: string; reason: string },
@@ -323,10 +323,10 @@ export function releaseStandaloneLeadForHost(
   hasStream: (sessionId: string) => boolean,
 ): { id: string; released_run_id: string; item: ItemSummary } {
   if (w.actor.kind !== 'system')
-    throw new ToolError('forbidden', 'Standalone lead release requires the host coordinator.');
+    throw new ToolError('forbidden', 'Ticket lead release requires the host coordinator.');
   const item = requireItem(w.db, input.id) as unknown as ItemRow;
-  if (item.type === 'Epic' || item.epic_id)
-    throw new ToolError('validation', 'Host lead release applies only to standalone tickets.');
+  if (item.type === 'Epic')
+    throw new ToolError('validation', 'Host lead release applies only to tickets.');
   const holder = activeLead(w.db, item.id);
   if (!holder) throw new ToolError('conflict', `${item.id} has no lead claim to release.`);
   const summary = (id: string) =>
@@ -336,7 +336,7 @@ export function releaseStandaloneLeadForHost(
     producerOk: true,
     byRunId: null,
     who: 'host coordinator',
-    authority: 'host capability verified for this standalone ticket',
+    authority: 'host capability verified for this ticket',
     reason: input.reason,
     takeoverAfterMs: config.takeoverAfterMs,
     sessionGone: !!holder.session_id && !hasStream(holder.session_id),

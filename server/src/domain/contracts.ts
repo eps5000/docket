@@ -397,7 +397,10 @@ export interface RunsService {
    * `open`, lease renewed; event `run.resumed`). The MCP signal hook calls it;
    * read-only tools never do (decision 42).
    */
-  resume(w: WriteContext, input: { run_id: string }): { resumed: boolean };
+  resume(
+    w: WriteContext,
+    input: { run_id: string; allowDoneClose?: boolean },
+  ): { resumed: boolean };
   /**
    * Decision 42 (`update_run_status`): a named coordinator sets the item's lead
    * run's current action, park reason or waiting-on, or resumes it. Never the
