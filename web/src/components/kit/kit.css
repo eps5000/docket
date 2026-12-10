@@ -1069,12 +1069,6 @@
   display: grid;
   align-content: start;
 }
-.tl .epic-child-activity {
-  display: grid;
-  gap: 2px;
-  border-top: 1px solid var(--line);
-  padding-top: 4px;
-}
 .tl a.tcard:focus-visible,
 .tl a.epiccard:focus-visible {
   outline: 3px solid var(--brand);
@@ -1211,13 +1205,14 @@
 .tl a.epiccard {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
+  grid-template-rows: 19px 18px 18px;
+  gap: 4px;
   text-align: left;
   border: 1px solid var(--line);
   border-left: 4px solid var(--t-epic);
   background: var(--panel);
   border-radius: 9px;
-  padding: 9px 11px;
+  padding: 6px 9px;
   color: var(--ink);
   text-decoration: none;
 }
@@ -1234,6 +1229,66 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.tl .epiccard-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.tl .epiccard-title .et {
+  min-width: 0;
+}
+.tl .epiccard-progress {
+  font-size: 12px;
+  gap: 8px;
+}
+.tl .epiccard-progress .pbar {
+  flex: 1;
+  min-width: 30px;
+}
+.tl .epiccard-progress > span:last-child {
+  flex: none;
+}
+.tl .epiccard-attention {
+  position: relative;
+  font-size: 12px;
+  gap: 0;
+}
+.tl .epiccard-signal,
+.tl .epiccard-plus {
+  flex: none;
+}
+.tl .epiccard-signal:not(:first-child)::before,
+.tl .epiccard-plus[data-has-visible='true']::before,
+.tl .epiccard-plus-measure[data-has-visible='true']::before {
+  content: ' · ';
+  white-space: pre;
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.tl .epiccard-signal.bad {
+  color: var(--bad);
+  font-weight: 600;
+}
+.tl .epiccard-signal.warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+.tl .epiccard-signal.ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+.tl .epiccard-signal.info {
+  color: var(--info);
+}
+.tl .epiccard-signal[data-fit-hidden='true'],
+.tl .epiccard-plus-measure {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
 }
 /* Decision 54: one line, with the full names in the tooltip and accessible name. */
 .tl .epicdeps {

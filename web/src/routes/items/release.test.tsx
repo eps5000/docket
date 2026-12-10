@@ -58,14 +58,16 @@ describe('the epic card and Pick next epic text', () => {
 
   it('says the Release is waiting on bugs, in words, inside the one link', () => {
     wrap(<EpicCard epic={card({ id: 'TST-30', left: 3, open_bugs: 2 })} />);
-    expect(screen.getByText(/Release waiting on 2 bugs/)).toBeTruthy();
+    expect(document.querySelector('[data-epic-signal="release"]')?.textContent).toBe(
+      'Release waits on 2 bugs',
+    );
     expect(screen.getByRole('link').textContent).not.toContain('TST-30');
     expect(screen.getAllByRole('link')).toHaveLength(1);
   });
 
   it('says nothing on the card when no bug is open', () => {
     const quiet = wrap(<EpicCard epic={card({ id: 'TST-30', left: 2, open_bugs: 0 })} />);
-    expect(quiet.container.querySelector('[data-epic-release]')).toBeNull();
+    expect(quiet.container.querySelector('[data-epic-signal="release"]')).toBeNull();
   });
 
   it('epicReleaseText covers each case', () => {
