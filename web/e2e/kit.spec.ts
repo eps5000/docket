@@ -65,6 +65,7 @@ test('DKT-181 routed Needs you is axe-clean in both themes on the current UI', a
     ready: { startable: 0, waiting: 0 },
     workload: [],
     last_backup_at: '2026-12-01T09:00:00Z',
+    owner_steps_ahead: { count: 0, queued: 0, in_progress: 0, rows: [] },
   };
   await mockGet(page, '/api/overview', metrics);
   await page.goto('/');

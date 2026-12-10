@@ -27,6 +27,12 @@ export function hostInstallTargets(db: Db, item: ItemRow): string[] {
        WHERE c.item_id = ? AND p.archived_at IS NULL`,
     )
     .all(item.project_key, item.id) as { key: string; kind: SharedPartKind; paths: string }[];
+  return hostInstallTargetsFromParts(rows);
+}
+
+export function hostInstallTargetsFromParts(
+  rows: { key: string; kind: SharedPartKind; paths: string }[],
+): string[] {
   const roots = new Set<string>();
   for (const row of rows) {
     const paths = targetPaths({

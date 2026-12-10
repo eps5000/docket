@@ -41,16 +41,15 @@ test.describe('Needs you', () => {
     await expect(forYou).toContainText('out of date: code changed after it was written');
     await expect(forYou.getByRole('link', { name: 'Open packet' })).toHaveCount(2);
 
-    // Only the owner's actions in Needs you; the two long lists sit below (no Coming up,
-    // no Since you looked).
+    // Only current owner actions in Needs you; the separate upcoming batch stays above it.
     const cards = await page
       .locator('.needs-you [data-card]')
       .evaluateAll((els) => els.map((e) => e.getAttribute('data-card')));
     expect(cards).toEqual(['for-you', 'problems']);
     await expect(card(page, 'deferred')).toBeVisible();
     await expect(card(page, 'planning-queue')).toBeVisible();
-    await expect(page.getByText('Coming up')).toHaveCount(0);
-    await expect(page.getByText('Since you looked')).toHaveCount(0);
+    await expect(page.locator('#needs-you').getByText('Coming up')).toHaveCount(0);
+    await expect(page.locator('#needs-you').getByText('Since you looked')).toHaveCount(0);
     await expect(page.getByRole('heading', { name: /^Deferred, not verified · 2$/ })).toBeVisible();
     await expect(page.getByRole('heading', { name: /^Your Planning queue · 5$/ })).toBeVisible();
 
