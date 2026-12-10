@@ -371,10 +371,13 @@ const INPUTS: Record<string, [string[], string[]]> = {
     ['build_kind', 'expected_version'],
   ],
   list_decisions: [['project'], ['scope', 'in_scope_of', 'include_inactive', 'cursor', 'limit']],
-  withdraw_decision: [['reason'], ['decision_id', 'question_id', 'coordinator']],
+  withdraw_decision: [['reason'], ['decision_id', 'question_id', 'proposal_id', 'coordinator']],
   recovery_report: [[], ['project', 'since', 'include_briefs', 'cursor', 'limit']],
   get_agent_files: [['project'], ['file']],
-  propose_agent_file_change: [['file', 'content', 'reason', 'based_on_version_id'], ['project']],
+  propose_agent_file_change: [
+    ['file', 'content', 'reason', 'based_on_version_id'],
+    ['project', 'project_override'],
+  ],
   onboard_project: [['key'], ['name', 'color']],
   finish_onboarding: [
     ['session_id', 'summary'],
@@ -529,7 +532,7 @@ const OPTIONAL_OUTPUTS: Record<string, string[]> = {
   update_run_status: ['parked_until'], // decision 44: while a coordinator's park holds
   park_run: ['wait'], // decision 45: left out only on a replay stored before it
   claim_lead: ['branch_hint', 'agent_files_update'], // decisions 49, 56: only when they apply
-  withdraw_decision: ['decision', 'question'], // decision 48: one or the other
+  withdraw_decision: ['decision', 'question', 'proposal'],
   onboard_project: ['kit'], // DKT-60 FR-203: once DKT-77 fills it
 };
 
@@ -691,6 +694,7 @@ describe('tools/list: input schemas (§3, §5)', () => {
     );
     expect(propose.content!.maxLength).toBe(50_000);
     expect(propose.reason!.maxLength).toBe(500);
+    expect(propose.project_override!.maxLength).toBe(500);
     expect(propose.based_on_version_id!.anyOf?.map((s) => s.type)).toEqual(['string', 'null']);
     expect((input('get_agent_files').properties!.file as Limits).pattern).toBe(
       '^(agents_block|workflow|skill:[a-z0-9-]{1,60})$',

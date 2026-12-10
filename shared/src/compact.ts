@@ -1851,9 +1851,14 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
       ...r.items.flatMap((d) => [decisionRow(d), `${I1}${truncate(d.decision_md)}`]),
     ].join('\n'),
   withdraw_decision: (r) =>
-    r.question
-      ? s('withdraw_decision', { decision_id: r.question.id, title: title80(r.question.text) })
-      : s('withdraw_decision', { decision_id: r.decision!.id, title: title80(r.decision!.title) }),
+    r.proposal
+      ? `Withdrew agent-file proposal ${r.proposal.id}`
+      : r.question
+        ? s('withdraw_decision', { decision_id: r.question.id, title: title80(r.question.text) })
+        : s('withdraw_decision', {
+            decision_id: r.decision!.id,
+            title: title80(r.decision!.title),
+          }),
   recovery_report: (r, _a, now) => {
     const lines = [
       s('recovery_report', {

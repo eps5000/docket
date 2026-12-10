@@ -121,13 +121,13 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   list_decisions:
     "List a project's decision records, optionally for one scope; active only unless include_inactive.",
   withdraw_decision:
-    'Withdraw an agent decision that no longer applies, or pass question_id to retract an outdated, unanswered question.',
+    'Withdraw your agent decision, unanswered question, or pending agent-file proposal.',
   recovery_report:
     'After a crash or restart, or before pruning: interrupted, stale and parked runs, each workspace (in use, at risk or safe to prune) and resources left running; never prune one in use or at risk. Details: docket-coordinator reference crash-recovery.',
   get_agent_files:
     'Read the agent files (skills, references, AGENTS.md block) and Workflow notes a project uses, with version_id. Pass file for its text; propose changes from it, not your installed copy.',
   propose_agent_file_change:
-    "Propose new content for an agent file or a project's Workflow notes, with a reason: the whole text and based_on_version_id from get_agent_files. Omit project for the default. The owner approves it.",
+    'Propose agent-file or Workflow text from get_agent_files. Bundled docket-* skills: source PR or explicit project_override.',
   onboard_project:
     'Set up a project or onboard a repo: creates it (pass name) or adopts it, and returns session_id, what it holds, the kit and the guide to follow. Pass idempotency_key.',
   finish_onboarding:

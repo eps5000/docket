@@ -63,6 +63,7 @@ interface ProposalRow {
   file_key: string;
   content: string;
   reason: string;
+  project_override: string | null;
   based_on_version_id: string | null;
   run_id: string | null;
   proposed_by: string;
@@ -91,7 +92,7 @@ function requireProject(db: Db, key: string): void {
   if (!p) throw new ToolError('not_found', `No project ${key}. Check the key with list_projects.`);
 }
 
-const SELECT = `SELECT p.id, p.project_key, p.file_key, p.content, p.reason, p.based_on_version_id,
+const SELECT = `SELECT p.id, p.project_key, p.file_key, p.content, p.reason, p.project_override, p.based_on_version_id,
   p.run_id, p.proposed_by, p.state, p.decided_at, p.decided_note, p.result_version_id, p.created_at
   FROM agent_file_proposals p`;
 
@@ -108,6 +109,12 @@ function toProposal(db: Db, row: ProposalRow): Proposal {
     name: targetName(row.file_key),
     content: row.content,
     reason: row.reason,
+    project_override: row.project_override,
+    override_warning: row.project_override
+      ? row.project_key
+        ? 'project-only, shadows future bundled updates'
+        : 'shadows future bundled updates'
+      : null,
     based_on_version_id: row.based_on_version_id,
     current_version_id: current?.id ?? null,
     // Only a pending proposal can still be overtaken; a decided one shows what was decided.
@@ -200,6 +207,23 @@ export function createAgentProposalsService(_deps: ServiceDeps): AgentProposalsS
           { details: { field: 'file' } },
         );
       }
+      const bundledDocketSkill = key.startsWith('skill:docket-') && isShippedKey(w.db, key);
+      if (bundledDocketSkill && !input.project_override) {
+        throw new ToolError(
+          'validation',
+          'Bundled docket-* skills come from the Docket repo. Change their source by PR there; pass project_override with a reason only for an intentional layer override that shadows future bundled updates.',
+          { details: { field: 'project_override' } },
+        );
+      }
+      if (!bundledDocketSkill && input.project_override) {
+        throw new ToolError(
+          'validation',
+          'project_override applies only to bundled docket-* skills.',
+          {
+            details: { field: 'project_override' },
+          },
+        );
+      }
       const base = input.based_on_version_id;
       if (base !== null && !isVersionOf(w.db, base, key, project)) {
         throw new ToolError(
@@ -262,6 +286,7 @@ export function createAgentProposalsService(_deps: ServiceDeps): AgentProposalsS
           file_key: key,
           content: input.content,
           reason,
+          project_override: input.project_override ?? null,
           based_on_version_id: base,
           run_id: run?.id ?? null,
           proposed_by: by,
@@ -380,6 +405,50 @@ export function createAgentProposalsService(_deps: ServiceDeps): AgentProposalsS
         data: { proposal_id: row.id, decision: 'declined', note },
         objects: [{ kind: 'agent_file_proposal', id: row.id }],
         // Not undoable (B26 resolution 8).
+        inverse: null,
+      });
+      return toProposal(w.db, proposalRow(w.db, row.id));
+    },
+
+    withdraw(w, input) {
+      const row = proposalRow(w.db, input.proposal_id);
+      requirePending(w.db, row);
+      const run = row.run_id
+        ? (w.db.sqlite
+            .prepare('SELECT session_id, label FROM runs WHERE id = ?')
+            .get(row.run_id) as { session_id: string | null; label: string | null } | undefined)
+        : undefined;
+      const sameProposer =
+        w.actor.kind === 'agent' &&
+        row.proposed_by === actorName({ ...w.actor, label: w.actor.label ?? run?.label ?? null }) &&
+        (row.run_id === null ||
+          (w.actor.run_id === row.run_id &&
+            !!w.actor.session_id &&
+            w.actor.session_id === run?.session_id));
+      if (!sameProposer) {
+        throw new ToolError(
+          'forbidden',
+          'Only the proposing agent may withdraw its pending proposal.',
+        );
+      }
+      const reason = input.reason.trim();
+      w.update('agent_file_proposals', row.id, {
+        state: 'withdrawn',
+        decided_at: w.now,
+        decided_note: reason,
+      });
+      w.event({
+        type: 'agent_file.proposal_withdrawn',
+        summary: `${row.proposed_by} withdrew a proposed change to ${targetWhere(row.file_key, row.project_key)}: ${reason}`,
+        project_key: row.project_key,
+        item_id: row.run_id
+          ? ((
+              w.db.sqlite.prepare('SELECT item_id FROM runs WHERE id = ?').get(row.run_id) as
+                { item_id: string } | undefined
+            )?.item_id ?? null)
+          : null,
+        data: { proposal_id: row.id, reason },
+        objects: [{ kind: 'agent_file_proposal', id: row.id }],
         inverse: null,
       });
       return toProposal(w.db, proposalRow(w.db, row.id));

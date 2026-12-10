@@ -1498,6 +1498,7 @@ export const agent_file_proposals = sqliteTable(
     /** The whole proposed text, as written. */
     content: text('content').notNull(),
     reason: text('reason').notNull(),
+    project_override: text('project_override'),
     /** The version the agent read (`afv_…` or `wf_…`, so not a foreign key); null for Workflow notes that didn't exist yet. */
     based_on_version_id: text('based_on_version_id'),
     run_id: text('run_id').references((): AnySQLiteColumn => runs.id, { onDelete: 'set null' }),
@@ -1529,6 +1530,10 @@ export const agent_file_proposals = sqliteTable(
       ),
     ),
     check('agent_file_proposals_reason', sql.raw(`length("reason") BETWEEN 1 AND 500`)),
+    check(
+      'agent_file_proposals_override',
+      sql.raw(`"project_override" IS NULL OR length("project_override") BETWEEN 1 AND 500`),
+    ),
     check(
       'agent_file_proposals_decided_note',
       sql.raw(`"decided_note" IS NULL OR length("decided_note") <= 500`),

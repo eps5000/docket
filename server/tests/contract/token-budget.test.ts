@@ -118,6 +118,8 @@ export const BEFORE_TEXT = 12_990;
  * Existing 12,719 / 17,038 caps do not rise. */
 const STRUCTURED_BUDGET = 17_038;
 const TEXT_BUDGET = 12_719;
+/** DKT-254 T93: optional project_override and proposal_id plus trimmed copy:
+ * text 12,631 → 12,625; structured 17,031 → 17,032. Caps unchanged. */
 /** DKT-328: owner-only set_status override and its event type add 13 tokens to
  * the PR #660 main catalogs: text 12,613 → 12,626; structured 17,013 → 17,026.
  * Both stay within the existing caps. */

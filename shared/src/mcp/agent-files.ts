@@ -98,6 +98,8 @@ export const proposeAgentFileChangeInput = mutationInput({
   /** The whole new text, as written (not trimmed). */
   content: z.string().max(LIMITS.agent_file_content),
   reason: text(LIMITS.proposal_reason),
+  /** Explicit reason for overriding a bundled docket-* skill instead of changing its source. */
+  project_override: text(LIMITS.proposal_reason).optional(),
   /** The `version_id` you read with get_agent_files; null for Workflow notes that don't exist yet. */
   based_on_version_id: objectId.nullable(),
 }).superRefine((v, ctx) => {

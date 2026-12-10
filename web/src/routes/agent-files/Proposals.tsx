@@ -163,7 +163,7 @@ function useReviewTexts(p: Proposal): { base?: string; current?: string; missing
 }
 
 /** One proposal: who, why, the diff, and the three decisions. */
-function ProposalCard({ p, projectName }: { p: Proposal; projectName: string | null }) {
+export function ProposalCard({ p, projectName }: { p: Proposal; projectName: string | null }) {
   const qc = useQueryClient();
   const { base, current, missing } = useReviewTexts(p);
   const [mode, setMode] = useState<'view' | 'confirm' | 'edit' | 'decline'>('view');
@@ -230,6 +230,11 @@ function ProposalCard({ p, projectName }: { p: Proposal; projectName: string | n
           <Chip>
             {p.project ? `for ${possessive(projectName ?? p.project)} copy` : 'for the default'}
           </Chip>
+          {p.override_warning && (
+            <Chip kind="warn" icon="attention">
+              {p.override_warning}
+            </Chip>
+          )}
           {p.changed_since && (
             <Chip kind="warn" icon="attention">
               Changed since the agent read it
@@ -242,6 +247,7 @@ function ProposalCard({ p, projectName }: { p: Proposal; projectName: string | n
         </div>
         <div className="src afpwho">Proposed by {who}</div>
         <blockquote className="afpreason">{p.reason}</blockquote>
+        {p.project_override && <div className="src">Override reason: {p.project_override}</div>}
 
         {base === undefined || current === undefined ? (
           missing ? (

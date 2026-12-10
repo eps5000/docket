@@ -47,9 +47,10 @@ async function ownerApi() {
 }
 
 async function skill(project = 'RCP') {
-  return (expectOk(
-    await h!.call('get_agent_files', { project, file: 'skill:docket-coordinator' }),
-  ).structured.files as { content: string; version_id: string }[])[0]!;
+  return (
+    expectOk(await h!.call('get_agent_files', { project, file: 'skill:docket-coordinator' }))
+      .structured.files as { content: string; version_id: string }[]
+  )[0]!;
 }
 
 describe('DKT-254 bundled skill proposals', () => {
@@ -138,11 +139,15 @@ describe('DKT-254 bundled skill proposals', () => {
     ).structured.proposal_id as string;
     expect((await owner('GET', '/api/needs-you?scope=RCP')).body.agent_file_proposals).toBe(1);
     expectForbidden(
-      await h!.call('withdraw_decision', {
-        proposal_id: proposal,
-        reason: 'Not my proposal.',
-        run_id: run,
-      }, h!.b),
+      await h!.call(
+        'withdraw_decision',
+        {
+          proposal_id: proposal,
+          reason: 'Not my proposal.',
+          run_id: run,
+        },
+        h!.b,
+      ),
     );
     const withdrawn = expectOk(
       await h!.call('withdraw_decision', {
@@ -154,7 +159,9 @@ describe('DKT-254 bundled skill proposals', () => {
     expect(withdrawn.state).toBe('withdrawn');
     expect((await owner('GET', '/api/needs-you?scope=RCP')).body.agent_file_proposals).toBe(0);
     const item = await owner('GET', '/api/items/RCP-17');
-    expect((item.body.activity as { summary: string }[]).some((a) => a.summary.includes('withdrew'))).toBe(true);
+    expect(
+      (item.body.activity as { summary: string }[]).some((a) => a.summary.includes('withdrew')),
+    ).toBe(true);
     expectConflict(
       await h!.call('withdraw_decision', {
         proposal_id: proposal,
