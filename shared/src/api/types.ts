@@ -271,6 +271,8 @@ export type EpicWait = z.infer<typeof epicWaitSchema>;
 
 /** An epic on the Epics row and the epic page header. */
 export const epicCardSchema = itemSummarySchema.extend({
+  /** DKT-378: matching child tickets under a non-default epic filter. */
+  matched: z.number().int().nonnegative().optional(),
   activity: cardActivitySchema.nullable().optional(),
   /** A live child action alongside the Epic producer, when one is visible. */
   child_activity: cardActivitySchema.nullable().optional(),
