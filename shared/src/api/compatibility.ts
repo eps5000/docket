@@ -4,8 +4,8 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   digest: string;
   compatible_reason?: string;
 }[] = [
-  { version: 0, digest: 'ad5a1a680856e6eb16901f5e46bc08d54682837b229873b30d5316d4b889e7e9' },
-  { version: 1, digest: '1f9ee00567e38557be85e8b4fd8c656f9f53990b2107a288829c494b1bad2ade' },
+  { version: 0, digest: '6517989d01c4aa146bd3ef9090b7889b2cb13ac491cd2ebb650bed8ab9eec30b' },
+  { version: 1, digest: '0e7be18bcbe576d7883df92e0fa797463be04948b7adeb47523b8bbb9a1cbdaf' },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

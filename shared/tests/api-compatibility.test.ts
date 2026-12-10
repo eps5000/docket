@@ -1,28 +1,58 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { API_COMPATIBILITY_HISTORY, API_CONTRACT_DIGEST } from '../src/api/compatibility.js';
 
-const apiDir = fileURLToPath(new URL('../src/api/', import.meta.url));
+const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url));
 
-function sourceDigest() {
+/** All shared sources reachable through relative imports from the web API entry point. */
+function contractSources(read: (path: string) => string = (path) => readFileSync(path, 'utf8')) {
+  const seen = new Map<string, string>();
+  const pending = [resolve(sourceRoot, 'api/index.ts')];
+  while (pending.length > 0) {
+    const path = pending.pop()!;
+    const name = relative(sourceRoot, path).split(sep).join('/');
+    if (name === 'api/compatibility.ts' || seen.has(name)) continue;
+    const source = read(path);
+    seen.set(name, source);
+    for (const imported of ts.preProcessFile(source, true, true).importedFiles) {
+      if (!imported.fileName.startsWith('.')) continue;
+      const target = resolve(dirname(path), imported.fileName.replace(/\.js$/, '.ts'));
+      const targetName = relative(sourceRoot, target);
+      if (targetName.startsWith('..') || !existsSync(target))
+        throw new Error(`Unresolved shared API import: ${name} -> ${imported.fileName}`);
+      pending.push(target);
+    }
+  }
+  return seen;
+}
+
+function sourceDigest(sources: Map<string, string>) {
   const hash = createHash('sha256');
-  for (const name of readdirSync(apiDir)
-    .filter((name) => name.endsWith('.ts') && name !== 'compatibility.ts')
-    .sort()) {
+  for (const [name, source] of [...sources].sort(([a], [b]) => a.localeCompare(b))) {
     hash.update(name);
     hash.update('\0');
-    hash.update(readFileSync(`${apiDir}/${name}`));
+    hash.update(source);
     hash.update('\0');
   }
   return hash.digest('hex');
 }
 
 describe('API compatibility guard', () => {
-  it('pins every route and schema source to a reviewed compatibility decision', () => {
-    expect(API_CONTRACT_DIGEST).toBe(sourceDigest());
+  it('pins transitive route and schema sources to a reviewed compatibility decision', () => {
+    expect(API_CONTRACT_DIGEST).toBe(sourceDigest(contractSources()));
     expect(API_COMPATIBILITY_HISTORY.at(-1)?.digest).toBe(API_CONTRACT_DIGEST);
+  });
+
+  it('detects a changed schema outside shared/src/api without a version decision', () => {
+    const sources = contractSources();
+    expect(sources.has('enums.ts')).toBe(true);
+    const changed = new Map(sources);
+    changed.set('enums.ts', `${sources.get('enums.ts')}\n// simulated enum change`);
+    expect(sourceDigest(changed)).not.toBe(API_CONTRACT_DIGEST);
   });
 
   it('requires a version bump or explicit compatible-change reason for each new digest', () => {

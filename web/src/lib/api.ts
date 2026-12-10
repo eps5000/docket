@@ -209,7 +209,7 @@ export function needsBuildReload(
   if (!pageBundle) return false;
   // A new page talking to a pre-DKT-361 server has no compatible contract proof.
   return (
-    !bootstrap.api_compatibility_version ||
+    bootstrap.api_compatibility_version === undefined ||
     !bootstrap.web_bundle_id ||
     bootstrap.web_bundle_id !== pageBundle
   );
