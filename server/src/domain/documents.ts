@@ -280,6 +280,15 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
       t.item_id && (doc?.kind ?? input.kind) === 'planning'
         ? invalidateOnDocumentChange(w, t.item_id, name, versionId, full, input.reason)
         : null;
+    const scopeDesignChanged =
+      !!approvalInverse &&
+      !!t.item_id &&
+      !!w.db.sqlite
+        .prepare(
+          `SELECT 1 FROM planning_approvals WHERE epic_id = ? AND kind = 'set'
+           AND invalidated_at = ? ORDER BY created_at DESC, id DESC LIMIT 1`,
+        )
+        .get(t.item_id, w.now);
     w.event({
       type: 'document.added',
       summary: `${who} added ${name} (v${versionNo}, ${input.size.toLocaleString('en-US')} bytes)`,
@@ -292,6 +301,7 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
         kind: doc?.kind ?? input.kind,
         size: input.size,
         sha256: input.sha256,
+        ...(scopeDesignChanged ? { scope_design_changed: true } : {}),
       },
       objects: [{ kind: 'document', id: documentId }],
       ...(approvalInverse ? { inverse: [approvalInverse] } : {}),

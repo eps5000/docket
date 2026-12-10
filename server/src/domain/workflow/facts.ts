@@ -37,6 +37,7 @@ import { remainingTicketResources } from '../resource-cleanup.js';
 import { shapingMissing } from '../shaping.js';
 import { cardGithubOf, githubPrFactsUsable } from '../sync.js';
 import { planningApprovalFacts, usesLegacyPlanningBridge } from './planning-approval.js';
+import { scopeChangeSeq, scopeChangeSeqs } from './scope-currency.js';
 
 export type FactSet = Record<FactName, boolean>;
 export type PrFactSource = 'sync' | 'reported' | 'unknown';
@@ -302,6 +303,14 @@ export function pageTicketFacts(
       decisionKinds.set(decision.packet_id, kinds);
     }
   const freshRepos = new Map<string, boolean>();
+  const scopedRows = rows.filter((row) => scopeResults.has(row.id));
+  const scopeChanges = scopedRows.length
+    ? scopeChangeSeqs(
+        db,
+        scopedRows.map((row) => row.id),
+        scopedRows.flatMap((row) => (row.epic_id ? [row.epic_id] : [])),
+      )
+    : { tickets: new Map<string, number>(), designs: new Map<string, number>() };
   for (const row of rows) {
     const facts = Object.fromEntries(FACT_NAMES.map((name) => [name, false])) as FactSet;
     facts.item_canceled = row.status === 'canceled';
@@ -385,24 +394,28 @@ export function pageTicketFacts(
       !!(
         readiness?.result === 'pass' && readiness.note_event_seq > (row.last_shape_change_seq ?? 0)
       );
+    facts.readiness_current = readinessCurrent;
     const scope = scopeResults.get(row.id);
+    const lastScopeChange = Math.max(
+      scopeChanges.tickets.get(row.id) ?? 0,
+      scopeChanges.designs.get(row.epic_id ?? '') ?? 0,
+    );
     const reviewBug = ownerReviewBug(row.type, row.epic_id, row.from_review);
     facts.scope_passed =
       reviewBug ||
       (facts.added_mid_flight &&
         !!row.midflight_reason &&
         shaped &&
-        readinessCurrent &&
         (row.type === 'Bug' ||
           !!(
             (scope?.result === 'pass' || scope?.owner_choice === 'add') &&
-            scope.note_event_seq > (row.last_shape_change_seq ?? 0)
+            scope.note_event_seq > lastScopeChange
           )));
     facts.scope_failed =
       facts.added_mid_flight &&
       scope?.result === 'fail' &&
       !scope.owner_choice &&
-      scope.note_event_seq > (row.last_shape_change_seq ?? 0);
+      scope.note_event_seq > lastScopeChange;
     facts.owner_scope_answered = !!scope?.owner_choice;
     out.set(row.id, {
       item: {
@@ -536,6 +549,8 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     const readinessCurrent =
       !needsReadiness ||
       !!(readiness?.result === 'pass' && readiness.note_event_seq > (shape?.seq ?? 0));
+    facts.readiness_current = readinessCurrent;
+    const lastScopeChange = scope ? scopeChangeSeq(db, itemId, item.epic_id) : 0;
     const reviewBug = ownerReviewBug(
       item.type,
       item.epic_id,
@@ -546,17 +561,16 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       (facts.added_mid_flight &&
         !!reason &&
         shaped &&
-        readinessCurrent &&
         (item.type === 'Bug' ||
           !!(
             (scope?.result === 'pass' || scope?.owner_choice === 'add') &&
-            scope.note_event_seq > (shape?.seq ?? 0)
+            scope.note_event_seq > lastScopeChange
           )));
     facts.scope_failed =
       facts.added_mid_flight &&
       scope?.result === 'fail' &&
       !scope.owner_choice &&
-      scope.note_event_seq > (shape?.seq ?? 0);
+      scope.note_event_seq > lastScopeChange;
     facts.owner_scope_answered = !!scope?.owner_choice;
     const pr = cardGithubOf(db, now, [itemId], []).tickets.get(itemId);
     const reportedPr =

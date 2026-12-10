@@ -14,6 +14,7 @@ import { activeLead, BlockIndex, requireItem } from '../model.js';
 import { definitionFor } from './definition-for.js';
 import { computeFacts, type FactSet, type PrFactSource, type TicketFactSnapshot } from './facts.js';
 import { planningOwnerWaits } from './planning-approval.js';
+import { latestScopeChange, scopeChangeLabel } from './scope-currency.js';
 import { stateSeqs, tokenFor } from './token.js';
 
 type Step =
@@ -245,6 +246,19 @@ export function evaluate(
     });
   }
   state.flags.problems = opts.snapshot?.problems ?? (facts.promote_failed ? 1 : 0);
+  if (state.substatus === 'scope_check') {
+    const scope = db.sqlite
+      .prepare(
+        'SELECT result, owner_choice, note_event_seq FROM scope_results WHERE item_id = ? ORDER BY note_event_seq DESC LIMIT 1',
+      )
+      .get(itemId) as
+      { result: string; owner_choice: string | null; note_event_seq: number } | undefined;
+    if (scope?.result === 'pass' || scope?.owner_choice === 'add') {
+      const change = latestScopeChange(db, itemId, item.epic_id, scope.note_event_seq);
+      if (change)
+        state.next_action = `Scope pass voided by a change to ${scopeChangeLabel(change)} at ${change.at}; re-check scope for ${itemId}`;
+    }
+  }
   if (item.type !== 'Epic' && item.type !== 'Release')
     state.pr_fact_source = opts.snapshot?.pr_fact_source ?? prSource.value;
   return state;

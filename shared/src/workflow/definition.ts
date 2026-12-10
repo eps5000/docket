@@ -70,7 +70,7 @@ const planningExited = any(
  */
 export const DOCKET_DEFAULT: WorkflowDefinition = {
   id: 'docket-default',
-  version: 9,
+  version: 10,
   switches: { review_env: 'docket-dev', promote_command: null, smoke_command: null },
   epic: [
     {
@@ -421,7 +421,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       when: all(
         'epic_build_open',
         'known_gaps_cleared',
-        any(not('added_mid_flight'), 'scope_passed'),
+        any(not('added_mid_flight'), all('scope_passed', 'readiness_current')),
         'blocker_open',
       ),
       next_owner: { from: 'blocker' },
@@ -435,7 +435,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       when: all(
         'epic_build_open',
         'known_gaps_cleared',
-        any(not('added_mid_flight'), 'scope_passed'),
+        any(not('added_mid_flight'), all('scope_passed', 'readiness_current')),
         not('blocker_open'),
       ),
       next_owner: 'implementer',
@@ -449,6 +449,15 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       next_owner: 'owner',
       blocking: { present: ['scope_failed'] },
       next_action: 'Decide whether to add, defer or drop {id}',
+    },
+    {
+      substatus: 'readiness_check',
+      status: 'planning',
+      phase: 'planning',
+      when: all('added_mid_flight', 'ticket_shaped', 'scope_passed', not('readiness_current')),
+      next_owner: 'verifier',
+      blocking: { missing: ['readiness_current'] },
+      next_action: 'Recheck readiness for {id} after its planning changed',
     },
     {
       substatus: 'scope_check',
