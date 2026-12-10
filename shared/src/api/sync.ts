@@ -183,6 +183,22 @@ export const githubRepoRecord = z.strictObject({
 });
 export type GithubRepoRecord = z.infer<typeof githubRepoRecord>;
 
+/** Successful GitHub environment deployment, observed by the host collector. */
+export const githubDeploymentRecord = z.strictObject({
+  key: z.string().max(300),
+  kind: z.literal('deployment'),
+  repo: repoName,
+  environment: z
+    .string()
+    .min(1)
+    .max(100)
+    .refine((v) => !hasControlChars(v)),
+  deployment_id: z.number().int().positive(),
+  sha: z.string().regex(/^[0-9a-f]{40}$/i),
+  status_at: isoTime,
+});
+export type GithubDeploymentRecord = z.infer<typeof githubDeploymentRecord>;
+
 /** Exact terminal CI observation for a Mergify batch, not a work PR. */
 export const githubQueueRecord = z.strictObject({
   key: z.string().max(300),
@@ -225,6 +241,7 @@ export type GithubQueueInventoryRecord = z.infer<typeof githubQueueInventoryReco
 export const githubRecord = z.discriminatedUnion('kind', [
   githubPrRecord,
   githubRepoRecord,
+  githubDeploymentRecord,
   githubQueueRecord,
   githubQueueInventoryRecord,
 ]);

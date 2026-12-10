@@ -178,6 +178,19 @@ export function pageTicketFacts(
     }
     return value;
   };
+  const observedDeploys = new Map<string, Set<string>>();
+  if (rows.some((row) => pageReviewEnv(row.project_key) !== 'merge')) {
+    for (const row of db.sqlite
+      .prepare(
+        `SELECT item_id, label FROM artifacts WHERE kind = 'deploy' AND provenance = 'observed'
+         AND state = 'success' AND item_id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify(ids)) as { item_id: string; label: string }[]) {
+      const environments = observedDeploys.get(row.item_id) ?? new Set<string>();
+      environments.add(row.label);
+      observedDeploys.set(row.item_id, environments);
+    }
+  }
   const buildOpen = new Map<string, boolean>();
   if (epics.length > 0) {
     const startRows = db.sqlite
@@ -363,7 +376,10 @@ export function pageTicketFacts(
           : 'unknown';
     facts.pr_open = prState === 'open';
     facts.pr_merged = prState === 'merged';
-    facts.reached_review_env = pageReviewEnv(row.project_key) === 'merge' && facts.pr_merged;
+    const reviewEnv = pageReviewEnv(row.project_key);
+    facts.reached_review_env =
+      facts.pr_merged &&
+      (reviewEnv === 'merge' || observedDeploys.get(row.id)?.has(reviewEnv) === true);
     facts.bug_regression_incomplete = !regressionDone;
     facts.estimate_missing = estimateBlocksReady(row);
     facts.agent_checks_evidenced =
@@ -467,7 +483,7 @@ export function pageTicketFacts(
   return out;
 }
 
-/** DKT-262 (T7) replaces this interim default with the Workflow-notes switch. */
+/** The owner's Workflow switch selects merge or a named, observed environment. */
 export function reviewEnvFor(db: Db, project: string): string {
   const row = db.sqlite
     .prepare(
@@ -598,7 +614,16 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       opts.pr_source.value = pr && !pr.stale ? 'sync' : reportedPr ? 'reported' : 'unknown';
     facts.pr_open = prState === 'open';
     facts.pr_merged = prState === 'merged';
-    facts.reached_review_env = reviewEnvFor(db, item.project_key) === 'merge' && facts.pr_merged;
+    const reviewEnv = reviewEnvFor(db, item.project_key);
+    facts.reached_review_env =
+      facts.pr_merged &&
+      (reviewEnv === 'merge' ||
+        !!db.sqlite
+          .prepare(
+            `SELECT 1 FROM artifacts WHERE item_id = ? AND kind = 'deploy'
+             AND provenance = 'observed' AND label = ? AND state = 'success' LIMIT 1`,
+          )
+          .get(itemId, reviewEnv));
     facts.bug_regression_incomplete = !regression.done;
     facts.estimate_missing = estimateBlocksReady(item);
     facts.agent_checks_evidenced =

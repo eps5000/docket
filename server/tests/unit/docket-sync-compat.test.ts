@@ -248,6 +248,7 @@ describe('docket-sync against the 19403f9 contract', () => {
       githubDeliveryCi: false,
       githubDecisionMain: false,
       githubQueueFacts: false,
+      githubDeployments: false,
       reason: 'capability_read_failed',
     });
     const unknown = createDocket({
@@ -260,6 +261,7 @@ describe('docket-sync against the 19403f9 contract', () => {
       githubDeliveryCi: false,
       githubDecisionMain: false,
       githubQueueFacts: false,
+      githubDeployments: false,
       reason: 'server_capability_absent',
     });
   });

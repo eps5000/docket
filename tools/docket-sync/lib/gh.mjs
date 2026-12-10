@@ -274,6 +274,50 @@ export function createGh({ env = process.env, platform = process.platform } = {}
       }
     },
 
+    /** Bounded GitHub environment deployments and their status receipts. */
+    async deployments(repo, environment, signal) {
+      if (
+        !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ||
+        typeof environment !== 'string' ||
+        !environment ||
+        environment.length > 100 ||
+        /[\x00-\x1f\x7f]/.test(environment)
+      )
+        throw new GhError('not_read_only');
+      const output = await run(
+        exe(),
+        [
+          'api',
+          `repos/${repo}/deployments?environment=${encodeURIComponent(environment)}&per_page=10`,
+        ],
+        { env, signal },
+      );
+      try {
+        return JSON.parse(output);
+      } catch {
+        throw new GhError('gh_error');
+      }
+    },
+
+    async deploymentStatuses(repo, deploymentId, signal) {
+      if (
+        !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ||
+        !Number.isSafeInteger(deploymentId) ||
+        deploymentId < 1
+      )
+        throw new GhError('not_read_only');
+      const output = await run(
+        exe(),
+        ['api', `repos/${repo}/deployments/${deploymentId}/statuses?per_page=10`],
+        { env, signal },
+      );
+      try {
+        return JSON.parse(output);
+      } catch {
+        throw new GhError('gh_error');
+      }
+    },
+
     /** One bounded page of PRs associated by GitHub with the exact head commit. */
     async commitPulls(repo, sha, signal) {
       if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || !/^[0-9a-f]{40}$/i.test(sha))

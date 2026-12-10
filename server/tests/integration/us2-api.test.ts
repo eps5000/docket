@@ -100,6 +100,7 @@ describe('GET /api/bootstrap', () => {
       github_delivery_ci: true,
       github_decision_main_position: true,
       github_queue_facts: true,
+      github_deployments: true,
       usage_run_metadata: true,
     });
     expect(b.server_time).toBe(NOW.toISOString());
