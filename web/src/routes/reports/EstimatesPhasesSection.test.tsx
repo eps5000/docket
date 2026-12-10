@@ -2,11 +2,12 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EstimateTrendsResponse, TicketActuals, TrendMeasures } from '@docket/shared';
 import { EstimatesPhasesSection, trendsWindow } from './EstimatesPhasesSection';
-import { GF538_POSTMORTEM } from './gf538Baseline';
-import { gf538RecordedMeasures } from './gf538-postmortem.fixture';
+import { fetchGf538Postmortem, parseGf538Postmortem, type Gf538Baseline } from './gf538Baseline';
+import type { apiClient } from '../../app/queryClient';
+import postmortemV4 from './fixtures/gf538-postmortem-v4.md?raw';
 
 afterEach(cleanup);
 
@@ -95,8 +96,16 @@ function response(project = 'DKT'): EstimateTrendsResponse {
     start: '2026-12-07T00:00:00Z',
     end: '2026-12-14T00:00:00Z',
     generated_at: '2026-12-10T12:00:00Z',
-    weeks: [{ ...common, week: '2026-12-07' }],
-    projects: [common],
+    weeks: [
+      { ...common, week: '2026-12-07' },
+      { ...common, week: '2026-11-30', ticket_ids: [], tickets: 0 },
+    ],
+    projects: [
+      {
+        ...common,
+        measures: { ...measures(), build: measure(4, 6), cost_per_ticket: measure(21, 34) },
+      },
+    ],
     epics: [
       {
         ...common,
@@ -133,10 +142,10 @@ function response(project = 'DKT'): EstimateTrendsResponse {
     verdicts: [],
   } as EstimateTrendsResponse;
 }
-function show(data: EstimateTrendsResponse) {
+function show(data: EstimateTrendsResponse, gf538?: Gf538Baseline) {
   render(
     <MemoryRouter>
-      <EstimatesPhasesSection data={data} />
+      <EstimatesPhasesSection data={data} gf538={gf538} />
     </MemoryRouter>,
   );
 }
@@ -146,24 +155,27 @@ describe('Estimates and phases report', () => {
     show(response());
     const week = screen.getByRole('row', { name: /Dec 7.*baseline 12-09\/10/i });
     const project = screen.getByRole('row', { name: /^DKT / });
-    for (const row of [week, project]) {
-      const text = row.textContent ?? '';
-      for (const value of [
-        '2 tickets',
-        '1.5 h / 2.5 h',
-        '2 h / 3 h',
-        '0.5 h / 1 h',
-        '3 / 4',
-        '1 / 2',
-        '$13 / $18',
-        '50%',
-        '1.25×',
-        '25%',
-        '0 excluded',
-      ]) {
-        expect(text).toContain(value);
-      }
+    for (const value of [
+      '2 tickets',
+      '1.5 h / 2.5 h',
+      '2 h / 3 h',
+      '0.5 h / 1 h',
+      '3 / 4',
+      '1 / 2',
+      '$13 / $18',
+      '50%',
+      '1.25×',
+      '25%',
+      '0 excluded',
+    ]) {
+      expect(week.textContent).toContain(value);
     }
+    expect(project.textContent).toContain('4 h / 6 h');
+    expect(project.textContent).toContain('$21 / $34');
+    expect(project.textContent).not.toContain('1.5 h / 2.5 h');
+    expect(screen.getByRole('row', { name: /Nov 30/i }).textContent).not.toContain(
+      'baseline 12-09/10',
+    );
     expect(screen.getAllByText(/p50 \/ p90/).length).toBeGreaterThan(1);
     await userEvent.click(within(week).getByRole('button', { name: /show tickets/i }));
     const tickets = screen.getByRole('region', { name: /Dec 7 tickets/i });
@@ -194,7 +206,9 @@ describe('Estimates and phases report', () => {
 
   it('shows the recorded GF-538 postmortem measures as a baseline row only when in scope', () => {
     const gf = response('GF');
-    show(gf);
+    const parsed = parseGf538Postmortem(postmortemV4);
+    expect(parsed).not.toBeNull();
+    show(gf, { state: 'available', measures: parsed!, version_no: 4, sha256: 'fixture' });
     const row = screen.getByRole('row', { name: /GF-538.*postmortem baseline/i });
     for (const value of [
       '23.25 h',
@@ -205,30 +219,72 @@ describe('Estimates and phases report', () => {
     ]) {
       expect(row.textContent).toContain(value);
     }
-    expect(GF538_POSTMORTEM.document_sha256).toBe(
-      'c619512de2be134d708d34121490314c7b70cdae64b04df885ce02aac8dc4a26',
-    );
-    expect(gf538RecordedMeasures.build).toContain(
-      `${GF538_POSTMORTEM.build_elapsed_hours} h elapsed`,
-    );
-    expect(gf538RecordedMeasures.build).toContain(
-      `${GF538_POSTMORTEM.build_excluding_outage_hours} h excluding`,
-    );
-    expect(gf538RecordedMeasures.quality).toContain(
-      `${GF538_POSTMORTEM.review_findings.high} High`,
-    );
-    expect(gf538RecordedMeasures.throughput).toContain(
-      `${GF538_POSTMORTEM.midflight_tickets} of them mid-flight`,
-    );
-    expect(gf538RecordedMeasures.usage).toContain(
-      `$${GF538_POSTMORTEM.cost_lower_usd} and $${GF538_POSTMORTEM.cost_upper_usd}`,
-    );
+    expect(row.textContent).toContain('12 exact-head reviews + 1 delta');
+    expect(row.textContent).toContain('2 High, 10 Medium, 35 Low');
+    expect(row.textContent).toContain('postmortem-draft.md v4');
     cleanup();
     show(response());
     expect(screen.queryByRole('row', { name: /GF-538.*postmortem baseline/i })).toBeNull();
     cleanup();
     show({ ...gf, start: '2027-01-01T00:00:00Z', end: '2027-01-08T00:00:00Z' });
     expect(screen.queryByRole('row', { name: /GF-538.*postmortem baseline/i })).toBeNull();
+  });
+
+  it('keeps the GF-538 row unknown if its recorded postmortem is missing or unparseable', () => {
+    const gf = response('GF');
+    show(gf, { state: 'unavailable', reason: 'postmortem not recorded' });
+    const missing = screen.getByRole('row', { name: /GF-538.*postmortem baseline/i });
+    expect(missing.textContent).toContain('unknown (postmortem not recorded)');
+    expect(missing.textContent).not.toContain('23.25 h');
+    cleanup();
+    show(gf, { state: 'unavailable', reason: 'postmortem measures unparseable' });
+    expect(screen.getByRole('row', { name: /GF-538.*postmortem baseline/i }).textContent).toContain(
+      'unknown (postmortem measures unparseable)',
+    );
+    expect(
+      parseGf538Postmortem(
+        '## Measures\n| Measure | Target | GF-538 | Notes |\n| --- | --- | --- | --- |',
+      ),
+    ).toBeNull();
+  });
+
+  it('reads the latest GF-538 document content and handles missing or changed records', async () => {
+    const document = {
+      name: 'postmortem-draft.md',
+      latest: { document_version_id: 'v4', version_no: 4, sha256: 'fixture' },
+    };
+    const get = vi.fn(async () => ({ item: { documents: [document] } }));
+    const content = vi.fn(async () => new Response(postmortemV4));
+    const client = {
+      'items.get': get,
+      'documents.content': content,
+    } as unknown as typeof apiClient;
+    const available = await fetchGf538Postmortem(client);
+    expect(available.state).toBe('available');
+    if (available.state === 'available') expect(available.measures.total_tickets).toBe(13);
+    expect(content).toHaveBeenCalledWith({ params: { versionId: 'v4' } });
+    get.mockResolvedValueOnce({ item: { documents: [] } });
+    expect(await fetchGf538Postmortem(client)).toEqual({
+      state: 'unavailable',
+      reason: 'postmortem not recorded',
+    });
+    content.mockResolvedValueOnce(new Response('A revised table with no recognizable measures'));
+    expect(await fetchGf538Postmortem(client)).toEqual({
+      state: 'unavailable',
+      reason: 'postmortem measures unparseable',
+    });
+  });
+
+  it('shows unknown with join counts when an epic has no known join denominator', () => {
+    const data = response();
+    data.epics[0]!.planned_tickets = 0;
+    data.epics[0]!.midflight_tickets = 0;
+    data.epics[0]!.unknown_join_count = 2;
+    data.epics[0]!.join_source = 'partial';
+    show(data);
+    const row = screen.getByRole('row', { name: /DKT-99 Example epic/i });
+    expect(row.textContent).toContain('unknown; 2 unknown joins');
+    expect(row.textContent).not.toContain('(0%)');
   });
 
   it('says no closed tickets for an empty result', () => {

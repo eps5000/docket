@@ -35,7 +35,7 @@ test('estimates section keeps its tables scrollable and axe-clean in both themes
   expect(await byWeek.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   await page
     .getByRole('row', { name: /GF-538.*postmortem baseline/i })
-    .getByRole('button', { name: 'Show tickets' })
+    .getByRole('button', { name: 'Show tickets for GF-538 baseline' })
     .click();
   const ticketTable = page.getByRole('region', { name: 'GF-538 baseline tickets' });
   await expect(ticketTable).toBeVisible();

@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { TREND_RULE, type EstimateTrendsResponse, type TrendMeasures } from '@docket/shared';
 import { Card } from '../../components/kit';
 import { paths } from '../../lib/paths';
-import { GF538_POSTMORTEM } from './gf538Baseline';
+import { gf538InScope, type Gf538Baseline } from './gf538Baseline';
 
 type Aggregate = EstimateTrendsResponse['projects'][number];
 type Measure = TrendMeasures['build'];
@@ -11,7 +11,9 @@ type Share = TrendMeasures['on_estimate'];
 type Ticket = EstimateTrendsResponse['ticket_rows'][number];
 const MAX_WINDOW_MS = TREND_RULE.max_window_weeks * 7 * 86_400_000;
 const BASELINE_START = Date.parse(TREND_RULE.baseline_start);
-const BASELINE_END = Date.parse(TREND_RULE.baseline_end);
+const baselineDate = new Date(BASELINE_START);
+baselineDate.setUTCDate(baselineDate.getUTCDate() - ((baselineDate.getUTCDay() + 6) % 7));
+const BASELINE_WEEK = baselineDate.toISOString().slice(0, 10);
 
 /** The trends route accepts at most 26 weeks and no future end. */
 export function trendsWindow(startDay: string, endDay: string, now = Date.now()) {
@@ -206,6 +208,7 @@ function Expandable({
         <td>
           <button
             type="button"
+            aria-label={`${open ? 'Hide' : 'Show'} tickets for ${label}`}
             aria-expanded={open}
             aria-controls={id}
             onClick={() => setOpen(!open)}
@@ -284,13 +287,16 @@ const aggregateHead = (
   </>
 );
 
-export function EstimatesPhasesSection({ data }: { data: EstimateTrendsResponse }) {
+export function EstimatesPhasesSection({
+  data,
+  gf538 = { state: 'loading' },
+}: {
+  data: EstimateTrendsResponse;
+  gf538?: Gf538Baseline;
+}) {
   const ticketRows = (ids: string[]) =>
     data.ticket_rows.filter((ticket) => ids.includes(ticket.id));
-  const gfBaseline =
-    data.project === 'GF' &&
-    Date.parse(data.start) < BASELINE_END &&
-    Date.parse(data.end) > BASELINE_START;
+  const gfBaseline = gf538InScope(data.project, data.start, data.end);
   return (
     <Card padded>
       <h2>Estimates and phases</h2>
@@ -317,7 +323,7 @@ export function EstimatesPhasesSection({ data }: { data: EstimateTrendsResponse 
                 undefined,
                 { month: 'short', day: 'numeric', timeZone: 'UTC' },
               );
-              const baseline = week.week.startsWith('2026-12-07');
+              const baseline = week.week.startsWith(BASELINE_WEEK);
               return (
                 <Expandable
                   key={week.week}
@@ -394,27 +400,55 @@ export function EstimatesPhasesSection({ data }: { data: EstimateTrendsResponse 
                 <th scope="row">
                   <Link to={paths.item('GF-538', 'activity')}>GF-538</Link>
                   <small>postmortem baseline · 2026-12-09/10</small>
-                  <small>
-                    12 exact-head reviews + 1 delta; findings: 2 High, 10 Medium, 35 Low
-                  </small>
+                  {gf538.state === 'available' && (
+                    <small>
+                      {gf538.measures.review_findings.exact_head_reviews} exact-head reviews +{' '}
+                      {gf538.measures.review_findings.delta_reviews} delta; findings:{' '}
+                      {gf538.measures.review_findings.high} High,{' '}
+                      {gf538.measures.review_findings.medium} Medium,{' '}
+                      {gf538.measures.review_findings.low} Low
+                    </small>
+                  )}
+                  {gf538.state === 'available' && (
+                    <small>postmortem-draft.md v{gf538.version_no}</small>
+                  )}
                 </th>
                 <td>
-                  {hours(GF538_POSTMORTEM.build_elapsed_hours)}
-                  <small>
-                    {hours(GF538_POSTMORTEM.build_excluding_outage_hours)} excluding Orca outage
-                  </small>
+                  {gf538.state === 'available' ? (
+                    <>
+                      {hours(gf538.measures.build_elapsed_hours)}
+                      <small>
+                        {hours(gf538.measures.build_excluding_outage_hours)} excluding Orca outage (
+                        {hours(gf538.measures.outage_hours)})
+                      </small>
+                    </>
+                  ) : (
+                    `unknown (${gf538.state === 'loading' ? 'loading postmortem' : gf538.reason})`
+                  )}
                 </td>
                 <td>
-                  {GF538_POSTMORTEM.planned_tickets} planned + {GF538_POSTMORTEM.midflight_tickets}{' '}
-                  mid-flight (69%)
-                  <small>{GF538_POSTMORTEM.total_tickets} build tickets</small>
+                  {gf538.state === 'available' ? (
+                    <>
+                      {gf538.measures.planned_tickets} planned + {gf538.measures.midflight_tickets}{' '}
+                      mid-flight ({percent(gf538.measures.midflight_share)})
+                      <small>{gf538.measures.total_tickets} build tickets</small>
+                    </>
+                  ) : (
+                    `unknown (${gf538.state === 'loading' ? 'loading postmortem' : gf538.reason})`
+                  )}
                 </td>
                 <td>not estimated</td>
                 <td>unknown (postmortem did not record a comparable total)</td>
                 <td>
-                  about ${GF538_POSTMORTEM.cost_lower_usd}–${GF538_POSTMORTEM.cost_upper_usd}
-                  <small>partial: {GF538_POSTMORTEM.cost_reason}</small>
-                  <small>usage share unknown: {GF538_POSTMORTEM.usage_share_reason}</small>
+                  {gf538.state === 'available' ? (
+                    <>
+                      about ${gf538.measures.cost_lower_usd}–${gf538.measures.cost_upper_usd}
+                      <small>partial: {gf538.measures.cost_reason}</small>
+                      <small>usage share unknown: {gf538.measures.usage_share_reason}</small>
+                    </>
+                  ) : (
+                    `unknown (${gf538.state === 'loading' ? 'loading postmortem' : gf538.reason})`
+                  )}
                 </td>
                 <td>not estimated</td>
                 <td>unknown (historical postmortem)</td>
@@ -442,11 +476,11 @@ export function EstimatesPhasesSection({ data }: { data: EstimateTrendsResponse 
                 </td>
                 <td>
                   {epic.planned_tickets} planned + {epic.midflight_tickets} mid-flight (
-                  {epic.join_source === 'unavailable'
-                    ? 'unknown'
+                  {epic.join_source === 'unavailable' ||
+                  epic.planned_tickets + epic.midflight_tickets === 0
+                    ? `unknown; ${epic.unknown_join_count} unknown joins`
                     : percent(
-                        epic.midflight_tickets /
-                          Math.max(1, epic.planned_tickets + epic.midflight_tickets),
+                        epic.midflight_tickets / (epic.planned_tickets + epic.midflight_tickets),
                       )}
                   )
                   <small>

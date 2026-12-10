@@ -10,6 +10,7 @@ import { paths } from '../../lib/paths';
 import { TokenKinds } from '../usage/UsageParts';
 import { formatTokens, allTokens } from '../usage/usageText';
 import { EstimatesPhasesSection, trendsWindow } from './EstimatesPhasesSection';
+import { fetchGf538Postmortem, gf538InScope } from './gf538Baseline';
 import './delivery-report.css';
 
 const utcDay = (offset: number) =>
@@ -79,6 +80,14 @@ export function DeliveryReport() {
     queryKey: queryKeys.estimateTrends(estimateQuery ?? query),
     queryFn: () => fetchEstimateTrends(estimateQuery!),
     enabled: valid && estimateQuery !== null,
+  });
+  const gf538 = useQuery({
+    queryKey: ['gf538-postmortem'],
+    queryFn: () => fetchGf538Postmortem(),
+    enabled:
+      valid &&
+      estimateQuery !== null &&
+      gf538InScope(project, estimateQuery?.start ?? '', estimateQuery?.end ?? ''),
   });
   const data = report.data;
   return (
@@ -230,7 +239,12 @@ export function DeliveryReport() {
           {estimateQuery && estimates.isError && (
             <p role="alert">Estimates and phases could not load. {estimates.error.message}</p>
           )}
-          {estimates.data && <EstimatesPhasesSection data={estimates.data} />}
+          {estimates.data && (
+            <EstimatesPhasesSection
+              data={estimates.data}
+              gf538={gf538.data ?? { state: 'loading' }}
+            />
+          )}
           <Card padded>
             <h2>Activity · attempt time in window</h2>
             <Source source={data.activity.source} />
