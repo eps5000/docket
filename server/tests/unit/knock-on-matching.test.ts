@@ -48,12 +48,22 @@ describe('DKT-309 typed collision policy', () => {
 
   it('keeps distinct document sections and tools parallel even in the same source file', () => {
     const docA = policyChange('doc:global/docs/BUILD_SPEC.md#5.21', { paths: [DOC_PATH] });
-    const docB = policyChange('doc:global/docs/BUILD_SPEC.md#14', { paths: [DOC_PATH] });
+    const docB = policyChange('doc:global/docs/BUILD_SPEC.md#5.52', { paths: [DOC_PATH] });
+    const decisions = policyChange('doc:global/docs/decisions/README.md#decision-records', {
+      paths: ['docs/decisions/*.md'],
+    });
     const toolA = policyChange('tool:declare_shared_changes', {
       paths: ['shared/src/mcp-copy.ts'],
     });
     const toolB = policyChange('tool:list_shared_parts', { paths: ['shared/src/mcp-copy.ts'] });
     expect(classifyPair('DKT-1', [docA], 'DKT-2', [docB], 'agents_resolve')).toBeNull();
+    expect(classifyPair('DKT-1', [docA], 'DKT-2', [decisions], 'agents_resolve')).toBeNull();
+    expect(
+      classifyPair('DKT-1', [decisions], 'DKT-2', [decisions], 'agents_resolve'),
+    ).toMatchObject({
+      outcome: 'parallel',
+      reason: 'file_only',
+    });
     expect(classifyPair('DKT-1', [toolA], 'DKT-2', [toolB], 'agents_resolve')).toBeNull();
     expect(
       classifyPair(
