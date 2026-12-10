@@ -3,6 +3,11 @@ import type { OverviewResponse } from '@docket/shared';
 import { expectOk, startHarness, type ContractHarness } from '../contract/harness.js';
 import { ORIGIN } from '../integration/harness.js';
 import { askForm } from '../helpers.js';
+import { ownerStepsAhead } from '../../src/domain/owner-steps-ahead.js';
+import { readContext } from '../../src/domain/contracts.js';
+import { windowsOf } from '../../src/domain/model.js';
+import { scoped } from '../../src/domain/views.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -104,4 +109,120 @@ describe('Owner steps ahead', () => {
       other.id,
     );
   });
+
+  it('separates declared, derived, current, and closed steps across workflow phases', async () => {
+    const epic = expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Epic',
+        title: 'Plan release',
+        status: 'planning',
+      }),
+    ).structured.item as { id: string };
+    const review = expectOk(
+      await h.call('declare_human_review', {
+        id: epic.id,
+        items: ['Review release.'],
+      }),
+    ).structured.human_review as { id: string }[];
+    const readyReview = await item('Current review');
+    const current = expectOk(
+      await h.call('declare_human_review', {
+        id: readyReview.id,
+        items: ['Accept release.'],
+      }),
+    ).structured.human_review as { id: string }[];
+    h.server.runtime.db.sqlite
+      .prepare("UPDATE hr_items SET kind = 'release_accept', state = 'ready' WHERE id = ?")
+      .run(current[0]!.id);
+    h.server.runtime.db.sqlite.prepare('UPDATE items SET owner_steps = ? WHERE id = ?').run(
+      JSON.stringify([
+        {
+          kind: 'release_review',
+          target: current[0]!.id,
+          text: 'Accept release.',
+          source: 'declared',
+        },
+      ]),
+      readyReview.id,
+    );
+    status(readyReview.id, 'ready');
+
+    const host = await item('Install relay');
+    expectOk(
+      await h.call('update_item', {
+        id: host.id,
+        expected_version: host.version,
+        owner_steps: [
+          { kind: 'host_install', target: 'tools/docket-relay', text: 'Install relay.' },
+        ],
+      }),
+    );
+    status(host.id, 'review');
+
+    const canceled = await item('Canceled installation');
+    expectOk(
+      await h.call('update_item', {
+        id: canceled.id,
+        expected_version: canceled.version,
+        owner_steps: [
+          { kind: 'host_install', target: 'tools/docket-promote', text: 'Install promote.' },
+        ],
+      }),
+    );
+    status(canceled.id, 'canceled');
+
+    const rows = (await read()).owner_steps_ahead.rows;
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          item_id: epic.id,
+          kind: 'epic_ready',
+          phase: 'queued',
+          key: `${epic.id}/epic_ready/${epic.id}`,
+        }),
+        expect.objectContaining({
+          item_id: epic.id,
+          kind: 'release_review',
+          target: review[0]!.id,
+          source: 'human_review',
+        }),
+        expect.objectContaining({
+          item_id: host.id,
+          kind: 'host_install',
+          source: 'declared',
+          phase: 'in_progress',
+        }),
+      ]),
+    );
+    expect(rows.some((row) => row.item_id === readyReview.id)).toBe(false);
+    expect(rows.some((row) => row.item_id === canceled.id)).toBe(false);
+  });
+
+  it('runs two projection queries regardless of the 300-item stress seed', async () => {
+    h.close();
+    h = await startHarness({ stress: true });
+    const db = h.server.runtime.db;
+    const scope = scoped(
+      readContext(db, OWNER_ACTOR, new Date()),
+      windowsOf(h.server.runtime.config),
+      'all',
+    );
+    const queries: string[] = [];
+    const sqlite = new Proxy(db.sqlite, {
+      get(target, prop) {
+        if (prop === 'prepare')
+          return (sql: string) => {
+            queries.push(sql);
+            return target.prepare(sql);
+          };
+        const value = Reflect.get(target, prop);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    ownerStepsAhead({ ...scope, db: { ...db, sqlite } });
+    expect(queries).toHaveLength(2);
+    expect(queries.some((sql) => sql.includes('FROM hr_items'))).toBe(true);
+    expect(queries.some((sql) => sql.includes('FROM item_shared_changes'))).toBe(true);
+  }, 15_000);
 });

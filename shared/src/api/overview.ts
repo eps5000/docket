@@ -62,6 +62,8 @@ export const OVERVIEW_BUCKET_TICKETS = 6;
 export const OWNER_STEPS_AHEAD_LIMIT = 30;
 
 const ownerStepAheadRow = z.object({
+  /** Stable across a change from a derived requirement to a declaration. */
+  key: z.string(),
   item_id: z.string(),
   item_title: z.string(),
   project: z.string(),

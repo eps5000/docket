@@ -8,6 +8,7 @@ import { OwnerStepsAhead } from './OwnerStepsAhead';
 
 type Batch = OverviewResponse['owner_steps_ahead'];
 const row: Batch['rows'][number] = {
+  key: 'DKT-193/host_install/tools/docket-sync',
   item_id: 'DKT-193',
   item_title: 'Install sync helper',
   project: 'DKT',
@@ -38,6 +39,7 @@ it('opens one compact batch with the owning ticket, step and prerequisite', asyn
       row,
       {
         ...row,
+        key: 'DKT-194/release_review/launch',
         item_id: 'DKT-194',
         item_title: 'Release report',
         phase: 'in_progress',

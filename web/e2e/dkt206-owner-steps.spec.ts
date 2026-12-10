@@ -10,6 +10,7 @@ test('future owner steps open from one Overview batch and fit with Needs You', a
   await page.context().addInitScript(() => localStorage.setItem('docket.notifications', 'off'));
   const rows: OverviewResponse['owner_steps_ahead']['rows'] = [
     {
+      key: 'RCP-17/host_install/tools/docket-sync',
       item_id: 'RCP-17',
       item_title: 'Sync helper',
       project: 'RCP',
@@ -21,6 +22,7 @@ test('future owner steps open from one Overview batch and fit with Needs You', a
       waits_on: 'the reviewed change to merge.',
     },
     {
+      key: 'RCP-18/release_review/launch',
       item_id: 'RCP-18',
       item_title: 'Release review',
       project: 'RCP',
@@ -32,7 +34,20 @@ test('future owner steps open from one Overview batch and fit with Needs You', a
       waits_on: 'the agent to send the review packet.',
     },
   ];
-  let batch: OverviewResponse['owner_steps_ahead'] = { count: 2, queued: 1, in_progress: 1, rows };
+  rows.push(
+    ...Array.from({ length: 28 }, (_, n) => ({
+      ...rows[0]!,
+      key: `RCP-${n + 19}/host_install/tools/docket-sync`,
+      item_id: `RCP-${n + 19}`,
+      item_title: `Sync helper ${n + 19}`,
+    })),
+  );
+  let batch: OverviewResponse['owner_steps_ahead'] = {
+    count: 30,
+    queued: 29,
+    in_progress: 1,
+    rows,
+  };
   await page.route('**/api/overview?**', async (route) => {
     try {
       const response = await route.fetch();
@@ -51,7 +66,7 @@ test('future owner steps open from one Overview batch and fit with Needs You', a
   await page.goto('/');
   const ahead = page.locator('[data-section="owner-steps-ahead"]');
   const toggle = ahead.getByRole('button', {
-    name: /Coming up for you.*2 owner steps.*queued and in-progress work/,
+    name: /Coming up for you.*30 owner steps.*queued and in-progress work/,
   });
   await expect(toggle).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -68,6 +83,18 @@ test('future owner steps open from one Overview batch and fit with Needs You', a
     ),
   ).toBeLessThanOrEqual(0);
   await toggle.click();
+  const scroller = ahead.getByRole('region', { name: 'Upcoming owner steps' });
+  await expect(scroller.locator('li')).toHaveCount(30);
+  expect(await scroller.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
+    true,
+  );
+  const openNeedsYou = await page.locator('#needs-you').boundingBox();
+  expect(openNeedsYou?.y).toBeLessThan(900);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    ),
+  ).toBeLessThanOrEqual(0);
   await expect(ahead.getByRole('link', { name: /RCP-17.*Sync helper/ })).toHaveAttribute(
     'href',
     '/items/RCP-17',

@@ -21,17 +21,24 @@ export function OwnerStepsAhead({ batch }: { batch: Batch | undefined }) {
       summary={summary}
       defaultCollapsed
     >
-      <ol>
-        {batch.rows.map((row) => (
-          <li key={`${row.item_id}:${row.kind}:${row.target}:${row.source}`}>
-            <Link to={paths.item(row.item_id)}>
-              {row.item_id} · {row.item_title}
-            </Link>
-            <div>{row.text}</div>
-            <div className="src">Waits for: {row.waits_on}</div>
-          </li>
-        ))}
-      </ol>
+      <div
+        className="kit-scroll-region"
+        role="region"
+        aria-label="Upcoming owner steps"
+        tabIndex={0}
+      >
+        <ol>
+          {batch.rows.map((row) => (
+            <li key={row.key}>
+              <Link to={paths.item(row.item_id)}>
+                {row.item_id} · {row.item_title}
+              </Link>
+              <div>{row.text}</div>
+              <div className="src">Waits for: {row.waits_on}</div>
+            </li>
+          ))}
+        </ol>
+      </div>
       {batch.count > batch.rows.length && (
         <p className="src">
           Showing the first {batch.rows.length} of {batch.count} steps.

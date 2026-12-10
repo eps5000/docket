@@ -3,9 +3,10 @@ import {
   OWNER_STEPS_AHEAD_LIMIT,
   type OverviewResponse,
   type OwnerStepAheadRow,
+  type SharedPartKind,
 } from '@docket/shared';
 import { compareIds } from './links.js';
-import { hostInstallTargets, ownerStepsOf } from './owner-step-requirements.js';
+import { declaredOwnerSteps, hostInstallTargetsFromParts } from './owner-step-requirements.js';
 import type { ItemRow } from './model.js';
 import type { Scoped } from './views.js';
 
@@ -19,10 +20,7 @@ const phaseOf = (item: ItemRow): OwnerStepAheadRow['phase'] | null => {
 };
 
 function prerequisite(s: Scoped, item: ItemRow, kind: OwnerStepAheadRow['kind']): string {
-  const blockers = s.index
-    .state(item.id)
-    .blocked_by.filter((id) => s.items.has(id))
-    .sort(compareIds);
+  const blockers = [...s.index.state(item.id).blocked_by].sort(compareIds);
   if (blockers.length) return `${blockers.join(', ')} to clear.`;
   switch (kind) {
     case 'host_install':
@@ -45,21 +43,84 @@ export function ownerStepsAhead(s: Scoped): Batch {
       return phase - other || a.priority - b.priority || compareIds(a.id, b.id);
     });
   const rows: OwnerStepAheadRow[] = [];
+  if (!candidates.length) return { count: 0, queued: 0, in_progress: 0, rows };
+  const candidateIds = new Set(candidates.map((item) => item.id));
+  const projects = [...new Set(candidates.map((item) => item.project_key))];
+  const projectHoles = projects.map(() => '?').join(', ');
+  const reviewByItem = new Map<
+    string,
+    { id: string; text: string; state: string; kind: string }[]
+  >();
+  const reviews = s.db.sqlite
+    .prepare(
+      `SELECT h.item_id, h.id, h.text, h.state, h.kind FROM hr_items h
+     JOIN items i ON i.id = h.item_id
+     WHERE h.state IN ('declared', 'ready') AND i.project_key IN (${projectHoles})
+       AND (i.status IN ('ready', 'progress', 'review')
+            OR (i.type = 'Epic' AND i.status = 'planning'))
+     ORDER BY h.item_id, h.position, h.id`,
+    )
+    .all(...projects) as {
+    item_id: string;
+    id: string;
+    text: string;
+    state: string;
+    kind: string;
+  }[];
+  for (const review of reviews) {
+    if (!candidateIds.has(review.item_id)) continue;
+    const list = reviewByItem.get(review.item_id) ?? [];
+    list.push(review);
+    reviewByItem.set(review.item_id, list);
+  }
+  const partsByItem = new Map<string, { key: string; kind: SharedPartKind; paths: string }[]>();
+  const parts = s.db.sqlite
+    .prepare(
+      `SELECT DISTINCT c.item_id, p.key, p.kind, p.paths
+     FROM item_shared_changes c JOIN items i ON i.id = c.item_id
+     JOIN shared_parts p ON p.project_key = i.project_key
+       AND (c.part_key = p.key OR c.part_key LIKE p.key || '.%')
+     WHERE p.archived_at IS NULL AND i.archived_at IS NULL
+       AND i.project_key IN (${projectHoles})
+       AND (i.status IN ('ready', 'progress', 'review')
+            OR (i.type = 'Epic' AND i.status = 'planning'))`,
+    )
+    .all(...projects) as { item_id: string; key: string; kind: SharedPartKind; paths: string }[];
+  for (const part of parts) {
+    if (!candidateIds.has(part.item_id)) continue;
+    const list = partsByItem.get(part.item_id) ?? [];
+    list.push(part);
+    partsByItem.set(part.item_id, list);
+  }
   let count = 0;
   let queued = 0;
   let in_progress = 0;
   for (const item of candidates) {
     const phase = phaseOf(item)!;
-    // A ready review is a current ask. An open question is likewise already in Needs You.
+    const reviewsForItem = reviewByItem.get(item.id) ?? [];
     const readyReviewIds = new Set(
-      (
-        s.db.sqlite
-          .prepare("SELECT id FROM hr_items WHERE item_id = ? AND state = 'ready'")
-          .all(item.id) as { id: string }[]
-      ).map((row) => row.id),
+      reviewsForItem.filter((row) => row.state === 'ready').map((row) => row.id),
     );
-    const steps = ownerStepsOf(s.db, item).filter((step) => !readyReviewIds.has(step.target));
-    for (const target of hostInstallTargets(s.db, item)) {
+    const steps = declaredOwnerSteps(item).filter((step) => !readyReviewIds.has(step.target));
+    for (const review of reviewsForItem) {
+      if (review.state !== 'declared' || (review.kind !== 'release_accept' && item.type !== 'Epic'))
+        continue;
+      steps.push({
+        kind: 'release_review',
+        target: review.id,
+        text: review.text,
+        source: 'human_review',
+      });
+    }
+    if (item.type === 'Epic' && item.status === 'planning') {
+      steps.push({
+        kind: 'epic_ready',
+        target: item.id,
+        text: `Move ${item.id} to Ready after planning verification.`,
+        source: 'workflow',
+      });
+    }
+    for (const target of hostInstallTargetsFromParts(partsByItem.get(item.id) ?? [])) {
       if (!steps.some((step) => step.kind === 'host_install' && step.target === target)) {
         steps.push({
           kind: 'host_install',
@@ -76,6 +137,7 @@ export function ownerStepsAhead(s: Scoped): Batch {
       if (seen.has(identity)) continue;
       seen.add(identity);
       const row: OwnerStepAheadRow = {
+        key: `${item.id}/${step.kind}/${step.target}`,
         item_id: item.id,
         item_title: item.title,
         project: item.project_key,
