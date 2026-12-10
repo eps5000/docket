@@ -11,6 +11,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   needsYouCount,
+  ownerNeedsYouCount,
   type NeedsYouResponse,
   type OverviewResponse,
   type Problem,
@@ -408,6 +409,27 @@ const section = async () => {
   return document.getElementById('needs-you') as HTMLElement;
 };
 const stat = (name: string) => document.querySelector(`[data-stat="${name}"]`) as HTMLElement;
+
+it('delivery speed leaves Needs you items and counts unchanged', async () => {
+  const originalOwnerCount = ownerNeedsYouCount(needs);
+  const originalTotalCount = needsYouCount(needs);
+  renderAt();
+  const needsSection = await section();
+  await waitFor(() =>
+    expect(
+      (fetch as ReturnType<typeof vi.fn>).mock.calls.some(([url]) =>
+        String(url).startsWith('/api/reports/estimates?'),
+      ),
+    ).toBe(true),
+  );
+  expect(
+    within(needsSection).getByRole('heading', { name: `Needs you · ${originalTotalCount}` }),
+  ).toBeTruthy();
+  expect(within(needsSection).getByText('A packet')).toBeTruthy();
+  expect(within(needsSection).getByText('A question')).toBeTruthy();
+  expect(stat('needs-you').textContent).toContain(String(originalOwnerCount));
+  expect(sent).toEqual([]);
+});
 
 describe('every owner action still works from Overview', () => {
   const inCard = (selector: string) => document.querySelector(selector) as HTMLElement;

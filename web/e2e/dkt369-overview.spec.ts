@@ -1,0 +1,36 @@
+/** DKT-369: the Delivery speed card stays accessible in Overview's existing layout. */
+import { expect, expectAxeClean, setTheme, test, unlock, useSeededContainer } from './fixtures';
+
+useSeededContainer();
+
+test.beforeEach(async ({ page }) => {
+  await unlock(page.context());
+  await page.context().addInitScript(() => localStorage.setItem('docket.notifications', 'off'));
+  await page.context().addInitScript(() => sessionStorage.setItem('docket.scope', 'RCP'));
+});
+
+test('card, Needs you and both themes fit at desktop and phone widths', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  const card = page.locator('[data-card="delivery-speed"]');
+  await expect(card).toBeVisible();
+  await expect(card.getByRole('table')).toBeVisible();
+  await expect(card.getByRole('link', { name: 'Open report' })).toBeVisible();
+  await expect(page.locator('#needs-you')).toBeVisible();
+  const needsBox = await page.locator('#needs-you').boundingBox();
+  expect(needsBox).not.toBeNull();
+  expect(needsBox!.y).toBeLessThan(900);
+
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await expectAxeClean(page, `DKT-369 Overview ${theme} at 1440x900`);
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(card).toBeVisible();
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+  await expectAxeClean(page, 'DKT-369 Overview at phone width');
+});
