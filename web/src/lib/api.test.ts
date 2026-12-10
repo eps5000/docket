@@ -305,6 +305,8 @@ describe('event → query-key invalidation (contracts/events.md)', () => {
       if (type === 'shared_part.saved') continue;
       // Updating Docket (DKT-100) touches the service, never one item.
       if (type.startsWith('update.')) continue;
+      // Repeated queue CI is a repository Problem, not a change on an item.
+      if (type === 'github.merge_queue_health_changed') continue;
       expect(INVALIDATION[type], type).toContain('item');
     }
   });
