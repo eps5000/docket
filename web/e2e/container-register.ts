@@ -52,9 +52,12 @@ async function dependencies() {
 }
 
 /** Stage, inspect, register, then start one new labelled e2e instance. */
-export async function startDisposable(): Promise<void> {
+export async function startDisposable(
+  provided?: Awaited<ReturnType<typeof dependencies>>,
+): Promise<void> {
   assertBaseURL();
-  const { source, host, docket } = await dependencies();
+  const { source, host, docket } = provided ?? (await dependencies());
+  // Each setup, including a retry in the same Docket run, needs a fresh host intent.
   const requestKey = source.newRequestKey();
   const itemId = process.env.DOCKET_E2E_ITEM_ID;
   const runId = process.env.DOCKET_E2E_RUN_ID;
