@@ -311,6 +311,7 @@
               "description_md",
               "outcome_md",
               "acceptance",
+              "owner_steps",
               "links",
               "checklist",
               "runs",
@@ -1080,6 +1081,42 @@
             "maxLength": 500
           }
         },
+        "owner_steps": {
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "host_install",
+                  "release_review",
+                  "owner_decision",
+                  "epic_ready"
+                ]
+              },
+              "target": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "kind",
+              "target",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "owner_steps_reason": {
+          "type": "string",
+          "maxLength": 4000
+        },
         "priority": {
           "type": "number",
           "enum": [
@@ -1617,7 +1654,7 @@
   },
   {
     "name": "claim_lead",
-    "description": "Claim an item as its lead before working. Pass workspace, branch, brief and docket-check's output as instructions. Returns run_id: pass it on every call. Errors: conflict, seam_conflict, design_review, producer_cannot_lead: take other work.",
+    "description": "Claim lead before work; pass workspace and brief. Use returned run_id on calls. Errors: seam_conflict, design_review. Details: docket-worker.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1810,7 +1847,7 @@
   },
   {
     "name": "release_lead",
-    "description": "Give up the lead without finishing; pass exit. The item returns to Ready with your plan; under a producer it waits for the next worker unless you pass release_story. Producers: take_over frees your epic or its ticket from a stale holder; follow any refusal.",
+    "description": "Release lead with exit; item returns to Ready. Producers may take_over stale work. Details: docket-worker exit-reports.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2135,7 +2172,7 @@
   },
   {
     "name": "heartbeat",
-    "description": "Say what you're doing: step, workspace, resources, phase. Waiting on CI, review or a handoff: pass phase and check_in_minutes, which name the wait but never keep you live. Any call with run_id does that.",
+    "description": "Signal step, workspace, resources or phase; check_in_minutes marks a wait but not live work. Details: docket-worker waiting.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2445,7 +2482,7 @@
   },
   {
     "name": "park_run",
-    "description": "Park when the work itself stops (another item, the coordinator, a person), not while CI runs. Keeps your claim; say what you wait on. Any write with your run_id resumes it. Details: docket-worker reference waiting.",
+    "description": "Park stopped work and name waiting_on; a run_id write resumes. Details: docket-worker waiting.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -5046,7 +5083,7 @@
   },
   {
     "name": "recovery_report",
-    "description": "After a crash or restart, or before pruning: interrupted, stale and parked runs, each workspace (in use, at risk or safe to prune) and resources left running; never prune one in use or at risk. Details: docket-coordinator reference crash-recovery.",
+    "description": "List interrupted, stale and parked runs, workspaces and resources after a crash; never prune one in use or at risk. Details: docket-coordinator crash-recovery.",
     "inputSchema": {
       "type": "object",
       "properties": {

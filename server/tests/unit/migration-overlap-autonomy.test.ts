@@ -11,7 +11,13 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { migrateDb, migrationsFolder, migrationStatus, openDb } from '../../src/db/client.js';
 import { overlapHandling } from '../../src/domain/overlap-policy.js';
-import { insertItem, insertProject, tempDir, type TempDir } from '../helpers.js';
+import {
+  expectedMigrationCount,
+  insertItem,
+  insertProject,
+  tempDir,
+  type TempDir,
+} from '../helpers.js';
 
 const ts = '2026-11-20T00:00:00.000Z';
 
@@ -73,7 +79,11 @@ describe('0015_overlap_autonomy', () => {
     const migrated = openDb(copy);
     try {
       migrateDb(migrated);
-      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 60, expected: 60 });
+      expect(migrationStatus(migrated)).toEqual({
+        current: true,
+        applied: expectedMigrationCount(),
+        expected: expectedMigrationCount(),
+      });
 
       const overlaps = migrated.sqlite
         .prepare('SELECT * FROM part_overlaps ORDER BY id')

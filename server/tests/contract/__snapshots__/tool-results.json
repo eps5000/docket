@@ -1166,6 +1166,51 @@
               "type": "string"
             }
           },
+          "owner_steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "host_install",
+                    "release_review",
+                    "owner_decision",
+                    "epic_ready"
+                  ]
+                },
+                "target": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "declared",
+                    "human_review",
+                    "question",
+                    "workflow"
+                  ]
+                },
+                "declared_by": {
+                  "type": "string"
+                },
+                "declared_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "target",
+                "text",
+                "source"
+              ],
+              "additionalProperties": false
+            }
+          },
           "links": {
             "type": "object",
             "properties": {
@@ -5356,6 +5401,54 @@
               "approved"
             ],
             "additionalProperties": false
+          },
+          "owner_steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "host_install",
+                    "release_review",
+                    "owner_decision",
+                    "epic_ready"
+                  ]
+                },
+                "target": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "declared",
+                    "human_review",
+                    "question",
+                    "workflow"
+                  ]
+                },
+                "declared_by": {
+                  "type": "string"
+                },
+                "declared_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "target",
+                "text",
+                "source"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "owner_steps_total": {
+            "type": "integer"
           },
           "release_hold": {
             "type": "object",

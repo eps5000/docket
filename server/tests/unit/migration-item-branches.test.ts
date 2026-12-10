@@ -19,7 +19,14 @@ import {
   openDb,
   type Db,
 } from '../../src/db/client.js';
-import { before0032, insertItem, insertProject, tempDir, type TempDir } from '../helpers.js';
+import {
+  expectedMigrationCount,
+  before0032,
+  insertItem,
+  insertProject,
+  tempDir,
+  type TempDir,
+} from '../helpers.js';
 
 const T1 = '2026-11-19T10:00:00.000Z';
 const T2 = '2026-11-19T11:00:00.000Z';
@@ -145,7 +152,11 @@ describe('0012_item_branches', () => {
     const migrated = openDb(copy);
     try {
       migrateDb(migrated);
-      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 60, expected: 60 });
+      expect(migrationStatus(migrated)).toEqual({
+        current: true,
+        applied: expectedMigrationCount(),
+        expected: expectedMigrationCount(),
+      });
       const after = migrated.sqlite.prepare('SELECT * FROM items ORDER BY id').all() as Record<
         string,
         unknown
@@ -187,7 +198,7 @@ describe('0012_item_branches', () => {
       expect(migrated.sqlite.pragma('foreign_key_check')).toEqual([]);
       // Migrating again is a no-op.
       migrateDb(migrated);
-      expect(migrationStatus(migrated).applied).toBe(60);
+      expect(migrationStatus(migrated).applied).toBe(expectedMigrationCount());
     } finally {
       migrated.sqlite.close();
     }

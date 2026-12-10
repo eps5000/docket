@@ -80,6 +80,7 @@ import { choiceField } from './question-form.js';
 import { storedActivity } from './run-activity.js';
 import { WaitReader } from './wait.js';
 import { waitKindsOf } from './wait-kind.js';
+import { ownerStepsOf } from './owner-step-requirements.js';
 
 const WAIT_KINDS: ReadonlySet<string> = new Set(WAIT_FLAG_KINDS);
 
@@ -170,6 +171,8 @@ interface Full {
   wait_kind?: NonNullable<Bundle['wait_kind']>;
   /** Decision 58: known gaps to shape, each with how it was settled. */
   known_gaps?: NonNullable<Bundle['known_gaps']>;
+  owner_steps?: NonNullable<Bundle['owner_steps']>;
+  owner_steps_total?: number;
   /** Decision 64: on the finish line, the open bugs in its epic. */
   release_hold?: NonNullable<Bundle['release_hold']>;
   /** DKT-60 FR-405: the epic's mid-flight tickets with their reasons, or the ticket's own. */
@@ -462,6 +465,18 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
     ...(pause ? { paused: pausedForAgents(row.project_key, pause) } : {}),
     rules: resolveSwitches(db, row.project_key).rules,
     ...knownGapsSection(row.known_gaps),
+    ...(() => {
+      const steps = ownerStepsOf(db, row);
+      return steps.length
+        ? {
+            owner_steps: steps.slice(0, 3).map((step) => ({
+              ...step,
+              text: step.text.length > 100 ? `${step.text.slice(0, 99)}…` : step.text,
+            })),
+            owner_steps_total: steps.length,
+          }
+        : {};
+    })(),
     ...releaseHoldSection(r, row),
     ...midflightSection(r, row),
     ...postmortemSection(r, row),
@@ -657,6 +672,9 @@ export function assemble(
     ...(full.wait_kind ? { wait_kind: full.wait_kind } : {}),
     // Decision 58: what the implementer must shape, with the essentials; never cut.
     ...(full.known_gaps ? { known_gaps: full.known_gaps } : {}),
+    ...(full.owner_steps
+      ? { owner_steps: full.owner_steps, owner_steps_total: full.owner_steps_total }
+      : {}),
     // Decision 64: what holds the release, for the finish line's implementer; never cut.
     ...(full.release_hold ? { release_hold: full.release_hold } : {}),
     // DKT-60 FR-405: why each ticket joined the started epic; bounded, never cut.

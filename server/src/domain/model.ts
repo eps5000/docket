@@ -658,6 +658,8 @@ export interface ItemRow {
   title: string;
   description_md: string;
   outcome_md: string;
+  /** DKT-206: JSON array of explicit upcoming owner steps, or null for none. */
+  owner_steps?: string | null;
   status: Status;
   status_pin: Status | null;
   status_pin_at: string | null;
