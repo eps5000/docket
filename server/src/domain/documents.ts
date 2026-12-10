@@ -276,7 +276,7 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
       path,
       created_by: who,
     });
-    const approvalInverse =
+    const approvalChange =
       t.item_id && (doc?.kind ?? input.kind) === 'planning'
         ? invalidateOnDocumentChange(w, t.item_id, name, versionId, full, input.reason)
         : null;
@@ -292,9 +292,10 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
         kind: doc?.kind ?? input.kind,
         size: input.size,
         sha256: input.sha256,
+        ...(approvalChange?.invalidated ? { scope_design_changed: true } : {}),
       },
       objects: [{ kind: 'document', id: documentId }],
-      ...(approvalInverse ? { inverse: [approvalInverse] } : {}),
+      ...(approvalChange ? { inverse: [approvalChange.inverse] } : {}),
     });
     return {
       document_id: documentId,
