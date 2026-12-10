@@ -167,6 +167,57 @@ const ticketCases: { step: string; status: string; owner: string | null; facts: 
 ];
 
 describe('DKT-247 read-only workflow engine', () => {
+  it('emits Production smoke for the GF-539 release-check facts and clears it after smoke', () => {
+    const pending = evaluateFacts(
+      'GF-539',
+      'Epic',
+      'progress',
+      facts('grandfathered', ...releaseReady),
+    );
+    expect(pending.substatus).toBe('release_checks');
+    expect(pending.pending_steps).toEqual([
+      expect.objectContaining({
+        kind: 'production_smoke',
+        label: 'Production smoke',
+        actor: 'producer',
+        satisfied_by: expect.stringMatching(/merged commit.*deployed version/i),
+      }),
+    ]);
+
+    const packetPath = evaluateFacts(
+      'GF-539',
+      'Epic',
+      'progress',
+      facts('grandfathered', 'checkpoint_named', ...releaseReady),
+    );
+    expect(packetPath.substatus).toBe('release_checks');
+    expect(packetPath.pending_steps).toEqual([]);
+
+    const advanced = evaluateFacts(
+      'GF-539',
+      'Epic',
+      'progress',
+      facts('grandfathered', 'smoke_passed', ...releaseReady),
+    );
+    expect(advanced.substatus).toBe('postmortem_pending');
+    expect(advanced.pending_steps).toEqual([]);
+  });
+
+  it('does not request Production smoke again when other release checks remain after smoke', () => {
+    const incompleteChecklist = releaseReady.filter(
+      (fact) => fact !== 'release_checklist_complete',
+    );
+    const state = evaluateFacts(
+      'GF-539',
+      'Epic',
+      'progress',
+      facts('grandfathered', 'smoke_passed', ...incompleteChecklist),
+    );
+    expect(state.substatus).toBe('release_checks');
+    expect(state.pending_steps).toEqual([]);
+    expect(state.next_action).toMatch(/finish the remaining release checks/i);
+  });
+
   it.each(epicCases)('evaluates epic $step', ({ step, status, owner, facts: enabled }) => {
     const state = evaluateFacts('RCP-1', 'Epic', 'inbox', facts(...enabled));
     expect([state.status, state.substatus, state.next_owner]).toEqual([status, step, owner]);
@@ -320,8 +371,8 @@ describe('DKT-247 read-only workflow engine', () => {
     const state = evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString(), {
       config: h.server.runtime.config,
     });
-    expect(state.definition).toEqual({ id: 'docket-default', version: 9 });
-    expect(state.token).toMatch(new RegExp(`^ws1\\.9\\.${id}\\.\\d+$`));
+    expect(state.definition).toEqual({ id: 'docket-default', version: 10 });
+    expect(state.token).toMatch(new RegExp(`^ws1\\.10\\.${id}\\.\\d+$`));
     expect(state.substatus).toBe('idea');
   });
 

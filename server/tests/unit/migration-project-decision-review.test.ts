@@ -20,7 +20,13 @@ import {
   openDb,
   type Db,
 } from '../../src/db/client.js';
-import { insertItem, insertProject, tempDir, type TempDir } from '../helpers.js';
+import {
+  expectedMigrationCount,
+  insertItem,
+  insertProject,
+  tempDir,
+  type TempDir,
+} from '../helpers.js';
 
 const ts = '2026-11-20T00:00:00.000Z';
 
@@ -103,7 +109,11 @@ describe('0014_project_decision_review', () => {
     const migrated = openDb(copy);
     try {
       migrateDb(migrated);
-      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 60, expected: 60 });
+      expect(migrationStatus(migrated)).toEqual({
+        current: true,
+        applied: expectedMigrationCount(),
+        expected: expectedMigrationCount(),
+      });
       const after = records(migrated);
       expect(after).toEqual(
         before.map((row) => ({
@@ -140,7 +150,7 @@ describe('0014_project_decision_review', () => {
 
       // Migrating again is a no-op.
       migrateDb(migrated);
-      expect(migrationStatus(migrated).applied).toBe(60);
+      expect(migrationStatus(migrated).applied).toBe(expectedMigrationCount());
     } finally {
       migrated.sqlite.close();
     }

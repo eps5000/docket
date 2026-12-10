@@ -119,6 +119,8 @@ node "$env:LOCALAPPDATA\docket-sync\app\docket-sync.mjs" status
 
 To update, run `-Action Stop` from the installed copy, then `-Action Install` from the checkout, and start the task.
 
+Install registers `conhost.exe --headless powershell.exe ... launch.ps1` on Windows build 17763 or newer, including reinstall. This avoids a Windows Terminal window when Terminal is the default console host. On older builds it retains the `powershell.exe -WindowStyle Hidden` action. If `conhost.exe` is missing on a newer build, Install fails before copying files or changing the task. Check the registered action with `(Get-ScheduledTask -TaskName 'Docket Sync').Actions` after the owner reinstalls it.
+
 ### Stop, disable, verify and remove
 
 ```powershell
@@ -139,7 +141,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $manage -Action Remove
 Only the real host can prove these, and the tests don't claim them:
 
 1. `status` shows a last success after the first run, and Settings says **Connected**.
-2. The task runs hidden in your session, and that session can use your `gh` login.
+2. The task runs headlessly in your session without stealing focus, and that session can use your `gh` login.
 3. `-Action Stop` passes its proof, and the task leaves `Running` by itself.
 
 ## Running and checking it

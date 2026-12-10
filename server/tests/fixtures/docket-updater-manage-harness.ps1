@@ -6,16 +6,16 @@ function Get-ScheduledTask {
   if (Test-Path -LiteralPath $env:FAKE_TASK_STATE) {
     $s = Get-Content -LiteralPath $env:FAKE_TASK_STATE -Raw | ConvertFrom-Json
     [pscustomobject]@{ TaskName = $s.name; TaskPath = '\'; State = $s.state;
-      Actions = @([pscustomobject]@{ Arguments = $s.arguments }) }
+      Actions = @([pscustomobject]@{ Execute = $s.execute; Arguments = $s.arguments }) }
   }
 }
 function Save-State([string]$State) {
   $s = Get-Content -LiteralPath $env:FAKE_TASK_STATE -Raw | ConvertFrom-Json
-  @{ name = $s.name; state = $State; arguments = $s.arguments } | ConvertTo-Json |
+  @{ name = $s.name; state = $State; execute = $s.execute; arguments = $s.arguments } | ConvertTo-Json |
     Set-Content -LiteralPath $env:FAKE_TASK_STATE
 }
 function New-ScheduledTaskAction { param($Execute, $Argument, $WorkingDirectory)
-  [pscustomobject]@{ Arguments = $Argument }
+  [pscustomobject]@{ Execute = $Execute; Arguments = $Argument }
 }
 function New-ScheduledTaskTrigger { param([switch]$AtLogOn, $User) 'trigger' }
 function New-ScheduledTaskPrincipal { param($UserId, $LogonType, $RunLevel) 'principal' }
@@ -23,7 +23,7 @@ function New-ScheduledTaskSettingsSet { 'settings' }
 function Register-ScheduledTask {
   param($TaskName, $TaskPath, $Action, $Trigger, $Principal, $Settings, [switch]$Force)
   Record 'register'
-  @{ name = $TaskName; state = 'Ready'; arguments = $Action.Arguments } | ConvertTo-Json |
+  @{ name = $TaskName; state = 'Ready'; execute = $Action.Execute; arguments = $Action.Arguments } | ConvertTo-Json |
     Set-Content -LiteralPath $env:FAKE_TASK_STATE
 }
 function Start-ScheduledTask { Record 'start'; Save-State 'Running' }

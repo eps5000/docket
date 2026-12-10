@@ -21,4 +21,6 @@ Human review is for a judgment the owner must make personally. Apply these reaso
 
 Once declared, preserve the review item under the normal protection, including `release_accept` on legacy Release tickets. Agents cannot remove or reword an item set at Ready or added by the owner; propose a move to an agent check for the owner to decide. Stage a reviewed release with `docket-deploy stage --sha <commit>`. Its packet first step names `docket-dev`, its URL and the candidate version. Staging and agent checks do not imply acceptance.
 
+During planning, read each ticket's `owner_steps` and the epic's derived release review and Ready steps. Declare a human review item only for a fixed reason above; that source record makes accept-or-defer visible ahead of release. A host-installed helper needs the ticket's explicit `host_install` declaration before independent readiness. Keep these future steps out of Needs You until an actual owner answer or review is due.
+
 An active legacy Release ticket remains the close path. An untouched generated placeholder may be retired by startup; inspect the epic's release path before recording evidence.

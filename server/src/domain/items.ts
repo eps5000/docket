@@ -92,6 +92,7 @@ import { choiceField } from './question-form.js';
 import { addReportedBranch } from './radar.js';
 import { producerHold } from './run-activity.js';
 import { splitItem } from './split.js';
+import { declaredOwnerSteps, ownerStepsOf } from './owner-step-requirements.js';
 import {
   approveGaps,
   assertGapsApproved,
@@ -773,6 +774,58 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           changed.known_gaps = { old: brief(was), new: brief(edit.value) };
         }
       }
+      if (input.owner_steps_reason !== undefined && input.owner_steps === undefined) {
+        throw new ToolError(
+          'validation',
+          'owner_steps_reason needs owner_steps in the same update.',
+        );
+      }
+      if (input.owner_steps !== undefined) {
+        if (before.status === 'done' || before.status === 'canceled') {
+          throw new ToolError(
+            'validation',
+            `${before.id} is closed; reopen it before changing owner steps.`,
+          );
+        }
+        const old = declaredOwnerSteps(before);
+        const next = input.owner_steps;
+        const keys = next.map((step) => `${step.kind}:${step.target}`);
+        if (new Set(keys).size !== keys.length)
+          throw new ToolError('validation', 'Each owner step kind and target may appear once.');
+        if (before.status !== 'inbox' && before.status !== 'planning') {
+          if (!input.owner_steps_reason)
+            throw new ToolError(
+              'validation',
+              'Give owner_steps_reason for a new owner step after Planning; existing steps stay protected.',
+            );
+          if (
+            old.some(
+              (step, index) =>
+                step.kind !== next[index]?.kind ||
+                step.target !== next[index]?.target ||
+                step.text !== next[index]?.text,
+            )
+          )
+            throw new ToolError(
+              'validation',
+              'Existing owner steps cannot be changed or removed after Planning; append a new step with a reason.',
+            );
+        }
+        const by = callerName(w.db, w.actor);
+        const stored = next.map((step) => {
+          const prior = old.find(
+            (row) => row.kind === step.kind && row.target === step.target && row.text === step.text,
+          );
+          return (
+            prior ?? { ...step, source: 'declared' as const, declared_by: by, declared_at: w.now }
+          );
+        });
+        const raw = JSON.stringify(stored);
+        if (raw !== (before.owner_steps ?? '')) {
+          set.owner_steps = raw;
+          changed.owner_steps = { old, new: stored };
+        }
+      }
       const sent = Object.keys(input).filter(
         (k) => !['id', 'expected_version', 'run_id'].includes(k),
       );
@@ -827,6 +880,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         data: {
           changed,
           labels_created: labelsCreated,
+          ...(input.owner_steps_reason ? { owner_steps_reason: input.owner_steps_reason } : {}),
           ...(moved ? { moved_acceptance: moved.data } : {}),
         },
       });
@@ -923,7 +977,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           assertEpicPlanningReady(w, before, { skipKnockOns: !!input.override_reason });
         if (to === 'ready' && !input.override_reason) assertReadyGate(w.db, before, true);
         if (to === 'ready' && before.type !== 'Epic' && !input.override_reason)
-          assertKnockOnsReady(w.db, [before]);
+          assertKnockOnsReady(w.db, [before], 'ready', undefined, true);
         // Decision 58: open known gaps move to Ready only with the owner's approval.
         if (to === 'ready' && !gapsCleared(gapsOf(w.db, before.id))) {
           if (!input.approve_gaps) {
@@ -1944,6 +1998,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       description_md: row.description_md,
       outcome_md: row.outcome_md,
       acceptance: acceptanceOf(db, row.id),
+      owner_steps: ownerStepsOf(db, row),
       links: {
         blocks: linkRows.filter((l) => l.type === 'blocks' && l.from_id === row.id).map(blockRef),
         blocked_by: linkRows.filter((l) => l.type === 'blocks' && l.to_id === row.id).map(blockRef),
