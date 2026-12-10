@@ -373,7 +373,13 @@ function NoteField({
 }
 
 /** Needs you: "n agent file changes proposed" → Agent files (UI_SPEC §6.7b-1). */
-export function ProposalsLine({ count }: { count: number | undefined }) {
+export function ProposalsLine({
+  count,
+  overrideCount,
+}: {
+  count: number | undefined;
+  overrideCount: number | undefined;
+}) {
   if (!count) return null;
   return (
     <Link
@@ -383,6 +389,9 @@ export function ProposalsLine({ count }: { count: number | undefined }) {
     >
       <Icon name="bot" small />
       {count === 1 ? '1 agent file change proposed' : `${count} agent file changes proposed`}
+      {overrideCount
+        ? ` · ${overrideCount} ${overrideCount === 1 ? 'shadows' : 'shadow'} future bundled updates`
+        : ''}
     </Link>
   );
 }

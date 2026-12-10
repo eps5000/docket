@@ -112,6 +112,8 @@ describe('DKT-254 bundled skill proposals', () => {
       )!;
       expect(pending.override_warning).toContain('shadows future bundled updates');
       if (project) expect(pending.override_warning).toContain('project-only');
+      const needsYou = await owner('GET', `/api/needs-you?scope=${project ?? 'all'}`);
+      expect(needsYou.body.agent_file_override_proposals).toBe(1);
       const approved = await owner(
         'POST',
         `/api/agent-file-proposals/${proposal.proposal_id}/approve`,
@@ -119,6 +121,10 @@ describe('DKT-254 bundled skill proposals', () => {
       );
       expect(approved.status).toBe(200);
       expect(approved.body.proposal.override_warning).toContain('shadows future bundled updates');
+      expect(
+        (await owner('GET', `/api/needs-you?scope=${project ?? 'all'}`)).body
+          .agent_file_override_proposals,
+      ).toBe(0);
     }
   });
 

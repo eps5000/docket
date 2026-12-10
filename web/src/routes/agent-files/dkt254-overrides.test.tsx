@@ -7,9 +7,19 @@ import type { AgentFileDetail, Proposal } from '@docket/shared';
 import { createAppQueryClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { AgentFileView } from './AgentFileView';
-import { ProposalCard } from './Proposals';
+import { ProposalCard, ProposalsLine } from './Proposals';
 
 afterEach(cleanup);
+
+it('labels pending bundled overrides in the Needs You summary', () => {
+  render(
+    <MemoryRouter>
+      <ProposalsLine count={2} overrideCount={1} />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText(/2 agent file changes proposed/)).toBeTruthy();
+  expect(screen.getByText(/1 shadows future bundled updates/)).toBeTruthy();
+});
 
 it.each([
   ['RCP', 'project-only, shadows future bundled updates'],

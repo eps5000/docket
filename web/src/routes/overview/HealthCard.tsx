@@ -100,7 +100,10 @@ export function HealthCard({
         workspaces={workspaces}
       />
       <div className="ov-quiet">
-        <ProposalsLine count={data.agent_file_proposals} />
+        <ProposalsLine
+          count={data.agent_file_proposals}
+          overrideCount={data.agent_file_override_proposals}
+        />
         <OverlapsHandled handled={data.overlaps_handled} />
         <Link to={paths.agents()}>All runs →</Link>
       </div>

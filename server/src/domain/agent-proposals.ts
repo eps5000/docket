@@ -459,14 +459,16 @@ export function createAgentProposalsService(_deps: ServiceDeps): AgentProposalsS
   };
 }
 
-/** Pending proposals in a scope, for Needs you ("n agent file changes proposed"). */
-export function pendingProposalCount(db: Db, scope: string): number {
+/** Pending proposals and intentional bundled overrides in a Needs You scope. */
+export function pendingProposalCounts(db: Db, scope: string): { total: number; overrides: number } {
   const row = db.sqlite
     .prepare(
-      `SELECT count(*) AS n FROM agent_file_proposals p
+      `SELECT count(*) AS total,
+        count(CASE WHEN p.project_override IS NOT NULL THEN 1 END) AS overrides
+       FROM agent_file_proposals p
        WHERE p.state = 'pending' AND (? = 'all' OR p.project_key = ?)
        AND (p.project_key IS NULL OR EXISTS (SELECT 1 FROM projects x WHERE x.key = p.project_key AND x.deleted_at IS NULL))`,
     )
-    .get(scope, scope) as { n: number };
-  return row.n;
+    .get(scope, scope) as { total: number; overrides: number };
+  return row;
 }
