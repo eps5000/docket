@@ -2,6 +2,8 @@
 import {
   GRANT_ROLE,
   GRANT_ROLE_MESSAGE,
+  OWNER_STEP_HOST_ENVIRONMENT,
+  PREAPPROVABLE_HOST_TARGETS,
   ToolError,
   type GrantHistoryRow,
   type OwnerGrant,
@@ -10,11 +12,12 @@ import type { Db } from '../db/client.js';
 import { buildLinkVersionBumps } from './decision-provenance.js';
 import type { ReadContext } from './contracts.js';
 import { newId } from './ids.js';
-import { assertCallerRun, ms, requireItem } from './model.js';
+import { assertCallerRun, BlockIndex, ms, requireItem } from './model.js';
+import { declaredOwnerSteps, hostInstallTargets } from './owner-step-requirements.js';
 import type { InverseOp, WriteContext } from './write.js';
 
 type ScopeKind = 'project' | 'epic' | 'item';
-type SourceKind = 'decision' | 'answer' | 'ready' | 'instruction';
+type SourceKind = 'decision' | 'answer' | 'ready' | 'instruction' | 'owner_step';
 type GrantStatus = 'active' | 'superseded' | 'withdrawn';
 type UseStatus = 'reserved' | 'committed' | 'uncertain' | 'canceled';
 export type RedLine = { operation: string; target?: string; environment?: string };
@@ -88,6 +91,8 @@ export interface ConfirmGrantInput {
   supersedes_id?: string | null;
 }
 
+const PREAPPROVAL_LIFETIME_MS = 7 * 86_400_000;
+
 const parseArray = <T>(json: string): T[] => JSON.parse(json) as T[];
 const grantById = (db: Db, id: string): GrantRow | undefined =>
   db.sqlite.prepare('SELECT * FROM owner_grants WHERE id = ?').get(id) as GrantRow | undefined;
@@ -132,7 +137,25 @@ function sourceValid(
   db: Db,
   row: Pick<
     GrantRow,
-    'source_event_seq' | 'source_version' | 'source_ref' | 'source_kind' | 'project_key'
+    | 'source_event_seq'
+    | 'source_version'
+    | 'source_ref'
+    | 'source_kind'
+    | 'project_key'
+    | 'scope_kind'
+    | 'scope_id'
+    | 'descendants'
+    | 'operation'
+    | 'target'
+    | 'environment'
+    | 'role'
+    | 'required_outcome'
+    | 'red_lines'
+    | 'delegated_choices'
+    | 'owner_only_choices'
+    | 'max_uses'
+    | 'expires_at'
+    | 'confirmed_at'
   > & { id?: string },
 ): boolean {
   const event = db.sqlite
@@ -190,6 +213,61 @@ function sourceValid(
       { answered_at: string | null; withdrawn_at: string | null } | undefined;
     return row.source_version === 1 && !!source?.answered_at && !source.withdrawn_at;
   }
+  if (row.source_kind === 'owner_step') {
+    if (event.type !== 'owner_step.preapproved' || event.item_id !== row.source_ref) return false;
+    if (row.source_version !== 1 || data.kind !== 'host_install') return false;
+    // Closing ends this authority permanently; a later reopen cannot revive it.
+    if (
+      db.sqlite
+        .prepare(
+          `SELECT 1 FROM events WHERE item_id = ? AND seq > ? AND type = 'item.status_changed'
+           AND CASE WHEN json_valid(data) THEN json_extract(data, '$.status.new') END
+             IN ('done', 'canceled') LIMIT 1`,
+        )
+        .get(row.source_ref, row.source_event_seq)
+    )
+      return false;
+    if (
+      row.scope_kind !== 'item' ||
+      row.scope_id !== row.source_ref ||
+      row.descendants !== '[]' ||
+      row.operation !== 'host_install' ||
+      row.target !== data.target ||
+      row.environment !== OWNER_STEP_HOST_ENVIRONMENT ||
+      row.role !== GRANT_ROLE ||
+      row.required_outcome !== data.text ||
+      row.red_lines !== '[]' ||
+      row.delegated_choices !== '[]' ||
+      row.owner_only_choices !== '[]' ||
+      row.max_uses !== 1 ||
+      !Number.isFinite(Date.parse(row.confirmed_at)) ||
+      row.expires_at !==
+        new Date(Date.parse(row.confirmed_at) + PREAPPROVAL_LIFETIME_MS).toISOString()
+    )
+      return false;
+    const item = db.sqlite.prepare('SELECT * FROM items WHERE id = ?').get(row.source_ref) as
+      ReturnType<typeof requireItem> | undefined;
+    if (
+      !item ||
+      item.project_key !== 'DKT' ||
+      !['ready', 'progress'].includes(item.status) ||
+      !PREAPPROVABLE_HOST_TARGETS.includes(
+        data.target as (typeof PREAPPROVABLE_HOST_TARGETS)[number],
+      ) ||
+      !hostInstallTargets(db, item).includes(data.target as string)
+    )
+      return false;
+    return declaredOwnerSteps(item).some(
+      (step) =>
+        step.kind === 'host_install' &&
+        step.source === 'declared' &&
+        step.target === data.target &&
+        step.text === data.text &&
+        step.declared_at === data.declared_at &&
+        !!step.declared_by &&
+        step.declared_by === data.declared_by,
+    );
+  }
   if (row.source_kind === 'ready') {
     if (
       event.item_id !== row.source_ref ||
@@ -240,6 +318,27 @@ export function applicableGrants(r: ReadContext, itemId: string): OwnerGrant[] {
   return rows
     .filter((row) => row.expires_at > r.now && sourceValid(r.db, row))
     .map((row) => view(r.db, row));
+}
+
+/** One bounded Overview lookup; validate only existing active grants, not every future row. */
+export function ownerStepApprovalStates(
+  db: Db,
+  now: string,
+  itemIds: Set<string>,
+): Map<string, 'approved' | 'used'> {
+  const rows = db.sqlite
+    .prepare(
+      "SELECT * FROM owner_grants WHERE project_key = 'DKT' AND source_kind = 'owner_step' AND status = 'active' AND expires_at > ?",
+    )
+    .all(now) as GrantRow[];
+  return new Map(
+    rows
+      .filter((row) => itemIds.has(row.scope_id ?? '') && sourceValid(db, row))
+      .map((row) => [
+        `${row.scope_id}/${row.target}`,
+        usedCount(db, row.id) >= row.max_uses ? 'used' : 'approved',
+      ]),
+  );
 }
 
 /** Owner-only history projection. It intentionally excludes target, outcome, choices and receipts. */
@@ -413,10 +512,101 @@ export function evaluateGrant(
     };
   }
   const grant = matched[0]!;
+  if (grant.source_kind === 'owner_step') {
+    const index = new BlockIndex(r.db);
+    const syncedPrimaryMerge = r.db.sqlite
+      .prepare(
+        `SELECT 1 FROM github_pr_links l JOIN github_prs p ON p.id = l.pr_id
+         WHERE l.item_id = ? AND l.kind = 'primary' AND p.state = 'merged'
+           AND p.merged_at IS NOT NULL LIMIT 1`,
+      )
+      .get(action.item_id);
+    if (index.state(action.item_id).blocked || !syncedPrimaryMerge) {
+      return { kind: 'owner_choice_required', field: 'prerequisites' };
+    }
+  }
   if (usedCount(r.db, grant.id, excludeUseId) >= grant.max_uses) {
     return { kind: 'owner_choice_required', field: 'use_limit' };
   }
   return { kind: 'covered', grant: view(r.db, grant) };
+}
+
+/** The owner approves only the current declaration; callers cannot supply grant authority. */
+export function preapproveOwnerStep(
+  w: WriteContext,
+  input: {
+    item_id: string;
+    target: (typeof PREAPPROVABLE_HOST_TARGETS)[number];
+    declared_at: string;
+  },
+): OwnerGrant {
+  if (w.actor.kind !== 'owner')
+    throw new ToolError('forbidden', 'Only the owner can preapprove a step.');
+  const item = requireItem(w.db, input.item_id);
+  if (item.project_key !== 'DKT' || !['ready', 'progress'].includes(item.status)) {
+    throw new ToolError('conflict', 'This step is not queued or in progress on Docket.');
+  }
+  const declaration = declaredOwnerSteps(item).find(
+    (step) => step.kind === 'host_install' && step.target === input.target,
+  );
+  if (
+    !declaration ||
+    declaration.source !== 'declared' ||
+    !declaration.declared_at ||
+    !declaration.declared_by ||
+    declaration.declared_at !== input.declared_at ||
+    !hostInstallTargets(w.db, item).includes(input.target)
+  ) {
+    throw new ToolError('conflict', 'The owner-step declaration changed; reload before approving.');
+  }
+  const prior = w.db.sqlite
+    .prepare(
+      "SELECT * FROM owner_grants WHERE source_kind = 'owner_step' AND source_ref = ? AND operation = 'host_install' AND target = ? AND environment = ? AND role = 'agent' AND status = 'active' ORDER BY confirmed_at DESC",
+    )
+    .all(item.id, input.target, OWNER_STEP_HOST_ENVIRONMENT) as GrantRow[];
+  for (const row of prior) {
+    if (row.expires_at > w.now && sourceValid(w.db, row)) return view(w.db, row);
+    const unresolved = w.db.sqlite
+      .prepare(
+        "SELECT 1 FROM owner_grant_uses WHERE grant_id = ? AND status IN ('reserved', 'uncertain') LIMIT 1",
+      )
+      .get(row.id);
+    if (unresolved)
+      throw new ToolError('conflict', 'An earlier use must be reconciled before new approval.');
+    w.update('owner_grants', row.id, { status: 'superseded' });
+  }
+  const source_event_seq = w.event({
+    type: 'owner_step.preapproved',
+    summary: `Owner preapproved ${input.target} host install on ${item.id}`,
+    item_id: item.id,
+    project_key: item.project_key,
+    data: {
+      kind: declaration.kind,
+      target: declaration.target,
+      text: declaration.text,
+      declared_at: declaration.declared_at,
+      declared_by: declaration.declared_by,
+    },
+  });
+  return confirmGrant(w, {
+    project: item.project_key,
+    scope: { kind: 'item', id: item.id },
+    descendants: [],
+    source_event_seq,
+    source_version: 1,
+    source_ref: item.id,
+    source_kind: 'owner_step',
+    operation: 'host_install',
+    target: declaration.target,
+    environment: OWNER_STEP_HOST_ENVIRONMENT,
+    role: GRANT_ROLE,
+    required_outcome: declaration.text,
+    red_lines: [],
+    delegated_choices: [],
+    owner_only_choices: [],
+    max_uses: 1,
+    expires_at: new Date(Date.parse(w.now) + PREAPPROVAL_LIFETIME_MS).toISOString(),
+  });
 }
 
 export function confirmGrant(w: WriteContext, input: ConfirmGrantInput): OwnerGrant {
@@ -450,6 +640,20 @@ export function confirmGrant(w: WriteContext, input: ConfirmGrantInput): OwnerGr
     source_version: input.source_version,
     source_ref: input.source_ref,
     source_kind: input.source_kind,
+    scope_kind: input.scope.kind,
+    scope_id: input.scope.id ?? null,
+    descendants: JSON.stringify(input.descendants),
+    operation: input.operation,
+    target: input.target,
+    environment: input.environment,
+    role: input.role,
+    required_outcome: input.required_outcome,
+    red_lines: JSON.stringify(input.red_lines),
+    delegated_choices: JSON.stringify(input.delegated_choices),
+    owner_only_choices: JSON.stringify(input.owner_only_choices),
+    max_uses: input.max_uses,
+    expires_at: input.expires_at,
+    confirmed_at: w.now,
   };
   if (input.source_kind === 'ready') {
     const ready = requireItem(w.db, input.source_ref);

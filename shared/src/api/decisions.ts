@@ -11,6 +11,7 @@ import { LIMITS } from '../mcp/limits.js';
 import { decisionScopeInputSchema } from '../mcp/review.js';
 import { decisionRecordSchema, ownerGrantSchema } from '../mcp/types.js';
 import { grantProposalFields } from '../mcp/grant-proposal.js';
+import { PREAPPROVABLE_HOST_TARGETS } from './overview.js';
 import {
   expectedVersion,
   input,
@@ -88,7 +89,7 @@ export const grantHistoryRowSchema = z.strictObject({
   status: z.enum(['active', 'superseded', 'withdrawn', 'expired', 'invalid_source']),
   reason: z.enum(['current', 'superseded', 'withdrawn', 'expired', 'source_changed']),
   scope: z.strictObject({ kind: z.enum(['project', 'epic', 'item']), id: objectId.nullable() }),
-  source_kind: z.enum(['decision', 'answer', 'ready', 'instruction']),
+  source_kind: z.enum(['decision', 'answer', 'ready', 'instruction', 'owner_step']),
   source_ref: objectId,
   source_event_seq: z.number().int().positive(),
   source_version: z.number().int().positive(),
@@ -204,6 +205,20 @@ export const decisionsRoutes = {
     params: noInput,
     query: noInput,
     body: confirmGrantBody,
+    response: json(grantResponse),
+    undoable: true,
+  }),
+  'ownerSteps.preapprove': route({
+    method: 'POST',
+    path: '/api/items/:id/owner-steps/preapprove',
+    group: 'decisions',
+    params: input({ id: itemId }),
+    query: noInput,
+    body: input({
+      kind: z.literal('host_install'),
+      target: z.enum(PREAPPROVABLE_HOST_TARGETS),
+      declared_at: z.iso.datetime(),
+    }),
     response: json(grantResponse),
     undoable: true,
   }),

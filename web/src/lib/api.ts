@@ -576,6 +576,7 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'decision.withdrawn': DECISIONS,
   'decision.acknowledged': DECISIONS,
   'grant.confirmed': [...DECISIONS, 'work'],
+  'owner_step.preapproved': ['needsYou', 'item'],
   'grant.reserved': [...DECISIONS, 'work'],
   'grant.reconciled': [...DECISIONS, 'work'],
   'grant.choice_recorded': [...DECISIONS, 'work'],

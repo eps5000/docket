@@ -60,6 +60,12 @@ const workloadCounts = z.object({
 export const OVERVIEW_BUCKET_TICKETS = 6;
 /** One compact disclosure; the full count remains accurate when its rows are capped. */
 export const OWNER_STEPS_AHEAD_LIMIT = 30;
+export const PREAPPROVABLE_HOST_TARGETS = [
+  'tools/docket-sync',
+  'tools/docket-relay',
+  'tools/docket-promote',
+] as const;
+export const OWNER_STEP_HOST_ENVIRONMENT = 'docket-host';
 
 const ownerStepAheadRow = z.object({
   /** Stable across a change from a derived requirement to a declaration. */
@@ -75,6 +81,8 @@ const ownerStepAheadRow = z.object({
   declared_by: z.string().optional(),
   declared_at: z.string().optional(),
   waits_on: z.string(),
+  /** Present only for a source-backed Docket host-install declaration. */
+  preapproval: z.enum(['eligible', 'approved', 'used']).optional(),
 });
 export type OwnerStepAheadRow = z.infer<typeof ownerStepAheadRow>;
 

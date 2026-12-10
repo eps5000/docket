@@ -2,6 +2,7 @@ import type { OverviewResponse } from '@docket/shared';
 import { Link } from 'react-router';
 import { Section } from '../../components/kit';
 import { paths } from '../../lib/paths';
+import { OwnerStepApproval } from './OwnerStepApproval';
 
 type Batch = OverviewResponse['owner_steps_ahead'];
 
@@ -35,6 +36,7 @@ export function OwnerStepsAhead({ batch }: { batch: Batch | undefined }) {
               </Link>
               <div>{row.text}</div>
               <div className="src">Waits for: {row.waits_on}</div>
+              <OwnerStepApproval row={row} />
             </li>
           ))}
         </ol>
