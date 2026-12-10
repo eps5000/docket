@@ -31,6 +31,7 @@ export const TICKET_SUBSTATUSES = [
   'shaped',
   'triage',
   'scope_check',
+  'readiness_check',
   'owner_scope_decision',
   'claimable',
   'waiting_on_dependency',

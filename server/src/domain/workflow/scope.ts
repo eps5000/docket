@@ -6,6 +6,11 @@ import type { ServiceDeps } from '../contracts.js';
 import { applyTransitions, ownerManualStatusMove } from './transitions.js';
 import { onItemClosed } from '../shared-changes.js';
 import { parseQuestionForm } from '../question-form.js';
+import {
+  SCOPE_CONTENT_EVENT_SQL,
+  SCOPE_DESIGN_EVENT_SQL,
+  scopeChangeSeq,
+} from './scope-currency.js';
 
 /** A failed letter/spirit check has one current epic question, never one per retry. */
 export function openScopeQuestion(w: WriteContext, ticketId: string, reasons: ScopeReason[]): void {
@@ -96,12 +101,14 @@ export function openPendingScopeQuestion(w: WriteContext, epicId: string): void 
     .prepare(
       `SELECT s.item_id, s.reasons_json FROM scope_results s
      JOIN items t ON t.id = s.item_id
-     LEFT JOIN workflow_event_summary f ON f.item_id = t.id
      WHERE t.epic_id = ? AND t.status NOT IN ('done', 'canceled') AND s.id = (
        SELECT latest.id FROM scope_results latest WHERE latest.item_id = t.id
        ORDER BY latest.note_event_seq DESC LIMIT 1
      ) AND s.result = 'fail' AND s.owner_choice IS NULL
-       AND s.note_event_seq > coalesce(f.last_shape_change_seq, 0)
+       AND NOT EXISTS (SELECT 1 FROM events e WHERE e.item_id = s.item_id
+         AND e.seq > s.note_event_seq AND ${SCOPE_CONTENT_EVENT_SQL})
+       AND NOT EXISTS (SELECT 1 FROM events e WHERE e.item_id = t.epic_id
+         AND e.seq > s.note_event_seq AND ${SCOPE_DESIGN_EVENT_SQL})
        AND NOT EXISTS (
          SELECT 1 FROM questions q WHERE q.item_id = ? AND q.withdrawn_at IS NOT NULL
            AND CASE WHEN json_valid(q.form)
@@ -237,10 +244,7 @@ export function onScopeAnswer(
       'conflict',
       'The scope result changed. Verify this ticket again before answering.',
     );
-  const shape = w.db.sqlite
-    .prepare('SELECT last_shape_change_seq AS seq FROM workflow_event_summary WHERE item_id = ?')
-    .get(ticketId) as { seq: number | null } | undefined;
-  if (result.note_event_seq <= (shape?.seq ?? 0))
+  if (result.note_event_seq <= scopeChangeSeq(w.db, ticketId, ticket.epic_id))
     throw new ToolError(
       'conflict',
       'The ticket changed after its scope check. Verify it again before answering.',
