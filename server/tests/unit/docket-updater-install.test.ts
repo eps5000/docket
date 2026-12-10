@@ -137,7 +137,7 @@ describe('updater installation with fake service commands', { timeout: TEST_LIMI
 
     const program = readFileSync(join(tool, 'docket-deploy.mjs'), 'utf8');
     const imports = [...program.matchAll(/(?:from\s+|import\()['"]\.\/([^'"]+)['"]/g)].map(
-      (match) => match[1],
+      (match) => match[1]!,
     );
     for (const imported of imports) {
       if (imported.startsWith('lib/')) expect(libFiles).toContain(imported.slice(4));
