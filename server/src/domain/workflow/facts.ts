@@ -376,6 +376,7 @@ export function pageTicketFacts(
     facts.no_undecided_human_review = !!row.no_undecided_review;
     facts.checkpoint_named = !!row.has_hr;
     const packet = latestPackets.get(row.id);
+    facts.open_current_packet = packet?.state === 'open';
     facts.checkpoint_decided =
       !!packet && roundOutcome(packet.state, decisionKinds.get(packet.id) ?? []) === 'approved';
     const since = row.epic_id ? starts.get(row.epic_id) : undefined;
@@ -628,6 +629,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       .prepare('SELECT 1 FROM hr_items WHERE item_id = ? LIMIT 1')
       .get(itemId);
     const currentPacket = latestPacketOf(db, itemId);
+    facts.open_current_packet = currentPacket?.state === 'open';
     facts.checkpoint_decided =
       !!currentPacket &&
       roundOutcome(currentPacket.state, decisionsOf(db, currentPacket.id)) === 'approved';

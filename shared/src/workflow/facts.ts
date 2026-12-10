@@ -57,6 +57,7 @@ export const FACT_NAMES = [
   'no_undecided_human_review',
   'checkpoint_named',
   'checkpoint_decided',
+  'open_current_packet',
   'owner_pin',
   // A stored cancellation and the standalone Ready authority need explicit facts.
   'item_canceled',
@@ -127,6 +128,7 @@ export const BLOCKING_FACT_LABELS: Record<FactName, string> = {
   no_undecided_human_review: 'human review decision',
   checkpoint_named: 'named checkpoint',
   checkpoint_decided: 'checkpoint decision',
+  open_current_packet: 'open current review packet',
   owner_pin: 'owner pin',
   item_canceled: 'canceled item',
   item_done: 'completed item',

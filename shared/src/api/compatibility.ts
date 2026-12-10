@@ -42,6 +42,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-370 adds a read-only estimates trends route. Existing routes and response fields retain their meaning; an old tab does not request the new report.',
   },
+  {
+    version: 1,
+    digest: '9911f59a29817d028afe56ab42157567ba556a674b4084351735072288bc4158',
+    compatible_reason:
+      'DKT-364 adds open_current_packet to the workflow fact vocabulary and routes an open ticket packet to the existing Review checkpoint. Response shapes and existing requests retain their meaning; definition 14 invalidates old state tokens and an old tab receives a full read.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
