@@ -153,6 +153,8 @@ const DIGEST_TOOL_STRUCTURED_MAX = 391;
  * The 12,719 / 17,038 caps and 750 per-tool cap do not rise. */
 
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));
+/** DKT-372: measured catalog text 12,689 -> 12,692 (+3), structured
+ * 17,096 -> 17,100 (+4) after trimming start_run copy; caps unchanged. */
 
 let h: ContractHarness;
 let text: Tool[];
