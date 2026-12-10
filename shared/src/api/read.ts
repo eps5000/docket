@@ -79,6 +79,7 @@ export const bootstrapResponse = jsonResponse({
       github_decision_main_position: z.boolean().optional(),
       /** DKT-366: PR records may carry additions, deletions and queue_events. */
       github_queue_facts: z.boolean().optional(),
+      github_deployments: z.boolean().optional(),
       usage_run_metadata: z.boolean(),
     })
     .optional(),

@@ -80,7 +80,7 @@ describe('Docket default workflow definition', () => {
     expect(DOCKET_DEFAULT.switches.review_env).toBe('merge');
   });
   it('invalidates known tokens when mid-flight readiness routing changes', () => {
-    expect(DOCKET_DEFAULT.version).toBe(14);
+    expect(DOCKET_DEFAULT.version).toBe(15);
   });
 
   it('has plain-language blocker labels for every workflow fact', () => {

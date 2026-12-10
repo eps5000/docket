@@ -73,6 +73,8 @@ const DOCKET_CODES = new Set([
 
 /** Keep the 19403f9 PR shape; its strict nested parser otherwise drops the whole PR. */
 export function forServer(record, source, capabilities) {
+  if (source === 'github' && record?.kind === 'deployment' && !capabilities?.githubDeployments)
+    return null;
   if (source !== 'github' || record?.kind !== 'pr') return record;
   if (
     capabilities.githubCiFields &&
@@ -199,7 +201,9 @@ export function createRunner({ docket, sources, store, log, now = Date.now }) {
         docket: docket.reader(),
       });
       const records = Array.isArray(result?.records)
-        ? result.records.map((record) => forServer(record, source.name, capabilities))
+        ? result.records
+            .map((record) => forServer(record, source.name, capabilities))
+            .filter(Boolean)
         : [];
       const size = batchOf(source);
       const total = source.local === true ? 0 : Math.max(1, Math.ceil(records.length / size));

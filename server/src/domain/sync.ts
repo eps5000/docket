@@ -26,6 +26,7 @@ import {
   resourceCleanupRecord,
   registerCleanupRecord,
   type GithubPrRecord,
+  type GithubDeploymentRecord,
   type GithubQueueRecord,
   type GithubQueueInventoryRecord,
   type GithubRecord,
@@ -59,6 +60,8 @@ import { keysInBranch, suggestedBranch } from './git-naming.js';
 import { applyHostGitRecords } from './host-git.js';
 import { applyHostRecords, hostProjects, hostRepoPath } from './host-worktrees.js';
 import { applyTransitions } from './workflow/transitions.js';
+import { reviewEnvFor } from './workflow/facts.js';
+import { newId } from './ids.js';
 import { constitutionRequest, manifestRequest } from './install-main.js';
 import { activityRequest } from './run-activity.js';
 import { headRequest } from './worktree-check.js';
@@ -905,7 +908,13 @@ const githubHandler: SyncHandler<GithubRecord> = {
   settings(db) {
     return {
       enabled: githubEnabled(db),
-      repos: connectedRepos(db).map((r) => ({ repo: r.repo, projects: r.projects })),
+      repos: connectedRepos(db).map((r) => ({
+        repo: r.repo,
+        projects: r.projects,
+        environments: [...new Set(r.projects.map((p) => reviewEnvFor(db, p)))].filter(
+          (env) => env !== 'merge',
+        ),
+      })),
     };
   },
 
@@ -921,6 +930,12 @@ const githubHandler: SyncHandler<GithubRecord> = {
       const record = parsed.data;
       if (record.kind === 'repo') {
         if (record.key === `repo:${record.repo}`) records.push(record);
+        else dropped += 1;
+        continue;
+      }
+      if (record.kind === 'deployment') {
+        if (record.key === `deployment:${record.repo}#${record.deployment_id}`)
+          records.push(record);
         else dropped += 1;
         continue;
       }
@@ -980,7 +995,8 @@ const githubHandler: SyncHandler<GithubRecord> = {
   ingest(w, records, config) {
     const counts: IngestCounts = { accepted: 0, changed: 0, ignored: 0 };
     const prs = records.filter((r): r is GithubPrRecord => r.kind === 'pr');
-    if (!githubEnabled(w.db)) return { ...counts, ignored: prs.length };
+    const deployments = records.filter((r): r is GithubDeploymentRecord => r.kind === 'deployment');
+    if (!githubEnabled(w.db)) return { ...counts, ignored: prs.length + deployments.length };
     const repos = new Map(connectedRepos(w.db).map((r) => [r.repo.toLowerCase(), r]));
     const index = keyIndex(w.db, [...new Set([...repos.values()].flatMap((r) => r.projects))]);
     const touched = new Set<string>();
@@ -1010,10 +1026,88 @@ const githubHandler: SyncHandler<GithubRecord> = {
         }
       }
     }
+    for (const record of deployments) {
+      const connected = repos.get(record.repo.toLowerCase());
+      const statusAt = Date.parse(record.status_at);
+      if (!connected || !Number.isFinite(statusAt) || statusAt > Date.parse(w.now) + 5 * 60_000) {
+        counts.ignored += 1;
+        continue;
+      }
+      const deployedPr = w.db.sqlite
+        .prepare(
+          `SELECT merged_at, default_branch FROM github_prs WHERE lower(repo) = ?
+           AND lower(merged_sha) = ? AND state = 'merged' AND base_branch = default_branch
+           AND merged_at IS NOT NULL LIMIT 1`,
+        )
+        .get(record.repo.toLowerCase(), record.sha.toLowerCase()) as
+        { merged_at: string; default_branch: string } | undefined;
+      if (
+        !deployedPr ||
+        !Number.isFinite(Date.parse(deployedPr.merged_at)) ||
+        statusAt < Date.parse(deployedPr.merged_at)
+      ) {
+        counts.ignored += 1;
+        continue;
+      }
+      counts.accepted += 1;
+      for (const project of connected.projects) {
+        if (reviewEnvFor(w.db, project) !== record.environment) continue;
+        const candidates = w.db.sqlite
+          .prepare(
+            `SELECT DISTINCT i.id, p.merged_sha, p.merged_at FROM items i
+             JOIN github_pr_links l ON l.item_id = i.id AND l.kind = 'primary'
+             JOIN github_prs p ON p.id = l.pr_id
+             WHERE i.project_key = ? AND i.status NOT IN ('canceled')
+               AND i.type IN ('Implementation', 'Bug')
+               AND p.state = 'merged' AND lower(p.repo) = ?
+               AND p.base_branch = p.default_branch AND p.default_branch = ?
+               AND p.merged_sha IS NOT NULL AND p.merged_at IS NOT NULL
+               AND p.id = (SELECT latest.id FROM github_pr_links recent
+                 JOIN github_prs latest ON latest.id = recent.pr_id
+                 WHERE recent.item_id = i.id AND recent.kind = 'primary'
+                 ORDER BY latest.remote_updated_at DESC, latest.number DESC LIMIT 1)`,
+          )
+          .all(project, record.repo.toLowerCase(), deployedPr.default_branch) as {
+          id: string;
+          merged_sha: string;
+          merged_at: string;
+        }[];
+        for (const ticket of candidates) {
+          const ticketAt = Date.parse(ticket.merged_at);
+          if (
+            !Number.isFinite(ticketAt) ||
+            !(
+              ticket.merged_sha.toLowerCase() === record.sha.toLowerCase() ||
+              ticketAt < Date.parse(deployedPr.merged_at)
+            )
+          )
+            continue;
+          const already = w.db.sqlite
+            .prepare(
+              `SELECT 1 FROM artifacts WHERE item_id = ? AND kind = 'deploy'
+               AND provenance = 'observed' AND label = ? AND state = 'success' LIMIT 1`,
+            )
+            .get(ticket.id, record.environment);
+          if (already) continue;
+          w.insert('artifacts', {
+            id: newId('art', Date.parse(w.now)),
+            item_id: ticket.id,
+            kind: 'deploy',
+            label: record.environment,
+            url: `https://api.github.com/repos/${connected.repo}/deployments/${record.deployment_id}/statuses`,
+            state: 'success',
+            provenance: 'observed',
+            run_id: null,
+          });
+          touched.add(ticket.id);
+          counts.changed += 1;
+        }
+      }
+    }
     if (counts.changed > 0) {
       const seq = w.event({
         type: 'sync.ingested',
-        summary: `GitHub sync: ${counts.changed} pull request${counts.changed === 1 ? '' : 's'} changed`,
+        summary: `GitHub sync: ${counts.changed} record${counts.changed === 1 ? '' : 's'} changed`,
         data: { source: 'github', changed: counts.changed, ignored: counts.ignored },
         // Too many to name: no objects, so open screens refresh every ticket's panel.
         objects:
