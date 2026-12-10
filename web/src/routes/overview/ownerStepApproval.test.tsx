@@ -50,6 +50,7 @@ it('shows the plain narrow grant summary and approves with one click while detai
 
   await userEvent.click(screen.getByRole('button', { name: 'Approve once' }));
   await waitFor(() => expect(screen.getByText('Preapproved')).toBeTruthy());
+  expect(document.activeElement).toBe(screen.getByText('Preapproved'));
   expect(bodies).toEqual([
     {
       kind: 'host_install',

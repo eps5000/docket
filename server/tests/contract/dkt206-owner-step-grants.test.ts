@@ -75,6 +75,44 @@ async function reserve(id: string, run_id: string, action_key: string, extra = {
   });
 }
 
+function syncMergedPrimary(id: string) {
+  const at = h.server.clock.now().toISOString();
+  const sql = h.server.runtime.db.sqlite;
+  const pr = `eps5000/docket#${id}`;
+  sql
+    .prepare(
+      `INSERT INTO github_prs
+     (id, repo, number, title, head_branch, state, draft, ci, opened_at,
+      remote_updated_at, merged_at, created_at, updated_at)
+     VALUES (?, 'eps5000/docket', 9999, 'Reviewed helper', 'test/helper', 'merged', 0,
+      'passed', ?, ?, ?, ?, ?)`,
+    )
+    .run(pr, at, at, at, at, at);
+  sql
+    .prepare(
+      `INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at)
+     VALUES (?, ?, ?, 'primary', ?, ?)`,
+    )
+    .run(`link-${id}`, pr, id, at, at);
+}
+
+function recordStatusChange(id: string, from: string, to: 'done' | 'progress') {
+  const sql = h.server.runtime.db.sqlite;
+  sql.prepare('UPDATE items SET status = ? WHERE id = ?').run(to, id);
+  sql
+    .prepare(
+      `INSERT INTO events (at, actor_kind, project_key, item_id, type, summary, data, mutation_id)
+     VALUES (?, 'owner', 'DKT', ?, 'item.status_changed', ?, ?, ?)`,
+    )
+    .run(
+      h.server.clock.now().toISOString(),
+      id,
+      `${from} to ${to}`,
+      JSON.stringify({ status: { old: from, new: to } }),
+      `status-${id}-${to}`,
+    );
+}
+
 describe('DKT-352 upcoming owner-step grants', () => {
   it('binds one server-derived use to the declaration and permits reservation only after merge', async () => {
     const { id, declared_at } = await ticket();
@@ -131,6 +169,8 @@ describe('DKT-352 upcoming owner-step grants', () => {
         run_id,
       }),
     );
+    expectToolError(await reserve(id, run_id, 'artifact-only'), 'forbidden');
+    syncMergedPrimary(id);
     expectOk(await reserve(id, run_id, 'install-once'));
     expectToolError(await reserve(id, run_id, 'install-twice'), 'forbidden');
     for (const change of [
@@ -187,7 +227,7 @@ describe('DKT-352 upcoming owner-step grants', () => {
     expect((await preapprove(gameflow.id, gameflow.declared_at)).status).toBe(409);
   });
 
-  it('voids authority on changed declaration, item closure, withdrawal and expiry', async () => {
+  it('voids authority on changed declaration and permanently after closure and reopen', async () => {
     const { id, declared_at } = await ticket();
     const grant = (await (await preapprove(id, declared_at)).json()) as {
       grant: { id: string; version: number };
@@ -204,6 +244,7 @@ describe('DKT-352 upcoming owner-step grants', () => {
         run_id,
       }),
     );
+    syncMergedPrimary(id);
     const original = h.server.runtime.db.sqlite
       .prepare('SELECT owner_steps FROM items WHERE id = ?')
       .get(id) as { owner_steps: string };
@@ -223,11 +264,20 @@ describe('DKT-352 upcoming owner-step grants', () => {
     h.server.runtime.db.sqlite
       .prepare('UPDATE items SET owner_steps = ? WHERE id = ?')
       .run(original.owner_steps, id);
-    h.server.runtime.db.sqlite.prepare('UPDATE items SET status = ? WHERE id = ?').run('done', id);
+    recordStatusChange(id, 'progress', 'done');
     expectToolError(await reserve(id, run_id, 'closed'), 'conflict');
-    h.server.runtime.db.sqlite
-      .prepare('UPDATE items SET status = ? WHERE id = ?')
-      .run('progress', id);
+    recordStatusChange(id, 'done', 'progress');
+    expectToolError(await reserve(id, run_id, 'reopened'), 'conflict');
+  });
+
+  it('voids authority on withdrawal and expiry', async () => {
+    const { id, declared_at } = await ticket();
+    const grant = (await (await preapprove(id, declared_at)).json()) as {
+      grant: { id: string; version: number };
+    };
+    const run_id = expectOk(await h.call('claim_lead', { id, agent_label: 'host-implementer' }))
+      .structured.run_id as string;
+    syncMergedPrimary(id);
     const withdrawn = await h.server.request(`/api/grants/${grant.grant.id}/withdraw`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -260,6 +310,7 @@ describe('DKT-352 upcoming owner-step grants', () => {
         run_id,
       }),
     );
+    syncMergedPrimary(id);
     const db = h.server.runtime.db.sqlite;
     const original = db.prepare('SELECT * FROM owner_grants WHERE id = ?').get(grant.id) as Record<
       string,
