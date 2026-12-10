@@ -153,6 +153,10 @@ test.describe('axe on every route, both themes (T142)', () => {
       }
       await page.goto(r.path);
       await expect(await r.ready(page)).toBeVisible();
+      // DKT-371: axe sees the ticket's Actual row (Dates and effort) in both themes.
+      if (r.name === 'Ticket: Details') {
+        await expect(page.getByText('Actual', { exact: true })).toBeVisible();
+      }
       if (r.name === 'Settings: shared parts') {
         await expect(
           page.getByText(/A Planning ticket’s declaration is on its own ticket page/),
