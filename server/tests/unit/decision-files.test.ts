@@ -51,6 +51,7 @@ describe('decision files (DKT-357)', () => {
     }
     const history = readFileSync(join(decisions, 'history.md'), 'utf8').replace(/\r\n/g, '\n');
     expect(history).toContain('| T88 **(bug, DKT-232)** |');
+    expect(history).toContain('| T94 **(bug, DKT-355)** |');
     expect(
       createHash('sha256').update(history).digest('hex'),
       'history.md is frozen; move the row to docs/decisions/DKT-<n>.md',
