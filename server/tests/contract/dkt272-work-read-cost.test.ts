@@ -192,8 +192,24 @@ beforeAll(async () => {
   const acceptance = sql.prepare(
     "INSERT INTO acceptance_criteria (id, item_id, position, text, created_at, updated_at) VALUES (?, ?, 0, 'Prove the work', ?, ?)",
   );
+  const insertClosedEpic = sql.prepare(
+    `INSERT INTO items (id, project_key, type, title, description_md, outcome_md,
+      status, priority, imported, version, created_at, updated_at)
+     VALUES (?, 'STR', 'Epic', 'Closed read-cost parent', '', 'Released',
+      'done', 2, 0, 1, ?, ?)`,
+  );
+  const insertCanceledChild = sql.prepare(
+    `INSERT INTO items (id, project_key, type, title, description_md, outcome_md,
+      status, priority, imported, version, epic_id, created_at, updated_at)
+     VALUES (?, 'STR', 'Bug', 'Canceled release child', '', 'Closed with epic',
+      'canceled', 2, 0, 1, ?, ?, ?)`,
+  );
   sql.transaction(() => {
     for (let n = 0; n < 60; n++) insertEpic.run(`STR-${2000 + n}`, now, now);
+    for (let n = 0; n < 50; n++) {
+      insertClosedEpic.run(`STR-${3000 + n}`, now, now);
+      insertCanceledChild.run(`STR-${4000 + n}`, `STR-${3000 + n}`, now, now);
+    }
     sql
       .prepare(
         "UPDATE items SET priority = 1, updated_at = '2000-01-01T00:00:00.000Z' WHERE id IN ('STR-2000', 'STR-2001')",
@@ -375,14 +391,13 @@ describe('DKT-272 Work projection budget', () => {
       );
       expect(work.items).toHaveLength(500);
       expect(spy.mock.calls.length).toBeGreaterThan(0);
-      // DKT-350: keep DKT-272's 30-statement cap for the 60 visible tickets.
-      // Work now also projects release-boundary Epic states through the full
-      // definition evaluator. Each selected Epic costs at most 40 statements;
-      // the additive cap is explicit because skipping a disagreeing Epic or
-      // copying release rules into Work would hide a required owner step.
-      const projectedEpics = spy.mock.calls[0]![1].length - 60;
-      expect(projectedEpics).toBeGreaterThanOrEqual(0);
-      expect(statements).toBeLessThanOrEqual(30 + 40 * projectedEpics);
+      // DKT-350: fixed 230 = original 30 for 60 ticket states + at most five
+      // active release-boundary Epics at 40 statements each. Fifty closed
+      // Epics with canceled children exercise the same cheap fact gate, but
+      // must not make Work's read cost grow with historical completed work.
+      expect(work.epics.filter((epic) => epic.status === 'done').length).toBeGreaterThanOrEqual(50);
+      expect(spy.mock.calls[0]![1].length).toBeLessThanOrEqual(65);
+      expect(statements).toBeLessThanOrEqual(230);
       expect(plans.filter((detail) => /\bSCAN (?:items|events)\b/i.test(detail))).toEqual([]);
       expect(plans.some((detail) => detail.includes('artifacts_reported_pr'))).toBe(true);
     } finally {

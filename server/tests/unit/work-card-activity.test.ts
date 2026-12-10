@@ -363,6 +363,15 @@ describe('the state matrix on Work, Map and item detail', () => {
     expect(pendingSteps.map((step) => [step.substatus, guarantees(step.when)])).toEqual(
       pendingSteps.map((step) => [step.substatus, true]),
     );
+    for (const substatus of ['postmortem_pending', 'owner_review', 'building', 'approved']) {
+      const floor = DOCKET_DEFAULT.epic.find((step) => step.substatus === substatus);
+      expect(floor, `${substatus} floor exists`).toBeDefined();
+      expect(hasPending(floor!.next_action), `${substatus} floor has no pending step`).toBe(false);
+    }
+    expect(
+      hasPending(DOCKET_DEFAULT.epic.at(-1)!.next_action),
+      'fallback has no pending step',
+    ).toBe(false);
   });
 
   it('an epic with no lead of its own has no reading; its tickets speak for it (LOW 5)', () => {
