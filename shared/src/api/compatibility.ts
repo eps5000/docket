@@ -48,6 +48,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-364 adds open_current_packet to the workflow fact vocabulary and routes an open ticket packet to the existing Review checkpoint. Response shapes and existing requests retain their meaning; definition 14 invalidates old state tokens and an old tab receives a full read.',
   },
+  {
+    version: 1,
+    digest: '98dda5e3bc4d73621270ed681ec2f4e4637858cd07eb86e6e4c28f5b0a975a07',
+    compatible_reason:
+      'DKT-373 adds a host GitHub deployment record and optional github_deployments bootstrap capability. Older collectors omit it; new collectors omit it for older servers. Existing route shapes retain their meaning, and definition 15 invalidates old workflow tokens.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

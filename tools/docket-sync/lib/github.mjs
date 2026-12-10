@@ -779,7 +779,8 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
     // the first identity calls, but leave half the available calls for merged
     // PRs so neither class can starve the other on a busy repository.
     const reserveJobs = gh.workflowJobs ? MAX_JOB_READS : 0;
-    const identityCalls = Math.max(0, MAX_REQUESTS - used - reserveJobs);
+    const deploymentReserve = settings.repos.some((r) => r.environments?.length) ? 2 : 0;
+    const identityCalls = Math.max(0, MAX_REQUESTS - used - reserveJobs - deploymentReserve);
     const openQuota = merged.length ? Math.max(1, Math.floor(identityCalls / 2)) : open.length;
     const ordered = [
       ...rotate(open, openOffset).slice(0, openQuota),
@@ -938,6 +939,59 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
         : 0;
     next.next_merged_ci_offset = merged.length
       ? (mergedOffset + advance(mergedExamined, merged.length, mergedJobPrs)) % merged.length
+      : 0;
+  }
+  // A successful environment status is the deploy receipt; a PR check or red
+  // resulting-main run is never treated as one. Rotate named environments under
+  // the same fixed request budget used by the PR collector.
+  if (gh.deployments && gh.deploymentStatuses) {
+    const targets = settings.repos.flatMap((r) =>
+      (r.environments ?? [])
+        .filter((env) => env && env !== 'merge')
+        .map((environment) => ({
+          repo: r.repo,
+          environment,
+        })),
+    );
+    const offset = targets.length ? (state?.next_deploy_offset ?? 0) % targets.length : 0;
+    let examined = 0;
+    for (const target of [...targets.slice(offset), ...targets.slice(0, offset)]) {
+      if (spent() || MAX_REQUESTS - used < 2) break;
+      examined += 1;
+      used += 1;
+      const deployments = await gh.deployments(target.repo, target.environment, signal);
+      if (!Array.isArray(deployments) || deployments.length > 10) continue;
+      for (const deployment of deployments.slice(0, 3)) {
+        if (
+          spent() ||
+          !Number.isSafeInteger(deployment?.id) ||
+          deployment.id < 1 ||
+          !/^[0-9a-f]{40}$/i.test(deployment?.sha ?? '') ||
+          deployment.environment !== target.environment
+        )
+          break;
+        used += 1;
+        const statuses = await gh.deploymentStatuses(target.repo, deployment.id, signal);
+        if (!Array.isArray(statuses) || statuses.length > 10) break;
+        const latest = statuses
+          .filter((status) => Number.isFinite(Date.parse(status?.created_at ?? '')))
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+        if (latest?.state !== 'success' || !Number.isFinite(Date.parse(latest.created_at ?? '')))
+          continue;
+        records.set(`deployment:${target.repo}#${deployment.id}`, {
+          key: `deployment:${target.repo}#${deployment.id}`,
+          kind: 'deployment',
+          repo: target.repo,
+          environment: target.environment,
+          deployment_id: deployment.id,
+          sha: deployment.sha.toLowerCase(),
+          status_at: latest.created_at,
+        });
+        break;
+      }
+    }
+    next.next_deploy_offset = targets.length
+      ? (offset + Math.max(1, examined)) % targets.length
       : 0;
   }
   if (paused) {
