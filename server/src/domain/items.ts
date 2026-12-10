@@ -192,7 +192,7 @@ const joinWords = (words: string[]) =>
 export function createItemsService(deps: ServiceDeps): ItemsService {
   // Only the item-page owner PATCH may attach the DKT-331 status-only Undo
   // marker. The same write context can contain engine status events.
-  const ownerBugDonePatch = new WeakSet<WriteContext>();
+  const ownerItemPageDonePatch = new WeakSet<WriteContext>();
   const windows = () => windowsOf(deps.config);
   const summary = (w: { db: WriteContext['db']; now: string }, id: string): ItemSummary =>
     summaryOf({ db: w.db, windows: windows(), now: w.now }, id);
@@ -935,17 +935,17 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       const before = requireItem(w.db, input.id);
       if (before.version !== input.expected_version) staleEdit(w, before, input);
       if (input.status === 'done') {
-        if (before.type !== 'Bug')
+        if (before.type !== 'Bug' && before.type !== 'Epic')
           throw new ToolError(
             'validation',
-            'Only a Bug can close through the item-page status move.',
+            'Only a Bug or Epic can close through the item-page status move.',
           );
         const extra = Object.keys(input).filter(
           (key) => !['id', 'expected_version', 'status', 'override_reason'].includes(key),
         );
         if (extra.length)
-          throw new ToolError('validation', 'Close the Bug separately from other item edits.');
-        ownerBugDonePatch.add(w);
+          throw new ToolError('validation', 'Close the item separately from other edits.');
+        ownerItemPageDonePatch.add(w);
         try {
           deps.services().items.setStatus(w, {
             id: before.id,
@@ -954,7 +954,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
             override_reason: input.override_reason,
           });
         } finally {
-          ownerBugDonePatch.delete(w);
+          ownerItemPageDonePatch.delete(w);
         }
         return itemText(w, before.id);
       }
@@ -1233,22 +1233,33 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       const item = w.checkVersion('items', input.id, input.expected_version) as unknown as ItemRow;
       requireItem(w.db, input.id);
       assertCallerRun(w.db, w.actor, w.now);
+      if (input.override_reason !== undefined && !input.override_reason.trim())
+        throw new ToolError('validation', 'Give a reason for the override.');
+      if (input.override_reason && w.actor.kind === 'agent')
+        throw new ToolError('forbidden', 'Only the owner may use override_reason.');
       if (item.type === 'Epic' && input.status === 'done') {
         if (engineWrites(deps.config, 'release') && !releaseTicketOf(w.db, item.id))
-          assertDefinitionReleaseClear(w.db, deps.config, item, w.now, 'done');
+          assertDefinitionReleaseClear(
+            w.db,
+            deps.config,
+            item,
+            w.now,
+            'done',
+            w.actor.kind === 'agent' || (!!input.override_reason && w.actor.kind === 'owner'),
+          );
         else {
           assertEpicTriaged(w.db, item);
           assertReleaseClear(w.db, deps.config, item, 'done');
+          if (!input.override_reason && !releaseTicketOf(w.db, item.id))
+            assertDefinitionReleaseClear(w.db, deps.config, item, w.now, 'done');
         }
       }
       assertEngineOwnedStatusMove(w, item.id, input.status, deps.config);
       const from = item.status;
       const to = input.status;
       const agent = w.actor.kind === 'agent';
-      if (input.override_reason && agent)
-        throw new ToolError('forbidden', 'Only the owner may override the Bug regression gate.');
       if (input.override_reason && to !== 'ready' && to !== 'done')
-        throw new ToolError('validation', 'A Bug regression override goes with Ready or Done.');
+        throw new ToolError('validation', 'An override goes with Ready or Done.');
       if (!ALLOWED_MOVES[from].includes(to)) refuse(item.id, from, to);
       // Onboarding never makes anything Ready (decision 31; US15 scenario 3).
       if (to === 'ready' && activeSessionOf(w.db, w.actor, item.project_key)) {
@@ -1503,7 +1514,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
             )
           : [manualStatusMove(w, item.id, to, set)];
       const ownerBugDoneUndo =
-        ownerBugDonePatch.has(w) && item.type === 'Bug' && to === 'done' && !agent;
+        ownerItemPageDonePatch.has(w) && item.type === 'Bug' && to === 'done' && !agent;
+      const ownerEpicDoneUndo =
+        ownerItemPageDonePatch.has(w) && item.type === 'Epic' && to === 'done' && !agent;
       w.event({
         type: 'item.status_changed',
         summary: `${who} moved ${item.id} from ${from} to ${to}${input.reason ? `: ${input.reason}` : ''}`,
@@ -1512,16 +1525,20 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         data: {
           status: { old: from, new: to },
           ...(input.reason ? { reason: input.reason } : {}),
+          ...(item.type === 'Epic' && to === 'done' && input.override_reason
+            ? { override_reason: input.override_reason }
+            : {}),
           // Decision 36: what the close reported, for the radar and the record.
           ...(to === 'done' && input.branch ? { branch: input.branch } : {}),
           ...(to === 'done' && input.changed_files
             ? { changed_files: input.changed_files.length }
             : {}),
           ...(ownerBugDoneUndo ? { owner_bug_done_undo: true } : {}),
+          ...(ownerEpicDoneUndo ? { owner_epic_done_undo: true } : {}),
         },
-        // DKT-331: only the owner Bug Done move offers status-only Undo. The
+        // DKT-331/DKT-360: owner item-page Done offers status-only Undo. The
         // inverse contains the previous stored status and exact pin fields.
-        ...(ownerBugDoneUndo ? { inverse: statusInverse } : {}),
+        ...(ownerBugDoneUndo || ownerEpicDoneUndo ? { inverse: statusInverse } : {}),
       });
       // B41: the close's branch joins the item's reported branches.
       if (to === 'done') addReportedBranch(w, item.id, input.branch);
