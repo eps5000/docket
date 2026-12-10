@@ -110,6 +110,32 @@ const result = (body: unknown, headers: Record<string, string> = {}) =>
   });
 
 describe('DKT-262 promotion', () => {
+  it('refuses ambiguous legacy short-SHA approval without an acceptance event or promotion', async () => {
+    const { epic, reviewId } = await fixture();
+    sql().prepare("UPDATE packets SET built_from_commit = 'aaaaaaa' WHERE item_id = ?").run(epic);
+    sql()
+      .prepare(
+        "INSERT INTO commits (id,item_id,sha,reported_by,reported_at,created_at,updated_at) VALUES ('c_ambiguous_before', ?, ?, 'test', '2026-12-10', '2026-12-10', '2026-12-10')",
+      )
+      .run(epic, 'aaaaaaa' + 'b'.repeat(33));
+    const response = await ownerPost(`/api/review/${epic}/decisions`, {
+      round: 1,
+      verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+    });
+    expect(response.status).toBe(400);
+    expect(JSON.stringify(await response.json())).toMatch(/full|ambiguous/i);
+    expect(acceptedEvent(epic)).toHaveLength(0);
+    expect(
+      sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE epic_id = ?').get(epic),
+    ).toEqual({ n: 0 });
+    expect(
+      sql()
+        .prepare(
+          'SELECT count(*) AS n FROM review_decisions d JOIN packets p ON p.id = d.packet_id WHERE p.item_id = ?',
+        )
+        .get(epic),
+    ).toEqual({ n: 0 });
+  });
   it('requires a full SHA before a code-release epic packet can reach owner acceptance', async () => {
     const { epic, runId } = await fixture(true);
     const short = await h.call('submit_packet', {
@@ -146,27 +172,20 @@ describe('DKT-262 promotion', () => {
         "INSERT INTO commits (id,item_id,sha,reported_by,reported_at,created_at,updated_at) VALUES ('c_ambiguous', ?, ?, 'test', '2026-12-10', '2026-12-10', '2026-12-10')",
       )
       .run(epic, 'aaaaaaa' + 'b'.repeat(33));
-    expect((await read()).accepted_commit).toBeNull();
+    expect((await read()).accepted_commit).toBe('a'.repeat(40));
   });
-  it('returns null accepted_commit for a commitless accepted packet', async () => {
+  it('refuses approval of a commitless code-release packet before promotion', async () => {
     const { epic, reviewId } = await fixture();
     sql().prepare('UPDATE packets SET built_from_commit = NULL WHERE item_id = ?').run(epic);
+    const response = await ownerPost(`/api/review/${epic}/decisions`, {
+      round: 1,
+      verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+    });
+    expect(response.status).toBe(400);
+    expect(acceptedEvent(epic)).toHaveLength(0);
     expect(
-      (
-        await ownerPost(`/api/review/${epic}/decisions`, {
-          round: 1,
-          verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
-        })
-      ).status,
-    ).toBe(200);
-    const config = await h.server.app.request(
-      `${ORIGIN}/agent/promote-config?epic=${encodeURIComponent(epic)}&event_cursor=${acceptedEvent(epic)[0]!.seq}`,
-      { headers: { 'x-docket-host-capability': CAPABILITY } },
-    );
-    expect(config.status).toBe(200);
-    expect(
-      ((await config.json()) as { accepted_commit: string | null }).accepted_commit,
-    ).toBeNull();
+      sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE epic_id = ?').get(epic),
+    ).toEqual({ n: 0 });
   });
   it('lets the epic producer write the pending postmortem, then locks released agent edits', async () => {
     const { epic, ticket, reviewId, runId } = await fixture();

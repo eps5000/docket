@@ -677,6 +677,8 @@ The format for each tool below:
 - **Damaged lifecycle marker:** retention and new cutover fail closed. Change reads recover the largest pruning watermark and cutover sequence from retained audit maintenance events once per process. Cursors at or below that watermark still return `cursor_gap`; later cursors continue normally over retained events. If no committed maintenance event exists, no pruning is proven and the feed remains readable. A no-marker read caches cutover presence per database handle to avoid repeated historical scans; a marker created or observed by that handle invalidates the cached absence.
 - **`docket-wait`** (`.sh` and `.ps1`, BUILD_SPEC §5.17): `--cursor N --project KEY --item ID --types a,b --timeout SECONDS --url URL`. It blocks, retries through a Docket restart, prints the text above, and exits 0 (changed), 2 (timed out) or 1 (error).
 
+For a built-in code-release Epic, an all-approved owner review refuses a packet whose commit is absent or cannot resolve to exactly one full SHA. The transaction writes no decision, `epic.release_accepted` event or promotion row and asks for a fresh full-SHA packet. A valid legacy short SHA is resolved at approval and included in the acceptance event, so later commit reports cannot change `accepted_commit` for that approval.
+
 #### `get_digest`
 **Description:** "Project digest. known or cursor returns changes."
 - **Input:** `project`, `cursor?`, `known?`, plus `run_id?`.
