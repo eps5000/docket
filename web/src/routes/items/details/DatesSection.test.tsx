@@ -142,7 +142,8 @@ describe('Dates and effort actual line (DKT-367)', () => {
     );
     expect(
       screen.getByText(
-        'wait 0.5 h · build 0.7 h (on) · review unknown (queue facts unavailable) · land unknown (queue facts unavailable)',
+        // A known count keeps its reason; a count unknown for the phase's own reason isn't repeated.
+        'wait 0.5 h · build 0.7 h (on) · review unknown (queue facts unavailable; 3 rounds counted to merge: queue facts unavailable) · land unknown (queue facts unavailable)',
       ),
     ).toBeTruthy();
     expect(
@@ -173,7 +174,10 @@ describe('Dates and effort actual line (DKT-367)', () => {
     expect(
       screen.getByText('wait 0.5 h · build 0.7 h (on) · review 1.3 h (running, 1 round)'),
     ).toBeTruthy();
-    expect(screen.getByText('total 2 h (running) · $14.48')).toBeTruthy();
+    // A count still unknown before Done names why, never zero and never hidden.
+    expect(
+      screen.getByText('total 2 h (running) · lines unknown (not merged yet) · $14.48'),
+    ).toBeTruthy();
     expect(
       screen.getByText(
         'Parked 0 h · declared waits 0.3 h · Bigger than intended (over twice the estimate)',
@@ -198,6 +202,55 @@ describe('Dates and effort actual line (DKT-367)', () => {
     for (const k of Object.keys(none.phases) as (keyof TicketActuals['phases'])[])
       none.phases[k] = idle;
     renderActuals(none);
+    expect(screen.queryByText('Actual')).toBeNull();
+  });
+
+  it('shows each band: under, on and over', () => {
+    renderActuals(
+      actuals({
+        phases: {
+          ...actuals().phases,
+          build: done(T, T, 0.3, 'under'),
+          review: done(T, T, 0.6, 'on'),
+          land: done(T, T, 2, 'over'),
+          total: done(T, T, 3.6, 'over'),
+        },
+      }),
+    );
+    expect(
+      screen.getByText(
+        'wait 0.5 h · build 0.3 h (under) · review 0.6 h (on, 2 rounds) · land 2 h (over, 0 dequeues)',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(/^release 0\.2 h · total 3\.6 h \(over\) · /)).toBeTruthy();
+  });
+
+  it('names unknown counts with their own reasons, even beside a known phase', () => {
+    renderActuals(
+      actuals({
+        review_rounds: { value: null, reason: 'no push reports or CI attempts' },
+        dequeues: { value: null, reason: 'queue facts unavailable' },
+      }),
+    );
+    expect(
+      screen.getByText(
+        'wait 0.5 h · build 0.7 h (on) · review 0.6 h (on, rounds unknown: no push reports or CI attempts) · land 0.3 h (on, dequeues unknown: queue facts unavailable)',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('shows rounds counted from CI heads with that reason', () => {
+    renderActuals(
+      actuals({ review_rounds: { value: 2, reason: 'from CI heads: no push reports' } }),
+    );
+    expect(
+      screen.getByText(/review 0\.6 h \(on, 2 rounds from CI heads: no push reports\)/),
+    ).toBeTruthy();
+  });
+
+  it('shows no Actual row when an older server sends no actuals', () => {
+    renderActuals(undefined);
+    expect(screen.getByText('Effort')).toBeTruthy();
     expect(screen.queryByText('Actual')).toBeNull();
   });
 });

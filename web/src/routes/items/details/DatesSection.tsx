@@ -1,6 +1,7 @@
 import {
   ACTUAL_PHASES,
   estimateParts,
+  type ActualCount,
   type ItemDetailResponse,
   type PhaseActual,
   type TicketActuals,
@@ -83,15 +84,25 @@ function formatActualHours(hours: number): string {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+/** A count beside its phase: "2 rounds", "3 rounds counted to merge: …", "rounds unknown: …". */
+function countText(c: ActualCount, word: string, phaseReason: string | null): string | null {
+  if (c.value !== null) return `${plural(c.value, word)}${c.reason ? ` ${c.reason}` : ''}`;
+  // The phase already names the same missing source.
+  return c.reason && c.reason !== phaseReason ? `${word}s unknown: ${c.reason}` : null;
+}
+
 /** One phase: "build 0.7 h (on)", "review 1.2 h (running)", "land unknown (queue facts unavailable)". */
-function phaseText(name: string, p: PhaseActual, extra: string[] = []): string | null {
+function phaseText(name: string, p: PhaseActual, extra: (string | null)[] = []): string | null {
   if (p.state === 'not_started') return null;
-  if (p.state === 'unknown') return `${name} unknown (${p.reason ?? 'no source'})`;
-  if (p.state === 'skipped') return `${name} skipped (${p.reason ?? 'not applicable'})`;
+  const more = extra.filter((x): x is string => !!x);
+  if (p.state === 'unknown' || p.state === 'skipped') {
+    const why = p.reason ?? (p.state === 'unknown' ? 'no source' : 'not applicable');
+    return `${name} ${p.state} (${[why, ...more].join('; ')})`;
+  }
   const notes = [
     p.state === 'running' ? 'running' : null,
     p.band && p.band !== 'not_estimated' ? p.band : null,
-    ...extra,
+    ...more,
     p.state === 'done' && p.reason ? p.reason : null,
   ].filter(Boolean);
   return `${name} ${formatActualHours(p.hours ?? 0)}${notes.length ? ` (${notes.join(', ')})` : ''}`;
@@ -106,13 +117,12 @@ const BIGGER: Record<TicketActuals['bigger_than_intended']['reasons'][number], s
 export function actualLines(a: TicketActuals): string[] | null {
   const { phases } = a;
   if (ACTUAL_PHASES.every((k) => phases[k].state === 'not_started')) return null;
-  const rounds = a.review_rounds.value;
-  const dequeues = a.dequeues.value;
+  // Counts go with their phase whatever its state, each with its own reason (FR-013).
   const first = [
     phaseText('wait', phases.wait),
     phaseText('build', phases.build),
-    phaseText('review', phases.review, rounds === null ? [] : [plural(rounds, 'round')]),
-    phaseText('land', phases.land, dequeues === null ? [] : [plural(dequeues, 'dequeue')]),
+    phaseText('review', phases.review, [countText(a.review_rounds, 'round', phases.review.reason)]),
+    phaseText('land', phases.land, [countText(a.dequeues, 'dequeue', phases.land.reason)]),
   ].filter((x): x is string => !!x);
   const notEstimated = phases.total.band === 'not_estimated';
   const second = [
@@ -120,9 +130,7 @@ export function actualLines(a: TicketActuals): string[] | null {
     phaseText('total', phases.total, notEstimated ? ['not estimated'] : []),
     a.changed_lines.value !== null
       ? `${a.changed_lines.value.toLocaleString('en-US')} lines`
-      : a.ended
-        ? `lines unknown (${a.changed_lines.reason})`
-        : null,
+      : `lines unknown (${a.changed_lines.reason ?? 'no source'})`,
     a.cost.usd !== null ? `$${a.cost.usd.toFixed(2)}` : `cost unknown (${a.cost.reason})`,
   ].filter((x): x is string => !!x);
   const third = [
