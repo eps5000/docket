@@ -68,7 +68,7 @@ test('the Epics strip hides done epics until Show N done, and keeps the filtered
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await toggle.click();
   await expect(epics.getByRole('heading', { name: 'Epics · 10' })).toBeVisible();
-  await expect(done).toContainText('10/10 done · Done');
+  await expect(done.locator('[data-epic-line="progress"]')).toContainText('10/10 · Done');
   const hide = epics.getByRole('button', { name: 'Hide done' });
   await expect(hide).toHaveAttribute('aria-expanded', 'true');
   // expectAxeClean scans in both themes.

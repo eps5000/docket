@@ -268,8 +268,8 @@ test.describe('Onboarding (US15)', () => {
     await expect(page).toHaveURL(/\/work\?.*onboarding=onb_.*onboarding_change=created/);
     const filter = page.locator('[data-onboarding-filter]');
     await expect(filter.getByRole('button')).toHaveText(/Onboarding by claude \(GF\) · created/);
-    await expect(page.getByText('Lobby screen')).toBeVisible();
-    await expect(page.getByText('Matchmaking queue')).toBeVisible();
+    await expect(page.getByText('Lobby screen', { exact: true })).toBeVisible();
+    await expect(page.getByText('Matchmaking queue', { exact: true })).toBeVisible();
     await expect(page.getByText('Sound settings')).toHaveCount(0);
     await shoot(page, '3-work-filtered', page.locator('.work'));
     await expectAxeClean(page, 'Work: onboarding filter');
