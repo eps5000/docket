@@ -30,6 +30,7 @@ const lib = (name: string) =>
 const { GhError, assertReadOnly, childEnv, classifyFailure, createGh, findGh } =
   await lib('gh.mjs');
 const {
+  MAIN_BACKFILL_VERSION,
   MAX_REQUESTS,
   OPEN_QUERY,
   RATE_FLOOR,
@@ -240,7 +241,7 @@ describe('reading GitHub', () => {
     };
     const partial = await collect(gh, prior);
     expect(partial.state.repos['acme/web'].main_backfill).toMatchObject({
-      version: 2,
+      version: MAIN_BACKFILL_VERSION,
       phase: 'map',
       cursor: 'page-7',
     });

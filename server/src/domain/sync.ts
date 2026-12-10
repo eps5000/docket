@@ -813,6 +813,53 @@ function storePr(w: WriteContext, id: string, record: GithubPrRecord): boolean {
   return true;
 }
 
+/**
+ * DKT-366 (decision dec_01M9FAT07HZCENC2HM1QJSPA1R): `additions` set marks a
+ * PR whose queue facts were collected, so it is written only together with
+ * the PR's whole queue-event set. Null in all three (the helper could not
+ * collect them) clears them, so the PR reads as unavailable again. A record
+ * without all three (an older collector, or a mixed record) leaves whatever
+ * is stored; a new PR then reads as unavailable.
+ */
+function storeQueueFacts(w: WriteContext, prId: string, record: GithubPrRecord): boolean {
+  const { additions, deletions, queue_events } = record;
+  const cleared = additions === null && deletions === null && queue_events === null;
+  const collected = additions != null && deletions != null && queue_events != null;
+  if (!cleared && !collected) return false;
+  const events = queue_events ?? [];
+  const pr = w.get('github_prs', prId)!;
+  let changed = false;
+  if (pr.additions !== additions || pr.deletions !== deletions) {
+    w.update('github_prs', prId, { additions: additions ?? null, deletions: deletions ?? null });
+    changed = true;
+  }
+  const stored = w.db.sqlite
+    .prepare('SELECT id, kind, at, source FROM github_pr_queue_events WHERE pr_id = ? ORDER BY id')
+    .all(prId) as { id: string; kind: string; at: string; source: string }[];
+  const wanted = [...events].sort((a, b) => a.at.localeCompare(b.at));
+  const same =
+    stored.length === wanted.length &&
+    stored.every(
+      (row, i) =>
+        row.kind === wanted[i]!.kind &&
+        row.at === wanted[i]!.at &&
+        row.source === wanted[i]!.source,
+    );
+  if (same) return changed;
+  for (const row of stored) w.remove('github_pr_queue_events', row.id);
+  // Ordinal ids keep the timeline order for events in the same second.
+  wanted.forEach((event, i) =>
+    w.insert('github_pr_queue_events', {
+      id: `${prId}|${String(i).padStart(3, '0')}`,
+      pr_id: prId,
+      kind: event.kind,
+      at: event.at,
+      source: event.source,
+    }),
+  );
+  return true;
+}
+
 function storeLinks(
   w: WriteContext,
   prId: string,
@@ -951,7 +998,8 @@ const githubHandler: SyncHandler<GithubRecord> = {
         const target = index.get(key);
         return target && connected.projects.includes(target.project) ? target.id : undefined;
       };
-      const prChanged = storePr(w, prId, canonical);
+      const rowChanged = storePr(w, prId, canonical);
+      const prChanged = storeQueueFacts(w, prId, canonical) || rowChanged;
       const linksChanged = storeLinks(w, prId, canonical, linksFor(record, lookup), touched);
       if (prChanged || linksChanged) counts.changed += 1;
       if (prChanged) {

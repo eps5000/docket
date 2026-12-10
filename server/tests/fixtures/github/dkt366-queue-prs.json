@@ -1,0 +1,142 @@
+{
+  "735": {
+    "number": 735,
+    "title": "DKT-355: Preserve mid-flight scope passes across execution documents",
+    "state": "MERGED",
+    "isDraft": false,
+    "headRefName": "eps5000/dkt-355-fix",
+    "headRefOid": "1a47e9fbbd4cb20bb2ee61a205a5964bbd62767d",
+    "baseRefName": "main",
+    "author": {
+      "login": "eps5000"
+    },
+    "mergedBy": {
+      "login": "mergify"
+    },
+    "createdAt": "2026-12-10T01:08:08Z",
+    "updatedAt": "2026-12-10T01:59:51Z",
+    "mergedAt": "2026-12-10T01:59:23Z",
+    "mergeCommit": {
+      "oid": "37f4100a5715bb9d4306b352e86c36a1aef7a811"
+    },
+    "body": "",
+    "commits": {
+      "nodes": [
+        {
+          "commit": {
+            "statusCheckRollup": {
+              "state": "SUCCESS"
+            }
+          }
+        }
+      ]
+    },
+    "additions": 631,
+    "deletions": 36,
+    "timelineItems": {
+      "pageInfo": {
+        "hasNextPage": false
+      },
+      "nodes": [
+        {
+          "__typename": "LabeledEvent",
+          "createdAt": "2026-12-10T01:44:07Z",
+          "label": {
+            "name": "queued"
+          }
+        },
+        {
+          "__typename": "UnlabeledEvent",
+          "createdAt": "2026-12-10T01:59:51Z",
+          "label": {
+            "name": "queued"
+          }
+        }
+      ]
+    }
+  },
+  "743": {
+    "number": 743,
+    "title": "DKT-361: Refresh only for changed web or incompatible API",
+    "state": "MERGED",
+    "isDraft": false,
+    "headRefName": "eps5000/dkt-361-banner-noise",
+    "headRefOid": "9262eca1ef9a026a84324befb02b50da9c29fa45",
+    "baseRefName": "main",
+    "author": {
+      "login": "eps5000"
+    },
+    "mergedBy": {
+      "login": "mergify"
+    },
+    "createdAt": "2026-12-10T02:41:53Z",
+    "updatedAt": "2026-12-10T03:53:11Z",
+    "mergedAt": "2026-12-10T03:53:02Z",
+    "mergeCommit": {
+      "oid": "6fa69a8b61699e924d1c3298ae9c0a90476f5d4f"
+    },
+    "body": "",
+    "commits": {
+      "nodes": [
+        {
+          "commit": {
+            "statusCheckRollup": {
+              "state": "SUCCESS"
+            }
+          }
+        }
+      ]
+    },
+    "additions": 413,
+    "deletions": 21,
+    "timelineItems": {
+      "pageInfo": {
+        "hasNextPage": false
+      },
+      "nodes": [
+        {
+          "__typename": "LabeledEvent",
+          "createdAt": "2026-12-10T03:10:16Z",
+          "label": {
+            "name": "queued"
+          }
+        },
+        {
+          "__typename": "UnlabeledEvent",
+          "createdAt": "2026-12-10T03:22:56Z",
+          "label": {
+            "name": "queued"
+          }
+        },
+        {
+          "__typename": "LabeledEvent",
+          "createdAt": "2026-12-10T03:22:57Z",
+          "label": {
+            "name": "dequeued"
+          }
+        },
+        {
+          "__typename": "UnlabeledEvent",
+          "createdAt": "2026-12-10T03:26:15Z",
+          "label": {
+            "name": "dequeued"
+          }
+        },
+        {
+          "__typename": "LabeledEvent",
+          "createdAt": "2026-12-10T03:37:12Z",
+          "label": {
+            "name": "queued"
+          }
+        },
+        {
+          "__typename": "UnlabeledEvent",
+          "createdAt": "2026-12-10T03:53:11Z",
+          "label": {
+            "name": "queued"
+          }
+        }
+      ]
+    }
+  }
+}
