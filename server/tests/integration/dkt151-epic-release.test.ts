@@ -71,7 +71,13 @@ function startedEpic() {
   return { epic, a, b, producer };
 }
 const done = (epic: string) =>
-  d.write(OWNER_ACTOR, (w, s) => s.items.setStatus(w, { id: epic, status: 'done' }));
+  d.write(OWNER_ACTOR, (w, s) =>
+    s.items.setStatus(w, {
+      id: epic,
+      status: 'done',
+      override_reason: 'Owner accepts this historical synthetic release without production smoke.',
+    }),
+  );
 const epicPacket = (epic: string) =>
   packetArgs(epic, {
     how: ['Verify target: docket-dev http://127.0.0.1:7421 version abc1234.', 'Judge the release.'],

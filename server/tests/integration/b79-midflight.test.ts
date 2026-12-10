@@ -247,7 +247,20 @@ describe('tickets added after the epic started', () => {
       }),
     );
     emptyPostmortem(d, epic);
-    d.write(producer, (w, s) => s.items.setStatus(w, { id: epic, status: 'done' }));
+    const pendingSmoke = d.fails(
+      producer,
+      (w, s) => s.items.setStatus(w, { id: epic, status: 'done' }),
+      'release_gates',
+    );
+    expect(pendingSmoke.message).toContain('Production smoke');
+    d.write(OWNER, (w, s) =>
+      s.items.setStatus(w, {
+        id: epic,
+        status: 'done',
+        override_reason:
+          'Owner accepts this historical synthetic release without production smoke.',
+      }),
+    );
     expect(status(epic)).toBe('done');
   });
 
