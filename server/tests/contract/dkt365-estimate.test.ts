@@ -15,6 +15,7 @@ import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 const BUDGET = 'budget:skill:docket-worker--shared-parts';
+const DECISION = 'doc:global/docs/decisions/README.md#decision-records';
 const ESTIMATE = { build: 0.75, review: 0.5, land: 0.25 };
 let h: ContractHarness;
 const sql = () => h.server.runtime.db.sqlite;
@@ -249,9 +250,14 @@ describe("DKT-365 an epic's Ready names its unestimated tickets", () => {
         changes: [
           { part: AGENT_KEY, change: 'change' },
           ...(complete ? [{ part: BUDGET, change: 'change' }] : []),
+          // DKT-362: a changed budget part needs its decision record (K4).
+          ...(complete ? [{ part: DECISION, change: 'change' }] : []),
         ],
         new_parts: complete
-          ? [{ key: BUDGET, paths: ['skills/docket-worker/SKILL.md'] }]
+          ? [
+              { key: BUDGET, paths: ['skills/docket-worker/SKILL.md'] },
+              { key: DECISION, paths: ['docs/decisions/*.md'] },
+            ]
           : [{ key: AGENT_KEY, paths: [AGENT_PATH] }],
       }),
     );
