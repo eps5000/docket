@@ -100,7 +100,7 @@ describe('queue facts in the PR record', () => {
     expect(record).toMatchObject({ additions: 631, deletions: 36, queue_events: [] });
   });
 
-  it('sends none of the facts when they cannot all be trusted', () => {
+  it('marks the facts not collected when they cannot all be trusted', () => {
     const page = (nodes: unknown[], hasNextPage = false) => ({ pageInfo: { hasNextPage }, nodes });
     for (const node of [
       { ...labeledOnce, timelineItems: page(labeledOnce.timelineItems!.nodes, true) },
@@ -112,10 +112,8 @@ describe('queue facts in the PR record', () => {
         timelineItems: page([{ __typename: 'AddedToMergeQueueEvent', createdAt: 'soon' }]),
       },
     ]) {
-      const record = facts(node);
-      expect(record).not.toHaveProperty('additions');
-      expect(record).not.toHaveProperty('deletions');
-      expect(record).not.toHaveProperty('queue_events');
+      // Null in all three tells Docket to drop any facts it stored earlier.
+      expect(facts(node)).toMatchObject({ additions: null, deletions: null, queue_events: null });
     }
   });
 });
@@ -152,7 +150,7 @@ describe('the PR query', () => {
         };
       },
     };
-    const run = (backfillVersion: number) =>
+    const run = (backfillVersion: number, mappings: Record<string, unknown> = {}) =>
       collectWith(
         gh,
         {
@@ -160,7 +158,7 @@ describe('the PR query', () => {
             repos: {
               [repo]: {
                 since: '2026-12-10T00:00:00Z',
-                main_backfill: { version: backfillVersion, phase: 'done' },
+                main_backfill: { version: backfillVersion, phase: 'done', cursor: null, mappings },
               },
             },
           },
@@ -184,10 +182,25 @@ describe('the PR query', () => {
     ]);
     // An installation that finished the version-2 backfill re-reads its history
     // once, so PRs merged before this collector also get their queue facts.
+    // It keeps the batch commits version 2 learned and goes straight to the
+    // apply pass, so an old Mergify-merged PR never goes out without its main
+    // SHA (a fresh map pass would send null and overwrite Docket's stored one).
+    const batch = {
+      numbers: [735],
+      sha: 'b'.repeat(40),
+      merged_at: '2026-12-10T01:59:23Z',
+      default_branch: 'main',
+    };
     graphql = 0;
-    const upgraded = await run(2);
-    expect(graphql).toBeGreaterThan(2);
-    expect(upgraded.state.repos[repo].main_backfill.version).toBe(MAIN_BACKFILL_VERSION);
+    const upgraded = await run(2, { '735': batch });
+    expect(graphql).toBe(3); // open + changed + one apply page
+    const sent = upgraded.records.find((r: { number?: number }) => r.number === 735);
+    expect(sent).toMatchObject({ merged_sha: batch.sha, additions: 631 });
+    expect(upgraded.state.repos[repo].main_backfill).toMatchObject({
+      version: MAIN_BACKFILL_VERSION,
+      phase: 'done',
+      mappings: { '735': batch },
+    });
   });
 });
 
@@ -206,6 +219,18 @@ describe('sending to Docket', () => {
     for (const field of ['additions', 'deletions', 'queue_events'])
       expect(older).not.toHaveProperty(field);
     expect(older).toMatchObject({ base_branch: 'main', default_branch: 'main' });
+  });
+
+  it('sends the not-collected marker only to a server that advertises the facts', () => {
+    const record = toRecord(repo, { ...labeledOnce, timelineItems: undefined }, 'main');
+    expect(forServer(record, 'github', all)).toMatchObject({
+      additions: null,
+      deletions: null,
+      queue_events: null,
+    });
+    const older = forServer(record, 'github', { ...all, githubQueueFacts: false });
+    expect(older).not.toHaveProperty('additions');
+    expect(older).not.toHaveProperty('queue_events');
   });
 
   it('never sends part of the facts', () => {

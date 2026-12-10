@@ -161,13 +161,14 @@ export const githubPrRecord = z.strictObject({
   base_branch: z.string().max(255).optional(),
   default_branch: z.string().max(255).optional(),
   /**
-   * DKT-366, sent together or not at all: changed lines and every merge-queue
-   * entry and exit. Older helpers omit them and the PR's queue facts read as
-   * unavailable; a record carrying only some of them is read the same way.
+   * DKT-366, sent together: changed lines and every merge-queue entry and
+   * exit. Null in all three means the helper could not collect them this time
+   * and Docket clears what it stored. Older helpers omit them, which leaves
+   * stored facts alone; a record carrying only some of them is ignored.
    */
-  additions: z.number().int().min(0).optional(),
-  deletions: z.number().int().min(0).optional(),
-  queue_events: z.array(githubPrQueueEvent).max(GITHUB_PR_QUEUE_EVENTS_MAX).optional(),
+  additions: z.number().int().min(0).nullable().optional(),
+  deletions: z.number().int().min(0).nullable().optional(),
+  queue_events: z.array(githubPrQueueEvent).max(GITHUB_PR_QUEUE_EVENTS_MAX).nullable().optional(),
 });
 export type GithubPrRecord = z.infer<typeof githubPrRecord>;
 

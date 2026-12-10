@@ -107,10 +107,13 @@ const QUEUE_EVENT = {
   RemovedFromMergeQueueEvent: { kind: 'left', source: 'github_queue' },
 };
 
+/** Not collected this time: Docket clears any earlier facts for the PR. */
+const UNCOLLECTED = Object.freeze({ additions: null, deletions: null, queue_events: null });
+
 /**
- * DKT-366: changed lines and every merge-queue entry and exit, sent together
- * or not at all. A truncated or malformed timeline leaves them unsent, so
- * Docket reads the PR's queue facts as unavailable rather than wrong.
+ * DKT-366: changed lines and every merge-queue entry and exit, sent together.
+ * A truncated or malformed timeline sends all three as null, so Docket reads
+ * the PR's queue facts as unavailable rather than keeping stale ones.
  */
 export function queueFacts(pr) {
   const timeline = pr.timelineItems;
@@ -122,7 +125,7 @@ export function queueFacts(pr) {
     !Array.isArray(timeline?.nodes) ||
     timeline.pageInfo?.hasNextPage !== false
   )
-    return {};
+    return UNCOLLECTED;
   const events = [];
   for (const node of timeline.nodes) {
     const event = QUEUE_EVENT[node?.__typename];
@@ -130,7 +133,7 @@ export function queueFacts(pr) {
     if (event.source === 'mergify_label' && node.label?.name?.toLowerCase() !== QUEUED_LABEL)
       continue;
     const at = Date.parse(node.createdAt ?? '');
-    if (!Number.isFinite(at)) return {};
+    if (!Number.isFinite(at)) return UNCOLLECTED;
     events.push({ kind: event.kind, at: new Date(at).toISOString(), source: event.source });
   }
   events.sort((a, b) => a.at.localeCompare(b.at));
@@ -467,15 +470,25 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
     const [owner, repoName] = repo.split('/');
     const startedAt = now();
     const priorBackfill = next.repos[repo]?.main_backfill;
+    // Version 2 already learned the batch commits. Keep them: a fresh map pass
+    // would re-send old Mergify-merged PRs without their merge SHA until apply.
+    const carried = priorBackfill?.version === 2 && priorBackfill.phase;
     const backfill =
       priorBackfill?.version === MAIN_BACKFILL_VERSION && priorBackfill.phase
         ? { ...priorBackfill, mappings: { ...priorBackfill.mappings } }
-        : {
-            version: MAIN_BACKFILL_VERSION,
-            phase: 'map',
-            cursor: null,
-            mappings: {},
-          };
+        : carried
+          ? {
+              version: MAIN_BACKFILL_VERSION,
+              phase: priorBackfill.phase === 'done' ? 'apply' : priorBackfill.phase,
+              cursor: priorBackfill.phase === 'done' ? null : (priorBackfill.cursor ?? null),
+              mappings: { ...priorBackfill.mappings },
+            }
+          : {
+              version: MAIN_BACKFILL_VERSION,
+              phase: 'map',
+              cursor: null,
+              mappings: {},
+            };
     let defaultBranch = null;
     const observe = (pr, page) => {
       if (isMergeQueue(pr)) {

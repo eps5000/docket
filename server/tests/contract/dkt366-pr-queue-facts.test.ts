@@ -127,6 +127,22 @@ it('marks a collected PR that never queued with lines and no events', async () =
   expect(events(735)).toEqual([]);
 });
 
+it('clears stored facts when the collector could not collect them this time', async () => {
+  await post([record('743')]);
+  expect(events(743)).toHaveLength(4);
+  // A timeline over the collector's 50-event read, or a malformed one.
+  const uncollected = { additions: null, deletions: null, queue_events: null };
+  expect(await post([record('743', uncollected)])).toMatchObject({ changed: 1 });
+  expect(row(743)).toEqual({ additions: null, deletions: null });
+  expect(events(743)).toEqual([]);
+  expect(await post([record('743', uncollected)])).toMatchObject({ changed: 0 });
+  // A mixed record is not the marker: what is stored stays.
+  await post([record('743')]);
+  await post([record('743', { additions: null })]);
+  expect(row(743)).toEqual({ additions: 413, deletions: 21 });
+  expect(events(743)).toHaveLength(4);
+});
+
 it('replaces the whole event set on each collection, and an older record keeps it', async () => {
   const first = record('743');
   const queued = (first.queue_events as unknown[]).slice(0, 1);

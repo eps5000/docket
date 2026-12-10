@@ -93,7 +93,7 @@ export function forServer(record, source, capabilities) {
   } = record;
   return {
     ...pr,
-    // DKT-366: all three or none, so the server never stores half the facts.
+    // DKT-366: all three or none (null in all three means not collected).
     ...(capabilities.githubQueueFacts &&
     additions !== undefined &&
     deletions !== undefined &&

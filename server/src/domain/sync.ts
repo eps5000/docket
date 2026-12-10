@@ -816,17 +816,21 @@ function storePr(w: WriteContext, id: string, record: GithubPrRecord): boolean {
 /**
  * DKT-366 (decision dec_01M9FAT07HZCENC2HM1QJSPA1R): `additions` set marks a
  * PR whose queue facts were collected, so it is written only together with
- * the PR's whole queue-event set. A record without all three new fields (an
- * older collector) leaves whatever is stored; a new PR then reads as
- * unavailable.
+ * the PR's whole queue-event set. Null in all three (the helper could not
+ * collect them) clears them, so the PR reads as unavailable again. A record
+ * without all three (an older collector, or a mixed record) leaves whatever
+ * is stored; a new PR then reads as unavailable.
  */
 function storeQueueFacts(w: WriteContext, prId: string, record: GithubPrRecord): boolean {
-  const { additions, deletions, queue_events: events } = record;
-  if (additions === undefined || deletions === undefined || events === undefined) return false;
+  const { additions, deletions, queue_events } = record;
+  const cleared = additions === null && deletions === null && queue_events === null;
+  const collected = additions != null && deletions != null && queue_events != null;
+  if (!cleared && !collected) return false;
+  const events = queue_events ?? [];
   const pr = w.get('github_prs', prId)!;
   let changed = false;
   if (pr.additions !== additions || pr.deletions !== deletions) {
-    w.update('github_prs', prId, { additions, deletions });
+    w.update('github_prs', prId, { additions: additions ?? null, deletions: deletions ?? null });
     changed = true;
   }
   const stored = w.db.sqlite
