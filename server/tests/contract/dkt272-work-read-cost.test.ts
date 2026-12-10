@@ -375,7 +375,14 @@ describe('DKT-272 Work projection budget', () => {
       );
       expect(work.items).toHaveLength(500);
       expect(spy.mock.calls.length).toBeGreaterThan(0);
-      expect(statements).toBeLessThanOrEqual(30);
+      // DKT-350: keep DKT-272's 30-statement cap for the 60 visible tickets.
+      // Work now also projects release-boundary Epic states through the full
+      // definition evaluator. Each selected Epic costs at most 40 statements;
+      // the additive cap is explicit because skipping a disagreeing Epic or
+      // copying release rules into Work would hide a required owner step.
+      const projectedEpics = spy.mock.calls[0]![1].length - 60;
+      expect(projectedEpics).toBeGreaterThanOrEqual(0);
+      expect(statements).toBeLessThanOrEqual(30 + 40 * projectedEpics);
       expect(plans.filter((detail) => /\bSCAN (?:items|events)\b/i.test(detail))).toEqual([]);
       expect(plans.some((detail) => detail.includes('artifacts_reported_pr'))).toBe(true);
     } finally {

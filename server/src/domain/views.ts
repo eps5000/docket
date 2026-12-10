@@ -2544,16 +2544,21 @@ export function createViewsService(
         )
         .sort(byPriorityThenId);
       const children = new Map<string, ItemRow[]>();
+      const buildChildPresent = new Set<string>();
       for (const i of s.items.values()) {
+        if (i.epic_id && i.archived_at === null && i.type !== 'Epic' && i.type !== 'Release')
+          buildChildPresent.add(i.epic_id);
         if (i.epic_id && i.status !== 'canceled') {
           children.set(i.epic_id, [...(children.get(i.epic_id) ?? []), i]);
         }
       }
-      // The engine's release facts use this same release summary. Only epics
-      // with no open build tickets can enter a pending release step.
+      // Match the engine's all_build_tickets_done fact, including canceled
+      // children and epics whose stored status disagrees with the engine.
+      // A definition guard test requires every Epic pending step to depend on
+      // that fact before this Work projection may use it as a cheap prefilter.
       const releases = epicReleases(
         r.db,
-        epicRows.filter((e) => e.status !== 'done' && e.status !== 'canceled').map((e) => e.id),
+        epicRows.map((e) => e.id),
       );
       // Work may return hundreds of ticket cards, while its first render shows 60.
       // Later tickets get their full workflow state on the item page.
@@ -2564,14 +2569,7 @@ export function createViewsService(
           ...workflowPage.map((item) => item.id),
           ...outside.slice(0, Math.max(0, 60 - workflowPage.length)).map((item) => item.id),
           ...epicRows
-            .filter(
-              (epic) =>
-                (epic.status === 'progress' || epic.status === 'review') &&
-                releases.get(epic.id)?.left === 0 &&
-                (children.get(epic.id) ?? []).some(
-                  (child) => child.type !== 'Release' && child.archived_at === null,
-                ),
-            )
+            .filter((epic) => releases.get(epic.id)?.left === 0 && buildChildPresent.has(epic.id))
             .map((epic) => epic.id),
         ],
         r.now,
@@ -2610,7 +2608,7 @@ export function createViewsService(
         const kids = children.get(e.id) ?? [];
         const readiness = readinessOf(e, unshaped.get(e.id));
         const added = midflight.get(e.id);
-        const release = releases.get(e.id);
+        const release = e.status === 'done' ? undefined : releases.get(e.id);
         const by_status: EpicCard['children']['by_status'] = {};
         for (const k of kids) by_status[k.status] = (by_status[k.status] ?? 0) + 1;
         return {
