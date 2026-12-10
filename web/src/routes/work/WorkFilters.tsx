@@ -1,19 +1,15 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import {
-  DEFAULT_WORK_FILTER,
   WORK_CHECK_FILTERS,
   WORK_QUICK_FILTERS,
-  WORK_SHOW_FILTERS,
   WORK_TYPES,
   inferredTypesText,
-  isDefaultWorkFilter,
   toggleWorkFilter,
   toggleWorkType,
   type EpicCard,
   type WorkCheck,
   type WorkFilter,
   type WorkResponse,
-  type WorkShow,
   type WorkType,
 } from '@docket/shared';
 import { Button, FilterChip, Icon } from '../../components/kit';
@@ -22,28 +18,20 @@ import { useBootstrap } from '../../app/useBootstrap';
 
 type Counts = WorkResponse['filter_counts'] | undefined;
 
-/** The Filters menu's entries: the checks it lists now, then the two shows. */
-export function menuEntries(filter: WorkFilter, counts: Counts) {
-  const archivedAny = (counts?.archived ?? 0) > 0 || filter.has.includes('archived');
-  return {
-    checks: WORK_CHECK_FILTERS.filter(
-      (c) => c.menu === 'always' || (c.menu === 'when-any' && archivedAny),
-    ),
-    shows: WORK_SHOW_FILTERS,
-  };
+/** Only filters that narrow epic tiles belong in the Epics menu. */
+export function menuEntries() {
+  return WORK_CHECK_FILTERS.filter((check) => check.menu === 'always');
 }
 
-/** The pills: every ticked check (URL-only ones included), show and type, in menu order. */
+/** The pills: ticked epic checks (URL-only ones included) and types. */
 export function activePills(filter: WorkFilter) {
   return [
-    ...WORK_CHECK_FILTERS.filter((c) => filter.has.includes(c.key)).map((c) => ({
-      key: c.key as WorkCheck | WorkShow,
-      label: c.label,
-    })),
-    ...WORK_SHOW_FILTERS.filter((s) => filter.show.includes(s.key)).map((s) => ({
-      key: s.key as WorkCheck | WorkShow,
-      label: s.label,
-    })),
+    ...WORK_CHECK_FILTERS.filter((c) => c.key !== 'archived' && filter.has.includes(c.key)).map(
+      (c) => ({
+        key: c.key as WorkCheck,
+        label: c.label,
+      }),
+    ),
     // Decision 67: the ticked types.
     ...WORK_TYPES.filter((t) => filter.types?.includes(t)).map((t) => ({
       key: `type:${t}` as const,
@@ -52,44 +40,32 @@ export function activePills(filter: WorkFilter) {
   ];
 }
 
-/** Tick or untick one entry or pill: a check, a show, or (decision 67) a type. */
+/** Tick or untick one epic check or type. */
 function toggleEntry(filter: WorkFilter, key: string): WorkFilter {
   return key.startsWith('type:')
     ? toggleWorkType(filter, key.slice(5) as WorkType)
-    : toggleWorkFilter(filter, key as WorkCheck | WorkShow);
+    : toggleWorkFilter(filter, key as WorkCheck);
 }
 
-/**
- * The filter row (UI_SPEC §6.2; B43): Epic select, Label select, the quick
- * filters (Active, Startable, Waiting, Queued, Blocked, In progress) as chips
- * with counts, the *Filters* menu (checkboxes), a removable pill per ticked
- * filter, and *Clear*.
- */
+/** Epic and label scope applies to the whole page. */
 export function WorkFilters({
-  filter,
   epic,
   label,
   epics,
-  counts,
   onChange,
-  onFilter,
 }: {
-  filter: WorkFilter;
   epic?: string;
   label?: string;
   epics: readonly EpicCard[];
-  counts: Counts;
   onChange: (patch: Record<string, string | undefined>) => void;
-  onFilter: (f: WorkFilter) => void;
 }) {
   const { scope } = useShell();
   const boot = useBootstrap();
   const epicId = useId();
   const labelId = useId();
   const labels = (boot.data?.labels ?? []).filter((l) => scope === 'all' || l.project === scope);
-  const pills = activePills(filter);
   return (
-    <div className="filters" data-work-filters="">
+    <div className="filters" data-work-scope="" role="group" aria-label="Scope for the whole page">
       <label className="sr" htmlFor={epicId}>
         Epic
       </label>
@@ -118,12 +94,31 @@ export function WorkFilters({
         ))}
         {label && !labels.some((l) => l.name === label) && <option value={label}># {label}</option>}
       </select>
-      <span role="group" aria-label="Quick filters" className="row wrap" style={{ gap: 6 }}>
+    </div>
+  );
+}
+
+/** Quick filters and menu inside the Epics panel. */
+export function EpicFilters({
+  filter,
+  counts,
+  onFilter,
+}: {
+  filter: WorkFilter;
+  counts: Counts;
+  onFilter: (f: WorkFilter) => void;
+}) {
+  const pills = activePills(filter);
+  const epicDefault = filter.quick === 'active' && !pills.length;
+  return (
+    <div className="epicfilters" data-work-filters="">
+      <span role="group" aria-label="Filter epics" className="row wrap" style={{ gap: 6 }}>
         {WORK_QUICK_FILTERS.map((q) => (
           <FilterChip
             key={q.key}
             label={q.label}
             count={counts?.quick[q.key]}
+            countUnit="epics"
             pressed={filter.quick === q.key}
             title={`Agent query: ${q.query}`}
             onClick={() => onFilter({ ...filter, quick: q.key })}
@@ -163,12 +158,19 @@ export function WorkFilters({
           {inferredTypesText(counts?.has.inferred_type ?? 0)}
         </Button>
       )}
-      {!isDefaultWorkFilter(filter) && (
+      {!epicDefault && (
         <Button
           variant="ghost"
           size="sm"
           title="Back to Active, with nothing ticked"
-          onClick={() => onFilter(DEFAULT_WORK_FILTER)}
+          onClick={() =>
+            onFilter({
+              ...filter,
+              quick: 'active',
+              has: filter.has.filter((h) => h === 'archived'),
+              types: [],
+            })
+          }
         >
           Clear
         </Button>
@@ -197,8 +199,9 @@ export function FiltersMenu({
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const menuId = useId();
-  const { checks, shows } = menuEntries(filter, counts);
-  const ticked = filter.has.length + filter.show.length + (filter.types?.length ?? 0);
+  const checks = menuEntries();
+  const ticked =
+    filter.has.filter((key) => key !== 'archived').length + (filter.types?.length ?? 0);
 
   useEffect(() => {
     if (!open) return;
@@ -247,7 +250,7 @@ export function FiltersMenu({
     }
   };
   const entry = (
-    key: WorkCheck | WorkShow | `type:${WorkType}`,
+    key: WorkCheck | `type:${WorkType}`,
     text: string,
     checked: boolean,
     count?: number,
@@ -265,7 +268,12 @@ export function FiltersMenu({
         {checked && <Icon name="check" small />}
       </span>
       <span className="grow">{text}</span>
-      {count !== undefined && <span className="fcount">{count}</span>}
+      {count !== undefined && (
+        <span className="fcount">
+          {count}
+          <span className="sr"> epics</span>
+        </span>
+      )}
     </button>
   );
 
@@ -278,7 +286,7 @@ export function FiltersMenu({
         aria-haspopup="menu"
         aria-expanded={!!open}
         aria-controls={open ? menuId : undefined}
-        title="More filters: for you, reviews, live runs, problems, inferred types, rollouts, done and canceled, and types"
+        title="More epic filters: for you, reviews, live runs, problems, inferred types, rollouts, and types"
         onClick={() => (open ? close(false) : setOpen('first'))}
         onKeyDown={onButtonKey}
       >
@@ -301,11 +309,7 @@ export function FiltersMenu({
           onKeyDown={onMenuKey}
         >
           {checks.map((c) => entry(c.key, c.label, filter.has.includes(c.key), counts?.has[c.key]))}
-          <div role="separator" className="fmenusep" />
-          {shows.map((s) =>
-            entry(s.key, s.label, filter.show.includes(s.key), counts?.show[s.key]),
-          )}
-          {/* Decision 67: only tickets of the ticked types. */}
+          {/* Decision 67: only epics with matching tickets of the ticked types. */}
           <div role="separator" className="fmenusep" />
           {WORK_TYPES.map((t) =>
             entry(
