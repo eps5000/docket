@@ -68,6 +68,8 @@ import {
 
 export const bootstrapResponse = jsonResponse({
   server_version: z.string(),
+  web_bundle_id: z.string(),
+  api_compatibility_version: z.number().int(),
   /** Additive signal: older servers omit it, so host helpers send the older sync shape. */
   sync_capabilities: z
     .object({

@@ -576,6 +576,20 @@ describe('skills lint (T148)', () => {
       expect(dispatch).toContain('tools/docket-sync/managed-dispatch.mjs');
     });
 
+    it('points coordinators at the host-installed dispatch wrapper from any repo', () => {
+      const coordinator = skills.find((s) => s.folder === 'docket-coordinator')!.text;
+      expect(coordinator).toContain('$env:LOCALAPPDATA');
+      expect(coordinator).toContain('docket-sync/app/managed-dispatch.mjs');
+      expect(coordinator).not.toContain('tools/docket-sync/managed-dispatch.mjs');
+    });
+
+    it('keeps the coordinator path aligned with the docket-sync installer', () => {
+      const installer = readText(join(SKILLS_DIR, '../tools/docket-sync/manage.ps1'));
+      expect(installer).toContain("Join-Path $env:LOCALAPPDATA 'docket-sync'");
+      expect(installer).toContain("Join-Path $root 'app'");
+      expect(installer).toContain("'managed-dispatch.mjs'");
+    });
+
     it('directs release and packet writers to the project staging environment', () => {
       const release = readText(join(SKILLS_DIR, 'docket-producer/references/release.md'));
       const packet = readText(join(SKILLS_DIR, 'docket-review-packet/SKILL.md'));
