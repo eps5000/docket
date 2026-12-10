@@ -213,6 +213,105 @@ it('reconciles a lost create response by the request label without creating twic
   expect(f.events).toEqual(['intent', 'create', 'receipt', 'start']);
 });
 
+it('shows a failed build and allows a new request after proving no container was created', async () => {
+  const f = fixture();
+  const firstKey = f.requestKey;
+  const secondKey = 'request_container_second_12345678';
+  const rows = new Map<string, Record<string, unknown>>();
+  const events: string[] = [];
+  let builds = 0;
+  const docker = async (args: string[], env: Record<string, string> = {}) => {
+    if (args[0] === 'info') return 'docker-engine-1';
+    if (args[0] === 'ps') {
+      const filter = args[args.indexOf('--filter') + 1] ?? '';
+      if (filter.startsWith('name=') || filter === 'label=com.docker.compose.project=docket-e2e')
+        return [...rows.values()].map((row) => row.Id).join('\n');
+      return rows.get(filter.slice(`label=${source.E2E_REQUEST_LABEL}=`.length))?.Id ?? '';
+    }
+    if (args[0] === 'inspect')
+      return JSON.stringify([...rows.values()].filter((row) => row.Id === args.at(-1)));
+    if (args[0] === 'compose' && args.includes('create')) {
+      builds++;
+      if (builds === 1)
+        throw Object.assign(new Error('docker_unavailable'), {
+          diagnostic: 'build_failed',
+          outputTail: 'failed to solve: missing build input',
+        });
+      const key = env.DOCKET_E2E_REQUEST_KEY;
+      rows.set(key, {
+        Id: f.id,
+        Name: '/docket-e2e',
+        Created: '2026-12-09T18:00:00Z',
+        Config: {
+          Image: 'docket:e2e',
+          Env: ['DOCKET_SEED=sample'],
+          Labels: {
+            [source.E2E_REQUEST_LABEL]: key,
+            'com.docker.compose.project': 'docket-e2e',
+            'com.docker.compose.service': 'docket',
+          },
+        },
+        Mounts: [{ Name: 'docket-e2e-data', Destination: '/data' }],
+        State: { Status: 'created' },
+      });
+      return '';
+    }
+    if (args[0] === 'start') return '';
+    throw new Error(`unexpected fake Docker command: ${args[0]}`);
+  };
+  const host = source.createDockerHost({ docker, composeFiles: ['base', 'e2e'] });
+  const docket = {
+    async intent(intent: { request_key: string }) {
+      events.push('intent');
+      return {
+        resource: {
+          ...f.row,
+          id: `rrg_${intent.request_key}`,
+          request_key: intent.request_key,
+          state: 'pending',
+        },
+        created: true,
+      };
+    },
+    async hostOutcome(_id: string, body: { outcome: string }) {
+      events.push(`outcome:${body.outcome}`);
+      return { state: body.outcome };
+    },
+    async hostReceipt(_id: string, body: { identity: unknown }) {
+      events.push('receipt');
+      return { id: _id, state: 'active', custody: 'exact', identity: body.identity };
+    },
+  };
+  const warned: string[] = [];
+  const oldWarn = console.warn;
+  console.warn = (...parts: unknown[]) => warned.push(parts.join(' '));
+  try {
+    await expect(
+      source.startDockerE2e({
+        docket,
+        ledger: f.ledger,
+        host,
+        intent: f.intent,
+        requestKey: firstKey,
+      }),
+    ).rejects.toMatchObject({ diagnostic: 'build_failed' });
+    expect(warned.join('\n')).toContain('failed to solve: missing build input');
+    expect((await f.ledger.read(firstKey))?.phase).toBe('no_container');
+    expect(events).toContain('outcome:failed');
+    const started = await source.startDockerE2e({
+      docket,
+      ledger: f.ledger,
+      host,
+      intent: { ...f.intent, request_key: secondKey },
+      requestKey: secondKey,
+    });
+    expect(started.exact).toBe(true);
+    expect(builds).toBe(2);
+  } finally {
+    console.warn = oldWarn;
+  }
+});
+
 it('runs with a named coverage hold when Docket is unreachable', async () => {
   const f = fixture();
   const started = await source.startDockerE2e({
