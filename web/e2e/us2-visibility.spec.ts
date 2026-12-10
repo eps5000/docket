@@ -165,15 +165,17 @@ test.describe('Work', () => {
     await expect(page).toHaveURL(/\/review\/RCP-12$/);
   });
 
-  test('the Epics row opens an epic; a filter narrows the board', async ({ page }) => {
+  test('the Epics panel opens an epic; a filter leaves the board whole', async ({ page }) => {
     await page.goto('/work');
     const epics = page.locator('[data-card="epics"]');
     // 3 sample epics and the stress project's 10 (B35); the done STR-10 waits behind Show 1 done (B43).
     await expect(epics.getByRole('heading', { name: 'Epics · 12' })).toBeVisible();
+    const boardCount = await page.locator('[data-layout="board"] .colh > span').allTextContents();
     await page.getByRole('button', { name: 'Filters' }).click();
     await page.getByRole('menuitemcheckbox', { name: /^For you/ }).click();
     await expect(page).toHaveURL(/has=for_you/);
-    await expect(page.locator('.tcard')).toHaveCount(3);
+    await expect(epics.getByRole('heading', { name: /^Epics · \d+ of \d+$/ })).toBeVisible();
+    await expect(page.locator('[data-layout="board"] .colh > span')).toHaveText(boardCount);
     await page.keyboard.press('Escape');
     await epics.getByRole('link', { name: /Meal planning MVP/ }).click();
     await expect(page).toHaveURL(/\/items\/RCP-1$/);

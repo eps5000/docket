@@ -40,11 +40,11 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-const quick = (page: Page) => page.getByRole('group', { name: 'Quick filters' });
+const quick = (page: Page) => page.getByRole('group', { name: 'Filter epics' });
 const chip = (page: Page, name: string) =>
   quick(page).getByRole('button', { name: new RegExp(`^${name}`) });
 const chipCount = async (page: Page, name: string) =>
-  Number(await chip(page, name).locator('b').textContent());
+  Number.parseInt((await chip(page, name).locator('b').textContent()) ?? '', 10);
 const readyColumn = (page: Page) =>
   page.locator('[data-layout="board"]').getByRole('region', { name: 'Ready' });
 
@@ -72,22 +72,23 @@ test('Work splits Ready into Startable and Waiting, from the keyboard', async ({
   await expect(chip(page, 'Startable')).toBeVisible();
   const startable = await chipCount(page, 'Startable');
   const waiting = await chipCount(page, 'Waiting');
-  await expect(readyColumn(page)).toContainText(`Startable · ${startable}`);
-  await expect(readyColumn(page)).toContainText(`Waiting · ${waiting}`);
+  await expect(page.locator('[data-card="epics"]')).toContainText(`Epics · 9`);
+  expect(startable).toBeGreaterThan(0);
+  expect(waiting).toBeGreaterThan(0);
   await capture(page, 'work-board');
 
   await chip(page, 'Startable').focus();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/quick=startable/);
   await expect(chip(page, 'Startable')).toHaveAttribute('aria-pressed', 'true');
-  await expect(readyColumn(page)).toContainText(`Startable · ${startable}`);
+  await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(startable);
   await expectAxeClean(page, 'Work, Startable');
 
   await chip(page, 'Waiting').focus();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/quick=waiting/);
   const column = readyColumn(page);
-  await expect(column).toContainText(`Waiting · ${waiting}`);
+  await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(waiting);
   // Each says on what: decision 57's Queued, Blocked or Held, or B58's "waits on".
   await expect(column.locator('[data-waiting]').first()).toContainText(
     /waits on|Queued · Starts after|Blocked · |Held by your decision/,

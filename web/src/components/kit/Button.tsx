@@ -91,12 +91,14 @@ export function SegmentedControl<K extends string>({
 export function FilterChip({
   label,
   count,
+  countUnit,
   pressed,
   title,
   onClick,
 }: {
   label: string;
   count?: number;
+  countUnit?: string;
   pressed: boolean;
   title?: string;
   onClick: () => void;
@@ -104,7 +106,12 @@ export function FilterChip({
   return (
     <button type="button" className="fchip" aria-pressed={pressed} title={title} onClick={onClick}>
       {label}
-      {count !== undefined && <b>{count}</b>}
+      {count !== undefined && (
+        <b>
+          {count}
+          {countUnit && <span className="sr"> {countUnit}</span>}
+        </b>
+      )}
     </button>
   );
 }
