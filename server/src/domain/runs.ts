@@ -88,7 +88,12 @@ import { ownerActionForWait, personWaitNextStep } from './person-wait.js';
 import { WaitReader } from './wait.js';
 import { assertDesignCleared } from './design-review.js';
 import { checkProducerClaim, setProducerGraceMs } from './epic-producer.js';
-import { isClaimantRecordedProducer, takeOver, takeOverForEpicClaim } from './claim-takeover.js';
+import {
+  assertStaleTriageAllowed,
+  isClaimantRecordedProducer,
+  takeOver,
+  takeOverForEpicClaim,
+} from './claim-takeover.js';
 import { settleClaim } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { claimBranchHint } from './project-git.js';
@@ -1597,12 +1602,41 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       const item = requireItem(w.db, input.id);
       if (item.type !== 'Epic') assertTicketStartAllowed(w.db, item, deps.config, w.now);
       const parent = getRun(w.db, input.parent_run_id);
+      const triage = input.triage === true;
+      if (triage) {
+        if (
+          input.external ||
+          input.orchestrator ||
+          input.workspace ||
+          input.brief ||
+          input.brief_document_version_id
+        )
+          throw new ToolError(
+            'validation',
+            'A stale-lead triage run takes only its parent, label and triage flag.',
+          );
+        if (
+          !parent ||
+          parent.item_id !== item.id ||
+          parent.is_lead !== 1 ||
+          !isRunOpen(parent.state) ||
+          activeLead(w.db, item.id)?.id !== parent.id
+        )
+          throw new ToolError('validation', 'Triage needs the existing lead run on this ticket.');
+        if (item.type === 'Epic')
+          throw new ToolError('validation', 'Triage applies only to ticket leads.');
+        const sessionGone =
+          !!parent.session_id &&
+          !!deps.liveSession &&
+          !deps.liveSession(parent.session_id)?.stream_open;
+        assertStaleTriageAllowed(w, item, parent, deps.config.takeoverAfterMs, sessionGone);
+      }
       if (
         !parent ||
         parent.item_id !== item.id ||
         parent.is_lead !== 1 ||
         !isRunOpen(parent.state) ||
-        leaseExpired(parent, w.now)
+        (leaseExpired(parent, w.now) && !triage)
       ) {
         throw new ToolError(
           'validation',
@@ -1635,6 +1669,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         last_signal_kind: 'report',
         lease_expires_at: null,
         ...columns,
+        ...(triage ? { external: JSON.stringify({ docket_triage: true }) } : {}),
       });
       w.event({
         type: 'run.started',

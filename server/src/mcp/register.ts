@@ -260,6 +260,28 @@ export async function callTool(
     label = typeof args.agent_label === 'string' ? args.agent_label : null;
     runId = typeof args.run_id === 'string' ? args.run_id : null;
 
+    if (runId) {
+      const marked = runtime.db.sqlite
+        .prepare(
+          "SELECT item_id FROM runs WHERE id = ? AND json_extract(external, '$.docket_triage') = 1",
+        )
+        .get(runId) as { item_id: string } | undefined;
+      if (marked && tool.kind === 'mutating') {
+        const cleanReport =
+          tool.name === 'report_commit' &&
+          args.id === marked.item_id &&
+          args.clean === true &&
+          args.pushed === true;
+        const bareHeartbeat =
+          tool.name === 'heartbeat' && Object.keys(args).every((key) => key === 'run_id');
+        if (!cleanReport && !bareHeartbeat && tool.name !== 'finish_run')
+          throw new ToolError(
+            'forbidden',
+            'A stale-lead triage run may only report a clean pushed commit, heartbeat, or finish.',
+          );
+      }
+    }
+
     const now = runtime.clock();
     const actor: Actor = {
       kind: 'agent',

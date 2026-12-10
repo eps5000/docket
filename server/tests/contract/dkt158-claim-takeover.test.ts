@@ -774,6 +774,82 @@ describe('a worktree-only refusal goes to triage (DKT-158)', () => {
     );
   });
 
+  it('DKT-372: a stale lead can admit only a triage child to verify clean pushed work', async () => {
+    const s = await setup({ park: false });
+    h!.server.clock.advance(2 * HOUR + MIN);
+    const producer = await s.producer();
+    expectRefused(await takeOver(producer), 'takeover_needs_triage', ['unknown_worktree']);
+    const triage = await h!.connect({ name: 'claude-code', version: '1.0.372' });
+    expectValidation(await h!.call('start_run', { id: 'RCP-16', parent_run_id: s.worker }, triage));
+    const child = runIdOf(
+      await h!.call(
+        'start_run',
+        { id: 'RCP-16', parent_run_id: s.worker, agent_label: 'rcp-16-triage', triage: true },
+        triage,
+      ),
+    );
+    expectToolError(
+      await h!.call(
+        'add_note',
+        { id: 'RCP-16', text: 'Unrelated mutation', run_id: child },
+        triage,
+      ),
+      'forbidden',
+    );
+    expectToolError(
+      await h!.call(
+        'report_commit',
+        { id: 'RCP-16', sha: SHA2, branch: BRANCH, clean: true, run_id: child },
+        triage,
+      ),
+      'forbidden',
+    );
+    expectToolError(
+      await h!.call(
+        'report_commit',
+        { id: 'RCP-16', sha: SHA2, branch: BRANCH, pushed: true, clean: false, run_id: child },
+        triage,
+      ),
+      'forbidden',
+    );
+    expectRefused(await takeOver(producer), 'takeover_needs_triage', ['unknown_worktree']);
+    expectOk(
+      await h!.call(
+        'report_commit',
+        { id: 'RCP-16', sha: SHA2, branch: BRANCH, pushed: true, clean: true, run_id: child },
+        triage,
+      ),
+    );
+    expectOk(await takeOver(producer));
+    expect(status('RCP-16')).toBe('ready');
+  });
+
+  it('DKT-372: recent holder activity refuses triage', async () => {
+    const s = await setup({ park: false });
+    const triage = await h!.connect({ name: 'claude-code', version: '1.0.372' });
+    const err = expectValidation(
+      await h!.call('start_run', { id: 'RCP-16', parent_run_id: s.worker, triage: true }, triage),
+    );
+    expect(err.details?.failed).toContain('recent_activity');
+  });
+
+  it.each([
+    ['dirty', 1, 0],
+    ['unpushed', 0, 1],
+  ])(
+    'DKT-372: %s host facts cannot be bypassed by a triage run',
+    async (_state, dirty, unpushed) => {
+      const s = await setup({ park: false });
+      h!.server.clock.advance(2 * HOUR + MIN);
+      hostFacts(dirty, unpushed);
+      const triage = await h!.connect({ name: 'claude-code', version: '1.0.372' });
+      const err = expectValidation(
+        await h!.call('start_run', { id: 'RCP-16', parent_run_id: s.worker, triage: true }, triage),
+      );
+      expect(err.details?.failed).toContain('worktree_not_unknown');
+    },
+  );
+
   it('fresh host facts saying dirty override a triage clean record; stale ones fall back to it', async () => {
     const s = await setup();
     h!.server.clock.advance(2 * HOUR + MIN);
