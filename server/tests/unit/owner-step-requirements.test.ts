@@ -6,6 +6,7 @@ import {
   ownerStepsOf,
 } from '../../src/domain/owner-step-requirements.js';
 import { requireItem } from '../../src/domain/model.js';
+import { assertKnockOnsReady } from '../../src/domain/readiness.js';
 import { expectOk, startHarness, type ContractHarness } from '../contract/harness.js';
 
 let h: ContractHarness;
@@ -54,6 +55,9 @@ describe('DKT-206 host-installed owner steps', () => {
       'tools/docket-relay',
       'tools/docket-promote',
     ]);
+    expect(() => assertKnockOnsReady(h.server.runtime.db, [item])).toThrowError(
+      'Declare the owner steps on each ticket first, or give a reason to override Ready.',
+    );
   });
 
   it('derives current release review, owner decision, and Epic Ready from their records', async () => {

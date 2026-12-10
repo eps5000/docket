@@ -1,8 +1,13 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { migrateDb, openDb, type Db } from '../src/db/client.js';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
+import { migrateDb, migrationsFolder, openDb, type Db } from '../src/db/client.js';
 import { installStatusWriteGuard } from './status-write-guard.js';
+
+/** Read the journal used by the migrator so migration tests do not pin a release count. */
+export const expectedMigrationCount = (): number =>
+  readMigrationFiles({ migrationsFolder: migrationsFolder() }).length;
 
 /** A valid `ask_owner` question (decision 47), synthetic, with the given sentence. */
 export const askForm = (question: string) => ({

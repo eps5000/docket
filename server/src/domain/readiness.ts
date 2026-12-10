@@ -276,7 +276,7 @@ export function assertKnockOnsReady(
   if (ownerStepsMissing.length) {
     throw new ToolError(
       action === 'readiness' ? 'validation' : 'not_declared',
-      `Missing owner step for ${ownerStepsMissing.map(({ ticket, target }) => `${ticket}: ${target}`).join('; ')}. Declare each host-install owner step with update_item owner_steps, then check again.`,
+      `Missing owner step for ${ownerStepsMissing.map(({ ticket, target }) => `${ticket}: ${target}`).join('; ')}. ${action === 'ready' ? 'Declare the owner steps on each ticket first, or give a reason to override Ready.' : 'Declare each host-install owner step on its ticket first, then check again.'}`,
       { details: { owner_steps_missing: ownerStepsMissing } },
     );
   }
