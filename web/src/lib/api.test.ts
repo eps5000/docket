@@ -20,6 +20,7 @@ import {
   createApiClient,
   csrfToken,
   fetchWork,
+  fetchEstimateTrends,
   isConflict,
   keysForChange,
   queryKeys,
@@ -53,6 +54,34 @@ function fakeFetch(status: number, json: unknown) {
 }
 
 const COOKIES = 'theme=dark; docket_csrf=abc123-_x; other=1';
+
+it('fetches, parses and keys the estimate trends route for both consumers', async () => {
+  const query = {
+    project: 'DKT',
+    start: '2026-11-01T00:00:00.000Z',
+    end: '2026-12-01T00:00:00.000Z',
+  };
+  const response = {
+    project: 'DKT',
+    start: query.start,
+    end: query.end,
+    generated_at: query.end,
+    weeks: [],
+    projects: [],
+    epics: [],
+    ticket_rows: [],
+    baseline: [],
+    verdicts: [],
+  };
+  const { fetch, sent } = fakeFetch(200, response);
+  const client = createApiClient({ fetch });
+  expect(await fetchEstimateTrends(query, client)).toEqual(response);
+  expect(sent[0]?.url).toContain('/api/reports/estimates?');
+  expect(sent[0]?.url).toContain('project=DKT');
+  expect(queryKeys.estimateTrends(query)).toEqual(['docket', 'needsYou', 'estimateTrends', query]);
+  const bad = createApiClient({ fetch: fakeFetch(200, { ...response, weeks: 'wrong' }).fetch });
+  await expect(fetchEstimateTrends(query, bad)).rejects.toThrow();
+});
 
 describe('Work conditional reads', () => {
   it('keeps cached rows on 304 and sends the previous ETag only with cached data', async () => {

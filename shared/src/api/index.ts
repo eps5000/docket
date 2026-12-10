@@ -31,5 +31,6 @@ export * from './sync.js';
 export * from './usage.js';
 export * from './delivery-metrics.js';
 export * from './estimates.js';
+export * from './estimate-trends.js';
 export * from './updater.js';
 export * from './routes.js';
