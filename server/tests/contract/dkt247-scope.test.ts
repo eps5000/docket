@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
-import { pageTicketFacts } from '../../src/domain/workflow/facts.js';
+import { computeFacts, pageTicketFacts } from '../../src/domain/workflow/facts.js';
+import { evaluate } from '../../src/domain/workflow/engine.js';
+import { scopeChangeSeq } from '../../src/domain/workflow/scope-currency.js';
 import { SCOPE_REASONS, SCOPE_TIE_BREAK } from '@docket/shared';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 
@@ -245,6 +247,338 @@ describe('DKT-261 mid-build scope', () => {
     expect(status(id)).toBe('ready');
   });
 
+  it.each(['task-contract.md', 'workplan.md'])(
+    'keeps a mid-flight scope pass current after %s is stored',
+    async (name) => {
+      const id = await addedTicket();
+      await triage(id);
+      const run_id = await verifierRun();
+      expectOk(
+        await h.call(
+          'add_note',
+          {
+            id,
+            text: 'Within the approved outcome.',
+            scope: 'pass',
+            scope_reasons: ['spirit'],
+            run_id,
+          },
+          h.b,
+        ),
+      );
+      expect(status(id)).toBe('ready');
+      expectOk(
+        await h.call('put_document', {
+          item_id: id,
+          name,
+          kind: 'planning',
+          mime: 'text/markdown',
+          content_text: '# Execution details\nNo change to the approved outcome.',
+        }),
+      );
+      expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_passed).toBe(true);
+      expect(
+        computeFacts(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).scope_passed,
+      ).toBe(true);
+      expect(status(id)).toBe('ready');
+      expectOk(await h.call('claim_lead', { id, agent_label: 'ticket-implementer' }));
+    },
+  );
+
+  it('keeps a failed scope result current when execution details are stored', async () => {
+    const id = await addedTicket();
+    const question = await failScope(id);
+    expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_failed).toBe(true);
+    expectOk(
+      await h.call('put_document', {
+        item_id: id,
+        name: 'task-contract.md',
+        kind: 'planning',
+        mime: 'text/markdown',
+        content_text: '# Execution details\nThe scope failure still needs an owner choice.',
+      }),
+    );
+    expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_failed).toBe(true);
+    expect(
+      computeFacts(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).scope_failed,
+    ).toBe(true);
+    expect(
+      sql()
+        .prepare('SELECT answered_at, withdrawn_at FROM questions WHERE id = ?')
+        .get(question.id),
+    ).toMatchObject({ answered_at: null, withdrawn_at: null });
+  });
+
+  it('keeps a scope pass current across ticket bookkeeping changes', async () => {
+    const id = await addedTicket();
+    await triage(id);
+    const run_id = await verifierRun();
+    expectOk(
+      await h.call(
+        'add_note',
+        { id, text: 'Within approved scope.', scope: 'pass', scope_reasons: ['spirit'], run_id },
+        h.b,
+      ),
+    );
+    const version = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    expectOk(
+      await h.call('update_item', {
+        id,
+        expected_version: version,
+        title: 'Mid-build implementation with clearer title',
+        description_md: 'Execution notes only.',
+      }),
+    );
+    expectOk(await h.call('set_checks', { id, checks: [{ text: 'Run focused tests' }] }));
+    expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_passed).toBe(true);
+    expect(
+      computeFacts(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).scope_passed,
+    ).toBe(true);
+  });
+
+  it('keeps a scope pass through human review, gaps, effort, rollout, questions and block links', async () => {
+    const id = await addedTicket();
+    await triage(id);
+    const verifier = await verifierRun();
+    expectOk(
+      await h.call(
+        'add_note',
+        {
+          id,
+          text: 'Within approved scope.',
+          scope: 'pass',
+          scope_reasons: ['spirit'],
+          run_id: verifier,
+        },
+        h.b,
+      ),
+    );
+    const noteSeq = (
+      sql().prepare('SELECT note_event_seq FROM scope_results WHERE item_id = ?').get(id) as {
+        note_event_seq: number;
+      }
+    ).note_event_seq;
+    const stillScoped = () => {
+      expect(scopeChangeSeq(h.server.runtime.db, id, 'RCP-1')).toBeLessThan(noteSeq);
+      expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_passed).toBe(true);
+    };
+    const run_id = expectOk(await h.call('claim_lead', { id, agent_label: 'ticket-implementer' }))
+      .structured.run_id as string;
+    const version = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    expectOk(
+      await h.call('update_item', {
+        id,
+        expected_version: version,
+        known_gaps: [
+          {
+            gap: 'An unrelated deployment caveat.',
+            reason: 'The review environment differs from production.',
+            settlement_plan: 'Confirm during production smoke.',
+          },
+        ],
+        effort: 2,
+        rollout: true,
+        run_id,
+      }),
+    );
+    stillScoped();
+    expectOk(
+      await h.call('declare_human_review', {
+        id,
+        run_id,
+        items: ['Inspect the staged result'],
+      }),
+    );
+    stillScoped();
+    const sibling = await addedTicket();
+    expectOk(await h.call('link_items', { from: sibling, to: id, type: 'blocks', run_id }));
+    stillScoped();
+    expectOk(
+      await h.call('ask_owner', {
+        id,
+        run_id,
+        question: 'Which staged window is preferred?',
+        context: 'The delivery window is undecided.',
+        why_it_matters: 'The owner chooses the window.',
+        gap: {
+          kind: 'non_action',
+          category: 'priority',
+          choice: 'Delivery window',
+          boundary: 'Owner selects the window.',
+        },
+        recommendation_reason: 'Morning leaves the day for observation.',
+        options: [
+          {
+            label: 'Morning',
+            description: 'Use morning.',
+            consequences: 'Run before noon.',
+            recommended: true,
+          },
+          { label: 'Evening', description: 'Use evening.', consequences: 'Run after noon.' },
+        ],
+      }),
+    );
+    stillScoped();
+  });
+
+  it('voids a passing scope result when a split moves acceptance off the ticket', async () => {
+    const id = await addedTicket();
+    await triage(id);
+    const version = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    expectOk(
+      await h.call('update_item', {
+        id,
+        expected_version: version,
+        acceptance: ['The approved outcome works.', 'The second requirement works.'],
+      }),
+    );
+    const run_id = await verifierRun();
+    expectOk(
+      await h.call(
+        'add_note',
+        {
+          id,
+          text: 'Both criteria are in scope.',
+          scope: 'pass',
+          scope_reasons: ['spirit'],
+          run_id,
+        },
+        h.b,
+      ),
+    );
+    const splitVersion = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Implementation',
+        title: 'Split-off criterion',
+        split_from: { id, expected_version: splitVersion, move: [2], relation: 'none' },
+      }),
+    );
+    expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_passed).toBe(false);
+    expect(
+      computeFacts(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).scope_passed,
+    ).toBe(false);
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).next_action,
+    ).toMatch(/Scope pass voided by a change to acceptance at .+; re-check scope/);
+  });
+
+  it('keeps a passing scope result when a split only copies acceptance', async () => {
+    const id = await addedTicket();
+    await triage(id);
+    const run_id = await verifierRun();
+    expectOk(
+      await h.call(
+        'add_note',
+        { id, text: 'Within approved scope.', scope: 'pass', scope_reasons: ['spirit'], run_id },
+        h.b,
+      ),
+    );
+    const version = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Implementation',
+        title: 'Copied criterion',
+        split_from: { id, expected_version: version, move: [], copy: [1], relation: 'none' },
+      }),
+    );
+    expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_passed).toBe(true);
+  });
+
+  it('names an epic move when it voids a passing scope result', async () => {
+    const id = await addedTicket();
+    await triage(id);
+    const run_id = await verifierRun();
+    expectOk(
+      await h.call(
+        'add_note',
+        { id, text: 'Within approved scope.', scope: 'pass', scope_reasons: ['spirit'], run_id },
+        h.b,
+      ),
+    );
+    const version = () =>
+      (sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number })
+        .version;
+    expectOk(await h.call('update_item', { id, expected_version: version(), epic: null }));
+    expectOk(await h.call('update_item', { id, expected_version: version(), epic: 'RCP-1' }));
+    expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_passed).toBe(false);
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).next_action,
+    ).toMatch(/Scope pass voided by a change to epic at .+; re-check scope/);
+  });
+
+  it.each(['outcome', 'acceptance', 'type', 'shared'] as const)(
+    'invalidates a passing scope result after the %s changes',
+    async (change) => {
+      const id = await addedTicket();
+      await triage(id);
+      const run_id = await verifierRun();
+      expectOk(
+        await h.call(
+          'add_note',
+          { id, text: 'Within approved scope.', scope: 'pass', scope_reasons: ['spirit'], run_id },
+          h.b,
+        ),
+      );
+      expect(status(id)).toBe('ready');
+      if (change === 'shared') {
+        expectOk(
+          await h.call('declare_shared_changes', {
+            id,
+            changes: [{ part: 'file:scope-fixture', change: 'add' }],
+            new_parts: [{ key: 'file:scope-fixture', kind: 'file', paths: ['scope-fixture.ts'] }],
+          }),
+        );
+      } else {
+        const version = (
+          sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+        ).version;
+        expectOk(
+          await h.call('update_item', {
+            id,
+            expected_version: version,
+            ...(change === 'outcome'
+              ? { outcome_md: 'A revised outcome.' }
+              : change === 'acceptance'
+                ? { acceptance: ['A revised acceptance criterion.'] }
+                : { type: 'Design' }),
+          }),
+        );
+      }
+      expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_passed).toBe(false);
+      expect(
+        computeFacts(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).scope_passed,
+      ).toBe(false);
+      const refused = expectToolError(
+        await h.call('claim_lead', { id, agent_label: 'ticket-implementer' }),
+        'epic_not_ready',
+      );
+      const label =
+        change === 'shared' ? 'shared parts' : change === 'outcome' ? 'outcome' : change;
+      const action = evaluate(
+        h.server.runtime.db,
+        id,
+        h.server.runtime.clock().toISOString(),
+      ).next_action;
+      expect(action).toMatch(
+        new RegExp(`Scope pass voided by a change to ${label} at .+; re-check scope`),
+      );
+      expect(refused.message).toContain(action!);
+    },
+  );
+
   it('moves a written-up mid-build Bug directly to Ready', async () => {
     const id = await addedTicket('Bug');
     expect(status(id)).toBe('inbox');
@@ -346,6 +680,20 @@ describe('DKT-261 mid-build scope', () => {
       await h.call('add_note', { id, run_id, text: 'Ready to build.', readiness: 'pass' }, h.b),
     );
     expect(status(id)).toBe('ready');
+    expectOk(
+      await h.call('put_document', {
+        item_id: id,
+        name: 'task-contract.md',
+        kind: 'planning',
+        content_text: '# Release finding execution',
+      }),
+    );
+    const facts = pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts;
+    expect(facts?.scope_passed).toBe(true);
+    expect(facts?.readiness_current).toBe(false);
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
+    ).toBe('readiness_check');
   });
 
   it.each(['Design', 'Exploration'] as const)(
@@ -362,6 +710,9 @@ describe('DKT-261 mid-build scope', () => {
         ),
       );
       expect(status(id)).toBe('planning');
+      expect(
+        evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).next_action,
+      ).toBe(`Check readiness for ${id}`);
       expectOk(
         await h.call(
           'add_note',
@@ -370,6 +721,20 @@ describe('DKT-261 mid-build scope', () => {
         ),
       );
       expect(status(id)).toBe('ready');
+      expectOk(
+        await h.call('put_document', {
+          item_id: id,
+          name: 'task-contract.md',
+          kind: 'planning',
+          content_text: '# Execution details',
+        }),
+      );
+      const facts = pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts;
+      expect(facts?.scope_passed).toBe(true);
+      expect(facts?.readiness_current).toBe(false);
+      const state = evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString());
+      expect(state.substatus).toBe('readiness_check');
+      expect(state.next_action).toBe(`Recheck readiness for ${id} after its planning changed`);
     },
   );
 
@@ -594,10 +959,16 @@ describe('DKT-261 mid-build scope', () => {
   it('withdraws the open scope question when its ticket leaves the epic', async () => {
     const id = await addedTicket();
     const question = await failScope(id);
+    const result = sql()
+      .prepare(
+        'SELECT note_event_seq FROM scope_results WHERE item_id = ? ORDER BY note_event_seq DESC LIMIT 1',
+      )
+      .get(id) as { note_event_seq: number };
     const version = (
       sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
     ).version;
     expectOk(await h.call('update_item', { id, expected_version: version, epic: null }));
+    expect(scopeChangeSeq(h.server.runtime.db, id, null)).toBeGreaterThan(result.note_event_seq);
     expect(
       sql().prepare('SELECT withdrawn_at FROM questions WHERE id = ?').get(question.id),
     ).toMatchObject({ withdrawn_at: expect.any(String) });
@@ -959,6 +1330,7 @@ describe('DKT-261 mid-build scope', () => {
         name,
         document_version_id: put.structured.document_version_id,
       });
+      expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_passed).toBe(true);
     }
     expectOk(
       await h.call('put_document', {
@@ -974,6 +1346,10 @@ describe('DKT-261 mid-build scope', () => {
     expect(
       sql().prepare('SELECT invalidated_at FROM planning_approvals WHERE id = ?').get(approval.id),
     ).toMatchObject({ invalidated_at: expect.any(String) });
+    expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_passed).toBe(false);
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).next_action,
+    ).toContain('Scope pass voided by a change to approved epic design');
   });
 
   it.each([

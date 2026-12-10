@@ -28,6 +28,7 @@ const ticketRows = [
   ['shaped', 'planning'],
   ['triage', 'inbox'],
   ['scope_check', 'planning'],
+  ['readiness_check', 'planning'],
   ['owner_scope_decision', 'planning'],
   ['claimable', 'ready'],
   ['waiting_on_dependency', 'ready'],
@@ -73,8 +74,8 @@ function matches(expr: FactExpr, facts: ReadonlySet<FactName>): boolean {
 }
 
 describe('Docket default workflow definition', () => {
-  it('invalidates known tokens when Bug regression routing changes', () => {
-    expect(DOCKET_DEFAULT.version).toBe(10);
+  it('invalidates known tokens when mid-flight readiness routing changes', () => {
+    expect(DOCKET_DEFAULT.version).toBe(12);
   });
 
   it('has plain-language blocker labels for every workflow fact', () => {
@@ -96,7 +97,8 @@ describe('Docket default workflow definition', () => {
       DOCKET_DEFAULT.standalone.map(({ substatus, status }) => [substatus, status]).reverse(),
     ).toEqual(
       ticketRows.filter(
-        ([substatus]) => !['shaped', 'scope_check', 'owner_scope_decision'].includes(substatus),
+        ([substatus]) =>
+          !['shaped', 'scope_check', 'readiness_check', 'owner_scope_decision'].includes(substatus),
       ),
     );
   });
@@ -131,6 +133,7 @@ describe('Docket default workflow definition', () => {
       { from: 'epic' },
       'producer',
       'verifier',
+      'verifier',
       'owner',
       'implementer',
       { from: 'blocker' },
@@ -146,7 +149,7 @@ describe('Docket default workflow definition', () => {
     expect(DOCKET_DEFAULT.epic.map((step) => step.next_owner).reverse()).toEqual(epicOwners);
     expect(DOCKET_DEFAULT.ticket.map((step) => step.next_owner).reverse()).toEqual(ticketOwners);
     expect(DOCKET_DEFAULT.standalone.map((step) => step.next_owner).reverse()).toEqual(
-      ticketOwners.filter((_, index) => ![1, 3, 4].includes(index)),
+      ticketOwners.filter((_, index) => ![1, 3, 4, 5].includes(index)),
     );
   });
 

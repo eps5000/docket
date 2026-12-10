@@ -130,6 +130,12 @@ const ticketCases: { step: string; status: string; owner: string | null; facts: 
     facts: ['added_mid_flight', 'ticket_shaped'],
   },
   {
+    step: 'readiness_check',
+    status: 'planning',
+    owner: 'verifier',
+    facts: ['added_mid_flight', 'ticket_shaped', 'scope_passed'],
+  },
+  {
     step: 'owner_scope_decision',
     status: 'planning',
     owner: 'owner',
@@ -371,8 +377,8 @@ describe('DKT-247 read-only workflow engine', () => {
     const state = evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString(), {
       config: h.server.runtime.config,
     });
-    expect(state.definition).toEqual({ id: 'docket-default', version: 10 });
-    expect(state.token).toMatch(new RegExp(`^ws1\\.10\\.${id}\\.\\d+$`));
+    expect(state.definition).toEqual({ id: 'docket-default', version: 12 });
+    expect(state.token).toMatch(new RegExp(`^ws1\\.12\\.${id}\\.\\d+$`));
     expect(state.substatus).toBe('idea');
   });
 
