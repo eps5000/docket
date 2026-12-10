@@ -102,7 +102,9 @@ it('server-only version change keeps writes allowed and shows no banner', async 
   await waitFor(() => expect(calls.some((call) => call === 'GET /api/bootstrap')).toBe(true));
   bootVersion = '0.0.0-new';
   act(() => window.dispatchEvent(new Event('focus')));
-  await waitFor(() => expect(calls.filter((call) => call === 'GET /api/bootstrap')).toHaveLength(2));
+  await waitFor(() =>
+    expect(calls.filter((call) => call === 'GET /api/bootstrap')).toHaveLength(2),
+  );
   expect(screen.queryByRole('button', { name: 'Reload page' })).toBeNull();
   expect(document.querySelector('fieldset.livefs')?.hasAttribute('disabled')).toBe(false);
 });

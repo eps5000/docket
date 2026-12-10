@@ -28,6 +28,24 @@ export function readAppVersion(
 
 export const APP_VERSION = readAppVersion();
 
+/** Identity stamped into the served index.html after Vite builds the web assets. */
+export function readWebBundleId(
+  file: URL = new URL('../../web/dist/bundle.json', import.meta.url),
+): string {
+  try {
+    const { web_bundle_id } = JSON.parse(readFileSync(file, 'utf8')) as {
+      web_bundle_id?: unknown;
+    };
+    if (typeof web_bundle_id === 'string' && /^[0-9a-f]{64}$/.test(web_bundle_id))
+      return web_bundle_id;
+  } catch {
+    // A source-only server may run without a built web app.
+  }
+  return 'unbuilt';
+}
+
+export const WEB_BUNDLE_ID = readWebBundleId();
+
 /** Exact commit baked into the running image. An absent manifest leaves retirement waiting. */
 export function readAppCommit(
   file: URL = new URL('../../release.json', import.meta.url),
