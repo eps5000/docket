@@ -148,7 +148,7 @@ export function computeTicketActuals(facts: TicketFacts, now: string): TicketAct
   let wait: PhaseActual;
   if (!readyAt)
     wait = claimAt
-      ? phase('unknown', null, claimAt, 'no Ready event')
+      ? phase('unknown', null, claimAt, 'claimed without moving to Ready')
       : open
         ? phase('not_started', null, null)
         : phase('unknown', null, null, 'never moved to Ready');

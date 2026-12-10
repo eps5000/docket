@@ -230,6 +230,25 @@ describe('DKT-367 phases (FR-004)', () => {
     expect(a.phases.build.hours).toBe(2.5);
   });
 
+  it('names a claim straight from Planning, with no Ready, as the reason wait is unknown', () => {
+    const a = computeTicketActuals(
+      facts({
+        statuses: [
+          { at: H(-1), status: 'planning' },
+          { at: H(1), status: 'progress' },
+          { at: H(5), status: 'done' },
+        ],
+      }),
+      NOW,
+    );
+    expect(a.phases.wait).toMatchObject({
+      state: 'unknown',
+      end: H(1),
+      reason: 'claimed without moving to Ready',
+    });
+    expect(a.phases.total.hours).toBe(4);
+  });
+
   it('keeps a canceled ticket’s partial actuals with total unknown', () => {
     const a = computeTicketActuals(
       facts({
