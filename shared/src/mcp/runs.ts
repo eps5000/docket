@@ -287,6 +287,8 @@ export const startRunInput = mutationInput({
   id: itemId,
   parent_run_id: runIdField,
   agent_label: agentLabel.optional(),
+  /** DKT-372: verify a stale lead's unknown worktree before takeover. */
+  triage: z.boolean().optional(),
   ...recoveryFields,
 }).superRefine(oneBrief);
 export const startRunOutput = mutationOutput({ run_id: z.string() });

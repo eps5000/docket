@@ -73,6 +73,31 @@ const WORKTREE_FAILURES: readonly TakeoverFailure[] = [
   'unknown_worktree',
 ];
 
+/** Admit a triage child only when worktree evidence is the sole takeover blocker. */
+export function assertStaleTriageAllowed(
+  w: WriteContext,
+  item: ItemRow,
+  holder: RunRow,
+  takeoverAfterMs: number,
+  sessionGone: boolean,
+): void {
+  const lastSignal = lastSignalOf(w, holder);
+  const live = holder.state !== 'parked' && !leaseExpired(holder, w.now) && !sessionGone;
+  const waitMs = orcaSaysGone(holder, w.now) ? 0 : takeoverAfterMs;
+  const tree = worktreeOf(w, holder, item, lastSignal);
+  const failed = [
+    ...(live ? ['live_holder'] : []),
+    ...(item.status === 'review' ? ['in_review'] : []),
+    ...(openPacketOf(w.db, item.id) ? ['open_packet'] : []),
+    ...(ms(w.now) - ms(lastSignal) < waitMs ? ['recent_activity'] : []),
+    ...(tree.state !== 'unknown' ? ['worktree_not_unknown'] : []),
+  ];
+  if (failed.length)
+    throw new ToolError('validation', `Triage run refused for ${item.id}: ${failed.join(', ')}.`, {
+      details: { failed },
+    });
+}
+
 const FAILURE_TEXT: Record<TakeoverFailure, string> = {
   not_epic_producer: "you aren't its epic's recorded producer",
   live_holder: 'the holder is live',
