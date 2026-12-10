@@ -60,7 +60,8 @@ function LiveUpdater($Paths, [string]$NodePath) {
   $process = Get-CimInstance Win32_Process -Filter "ProcessId = $pidText" -ErrorAction Stop
   if (-not $process) { return $false }
   $started = ([DateTimeOffset]$process.CreationDate).ToUnixTimeMilliseconds()
-  $lockTime = ([DateTimeOffset](Get-Item -LiteralPath $lock).CreationTimeUtc).ToUnixTimeMilliseconds()
+  # NTFS may retain an old creation time when the lock's PID is rewritten.
+  $lockTime = ([DateTimeOffset](Get-Item -LiteralPath $lock).LastWriteTimeUtc).ToUnixTimeMilliseconds()
   $line = [string]$process.CommandLine
   if ([string]$process.ExecutablePath -ine $NodePath -or
       -not (ExactArgument $line $Paths.Program)) { throw 'Updater lock PID belongs to another process.' }
