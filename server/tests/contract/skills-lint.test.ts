@@ -548,6 +548,24 @@ describe('skills lint (T148)', () => {
     });
   });
 
+  // DKT-229: every skill is installed into other projects, including gated references.
+  describe('release staging follows the project Workflow notes', () => {
+    it('keeps Docket staging names and commands out of shipped skills', () => {
+      for (const skill of skills) {
+        for (const file of [skill, ...referenceFiles(skill)]) {
+          expect(file.text, file.path).not.toMatch(/docket-dev|docket-deploy stage/);
+        }
+      }
+    });
+
+    it('directs release and packet writers to the project staging environment', () => {
+      const release = readText(join(SKILLS_DIR, 'docket-producer/references/release.md'));
+      const packet = readText(join(SKILLS_DIR, 'docket-review-packet/SKILL.md'));
+      expect(release).toContain("project's staging environment named in its Workflow notes");
+      expect(packet).toContain("project's staging environment named in its Workflow notes");
+    });
+  });
+
   // Decision 55: the producer role, for any project and any orchestrator.
   describe('docket-producer', () => {
     const producer = () => skills.find((s) => s.folder === 'docket-producer')!.text;

@@ -73,6 +73,9 @@ function matches(expr: FactExpr, facts: ReadonlySet<FactName>): boolean {
 }
 
 describe('Docket default workflow definition', () => {
+  it('matches the runtime review environment default for an unset Workflow switch', () => {
+    expect(DOCKET_DEFAULT.switches.review_env).toBe('merge');
+  });
   it('invalidates known tokens when Bug regression routing changes', () => {
     expect(DOCKET_DEFAULT.version).toBe(10);
   });

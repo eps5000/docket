@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { releaseGates } from '../../src/domain/release.js';
+import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { legacyRelease } from '../release-helpers.js';
 import {
@@ -45,6 +46,38 @@ function releasePath(legacy = false) {
 const target = 'Verify target: docket-dev http://127.0.0.1:7421 version abc1234.';
 
 describe('DKT-155 after-review release gates', () => {
+  it('requires a non-DKT project’s named review environment', () => {
+    d.write(OWNER_ACTOR, (w) =>
+      saveWorkflowEdit(w, {
+        project: 'TST',
+        content_md: '## Switches\n- Review environment: shared Dev',
+        note: null,
+        author: 'owner',
+        how: 'You saved',
+      }),
+    );
+    const { id, producer } = releasePath();
+    d.write(producer, (w, s) => s.humanReview.declare(w, { id, items: ['Judge staged release'] }));
+    for (const how of [
+      ['Verify target: docket-dev http://127.0.0.1:7421 version abc1234.'],
+      ['Verify target: shared Dev http://127.0.0.1:7421.'],
+    ]) {
+      expect(
+        d.fails(producer, (w, s) => s.packets.submit(w, packetArgs(id, { how })), 'validation')
+          .message,
+      ).toContain('shared Dev');
+    }
+    expect(
+      d.write(producer, (w, s) =>
+        s.packets.submit(
+          w,
+          packetArgs(id, {
+            how: ['Verify target: shared Dev http://127.0.0.1:7421 version abc1234.'],
+          }),
+        ),
+      ).item.status,
+    ).toBe('review');
+  });
   for (const legacy of [false, true]) {
     it(`${legacy ? 'legacy Release' : 'epic'} reaches Review with later checks and steps open, but not Done`, () => {
       const { epic, id, producer } = releasePath(legacy);
