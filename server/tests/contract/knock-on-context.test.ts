@@ -56,6 +56,35 @@ async function ownerPost(path: string, body: unknown) {
 }
 
 describe('DKT-309 get_context.shared catalog result', () => {
+  it('requires a decision record for a declared budget cap change (DKT-362)', async () => {
+    const id = await item('Raise tool-list cap');
+    const budget = 'budget:tool-list';
+    const decision = 'doc:global/docs/decisions/README.md#decision-records';
+    await declare(
+      id,
+      [{ part: budget, change: 'change' }],
+      [{ key: budget, paths: ['server/tests/contract/token-budget.test.ts'] }],
+    );
+
+    const before = ((await context(id)).structured.context as {
+      shared: { knock_on_check: { missing: { trigger: string; required: string }[] } };
+    }).shared.knock_on_check;
+    expect(before.missing).toContainEqual(expect.objectContaining({ trigger: budget, required: decision }));
+
+    await declare(
+      id,
+      [
+        { part: budget, change: 'change' },
+        { part: decision, change: 'change' },
+      ],
+      [{ key: decision, paths: ['docs/decisions/*.md'] }],
+    );
+    const after = ((await context(id)).structured.context as {
+      shared: { knock_on_check: { missing: { required: string }[] } };
+    }).shared.knock_on_check;
+    expect(after.missing).not.toContainEqual(expect.objectContaining({ required: decision }));
+  });
+
   it('names missing K1 and K2 declarations with a bounded correction', async () => {
     const id = await item('Tool change');
     await declare(
