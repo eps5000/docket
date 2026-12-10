@@ -338,6 +338,53 @@ describe('DKT-261 mid-build scope', () => {
     ).toBe(true);
   });
 
+  it('voids a passing scope result when a split moves acceptance off the ticket', async () => {
+    const id = await addedTicket();
+    await triage(id);
+    const version = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    expectOk(
+      await h.call('update_item', {
+        id,
+        expected_version: version,
+        acceptance: ['The approved outcome works.', 'The second requirement works.'],
+      }),
+    );
+    const run_id = await verifierRun();
+    expectOk(
+      await h.call(
+        'add_note',
+        {
+          id,
+          text: 'Both criteria are in scope.',
+          scope: 'pass',
+          scope_reasons: ['spirit'],
+          run_id,
+        },
+        h.b,
+      ),
+    );
+    const splitVersion = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Implementation',
+        title: 'Split-off criterion',
+        split_from: { id, expected_version: splitVersion, move: [2], relation: 'none' },
+      }),
+    );
+    expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_passed).toBe(false);
+    expect(
+      computeFacts(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).scope_passed,
+    ).toBe(false);
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).next_action,
+    ).toMatch(/Scope pass voided by a change to acceptance at .+; re-check scope/);
+  });
+
   it.each(['outcome', 'acceptance', 'type', 'shared'] as const)(
     'invalidates a passing scope result after the %s changes',
     async (change) => {
