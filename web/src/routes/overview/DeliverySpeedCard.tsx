@@ -23,6 +23,10 @@ const MEASURES: {
 ];
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const reportPath = (scope: string) =>
+  scope === 'all'
+    ? paths.deliveryReport()
+    : `${paths.deliveryReport()}?project=${encodeURIComponent(scope)}`;
 
 /** The trends verdict compares the last two complete UTC weeks with the four before. */
 export function fullWeekWindow(now = new Date()) {
@@ -48,7 +52,7 @@ export function DeliverySpeedCard({ scope }: { scope: string }) {
     <Card data-card="delivery-speed" data-testid="delivery-speed" className="ov-delivery-speed">
       <CardHeader
         title={`Delivery speed · ${scope === 'all' ? 'All projects' : scope}`}
-        extra={<Link to={paths.deliveryReport()}>Open report</Link>}
+        extra={<Link to={reportPath(scope)}>Open report</Link>}
       />
       {trends.isError ? (
         <p className="src ov-speed-error" role="status">
@@ -68,10 +72,11 @@ export function DeliverySpeedCard({ scope }: { scope: string }) {
 
 function formatValue(value: number | null, unit: (typeof MEASURES)[number]['unit']): string {
   if (value === null) return '—';
-  if (unit === 'hours') return `${value.toFixed(1)} h`;
-  if (unit === 'dollars') return `$${Math.round(value)}`;
-  if (unit === 'share') return `${Math.round(value * 100)}%`;
-  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+  const precise = (n: number) => (n > 0 && n < 0.005 ? '<0.01' : String(Number(n.toFixed(2))));
+  if (unit === 'hours') return `${precise(value)} h`;
+  if (unit === 'dollars') return value > 0 && value < 0.005 ? '<$0.01' : `$${precise(value)}`;
+  if (unit === 'share') return `${precise(value * 100)}%`;
+  return precise(value);
 }
 
 function Value({
@@ -97,11 +102,13 @@ function Value({
 
 function MeasureRow({
   measureKey,
+  baselineIsDkt,
   measure,
   name,
   unit,
 }: {
   measureKey: MeasureKey;
+  baselineIsDkt: boolean;
   measure: Measure;
   name: string;
   unit: (typeof MEASURES)[number]['unit'];
@@ -116,7 +123,7 @@ function MeasureRow({
         <Value value={measure.before} count={measure.before_count} unit={unit} />
       </td>
       <td>
-        {measureKey === 'estimate_accuracy' && measure.baseline === null ? (
+        {baselineIsDkt && measureKey === 'estimate_accuracy' && measure.baseline === null ? (
           'not estimated'
         ) : (
           <Value value={measure.baseline} unit={unit} />
@@ -145,10 +152,12 @@ export function DeliverySpeedView({
     <Card data-card="delivery-speed" data-testid="delivery-speed" className="ov-delivery-speed">
       <CardHeader
         title={`Delivery speed · ${scope === 'all' ? 'All projects' : scope}`}
-        extra={<Link to={paths.deliveryReport()}>Open report</Link>}
+        extra={<Link to={reportPath(scope)}>Open report</Link>}
       />
       <div className="ov-speed-body">
-        <p className="src">Last 2 full weeks vs the 4 before · baseline Dec 9–10, 2026</p>
+        <p className="src">
+          Last 2 full weeks vs the 4 before · baseline: DKT only, Dec 9–10, 2026
+        </p>
         {selected ? (
           <>
             <div
@@ -172,6 +181,7 @@ export function DeliverySpeedView({
                     <MeasureRow
                       key={key}
                       measureKey={key}
+                      baselineIsDkt={scope === 'DKT' || scope === 'all'}
                       measure={selected.measures[key]}
                       name={name}
                       unit={unit}

@@ -33,7 +33,12 @@ const verdict = (project: string, sparse = false): Verdict => ({
   before_start: '2026-10-26T00:00:00.000Z',
   end: '2026-12-07T00:00:00.000Z',
   measures: {
-    ticket_time: measure(1.6, 1.3, 1.5, 'steady', 'steady (+23%)'),
+    ticket_time:
+      project === 'all'
+        ? measure(4.25, 3, 1.5, 'slower', 'slower (+42%)')
+        : project === 'GF'
+          ? measure(2.8, 2.2, null, 'slower', 'slower (+27%)')
+          : measure(1.6, 1.3, 1.5, 'steady', 'steady (+23%)'),
     time_to_land: measure(1.4, 0.9, 0.9, 'slower', 'slower (+56%)'),
     review_rounds: measure(2.5, 2, 2.6, 'slower', 'slower (+25%)'),
     cost_per_ticket: measure(13, 14, 13, 'steady', 'steady'),
@@ -54,6 +59,7 @@ describe('Overview delivery speed', () => {
       </MemoryRouter>,
     );
     const card = screen.getByTestId('delivery-speed');
+    expect(within(card).getByText(/baseline: DKT only/)).toBeTruthy();
     expect(
       within(card).getByRole('heading', {
         name: `Delivery speed · ${scope === 'all' ? 'All projects' : 'DKT'}`,
@@ -61,10 +67,12 @@ describe('Overview delivery speed', () => {
     ).toBeTruthy();
     const rows = within(card).getAllByRole('row');
     expect(rows).toHaveLength(6);
-    expect(within(rows[1]!).getByText('1.6 h')).toBeTruthy();
-    expect(within(rows[1]!).getByText('1.3 h')).toBeTruthy();
+    expect(within(rows[1]!).getByText(scope === 'all' ? '4.25 h' : '1.6 h')).toBeTruthy();
+    expect(within(rows[1]!).getByText(scope === 'all' ? '3 h' : '1.3 h')).toBeTruthy();
     expect(within(rows[1]!).getByText('1.5 h')).toBeTruthy();
-    expect(within(rows[1]!).getByText('steady (+23%)')).toBeTruthy();
+    expect(
+      within(rows[1]!).getByText(scope === 'all' ? 'slower (+42%)' : 'steady (+23%)'),
+    ).toBeTruthy();
     expect(within(rows[2]!).getByText('slower (+56%)')).toBeTruthy();
     expect(within(rows[3]!).getByText('2.5')).toBeTruthy();
     expect(within(rows[4]!).getAllByText('$13')).toHaveLength(2);
@@ -72,7 +80,7 @@ describe('Overview delivery speed', () => {
     expect(within(rows[5]!).getByText('not estimated')).toBeTruthy();
     expect(within(rows[5]!).getByText('faster')).toBeTruthy();
     expect(within(card).getByRole('link', { name: 'Open report' }).getAttribute('href')).toBe(
-      '/reports/delivery',
+      scope === 'all' ? '/reports/delivery' : '/reports/delivery?project=DKT',
     );
   });
 
@@ -92,6 +100,20 @@ describe('Overview delivery speed', () => {
     expect(within(row).getByText('not estimated')).toBeTruthy();
   });
 
+  it('shows no DKT baseline in another project scope', () => {
+    render(
+      <MemoryRouter>
+        <DeliverySpeedView
+          data={{ verdicts: [verdict('GF')] } as EstimateTrendsResponse}
+          scope="GF"
+        />
+      </MemoryRouter>,
+    );
+    const row = screen.getByRole('row', { name: /On estimate/ });
+    expect(within(row).getByText('—')).toBeTruthy();
+    expect(within(row).queryByText('not estimated')).toBeNull();
+  });
+
   it('offers project ticket-time and time-to-land comparisons in all-project scope', () => {
     render(
       <MemoryRouter>
@@ -106,7 +128,22 @@ describe('Overview delivery speed', () => {
     const group = screen.getByText('Ticket time and time to land by project · 2');
     expect(group.closest('details')?.querySelectorAll('li')).toHaveLength(2);
     expect(group.closest('details')?.textContent).toContain('DKT · Ticket time 1.6 h');
-    expect(group.closest('details')?.textContent).toContain('GF · Ticket time 1.6 h');
+    expect(group.closest('details')?.textContent).toContain('GF · Ticket time 2.8 h');
+  });
+
+  it('keeps small non-zero times and fractional rounds visible', () => {
+    const small = verdict('DKT');
+    small.measures.ticket_time.recent = 0.04;
+    small.measures.review_rounds.recent = 3.25;
+    small.measures.cost_per_ticket.recent = 0.004;
+    render(
+      <MemoryRouter>
+        <DeliverySpeedView data={{ verdicts: [small] } as EstimateTrendsResponse} scope="DKT" />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('row', { name: /Ticket time/ }).textContent).toContain('0.04 h');
+    expect(screen.getByRole('row', { name: /Review rounds/ }).textContent).toContain('3.25');
+    expect(screen.getByRole('row', { name: /Cost per ticket/ }).textContent).toContain('<$0.01');
   });
 
   it('uses the last six full UTC weeks', () => {

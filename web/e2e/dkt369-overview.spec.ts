@@ -6,12 +6,13 @@ useSeededContainer();
 test.beforeEach(async ({ page }) => {
   await unlock(page.context());
   await page.context().addInitScript(() => localStorage.setItem('docket.notifications', 'off'));
-  await page.context().addInitScript(() => sessionStorage.setItem('docket.scope', 'RCP'));
 });
 
 test('card, Needs you and both themes fit at desktop and phone widths', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
+  await page.evaluate(() => sessionStorage.setItem('docket.scope', 'RCP'));
+  await page.reload();
   const card = page.locator('[data-card="delivery-speed"]');
   await expect(card).toBeVisible();
   await expect(card.getByRole('table')).toBeVisible();
@@ -33,4 +34,20 @@ test('card, Needs you and both themes fit at desktop and phone widths', async ({
   );
   expect(overflow).toBeLessThanOrEqual(0);
   await expectAxeClean(page, 'DKT-369 Overview at phone width');
+
+  await page.evaluate(() => sessionStorage.setItem('docket.scope', 'all'));
+  await page.reload();
+  await expect(card.getByRole('heading', { name: 'Delivery speed · All projects' })).toBeVisible();
+  await expect(card.getByRole('table')).toBeVisible();
+  await expect(card.getByRole('link', { name: 'Open report' })).toHaveAttribute(
+    'href',
+    '/reports/delivery',
+  );
+  const allOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(allOverflow).toBeLessThanOrEqual(0);
+  await expectAxeClean(page, 'DKT-369 All projects at phone width');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expectAxeClean(page, 'DKT-369 All projects at 1440x900');
 });

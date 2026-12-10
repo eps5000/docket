@@ -410,26 +410,31 @@ const section = async () => {
 };
 const stat = (name: string) => document.querySelector(`[data-stat="${name}"]`) as HTMLElement;
 
-it('delivery speed leaves Needs you items and counts unchanged', async () => {
-  const originalOwnerCount = ownerNeedsYouCount(needs);
-  const originalTotalCount = needsYouCount(needs);
-  renderAt();
-  const needsSection = await section();
-  await waitFor(() =>
-    expect(
-      (fetch as ReturnType<typeof vi.fn>).mock.calls.some(([url]) =>
+it.each(['all', 'RCP'])(
+  'delivery speed requests %s and leaves Needs you unchanged',
+  async (scope) => {
+    const originalOwnerCount = ownerNeedsYouCount(needs);
+    const originalTotalCount = needsYouCount(needs);
+    sessionStorage.setItem(STORAGE_KEYS.scope, scope);
+    renderAt();
+    const needsSection = await section();
+    const trendsUrl = await waitFor(() => {
+      const hit = (fetch as ReturnType<typeof vi.fn>).mock.calls.find(([url]) =>
         String(url).startsWith('/api/reports/estimates?'),
-      ),
-    ).toBe(true),
-  );
-  expect(
-    within(needsSection).getByRole('heading', { name: `Needs you · ${originalTotalCount}` }),
-  ).toBeTruthy();
-  expect(within(needsSection).getByText('A packet')).toBeTruthy();
-  expect(within(needsSection).getByText('A question')).toBeTruthy();
-  expect(stat('needs-you').textContent).toContain(String(originalOwnerCount));
-  expect(sent).toEqual([]);
-});
+      );
+      expect(hit).toBeTruthy();
+      return String(hit![0]);
+    });
+    expect(new URL(trendsUrl, 'http://docket.test').searchParams.get('project')).toBe(scope);
+    expect(
+      within(needsSection).getByRole('heading', { name: `Needs you · ${originalTotalCount}` }),
+    ).toBeTruthy();
+    expect(within(needsSection).getByText('A packet')).toBeTruthy();
+    expect(within(needsSection).getByText('A question')).toBeTruthy();
+    expect(stat('needs-you').textContent).toContain(String(originalOwnerCount));
+    expect(sent).toEqual([]);
+  },
+);
 
 describe('every owner action still works from Overview', () => {
   const inCard = (selector: string) => document.querySelector(selector) as HTMLElement;
