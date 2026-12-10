@@ -75,7 +75,7 @@ function formatValue(value: number | null, unit: (typeof MEASURES)[number]['unit
   const precise = (n: number) => (n > 0 && n < 0.005 ? '<0.01' : String(Number(n.toFixed(2))));
   if (unit === 'hours') return `${precise(value)} h`;
   if (unit === 'dollars') return value > 0 && value < 0.005 ? '<$0.01' : `$${precise(value)}`;
-  if (unit === 'share') return `${precise(value * 100)}%`;
+  if (unit === 'share') return `${Math.round(value * 100)}%`;
   return precise(value);
 }
 

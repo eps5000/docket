@@ -136,6 +136,7 @@ describe('Overview delivery speed', () => {
     small.measures.ticket_time.recent = 0.04;
     small.measures.review_rounds.recent = 3.25;
     small.measures.cost_per_ticket.recent = 0.004;
+    small.measures.estimate_accuracy.recent = 0.5833;
     render(
       <MemoryRouter>
         <DeliverySpeedView data={{ verdicts: [small] } as EstimateTrendsResponse} scope="DKT" />
@@ -144,6 +145,7 @@ describe('Overview delivery speed', () => {
     expect(screen.getByRole('row', { name: /Ticket time/ }).textContent).toContain('0.04 h');
     expect(screen.getByRole('row', { name: /Review rounds/ }).textContent).toContain('3.25');
     expect(screen.getByRole('row', { name: /Cost per ticket/ }).textContent).toContain('<$0.01');
+    expect(screen.getByRole('row', { name: /On estimate/ }).textContent).toContain('58%');
   });
 
   it('uses the last six full UTC weeks', () => {

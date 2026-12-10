@@ -49,5 +49,8 @@ test('card, Needs you and both themes fit at desktop and phone widths', async ({
   expect(allOverflow).toBeLessThanOrEqual(0);
   await expectAxeClean(page, 'DKT-369 All projects at phone width');
   await page.setViewportSize({ width: 1440, height: 900 });
+  const allNeedsBox = await page.locator('#needs-you').boundingBox();
+  expect(allNeedsBox).not.toBeNull();
+  expect(allNeedsBox!.y).toBeLessThan(900);
   await expectAxeClean(page, 'DKT-369 All projects at 1440x900');
 });
