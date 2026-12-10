@@ -56,10 +56,17 @@ describe('decision files (DKT-357)', () => {
 
   it('rejects a new table row or a filename without a ticket key', () => {
     const spec = '## 14. Decisions log\n\nSee docs/decisions/.\n';
-    expect(newDecisionErrors(`${spec}| T99 | New choice | §2 |\n`, [])).toContain(
-      '§14 still has decision rows',
-    );
-    expect(newDecisionErrors(spec, ['T099.md'])).toContain('invalid decision filename: T099.md');
+    const rowError = newDecisionErrors(
+      `${spec}| T93 **(bug, DKT-999)** | New choice | §2 |\n`,
+      [],
+    )[0];
+    expect(rowError).toContain('remove the row from BUILD_SPEC §14');
+    expect(rowError).toContain('docs/decisions/DKT-<n>.md');
+    expect(rowError).toContain('Decision and Applies to');
+    expect(rowError).toContain('leave history.md unchanged');
+    const nameError = newDecisionErrors(spec, ['T099.md'])[0];
+    expect(nameError).toContain('docs/decisions/DKT-<n>.md');
+    expect(nameError).toContain('Decision and Applies to');
   });
 
   it('merges two independent decision additions without a content conflict', () => {
