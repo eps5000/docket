@@ -47,7 +47,7 @@ async function ownerRequest(path: string, body: unknown, method = 'POST') {
 }
 const ownerPost = (path: string, body: unknown) => ownerRequest(path, body);
 
-async function fixture() {
+async function fixture(skipPacket = false) {
   const epic = (
     expectOk(
       await h.call('create_item', {
@@ -82,16 +82,17 @@ async function fixture() {
   const review = expectOk(
     await h.call('declare_human_review', { id: epic, items: ['Walk the release'], run_id: runId }),
   ).structured.human_review as { id: string }[];
-  expectOk(
-    await h.call('submit_packet', {
-      id: epic,
-      run_id: runId,
-      estimate: '5 min',
-      built_from_commit: 'a'.repeat(40),
-      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
-      checked: [],
-    }),
-  );
+  if (!skipPacket)
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'a'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+        checked: [],
+      }),
+    );
   return { epic, ticket, reviewId: review[0]!.id, runId };
 }
 
@@ -109,6 +110,123 @@ const result = (body: unknown, headers: Record<string, string> = {}) =>
   });
 
 describe('DKT-262 promotion', () => {
+  it('preserves owner approval of a document-only built-in Epic release', async () => {
+    const { epic, reviewId, runId } = await fixture(true);
+    const at = h.server.clock.now().toISOString();
+    const docId = `doc_${epic}_plan`;
+    sql()
+      .prepare(
+        "INSERT INTO documents (id,project_key,item_id,name,kind,created_at,updated_at) VALUES (?,'RCP',?,'plan.md','planning',?,?)",
+      )
+      .run(docId, epic, at, at);
+    sql()
+      .prepare(
+        "INSERT INTO document_versions (id,document_id,version_no,mime,size,sha256,path,created_by,created_at,updated_at) VALUES (?,?,1,'text/markdown',10,'abc',?,'test',?,?)",
+      )
+      .run(`dv_${docId}`, docId, `RCP/${docId}/v1/plan.md`, at, at);
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_documents: [{ name: 'plan.md', version: 1 }],
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.', 'Read plan.md.'],
+        checked: [],
+      }),
+    );
+    const response = await ownerPost(`/api/review/${epic}/decisions`, {
+      round: 1,
+      verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+    });
+    expect(response.status).toBe(200);
+    expect(acceptedEvent(epic)).toHaveLength(1);
+    expect(JSON.parse(acceptedEvent(epic)[0]!.data)).not.toHaveProperty('accepted_commit');
+    expect(JSON.parse(acceptedEvent(epic)[0]!.data)).toHaveProperty('code_release', false);
+    const config = await h.server.app.request(
+      `${ORIGIN}/agent/promote-config?epic=${epic}&event_cursor=${acceptedEvent(epic)[0]!.seq}`,
+      { headers: { 'x-docket-host-capability': CAPABILITY } },
+    );
+    expect(config.status).toBe(200);
+    expect(await config.json()).toMatchObject({ code_release: false, accepted_commit: null });
+  });
+  it('refuses ambiguous legacy short-SHA approval without an acceptance event or promotion', async () => {
+    const { epic, reviewId } = await fixture();
+    sql().prepare("UPDATE packets SET built_from_commit = 'aaaaaaa' WHERE item_id = ?").run(epic);
+    sql()
+      .prepare(
+        "INSERT INTO commits (id,item_id,sha,reported_by,reported_at,created_at,updated_at) VALUES ('c_ambiguous_before', ?, ?, 'test', '2026-12-10', '2026-12-10', '2026-12-10')",
+      )
+      .run(epic, 'aaaaaaa' + 'b'.repeat(33));
+    const response = await ownerPost(`/api/review/${epic}/decisions`, {
+      round: 1,
+      verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+    });
+    expect(response.status).toBe(400);
+    expect(JSON.stringify(await response.json())).toMatch(/full|ambiguous/i);
+    expect(acceptedEvent(epic)).toHaveLength(0);
+    expect(
+      sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE epic_id = ?').get(epic),
+    ).toEqual({ n: 0 });
+    expect(
+      sql()
+        .prepare(
+          'SELECT count(*) AS n FROM review_decisions d JOIN packets p ON p.id = d.packet_id WHERE p.item_id = ?',
+        )
+        .get(epic),
+    ).toEqual({ n: 0 });
+  });
+  it('requires a full SHA before a code-release epic packet can reach owner acceptance', async () => {
+    const { epic, runId } = await fixture(true);
+    const short = await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'aaaaaaa',
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    });
+    expect(short.isError).toBe(true);
+    expect((short.structuredContent as { code: string }).code).toBe('validation');
+  });
+
+  it('resolves a legacy short accepted packet only from one recorded full commit', async () => {
+    const { epic, reviewId } = await fixture();
+    sql().prepare("UPDATE packets SET built_from_commit = 'aaaaaaa' WHERE item_id = ?").run(epic);
+    expect(
+      (
+        await ownerPost(`/api/review/${epic}/decisions`, {
+          round: 1,
+          verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+        })
+      ).status,
+    ).toBe(200);
+    const url = `${ORIGIN}/agent/promote-config?epic=${encodeURIComponent(epic)}&event_cursor=${acceptedEvent(epic)[0]!.seq}`;
+    const read = async () =>
+      (
+        await h.server.app.request(url, { headers: { 'x-docket-host-capability': CAPABILITY } })
+      ).json() as Promise<{ accepted_commit: string | null; code_release: boolean }>;
+    expect((await read()).accepted_commit).toBe('a'.repeat(40));
+    expect((await read()).code_release).toBe(true);
+    sql()
+      .prepare(
+        "INSERT INTO commits (id,item_id,sha,reported_by,reported_at,created_at,updated_at) VALUES ('c_ambiguous', ?, ?, 'test', '2026-12-10', '2026-12-10', '2026-12-10')",
+      )
+      .run(epic, 'aaaaaaa' + 'b'.repeat(33));
+    expect((await read()).accepted_commit).toBe('a'.repeat(40));
+  });
+  it('refuses approval of a commitless code-release packet before promotion', async () => {
+    const { epic, reviewId } = await fixture();
+    sql().prepare('UPDATE packets SET built_from_commit = NULL WHERE item_id = ?').run(epic);
+    const response = await ownerPost(`/api/review/${epic}/decisions`, {
+      round: 1,
+      verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+    });
+    expect(response.status).toBe(400);
+    expect(acceptedEvent(epic)).toHaveLength(0);
+    expect(
+      sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE epic_id = ?').get(epic),
+    ).toEqual({ n: 0 });
+  });
   it('lets the epic producer write the pending postmortem, then locks released agent edits', async () => {
     const { epic, ticket, reviewId, runId } = await fixture();
     sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
@@ -217,6 +335,7 @@ describe('DKT-262 promotion', () => {
     expect(config.status).toBe(200);
     expect(await config.json()).toMatchObject({
       state: 'stale',
+      accepted_commit: null,
       promote_command: null,
       smoke_command: null,
     });
@@ -408,6 +527,7 @@ describe('DKT-262 promotion', () => {
     expect(await config.json()).toMatchObject({
       accept_decision_id: decision_id,
       state: 'running',
+      accepted_commit: 'a'.repeat(40),
       review_env: 'merge',
       promote_command: null,
       smoke_command: null,

@@ -80,6 +80,7 @@ const done = (epic: string) =>
   );
 const epicPacket = (epic: string) =>
   packetArgs(epic, {
+    built_from_commit: 'a'.repeat(40),
     how: ['Verify target: docket-dev http://127.0.0.1:7421 version abc1234.', 'Judge the release.'],
   });
 const approveAll = (epic: string) =>
