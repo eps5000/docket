@@ -216,6 +216,17 @@ function sourceValid(
   if (row.source_kind === 'owner_step') {
     if (event.type !== 'owner_step.preapproved' || event.item_id !== row.source_ref) return false;
     if (row.source_version !== 1 || data.kind !== 'host_install') return false;
+    // Closing ends this authority permanently; a later reopen cannot revive it.
+    if (
+      db.sqlite
+        .prepare(
+          `SELECT 1 FROM events WHERE item_id = ? AND seq > ? AND type = 'item.status_changed'
+           AND CASE WHEN json_valid(data) THEN json_extract(data, '$.status.new') END
+             IN ('done', 'canceled') LIMIT 1`,
+        )
+        .get(row.source_ref, row.source_event_seq)
+    )
+      return false;
     if (
       row.scope_kind !== 'item' ||
       row.scope_id !== row.source_ref ||
@@ -239,7 +250,7 @@ function sourceValid(
     if (
       !item ||
       item.project_key !== 'DKT' ||
-      !['ready', 'progress', 'review'].includes(item.status) ||
+      !['ready', 'progress'].includes(item.status) ||
       !PREAPPROVABLE_HOST_TARGETS.includes(
         data.target as (typeof PREAPPROVABLE_HOST_TARGETS)[number],
       ) ||
@@ -503,7 +514,14 @@ export function evaluateGrant(
   const grant = matched[0]!;
   if (grant.source_kind === 'owner_step') {
     const index = new BlockIndex(r.db);
-    if (index.state(action.item_id).blocked || !index.hasMergedPr(action.item_id)) {
+    const syncedPrimaryMerge = r.db.sqlite
+      .prepare(
+        `SELECT 1 FROM github_pr_links l JOIN github_prs p ON p.id = l.pr_id
+         WHERE l.item_id = ? AND l.kind = 'primary' AND p.state = 'merged'
+           AND p.merged_at IS NOT NULL LIMIT 1`,
+      )
+      .get(action.item_id);
+    if (index.state(action.item_id).blocked || !syncedPrimaryMerge) {
       return { kind: 'owner_choice_required', field: 'prerequisites' };
     }
   }
@@ -525,7 +543,7 @@ export function preapproveOwnerStep(
   if (w.actor.kind !== 'owner')
     throw new ToolError('forbidden', 'Only the owner can preapprove a step.');
   const item = requireItem(w.db, input.item_id);
-  if (item.project_key !== 'DKT' || !['ready', 'progress', 'review'].includes(item.status)) {
+  if (item.project_key !== 'DKT' || !['ready', 'progress'].includes(item.status)) {
     throw new ToolError('conflict', 'This step is not queued or in progress on Docket.');
   }
   const declaration = declaredOwnerSteps(item).find(

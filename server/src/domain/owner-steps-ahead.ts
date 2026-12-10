@@ -47,7 +47,12 @@ export function ownerStepsAhead(s: Scoped): Batch {
   const rows: OwnerStepAheadRow[] = [];
   if (!candidates.length) return { count: 0, queued: 0, in_progress: 0, rows };
   const candidateIds = new Set(candidates.map((item) => item.id));
-  const approvalStates = ownerStepApprovalStates(s.db, s.now, candidateIds);
+  const docketIds = new Set(
+    candidates.filter((item) => item.project_key === 'DKT').map((item) => item.id),
+  );
+  const approvalStates = docketIds.size
+    ? ownerStepApprovalStates(s.db, s.now, docketIds)
+    : new Map<string, 'approved' | 'used'>();
   const projects = [...new Set(candidates.map((item) => item.project_key))];
   const projectHoles = projects.map(() => '?').join(', ');
   const reviewByItem = new Map<
@@ -157,6 +162,7 @@ export function ownerStepsAhead(s: Scoped): Batch {
         ...(step.declared_at ? { declared_at: step.declared_at } : {}),
         waits_on: prerequisite(s, item, step.kind),
         ...(item.project_key === 'DKT' &&
+        (item.status === 'ready' || item.status === 'progress') &&
         step.kind === 'host_install' &&
         step.source === 'declared' &&
         step.declared_at &&

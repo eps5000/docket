@@ -44,7 +44,7 @@ it('shows the plain narrow grant summary and approves with one click while detai
   render(<OwnerStepApproval row={row} />);
   const summary = screen.getByText(/agent may install.*tools\/docket-sync/i);
   expect(summary.textContent).toMatch(/Docket host.*once.*seven days/i);
-  expect(screen.getByText(/after the reviewed change merges/i)).toBeTruthy();
+  expect(screen.getByText(/after the ticket.s reviewed PR merges/i)).toBeTruthy();
   const details = screen.getByText('Grant details');
   expect(details.closest('details')?.open).toBe(false);
 

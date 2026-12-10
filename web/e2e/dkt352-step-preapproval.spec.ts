@@ -70,6 +70,7 @@ test('one-click host preapproval stays compact and leaves Needs You unchanged', 
   await expect(ahead.getByText('Accept or defer the release.')).toBeVisible();
   await ahead.getByRole('button', { name: 'Approve once' }).click();
   await expect(ahead.getByText('Preapproved')).toBeVisible();
+  await expect(ahead.getByText('Preapproved')).toBeFocused();
   expect(posts).toEqual([
     { kind: 'host_install', target: 'tools/docket-sync', declared_at: row.declared_at },
   ]);

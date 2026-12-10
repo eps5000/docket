@@ -203,6 +203,16 @@ describe('DKT-352 upcoming owner-step grants', () => {
     for (const kind of ['release_review', 'owner_decision', 'epic_ready']) {
       expect((await preapprove(id, declared_at, { kind })).status).toBe(400);
     }
+    h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'review' WHERE id = ?").run(id);
+    const review = await h.server.request('/api/overview?scope=DKT&window=7d');
+    const reviewBody = (await review.json()) as {
+      owner_steps_ahead: { rows: { item_id: string; preapproval?: string }[] };
+    };
+    expect(
+      reviewBody.owner_steps_ahead.rows.find((row) => row.item_id === id)?.preapproval,
+    ).toBeUndefined();
+    expect((await preapprove(id, declared_at)).status).toBe(409);
+    h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(id);
     h.server.runtime.db.sqlite.prepare('UPDATE items SET owner_steps = NULL WHERE id = ?').run(id);
     const overview = await h.server.request('/api/overview?scope=DKT&window=7d');
     const body = (await overview.json()) as {
@@ -229,9 +239,7 @@ describe('DKT-352 upcoming owner-step grants', () => {
 
   it('voids authority on changed declaration and permanently after closure and reopen', async () => {
     const { id, declared_at } = await ticket();
-    const grant = (await (await preapprove(id, declared_at)).json()) as {
-      grant: { id: string; version: number };
-    };
+    expect((await preapprove(id, declared_at)).status).toBe(200);
     const run_id = expectOk(await h.call('claim_lead', { id, agent_label: 'host-implementer' }))
       .structured.run_id as string;
     expectOk(
