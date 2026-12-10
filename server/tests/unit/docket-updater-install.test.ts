@@ -115,6 +115,36 @@ function linux(action: string, env: Record<string, string>, args: string[]) {
 }
 
 describe('updater installation with fake service commands', { timeout: TEST_LIMIT_MS }, () => {
+  it('Windows Verify flags a stale app file and Install refreshes it with identical settings', () =>
+    isolated((dir) => {
+      const source = join(dir, 'source config.json');
+      const app = join(dir, 'install with spaces');
+      const task = join(dir, 'fake-task.json');
+      const calls = join(dir, 'calls.txt');
+      config(source);
+      writeFileSync(calls, '');
+      const env = {
+        INSTALL_ROOT: app,
+        SOURCE_CONFIG: source,
+        FAKE_TASK_STATE: task,
+        FAKE_CALLS: calls,
+      };
+
+      expect(powershell('Install', env).code).toBe(0);
+      const installed = join(app, 'app', 'docket-deploy.mjs');
+      const sourceProgram = readFileSync(join(tool, 'docket-deploy.mjs'));
+      writeFileSync(installed, 'older docket-deploy engine\n');
+
+      const stale = powershell('Verify', env);
+      expect(stale.code).toBe(1);
+      expect(stale.output).toContain('app file mismatch');
+      const refreshed = powershell('Install', env);
+      expect(refreshed.code, refreshed.output).toBe(0);
+      expect(refreshed.output).not.toContain('no changes');
+      expect(readFileSync(installed)).toEqual(sourceProgram);
+      expect(powershell('Verify', env).code).toBe(0);
+    }));
+
   it('Windows owns a copied config and state, updates changed settings, and retains only logs', () =>
     isolated((dir) => {
       const source = join(dir, 'source config.json');
