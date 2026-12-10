@@ -24,12 +24,26 @@ async function declare(
   id: string,
   changes: { part: string; change: 'change' }[],
   new_parts: { key: string; paths: string[] }[] = [],
+  includeBudgetDecision = true,
 ) {
+  const decision = 'doc:global/docs/decisions/README.md#decision-records';
+  const withDecision =
+    includeBudgetDecision && changes.some(({ part }) => part.startsWith('budget:'));
   return expectOk(
     await h.call('declare_shared_changes', {
       id,
-      changes,
-      ...(new_parts.length ? { new_parts } : {}),
+      changes:
+        withDecision && !changes.some(({ part }) => part === decision)
+          ? [...changes, { part: decision, change: 'change' as const }]
+          : changes,
+      ...(new_parts.length || withDecision
+        ? {
+            new_parts:
+              withDecision && !new_parts.some(({ key }) => key === decision)
+                ? [...new_parts, { key: decision, paths: ['docs/decisions/*.md'] }]
+                : new_parts,
+          }
+        : {}),
     }),
   );
 }
@@ -64,12 +78,17 @@ describe('DKT-309 get_context.shared catalog result', () => {
       id,
       [{ part: budget, change: 'change' }],
       [{ key: budget, paths: ['server/tests/contract/token-budget.test.ts'] }],
+      false,
     );
 
-    const before = ((await context(id)).structured.context as {
-      shared: { knock_on_check: { missing: { trigger: string; required: string }[] } };
-    }).shared.knock_on_check;
-    expect(before.missing).toContainEqual(expect.objectContaining({ trigger: budget, required: decision }));
+    const before = (
+      (await context(id)).structured.context as {
+        shared: { knock_on_check: { missing: { trigger: string; required: string }[] } };
+      }
+    ).shared.knock_on_check;
+    expect(before.missing).toContainEqual(
+      expect.objectContaining({ trigger: budget, required: decision }),
+    );
 
     await declare(
       id,
@@ -79,9 +98,11 @@ describe('DKT-309 get_context.shared catalog result', () => {
       ],
       [{ key: decision, paths: ['docs/decisions/*.md'] }],
     );
-    const after = ((await context(id)).structured.context as {
-      shared: { knock_on_check: { missing: { required: string }[] } };
-    }).shared.knock_on_check;
+    const after = (
+      (await context(id)).structured.context as {
+        shared: { knock_on_check: { missing: { required: string }[] } };
+      }
+    ).shared.knock_on_check;
     expect(after.missing).not.toContainEqual(expect.objectContaining({ required: decision }));
   });
 
@@ -330,7 +351,11 @@ describe('DKT-309 global sequence and review files', () => {
     const rows = sql()
       .prepare('SELECT part_key FROM item_shared_changes WHERE item_id = ?')
       .all(id) as { part_key: string }[];
-    expect(rows.map((r) => r.part_key)).toEqual([AGENT_KEY, AGENT_BUDGET]);
+    expect(rows.map((r) => r.part_key)).toEqual([
+      AGENT_KEY,
+      AGENT_BUDGET,
+      'doc:global/docs/decisions/README.md#decision-records',
+    ]);
   });
 
   it('a stored broad file key overlaps the typed target without changing the stored declaration', async () => {

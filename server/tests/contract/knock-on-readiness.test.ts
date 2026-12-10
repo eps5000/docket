@@ -14,6 +14,7 @@ import { requireItem } from '../../src/domain/model.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 const BUDGET = 'budget:skill:docket-worker--shared-parts';
+const DECISION = 'doc:global/docs/decisions/README.md#decision-records';
 let h: ContractHarness;
 const sql = () => h.server.runtime.db.sqlite;
 beforeEach(async () => {
@@ -169,11 +170,15 @@ async function declare(id: string, complete = false, register = false) {
       changes: [
         { part: AGENT_KEY, change: 'change' },
         ...(complete ? [{ part: BUDGET, change: 'change' }] : []),
+        ...(complete ? [{ part: DECISION, change: 'change' }] : []),
       ],
       ...(register
         ? {
             new_parts: complete
-              ? [{ key: BUDGET, paths: ['skills/docket-worker/SKILL.md'] }]
+              ? [
+                  { key: BUDGET, paths: ['skills/docket-worker/SKILL.md'] },
+                  { key: DECISION, paths: ['docs/decisions/*.md'] },
+                ]
               : [{ key: AGENT_KEY, paths: [AGENT_PATH] }],
           }
         : {}),
@@ -418,8 +423,14 @@ describe('DKT-310 computed readiness', () => {
     expectOk(
       await h.call('declare_shared_changes', {
         id: first,
-        changes: [{ part: budget, change: 'change' }],
-        new_parts: [{ key: budget, paths: ['server/tests/contract/token-budget.test.ts'] }],
+        changes: [
+          { part: budget, change: 'change' },
+          { part: DECISION, change: 'change' },
+        ],
+        new_parts: [
+          { key: budget, paths: ['server/tests/contract/token-budget.test.ts'] },
+          { key: DECISION, paths: ['docs/decisions/*.md'] },
+        ],
       }),
     );
     expectOk(await h.call('declare_shared_changes', { id: second, none: true }));
@@ -432,8 +443,14 @@ describe('DKT-310 computed readiness', () => {
         'declare_shared_changes',
         {
           id: second,
-          changes: [{ part: budget, change: 'change' }],
-          new_parts: [{ key: budget, paths: ['server/tests/contract/token-budget.test.ts'] }],
+          changes: [
+            { part: budget, change: 'change' },
+            { part: DECISION, change: 'change' },
+          ],
+          new_parts: [
+            { key: budget, paths: ['server/tests/contract/token-budget.test.ts'] },
+            { key: DECISION, paths: ['docs/decisions/*.md'] },
+          ],
         },
         h.b,
       ),

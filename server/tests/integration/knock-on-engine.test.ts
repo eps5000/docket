@@ -15,6 +15,7 @@ import {
 } from '../us1-helpers.js';
 
 const BUDGET = 'budget:skill:docket-worker--shared-parts';
+const DECISION = 'doc:global/docs/decisions/README.md#decision-records';
 const OWNER: Actor = { kind: 'owner', client: null, label: null, session_id: null, run_id: null };
 let d: Domain;
 let planner: Actor;
@@ -47,11 +48,15 @@ const declare = (id: string, complete = false, register = false) =>
       changes: [
         { part: AGENT_KEY, change: 'change' as const },
         ...(complete ? [{ part: BUDGET, change: 'change' as const }] : []),
+        ...(complete ? [{ part: DECISION, change: 'change' as const }] : []),
       ],
       ...(register
         ? {
             new_parts: complete
-              ? [{ key: BUDGET, paths: ['skills/docket-worker/SKILL.md'] }]
+              ? [
+                  { key: BUDGET, paths: ['skills/docket-worker/SKILL.md'] },
+                  { key: DECISION, paths: ['docs/decisions/*.md'] },
+                ]
               : [{ key: AGENT_KEY, paths: [AGENT_PATH] }],
           }
         : {}),
