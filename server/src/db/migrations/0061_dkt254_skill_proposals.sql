@@ -11,6 +11,7 @@ CREATE TABLE `__new_agent_file_proposals` (
   `based_on_version_id` text,
   `run_id` text,
   `proposed_by` text NOT NULL,
+  `proposed_session_id` text,
   `state` text DEFAULT 'pending' NOT NULL,
   `decided_at` text,
   `decided_note` text,

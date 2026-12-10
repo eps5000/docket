@@ -36,9 +36,16 @@ it('migrates an existing pending proposal and permits an explicit withdrawal', (
 
     migrateDb(db);
     const row = db.sqlite
-      .prepare('SELECT state, reason, project_override FROM agent_file_proposals WHERE id = ?')
+      .prepare(
+        'SELECT state, reason, project_override, proposed_session_id FROM agent_file_proposals WHERE id = ?',
+      )
       .get('afp_old');
-    expect(row).toEqual({ state: 'pending', reason: 'Earlier proposal', project_override: null });
+    expect(row).toEqual({
+      state: 'pending',
+      reason: 'Earlier proposal',
+      project_override: null,
+      proposed_session_id: null,
+    });
     db.sqlite
       .prepare(
         `UPDATE agent_file_proposals SET state = 'withdrawn', decided_at = ?, updated_at = ? WHERE id = ?`,

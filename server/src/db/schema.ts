@@ -1504,6 +1504,8 @@ export const agent_file_proposals = sqliteTable(
     run_id: text('run_id').references((): AnySQLiteColumn => runs.id, { onDelete: 'set null' }),
     /** The proposing agent, e.g. `codex · orca-w3`. */
     proposed_by: text('proposed_by').notNull(),
+    /** Session identity for standalone proposals, which have no run to prove authorship. */
+    proposed_session_id: text('proposed_session_id'),
     state: text('state', { enum: PROPOSAL_STATES }).notNull().default('pending'),
     decided_at: text('decided_at'),
     decided_note: text('decided_note'),

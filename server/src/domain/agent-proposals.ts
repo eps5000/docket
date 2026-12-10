@@ -67,6 +67,7 @@ interface ProposalRow {
   based_on_version_id: string | null;
   run_id: string | null;
   proposed_by: string;
+  proposed_session_id: string | null;
   state: ProposalState;
   decided_at: string | null;
   decided_note: string | null;
@@ -93,7 +94,7 @@ function requireProject(db: Db, key: string): void {
 }
 
 const SELECT = `SELECT p.id, p.project_key, p.file_key, p.content, p.reason, p.project_override, p.based_on_version_id,
-  p.run_id, p.proposed_by, p.state, p.decided_at, p.decided_note, p.result_version_id, p.created_at
+  p.run_id, p.proposed_by, p.proposed_session_id, p.state, p.decided_at, p.decided_note, p.result_version_id, p.created_at
   FROM agent_file_proposals p`;
 
 function toProposal(db: Db, row: ProposalRow): Proposal {
@@ -290,6 +291,7 @@ export function createAgentProposalsService(_deps: ServiceDeps): AgentProposalsS
           based_on_version_id: base,
           run_id: run?.id ?? null,
           proposed_by: by,
+          proposed_session_id: w.actor.session_id ?? null,
           state: 'pending',
         }),
       );
@@ -421,10 +423,11 @@ export function createAgentProposalsService(_deps: ServiceDeps): AgentProposalsS
       const sameProposer =
         w.actor.kind === 'agent' &&
         row.proposed_by === actorName({ ...w.actor, label: w.actor.label ?? run?.label ?? null }) &&
-        (row.run_id === null ||
-          (w.actor.run_id === row.run_id &&
+        (row.run_id === null
+          ? !!row.proposed_session_id && w.actor.session_id === row.proposed_session_id
+          : w.actor.run_id === row.run_id &&
             !!w.actor.session_id &&
-            w.actor.session_id === run?.session_id));
+            w.actor.session_id === run?.session_id);
       if (!sameProposer) {
         throw new ToolError(
           'forbidden',

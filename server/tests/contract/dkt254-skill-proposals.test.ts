@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { syncBundledFiles } from '../../src/jobs/bundled.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import { CLIENT_A } from './harness.js';
 import {
   expectForbidden,
   expectConflict,
@@ -168,6 +169,30 @@ describe('DKT-254 bundled skill proposals', () => {
         reason: 'Twice.',
         run_id: run,
       }),
+    );
+  });
+
+  it('does not let another session with the same client name withdraw a standalone proposal', async () => {
+    await start();
+    const otherSession = await h!.connect(CLIENT_A);
+    const proposal = expectOk(
+      await h!.call('propose_agent_file_change', {
+        project: 'RCP',
+        file: 'workflow',
+        content: '# Workflow\nA standalone edit.\n',
+        reason: 'Standalone proposal',
+        based_on_version_id: null,
+      }),
+    ).structured.proposal_id as string;
+    expectForbidden(
+      await h!.call(
+        'withdraw_decision',
+        { proposal_id: proposal, reason: 'Different session.' },
+        otherSession,
+      ),
+    );
+    expectOk(
+      await h!.call('withdraw_decision', { proposal_id: proposal, reason: 'Original session.' }),
     );
   });
 });
