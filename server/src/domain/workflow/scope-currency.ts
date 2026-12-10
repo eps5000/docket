@@ -3,6 +3,7 @@ import type { Db } from '../../db/client.js';
 /** Scope judges the ticket's deliverable, not its execution bookkeeping. */
 export const SCOPE_CONTENT_EVENT_SQL = `(
   e.type = 'shared.declared'
+  OR (e.type = 'item.split' AND json_array_length(json_extract(e.data, '$.moved')) > 0)
   OR (e.type = 'item.updated' AND (
     json_extract(e.data, '$.changed.outcome_md') IS NOT NULL
     OR json_extract(e.data, '$.changed.acceptance') IS NOT NULL
@@ -87,6 +88,7 @@ export function latestScopeChange(
 
 export function scopeChangeLabel(change: ScopeChange): string {
   if (change.type === 'shared.declared') return 'shared parts';
+  if (change.type === 'item.split') return 'acceptance';
   if (change.type === 'document.added') return 'approved epic design';
   const changed = (JSON.parse(change.data) as { changed?: Record<string, unknown> }).changed ?? {};
   if ('epic_id' in changed) return 'epic';

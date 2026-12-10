@@ -75,7 +75,7 @@ function matches(expr: FactExpr, facts: ReadonlySet<FactName>): boolean {
 
 describe('Docket default workflow definition', () => {
   it('invalidates known tokens when mid-flight readiness routing changes', () => {
-    expect(DOCKET_DEFAULT.version).toBe(11);
+    expect(DOCKET_DEFAULT.version).toBe(12);
   });
 
   it('has plain-language blocker labels for every workflow fact', () => {

@@ -79,7 +79,7 @@ const planningExited = any(
  */
 export const DOCKET_DEFAULT: WorkflowDefinition = {
   id: 'docket-default',
-  version: 11,
+  version: 12,
   switches: { review_env: 'docket-dev', promote_command: null, smoke_command: null },
   epic: [
     {
@@ -480,7 +480,11 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       when: all('added_mid_flight', 'ticket_shaped', 'scope_passed', not('readiness_current')),
       next_owner: 'verifier',
       blocking: { missing: ['readiness_current'] },
-      next_action: 'Recheck readiness for {id} after its planning changed',
+      next_action: {
+        if: 'readiness_recorded',
+        then: 'Recheck readiness for {id} after its planning changed',
+        else: 'Check readiness for {id}',
+      },
     },
     {
       substatus: 'scope_check',

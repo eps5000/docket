@@ -389,6 +389,7 @@ export function pageTicketFacts(
       row.type === 'Exploration' ||
       (row.type !== 'Bug' && !!row.from_review);
     const readiness = readinessResults.get(row.id);
+    facts.readiness_recorded = !!readiness;
     const readinessCurrent =
       !needsReadiness ||
       !!(
@@ -546,6 +547,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
           )
           .get(itemId) as { result: string; note_event_seq: number } | undefined)
       : null;
+    facts.readiness_recorded = !!readiness;
     const readinessCurrent =
       !needsReadiness ||
       !!(readiness?.result === 'pass' && readiness.note_event_seq > (shape?.seq ?? 0));

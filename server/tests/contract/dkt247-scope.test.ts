@@ -338,6 +338,93 @@ describe('DKT-261 mid-build scope', () => {
     ).toBe(true);
   });
 
+  it('keeps a scope pass through human review, gaps, effort, rollout, questions and block links', async () => {
+    const id = await addedTicket();
+    await triage(id);
+    const verifier = await verifierRun();
+    expectOk(
+      await h.call(
+        'add_note',
+        {
+          id,
+          text: 'Within approved scope.',
+          scope: 'pass',
+          scope_reasons: ['spirit'],
+          run_id: verifier,
+        },
+        h.b,
+      ),
+    );
+    const noteSeq = (
+      sql().prepare('SELECT note_event_seq FROM scope_results WHERE item_id = ?').get(id) as {
+        note_event_seq: number;
+      }
+    ).note_event_seq;
+    const stillScoped = () => {
+      expect(scopeChangeSeq(h.server.runtime.db, id, 'RCP-1')).toBeLessThan(noteSeq);
+      expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_passed).toBe(true);
+    };
+    const run_id = expectOk(await h.call('claim_lead', { id, agent_label: 'ticket-implementer' }))
+      .structured.run_id as string;
+    const version = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    expectOk(
+      await h.call('update_item', {
+        id,
+        expected_version: version,
+        known_gaps: [
+          {
+            gap: 'An unrelated deployment caveat.',
+            reason: 'The review environment differs from production.',
+            settlement_plan: 'Confirm during production smoke.',
+          },
+        ],
+        effort: 2,
+        rollout: true,
+        run_id,
+      }),
+    );
+    stillScoped();
+    expectOk(
+      await h.call('declare_human_review', {
+        id,
+        run_id,
+        items: ['Inspect the staged result'],
+      }),
+    );
+    stillScoped();
+    const sibling = await addedTicket();
+    expectOk(await h.call('link_items', { from: sibling, to: id, type: 'blocks', run_id }));
+    stillScoped();
+    expectOk(
+      await h.call('ask_owner', {
+        id,
+        run_id,
+        question: 'Which staged window is preferred?',
+        context: 'The delivery window is undecided.',
+        why_it_matters: 'The owner chooses the window.',
+        gap: {
+          kind: 'non_action',
+          category: 'priority',
+          choice: 'Delivery window',
+          boundary: 'Owner selects the window.',
+        },
+        recommendation_reason: 'Morning leaves the day for observation.',
+        options: [
+          {
+            label: 'Morning',
+            description: 'Use morning.',
+            consequences: 'Run before noon.',
+            recommended: true,
+          },
+          { label: 'Evening', description: 'Use evening.', consequences: 'Run after noon.' },
+        ],
+      }),
+    );
+    stillScoped();
+  });
+
   it('voids a passing scope result when a split moves acceptance off the ticket', async () => {
     const id = await addedTicket();
     await triage(id);
@@ -383,6 +470,53 @@ describe('DKT-261 mid-build scope', () => {
     expect(
       evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).next_action,
     ).toMatch(/Scope pass voided by a change to acceptance at .+; re-check scope/);
+  });
+
+  it('keeps a passing scope result when a split only copies acceptance', async () => {
+    const id = await addedTicket();
+    await triage(id);
+    const run_id = await verifierRun();
+    expectOk(
+      await h.call(
+        'add_note',
+        { id, text: 'Within approved scope.', scope: 'pass', scope_reasons: ['spirit'], run_id },
+        h.b,
+      ),
+    );
+    const version = (
+      sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
+    ).version;
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Implementation',
+        title: 'Copied criterion',
+        split_from: { id, expected_version: version, move: [], copy: [1], relation: 'none' },
+      }),
+    );
+    expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_passed).toBe(true);
+  });
+
+  it('names an epic move when it voids a passing scope result', async () => {
+    const id = await addedTicket();
+    await triage(id);
+    const run_id = await verifierRun();
+    expectOk(
+      await h.call(
+        'add_note',
+        { id, text: 'Within approved scope.', scope: 'pass', scope_reasons: ['spirit'], run_id },
+        h.b,
+      ),
+    );
+    const version = () =>
+      (sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number })
+        .version;
+    expectOk(await h.call('update_item', { id, expected_version: version(), epic: null }));
+    expectOk(await h.call('update_item', { id, expected_version: version(), epic: 'RCP-1' }));
+    expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_passed).toBe(false);
+    expect(
+      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).next_action,
+    ).toMatch(/Scope pass voided by a change to epic at .+; re-check scope/);
   });
 
   it.each(['outcome', 'acceptance', 'type', 'shared'] as const)(
@@ -576,6 +710,9 @@ describe('DKT-261 mid-build scope', () => {
         ),
       );
       expect(status(id)).toBe('planning');
+      expect(
+        evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).next_action,
+      ).toBe(`Check readiness for ${id}`);
       expectOk(
         await h.call(
           'add_note',
@@ -595,9 +732,9 @@ describe('DKT-261 mid-build scope', () => {
       const facts = pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts;
       expect(facts?.scope_passed).toBe(true);
       expect(facts?.readiness_current).toBe(false);
-      expect(
-        evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
-      ).toBe('readiness_check');
+      const state = evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString());
+      expect(state.substatus).toBe('readiness_check');
+      expect(state.next_action).toBe(`Recheck readiness for ${id} after its planning changed`);
     },
   );
 
