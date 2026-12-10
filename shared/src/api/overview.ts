@@ -58,6 +58,25 @@ const workloadCounts = z.object({
 
 /** A chart bucket lists at most this many tickets, newest first; `count` is always the whole number. */
 export const OVERVIEW_BUCKET_TICKETS = 6;
+/** One compact disclosure; the full count remains accurate when its rows are capped. */
+export const OWNER_STEPS_AHEAD_LIMIT = 30;
+
+const ownerStepAheadRow = z.object({
+  /** Stable across a change from a derived requirement to a declaration. */
+  key: z.string(),
+  item_id: z.string(),
+  item_title: z.string(),
+  project: z.string(),
+  phase: z.enum(['queued', 'in_progress']),
+  kind: z.enum(['host_install', 'release_review', 'owner_decision', 'epic_ready']),
+  target: z.string(),
+  text: z.string(),
+  source: z.enum(['declared', 'human_review', 'workflow', 'shared_change']),
+  declared_by: z.string().optional(),
+  declared_at: z.string().optional(),
+  waits_on: z.string(),
+});
+export type OwnerStepAheadRow = z.infer<typeof ownerStepAheadRow>;
 
 const completedBucket = z.object({
   key: z.string(),
@@ -137,6 +156,13 @@ export const overviewResponse = jsonResponse({
   ),
   /** The newest successful backup at any location; null when none has run. */
   last_backup_at: z.string().nullable(),
+  /** Future owner work, separate from current Needs You actions and its badge. */
+  owner_steps_ahead: z.object({
+    count: z.number().int(),
+    queued: z.number().int(),
+    in_progress: z.number().int(),
+    rows: z.array(ownerStepAheadRow).max(OWNER_STEPS_AHEAD_LIMIT),
+  }),
 });
 export type OverviewResponse = z.infer<typeof overviewResponse>;
 

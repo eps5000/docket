@@ -43,6 +43,7 @@ import { HealthCard } from './HealthCard';
 import { HeldResourceChoice } from './HeldResourceChoice';
 import { NeedsYouGroups, needsYouProblemGroups } from './NeedsYouGroups';
 import { OverviewStats } from './OverviewStats';
+import { OwnerStepsAhead } from './OwnerStepsAhead';
 import { useOverviewWindow, WINDOW_LABELS, WINDOW_WORDS } from './overviewWindow';
 import { UsageCard } from './UsageCard';
 import { WorkloadCard } from './WorkloadCard';
@@ -141,6 +142,7 @@ export function Overview() {
         needs={needs.data}
         window={metrics.data?.window ?? window}
       />
+      <OwnerStepsAhead batch={metrics.data?.owner_steps_ahead} />
       {needs.data?.next_to_start !== undefined && (
         <NextToStartRow next={needs.data.next_to_start} />
       )}

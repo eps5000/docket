@@ -26,7 +26,7 @@ A producer owns the **outcome of one epic** and gets it finished through other a
 2. **Your epic or its ticket?** Claim a parked epic as its recorded producer when you have no lead run; otherwise use `release_lead { id, run_id, reason, take_over: true }` with your own live run. A replacement is recorded by its coordinator or the owner; see the takeover reference.
 3. **Follow the result.** Triage `takeover_needs_triage`; escalate only `takeover_risky` to the owner with its reasons. Keep other work moving; the blocker-verification reference has the details.
 
-Rare paths live in reference files: read one only when the table at the end says so.
+Read references only at their gates.
 
 ## 1. Own one epic version
 
@@ -38,8 +38,6 @@ Rare paths live in reference files: read one only when the table at the end says
 
 ## 2. Choose and sequence by real dependencies
 
-Order work by the graph, not by ticket number or what looks interesting.
-
 - **Which epic:** if Docket offers epic readiness (_Pick next epic_), start from it. Otherwise take the epic the owner named, or the one whose tickets unlock the most.
 - **What can start:** `search_items { project, epic, filter: "ready_to_start" }`, Docket's Startable work.
 - **What to start first:** the digest's `next_work` ranks Startable tickets by priority, what they unlock and age.
@@ -49,8 +47,6 @@ Order work by the graph, not by ticket number or what looks interesting.
 **Docket moves the epic and Build tickets to Ready together after the verified planning set.** Clarify always asks the owner, who confirms outcomes before approving the spec, plan and prototype set once; agents keep the ticket map in unpinned workplan.md. No ticket starts while its epic is Inbox or Planning. Read `workflow_state.next_action`; on `engine_owned`, satisfy its gate instead of moving status. The verifier reference covers readiness.
 
 Before Ready and again before the Release, start a read-only verifier who did not plan the epic. Read the verifier reference for its boundaries and report path.
-
-**Start with what unlocks most;** prefer short, wide graphs.
 
 **Give every Needs shaping ticket to a planner.** Use the digest's list and `docket-planner`; include any owner note in the brief. Don't shape it yourself. A mid-flight story waits for the owner's add decision, then shaping.
 
@@ -145,3 +141,4 @@ When `get_digest` shows `paused`, or a claim returns `project_paused`:
 | [`references/verifier.md`](references/verifier.md)                         | You prepare Ready, check mid-Build scope, decide a soft dependency, review high-risk code, or prepare Release.      | No readiness, scope, dependency, high-risk or integrated verification is due. |
 | [`references/lessons.md`](references/lessons.md)                           | A QA handoff, mid-flight ticket or epic close needs triage or postmortem.                                           | No new work joined and the epic is not closing.                               |
 | [`references/blocker-verification.md`](references/blocker-verification.md) | You suspect another ticket blocks work, find a ticket held by a claim, or plan to escalate either.                  | No blocker or held ticket is in question.                                     |
+| [`references/docket-release.md`](references/docket-release.md)             | You are working in the Docket repo and staging a reviewed release.                                                  | You are working in another project's repo.                                    |
