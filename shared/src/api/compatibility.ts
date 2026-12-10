@@ -24,6 +24,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-365 adds an optional item estimate to the item read and optional estimate inputs on create_item and update_item. A new workflow fact, estimate_missing, can appear in workflow_state.blocking (definition 13). Existing requests and response fields retain their meaning; an old tab simply does not show the estimate.',
   },
+  {
+    version: 1,
+    digest: 'f8556170e68926b29d6135ed5c8a1cc773e378bfd9122d344c9dec85d1804cd8',
+    compatible_reason:
+      'DKT-366 adds optional additions, deletions and queue_events to the host collector PR record and an optional github_queue_facts flag to bootstrap sync_capabilities. Older collectors omit the fields and the web ignores the flag; existing requests and response fields retain their meaning.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
