@@ -631,10 +631,28 @@ export const artifactSchema = z.object({
 });
 export type Artifact = z.infer<typeof artifactSchema>;
 
+/** DKT-206: future owner work, with the source of each assertion kept distinct. */
+export const ownerStepKindSchema = z.enum([
+  'host_install',
+  'release_review',
+  'owner_decision',
+  'epic_ready',
+]);
+export const ownerStepSchema = z.object({
+  kind: ownerStepKindSchema,
+  target: z.string(),
+  text: z.string(),
+  source: z.enum(['declared', 'human_review', 'question', 'workflow']),
+  declared_by: z.string().optional(),
+  declared_at: z.string().optional(),
+});
+export type OwnerStep = z.infer<typeof ownerStepSchema>;
+
 export const itemSchema = itemSummarySchema.extend({
   description_md: z.string(),
   outcome_md: z.string(),
   acceptance: z.array(z.string()),
+  owner_steps: z.array(ownerStepSchema).optional(),
   links: z.object({
     blocks: z.array(linkRefSchema),
     blocked_by: z.array(linkRefSchema),
@@ -925,6 +943,9 @@ export const contextBundleSchema = z.object({
    * with the essentials and never cut.
    */
   known_gaps: knownGapsSchema.optional(),
+  /** DKT-206: explicit and currently derived owner steps for this item. */
+  owner_steps: z.array(ownerStepSchema).optional(),
+  owner_steps_total: z.number().int().optional(),
   /**
    * Decision 67: on an epic's Release, the other open tickets and bugs in the
    * epic that hold it back from Review and Done. Never cut.
