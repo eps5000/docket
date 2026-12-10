@@ -160,6 +160,37 @@ Verify 'Installed' $p 'Fake Promote'
 );
 
 test(
+  'Live matches the exact runner program argument with or without quotes',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const program = 'C:\\fake-promote\\app\\docket-promote.mjs';
+    const node = 'C:\\Program Files\\nodejs\\node.exe';
+    const script = `
+. '${new URL('./manage.ps1', import.meta.url).pathname.replace(/^\//, '').replace(/\//g, '\\')}'
+function Get-CimInstance { param($ClassName,$Filter) return $script:rows }
+$p = Paths 'C:\\fake-promote'
+$o = @{ node = '${node}' }
+$script:rows = @([pscustomobject]@{ CommandLine = '"${node}" ${program} serve --url http://127.0.0.1:7420'; ExecutablePath = '${node}' })
+if (-not (Live $p $o)) { throw 'unquoted runner path was missed' }
+$script:rows[0].CommandLine = '"${node}" "${program}" serve --url http://127.0.0.1:7420'
+if (-not (Live $p $o)) { throw 'quoted runner path was missed' }
+$script:rows[0].CommandLine = '"${node}" ${program}.bak serve'
+if (Live $p $o) { throw 'runner path suffix matched' }
+$script:rows[0].CommandLine = '"${node}" --script=${program} serve'
+if (Live $p $o) { throw 'embedded runner path matched' }
+'passed'
+`;
+    assert.match(
+      execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+        encoding: 'utf8',
+        windowsHide: true,
+      }),
+      /passed/,
+    );
+  },
+);
+
+test(
   'private live config matches every source key except runsRule and requires dev stage',
   {
     skip: process.platform !== 'win32',
