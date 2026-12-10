@@ -250,6 +250,9 @@ export function without0010<T>(rows: T): T {
     delete out.removal_token_sha256;
     delete out.removal_token_expires_at;
     delete out.removal_token_used_at;
+    // DKT-254 (0061): nullable proposal fields absent from historical fixtures.
+    delete out.project_override;
+    delete out.proposed_session_id;
     // Decision 41 (0017): two more columns on runs, null on every row from before it.
     if ('unpushed_handled_at' in out) {
       delete out.unpushed_outcome;
