@@ -286,6 +286,11 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+/* The generic empty state removes padding inside cards; compact empty epic
+   tiles still need the same three-line height as their neighboring tiles. */
+.tl .workpanel .epicrow .epiccard.empty {
+  padding: 6px 9px;
+}
 .tl .filters {
   display: flex;
   gap: 6px;
