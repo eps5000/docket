@@ -425,6 +425,13 @@
     {
       "idx": 60,
       "version": "6",
+      "when": 1796758200002,
+      "tag": "0060_dkt206_owner_steps",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
       "when": 1796850000000,
       "tag": "0061_dkt254_skill_proposals",
       "breakpoints": true

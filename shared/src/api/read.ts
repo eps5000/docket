@@ -145,6 +145,7 @@ export const PROBLEM_KINDS = [
   'stale_run',
   'failed_run',
   'github_sync',
+  'merge_queue_failure',
   'cycle',
   'cross_epic_link',
   'date_risk',

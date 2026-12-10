@@ -27,6 +27,7 @@ import {
   TEMPLATE_KEYS,
 } from '../../src/db/schema.js';
 import {
+  expectedMigrationCount,
   createTestDb,
   insertItem,
   insertProject,
@@ -149,7 +150,11 @@ describe('migration 0038 on a database from 0037 (DKT-60 slices 2-4)', () => {
   });
 
   it('applies, keeps every row, and leaves foreign keys on and the checks clean', () => {
-    expect(migrationStatus(db)).toEqual({ current: true, applied: 61, expected: 61 });
+    expect(migrationStatus(db)).toEqual({
+      current: true,
+      applied: expectedMigrationCount(),
+      expected: expectedMigrationCount(),
+    });
     expect(countAll()).toEqual(counts);
     expect(db.sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(db.sqlite.pragma('foreign_key_check')).toEqual([]);

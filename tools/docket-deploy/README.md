@@ -118,7 +118,13 @@ Install copies the executable to `%LOCALAPPDATA%\docket-updater\app`, the config
 to `%LOCALAPPDATA%\docket-updater\config.json`, and registers
 `Docket Updater` at **this user's logon**, with a limited principal and five
 one-minute restart attempts on failure. Install proves registration without starting
-it; every other action proves its result. The task action stores the owned config
+it; every other action proves its result. On Windows build 17763 or newer the
+action uses `conhost.exe --headless powershell.exe ... launch.ps1`, preventing a
+Windows Terminal window from stealing focus. Older builds keep the hidden
+PowerShell action; a newer build without `conhost.exe` fails before stopping or
+copying anything. Reinstall replaces a legacy action even if config is unchanged.
+Inspect the action with `(Get-ScheduledTask -TaskName 'Docket Updater').Actions`.
+The task action stores the owned config
 path. The Windows log is `%LOCALAPPDATA%\docket-updater\updater.log` (one 10 MiB
 rotation to `.1`). `Stop` asks `docket-deploy stop`, waits for its lock and task to
 exit, and never kills a process. `Remove` unregisters the task and removes its

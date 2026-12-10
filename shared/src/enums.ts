@@ -834,6 +834,7 @@ export const EVENT_TYPES = [
   // never wakes a waiter (QUIET_EVENT_TYPES), and the owner's GitHub settings
   'sync.ingested',
   'github.sync_health_changed',
+  'github.merge_queue_health_changed',
   'github.settings_changed',
   // Updating Docket from its UI (DKT-100; BUILD_SPEC §5.50): the owner's request, its
   // withdrawal or expiry, and the updater's outcome. Stage reports are bookkeeping, not events

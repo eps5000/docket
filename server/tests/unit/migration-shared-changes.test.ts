@@ -21,6 +21,7 @@ import {
   type Db,
 } from '../../src/db/client.js';
 import {
+  expectedMigrationCount,
   before0032,
   insertItem,
   insertProject,
@@ -132,7 +133,11 @@ describe('0010_shared_changes', () => {
     const migrated = openDb(copy);
     try {
       migrateDb(migrated);
-      expect(migrationStatus(migrated)).toEqual({ current: true, applied: 61, expected: 61 });
+      expect(migrationStatus(migrated)).toEqual({
+        current: true,
+        applied: expectedMigrationCount(),
+        expected: expectedMigrationCount(),
+      });
 
       // Every existing row is unchanged, plus the new columns at their defaults (0032, decision
       // 67, made the Tasks Implementation, inferred: before0032 undoes that).
@@ -350,7 +355,7 @@ describe('0010_shared_changes', () => {
 
       // Migrating again is a no-op.
       migrateDb(migrated);
-      expect(migrationStatus(migrated).applied).toBe(61);
+      expect(migrationStatus(migrated).applied).toBe(expectedMigrationCount());
     } finally {
       migrated.sqlite.close();
     }

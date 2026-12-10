@@ -47,6 +47,7 @@ export const PROBLEM_RESOLVERS = {
   stale_run: ['producer', 'Verify custody, then use the safe takeover path.'],
   failed_run: ['producer', 'Read the failure and redispatch or return the ticket to Ready.'],
   github_sync: ['coordinator', 'Restart Docket Sync, or run gh auth login on its host.'],
+  merge_queue_failure: ['coordinator', 'Inspect the named queue runs and fix the required job.'],
   cycle: ['producer', 'Correct the erroneous dependency or prepare a scope choice.'],
   cross_epic_link: [
     'producer',
@@ -122,6 +123,7 @@ export const HANDLING_LIMIT_MS: Record<Problem['kind'], number> = {
   stale_run: 2 * HOUR,
   failed_run: 4 * HOUR,
   github_sync: 2 * HOUR,
+  merge_queue_failure: 2 * HOUR,
   cycle: 24 * HOUR,
   cross_epic_link: 24 * HOUR,
   date_risk: 24 * HOUR,

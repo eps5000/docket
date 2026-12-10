@@ -30,7 +30,7 @@ import {
   PARKED_AUDIT_FRESH_MS,
 } from './orca-audit-freshness.js';
 import { workEventSql } from './activity.js';
-import { githubSyncTrouble } from './sync.js';
+import { githubMergeQueueTroubles, githubSyncTrouble } from './sync.js';
 import { COMPAT_SURFACES, resultMode } from './compat.js';
 import { readdirSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -1200,6 +1200,17 @@ function problemsOf({
       title: null,
       reason: 'GitHub sync is unhealthy; PR facts use reported artifacts or stay unknown',
       explanation: explain.github_sync({ auth: githubTrouble.kind === 'auth' }),
+    });
+  }
+  for (const trouble of githubMergeQueueTroubles(s.db, now, s.inScope)) {
+    push({
+      ...base,
+      kind: 'merge_queue_failure',
+      id: `merge_queue_failure:${trouble.repo.toLowerCase()}:${trouble.episode_run_id}`,
+      item_id: null,
+      title: null,
+      reason: `Merge queue in ${trouble.repo} repeatedly failed ${trouble.job}`,
+      explanation: explain.merge_queue_failure(trouble),
     });
   }
 

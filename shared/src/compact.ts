@@ -744,6 +744,14 @@ export function renderItem(
     lines.push(`${I1}acceptance:`, ...item.acceptance.map((a) => `${I1}- ${a}`));
   }
   if (item.known_gaps) lines.push(...knownGapLines(item.known_gaps));
+  if (item.owner_steps?.length)
+    lines.push(
+      `${I1}owner steps:`,
+      ...item.owner_steps.map(
+        (step) =>
+          `${I1}- ${step.kind}: ${step.text} · ${step.target} · ${step.source}${step.declared_by ? ` by ${step.declared_by}` : ''}`,
+      ),
+    );
   if (item.needs_shaping) lines.push(shapingLine(item.needs_shaping));
 
   if (item.counts) {
@@ -914,6 +922,13 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
     lines.push(`${I1}acceptance:`, ...it.acceptance.map((a) => `${I1}- ${a}`));
   // Decision 58: right under the acceptance, never cut.
   if (ctx.known_gaps) lines.push(...knownGapLines(ctx.known_gaps, true));
+  if (ctx.owner_steps?.length)
+    lines.push(
+      `${I1}owner steps (${ctx.owner_steps.length}/${ctx.owner_steps_total ?? ctx.owner_steps.length}; get_item for all):`,
+      ...ctx.owner_steps.map(
+        (step) => `${I1}- ${step.kind}: ${step.text} · ${step.target} · ${step.source}`,
+      ),
+    );
   // Decision 64: the finish line's open bugs, before anything else is worked on.
   if (ctx.release_hold) lines.push(...releaseHoldLines(ctx.release_hold));
   // DKT-60 FR-405: why each ticket joined the started epic.

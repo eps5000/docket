@@ -44,6 +44,10 @@ const FILES: Record<string, { lines: number; why: string }> = {
   'server/src/config.ts': { lines: 5, why: 'TASKLITE_* fallback, tasklite.db' },
   'server/src/runtime.ts': { lines: 1, why: 'the TASKLITE_* startup warnings' },
   'server/src/jobs/backup.ts': { lines: 3, why: 'old backups stay restorable' },
+  'tools/docket-deploy/lib/backup.mjs': {
+    lines: 1,
+    why: 'retention must recognize old backup archive names',
+  },
   'server/src/db/migrations/0005_docket_rename.sql': {
     lines: 11,
     why: 'renames skill:tasklite-* keys',
@@ -71,9 +75,13 @@ const FILES: Record<string, { lines: number; why: string }> = {
   'server/tests/unit/rename-guard.test.ts': { lines: 12, why: 'this guard' },
   'server/tests/unit/config.test.ts': { lines: 21, why: 'old settings and database file' },
   'server/tests/unit/migration-docket-rename.test.ts': { lines: 7, why: 'the key migration' },
-  'server/tests/contract/b28-rename-compat.test.ts': { lines: 33, why: 'old installs, keys' },
+  'server/tests/contract/b28-rename-compat.test.ts': { lines: 32, why: 'old installs, keys' },
   'server/tests/integration/install-shell.test.ts': { lines: 26, why: 'old installs, by shell' },
   'server/tests/integration/us10-ops.test.ts': { lines: 8, why: 'old backups restore' },
+  'server/tests/unit/docket-deploy.test.ts': {
+    lines: 5,
+    why: 'fake host and boundary cases apply retention to old backup archive names',
+  },
   'shared/tests/install.test.ts': { lines: 8, why: 'old markers and names' },
   // Docs that explain the rename and the compatibility rules.
   'README.md': { lines: 8, why: '"Moving from Task Lite"' },

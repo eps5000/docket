@@ -197,6 +197,17 @@ function Invoke-Install($Paths, [string]$Name, [string]$NodePath, [string]$TreeR
     Write-Line 'FAILED: run Install from a checkout of the repository, not the installed copy.'
     return 1
   }
+  # Resolve the action before any install writes or existing collector shutdown.
+  $powershell = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
+  $arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass " +
+    "-File `"$($Paths.Launcher)`" -Node `"$NodePath`" -WorktreeRoot `"$TreeRoot`""
+  $encodedArguments = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($arguments))
+  $conhost = if ($env:WINDIR) { Join-Path $env:WINDIR 'System32\conhost.exe' } else { '/windows/System32/conhost.exe' }
+  $actionJson = & $NodePath (Join-Path $PSScriptRoot '../windows-task-action.mjs') `
+    --powershell $powershell --arguments-base64 $encodedArguments --conhost $conhost `
+    --build ([Environment]::OSVersion.Version.Build)
+  if ($LASTEXITCODE -ne 0) { Write-Line 'FAILED: cannot register a safe scheduled-task action.'; return 1 }
+  $taskSpec = $actionJson | ConvertFrom-Json
   $unsafe = @(Get-UnsafeInstallEntry $Paths)
   if ($unsafe.Count -gt 0) {
     Write-Line 'FAILED: Install changed nothing. These are links or the wrong type:'
@@ -218,11 +229,8 @@ function Invoke-Install($Paths, [string]$Name, [string]$NodePath, [string]$TreeR
   foreach ($file in $script:SourceFiles) {
     Copy-Item -LiteralPath (Join-Path (Join-Path $PSScriptRoot 'sources') $file) -Destination $Paths.Sources -Force -ErrorAction Stop
   }
-  $powershell = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
-  $arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass " +
-    "-File `"$($Paths.Launcher)`" -Node `"$NodePath`" -WorktreeRoot `"$TreeRoot`""
   $user = "$env:USERDOMAIN\$env:USERNAME"
-  $taskAction = New-ScheduledTaskAction -Execute $powershell -Argument $arguments -WorkingDirectory $Paths.App
+  $taskAction = New-ScheduledTaskAction -Execute $taskSpec.execute -Argument $taskSpec.arguments -WorkingDirectory $Paths.App
   $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
   # Interactive, so the user's gh login is reachable. Limited: no elevation.
   $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited

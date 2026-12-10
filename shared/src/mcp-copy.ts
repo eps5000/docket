@@ -63,19 +63,19 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   upsert_label:
     'Create a label or update its brief: an initiative across epics, with its shared decisions.',
   claim_lead:
-    "Claim an item as its lead before working. Pass workspace, branch, brief and docket-check's output as instructions. Returns run_id: pass it on every call. Errors: conflict, seam_conflict, design_review, producer_cannot_lead: take other work.",
+    'Claim lead before work; pass workspace and brief. Use returned run_id on calls. Errors: seam_conflict, design_review. Details: docket-worker.',
   release_lead:
-    'Give up the lead without finishing; pass exit. The item returns to Ready with your plan; under a producer it waits for the next worker unless you pass release_story. Producers: take_over frees your epic or its ticket from a stale holder; follow any refusal.',
+    'Release lead with exit; item returns to Ready. Producers may take_over stale work. Details: docket-worker exit-reports.',
   start_run:
     'Start a child run under your lead run for a subagent with its own Docket connection; it passes the child run_id. Without a connection, use log_subagent.',
   recover_run_session:
     "Rebind a run's MCP session with its prior private ID and a new live stream; never resumes it.",
   heartbeat:
-    "Say what you're doing: step, workspace, resources, phase. Waiting on CI, review or a handoff: pass phase and check_in_minutes, which name the wait but never keep you live. Any call with run_id does that.",
+    'Signal step, workspace, resources or phase; check_in_minutes marks a wait but not live work. Details: docket-worker waiting.',
   finish_run:
     "End your run: 'finished', or 'failed' with an error; exit: complete, or partial with what's left. Hand off or close the item first. Details: docket-worker reference exit-reports.",
   park_run:
-    'Park when the work itself stops (another item, the coordinator, a person), not while CI runs. Keeps your claim; say what you wait on. Any write with your run_id resumes it. Details: docket-worker reference waiting.',
+    'Park stopped work and name waiting_on; a run_id write resumes. Details: docket-worker waiting.',
   update_run_status:
     "Coordinators: set a lead run's status, phase or wait, or report a verified Orca dispatch (dispatch_observation). No run_id; coordinator is your name. Never signals, resumes or releases the run. Details: docket-coordinator reference parked-workers.",
   set_plan:
@@ -123,7 +123,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   withdraw_decision:
     'Withdraw your agent decision, unanswered question, or pending agent-file proposal.',
   recovery_report:
-    'After a crash or restart, or before pruning: interrupted, stale and parked runs, each workspace (in use, at risk or safe to prune) and resources left running; never prune one in use or at risk. Details: docket-coordinator reference crash-recovery.',
+    'List interrupted, stale and parked runs, workspaces and resources after a crash; never prune one in use or at risk. Details: docket-coordinator crash-recovery.',
   get_agent_files:
     'Read the agent files (skills, references, AGENTS.md block) and Workflow notes a project uses, with version_id. Pass file for its text; propose changes from it, not your installed copy.',
   propose_agent_file_change:

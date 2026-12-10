@@ -100,7 +100,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\docket-relay\manage.
 Start-ScheduledTask -TaskName 'Docket Relay'
 ```
 
-The task runs `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -File launch.ps1`, which starts Node and returns its exit code, so `LastTaskResult` shows it (3 means a hold). It runs in the interactive user session so Orca stays reachable, with no elevation.
+On Windows build 17763 or newer, the task runs `conhost.exe --headless powershell.exe ... -File launch.ps1`, which starts Node and returns its exit code, so `LastTaskResult` shows it (3 means a hold). It runs in the interactive user session so Orca stays reachable, with no elevation or visible Windows Terminal window. Older builds keep the hidden PowerShell action. A newer build without `conhost.exe` fails Install before copying files or changing the task. Reinstall from the checkout reapplies the headless action; inspect it with `(Get-ScheduledTask -TaskName 'Docket Relay').Actions`.
 
 Then check it, and prove the Orca path once with a Run you coordinate:
 

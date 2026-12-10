@@ -63,7 +63,7 @@ import {
   type RadarRunResult,
 } from '../domain/radar.js';
 import { hostGitPasses } from '../domain/host-git.js';
-import { publishGithubSyncHealth } from '../domain/sync.js';
+import { publishGithubMergeQueueHealth, publishGithubSyncHealth } from '../domain/sync.js';
 import { planRunActivity } from '../domain/run-activity.js';
 import {
   applyWaitCheck,
@@ -384,6 +384,7 @@ export function startSweeper(
     }
     try {
       publishGithubSyncHealth(runtime.write, runtime.clock().toISOString());
+      publishGithubMergeQueueHealth(runtime.write, runtime.clock().toISOString());
     } catch (err) {
       report('GitHub sync health', err);
     }

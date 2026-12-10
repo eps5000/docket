@@ -20,7 +20,13 @@ import {
   openDb,
   type Db,
 } from '../../src/db/client.js';
-import { insertItem, insertProject, tempDir, type TempDir } from '../helpers.js';
+import {
+  expectedMigrationCount,
+  insertItem,
+  insertProject,
+  tempDir,
+  type TempDir,
+} from '../helpers.js';
 
 const ts = '2026-11-18T00:00:00.000Z';
 const SHA = 'a'.repeat(64);
@@ -178,7 +184,7 @@ describe('0005_docket_rename on a database from before the rename', () => {
 
   it('migrates to current, and migrating again is a no-op', () => {
     migrateDb(db);
-    expect(migrationStatus(db)).toMatchObject({ current: true, applied: 61 });
+    expect(migrationStatus(db)).toMatchObject({ current: true, applied: expectedMigrationCount() });
     const after = ['agent_files', 'installs', 'instruction_reports', 'drift'].map((t) =>
       all(db, `SELECT * FROM ${t} ORDER BY id`),
     );
