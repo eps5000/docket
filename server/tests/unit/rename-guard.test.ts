@@ -75,7 +75,7 @@ const FILES: Record<string, { lines: number; why: string }> = {
   'server/tests/unit/rename-guard.test.ts': { lines: 12, why: 'this guard' },
   'server/tests/unit/config.test.ts': { lines: 21, why: 'old settings and database file' },
   'server/tests/unit/migration-docket-rename.test.ts': { lines: 7, why: 'the key migration' },
-  'server/tests/contract/b28-rename-compat.test.ts': { lines: 33, why: 'old installs, keys' },
+  'server/tests/contract/b28-rename-compat.test.ts': { lines: 32, why: 'old installs, keys' },
   'server/tests/integration/install-shell.test.ts': { lines: 26, why: 'old installs, by shell' },
   'server/tests/integration/us10-ops.test.ts': { lines: 8, why: 'old backups restore' },
   'server/tests/unit/docket-deploy.test.ts': {
