@@ -150,7 +150,7 @@ export function createPromoteRunner({
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
-  const execute = async (command, acceptedCommit, step) => {
+  const execute = async (command, acceptedCommit, step, codeRelease = true) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), commandTimeoutMs);
     try {
@@ -159,7 +159,8 @@ export function createPromoteRunner({
         controller.signal,
         undefined,
         {
-          DOCKET_PROMOTE_ACCEPTED_SHA: acceptedCommit,
+          DOCKET_PROMOTE_ACCEPTED_SHA: acceptedCommit ?? '',
+          DOCKET_PROMOTE_CODE_RELEASE: codeRelease ? 'true' : 'false',
         },
         step,
       );
@@ -184,22 +185,29 @@ export function createPromoteRunner({
     const configPath = `/agent/promote-config?epic=${encodeURIComponent(epic)}&event_cursor=${encodeURIComponent(eventCursor)}`;
     const config = await json(configPath);
     if (!config.smoke_command || !['running', 'promoted'].includes(config.state)) return;
-    if (config.state === 'running' && !config.promote_command) return;
+    if (config.state === 'running' && config.code_release !== false && !config.promote_command)
+      return;
     const runStep = async (step) => {
       const current = await json(configPath);
       if (
         current.accept_decision_id !== config.accept_decision_id ||
+        current.code_release !== config.code_release ||
         current.state !== (step === 'promote' ? 'running' : 'promoted')
       )
         return false;
       const command = step === 'promote' ? current.promote_command : current.smoke_command;
-      if (!command) return false;
+      if (!command && !(step === 'promote' && current.code_release === false)) return false;
       const key = `${config.epic}:${config.accept_decision_id}:${step}`;
       if (await ledger.has(key)) return false;
       if ((await ledger.mark(key)) === false) return false;
-      const result = /^[0-9a-f]{40}$/i.test(current.accepted_commit ?? '')
-        ? await execute(command, current.accepted_commit.toLowerCase(), step)
-        : commandResult(false, 'invalid_accepted_commit');
+      const result =
+        current.code_release === false
+          ? step === 'promote'
+            ? commandResult(true, 'no_code_release')
+            : await execute(command, null, step, false)
+          : /^[0-9a-f]{40}$/i.test(current.accepted_commit ?? '')
+            ? await execute(command, current.accepted_commit.toLowerCase(), step)
+            : commandResult(false, 'invalid_accepted_commit');
       await report({
         epic: config.epic,
         accept_decision_id: config.accept_decision_id,

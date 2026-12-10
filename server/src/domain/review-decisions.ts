@@ -617,6 +617,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           data: {
             epic: item.id,
             accept_decision_id: acceptDecisionId,
+            code_release: codeRelease,
             ...(acceptedCommit ? { accepted_commit: acceptedCommit } : {}),
           },
         });

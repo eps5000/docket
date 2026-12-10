@@ -64,11 +64,19 @@ export async function promoteDecision(deps) {
   }
 }
 
-export async function smokeDecision({ accepted, request, resolveCommit, compare, url }) {
-  if (!isSha(accepted) || !url) return fail('invalid_accepted_commit');
+export async function smokeDecision({
+  accepted,
+  codeRelease = true,
+  request,
+  resolveCommit,
+  compare,
+  url,
+}) {
+  if (!url || (codeRelease && !isSha(accepted))) return fail('invalid_accepted_commit');
   try {
     const ready = await request(new URL('/readyz', url), { signal: AbortSignal.timeout(10_000) });
     if (!ready.ok || (await ready.json()).status !== 'ready') return fail('not_ready');
+    if (!codeRelease) return { ok: true, action: 'smoke_passed_no_code_release' };
     const bootstrap = await request(new URL('/api/bootstrap', url), {
       signal: AbortSignal.timeout(10_000),
     });

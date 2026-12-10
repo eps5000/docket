@@ -4,12 +4,14 @@ import { githubAdapters, hostSettings } from './command-host.mjs';
 
 try {
   const settings = await hostSettings();
-  const github = await githubAdapters(settings.repo);
+  const codeRelease = process.env.DOCKET_PROMOTE_CODE_RELEASE !== 'false';
+  const github = codeRelease ? await githubAdapters(settings.repo) : null;
   const result = await smokeDecision({
     accepted: process.env.DOCKET_PROMOTE_ACCEPTED_SHA,
+    codeRelease,
     request: fetch,
-    resolveCommit: github.resolveCommit,
-    compare: github.compare,
+    resolveCommit: github?.resolveCommit,
+    compare: github?.compare,
     url: settings.url,
   });
   if (!result.ok) {

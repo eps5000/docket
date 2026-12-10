@@ -141,6 +141,13 @@ describe('DKT-262 promotion', () => {
     expect(response.status).toBe(200);
     expect(acceptedEvent(epic)).toHaveLength(1);
     expect(JSON.parse(acceptedEvent(epic)[0]!.data)).not.toHaveProperty('accepted_commit');
+    expect(JSON.parse(acceptedEvent(epic)[0]!.data)).toHaveProperty('code_release', false);
+    const config = await h.server.app.request(
+      `${ORIGIN}/agent/promote-config?epic=${epic}&event_cursor=${acceptedEvent(epic)[0]!.seq}`,
+      { headers: { 'x-docket-host-capability': CAPABILITY } },
+    );
+    expect(config.status).toBe(200);
+    expect(await config.json()).toMatchObject({ code_release: false, accepted_commit: null });
   });
   it('refuses ambiguous legacy short-SHA approval without an acceptance event or promotion', async () => {
     const { epic, reviewId } = await fixture();
@@ -197,8 +204,9 @@ describe('DKT-262 promotion', () => {
     const read = async () =>
       (
         await h.server.app.request(url, { headers: { 'x-docket-host-capability': CAPABILITY } })
-      ).json() as Promise<{ accepted_commit: string | null }>;
+      ).json() as Promise<{ accepted_commit: string | null; code_release: boolean }>;
     expect((await read()).accepted_commit).toBe('a'.repeat(40));
+    expect((await read()).code_release).toBe(true);
     sql()
       .prepare(
         "INSERT INTO commits (id,item_id,sha,reported_by,reported_at,created_at,updated_at) VALUES ('c_ambiguous', ?, ?, 'test', '2026-12-10', '2026-12-10', '2026-12-10')",

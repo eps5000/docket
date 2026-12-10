@@ -4,7 +4,7 @@ import type { Context } from 'hono';
 import { ToolError, parseSwitches } from '@docket/shared';
 import { hostCapabilityConfigured } from '../domain/resource-cleanup.js';
 import { requireItem } from '../domain/model.js';
-import { latestPacketOf } from '../domain/packets.js';
+import { epicCommitCount, latestPacketOf } from '../domain/packets.js';
 import { SYSTEM_ACTOR, type WriteContext } from '../domain/write.js';
 import {
   currentPromotionAcceptance,
@@ -65,11 +65,13 @@ export function promoteConfig(runtime: Runtime, c: Context): Response {
     return c.json(errorBody('not_found', 'No owner acceptance matches this event.'), 404);
   let eventDecisionId: string;
   let eventAcceptedCommit: string | null = null;
+  let eventCodeRelease: boolean | null = null;
   try {
     const data = z
       .object({
         epic: z.string(),
         accept_decision_id: z.string(),
+        code_release: z.boolean().optional(),
         accepted_commit: z
           .string()
           .regex(/^[0-9a-f]{40}$/)
@@ -79,6 +81,7 @@ export function promoteConfig(runtime: Runtime, c: Context): Response {
     if (data.epic !== parsed.data.epic) throw new Error('Mismatched epic');
     eventDecisionId = data.accept_decision_id;
     eventAcceptedCommit = data.accepted_commit ?? null;
+    eventCodeRelease = data.code_release ?? null;
   } catch {
     return c.json(errorBody('not_found', 'No owner acceptance matches this event.'), 404);
   }
@@ -101,6 +104,7 @@ export function promoteConfig(runtime: Runtime, c: Context): Response {
       state: 'stale',
       review_env: 'merge',
       accepted_commit: null,
+      code_release: null,
       promote_command: null,
       smoke_command: null,
     });
@@ -110,19 +114,19 @@ export function promoteConfig(runtime: Runtime, c: Context): Response {
     )
     .get(row.project_key) as { content_md: string } | undefined;
   const switches = parseSwitches(notes?.content_md ?? null);
-  const acceptedCommit =
-    eventAcceptedCommit ??
-    fullAcceptedCommit(
-      runtime.db,
-      row.epic_id,
-      latestPacketOf(runtime.db, row.epic_id)?.built_from_commit ?? null,
-    );
+  const packetCommit = latestPacketOf(runtime.db, row.epic_id)?.built_from_commit ?? null;
+  const codeRelease =
+    eventCodeRelease ?? (packetCommit !== null || epicCommitCount(runtime.db, row.epic_id) > 0);
+  const acceptedCommit = codeRelease
+    ? (eventAcceptedCommit ?? fullAcceptedCommit(runtime.db, row.epic_id, packetCommit))
+    : null;
   return c.json({
     epic: row.epic_id,
     accept_decision_id: row.accept_decision_id,
     state: row.state,
     review_env: switches.review_env.value,
     accepted_commit: acceptedCommit,
+    code_release: codeRelease,
     promote_command: row.state === 'running' ? switches.promote_command.value : null,
     smoke_command:
       row.state === 'running' || row.state === 'promoted' ? switches.smoke_command.value : null,

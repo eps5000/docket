@@ -65,7 +65,13 @@ function fakeServer(
     }
     throw new Error('unexpected route');
   };
-  return { calls, request };
+  return {
+    calls,
+    request,
+    get state() {
+      return currentState;
+    },
+  };
 }
 
 const ledger = () => {
@@ -334,6 +340,7 @@ describe('host promotion runner, with fake commands only', () => {
   it('fails a null accepted packet commit before running either command', async () => {
     const server = fakeServer({
       state: 'running',
+      code_release: true,
       promote_command: 'fake promote',
       smoke_command: 'fake smoke',
       accepted_commit: null,
@@ -350,9 +357,57 @@ describe('host promotion runner, with fake commands only', () => {
       },
     });
     await runner.poll('42');
+    assert.equal(server.state, 'failed');
     assert.deepEqual(commands, []);
     const receipt = server.calls.find((call) => call.path === '/agent/promote-result').body;
     assert.equal(receipt.ok, false);
     assert.equal(receipt.log_tail, 'invalid_accepted_commit');
+  });
+
+  it('passes a document-only acceptance without deploy and invokes only smoke', async () => {
+    const server = fakeServer({
+      state: 'running',
+      code_release: false,
+      accepted_commit: null,
+      promote_command: 'fake promote',
+      smoke_command: 'fake smoke',
+    });
+    const commands = [];
+    const runner = createPromoteRunner({
+      baseUrl: 'http://127.0.0.1:1',
+      capability: 'fake-capability',
+      request: server.request,
+      ledger: ledger(),
+      runCommand: async (command, _signal, _cwd, env) => {
+        commands.push({
+          command,
+          codeRelease: env.DOCKET_PROMOTE_CODE_RELEASE,
+          sha: env.DOCKET_PROMOTE_ACCEPTED_SHA,
+        });
+        return { ok: true, log_tail: 'exit_0' };
+      },
+    });
+    await runner.poll('42');
+    assert.equal(server.state, 'passed');
+    assert.deepEqual(commands, [{ command: 'fake smoke', codeRelease: 'false', sha: '' }]);
+    assert.deepEqual(
+      server.calls.filter((call) => call.path === '/agent/promote-result').map((call) => call.body),
+      [
+        {
+          epic: 'TST-1',
+          accept_decision_id: 'rd_fake',
+          step: 'promote',
+          ok: true,
+          log_tail: 'no_code_release',
+        },
+        {
+          epic: 'TST-1',
+          accept_decision_id: 'rd_fake',
+          step: 'smoke',
+          ok: true,
+          log_tail: 'exit_0',
+        },
+      ],
+    );
   });
 });

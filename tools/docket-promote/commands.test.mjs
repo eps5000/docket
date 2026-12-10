@@ -177,3 +177,28 @@ test('smoke proves readiness and equal-or-ancestor, with fake HTTP and GitHub', 
     false,
   );
 });
+
+test('document-only smoke checks readiness without reading bootstrap or GitHub', async () => {
+  const paths = [];
+  const deps = {
+    codeRelease: false,
+    accepted: null,
+    url: 'http://127.0.0.1:7420',
+    request: async (url) => {
+      paths.push(new URL(url).pathname);
+      return Response.json({ status: 'ready' });
+    },
+    resolveCommit: async () => {
+      throw new Error('no commit lookup');
+    },
+    compare: async () => {
+      throw new Error('no ancestry lookup');
+    },
+  };
+  assert.deepEqual(await smokeDecision(deps), { ok: true, action: 'smoke_passed_no_code_release' });
+  assert.deepEqual(paths, ['/readyz']);
+  assert.deepEqual(
+    await smokeDecision({ ...deps, request: async () => Response.json({ status: 'starting' }) }),
+    { ok: false, reason: 'not_ready' },
+  );
+});
