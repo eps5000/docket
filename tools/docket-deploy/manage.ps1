@@ -118,10 +118,6 @@ function AppFilesMatch($Paths) {
   }
   return $true
 }
-function CopyAppFiles($Paths) {
-  foreach ($name in $script:AppFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $Paths.App -Force }
-  foreach ($name in $script:LibFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib/$name") -Destination $Paths.Lib -Force }
-}
 function Verify([string]$Want, $Paths, [string]$Name, [string]$NodePath) {
   $tasks = @(Assert-Ours $Paths $Name)
   $state = if ($tasks.Count) { [string]$tasks[0].State } else { 'absent' }
@@ -246,7 +242,8 @@ function Invoke-Manage {
             NoLinks $paths
             $wasRunning = [string]$tasks[0].State -eq 'Running'
             Stop $paths $TaskName ([string]$owner.node)
-            CopyAppFiles $paths
+            foreach ($name in $script:AppFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $paths.App -Force }
+            foreach ($name in $script:LibFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib/$name") -Destination $paths.Lib -Force }
             if (-not (AppFilesMatch $paths)) { throw 'Installed app file mismatch after copy.' }
             if ($wasRunning) {
               Start-ScheduledTask -TaskName $TaskName -TaskPath '\'
@@ -278,7 +275,8 @@ function Invoke-Manage {
         $cfg | ConvertTo-Json -Depth 25 | Set-Content -LiteralPath $paths.Config -Encoding UTF8
         & $nodePath (Join-Path $PSScriptRoot 'docket-deploy.mjs') config --config $paths.Config | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Installed host config is invalid.' }
-        CopyAppFiles $paths
+        foreach ($name in $script:AppFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $paths.App -Force }
+        foreach ($name in $script:LibFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib/$name") -Destination $paths.Lib -Force }
         @{ format = 1; root = $paths.Root; task = $TaskName; source = $configPath; hash = $hash; node = $nodePath } |
           ConvertTo-Json | Set-Content -LiteralPath $paths.Marker -Encoding UTF8
         $user = "$env:USERDOMAIN\$env:USERNAME"
