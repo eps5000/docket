@@ -30,6 +30,27 @@ test('estimates section keeps its tables scrollable and axe-clean in both themes
   await expectAxeClean(page, 'delivery estimates');
 
   await page.setViewportSize({ width: 375, height: 812 });
+  const inspectWidth = () =>
+    page.evaluate(() => {
+      const viewport = document.documentElement.clientWidth;
+      const offenders = [...document.querySelectorAll<HTMLElement>('body *')]
+        .filter((element) => {
+          if (element.getBoundingClientRect().right <= viewport + 1) return false;
+          for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+            if (/^(auto|scroll|hidden|clip)$/.test(getComputedStyle(parent).overflowX))
+              return false;
+          }
+          return true;
+        })
+        .slice(0, 8)
+        .map((element) => ({
+          tag: element.tagName.toLowerCase(),
+          className: typeof element.className === 'string' ? element.className.slice(0, 80) : '',
+          right: Math.round(element.getBoundingClientRect().right),
+        }));
+      return { document: document.documentElement.scrollWidth, viewport, offenders };
+    });
+  const before = await inspectWidth();
   const byWeek = page.getByRole('region', { name: 'Estimates by week' });
   await expect(byWeek).toBeVisible();
   expect(await byWeek.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
@@ -41,9 +62,9 @@ test('estimates section keeps its tables scrollable and axe-clean in both themes
   await expect(ticketTable).toBeVisible();
   expect(await ticketTable.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   await expectAxeClean(page, 'expanded delivery estimates');
-  const width = await page.evaluate(() => ({
-    document: document.documentElement.scrollWidth,
-    viewport: document.documentElement.clientWidth,
-  }));
-  expect(width.document, JSON.stringify(width)).toBeLessThanOrEqual(width.viewport + 1);
+  const after = await inspectWidth();
+  expect(before.document, JSON.stringify({ before, after })).toBeLessThanOrEqual(
+    before.viewport + 1,
+  );
+  expect(after.document, JSON.stringify({ before, after })).toBeLessThanOrEqual(after.viewport + 1);
 });

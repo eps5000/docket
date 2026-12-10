@@ -15,16 +15,22 @@
   flex-wrap: wrap;
   align-items: end;
   gap: 12px;
+  min-width: 0;
 }
 .tl .delivery-controls label {
   display: grid;
   gap: 4px;
   font-size: 13px;
   font-weight: 600;
+  min-width: 0;
+  max-width: 100%;
 }
 .tl .delivery-controls select,
 .tl .delivery-controls input {
   min-height: 36px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 5px 8px;
   color: inherit;
   background: var(--surface, transparent);
@@ -39,9 +45,6 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
-}
-.tl .delivery-report .estimates-card {
-  overflow-x: clip;
 }
 .tl .delivery-report .estimates-scroll {
   overflow-x: auto;
