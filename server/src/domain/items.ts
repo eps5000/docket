@@ -782,8 +782,14 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         });
       }
       // DKT-60 FR-401: why it joined a started epic, with its own event.
-      const midflightSeq =
-        input.midflight_reason !== undefined || input.midflight_note !== undefined
+      // A move must be recorded before the mid-flight lookup can see the new
+      // epic and its join event. Both writes remain in this transaction.
+      const reasonAfterEpicMove =
+        changed.epic_id !== undefined &&
+        (input.midflight_reason !== undefined || input.midflight_note !== undefined);
+      let midflightSeq =
+        !reasonAfterEpicMove &&
+        (input.midflight_reason !== undefined || input.midflight_note !== undefined)
           ? setMidflightReason(w, before, input)
           : null;
       // DKT-60 FR-403: an epic's postmortem, as rows with its own event.
@@ -824,6 +830,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           ...(moved ? { moved_acceptance: moved.data } : {}),
         },
       });
+      if (reasonAfterEpicMove)
+        midflightSeq = setMidflightReason(w, requireItem(w.db, before.id), input);
       const affectedEpics = changed.epic_id
         ? [before.epic_id, input.epic]
             .filter((id): id is string => !!id)
