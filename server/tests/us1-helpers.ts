@@ -11,7 +11,7 @@ import { readContext, type ReadContext, type Services } from '../src/domain/cont
 import type { Actor, WriteContext } from '../src/domain/write.js';
 import { OWNER_ACTOR, SYSTEM_ACTOR } from '../src/domain/write.js';
 import { fixtureStatusWrite } from '../src/domain/workflow/fixture-status-write.js';
-import { TestClock } from './helpers.js';
+import { TestClock, withFixtureEstimate } from './helpers.js';
 import {
   allowAgentReady as allowAgentReadyIn,
   createTestServer,
@@ -45,6 +45,8 @@ export function startDomain(
     seed?: boolean;
     env?: Record<string, string>;
     now?: Date;
+    /** DKT-365: false leaves new tickets unestimated, for estimate tests. */
+    autoEstimate?: boolean;
   } = {},
 ): Domain {
   const clock = new TestClock(new Date(opts.now ?? NOW));
@@ -56,6 +58,16 @@ export function startDomain(
   const sql = runtime.db.sqlite;
   const testServices: Services = {
     ...runtime.services,
+    // DKT-365: older scenarios' new Implementation and Bug tickets carry a fixture estimate.
+    ...(opts.autoEstimate === false
+      ? {}
+      : {
+          items: {
+            ...runtime.services.items,
+            create: (w: WriteContext, input: Parameters<Services['items']['create']>[1]) =>
+              runtime.services.items.create(w, withFixtureEstimate(input)),
+          },
+        }),
     runs: {
       ...runtime.services.runs,
       claim: (w: WriteContext, input: Parameters<Services['runs']['claim']>[1]) => {

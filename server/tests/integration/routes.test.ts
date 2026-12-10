@@ -117,6 +117,7 @@ const B2_ROUTES: readonly RouteId[] = [
   'grants.list',
   'grants.history',
   'grants.confirm',
+  'ownerSteps.preapprove',
   'grants.withdraw',
   'questionSuccessors.review',
   'questionSuccessors.list',
@@ -378,6 +379,14 @@ const VALID: Record<RouteId, Req> = {
     },
   },
   'grants.withdraw': { params: { id: 'grt_1' }, body: { expected_version: 1 } },
+  'ownerSteps.preapprove': {
+    params: { id: 'RCP-14' },
+    body: {
+      kind: 'host_install',
+      target: 'tools/docket-sync',
+      declared_at: '2026-11-06T11:00:00.000Z',
+    },
+  },
   'items.answer': {
     params: { id: 'RCP-14' },
     body: { question_id: 'q_1', text: 'Per serving.' },

@@ -32,6 +32,8 @@ const ticketRows = [
   ['owner_scope_decision', 'planning'],
   ['claimable', 'ready'],
   ['waiting_on_dependency', 'ready'],
+  // DKT-365: Ready would follow, but the estimate is missing (Build tickets only).
+  ['drafting', 'planning'],
   ['working', 'progress'],
   ['parked', 'progress'],
   ['in_merge', 'progress'],
@@ -78,7 +80,7 @@ describe('Docket default workflow definition', () => {
     expect(DOCKET_DEFAULT.switches.review_env).toBe('merge');
   });
   it('invalidates known tokens when mid-flight readiness routing changes', () => {
-    expect(DOCKET_DEFAULT.version).toBe(12);
+    expect(DOCKET_DEFAULT.version).toBe(13);
   });
 
   it('has plain-language blocker labels for every workflow fact', () => {
@@ -99,10 +101,14 @@ describe('Docket default workflow definition', () => {
     expect(
       DOCKET_DEFAULT.standalone.map(({ substatus, status }) => [substatus, status]).reverse(),
     ).toEqual(
-      ticketRows.filter(
-        ([substatus]) =>
-          !['shaped', 'scope_check', 'readiness_check', 'owner_scope_decision'].includes(substatus),
-      ),
+      ticketRows
+        .filter(
+          ([substatus]) =>
+            !['shaped', 'scope_check', 'readiness_check', 'owner_scope_decision'].includes(
+              substatus,
+            ),
+        )
+        .filter((_, index) => index !== 4),
     );
   });
 
@@ -140,6 +146,7 @@ describe('Docket default workflow definition', () => {
       'owner',
       'implementer',
       { from: 'blocker' },
+      'planner',
       'implementer',
       { from: 'park' },
       'implementer',
@@ -152,7 +159,7 @@ describe('Docket default workflow definition', () => {
     expect(DOCKET_DEFAULT.epic.map((step) => step.next_owner).reverse()).toEqual(epicOwners);
     expect(DOCKET_DEFAULT.ticket.map((step) => step.next_owner).reverse()).toEqual(ticketOwners);
     expect(DOCKET_DEFAULT.standalone.map((step) => step.next_owner).reverse()).toEqual(
-      ticketOwners.filter((_, index) => ![1, 3, 4, 5].includes(index)),
+      ticketOwners.filter((_, index) => ![1, 3, 4, 5, 8].includes(index)),
     );
   });
 

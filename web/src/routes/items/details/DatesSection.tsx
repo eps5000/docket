@@ -1,4 +1,4 @@
-import type { ItemDetailResponse } from '@docket/shared';
+import { estimateParts, type ItemDetailResponse } from '@docket/shared';
 import { Section } from '../../../components/kit';
 import { formatDay } from '../../../lib/format';
 import { HelpLink } from '../../../help/HelpLink';
@@ -10,6 +10,15 @@ export function DatesSection({ data }: { data: ItemDetailResponse }) {
     item.planned_start && item.planned_end
       ? `${formatDay(item.planned_start)} → ${formatDay(item.planned_end)}`
       : null;
+  const estimate = item.estimate ? estimateParts(item.estimate) : null;
+  const estimateSource = item.estimate
+    ? [
+        item.estimate.set_by ? `by ${item.estimate.set_by}` : null,
+        item.estimate.set_at ? formatDay(item.estimate.set_at) : null,
+      ]
+        .filter(Boolean)
+        .join(', ')
+    : '';
   return (
     <Section
       sectionKey="dates"
@@ -27,6 +36,22 @@ export function DatesSection({ data }: { data: ItemDetailResponse }) {
         <dd className={item.effort === null ? 'muted' : undefined}>
           {item.effort === null ? 'Not estimated' : `${item.effort} pts`}
         </dd>
+        {/* DKT-365: the baseline (first Ready) estimate, with any later re-estimate beside it. */}
+        {estimate && (
+          <>
+            <dt>Estimate</dt>
+            <dd>
+              {estimate.hours}
+              {(estimate.reestimate || estimateSource) && (
+                <div className="src">
+                  {estimate.reestimate
+                    ? `re-estimated ${estimateSource}: ${estimate.reestimate}`
+                    : `set ${estimateSource}`}
+                </div>
+              )}
+            </dd>
+          </>
+        )}
       </dl>
     </Section>
   );

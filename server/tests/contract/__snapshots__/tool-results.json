@@ -488,6 +488,7 @@
                       "pr_merged",
                       "reached_review_env",
                       "bug_regression_incomplete",
+                      "estimate_missing",
                       "agent_checks_evidenced",
                       "no_undecided_human_review",
                       "checkpoint_named",
@@ -1016,6 +1017,7 @@
                     "pr_merged",
                     "reached_review_env",
                     "bug_regression_incomplete",
+                    "estimate_missing",
                     "agent_checks_evidenced",
                     "no_undecided_human_review",
                     "checkpoint_named",
@@ -1216,6 +1218,68 @@
               ],
               "additionalProperties": false
             }
+          },
+          "estimate": {
+            "type": "object",
+            "properties": {
+              "build": {
+                "type": "number"
+              },
+              "review": {
+                "type": "number"
+              },
+              "land": {
+                "type": "number"
+              },
+              "set_by": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "set_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "baseline": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "build": {
+                        "type": "number"
+                      },
+                      "review": {
+                        "type": "number"
+                      },
+                      "land": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "build",
+                      "review",
+                      "land"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "build",
+              "review",
+              "land",
+              "set_by",
+              "set_at",
+              "baseline"
+            ],
+            "additionalProperties": false
           },
           "links": {
             "type": "object",
@@ -3234,6 +3298,7 @@
                     "decision.withdrawn",
                     "decision.acknowledged",
                     "grant.confirmed",
+                    "owner_step.preapproved",
                     "grant.reserved",
                     "grant.reconciled",
                     "grant.choice_recorded",
@@ -3581,6 +3646,7 @@
                 "pr_merged",
                 "reached_review_env",
                 "bug_regression_incomplete",
+                "estimate_missing",
                 "agent_checks_evidenced",
                 "no_undecided_human_review",
                 "checkpoint_named",
@@ -3906,6 +3972,68 @@
               "version": {
                 "type": "integer"
               },
+              "estimate": {
+                "type": "object",
+                "properties": {
+                  "build": {
+                    "type": "number"
+                  },
+                  "review": {
+                    "type": "number"
+                  },
+                  "land": {
+                    "type": "number"
+                  },
+                  "set_by": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "set_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "baseline": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "build": {
+                            "type": "number"
+                          },
+                          "review": {
+                            "type": "number"
+                          },
+                          "land": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "build",
+                          "review",
+                          "land"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "build",
+                  "review",
+                  "land",
+                  "set_by",
+                  "set_at",
+                  "baseline"
+                ],
+                "additionalProperties": false
+              },
               "unread_owner_notes": {
                 "type": "integer"
               }
@@ -4156,7 +4284,8 @@
                     "decision",
                     "answer",
                     "ready",
-                    "instruction"
+                    "instruction",
+                    "owner_step"
                   ]
                 },
                 "operation": {
@@ -6090,6 +6219,7 @@
                     "pr_merged",
                     "reached_review_env",
                     "bug_regression_incomplete",
+                    "estimate_missing",
                     "agent_checks_evidenced",
                     "no_undecided_human_review",
                     "checkpoint_named",
@@ -6690,6 +6820,7 @@
                 "pr_merged",
                 "reached_review_env",
                 "bug_regression_incomplete",
+                "estimate_missing",
                 "agent_checks_evidenced",
                 "no_undecided_human_review",
                 "checkpoint_named",
@@ -7187,6 +7318,7 @@
                 "decision.withdrawn",
                 "decision.acknowledged",
                 "grant.confirmed",
+                "owner_step.preapproved",
                 "grant.reserved",
                 "grant.reconciled",
                 "grant.choice_recorded",
@@ -8306,6 +8438,7 @@
                           "pr_merged",
                           "reached_review_env",
                           "bug_regression_incomplete",
+                          "estimate_missing",
                           "agent_checks_evidenced",
                           "no_undecided_human_review",
                           "checkpoint_named",
@@ -9127,6 +9260,7 @@
                     "pr_merged",
                     "reached_review_env",
                     "bug_regression_incomplete",
+                    "estimate_missing",
                     "agent_checks_evidenced",
                     "no_undecided_human_review",
                     "checkpoint_named",
@@ -9675,6 +9809,7 @@
                     "pr_merged",
                     "reached_review_env",
                     "bug_regression_incomplete",
+                    "estimate_missing",
                     "agent_checks_evidenced",
                     "no_undecided_human_review",
                     "checkpoint_named",
@@ -10223,6 +10358,7 @@
                     "pr_merged",
                     "reached_review_env",
                     "bug_regression_incomplete",
+                    "estimate_missing",
                     "agent_checks_evidenced",
                     "no_undecided_human_review",
                     "checkpoint_named",
@@ -10922,6 +11058,7 @@
                     "pr_merged",
                     "reached_review_env",
                     "bug_regression_incomplete",
+                    "estimate_missing",
                     "agent_checks_evidenced",
                     "no_undecided_human_review",
                     "checkpoint_named",
@@ -11481,6 +11618,7 @@
                     "pr_merged",
                     "reached_review_env",
                     "bug_regression_incomplete",
+                    "estimate_missing",
                     "agent_checks_evidenced",
                     "no_undecided_human_review",
                     "checkpoint_named",
@@ -13027,6 +13165,7 @@
               "decision.withdrawn",
               "decision.acknowledged",
               "grant.confirmed",
+              "owner_step.preapproved",
               "grant.reserved",
               "grant.reconciled",
               "grant.choice_recorded",
@@ -13619,6 +13758,7 @@
                     "pr_merged",
                     "reached_review_env",
                     "bug_regression_incomplete",
+                    "estimate_missing",
                     "agent_checks_evidenced",
                     "no_undecided_human_review",
                     "checkpoint_named",
@@ -14206,7 +14346,8 @@
                 "decision",
                 "answer",
                 "ready",
-                "instruction"
+                "instruction",
+                "owner_step"
               ]
             },
             "operation": {
@@ -15596,6 +15737,7 @@
                           "pr_merged",
                           "reached_review_env",
                           "bug_regression_incomplete",
+                          "estimate_missing",
                           "agent_checks_evidenced",
                           "no_undecided_human_review",
                           "checkpoint_named",
@@ -17005,6 +17147,7 @@
                           "pr_merged",
                           "reached_review_env",
                           "bug_regression_incomplete",
+                          "estimate_missing",
                           "agent_checks_evidenced",
                           "no_undecided_human_review",
                           "checkpoint_named",
@@ -18316,6 +18459,7 @@
                           "pr_merged",
                           "reached_review_env",
                           "bug_regression_incomplete",
+                          "estimate_missing",
                           "agent_checks_evidenced",
                           "no_undecided_human_review",
                           "checkpoint_named",
