@@ -165,6 +165,17 @@ function Invoke-Manage {
         }
         & $nodePath (Join-Path $PSScriptRoot 'docket-deploy.mjs') config --config $configPath | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Source host config is invalid.' }
+        # Preflight before stopping or copying: an unsupported headless host must
+        # leave the existing updater task and installation untouched.
+        $powerShell = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$($paths.Launch)`" -Node `"$nodePath`" -Config `"$($paths.Config)`" -Log `"$($paths.Log)`""
+        $encodedArguments = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($arguments))
+        $conhost = if ($env:WINDIR) { Join-Path $env:WINDIR 'System32\conhost.exe' } else { '/windows/System32/conhost.exe' }
+        $actionJson = & $nodePath (Join-Path $PSScriptRoot '../windows-task-action.mjs') `
+          --powershell $powerShell --arguments-base64 $encodedArguments --conhost $conhost `
+          --build ([Environment]::OSVersion.Version.Build)
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot register a safe scheduled-task action.' }
+        $taskSpec = $actionJson | ConvertFrom-Json
         $sha = [Security.Cryptography.SHA256]::Create()
         try { $hash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($configPath))).Replace('-', '') }
         finally { $sha.Dispose() }
@@ -172,7 +183,11 @@ function Invoke-Manage {
           $owner = Read-Owner $paths $TaskName
           $tasks = @(Assert-Ours $paths $TaskName)
           if (-not $tasks.Count) { throw 'Owned installation is incomplete; remove it before reinstalling.' }
-          if ($owner.source -ieq $configPath -and $owner.hash -eq $hash -and $owner.node -ieq $nodePath) {
+          $registeredAction = $tasks[0].Actions[0]
+          $sameAction = ([string]$registeredAction.Execute -ieq [string]$taskSpec.execute) -and
+            ([string]$registeredAction.Arguments -ceq [string]$taskSpec.arguments)
+          if ($owner.source -ieq $configPath -and $owner.hash -eq $hash -and
+              $owner.node -ieq $nodePath -and $sameAction) {
             if (-not (Test-Path -LiteralPath $paths.Config) -or -not (Test-Path -LiteralPath $paths.State)) {
               throw 'Owned installation is incomplete.'
             }
@@ -200,10 +215,8 @@ function Invoke-Manage {
         foreach ($name in $script:LibFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib/$name") -Destination $paths.Lib }
         @{ format = 1; root = $paths.Root; task = $TaskName; source = $configPath; hash = $hash; node = $nodePath } |
           ConvertTo-Json | Set-Content -LiteralPath $paths.Marker -Encoding UTF8
-        $powerShell = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
-        $arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$($paths.Launch)`" -Node `"$nodePath`" -Config `"$($paths.Config)`" -Log `"$($paths.Log)`""
         $user = "$env:USERDOMAIN\$env:USERNAME"
-        $taskAction = New-ScheduledTaskAction -Execute $powerShell -Argument $arguments -WorkingDirectory $paths.App
+        $taskAction = New-ScheduledTaskAction -Execute $taskSpec.execute -Argument $taskSpec.arguments -WorkingDirectory $paths.App
         $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
         $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1)
