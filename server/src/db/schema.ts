@@ -286,6 +286,14 @@ export const items = sqliteTable(
     status: text('status', { enum: STATUSES }).notNull(),
     /** DKT-328: pre-Ready Bugs and new Bugs require regression evidence; older in-flight Bugs are grandfathered. */
     regression_gate: integer('regression_gate', { mode: 'boolean' }).notNull().default(false),
+    /** DKT-365: build, review and land hours, as JSON; who set them and when. */
+    estimate: text('estimate', { mode: 'json' }),
+    estimate_set_by: text('estimate_set_by'),
+    estimate_set_at: text('estimate_set_at'),
+    /** DKT-365: the estimate in force at the first Ready, written once. */
+    estimate_baseline: text('estimate_baseline', { mode: 'json' }),
+    /** DKT-365: new and pre-Ready Implementation and Bug tickets need an estimate for Ready; older in-flight ones are exempt. */
+    estimate_gate: integer('estimate_gate', { mode: 'boolean' }).notNull().default(false),
     status_pin: text('status_pin', { enum: STATUSES }),
     status_pin_at: text('status_pin_at'),
     status_pin_by: text('status_pin_by'),
@@ -2550,6 +2558,9 @@ export const github_prs = sqliteTable(
     default_branch: text('default_branch'),
     merged_at: text('merged_at'),
     ci: text('ci', { enum: ['passed', 'failed', 'pending', 'none'] }).notNull(),
+    /** DKT-365 storage, DKT-366 writes: changed lines; null when the collector did not report them. */
+    additions: integer('additions'),
+    deletions: integer('deletions'),
     opened_at: text('opened_at').notNull(),
     remote_updated_at: text('remote_updated_at').notNull(),
     ...timestamps,
@@ -2580,6 +2591,29 @@ export const github_pr_links = sqliteTable(
     ...timestamps,
   },
   (t) => [index('github_pr_links_item').on(t.item_id), index('github_pr_links_pr').on(t.pr_id)],
+);
+
+/**
+ * DKT-365 storage, DKT-366 writes: a PR's merge-queue entries and exits, from
+ * the Mergify `queued` label or GitHub's native queue events.
+ */
+export const github_pr_queue_events = sqliteTable(
+  'github_pr_queue_events',
+  {
+    id: id(),
+    pr_id: text('pr_id')
+      .notNull()
+      .references(() => github_prs.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['entered', 'left'] }).notNull(),
+    at: text('at').notNull(),
+    source: text('source', { enum: ['mergify_label', 'github_queue'] }).notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    index('github_pr_queue_events_pr').on(t.pr_id, t.at),
+    check('github_pr_queue_events_kind', oneOf('kind', ['entered', 'left'])),
+    check('github_pr_queue_events_source', oneOf('source', ['mergify_label', 'github_queue'])),
+  ],
 );
 
 /** Decision 49: the host collector's last report per source. Bookkeeping, with no events. */

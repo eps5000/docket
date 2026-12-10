@@ -60,6 +60,7 @@ import { closeEpicWithRelease, gatedEpicOf, releaseGates, releaseTicketOf } from
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import { ownerManualStatusMove } from './workflow/transitions.js';
 import type { EventInput, InverseOp, WriteContext } from './write.js';
+import { ESTIMATED_TYPES } from './estimate.js';
 
 const BUG_TITLE_MAX = 70;
 const VERIFY_TEXT_MAX = 60;
@@ -148,6 +149,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         outcome_md: '',
         status: opts.status,
         regression_gate: opts.type === 'Bug',
+        estimate_gate: ESTIMATED_TYPES.has(opts.type),
         priority: parent.priority,
         epic_id: epic,
         from_review: opts.fromReview,

@@ -40,6 +40,8 @@ import type {
   CoordinatorPark,
   CurrentActivity,
   DecisionRecord,
+  Estimate,
+  EstimateHours,
   EventRow,
   HumanReviewItem,
   ItemResume,
@@ -55,6 +57,7 @@ import type {
   WorkStep,
   Workspace,
 } from './mcp/types.js';
+import { ESTIMATE_PHASES } from './mcp/types.js';
 import { DIGEST_MAX_CHARS, DIGEST_TEXT_CHARS, type Digest } from './mcp/digest.js';
 import type { RecoveryWorkspace } from './mcp/recovery.js';
 import type { KnownGaps } from './epic-readiness.js';
@@ -151,6 +154,28 @@ const CHECK_MARKERS: Record<CheckState, string> = {
 // ---- Items ----
 
 type AnyItem = ItemView & Partial<ItemSummaryView>;
+
+const phaseHours = (e: EstimateHours, phases: readonly (keyof EstimateHours)[] = ESTIMATE_PHASES) =>
+  phases.map((phase) => `${phase} ${e[phase]} h`).join(' · ');
+
+/**
+ * DKT-365: the baseline (or, before the first Ready, the current) estimate,
+ * and the phases a later re-estimate changed, or null. Shared by the ticket
+ * page and the agent text.
+ */
+export function estimateParts(e: Estimate): { hours: string; reestimate: string | null } {
+  const base = e.baseline ?? e;
+  const changed = ESTIMATE_PHASES.filter((phase) => e.baseline && e.baseline[phase] !== e[phase]);
+  return { hours: phaseHours(base), reestimate: changed.length ? phaseHours(e, changed) : null };
+}
+
+/** One line: `estimate: build 1 h · review 0.5 h · land 0.5 h (re-estimated by x: review 1 h)`. */
+function estimateLine(e: Estimate): string {
+  const { hours, reestimate } = estimateParts(e);
+  const by = e.set_by ? `by ${e.set_by}` : null;
+  const note = reestimate ? `re-estimated${by ? ` ${by}` : ''}: ${reestimate}` : by;
+  return `${I1}estimate: ${hours}${note ? ` (${note})` : ''}`;
+}
 
 function leadName(lead: { client: string; label: string | null }): string {
   return lead.label ? `${lead.client}·${lead.label}` : lead.client;
@@ -730,6 +755,7 @@ export function renderItem(
   const view = opts.view ?? 'standard';
   const lines: string[] = [item.title !== undefined ? `${item.id} ${item.title}` : item.id];
   lines.push(`${I1}${factsLine(item)}`);
+  if (item.estimate) lines.push(estimateLine(item.estimate));
   if (item.workflow_state) lines.push(`${I1}${workflowStateText(item.workflow_state)}`);
   const lead = leadLine(item, now);
   if (lead) lines.push(lead);
@@ -916,6 +942,7 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
     ...(ctx.rules ? [`rules: ${ctx.rules}`] : []),
     `${I1}${join([it.type.toLowerCase(), `P${it.priority}`, it.status, `v${it.version}`])}`,
   ];
+  if (it.estimate) lines.push(estimateLine(it.estimate));
   if (ctx.workflow_state) lines.push(`${I1}${workflowStateText(ctx.workflow_state)}`);
   if (it.outcome_md) lines.push(...block('outcome', it.outcome_md));
   if (it.acceptance.length > 0)

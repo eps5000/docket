@@ -50,6 +50,21 @@ export interface TempDir {
   cleanup(): void;
 }
 
+/**
+ * DKT-365: the estimate older scenarios give their new Implementation and Bug
+ * tickets, so the estimate Ready gate stays out of their contract.
+ */
+export const FIXTURE_ESTIMATE = { build: 1, review: 0.5, land: 0.25 } as const;
+const ESTIMATED_INPUT_TYPES = new Set(['Implementation', 'Bug', 'Story', 'Task']);
+
+/** `args` with the fixture estimate when it creates an estimated ticket without one. */
+export function withFixtureEstimate<T>(args: T): T {
+  const a = args as Record<string, unknown>;
+  return ESTIMATED_INPUT_TYPES.has(String(a.type)) && a.estimate === undefined
+    ? ({ ...a, estimate: FIXTURE_ESTIMATE } as T)
+    : args;
+}
+
 export function tempDir(prefix = 'docket-test-'): TempDir {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
@@ -223,6 +238,15 @@ export function before0032<T>(row: T): T {
   delete rest.regression_gate;
   // DKT-206 (0060): future owner steps are absent from historical item fixtures.
   delete rest.owner_steps;
+  // DKT-365 (0062): estimates and their gate are absent from historical item fixtures.
+  for (const column of [
+    'estimate',
+    'estimate_set_by',
+    'estimate_set_at',
+    'estimate_baseline',
+    'estimate_gate',
+  ])
+    delete rest[column];
   const info =
     typeof type_info === 'string'
       ? (JSON.parse(type_info) as { inferred?: boolean; original?: string })

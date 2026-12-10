@@ -648,11 +648,36 @@ export const ownerStepSchema = z.object({
 });
 export type OwnerStep = z.infer<typeof ownerStepSchema>;
 
+/**
+ * DKT-365 (DKT-359): elapsed hours a shaper expects for each estimated phase.
+ * The service checks each is 0 to 40 in quarter-hour steps (lean schema).
+ */
+export const ESTIMATE_PHASES = ['build', 'review', 'land'] as const;
+export const ESTIMATE_LIMITS = { max_hours: 40, step: 0.25 } as const;
+export const estimateHoursSchema = z.object({
+  build: z.number(),
+  review: z.number(),
+  land: z.number(),
+});
+export type EstimateHours = z.infer<typeof estimateHoursSchema>;
+/** The current estimate, who set it, and the baseline kept at the first Ready. */
+export const estimateSchema = z.object({
+  build: z.number(),
+  review: z.number(),
+  land: z.number(),
+  set_by: z.string().nullable(),
+  set_at: z.string().nullable(),
+  baseline: z.object({ build: z.number(), review: z.number(), land: z.number() }).nullable(),
+});
+export type Estimate = z.infer<typeof estimateSchema>;
+
 export const itemSchema = itemSummarySchema.extend({
   description_md: z.string(),
   outcome_md: z.string(),
   acceptance: z.array(z.string()),
   owner_steps: z.array(ownerStepSchema).optional(),
+  /** DKT-365: present when set. */
+  estimate: estimateSchema.optional(),
   links: z.object({
     blocks: z.array(linkRefSchema),
     blocked_by: z.array(linkRefSchema),
@@ -840,6 +865,7 @@ export const contextBundleSchema = z.object({
       acceptance: true,
       open_question: true,
       version: true,
+      estimate: true,
     })
     .extend({ unread_owner_notes: z.number().int() }),
   /** Active, in scope; owner first. */

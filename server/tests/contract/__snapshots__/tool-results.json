@@ -1217,6 +1217,68 @@
               "additionalProperties": false
             }
           },
+          "estimate": {
+            "type": "object",
+            "properties": {
+              "build": {
+                "type": "number"
+              },
+              "review": {
+                "type": "number"
+              },
+              "land": {
+                "type": "number"
+              },
+              "set_by": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "set_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "baseline": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "build": {
+                        "type": "number"
+                      },
+                      "review": {
+                        "type": "number"
+                      },
+                      "land": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "build",
+                      "review",
+                      "land"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "build",
+              "review",
+              "land",
+              "set_by",
+              "set_at",
+              "baseline"
+            ],
+            "additionalProperties": false
+          },
           "links": {
             "type": "object",
             "properties": {
@@ -3906,6 +3968,68 @@
               },
               "version": {
                 "type": "integer"
+              },
+              "estimate": {
+                "type": "object",
+                "properties": {
+                  "build": {
+                    "type": "number"
+                  },
+                  "review": {
+                    "type": "number"
+                  },
+                  "land": {
+                    "type": "number"
+                  },
+                  "set_by": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "set_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "baseline": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "build": {
+                            "type": "number"
+                          },
+                          "review": {
+                            "type": "number"
+                          },
+                          "land": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "build",
+                          "review",
+                          "land"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "build",
+                  "review",
+                  "land",
+                  "set_by",
+                  "set_at",
+                  "baseline"
+                ],
+                "additionalProperties": false
               },
               "unread_owner_notes": {
                 "type": "integer"

@@ -312,6 +312,7 @@
               "outcome_md",
               "acceptance",
               "owner_steps",
+              "estimate",
               "links",
               "checklist",
               "runs",
@@ -829,7 +830,7 @@
   },
   {
     "name": "create_item",
-    "description": "Create an Inbox or Planning item. Pass outcome_md, acceptance and shared or it Needs shaping. split_from uses 1-based acceptance positions. A late epic ticket lands in Inbox.",
+    "description": "Create an Inbox or Planning item. Pass outcome_md, acceptance and shared or it Needs shaping. Implementation and Bug need estimate before Ready. split_from uses 1-based acceptance positions. A late epic ticket lands in Inbox.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -905,6 +906,25 @@
         "effort": {
           "type": "number",
           "minimum": 0
+        },
+        "estimate": {
+          "type": "object",
+          "properties": {
+            "build": {
+              "type": "number"
+            },
+            "review": {
+              "type": "number"
+            },
+            "land": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "build",
+            "review",
+            "land"
+          ]
         },
         "blocked_by": {
           "type": "array",
@@ -1190,6 +1210,25 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "estimate": {
+          "type": "object",
+          "properties": {
+            "build": {
+              "type": "number"
+            },
+            "review": {
+              "type": "number"
+            },
+            "land": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "build",
+            "review",
+            "land"
           ]
         },
         "known_gaps": {
