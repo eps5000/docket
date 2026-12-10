@@ -2,6 +2,7 @@
   display: grid;
   gap: 16px;
   max-width: 1150px;
+  min-width: 0;
 }
 .tl .delivery-report h1,
 .tl .delivery-report h2,
@@ -35,6 +36,32 @@
 .tl .delivery-report .card {
   display: grid;
   gap: 12px;
+  min-width: 0;
+}
+.tl .delivery-report .estimates-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+  min-width: 0;
+  position: relative;
+}
+.tl .delivery-report .estimates-scroll > table {
+  min-width: 1050px;
+}
+.tl .delivery-report td .estimates-scroll {
+  max-width: min(100%, calc(100vw - 64px));
+}
+.tl .delivery-report .estimates-scroll button {
+  min-height: 32px;
+  white-space: nowrap;
+  padding: 4px 10px;
+  color: var(--ink);
+  background: var(--panel-2);
+  border: 1px solid var(--ctl);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.tl .delivery-report .estimates-scroll small {
+  white-space: normal;
 }
 .tl .delivery-stats {
   display: flex;

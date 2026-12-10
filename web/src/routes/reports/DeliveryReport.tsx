@@ -5,10 +5,11 @@ import type { DeliveryResponse } from '@docket/shared';
 import { Button, Card } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { useBootstrap } from '../../app/useBootstrap';
-import { queryKeys } from '../../lib/api';
+import { fetchEstimateTrends, queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
 import { TokenKinds } from '../usage/UsageParts';
 import { formatTokens, allTokens } from '../usage/usageText';
+import { EstimatesPhasesSection, trendsWindow } from './EstimatesPhasesSection';
 import './delivery-report.css';
 
 const utcDay = (offset: number) =>
@@ -55,6 +56,7 @@ export function DeliveryReport() {
     start: initialStart,
     end: initialEnd,
   });
+  const [reportNow, setReportNow] = useState(() => Date.now());
   const project = picked && projects.some((p) => p.key === picked) ? picked : initialProject;
   const startDay = params.get('start') ?? initialStart;
   const endDay = params.get('end') ?? initialEnd;
@@ -69,6 +71,15 @@ export function DeliveryReport() {
     queryFn: () => apiClient['delivery.get']({ query }),
     enabled: valid,
   });
+  const estimateWindow = valid
+    ? trendsWindow(startDay, endDay, reportNow)
+    : { query: null, note: null };
+  const estimateQuery = estimateWindow.query ? { project, ...estimateWindow.query } : null;
+  const estimates = useQuery({
+    queryKey: queryKeys.estimateTrends(estimateQuery ?? query),
+    queryFn: () => fetchEstimateTrends(estimateQuery!),
+    enabled: valid && estimateQuery !== null,
+  });
   const data = report.data;
   return (
     <main className="delivery-report" data-delivery-report>
@@ -80,6 +91,7 @@ export function DeliveryReport() {
         className="delivery-controls"
         onSubmit={(e) => {
           e.preventDefault();
+          setReportNow(Date.now());
           setParams({ ...selection, project: selection.project || initialProject });
         }}
       >
@@ -211,6 +223,14 @@ export function DeliveryReport() {
               </table>
             </div>
           </Card>
+          {estimateWindow.note && <p className="src">{estimateWindow.note}</p>}
+          {estimateQuery && estimates.isPending && (
+            <p role="status">Loading estimates and phases…</p>
+          )}
+          {estimateQuery && estimates.isError && (
+            <p role="alert">Estimates and phases could not load. {estimates.error.message}</p>
+          )}
+          {estimates.data && <EstimatesPhasesSection data={estimates.data} />}
           <Card padded>
             <h2>Activity · attempt time in window</h2>
             <Source source={data.activity.source} />
