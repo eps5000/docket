@@ -262,7 +262,7 @@ RCP-14 Generate shopping list from week plan
 | `get_item` any item, summary | 300 |
 | `search_items` with 25 results | 1,000 |
 | `get_context` `RCP-14` medium | 3,000 |
-| `get_agent_files` `RCP`, listing (no `file`) | 720 (300 until decision 66: one line per file, and each skill reference is a file; measured in B83 at 595 tokens for 25 files, plus 20%) |
+| `get_agent_files` `RCP`, listing (no `file`) | 820 (DKT-229: measured 978 tokens over 40 files after two Docket-gated references; 120% limit 984; prior budget 780) |
 | `onboard_project` with the bundled guide (header line, kit line and guide) | 10,000 |
 | Any mutation result | 60 |
 | `apply_batch` with n operations (decision 34) | 30 + 25 × n |
@@ -960,7 +960,7 @@ For a Bug, name the regression test in acceptance criteria and publish a matchin
 - **Input:**
   - `id`, `built_from_commit` (recorded with `report_commit` if not already) or `built_from_documents: [{ name, version }]` (DKT-60 FR-115, §5.17: document versions on the item, for a Design or Exploration ticket or a Release ticket or epic release whose epic changed no code), `estimate` (for example `"10 min"`);
   - `hr_item_ids?` (defaults to every declared item);
-  - `how: string[]` (1–15 steps). The first starts `Verify target:` and names a URL or `document <name> vN`; it cannot point to the production URL derived from server configuration. A Release ticket or epic release first step names `docket-dev`, its URL and candidate version;
+  - `how: string[]` (1–15 steps). The first starts `Verify target:` and names a URL or `document <name> vN`; it cannot point to the production URL derived from server configuration. A Release ticket or epic release first step names the project's configured Workflow `Review environment`, its URL and candidate version. If that switch is unset, unreadable or explicitly `merge`, packet validation retains the legacy `docket-dev` name requirement. Names match as whole tokens with whitespace normalized, anywhere outside the URL. This packet compatibility fallback does not change the workflow engine's `merge` default for an unset switch;
   - `checked: [{ text, provenance, evidence }]`;
   - `gaps?: string[]`;
   - `attachments?: [{ document_version_id, caption? }]`;

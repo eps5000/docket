@@ -89,7 +89,7 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 
 ## Release and epic close
 
-- An epic with an active legacy Release ticket closes through it; a new epic releases on itself. The producer records coverage, integrated journeys, deploy and smoke there. For owner review, stage on docket-dev and submit a packet with after-review checks open if needed; settle before Done. Production waits for owner acceptance.
+- An epic with an active legacy Release ticket closes through it; a new epic releases on itself. The producer records coverage, integrated journeys, deploy and smoke there. For owner review, stage in the Workflow review environment; submit a packet with after-review checks open until Done. Production waits for owner acceptance.
 - Every ticket added after Build starts gets a mid-flight reason. Owner questions during Build are tagged `planning_gap` or `execution_miss`.
 - After Done, the producer writes the epic postmortem: deferrals, mid-flight summary and up to 5 lessons. Each planning miss gets a lesson or reason. Rule lessons become proposals.
 
