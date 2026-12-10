@@ -152,11 +152,14 @@ describe('fixed knock-on catalog', () => {
   });
 
   it('K3 and K4 apply workflow mapping and cap-raise decision files', () => {
+    expect(KNOCK_ON_RULES.find((rule) => rule.id === 'K4')?.reason).toContain('decision file');
     const result = evaluateKnockOns({
       declared: ['workflow:DKT', 'budget:tool-list'],
       raisedCaps: ['budget:tool-list'],
     });
-    expect(result.missing.map((row) => row.required)).toContain('doc:global/docs/decisions');
+    expect(result.missing.map((row) => row.required)).toContain(
+      'doc:global/docs/decisions/README.md#decision-records',
+    );
     expect(result.missing.map((row) => row.required)).toContain(
       'doc:global/docs/BUILD_SPEC.md#5.52',
     );

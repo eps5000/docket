@@ -49,7 +49,7 @@ describe('DKT-309 typed collision policy', () => {
   it('keeps distinct document sections and tools parallel even in the same source file', () => {
     const docA = policyChange('doc:global/docs/BUILD_SPEC.md#5.21', { paths: [DOC_PATH] });
     const docB = policyChange('doc:global/docs/BUILD_SPEC.md#5.52', { paths: [DOC_PATH] });
-    const decisions = policyChange('doc:global/docs/decisions', {
+    const decisions = policyChange('doc:global/docs/decisions/README.md#decision-records', {
       paths: ['docs/decisions/'],
     });
     const toolA = policyChange('tool:declare_shared_changes', {

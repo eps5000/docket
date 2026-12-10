@@ -22,11 +22,14 @@ const section14 = readFileSync(join(ROOT, 'docs', 'BUILD_SPEC.md'), 'utf8').spli
 function newDecisionErrors(spec: string, names: string[]): string[] {
   const errors: string[] = [];
   const log = spec.split('## 14. Decisions log')[1] ?? '';
-  if (/^\|\s*(?:T\d+|\d+)\s*\|/m.test(log)) errors.push('§14 still has decision rows');
-  if (!log.includes('docs/decisions/')) errors.push('§14 has no decision-file pointer');
+  const rehome =
+    'remove the row from BUILD_SPEC §14; add docs/decisions/DKT-<n>.md with Decision and Applies to; leave history.md unchanged';
+  if (/^\|\s*T?\d+\b/m.test(log)) errors.push(rehome);
+  if (!log.includes('docs/decisions/'))
+    errors.push('§14 needs a docs/decisions/ pointer; ' + rehome);
   for (const name of names) {
     if (!/^DKT-\d+(?:-[a-z0-9]+)*\.md$/.test(name))
-      errors.push(`invalid decision filename: ${name}`);
+      errors.push(`invalid decision filename: ${name}; ${rehome}`);
   }
   return errors;
 }
@@ -49,7 +52,7 @@ describe('decision files (DKT-357)', () => {
     const history = readFileSync(join(decisions, 'history.md'), 'utf8').replace(/\r\n/g, '\n');
     expect(history).toContain('| T88 **(bug, DKT-232)** |');
     expect(createHash('sha256').update(history).digest('hex')).toBe(
-      '6af747d9dbb5ec99413967eafb0b2f12b035d15a7ec6d35b9cd3370414f018aa',
+      '883aef93434377123ae582bb30204f434c1fecbb53d5251824b1a724cdb639b9',
     );
     expect(section14).toContain('(decisions/history.md)');
   });

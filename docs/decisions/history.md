@@ -1,6 +1,6 @@
 ## 14. Decisions log
 
-Owner decisions are marked **(owner)**. Every other entry is a technical choice made in this spec. Change one by editing this table and the section it points to.
+Owner decisions are marked **(owner)**. Every other entry is a technical choice made in this spec. This table is historical; record a new or superseding decision in a ticket-keyed file under `docs/decisions/` and update the governing section it points to.
 
 | # | Decision | Section |
 |---|---|---|
