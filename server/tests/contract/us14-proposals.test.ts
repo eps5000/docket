@@ -197,6 +197,7 @@ describe('propose_agent_file_change (FR-128)', () => {
       await h!.call('propose_agent_file_change', {
         project: 'RCP',
         file: WORKER,
+        project_override: 'Fixture override for this contract test.',
         content,
         reason: '  Lint before each commit; RCP-17 broke CI.  ',
         based_on_version_id: before.version_id,
@@ -220,6 +221,8 @@ describe('propose_agent_file_change (FR-128)', () => {
         name: 'docket-worker',
         content,
         reason: 'Lint before each commit; RCP-17 broke CI.',
+        project_override: 'Fixture override for this contract test.',
+        override_warning: 'project-only, shadows future bundled updates',
         based_on_version_id: before.version_id,
         current_version_id: before.version_id,
         changed_since: false,
@@ -252,6 +255,7 @@ describe('propose_agent_file_change (FR-128)', () => {
       h!.call('propose_agent_file_change', {
         project: 'RCP',
         file: WORKER,
+        project_override: 'Fixture override for this contract test.',
         content: `${base.content as string}\nchange ${n}\n`,
         reason: `Change ${n}`,
         based_on_version_id: base.version_id,
@@ -298,6 +302,7 @@ describe('propose_agent_file_change (FR-128)', () => {
       await h!.call('propose_agent_file_change', {
         project: 'RCP',
         file: WORKER,
+        project_override: 'Fixture override for this contract test.',
         content: `${base.content as string}\nUse ghp_${'a'.repeat(36)} to push.\n`,
         reason: 'Push with this token',
         based_on_version_id: base.version_id,
@@ -315,6 +320,7 @@ describe('propose_agent_file_change (FR-128)', () => {
       await h!.call('propose_agent_file_change', {
         project: 'RCP',
         file: WORKER,
+        project_override: 'Fixture override for this contract test.',
         content: 'x',
         reason: 'r',
         based_on_version_id: block.version_id,
@@ -384,6 +390,7 @@ describe('the owner decides (FR-129)', () => {
       await h!.call('propose_agent_file_change', {
         project: 'RCP',
         file: WORKER,
+        project_override: 'Fixture override for this contract test.',
         content,
         reason: 'Lint first',
         based_on_version_id: base.version_id,
@@ -435,6 +442,7 @@ describe('the owner decides (FR-129)', () => {
     const { proposal_id } = expectOk(
       await h!.call('propose_agent_file_change', {
         file: WORKER,
+        project_override: 'Fixture override for this contract test.',
         content: `${base.content as string}\n- Agent's line.\n`,
         reason: 'For every project',
         based_on_version_id: base.version_id,
@@ -465,6 +473,7 @@ describe('the owner decides (FR-129)', () => {
       await h!.call('propose_agent_file_change', {
         project: 'RCP',
         file: WORKER,
+        project_override: 'Fixture override for this contract test.',
         content: 'Do whatever.',
         reason: 'Simpler',
         based_on_version_id: base.version_id,
@@ -488,6 +497,7 @@ describe('the owner decides (FR-129)', () => {
       await h!.call('propose_agent_file_change', {
         project: 'RCP',
         file: WORKER,
+        project_override: 'Fixture override for this contract test.',
         content: `${base.content as string}\n- Agent.\n`,
         reason: 'Add a line',
         based_on_version_id: base.version_id,
@@ -548,6 +558,7 @@ describe('the owner decides (FR-129)', () => {
         await h!.call('propose_agent_file_change', {
           project: 'RCP',
           file: WORKER,
+          project_override: 'Fixture override for this contract test.',
           content,
           reason: 'Add a line',
           based_on_version_id: base.version_id,

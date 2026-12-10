@@ -3248,6 +3248,7 @@
                     "install.recorded",
                     "agent_file.proposed",
                     "agent_file.proposal_decided",
+                    "agent_file.proposal_withdrawn",
                     "drift.detected",
                     "drift.resolved",
                     "project.created",
@@ -7200,6 +7201,7 @@
                 "install.recorded",
                 "agent_file.proposed",
                 "agent_file.proposal_decided",
+                "agent_file.proposal_withdrawn",
                 "drift.detected",
                 "drift.resolved",
                 "project.created",
@@ -13039,6 +13041,7 @@
               "install.recorded",
               "agent_file.proposed",
               "agent_file.proposal_decided",
+              "agent_file.proposal_withdrawn",
               "drift.detected",
               "drift.resolved",
               "project.created",
@@ -15193,6 +15196,23 @@
           "id",
           "text",
           "withdrawn_at"
+        ],
+        "additionalProperties": false
+      },
+      "proposal": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "const": "withdrawn"
+          }
+        },
+        "required": [
+          "id",
+          "state"
         ],
         "additionalProperties": false
       },

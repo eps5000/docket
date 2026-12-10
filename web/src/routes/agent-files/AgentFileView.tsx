@@ -156,6 +156,14 @@ function FileBody({
   const dflt = defaultOf(versions);
   const edited = !!currentOf(versions, 'service');
   const using = copy ?? dflt;
+  const approvedOverrides = useQuery({
+    queryKey: queryKeys.proposals({ state: 'approved' }),
+    queryFn: () => apiClient['proposals.list']({ query: { state: 'approved' } }),
+    enabled: d.key.startsWith('skill:docket-'),
+  });
+  const acceptedOverride = approvedOverrides.data?.proposals.find(
+    (p) => p.result_version_id === using?.id && p.override_warning,
+  );
   const target: EditableAgentFileLayer = project ? 'project' : 'service';
   const pName = projectName ?? project ?? '';
   const label = (v: Version) => `${versionLabel(v, pName)}${v === using ? ' (in use)' : ''}`;
@@ -326,6 +334,12 @@ function FileBody({
         <IconButton icon="x" aria-label={`Close ${d.name}`} bare onClick={onClose} />
       </div>
       <div className="src afuse">{usingLine}</div>
+      {acceptedOverride && (
+        <Callout tone="warn" className="afflag">
+          <b>{acceptedOverride.override_warning}</b>
+          <div>Override reason: {acceptedOverride.project_override}</div>
+        </Callout>
+      )}
 
       {outdated && (
         <Callout tone="warn" className="afflag">

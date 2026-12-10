@@ -439,15 +439,20 @@ export const withdrawDecisionInput = mutationInput({
   decision_id: objectId.optional(),
   /** Decision 48: withdraw this unanswered question instead of a decision. */
   question_id: objectId.optional(),
+  /** DKT-254: retract your own pending agent-file proposal. */
+  proposal_id: objectId.optional(),
   reason: text(LIMITS.withdraw_reason),
   /** Your name, when you withdraw a question as a coordinator. */
   coordinator: text(LIMITS.orchestrator_name).optional(),
 }).superRefine((value, ctx) => {
-  if ((value.decision_id === undefined) === (value.question_id === undefined)) {
+  if (
+    [value.decision_id, value.question_id, value.proposal_id].filter((id) => id !== undefined)
+      .length !== 1
+  ) {
     ctx.addIssue({
       code: 'custom',
       path: ['decision_id'],
-      message: 'Pass decision_id or question_id (one of the two).',
+      message: 'Pass decision_id, question_id or proposal_id (one).',
     });
   }
   if (value.coordinator !== undefined && value.question_id === undefined) {
@@ -461,4 +466,5 @@ export const withdrawDecisionInput = mutationInput({
 export const withdrawDecisionOutput = mutationOutput({
   decision: decisionRecordSchema.optional(),
   question: z.object({ id: z.string(), text: z.string(), withdrawn_at: z.string() }).optional(),
+  proposal: z.object({ id: z.string(), state: z.literal('withdrawn') }).optional(),
 });

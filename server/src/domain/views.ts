@@ -95,7 +95,7 @@ import {
   cycleText,
   cyclesOf,
 } from './links.js';
-import { pendingProposalCount } from './agent-proposals.js';
+import { pendingProposalCounts } from './agent-proposals.js';
 import { pendingReviewMoves } from './human-review.js';
 import { assertDesignCleared, itemDesignReviews } from './design-review.js';
 import { bugRegressionOf } from './bug-regression.js';
@@ -2103,6 +2103,7 @@ export function createViewsService(
         b.kind === 'packet' ? b.submitted_at : b.asked_at,
       );
     });
+    const proposalCounts = pendingProposalCounts(r.db, scope);
     const view: NeedsYouResponse = {
       for_you_now: forYou,
       problems,
@@ -2118,7 +2119,8 @@ export function createViewsService(
       ),
       agent_counts: runCounts(s, runs),
       agents_now: agentsNow(s),
-      agent_file_proposals: pendingProposalCount(r.db, scope),
+      agent_file_proposals: proposalCounts.total,
+      agent_file_override_proposals: proposalCounts.overrides,
       // Decision 31: each onboarding ready for review is one card (and counts as for you).
       onboarding_reviews: readySessions(r.db, 'all'),
       overlaps: shared.overlaps,

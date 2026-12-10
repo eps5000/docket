@@ -121,6 +121,8 @@ export const BEFORE_TEXT = 12_990;
  * Details remain in docket-worker and docket-coordinator references; both caps stay. */
 const STRUCTURED_BUDGET = 17_038;
 const TEXT_BUDGET = 12_719;
+/** DKT-254 T93, after DKT-206: project_override and proposal_id plus trimmed
+ * copy move text 12,600 → 12,594 and structured 17,000 → 17,001. Caps unchanged. */
 /** DKT-328: owner-only set_status override and its event type add 13 tokens to
  * the PR #660 main catalogs: text 12,613 → 12,626; structured 17,013 → 17,026.
  * Both stay within the existing caps. */

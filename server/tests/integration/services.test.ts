@@ -320,7 +320,7 @@ describe('the service stubs', () => {
       'confirmLanded',
     ],
     // US14 (B27a, T160): proposals.
-    agentProposals: ['files', 'propose', 'list', 'approve', 'decline'],
+    agentProposals: ['files', 'propose', 'list', 'approve', 'decline', 'withdraw'],
     // US14 (B27b, T161): drift.
     drift: [
       'recordReport',
