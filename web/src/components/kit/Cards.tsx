@@ -24,6 +24,7 @@ import { FinishedPartlyNote } from './FinishedPartly';
 import { EpicMidflightNote } from './EpicMidflight';
 import { ActivityDetails, GithubCiLinks, WorkActivity } from './WorkActivity';
 import { WorkflowLine } from './WorkflowLine';
+import { ReleaseWait } from './ReleaseWait';
 import { QuietLeadClock } from './QuietLead';
 import { StatusChip } from './Chip';
 
@@ -306,6 +307,7 @@ export function EpicCard({
             </>
           )}
         </span>
+        <ReleaseWait state={epic.workflow_state} />
         {epic.waits_on && <EpicDepsNote waits={epic.waits_on} namesId={depsId} />}
         {/* Decision 58: Not ready to start, or Started with N unshaped tickets. */}
         {epic.readiness && <EpicReadinessNote readiness={epic.readiness} />}
