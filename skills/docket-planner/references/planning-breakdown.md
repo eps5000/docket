@@ -11,6 +11,7 @@ The producer's epic run holds the planning pipeline; a planner child run writes 
 2. **Shared changes,** only when the work plan's file-ownership map has a row with two owners: one early **Implementation** ticket that lands only those seams, switched off and additive, for this epic only. Declare its parts with `new_parts` and paths. Slices link to it `satisfied_when: "merged"`. If it would exceed the size limit, split it by seam into first-wave tickets with disjoint files. Skip it when nothing overlaps.
 3. **Vertical slices:** one user-visible outcome each, through every layer, owning its files.
    - About 1-2 hours of work and a PR of at most about 1,500 changed lines. Split a big story by sub-outcome, never by layer.
+   - Set `estimate { build, review, land }` in hours on each Implementation or Bug ticket you create.
    - 2-6 acceptance lines, each finishable here, each ending with the IDs it covers, for example "(FR-011)". A scenario that needs several slices goes to the Release.
    - `set_checks` names the closing evidence. Human review only for what the owner does personally.
    - Same file as another slice? Declare different members of the part, or link the later slice `merged`, with the reason in the work plan.

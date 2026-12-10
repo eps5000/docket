@@ -948,6 +948,8 @@ describe('DKT-267 Release writer', () => {
           'The journey works after the fix.',
           'Regression test: release-journey.test.ts',
         ],
+        // DKT-365: a review-finding Bug is shaped with its estimate.
+        estimate: { build: 1, review: 0.5, land: 0.25 },
       }),
     );
     expectOk(await h.call('declare_shared_changes', { id: bug, none: true }));

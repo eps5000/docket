@@ -35,7 +35,7 @@ import {
   TEMPLATE_SOURCES,
 } from '../../src/jobs/bundled.js';
 import type { ToolHandlers } from '../../src/mcp/register.js';
-import { askForm, TestClock } from '../helpers.js';
+import { askForm, TestClock, withFixtureEstimate } from '../helpers.js';
 import { ORIGIN, createTestServer, type TestServer } from '../integration/harness.js';
 
 /** "Now" for contract tests: the prototype clock, so seed times are as in the spec examples. */
@@ -67,6 +67,12 @@ export interface HarnessOptions {
   seed?: boolean;
   /** Existing contract scenarios arrange a parent claim for child claims. Disable for gate tests. */
   autoClaimParent?: boolean;
+  /**
+   * DKT-365: existing scenarios give new Implementation and Bug tickets a
+   * fixture estimate so the Ready gate stays out of their contract. Disable
+   * for estimate tests.
+   */
+  autoEstimate?: boolean;
   /** Also seed the 300-item STR stress project (B35), about the size of the Gameflow pilot. */
   stress?: boolean;
   toolHandlers?: Partial<ToolHandlers>;
@@ -168,12 +174,27 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<ContractH
           }
         }
       }
+      if (opts.autoEstimate !== false) args = fixtureEstimateArgs(name, args);
       return (await client.callTool({ name, arguments: args })) as CallToolResult;
     },
     close: async () => {
       await Promise.allSettled(clients.map((c) => c.close()));
       await server.cleanup();
     },
+  };
+}
+
+function fixtureEstimateArgs(name: string, args: Record<string, unknown>): Record<string, unknown> {
+  const fill = (a: Record<string, unknown>) => ('estimate' in a ? a : withFixtureEstimate(a));
+  if (name === 'create_item') return fill(args);
+  if (name !== 'apply_batch' || !Array.isArray(args.operations)) return args;
+  return {
+    ...args,
+    operations: (args.operations as Record<string, unknown>[]).map((op) =>
+      op?.op === 'create_item' && op.args && typeof op.args === 'object'
+        ? { ...op, args: fill(op.args as Record<string, unknown>) }
+        : op,
+    ),
   };
 }
 

@@ -32,6 +32,7 @@ import {
 } from './workflow/transitions.js';
 import { manualStatusMove } from './workflow/transitions.js';
 import { assertBugRegressionDone, assertBugRegressionReady } from './bug-regression.js';
+import { ESTIMATED_TYPES, checkEstimate, estimateView } from './estimate.js';
 import { assertDefinitionReleaseClear } from './workflow/release-refusal.js';
 import {
   type DeliveryReceipt,
@@ -387,6 +388,13 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       if (type !== before.type || info?.inferred) {
         set.type = type;
         if (type === 'Bug' && before.type !== 'Bug') set.regression_gate = true;
+        // DKT-365: a ticket becoming Implementation or Bug before Ready needs an estimate.
+        if (
+          ESTIMATED_TYPES.has(type) &&
+          !ESTIMATED_TYPES.has(before.type) &&
+          (before.status === 'inbox' || before.status === 'planning')
+        )
+          set.estimate_gate = true;
         set.type_info = info?.original ? { original: info.original } : null;
         changed.type = {
           old: info?.inferred ? `${before.type} (inferred)` : before.type,
@@ -610,6 +618,14 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         outcome_md: input.outcome_md ?? '',
         status,
         regression_gate: type === 'Bug',
+        estimate_gate: ESTIMATED_TYPES.has(type),
+        ...(input.estimate
+          ? {
+              estimate: JSON.stringify(checkEstimate(input.estimate)),
+              estimate_set_by: who,
+              estimate_set_at: w.now,
+            }
+          : {}),
         priority: input.priority ?? 2,
         epic_id: input.epic ?? null,
         planned_start: input.planned_start ?? null,
@@ -702,6 +718,19 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         field('epic_id', input.epic);
       }
       if (input.effort !== undefined) field('effort', input.effort);
+      if (input.estimate !== undefined) {
+        // DKT-365: bookkeeping like effort; never a readiness or scope change.
+        const next = JSON.stringify(checkEstimate(input.estimate));
+        if (next !== before.estimate) {
+          set.estimate = next;
+          set.estimate_set_by = callerName(w.db, w.actor);
+          set.estimate_set_at = w.now;
+          changed.estimate = {
+            old: before.estimate ? JSON.parse(before.estimate) : null,
+            new: JSON.parse(next),
+          };
+        }
+      }
       // Decision 67: a Release stays in its epic while the epic is open.
       if (input.epic !== undefined && input.epic !== before.epic_id) {
         assertReleaseStays(w.db, before, 'move');
@@ -1999,6 +2028,10 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       outcome_md: row.outcome_md,
       acceptance: acceptanceOf(db, row.id),
       owner_steps: ownerStepsOf(db, row),
+      ...(() => {
+        const estimate = estimateView(row);
+        return estimate ? { estimate } : {};
+      })(),
       links: {
         blocks: linkRows.filter((l) => l.type === 'blocks' && l.from_id === row.id).map(blockRef),
         blocked_by: linkRows.filter((l) => l.type === 'blocks' && l.to_id === row.id).map(blockRef),

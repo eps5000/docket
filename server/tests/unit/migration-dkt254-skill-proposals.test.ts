@@ -14,9 +14,10 @@ it('migrates an existing pending proposal and permits an explicit withdrawal', (
     const old = join(tmp.dir, 'old-migrations');
     mkdirSync(join(old, 'meta'), { recursive: true });
     const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
-      entries: { tag: string }[];
+      entries: { tag: string; idx: number }[];
     };
-    journal.entries = journal.entries.filter((e) => e.tag !== '0061_dkt254_skill_proposals');
+    // Everything before 0061, so later migrations (DKT-365's 0062) run after it.
+    journal.entries = journal.entries.filter((e) => e.idx < 61);
     for (const entry of journal.entries) {
       copyFileSync(join(source, `${entry.tag}.sql`), join(old, `${entry.tag}.sql`));
     }

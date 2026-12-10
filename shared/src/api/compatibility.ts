@@ -18,6 +18,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-352 adds an owner-only preapproval route and optional Overview row state. Existing requests and response fields retain their meaning; old tabs cannot invoke the new route. The new web bundle identity prompts a reload.',
   },
+  {
+    version: 1,
+    digest: '001a3beda47fe1e58a921bf9f62adbb6c06dad3a65b443fffde745be91163405',
+    compatible_reason:
+      'DKT-365 adds an optional item estimate to the item read and optional estimate inputs on create_item and update_item. A new workflow fact, estimate_missing, can appear in workflow_state.blocking (definition 13). Existing requests and response fields retain their meaning; an old tab simply does not show the estimate.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
