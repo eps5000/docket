@@ -8,6 +8,8 @@ useSeededContainer();
 const AGENT_KEY = 'agent_file:global/skill:docket-worker--shared-parts';
 const AGENT_PATH = 'skills/docket-worker/references/shared-parts.md';
 const BUDGET = 'budget:skill:docket-worker--shared-parts';
+// DKT-362: a changed budget declaration requires the decision-records part (K4).
+const DECISION = 'doc:global/docs/decisions/README.md#decision-records';
 
 async function ok(agent: McpAgent, tool: string, args: Record<string, unknown>) {
   const result = await agent.call(tool, args);
@@ -68,8 +70,12 @@ test('missing knock-on fails, correction passes, review flags a file, and cross-
       changes: [
         { part: AGENT_KEY, change: 'change' },
         { part: BUDGET, change: 'change' },
+        { part: DECISION, change: 'change' },
       ],
-      new_parts: [{ key: BUDGET, paths: ['skills/docket-worker/SKILL.md'] }],
+      new_parts: [
+        { key: BUDGET, paths: ['skills/docket-worker/SKILL.md'] },
+        { key: DECISION, paths: ['docs/decisions/*.md'] },
+      ],
     });
     await ok(verifier, 'add_note', {
       id: epic,
@@ -159,6 +165,7 @@ test('missing knock-on fails, correction passes, review flags a file, and cross-
         { part: AGENT_KEY, change: 'change' },
         { part: BUDGET, change: 'change' },
         { part: global, change: 'change' },
+        { part: DECISION, change: 'change' },
       ],
       new_parts: [{ key: global, paths: ['server/tests/contract/token-budget.test.ts'] }],
     });
