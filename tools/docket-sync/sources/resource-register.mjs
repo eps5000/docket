@@ -118,7 +118,7 @@ export class RequestLedger {
           (['request_id', 'dispatch_id', 'instance_id', 'resource_id'].includes(name) &&
             typeof value === 'string' &&
             TOKEN.test(value)) ||
-          (name === 'phase' && value === 'action_started'),
+          (name === 'phase' && ['action_started', 'no_container'].includes(value)),
       ),
     );
     const path = this.path(key),
@@ -169,12 +169,14 @@ export async function captureManaged({ docket, ledger, host, intent, action, ins
   const recheck = ['process', 'port', 'temp_dir'].includes(intent.kind);
   if (row.state === 'active' && row.custody === 'exact' && !recheck) return row;
   if (row.state === 'failed' || row.state === 'released') throw problem('terminal_intent');
+  let actionError;
   if (first && staged.created === true) {
     await ledger.record(intent.request_key, { phase: 'action_started' });
     try {
       const receipt = await action(intent.request_key);
       if (receipt) await ledger.record(intent.request_key, receipt);
     } catch (err) {
+      actionError = err;
       if (err?.request_id && TOKEN.test(err.request_id))
         await ledger.record(intent.request_key, { request_id: err.request_id });
       // A host error may occur after creation. Only an explicit, verified no-effect error is failed.
@@ -183,10 +185,22 @@ export async function captureManaged({ docket, ledger, host, intent, action, ins
     }
   }
   let observation;
+  let inspected = false;
   try {
     observation = await inspect(intent.request_key, await ledger.read(intent.request_key));
+    inspected = true;
   } catch {
     observation = null;
+  }
+  if (
+    intent.kind === 'container' &&
+    actionError?.diagnostic === 'build_failed' &&
+    inspected &&
+    observation === null
+  ) {
+    await ledger.record(intent.request_key, { phase: 'no_container' });
+    await docket.hostOutcome(row.id, { request_key: intent.request_key, outcome: 'failed' });
+    throw actionError;
   }
   const identity = observation
     ? await verify(observation, { intent, host }).catch(() => null)
@@ -288,12 +302,12 @@ export const E2E_REQUEST_LABEL = 'com.docket.e2e.request';
 export const E2E_WORKTREE_LABEL = 'com.docket.e2e.worktree';
 export const E2E_STARTED_LABEL = 'com.docket.e2e.started';
 
-/** Fixed categories keep Docker's paths, build output and credentials out of diagnostics. */
-function dockerFailureDiagnostic(error, stderr) {
+/** Keep the failure category separate from the bounded, redacted build-output tail. */
+function dockerFailureDiagnostic(error, output) {
   if (error?.killed) return 'timeout';
   if (error?.code === 'ENOBUFS') return 'output_limit';
   if (error?.code === 'ENOENT') return 'docker_missing';
-  const output = String(stderr).toLowerCase();
+  output = String(output).toLowerCase();
   if (/no space left on device|disk full/.test(output)) return 'disk_full';
   if (/cannot connect to the docker daemon|docker daemon is not running/.test(output))
     return 'daemon_unavailable';
@@ -302,11 +316,51 @@ function dockerFailureDiagnostic(error, stderr) {
   return 'other_failure';
 }
 
+/** Keep only a small, printable, redacted tail; never persist Docker's raw build output. */
+function dockerFailureTail(stdout, stderr, extraEnv) {
+  const sensitiveName =
+    /TOKEN|SECRET|PASS(?:WORD)?|KEY|CREDENTIAL|AUTH|COOKIE|PRIVATE|DATABASE_URL/i;
+  const values = new Set(
+    Object.entries({ ...process.env, ...extraEnv })
+      .filter(
+        ([name, value]) =>
+          typeof value === 'string' &&
+          value.length >= 4 &&
+          (Object.hasOwn(extraEnv, name) || sensitiveName.test(name)),
+      )
+      .map(([, value]) => value),
+  );
+  const redact = (raw) => {
+    let output = String(raw ?? '');
+    for (const value of [...values].sort((a, b) => b.length - a.length)) {
+      output = output.replaceAll(value, '[REDACTED]');
+    }
+    return output
+      .replace(/\b((?:Proxy-)?Authorization|(?:Set-)?Cookie)\s*:\s*[^\r\n]+/gi, '$1: [REDACTED]')
+      .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+/gi, 'Bearer [REDACTED]')
+      .replace(/(https?:\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
+      .replace(/\b(?:ghp_|github_pat_|sk-|req_)[A-Za-z0-9_-]{8,}\b/gi, '[REDACTED]')
+      .replace(
+        /\b([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASS|KEY|CREDENTIAL|AUTH|COOKIE)[A-Za-z0-9_]*\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
+        '$1[REDACTED]',
+      )
+      .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+      .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+  };
+  const tail = (stream, label) =>
+    stream ? `${label}:\n${redact(stream).split(/\r?\n/).slice(-19).join('\n').slice(-2000)}` : '';
+  return [tail(stderr, 'stderr'), tail(stdout, 'stdout')]
+    .filter(Boolean)
+    .join('\n')
+    .slice(-4096)
+    .trim();
+}
+
 /** Docker output is inspected only on the host. No inspect blob or label set reaches Docket. */
-export async function dockerCall(args, extraEnv = {}, timeoutMs = 30_000) {
+export async function dockerCall(args, extraEnv = {}, timeoutMs = 30_000, execute = execFile) {
   const composeBuild = args[0] === 'compose' && args.includes('create') && args.includes('--build');
   return new Promise((resolve, reject) =>
-    execFile(
+    execute(
       'docker',
       args,
       {
@@ -315,14 +369,18 @@ export async function dockerCall(args, extraEnv = {}, timeoutMs = 30_000) {
         maxBuffer: composeBuild ? 32 * 1024 * 1024 : 2 * 1024 * 1024,
         env: { ...process.env, ...extraEnv },
       },
-      (error, stdout, stderr) =>
-        error
-          ? reject(
-              Object.assign(problem('docker_unavailable'), {
-                diagnostic: composeBuild ? dockerFailureDiagnostic(error, stderr) : undefined,
-              }),
-            )
-          : resolve(stdout.trim()),
+      (error, stdout, stderr) => {
+        if (!error) return resolve(stdout.trim());
+        const diagnostic = composeBuild
+          ? dockerFailureDiagnostic(error, `${stderr ?? ''}\n${stdout ?? ''}`)
+          : undefined;
+        reject(
+          Object.assign(problem('docker_unavailable'), {
+            diagnostic,
+            outputTail: composeBuild ? dockerFailureTail(stdout, stderr, extraEnv) : undefined,
+          }),
+        );
+      },
     ),
   );
 }
@@ -412,7 +470,10 @@ export function createDockerHost({
       try {
         await runCompose(['create', '--build', '--no-recreate', 'docket'], key);
       } catch (err) {
-        console.warn(`Disposable e2e Compose create failed: ${err?.diagnostic ?? 'other_failure'}`);
+        console.warn(
+          `Disposable e2e Compose create failed: ${err?.diagnostic ?? 'other_failure'}` +
+            (err?.diagnostic === 'build_failed' && err?.outputTail ? `\n${err.outputTail}` : ''),
+        );
         throw err;
       }
     },
@@ -429,9 +490,12 @@ export function createDockerHost({
       )
         .split(/\r?\n/)
         .filter(Boolean);
-      if (ids.length !== 1) return null;
+      if (ids.length === 0) return null;
+      if (ids.length !== 1) throw problem('container_identity_unknown');
       const containers = JSON.parse(await docker(['inspect', '--type', 'container', ids[0]]));
-      return Array.isArray(containers) && containers.length === 1 ? containers[0] : null;
+      if (!Array.isArray(containers) || containers.length !== 1)
+        throw problem('container_identity_unknown');
+      return containers[0];
     },
     async startContainer(id) {
       if (!CONTAINER_ID.test(id)) throw problem('container_identity_unknown');
@@ -564,6 +628,11 @@ export async function startDockerE2e({ docket, ledger, host, intent, requestKey 
         ].includes(err?.code)
       )
         throw err;
+      if (
+        err?.diagnostic === 'build_failed' &&
+        (await ledger.read(requestKey))?.phase === 'no_container'
+      )
+        throw err;
       captureFailed = true;
     }
   }
@@ -571,13 +640,16 @@ export async function startDockerE2e({ docket, ledger, host, intent, requestKey 
   if (!observation) {
     const record = intent ? await ledger.read(requestKey) : null;
     if (record?.phase === 'action_started') throw problem('container_outcome_unknown');
+    let createError;
     try {
       await host.createContainer(requestKey);
-    } catch {
+    } catch (err) {
+      createError = err;
       // A lost Compose response may follow a successful create. Read the same
       // request label instead of issuing another create.
     }
     observation = await host.inspectContainer(requestKey);
+    if (!observation && createError?.diagnostic === 'build_failed') throw createError;
   }
   const identity = await verifyDockerContainer(observation, {
     intent: { request_key: requestKey, host_id: host.hostId },
