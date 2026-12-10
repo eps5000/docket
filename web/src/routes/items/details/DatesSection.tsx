@@ -1,11 +1,4 @@
-import {
-  ACTUAL_PHASES,
-  estimateParts,
-  formatActualHours,
-  type ItemDetailResponse,
-  type PhaseActual,
-  type TicketActuals,
-} from '@docket/shared';
+import { estimateParts, type ItemDetailResponse } from '@docket/shared';
 import { Section } from '../../../components/kit';
 import { formatDay } from '../../../lib/format';
 import { HelpLink } from '../../../help/HelpLink';
@@ -26,7 +19,6 @@ export function DatesSection({ data }: { data: ItemDetailResponse }) {
         .filter(Boolean)
         .join(', ')
     : '';
-  const actual = data.actuals ? actualLines(data.actuals) : null;
   return (
     <Section
       sectionKey="dates"
@@ -60,71 +52,7 @@ export function DatesSection({ data }: { data: ItemDetailResponse }) {
             </dd>
           </>
         )}
-        {/* DKT-367: actuals per phase from the ticket's history; so far, with the open phase running, before Done. */}
-        {actual && (
-          <>
-            <dt>Actual</dt>
-            <dd>
-              {actual.map((line) => (
-                <div key={line}>{line}</div>
-              ))}
-            </dd>
-          </>
-        )}
       </dl>
     </Section>
   );
-}
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-/** One phase: "build 0.7 h (on)", "review 1.2 h (running)", "land unknown (queue facts unavailable)". */
-function phaseText(name: string, p: PhaseActual, extra: string[] = []): string | null {
-  if (p.state === 'not_started') return null;
-  if (p.state === 'unknown') return `${name} unknown (${p.reason ?? 'no source'})`;
-  if (p.state === 'skipped') return `${name} skipped (${p.reason ?? 'not applicable'})`;
-  const notes = [
-    p.state === 'running' ? 'running' : null,
-    p.band && p.band !== 'not_estimated' ? p.band : null,
-    ...extra,
-    p.state === 'done' && p.reason ? p.reason : null,
-  ].filter(Boolean);
-  return `${name} ${formatActualHours(p.hours ?? 0)}${notes.length ? ` (${notes.join(', ')})` : ''}`;
-}
-
-const BIGGER: Record<TicketActuals['bigger_than_intended']['reasons'][number], string> = {
-  over_twice_estimate: 'over twice the estimate',
-  over_size_rule: 'over 1,500 changed lines',
-};
-
-/** The Actual row (UI_SPEC ticket actual row): phases, then size and cost, then waits; null before any phase starts. */
-export function actualLines(a: TicketActuals): string[] | null {
-  const { phases } = a;
-  if (ACTUAL_PHASES.every((k) => phases[k].state === 'not_started')) return null;
-  const rounds = a.review_rounds.value;
-  const dequeues = a.dequeues.value;
-  const first = [
-    phaseText('wait', phases.wait),
-    phaseText('build', phases.build),
-    phaseText('review', phases.review, rounds === null ? [] : [plural(rounds, 'round')]),
-    phaseText('land', phases.land, dequeues === null ? [] : [plural(dequeues, 'dequeue')]),
-  ].filter((x): x is string => !!x);
-  const notEstimated = phases.total.band === 'not_estimated';
-  const second = [
-    phaseText('release', phases.release),
-    phaseText('total', phases.total, notEstimated ? ['not estimated'] : []),
-    a.changed_lines.value !== null
-      ? `${a.changed_lines.value.toLocaleString('en-US')} lines`
-      : a.ended
-        ? `lines unknown (${a.changed_lines.reason})`
-        : null,
-    a.cost.usd !== null ? `$${a.cost.usd.toFixed(2)}` : `cost unknown (${a.cost.reason})`,
-  ].filter((x): x is string => !!x);
-  const third = [
-    `Parked ${formatActualHours(a.parked_hours)} · declared waits ${formatActualHours(a.declared_wait_hours)}`,
-    a.bigger_than_intended.flag
-      ? `Bigger than intended (${a.bigger_than_intended.reasons.map((r) => BIGGER[r]).join(', ')})`
-      : null,
-  ].filter((x): x is string => !!x);
-  return [first.join(' · '), second.join(' · '), third.join(' · ')].filter(Boolean);
 }
