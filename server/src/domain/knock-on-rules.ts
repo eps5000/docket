@@ -28,8 +28,8 @@ export const KNOCK_ON_RULES = [
   {
     id: 'K4',
     trigger: 'budget:<key> with raised cap',
-    required: 'BUILD_SPEC section 14',
-    reason: 'A raised cap needs the old/new measure and decision row.',
+    required: 'docs/decisions decision file',
+    reason: 'A raised cap needs the old/new measure and a ticket-keyed decision file.',
   },
   {
     id: 'K5',
@@ -46,7 +46,7 @@ export const KNOCK_ON_RULES = [
 ] as const;
 
 const MCP_SPEC = 'doc:global/docs/MCP_SPEC.md#5.15';
-const BUILD_DECISION = 'doc:global/docs/BUILD_SPEC.md#14';
+const BUILD_DECISION = 'doc:global/docs/decisions/README.md#decision-records';
 const WORKER_SHARED = 'agent_file:global/skill:docket-worker--shared-parts';
 const PLANNER_SHARED = 'agent_file:global/skill:docket-planner--shared-changes';
 const PLANNER_READINESS = 'agent_file:global/skill:docket-planner--readiness-check';
