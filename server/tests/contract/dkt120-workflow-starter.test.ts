@@ -101,7 +101,7 @@ const retainedRules: [string, RegExp][] = [
   ['relayed decisions', /relayed owner instruction.*unverified.*owner confirms/],
   [
     'release ownership',
-    /new epic releases on itself.*integrated journeys.*docket-dev.*after-review.*owner acceptance/,
+    /new epic releases on itself.*integrated journeys.*Workflow review environment.*after-review.*owner acceptance/,
   ],
   ['midflight', /ticket added after Build starts.*mid-flight reason.*planning_gap.*execution_miss/],
   ['postmortem', /After Done.*producer writes the epic postmortem.*planning miss.*lesson/],

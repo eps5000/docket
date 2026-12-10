@@ -591,6 +591,7 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   // a Problems row (counted in the sidebar) and a run's "edited locally" chip.
   'agent_file.proposed': ['proposals', 'needsYou'],
   'agent_file.proposal_decided': ['proposals', 'agentFiles', 'workflow', 'needsYou'],
+  'agent_file.proposal_withdrawn': ['proposals', 'needsYou', 'item'],
   'drift.detected': ['drift', 'agentFiles', 'needsYou', 'bootstrap', 'item'],
   'drift.resolved': ['drift', 'agentFiles', 'needsYou', 'bootstrap', 'item'],
   // Onboarding (decision 31). A new project shows in the shell, Settings and Needs you;

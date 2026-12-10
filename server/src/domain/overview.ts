@@ -42,6 +42,7 @@ import { actorName, displayRunState, ms, type ItemRow, type RunRow } from './mod
 import { readyStates } from './next-work.js';
 import { waitKindsOf, type WaitKinds } from './wait-kind.js';
 import { parkInfo, parseJson } from './recovery-model.js';
+import { ownerStepsAhead } from './owner-steps-ahead.js';
 import type { Scoped } from './views.js';
 
 const HOUR_MS = 3_600_000;
@@ -257,6 +258,7 @@ export function overviewOf(
     ready: { startable, waiting: readyIds.length - startable },
     workload: workloadOf(s, open, kinds),
     last_backup_at: extra.lastBackupAt,
+    owner_steps_ahead: ownerStepsAhead(s),
   };
 }
 

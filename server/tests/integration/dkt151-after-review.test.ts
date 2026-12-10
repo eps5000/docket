@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { releaseGates } from '../../src/domain/release.js';
+import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { legacyRelease } from '../release-helpers.js';
 import {
@@ -44,7 +45,104 @@ function releasePath(legacy = false) {
 
 const target = 'Verify target: docket-dev http://127.0.0.1:7421 version abc1234.';
 
+function setReviewEnvironment(content_md: string) {
+  d.write(OWNER_ACTOR, (w) =>
+    saveWorkflowEdit(w, {
+      project: 'TST',
+      content_md,
+      note: null,
+      author: 'owner',
+      how: 'You saved',
+    }),
+  );
+}
+
 describe('DKT-155 after-review release gates', () => {
+  it('requires a non-DKT project’s named review environment', () => {
+    setReviewEnvironment('## Switches\n- Review environment: shared Dev');
+    const { id, producer } = releasePath();
+    d.write(producer, (w, s) => s.humanReview.declare(w, { id, items: ['Judge staged release'] }));
+    for (const how of [
+      ['Verify target: docket-dev http://127.0.0.1:7421 version abc1234.'],
+      ['Verify target: shared Dev http://127.0.0.1:7421.'],
+    ]) {
+      expect(
+        d.fails(producer, (w, s) => s.packets.submit(w, packetArgs(id, { how })), 'validation')
+          .message,
+      ).toContain('shared Dev');
+    }
+    expect(
+      d.write(producer, (w, s) =>
+        s.packets.submit(
+          w,
+          packetArgs(id, {
+            how: ['Verify target: shared Dev http://127.0.0.1:7421 version abc1234.'],
+          }),
+        ),
+      ).item.status,
+    ).toBe('review');
+  });
+
+  it('matches a configured name as whole words with normalized whitespace', () => {
+    setReviewEnvironment('## Switches\n- Review environment: Dev');
+    const { id, producer } = releasePath();
+    d.write(producer, (w, s) => s.humanReview.declare(w, { id, items: ['Judge staged release'] }));
+    expect(
+      d.fails(
+        producer,
+        (w, s) => s.packets.submit(w, packetArgs(id, { how: [target] })),
+        'validation',
+      ).message,
+    ).toContain('Dev');
+    setReviewEnvironment('## Switches\n- Review environment: shared Dev');
+    expect(
+      d.write(producer, (w, s) =>
+        s.packets.submit(
+          w,
+          packetArgs(id, {
+            how: ['Verify target: shared  Dev http://127.0.0.1:7421 version abc1234.'],
+          }),
+        ),
+      ).item.status,
+    ).toBe('review');
+  });
+
+  for (const notes of [
+    null,
+    '## Switches\n- Review environment:',
+    '## Switches\n- Review environment: merge',
+  ]) {
+    it(`${notes === null ? 'unset notes' : notes.endsWith('merge') ? 'explicit merge' : 'unreadable switch'} keeps the legacy target`, () => {
+      if (notes !== null) setReviewEnvironment(notes);
+      const { id, producer } = releasePath();
+      d.write(producer, (w, s) =>
+        s.humanReview.declare(w, { id, items: ['Judge staged release'] }),
+      );
+      expect(
+        d.fails(
+          producer,
+          (w, s) =>
+            s.packets.submit(
+              w,
+              packetArgs(id, {
+                how: ['Verify target: shared Dev http://127.0.0.1:7421 version abc1234.'],
+              }),
+            ),
+          'validation',
+        ).message,
+      ).toContain('docket-dev');
+      expect(
+        d.write(producer, (w, s) =>
+          s.packets.submit(
+            w,
+            packetArgs(id, {
+              how: ['Verify target: http://127.0.0.1:7421 docket-dev version abc1234.'],
+            }),
+          ),
+        ).item.status,
+      ).toBe('review');
+    });
+  }
   for (const legacy of [false, true]) {
     it(`${legacy ? 'legacy Release' : 'epic'} reaches Review with later checks and steps open, but not Done`, () => {
       const { epic, id, producer } = releasePath(legacy);

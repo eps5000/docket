@@ -1408,6 +1408,13 @@
   }
 }
 
+/* ---------- bounded keyboard-reachable lists ---------- */
+.tl .kit-scroll-region {
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 /* ---------- dialog ---------- */
 .tl .ov {
   position: fixed;

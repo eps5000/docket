@@ -48,7 +48,7 @@ Every model call resends your whole context, so the cheapest turn is the one you
 For Orca-managed work, use the digest's `admission:` line as the only limit; it names its source. Parked workers do not consume an active slot, but keep their Docket claim; completed workers may still own Orca resources. Use the digest inventory and a fresh Orca worker census before every start. Orca remains the only dispatch executor.
 
 1. **Create the worktree:** a new branch from an up-to-date base. Record the path, branch, base ref and base SHA.
-   For managed Orca dispatch, use `tools/docket-sync/managed-dispatch.mjs` as documented in `tools/docket-sync/MANAGED-DISPATCH.md`.
+   For managed dispatch, use the wrapper installed for this project as named in its Workflow notes. When working in the Docket repo, read the Docket dispatch reference.
 2. **Write the brief.** It's stored unchanged and re-sent after a crash, so make it self-contained about the _environment_, and leave the _item content_ to Docket:
    ```text
    Work Docket item RCP-17 using the docket-worker skill.
@@ -133,9 +133,10 @@ A relayed owner instruction is not confirmed authority: record it with `publish_
 
 ## References
 
-| File                                                           | Read when                                                                                                                                     | Don't read when                                                       |
-| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| [`references/parked-workers.md`](references/parked-workers.md) | A worker is parked, silent or flagged, a park ran out, a run's status is wrong, or a blocker holds only part of a story.                      | Your workers are live and nothing in the digest is parked or flagged. |
-| [`references/crash-recovery.md`](references/crash-recovery.md) | After a crash or restart, `recovery_report` lists interrupted, stale, parked or orphaned entries, or work is left in an ended run's worktree. | `recovery_report` lists nothing to act on.                            |
-| [`references/agent-files.md`](references/agent-files.md)       | An `update:` line appears, a worker can't reach Docket or lacks `docket-worker`, or a run shows "edited locally".                             | The agent files are installed, current and unedited.                  |
-| [`references/onboarding.md`](references/onboarding.md)         | The owner asks you to set up a project or onboard a repo into one.                                                                            | The project is already onboarded and you're dispatching work.         |
+| File                                                             | Read when                                                                                                                                     | Don't read when                                                       |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| [`references/parked-workers.md`](references/parked-workers.md)   | A worker is parked, silent or flagged, a park ran out, a run's status is wrong, or a blocker holds only part of a story.                      | Your workers are live and nothing in the digest is parked or flagged. |
+| [`references/crash-recovery.md`](references/crash-recovery.md)   | After a crash or restart, `recovery_report` lists interrupted, stale, parked or orphaned entries, or work is left in an ended run's worktree. | `recovery_report` lists nothing to act on.                            |
+| [`references/agent-files.md`](references/agent-files.md)         | An `update:` line appears, a worker can't reach Docket or lacks `docket-worker`, or a run shows "edited locally".                             | The agent files are installed, current and unedited.                  |
+| [`references/onboarding.md`](references/onboarding.md)           | The owner asks you to set up a project or onboard a repo into one.                                                                            | The project is already onboarded and you're dispatching work.         |
+| [`references/docket-dispatch.md`](references/docket-dispatch.md) | You are working in the Docket repo and starting a managed Orca dispatch.                                                                      | You are working in another project's repo.                            |

@@ -1,0 +1,163 @@
+/** DKT-351: one scoped, deterministic Overview read of future owner work. */
+import {
+  OWNER_STEPS_AHEAD_LIMIT,
+  type OverviewResponse,
+  type OwnerStepAheadRow,
+  type SharedPartKind,
+} from '@docket/shared';
+import { compareIds } from './links.js';
+import { declaredOwnerSteps, hostInstallTargetsFromParts } from './owner-step-requirements.js';
+import type { ItemRow } from './model.js';
+import type { Scoped } from './views.js';
+
+type Batch = OverviewResponse['owner_steps_ahead'];
+
+const phaseOf = (item: ItemRow): OwnerStepAheadRow['phase'] | null => {
+  if (item.status === 'ready' || (item.type === 'Epic' && item.status === 'planning'))
+    return 'queued';
+  if (item.status === 'progress' || item.status === 'review') return 'in_progress';
+  return null;
+};
+
+function prerequisite(s: Scoped, item: ItemRow, kind: OwnerStepAheadRow['kind']): string {
+  const blockers = [...s.index.state(item.id).blocked_by].sort(compareIds);
+  if (blockers.length) return `${blockers.join(', ')} to clear.`;
+  switch (kind) {
+    case 'host_install':
+      return 'the reviewed change to merge.';
+    case 'release_review':
+      return 'the agent to send the review packet.';
+    case 'owner_decision':
+      return 'the agent to bring the decision to you.';
+    case 'epic_ready':
+      return 'planning and independent verification to finish.';
+  }
+}
+
+export function ownerStepsAhead(s: Scoped): Batch {
+  const candidates = [...s.items.values()]
+    .filter((item) => item.archived_at === null && phaseOf(item) !== null)
+    .sort((a, b) => {
+      const phase = phaseOf(a) === 'queued' ? 0 : 1;
+      const other = phaseOf(b) === 'queued' ? 0 : 1;
+      return phase - other || a.priority - b.priority || compareIds(a.id, b.id);
+    });
+  const rows: OwnerStepAheadRow[] = [];
+  if (!candidates.length) return { count: 0, queued: 0, in_progress: 0, rows };
+  const candidateIds = new Set(candidates.map((item) => item.id));
+  const projects = [...new Set(candidates.map((item) => item.project_key))];
+  const projectHoles = projects.map(() => '?').join(', ');
+  const reviewByItem = new Map<
+    string,
+    { id: string; text: string; state: string; kind: string }[]
+  >();
+  const reviews = s.db.sqlite
+    .prepare(
+      `SELECT h.item_id, h.id, h.text, h.state, h.kind FROM hr_items h
+     JOIN items i ON i.id = h.item_id
+     WHERE h.state IN ('declared', 'ready') AND i.project_key IN (${projectHoles})
+       AND (i.status IN ('ready', 'progress', 'review')
+            OR (i.type = 'Epic' AND i.status = 'planning'))
+     ORDER BY h.item_id, h.position, h.id`,
+    )
+    .all(...projects) as {
+    item_id: string;
+    id: string;
+    text: string;
+    state: string;
+    kind: string;
+  }[];
+  for (const review of reviews) {
+    if (!candidateIds.has(review.item_id)) continue;
+    const list = reviewByItem.get(review.item_id) ?? [];
+    list.push(review);
+    reviewByItem.set(review.item_id, list);
+  }
+  const partsByItem = new Map<string, { key: string; kind: SharedPartKind; paths: string }[]>();
+  const parts = s.db.sqlite
+    .prepare(
+      `SELECT DISTINCT c.item_id, p.key, p.kind, p.paths
+     FROM item_shared_changes c JOIN items i ON i.id = c.item_id
+     JOIN shared_parts p ON p.project_key = i.project_key
+       AND (c.part_key = p.key OR c.part_key LIKE p.key || '.%')
+     WHERE p.archived_at IS NULL AND i.archived_at IS NULL
+       AND i.project_key IN (${projectHoles})
+       AND (i.status IN ('ready', 'progress', 'review')
+            OR (i.type = 'Epic' AND i.status = 'planning'))`,
+    )
+    .all(...projects) as { item_id: string; key: string; kind: SharedPartKind; paths: string }[];
+  for (const part of parts) {
+    if (!candidateIds.has(part.item_id)) continue;
+    const list = partsByItem.get(part.item_id) ?? [];
+    list.push(part);
+    partsByItem.set(part.item_id, list);
+  }
+  let count = 0;
+  let queued = 0;
+  let in_progress = 0;
+  for (const item of candidates) {
+    const phase = phaseOf(item)!;
+    const reviewsForItem = reviewByItem.get(item.id) ?? [];
+    const readyReviewIds = new Set(
+      reviewsForItem.filter((row) => row.state === 'ready').map((row) => row.id),
+    );
+    const steps = declaredOwnerSteps(item).filter((step) => !readyReviewIds.has(step.target));
+    for (const review of reviewsForItem) {
+      if (review.state !== 'declared' || (review.kind !== 'release_accept' && item.type !== 'Epic'))
+        continue;
+      steps.push({
+        kind: 'release_review',
+        target: review.id,
+        text: review.text,
+        source: 'human_review',
+      });
+    }
+    if (item.type === 'Epic' && item.status === 'planning') {
+      steps.push({
+        kind: 'epic_ready',
+        target: item.id,
+        text: `Move ${item.id} to Ready after planning verification.`,
+        source: 'workflow',
+      });
+    }
+    for (const target of hostInstallTargetsFromParts(partsByItem.get(item.id) ?? [])) {
+      if (!steps.some((step) => step.kind === 'host_install' && step.target === target)) {
+        steps.push({
+          kind: 'host_install',
+          target,
+          text: `Install the ${target.split('/').at(-1)} helper on the host.`,
+          source: 'workflow',
+        });
+      }
+    }
+    const seen = new Set<string>();
+    for (const step of steps) {
+      if (step.source === 'question') continue;
+      const identity = `${step.kind}\u0000${step.target}`;
+      if (seen.has(identity)) continue;
+      seen.add(identity);
+      const row: OwnerStepAheadRow = {
+        key: `${item.id}/${step.kind}/${step.target}`,
+        item_id: item.id,
+        item_title: item.title,
+        project: item.project_key,
+        phase,
+        kind: step.kind,
+        target: step.target,
+        text: step.text,
+        source:
+          step.source === 'workflow' && step.kind === 'host_install'
+            ? 'shared_change'
+            : step.source,
+        ...(step.declared_by ? { declared_by: step.declared_by } : {}),
+        ...(step.declared_at ? { declared_at: step.declared_at } : {}),
+        waits_on: prerequisite(s, item, step.kind),
+      };
+      count++;
+      if (phase === 'queued') queued++;
+      else in_progress++;
+      if (rows.length < OWNER_STEPS_AHEAD_LIMIT) rows.push(row);
+    }
+  }
+  return { count, queued, in_progress, rows };
+}

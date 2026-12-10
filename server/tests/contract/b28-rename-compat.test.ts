@@ -25,7 +25,7 @@ import { syncBundledFiles } from '../../src/jobs/bundled.js';
 import { driftCheckOnce } from '../../src/jobs/sweeper.js';
 import { tempDir, type TempDir } from '../helpers.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
-import { expectOk, startHarness, type ContractHarness } from './harness.js';
+import { expectOk, expectValidation, startHarness, type ContractHarness } from './harness.js';
 
 type S = Record<string, unknown>;
 
@@ -222,19 +222,25 @@ describe('old keys from agents', () => {
     expect(mapReportKeys(both, fresh)).toEqual(both);
   });
 
-  it('accepts a proposal that still names skill:tasklite-*, as the docket-* file', async () => {
+  it('maps legacy proposal keys to docket-* and requires an explicit override', async () => {
     await start();
     const before = expectOk(
       await h!.call('get_agent_files', { project: 'RCP', file: 'skill:tasklite-worker' }),
     ).structured.files as S[];
     expect(before[0]).toMatchObject({ key: 'skill:docket-worker' });
+    const input = {
+      project: 'RCP',
+      file: 'skill:tasklite-worker',
+      content: `${before[0]!.content as string}\n- Lint first.\n`,
+      reason: 'An agent with the old skill names.',
+      based_on_version_id: before[0]!.version_id,
+    };
+    const refused = expectValidation(await h!.call('propose_agent_file_change', input));
+    expect(refused.message).toContain('Docket repo');
     const r = expectOk(
       await h!.call('propose_agent_file_change', {
-        project: 'RCP',
-        file: 'skill:tasklite-worker',
-        content: `${before[0]!.content as string}\n- Lint first.\n`,
-        reason: 'An agent with the old skill names.',
-        based_on_version_id: before[0]!.version_id,
+        ...input,
+        project_override: 'Preserve a local exception for this project.',
       }),
     );
     const row = h!.server.runtime.db.sqlite

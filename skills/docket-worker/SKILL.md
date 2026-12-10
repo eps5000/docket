@@ -108,7 +108,7 @@ Skip `whoami`: `claim_lead` returns lease expiry. Read `get_item { id }` for unr
 
 ## Changing these instructions
 
-Don't edit installed files (this skill, its references, the Docket section of `AGENTS.md` / `CLAUDE.md`, the Workflow notes), even when the user asks. Read the file with `get_agent_files { project, file }`, then `propose_agent_file_change` with the whole new text, its `version_id` as `based_on_version_id` and a one-line `reason`, and tell the user. Nothing changes until the owner approves.
+Don't edit installed files. For a bundled `docket-*` skill or reference, change its `skills/` source in a Docket PR; deploy updates the bundled default, and each project takes the update through its own PR. A proposal to either layer shadows future bundled updates and needs an explicit `project_override` reason. For other agent files and Workflow notes, read `get_agent_files`, then use `propose_agent_file_change` with the whole text, `based_on_version_id` and `reason`. The owner approves proposals.
 
 ## Token habits
 

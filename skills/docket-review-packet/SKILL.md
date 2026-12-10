@@ -23,7 +23,7 @@ Use `declare_human_review`, ideally during Planning or at the latest when you wr
 - something only a person can judge (feel, wording, a real device), not what your tests already prove;
 - 1–5 items per packet.
 
-Declare review only for a reason in `../docket-producer/references/release.md`. A new epic releases on itself; an epic with an active legacy Release ticket uses that ticket. With no declared review, close through `set_status done` after its checks. For a reviewed release, stage on docket-dev first; staging does not update production.
+Declare review only for a reason in `../docket-producer/references/release.md`. A new epic releases on itself; an epic with an active legacy Release ticket uses that ticket. With no declared review, close through `set_status done` after its checks. For a reviewed release, stage in the project's staging environment named in its Workflow notes first; staging does not update production.
 
 **If an epic ships as one PR,** declare once on the epic. With no human review items, you close the item yourself with `set_status done`.
 
@@ -42,13 +42,13 @@ Declare review only for a reason in `../docket-producer/references/release.md`. 
 
 Call `submit_packet` with these fields:
 
-| Field         | How to write it                                                                                                                                                                                                                                                       |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `estimate`    | An honest owner time, such as `"10 min"`. If it's above 20 minutes, ask yourself whether the packet should be split.                                                                                                                                                  |
-| `how`         | 1–15 steps the owner can follow **without you**. First: `Verify target: <URL>` or `Verify target: document <name> vN`; never the production URL. For a Release, first name `docket-dev`, its URL and candidate version. Then give exact actions and expected results. |
-| `checked`     | What you already verified, each with `provenance` (`agent`, `observed` or `ci`) and `evidence` (the command and its result, or the CI run). That way the owner doesn't repeat it.                                                                                     |
-| `gaps`        | What you didn't or couldn't verify ("Not tested on Android"). Honest gaps build trust, and missing ones break it.                                                                                                                                                     |
-| `attachments` | The uploaded versions, each with a one-line caption saying what it shows.                                                                                                                                                                                             |
+| Field         | How to write it                                                                                                                                                                                                                                                                                                   |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `estimate`    | An honest owner time, such as `"10 min"`. If it's above 20 minutes, ask yourself whether the packet should be split.                                                                                                                                                                                              |
+| `how`         | 1–15 steps the owner can follow **without you**. First: `Verify target: <URL>` or `Verify target: document <name> vN`; never the production URL. For a Release, first name the project's review environment from its Workflow notes, its URL and candidate version. Then give exact actions and expected results. |
+| `checked`     | What you already verified, each with `provenance` (`agent`, `observed` or `ci`) and `evidence` (the command and its result, or the CI run). That way the owner doesn't repeat it.                                                                                                                                 |
+| `gaps`        | What you didn't or couldn't verify ("Not tested on Android"). Honest gaps build trust, and missing ones break it.                                                                                                                                                                                                 |
+| `attachments` | The uploaded versions, each with a one-line caption saying what it shows.                                                                                                                                                                                                                                         |
 
 **Example `how`:**
 

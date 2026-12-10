@@ -28,7 +28,7 @@ For deterministic knock-ons, read the computed result on each ticket when availa
 - No open owner question.
 - Known gaps listed.
 
-An Exploration needs only its question, time box and the decision it feeds. The epic release needs journeys, deploy and smoke checks on the epic or active legacy Release ticket. Apply the producer's fixed review reasons: if one fits, require a declared owner item and docket-dev staging before Review; checks that follow review are marked `after_review` and settle before Done. If none fits, require no owner item. Confirm owner outcome confirmation, one approved planning set and a current verifier pass before Docket moves the epic and Build tickets to Ready together.
+An Exploration needs only its question, time box and the decision it feeds. The epic release needs journeys, deploy and smoke checks on the epic or active legacy Release ticket. Apply the producer's fixed review reasons: if one fits, require a declared owner item and staging in the project's review environment named in its Workflow notes before Review; checks that follow review are marked `after_review` and settle before Done. If none fits, require no owner item. Confirm owner outcome confirmation, one approved planning set and a current verifier pass before Docket moves the epic and Build tickets to Ready together.
 
 **The epic,** in up to 20 findings, then an overflow count:
 

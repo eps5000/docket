@@ -27,7 +27,7 @@
  *   date, as for any packet.
  */
 import { createHash } from 'node:crypto';
-import { ToolError, type ReviewResponse } from '@docket/shared';
+import { ToolError, parseSwitches, type ReviewResponse } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import type { PacketsService, ServiceDeps } from './contracts.js';
 import { hrRows } from './human-review.js';
@@ -400,7 +400,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
     if (!target || (!url && !documentTarget) || (release && !url)) {
       throw new ToolError(
         'validation',
-        `The first packet step must name a verify target${release ? ' on the staged dev copy' : ' URL or document version'}. Start how[0] with "Verify target:".`,
+        `The first packet step must name a verify target${release ? ' in the project review environment' : ' URL or document version'}. Start how[0] with "Verify target:".`,
         { details: { fields: { how: 'first step has no verify target' } } },
       );
     }
@@ -413,15 +413,40 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       if (productionHosts.has(url.host.toLowerCase())) {
         throw new ToolError(
           'validation',
-          `The packet verify target is production (${url.origin}). Stage the candidate on a dev copy and name that URL instead.`,
+          `The packet verify target is production (${url.origin}). Stage the candidate in the project's review environment and name that URL instead.`,
           { details: { fields: { how: 'production URL is not a verify target' } } },
         );
       }
-      if (release && (!/\bdocket-dev\b/i.test(target) || !/\bversion\s+\S+/i.test(target))) {
+      // The workflow engine treats an unset switch as "merge". Packets keep
+      // the legacy Docket target until the project explicitly names one.
+      const workflow = release
+        ? (db.sqlite
+            .prepare(
+              'SELECT content_md FROM project_workflows WHERE project_key = ? ORDER BY version_no DESC LIMIT 1',
+            )
+            .get(item.project_key) as { content_md: string } | undefined)
+        : undefined;
+      const reviewEnv = release ? parseSwitches(workflow?.content_md ?? null).review_env : null;
+      const requiredName =
+        reviewEnv?.source === 'notes' && reviewEnv.value !== 'merge'
+          ? reviewEnv.value
+          : 'docket-dev';
+      const targetWithoutUrl = (urlText ? target.replace(urlText, ' ') : target)
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+      const escapedName = requiredName
+        .replace(/\s+/g, ' ')
+        .toLowerCase()
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const namePattern = new RegExp(
+        `(?:^|[^\\p{L}\\p{N}_-])${escapedName}(?=$|[^\\p{L}\\p{N}_-])`,
+        'u',
+      );
+      if (release && (!namePattern.test(targetWithoutUrl) || !/\bversion\s+\S+/i.test(target))) {
         throw new ToolError(
           'validation',
-          'The Release packet first step must name docket-dev, its URL and the candidate version.',
-          { details: { fields: { how: 'missing docket-dev container or version' } } },
+          `The Release packet first step must name ${requiredName}, its URL and the candidate version.`,
+          { details: { fields: { how: 'missing configured review environment or version' } } },
         );
       }
     }

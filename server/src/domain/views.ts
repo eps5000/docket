@@ -96,7 +96,7 @@ import {
   cycleText,
   cyclesOf,
 } from './links.js';
-import { pendingProposalCount } from './agent-proposals.js';
+import { pendingProposalCounts } from './agent-proposals.js';
 import { pendingReviewMoves } from './human-review.js';
 import { assertDesignCleared, itemDesignReviews } from './design-review.js';
 import { bugRegressionOf } from './bug-regression.js';
@@ -2104,6 +2104,7 @@ export function createViewsService(
         b.kind === 'packet' ? b.submitted_at : b.asked_at,
       );
     });
+    const proposalCounts = pendingProposalCounts(r.db, scope);
     const view: NeedsYouResponse = {
       for_you_now: forYou,
       problems,
@@ -2119,7 +2120,8 @@ export function createViewsService(
       ),
       agent_counts: runCounts(s, runs),
       agents_now: agentsNow(s),
-      agent_file_proposals: pendingProposalCount(r.db, scope),
+      agent_file_proposals: proposalCounts.total,
+      agent_file_override_proposals: proposalCounts.overrides,
       // Decision 31: each onboarding ready for review is one card (and counts as for you).
       onboarding_reviews: readySessions(r.db, 'all'),
       overlaps: shared.overlaps,
@@ -2534,15 +2536,54 @@ export function createViewsService(
         }
       }
       const outside = mapLayout ? summarize(ctx, rowsById(r.db, outsideIds)) : [];
-      // Work may return hundreds of cards, while its first render shows 60.
-      // Project a bounded page after filtering; later cards keep their ordinary
-      // Work data and get their full workflow state on the item page.
+      // The Epics row renders release-phase epics separately from the ticket page.
+      // Include their IDs in the same batched engine read so their cards can show
+      // any pending step selected by the workflow definition.
+      const epicRows = [...s.items.values()]
+        .filter(
+          (i) =>
+            i.type === 'Epic' &&
+            i.archived_at === null &&
+            i.status !== 'canceled' &&
+            (!onboarded || onboarded.has(i.id)),
+        )
+        .sort(byPriorityThenId);
+      const children = new Map<string, ItemRow[]>();
+      const buildChildPresent = new Set<string>();
+      for (const i of s.items.values()) {
+        if (i.epic_id && i.archived_at === null && i.type !== 'Epic' && i.type !== 'Release')
+          buildChildPresent.add(i.epic_id);
+        if (i.epic_id && i.status !== 'canceled') {
+          children.set(i.epic_id, [...(children.get(i.epic_id) ?? []), i]);
+        }
+      }
+      // Match the engine's all_build_tickets_done fact, including canceled
+      // children and open epics whose stored status disagrees with the engine.
+      // A definition guard test requires every Epic pending step to depend on
+      // that fact before this Work projection may use it as a cheap prefilter.
+      // Done Epics are excluded; their pending-step integrity gap is recorded
+      // on DKT-350 for a separate Done transition guard.
+      const releases = epicReleases(
+        r.db,
+        epicRows.filter((e) => e.status !== 'done' && e.status !== 'canceled').map((e) => e.id),
+      );
+      // Work may return hundreds of ticket cards, while its first render shows 60.
+      // Later tickets get their full workflow state on the item page.
       const workflowPage = items.slice(0, 60);
       const workflowStates = pageWorkflowStates(
         r.db,
         [
           ...workflowPage.map((item) => item.id),
           ...outside.slice(0, Math.max(0, 60 - workflowPage.length)).map((item) => item.id),
+          ...epicRows
+            .filter(
+              (epic) =>
+                epic.status !== 'done' &&
+                epic.status !== 'canceled' &&
+                releases.get(epic.id)?.left === 0 &&
+                buildChildPresent.has(epic.id),
+            )
+            .map((epic) => epic.id),
         ],
         r.now,
         deps.config,
@@ -2556,21 +2597,6 @@ export function createViewsService(
         : [];
 
       // The Epics row: non-archived epics in scope, with their children's progress.
-      const epicRows = [...s.items.values()]
-        .filter(
-          (i) =>
-            i.type === 'Epic' &&
-            i.archived_at === null &&
-            i.status !== 'canceled' &&
-            (!onboarded || onboarded.has(i.id)),
-        )
-        .sort(byPriorityThenId);
-      const children = new Map<string, ItemRow[]>();
-      for (const i of s.items.values()) {
-        if (i.epic_id && i.status !== 'canceled') {
-          children.set(i.epic_id, [...(children.get(i.epic_id) ?? []), i]);
-        }
-      }
       const waitCounts = (kids: readonly ItemRow[]) => {
         const c = kinds.counts(kids.filter((k) => k.archived_at === null).map((k) => k.id));
         return { queued: c.queued, blocked: c.blocked };
@@ -2591,10 +2617,6 @@ export function createViewsService(
         epicRows.map((e) => e.id),
       );
       // Decision 67: each open epic's Release, the tickets it waits for and open bugs.
-      const releases = epicReleases(
-        r.db,
-        epicRows.filter((e) => e.status !== 'done' && e.status !== 'canceled').map((e) => e.id),
-      );
       const epics: EpicCard[] = summarize(ctx, epicRows).map((e) => {
         const kids = children.get(e.id) ?? [];
         const readiness = readinessOf(e, unshaped.get(e.id));
@@ -2604,6 +2626,7 @@ export function createViewsService(
         for (const k of kids) by_status[k.status] = (by_status[k.status] ?? 0) + 1;
         return {
           ...e,
+          workflow_state: workflowStates.get(e.id),
           children: {
             total: kids.length,
             done: kids.filter((k) => k.status === 'done').length,
