@@ -47,6 +47,16 @@ export function decisionsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): v
     const { result, mutation_id } = mutate((w) => services.decisions.confirmGrant(w, body));
     return { mutation_id, grant: result };
   });
+  defineRoute(api, 'ownerSteps.preapprove', deps, ({ services, mutate, params, body }) => {
+    const { result, mutation_id } = mutate((w) =>
+      services.decisions.preapproveOwnerStep(w, {
+        item_id: params.id,
+        target: body.target,
+        declared_at: body.declared_at,
+      }),
+    );
+    return { mutation_id, grant: result };
+  });
 
   defineRoute(api, 'grants.withdraw', deps, ({ services, mutate, params, body }) => {
     const { result, mutation_id } = mutate((w) =>

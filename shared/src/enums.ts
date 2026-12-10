@@ -764,6 +764,7 @@ export const EVENT_TYPES = [
   'decision.acknowledged',
   // Explicit owner grants and before-external-action reservations (DKT-36).
   'grant.confirmed',
+  'owner_step.preapproved',
   'grant.reserved',
   'grant.reconciled',
   'grant.choice_recorded',
