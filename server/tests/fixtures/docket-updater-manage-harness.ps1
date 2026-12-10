@@ -33,6 +33,16 @@ function Get-CimInstance { return $null }
 function Start-Sleep { }
 
 . $env:MANAGE_SCRIPT -Root $env:INSTALL_ROOT -Config $env:SOURCE_CONFIG -TaskName 'Docket Updater Test' -Node $env:TEST_NODE
+if ($env:FAKE_UPDATER_LIVE -eq '1') {
+  function LiveUpdater($Paths, [string]$NodePath) {
+    $tasks = @(Task 'Docket Updater Test')
+    return $tasks.Count -eq 1 -and [string]$tasks[0].State -eq 'Running'
+  }
+  function Stop($Paths, [string]$Name, [string]$NodePath) {
+    Record 'stop'
+    Save-State 'Ready'
+  }
+}
 $Action = $env:TEST_ACTION
 $Expect = if ($env:TEST_EXPECT) { $env:TEST_EXPECT } else { 'Installed' }
 exit (Invoke-Manage)
