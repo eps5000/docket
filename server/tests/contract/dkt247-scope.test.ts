@@ -245,6 +245,54 @@ describe('DKT-261 mid-build scope', () => {
     expect(status(id)).toBe('ready');
   });
 
+  it.each(['task-contract.md', 'workplan.md'])(
+    'keeps a mid-flight scope pass current after %s is stored',
+    async (name) => {
+      const id = await addedTicket();
+      await triage(id);
+      const run_id = await verifierRun();
+      expectOk(
+        await h.call(
+          'add_note',
+          { id, text: 'Within the approved outcome.', scope: 'pass', scope_reasons: ['spirit'], run_id },
+          h.b,
+        ),
+      );
+      expect(status(id)).toBe('ready');
+      expectOk(
+        await h.call('put_document', {
+          item_id: id,
+          name,
+          kind: 'planning',
+          mime: 'text/markdown',
+          content_text: '# Execution details\nNo change to the approved outcome.',
+        }),
+      );
+      expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_passed).toBe(true);
+      expect(status(id)).toBe('ready');
+      expectOk(await h.call('claim_lead', { id, agent_label: 'ticket-implementer' }));
+    },
+  );
+
+  it('keeps a failed scope result current when execution details are stored', async () => {
+    const id = await addedTicket();
+    const question = await failScope(id);
+    expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_failed).toBe(true);
+    expectOk(
+      await h.call('put_document', {
+        item_id: id,
+        name: 'task-contract.md',
+        kind: 'planning',
+        mime: 'text/markdown',
+        content_text: '# Execution details\nThe scope failure still needs an owner choice.',
+      }),
+    );
+    expect(pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts.scope_failed).toBe(true);
+    expect(
+      sql().prepare('SELECT answered_at, withdrawn_at FROM questions WHERE id = ?').get(question.id),
+    ).toMatchObject({ answered_at: null, withdrawn_at: null });
+  });
+
   it('moves a written-up mid-build Bug directly to Ready', async () => {
     const id = await addedTicket('Bug');
     expect(status(id)).toBe('inbox');
