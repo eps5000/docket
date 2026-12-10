@@ -38,6 +38,7 @@ import { SelfReadyCards } from '../needs-you/SelfReadyCards';
 import { SharedQuestions } from '../needs-you/SharedQuestions';
 import { Welcome } from '../needs-you/Welcome';
 import { CompletedChart } from './CompletedChart';
+import { DeliverySpeedCard } from './DeliverySpeedCard';
 import { FlowChart } from './FlowChart';
 import { HealthCard } from './HealthCard';
 import { HeldResourceChoice } from './HeldResourceChoice';
@@ -188,7 +189,10 @@ export function Overview() {
         </QueryState>
       )}
       {metrics.data && <OverviewCharts metrics={metrics.data} />}
-      <UsageCard scope={scope} window={metrics.data?.window ?? window} />
+      <div className="ov-delivery-row">
+        <UsageCard scope={scope} window={metrics.data?.window ?? window} />
+        <DeliverySpeedCard scope={scope} />
+      </div>
       {/* Radar insights go here (design: "Later: Radar insights"). */}
       {needs.data && !needs.data.owner_actions && (
         <div className="dash-row two">
