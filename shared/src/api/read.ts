@@ -38,6 +38,7 @@ import { epicReadinessSchema } from '../epic-readiness.js';
 import { epicReleaseStateSchema, releaseDetailSchema, releaseHoldSchema } from '../release.js';
 import { epicMidflightSchema } from '../midflight.js';
 import { epicPostmortemSchema } from '../postmortem.js';
+import { ticketActualsSchema } from './estimates.js';
 import { epicPlanningSchema } from '../epic-planning.js';
 import { crossEpicTicketLinkSchema } from '../mcp/digest.js';
 import { problemAckSchema, problemExplanationSchema, resolutionRowSchema } from './problems.js';
@@ -721,6 +722,8 @@ export const itemDetailResponse = jsonResponse({
   epic_release: epicReleaseStateSchema.optional(),
   /** Decision 67 (on a Release): the other open tickets and bugs in its epic that hold it. */
   release_hold: releaseHoldSchema.optional(),
+  /** DKT-367 (on a ticket, not an epic): its actuals per phase, computed from its history. */
+  actuals: ticketActualsSchema.optional(),
 });
 export type ItemDetailResponse = z.infer<typeof itemDetailResponse>;
 

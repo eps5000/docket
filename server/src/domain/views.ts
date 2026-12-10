@@ -158,6 +158,7 @@ import {
 } from './release.js';
 import { epicMidflight, midflightByEpic, selfReadiedRows } from './midflight.js';
 import { postmortemOf } from './postmortem.js';
+import { ticketActuals } from './ticket-actuals.js';
 import { epicPlanningOf } from './epic-planning.js';
 import { explainIdle, idleDay, idleTickets } from './idle.js';
 import { reportedBranches } from './radar.js';
@@ -2972,6 +2973,8 @@ export function createViewsService(
         ...(release ? { release } : {}),
         ...(epicRelease ? { epic_release: epicRelease } : {}),
         ...(releaseHold ? { release_hold: releaseHold } : {}),
+        // DKT-367: a ticket's actuals per phase, computed on read.
+        ...(row.type !== 'Epic' ? { actuals: ticketActuals(r.db, row.id, r.now) } : {}),
       };
     },
 
