@@ -149,6 +149,18 @@ export function recoveryRoute(f: {
 // ---- Explanations, one per kind ----
 
 export const explain = {
+  merge_queue_failure(f: {
+    repo: string;
+    job: string;
+    runs: { number: number; run_id: number }[];
+  }): ProblemExplanation {
+    return {
+      what: `Merge queue CI in ${f.repo} failed ${f.job} in consecutive batches ${f.runs.map((run) => `#${run.number} (run ${run.run_id})`).join(' and ')}.`,
+      fix: 'Inspect the named GitHub Actions runs, fix the required job, then let a new merge-queue batch pass.',
+      who: 'agent',
+      who_text: 'The Docket coordinator and affected PR implementers',
+    };
+  },
   github_sync(f: { auth: boolean }): ProblemExplanation {
     return {
       what: 'GitHub sync is failing or has stopped reporting, so saved PR facts may be out of date.',

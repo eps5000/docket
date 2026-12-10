@@ -11,7 +11,8 @@ import { GhError } from './gh.mjs';
 
 export const MAX_REQUESTS = 20;
 export const MAX_PAGES_PER_QUERY = 6;
-const CI_REQUESTS_RESERVED = 8;
+// Nine GraphQL calls + three queue reads leave eight ordinary PR CI calls.
+const CI_REQUESTS_RESERVED = 11;
 const MERGED_CI_LOOKBACK_MS = 24 * 60 * 60_000;
 /** Stop reading below this many points left in the shared 5,000 per hour. */
 export const RATE_FLOOR = 500;
@@ -22,6 +23,23 @@ const OVERLAP_MS = 2 * 60_000;
 const MAX_RELATED = 40;
 const TITLE_MAX = 300;
 const MAX_JOB_READS = 2;
+const QUEUE_LOOKBACK_MS = 90 * 60_000;
+const MAX_QUEUE_READS = 2;
+const MAX_QUEUE_REQUESTS = 3;
+// DKT-164 applies to Docket's current gate. Other repositories need their own gate map.
+const QUEUE_SIGNAL_REPO = 'eps5000/docket';
+export const GATE_LEAF_NAMES = {
+  lint: 'lint and typecheck',
+  unit: 'shared and web tests',
+  'server-unit': 'server unit tests',
+  'server-integration': 'server integration tests',
+  contract: 'API and MCP contract',
+  image: 'docker image',
+  'e2e-system': 'e2e protected mode and replacement',
+  'perf-browser': 'canonical Work first layout',
+};
+const requiredLeafNames = new Set(Object.values(GATE_LEAF_NAMES));
+const requiredJob = (name) => requiredLeafNames.has(name) || /^e2e shard \d+ of \d+$/.test(name);
 // Revisit historical pages when the batch-title mapping rules change.
 const MAIN_BACKFILL_VERSION = 2;
 
@@ -195,7 +213,7 @@ export function exactRun(pr, run, phase, at, commitLinked = false, forDelivery =
     return null;
   const status = runStatus(run);
   if (!status || (!forDelivery && ['skipped', 'canceled'].includes(status))) return null;
-  if (phase === 'pr_head') {
+  if (phase === 'pr_head' || phase === 'queue') {
     if (run.event !== 'pull_request' || run.head_branch !== pr.head_branch || sha !== pr.head_sha)
       return null;
     const linked =
@@ -242,6 +260,7 @@ export function jobSummary(page, exact) {
   let completed = 0;
   let running = 0;
   const names = [];
+  const failed = [];
   let firstStart = null;
   let lastEnd = null;
   for (const job of page.jobs) {
@@ -258,6 +277,18 @@ export function jobSummary(page, exact) {
     )
       return null;
     if (job.status === 'completed') completed += 1;
+    if (
+      job.status === 'completed' &&
+      ['failure', 'timed_out', 'action_required'].includes(job.conclusion) &&
+      failed.length < 12
+    )
+      failed.push({
+        name: job.name
+          .trim()
+          .replace(/[\x00-\x1f\x7f]+/g, ' ')
+          .slice(0, 80),
+        conclusion: job.conclusion,
+      });
     if (
       job.conclusion !== 'skipped' &&
       Number.isFinite(Date.parse(job.started_at ?? '')) &&
@@ -287,6 +318,7 @@ export function jobSummary(page, exact) {
     running,
     partial: page.total_count !== page.jobs.length,
     names,
+    failed,
     ...(firstStart ? { started_at: firstStart } : {}),
     ...(lastEnd ? { completed_at: lastEnd } : {}),
   };
@@ -355,6 +387,7 @@ const REPO_ERRORS = new Set(['repo_not_found', 'repo_forbidden']);
 export async function collectWith(gh, { state, log, signal, settings }, now = Date.now) {
   const next = { repos: { ...(state?.repos ?? {}) }, paused_until: null };
   const records = new Map();
+  const queueCandidates = new Map();
   const pausedUntil = Date.parse(state?.paused_until ?? '');
   if (Number.isFinite(pausedUntil) && pausedUntil > now()) {
     // A failure, so the old state stays and this can't read as a fresh sync.
@@ -401,6 +434,16 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
     const observe = (pr, page) => {
       if (isMergeQueue(pr)) {
         rememberQueueMain(backfill.mappings, queueMain(pr, page.defaultBranch));
+        if (
+          repo.toLowerCase() === QUEUE_SIGNAL_REPO &&
+          pr.author?.login === 'mergify' &&
+          pr.baseRefName === page.defaultBranch &&
+          /^mergify\/merge-queue\//i.test(pr.headRefName ?? '') &&
+          /^[0-9a-f]{40}$/i.test(pr.headRefOid ?? '') &&
+          Number.isFinite(Date.parse(pr.updatedAt ?? '')) &&
+          now() - Date.parse(pr.updatedAt) <= QUEUE_LOOKBACK_MS
+        )
+          queueCandidates.set(`${repo}#${pr.number}`, toRecord(repo, pr, page.defaultBranch));
       } else {
         records.set(`${repo}#${pr.number}`, toRecord(repo, pr, page.defaultBranch));
       }
@@ -490,6 +533,30 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
         since: watermark ? new Date(watermark).toISOString() : null,
         main_backfill: backfill,
       };
+      const inventoryComplete = complete && reached;
+      records.set(`queue-inventory:${repo}`, {
+        key: `queue-inventory:${repo}`,
+        kind: 'queue_inventory',
+        repo,
+        numbers: inventoryComplete
+          ? [...queueCandidates.values()]
+              .filter((candidate) => candidate.repo === repo)
+              .sort((a, b) => b.opened_at.localeCompare(a.opened_at) || b.number - a.number)
+              .slice(0, 20)
+              .map((candidate) => candidate.number)
+          : [],
+        nonterminal_numbers: inventoryComplete
+          ? [...queueCandidates.values()]
+              .filter(
+                (candidate) =>
+                  candidate.repo === repo && ['pending', 'none'].includes(candidate.ci),
+              )
+              .map((candidate) => candidate.number)
+              .slice(0, 20)
+          : [],
+        complete: inventoryComplete,
+        at: new Date(startedAt).toISOString(),
+      });
       if (complete) {
         finished += 1;
         records.set(`repo:${repo}`, {
@@ -513,7 +580,118 @@ export async function collectWith(gh, { state, log, signal, settings }, now = Da
         error: err.code,
         at: new Date(startedAt).toISOString(),
       });
+      records.set(`queue-inventory:${repo}`, {
+        key: `queue-inventory:${repo}`,
+        kind: 'queue_inventory',
+        repo,
+        numbers: [],
+        nonterminal_numbers: [],
+        complete: false,
+        at: new Date(startedAt).toISOString(),
+      });
     }
+  }
+  // Batch PRs are not work PRs. Read at most two exact queue attempts per pass;
+  // retain the ordinary PR budget and rotate when the queue is busy.
+  if (gh.workflowRuns) {
+    const candidates = [...queueCandidates.values()]
+      .filter((candidate) => {
+        const inventory = records.get(`queue-inventory:${candidate.repo}`);
+        return inventory?.complete && inventory.numbers.includes(candidate.number);
+      })
+      .sort((a, b) => b.remote_updated_at.localeCompare(a.remote_updated_at));
+    const offset = candidates.length ? (state?.next_queue_offset ?? 0) % candidates.length : 0;
+    let examined = 0;
+    let queueRequests = 0;
+    for (const pr of [...candidates.slice(offset), ...candidates.slice(0, offset)]) {
+      if (examined >= MAX_QUEUE_READS || queueRequests >= MAX_QUEUE_REQUESTS || spent()) break;
+      examined += 1;
+      used += 1;
+      queueRequests += 1;
+      const response = await gh.workflowRuns(
+        pr.repo,
+        { event: 'pull_request', branch: pr.head_branch },
+        signal,
+      );
+      const runs = Array.isArray(response?.workflow_runs) ? response.workflow_runs : [];
+      let exact = oneExactRun(pr, runs, 'queue', new Date(now()).toISOString());
+      if (
+        !exact &&
+        gh.commitPulls &&
+        !spent() &&
+        queueRequests < MAX_QUEUE_REQUESTS &&
+        runs.some(
+          (run) =>
+            run?.event === 'pull_request' &&
+            run?.head_branch === pr.head_branch &&
+            run?.head_sha === pr.head_sha &&
+            (run.pull_requests?.length ?? 0) === 0,
+        )
+      ) {
+        used += 1;
+        queueRequests += 1;
+        let pulls;
+        try {
+          pulls = await gh.commitPulls(pr.repo, pr.head_sha, signal);
+        } catch (error) {
+          if (error?.code !== 'gh_error') throw error;
+          log('queue_link_unavailable', { repo: pr.repo });
+        }
+        const matches =
+          Array.isArray(pulls) && pulls.length < 100
+            ? pulls.filter(
+                (link) =>
+                  link.head?.sha === pr.head_sha &&
+                  link.head?.ref === pr.head_branch &&
+                  link.base?.repo?.full_name === pr.repo,
+              )
+            : [];
+        if (matches.length === 1 && matches[0].number === pr.number)
+          exact = oneExactRun(pr, runs, 'queue', new Date(now()).toISOString(), true);
+      }
+      if (!exact || !['failed', 'passed'].includes(exact.status)) continue;
+      const run = runs.find((r) => r.id === exact.run_id && r.run_attempt === exact.attempt);
+      const completedAt = run?.updated_at;
+      if (!Number.isFinite(Date.parse(completedAt ?? ''))) continue;
+      let failedJobs = [];
+      if (exact.status === 'failed') {
+        if (!gh.workflowJobs || spent() || queueRequests >= MAX_QUEUE_REQUESTS) continue;
+        used += 1;
+        queueRequests += 1;
+        let page;
+        try {
+          page = await gh.workflowJobs(pr.repo, exact.run_id, exact.attempt, signal);
+        } catch (error) {
+          if (error?.code !== 'gh_error') throw error;
+          log('queue_jobs_unavailable', { repo: pr.repo });
+          continue;
+        }
+        const jobs = jobSummary(page, exact);
+        if (!jobs || jobs.partial || jobs.completed !== jobs.total) continue;
+        const leaf = jobs.failed.filter((job) => requiredJob(job.name));
+        failedJobs = leaf.length
+          ? leaf
+          : jobs.failed.filter((job) => ['plan', 'build', 'e2e', 'full-suite'].includes(job.name));
+        if (!failedJobs.length) continue;
+      }
+      records.set(`queue:${pr.repo}#${pr.number}`, {
+        key: `queue:${pr.repo}#${pr.number}`,
+        kind: 'queue',
+        repo: pr.repo,
+        number: pr.number,
+        head_branch: pr.head_branch,
+        head_sha: pr.head_sha,
+        run_id: exact.run_id,
+        attempt: exact.attempt,
+        status: exact.status,
+        failed_jobs: failedJobs,
+        completed_at: completedAt,
+        observed_at: exact.observed_at,
+      });
+    }
+    next.next_queue_offset = candidates.length
+      ? (offset + Math.max(1, examined)) % candidates.length
+      : 0;
   }
   // The PR rollup is a checks summary, not a workflow identity. Read a small
   // bounded set of exact Actions runs; a missing or ambiguous result stays absent.

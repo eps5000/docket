@@ -603,6 +603,7 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   // Decision 49: a sync's new data, on Settings, tickets and Overview's Merged count.
   'sync.ingested': ['item', 'github', 'itemGithub', 'needsYou'],
   'github.sync_health_changed': ['item', 'github', 'itemGithub', 'needsYou'],
+  'github.merge_queue_health_changed': ['needsYou', 'bootstrap'],
   'github.settings_changed': ['item', 'github', 'itemGithub', 'needsYou'],
   // DKT-100: the request and outcome refresh Settings → Updates and the notice. Stage reports
   // raise no event: the progress view polls GET /api/updater while an attempt runs.
