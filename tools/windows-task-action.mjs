@@ -49,7 +49,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       conhost: flags.get('conhost'),
       build: Number(flags.get('build')),
     });
-    process.stdout.write(JSON.stringify(action) + '\n');
+    // Windows PowerShell 5.1 decodes native stdout using the console OEM code
+    // page. JSON Unicode escapes keep non-ASCII install paths byte-safe there.
+    const asciiJson = JSON.stringify(action).replace(
+      /[\u007f-\uffff]/g,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    );
+    process.stdout.write(asciiJson + '\n');
   } catch (error) {
     process.stderr.write(`FAILED: ${error.message}\n`);
     process.exitCode = 1;
