@@ -45,12 +45,21 @@ export const TICKET_SUBSTATUSES = [
 ] as const;
 export type TicketSubstatus = (typeof TICKET_SUBSTATUSES)[number];
 
+export interface PendingWorkflowStep {
+  kind: string;
+  label: string;
+  satisfied_by: string;
+  actor: NextOwner | null;
+}
+
 export interface WorkflowState {
   phase: Phase;
   status: Status;
   substatus: EpicSubstatus | TicketSubstatus;
   next_owner: NextOwner | null;
   next_action: string | null;
+  /** Requirements selected by the same definition branch as next_action. */
+  pending_steps?: PendingWorkflowStep[];
   blocking: FactName[];
   /** The evidence currently determining this ticket's PR facts. */
   pr_fact_source?: 'sync' | 'reported' | 'unknown';
