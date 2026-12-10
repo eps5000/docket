@@ -77,12 +77,29 @@ export function forServer(record, source, capabilities) {
   if (
     capabilities.githubCiFields &&
     capabilities.githubDeliveryCi &&
-    capabilities.githubDecisionMain
+    capabilities.githubDecisionMain &&
+    capabilities.githubQueueFacts
   )
     return record;
-  const { delivery_ci, workflow_runs, base_branch, default_branch, ...pr } = record;
+  const {
+    delivery_ci,
+    workflow_runs,
+    base_branch,
+    default_branch,
+    additions,
+    deletions,
+    queue_events,
+    ...pr
+  } = record;
   return {
     ...pr,
+    // DKT-366: all three or none (null in all three means not collected).
+    ...(capabilities.githubQueueFacts &&
+    additions !== undefined &&
+    deletions !== undefined &&
+    queue_events !== undefined
+      ? { additions, deletions, queue_events }
+      : {}),
     ...(capabilities.githubDecisionMain && base_branch !== undefined && default_branch !== undefined
       ? { base_branch, default_branch }
       : {}),

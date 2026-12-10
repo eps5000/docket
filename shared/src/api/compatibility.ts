@@ -30,6 +30,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-367 adds optional per-phase actuals to the ticket item read, computed on read. Existing requests and response fields retain their meaning; an old tab simply does not show them.',
   },
+  {
+    version: 1,
+    digest: 'e37afe875fc91dd20a51f32efe31de4c3098f0eae532757a8232dc68c439784c',
+    compatible_reason:
+      'DKT-366 adds optional additions, deletions and queue_events to the host collector PR record and an optional github_queue_facts flag to bootstrap sync_capabilities. Older collectors omit the fields and the web ignores the flag; existing requests and response fields retain their meaning.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
