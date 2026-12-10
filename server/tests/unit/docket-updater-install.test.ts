@@ -133,6 +133,11 @@ describe('updater installation with fake service commands', { timeout: TEST_LIMI
       const first = powershell('Install', env);
       expect(first.code, first.output).toBe(0);
       expect(first.output).not.toContain('test-secret-token');
+      const firstTask = jsonFile(task);
+      if (process.platform === 'win32') {
+        expect(firstTask.execute).toMatch(/conhost\.exe$/i);
+        expect(firstTask.arguments).toMatch(/^--headless "[^"]*powershell\.exe" -NoProfile/);
+      }
       const installed = jsonFile(join(app, 'config.json'));
       expect(installed.stateDir).toBe(join(app, 'state'));
       expect(readFileSync(source, 'utf8')).toContain('test-secret-token');
@@ -140,13 +145,43 @@ describe('updater installation with fake service commands', { timeout: TEST_LIMI
       expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(1);
       expect(powershell('Status', env)).toMatchObject({ code: 0 });
 
+      if (process.platform === 'win32') {
+        // A matching config must still repair a pre-fix action on reinstall.
+        writeFileSync(
+          task,
+          JSON.stringify({
+            ...firstTask,
+            execute: join(
+              process.env.WINDIR!,
+              'System32',
+              'WindowsPowerShell',
+              'v1.0',
+              'powershell.exe',
+            ),
+            arguments: firstTask.arguments.replace(/^--headless "[^"]*powershell\.exe" /, ''),
+          }),
+        );
+        const repaired = powershell('Install', env);
+        expect(repaired.code, repaired.output).toBe(0);
+        expect(jsonFile(task).execute).toMatch(/conhost\.exe$/i);
+        expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(2);
+        const beforeFailedPreflight = readFileSync(task, 'utf8');
+        const failed = powershell('Install', { ...env, WINDIR: join(dir, 'no-conhost') });
+        expect(failed.code).toBe(1);
+        expect(failed.output).toContain('safe scheduled-task action');
+        expect(readFileSync(task, 'utf8')).toBe(beforeFailedPreflight);
+        expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(2);
+      }
+
       const inside = join(app, 'state', 'source config.json');
       config(inside);
       const insideInstall = powershell('Install', { ...env, SOURCE_CONFIG: inside });
       expect(insideInstall.code).toBe(1);
       expect(insideInstall.output).toContain('outside the owned install root');
       expect(existsSync(inside)).toBe(true);
-      expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(1);
+      expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(
+        process.platform === 'win32' ? 2 : 1,
+      );
 
       writeFileSync(join(app, 'state', 'stale.json'), '{}');
       writeFileSync(join(app, 'updater.log'), 'safe log line\n');
@@ -154,7 +189,9 @@ describe('updater installation with fake service commands', { timeout: TEST_LIMI
       const updated = powershell('Install', env);
       expect(updated.code).toBe(0);
       expect(updated.output).not.toContain('test-secret-token');
-      expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(2);
+      expect(readFileSync(calls, 'utf8').match(/register/g)).toHaveLength(
+        process.platform === 'win32' ? 3 : 2,
+      );
       expect(jsonFile(join(app, 'config.json')).url).toBe('http://127.0.0.1:7439');
       expect(existsSync(join(app, 'state', 'stale.json'))).toBe(false);
 
