@@ -2353,7 +2353,7 @@ export const owner_grants = sqliteTable(
     source_version: integer('source_version').notNull(),
     source_ref: text('source_ref').notNull(),
     source_kind: text('source_kind', {
-      enum: ['decision', 'answer', 'ready', 'instruction'],
+      enum: ['decision', 'answer', 'ready', 'instruction', 'owner_step'],
     }).notNull(),
     operation: text('operation').notNull(),
     target: text('target').notNull(),

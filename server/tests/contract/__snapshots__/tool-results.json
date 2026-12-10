@@ -3234,6 +3234,7 @@
                     "decision.withdrawn",
                     "decision.acknowledged",
                     "grant.confirmed",
+                    "owner_step.preapproved",
                     "grant.reserved",
                     "grant.reconciled",
                     "grant.choice_recorded",
@@ -4155,7 +4156,8 @@
                     "decision",
                     "answer",
                     "ready",
-                    "instruction"
+                    "instruction",
+                    "owner_step"
                   ]
                 },
                 "operation": {
@@ -7186,6 +7188,7 @@
                 "decision.withdrawn",
                 "decision.acknowledged",
                 "grant.confirmed",
+                "owner_step.preapproved",
                 "grant.reserved",
                 "grant.reconciled",
                 "grant.choice_recorded",
@@ -13025,6 +13028,7 @@
               "decision.withdrawn",
               "decision.acknowledged",
               "grant.confirmed",
+              "owner_step.preapproved",
               "grant.reserved",
               "grant.reconciled",
               "grant.choice_recorded",
@@ -14203,7 +14207,8 @@
                 "decision",
                 "answer",
                 "ready",
-                "instruction"
+                "instruction",
+                "owner_step"
               ]
             },
             "operation": {

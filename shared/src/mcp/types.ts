@@ -793,7 +793,7 @@ export const ownerGrantSchema = z.object({
   source_event_seq: z.number().int(),
   source_version: z.number().int(),
   source_ref: z.string(),
-  source_kind: z.enum(['decision', 'answer', 'ready', 'instruction']),
+  source_kind: z.enum(['decision', 'answer', 'ready', 'instruction', 'owner_step']),
   operation: z.string(),
   target: z.string(),
   environment: z.string(),

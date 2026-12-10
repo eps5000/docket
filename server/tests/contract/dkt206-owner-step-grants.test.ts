@@ -17,10 +17,10 @@ beforeEach(async () => {
 });
 afterEach(() => h.close());
 
-async function ticket(ownerStep: typeof step = step) {
+async function ticket(ownerStep: typeof step = step, project = 'DKT') {
   const item = expectOk(
     await h.call('create_item', {
-      project: 'DKT',
+      project,
       type: 'Implementation',
       title: 'Install the sync helper',
       status: 'planning',
@@ -43,7 +43,7 @@ async function ticket(ownerStep: typeof step = step) {
     }),
   );
   h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(item.id);
-  const overview = await h.server.request('/api/overview?scope=DKT&window=7d');
+  const overview = await h.server.request(`/api/overview?scope=${project}&window=7d`);
   expect(overview.status).toBe(200);
   const body = (await overview.json()) as {
     owner_steps_ahead: { rows: { item_id: string; declared_at?: string }[] };
@@ -156,8 +156,27 @@ describe('DKT-352 upcoming owner-step grants', () => {
       expect((await preapprove(id, declared_at, { kind })).status).toBe(400);
     }
     h.server.runtime.db.sqlite.prepare('UPDATE items SET owner_steps = NULL WHERE id = ?').run(id);
+    const overview = await h.server.request('/api/overview?scope=DKT&window=7d');
+    const body = (await overview.json()) as {
+      owner_steps_ahead: { rows: { item_id: string; source: string; preapproval?: string }[] };
+    };
+    expect(body.owner_steps_ahead.rows.find((row) => row.item_id === id)).toMatchObject({
+      source: 'shared_change',
+    });
+    expect(
+      body.owner_steps_ahead.rows.find((row) => row.item_id === id)?.preapproval,
+    ).toBeUndefined();
     expect((await preapprove(id, declared_at)).status).toBe(409);
     expect(expectOk(await h.call('list_grants', { item_id: id })).structured.grants).toEqual([]);
+
+    const now = h.server.clock.now().toISOString();
+    h.server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO projects (id, key, name, short_name, color, version, created_at, updated_at) VALUES ('prj_gf', 'GF', 'Gameflow', 'Gameflow', '#486a88', 1, ?, ?)",
+      )
+      .run(now, now);
+    const gameflow = await ticket(step, 'GF');
+    expect((await preapprove(gameflow.id, gameflow.declared_at)).status).toBe(409);
   });
 
   it('voids authority on changed declaration, item closure, withdrawal and expiry', async () => {
@@ -177,31 +196,82 @@ describe('DKT-352 upcoming owner-step grants', () => {
         run_id,
       }),
     );
+    const original = h.server.runtime.db.sqlite
+      .prepare('SELECT owner_steps FROM items WHERE id = ?')
+      .get(id) as { owner_steps: string };
+    h.server.runtime.db.sqlite.prepare('UPDATE items SET owner_steps = ? WHERE id = ?').run(
+      JSON.stringify([
+        {
+          ...step,
+          source: 'declared',
+          declared_at,
+          declared_by: 'agent',
+          text: 'Changed install.',
+        },
+      ]),
+      id,
+    );
+    expectToolError(await reserve(id, run_id, 'changed'), 'conflict');
     h.server.runtime.db.sqlite
       .prepare('UPDATE items SET owner_steps = ? WHERE id = ?')
-      .run(
-        JSON.stringify([
-          {
-            ...step,
-            source: 'declared',
-            declared_at,
-            declared_by: 'agent',
-            text: 'Changed install.',
-          },
-        ]),
-        id,
-      );
-    expectToolError(await reserve(id, run_id, 'changed'), 'conflict');
+      .run(original.owner_steps, id);
     h.server.runtime.db.sqlite.prepare('UPDATE items SET status = ? WHERE id = ?').run('done', id);
     expectToolError(await reserve(id, run_id, 'closed'), 'conflict');
     h.server.runtime.db.sqlite
-      .prepare("UPDATE owner_grants SET status = 'withdrawn' WHERE id = ?")
-      .run(grant.grant.id);
+      .prepare('UPDATE items SET status = ? WHERE id = ?')
+      .run('progress', id);
+    const withdrawn = await h.server.request(`/api/grants/${grant.grant.id}/withdraw`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ expected_version: grant.grant.version }),
+    });
+    expect(withdrawn.status).toBe(200);
     expectToolError(await reserve(id, run_id, 'withdrawn'), 'forbidden');
+    h.server.runtime.db.sqlite
+      .prepare("UPDATE owner_grants SET status = 'active' WHERE id = ?")
+      .run(grant.grant.id);
     h.server.runtime.db.sqlite
       .prepare("UPDATE owner_grants SET expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?")
       .run(grant.grant.id);
     expectToolError(await reserve(id, run_id, 'expired'), 'forbidden');
+  });
+
+  it('rejects a stored grant widened beyond its declaration or seven-day bound', async () => {
+    const { id, declared_at } = await ticket();
+    const response = await preapprove(id, declared_at);
+    const { grant } = (await response.json()) as { grant: { id: string } };
+    const run_id = expectOk(await h.call('claim_lead', { id, agent_label: 'host-implementer' }))
+      .structured.run_id as string;
+    expectOk(
+      await h.call('link_artifact', {
+        id,
+        kind: 'pr',
+        label: 'Reviewed helper PR',
+        url: 'https://github.com/eps5000/docket/pull/9999',
+        state: 'merged',
+        run_id,
+      }),
+    );
+    const db = h.server.runtime.db.sqlite;
+    const original = db.prepare('SELECT * FROM owner_grants WHERE id = ?').get(grant.id) as Record<
+      string,
+      unknown
+    >;
+    for (const [field, value, error] of [
+      ['scope_kind', 'project', 'conflict'],
+      ['target', 'tools/docket-promote', 'forbidden'],
+      ['environment', 'production', 'forbidden'],
+      ['role', 'owner', 'forbidden'],
+      ['max_uses', 2, 'conflict'],
+      ['expires_at', '2099-01-01T00:00:00.000Z', 'conflict'],
+    ] as const) {
+      db.prepare(`UPDATE owner_grants SET ${field} = ? WHERE id = ?`).run(value, grant.id);
+      expectToolError(await reserve(id, run_id, `widen-${field}`), error);
+      db.prepare(`UPDATE owner_grants SET ${field} = ? WHERE id = ?`).run(
+        original[field],
+        grant.id,
+      );
+    }
   });
 
   it('does not turn an agent note into an owner answer or grant', async () => {

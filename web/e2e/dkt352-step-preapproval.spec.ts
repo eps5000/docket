@@ -64,8 +64,8 @@ test('one-click host preapproval stays compact and leaves Needs You unchanged', 
     .first()
     .getAttribute('data-needs-you-count');
   await expect(ahead.getByText(/agent may install.*tools\/docket-sync/i)).toBeVisible();
-  await expect(ahead.getByText('Edit details')).toBeVisible();
-  await expect(ahead.getByText('Source declaration:')).toBeHidden();
+  await expect(ahead.getByText('Grant details')).toBeVisible();
+  await expect(ahead.getByText(/Source declaration:/)).toBeHidden();
   await expect(ahead.getByRole('button', { name: 'Approve once' })).toHaveCount(1);
   await expect(ahead.getByText('Accept or defer the release.')).toBeVisible();
   await ahead.getByRole('button', { name: 'Approve once' }).click();

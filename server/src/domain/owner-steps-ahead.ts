@@ -1,12 +1,14 @@
 /** DKT-351: one scoped, deterministic Overview read of future owner work. */
 import {
   OWNER_STEPS_AHEAD_LIMIT,
+  PREAPPROVABLE_HOST_TARGETS,
   type OverviewResponse,
   type OwnerStepAheadRow,
   type SharedPartKind,
 } from '@docket/shared';
 import { compareIds } from './links.js';
 import { declaredOwnerSteps, hostInstallTargetsFromParts } from './owner-step-requirements.js';
+import { ownerStepApprovalStates } from './owner-grants.js';
 import type { ItemRow } from './model.js';
 import type { Scoped } from './views.js';
 
@@ -45,6 +47,7 @@ export function ownerStepsAhead(s: Scoped): Batch {
   const rows: OwnerStepAheadRow[] = [];
   if (!candidates.length) return { count: 0, queued: 0, in_progress: 0, rows };
   const candidateIds = new Set(candidates.map((item) => item.id));
+  const approvalStates = ownerStepApprovalStates(s.db, s.now, candidateIds);
   const projects = [...new Set(candidates.map((item) => item.project_key))];
   const projectHoles = projects.map(() => '?').join(', ');
   const reviewByItem = new Map<
@@ -102,6 +105,7 @@ export function ownerStepsAhead(s: Scoped): Batch {
       reviewsForItem.filter((row) => row.state === 'ready').map((row) => row.id),
     );
     const steps = declaredOwnerSteps(item).filter((step) => !readyReviewIds.has(step.target));
+    const hostTargets = hostInstallTargetsFromParts(partsByItem.get(item.id) ?? []);
     for (const review of reviewsForItem) {
       if (review.state !== 'declared' || (review.kind !== 'release_accept' && item.type !== 'Epic'))
         continue;
@@ -120,7 +124,7 @@ export function ownerStepsAhead(s: Scoped): Batch {
         source: 'workflow',
       });
     }
-    for (const target of hostInstallTargetsFromParts(partsByItem.get(item.id) ?? [])) {
+    for (const target of hostTargets) {
       if (!steps.some((step) => step.kind === 'host_install' && step.target === target)) {
         steps.push({
           kind: 'host_install',
@@ -152,6 +156,18 @@ export function ownerStepsAhead(s: Scoped): Batch {
         ...(step.declared_by ? { declared_by: step.declared_by } : {}),
         ...(step.declared_at ? { declared_at: step.declared_at } : {}),
         waits_on: prerequisite(s, item, step.kind),
+        ...(item.project_key === 'DKT' &&
+        step.kind === 'host_install' &&
+        step.source === 'declared' &&
+        step.declared_at &&
+        PREAPPROVABLE_HOST_TARGETS.includes(
+          step.target as (typeof PREAPPROVABLE_HOST_TARGETS)[number],
+        ) &&
+        hostTargets.includes(step.target)
+          ? {
+              preapproval: approvalStates.get(`${item.id}/${step.target}`) ?? 'eligible',
+            }
+          : {}),
       };
       count++;
       if (phase === 'queued') queued++;

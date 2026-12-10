@@ -60,6 +60,7 @@ const WORK_EVENT: Record<EventType, boolean> = {
   'decision.withdrawn': true,
   'decision.acknowledged': true,
   'grant.confirmed': true,
+  'owner_step.preapproved': true,
   'grant.reserved': true,
   'grant.reconciled': true,
   'grant.choice_recorded': true,

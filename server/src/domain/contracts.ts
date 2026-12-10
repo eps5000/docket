@@ -154,6 +154,7 @@ import type { SyncService } from './sync.js';
 import type { ResourceRegisterService } from './resource-register.js';
 import type {
   ConfirmGrantInput,
+  preapproveOwnerStep,
   reserveGrant,
   reconcileGrant,
   recordDelegatedChoice,
@@ -1075,6 +1076,10 @@ export interface DecisionsService {
   listGrants(r: ReadContext, itemId: string): OwnerGrant[];
   grantHistory(r: ReadContext, itemId: string, cursor?: string): ReturnType<typeof grantHistory>;
   confirmGrant(w: WriteContext, input: ConfirmGrantInput): OwnerGrant;
+  preapproveOwnerStep(
+    w: WriteContext,
+    input: Parameters<typeof preapproveOwnerStep>[1],
+  ): OwnerGrant;
   withdrawGrant(w: WriteContext, id: string, expectedVersion: number): OwnerGrant;
   reserveGrant(
     w: WriteContext,
