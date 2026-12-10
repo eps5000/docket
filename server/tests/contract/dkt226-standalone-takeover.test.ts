@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 import { ORIGIN } from '../integration/harness.js';
+import * as workflowEngine from '../../src/domain/workflow/engine.js';
 
 const KEY = 'test-host-capability-at-least-thirty-two-chars';
 const ITEM = 'RCP-17';
@@ -10,7 +11,7 @@ const SHA = 'a'.repeat(40);
 let h: ContractHarness;
 
 beforeEach(async () => {
-  h = await startHarness({ env: { DOCKET_HOST_RECEIPT_KEY: KEY } });
+  h = await startHarness({ env: { DOCKET_HOST_RECEIPT_KEY: KEY, DOCKET_ENGINE_WRITES: 'build' } });
   h.server.runtime.db.sqlite
     .prepare('UPDATE items SET epic_id = NULL, status = ? WHERE id = ?')
     .run('ready', ITEM);
@@ -18,7 +19,10 @@ beforeEach(async () => {
     .prepare('DELETE FROM links WHERE to_id = ? AND type = ?')
     .run(ITEM, 'blocks');
 });
-afterEach(async () => h.close());
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await h.close();
+});
 
 const sql = () => h.server.runtime.db.sqlite;
 const runId = (result: Awaited<ReturnType<ContractHarness['call']>>) =>
@@ -82,7 +86,8 @@ function cleanHostFacts(uncommitted = 0, unpushed = 0) {
   });
 }
 
-async function claimHolder() {
+async function claimHolder(epicChild = false) {
+  if (epicChild) sql().prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = ?").run(ITEM);
   const old = runId(
     await h.call(
       'claim_lead',
@@ -176,15 +181,93 @@ describe('DKT-226 standalone lead recovery', () => {
     expect(snapshot(ITEM)).toEqual(before);
   });
 
-  it('rejects an epic, an epic child and a standalone item with no lead without mutation', async () => {
-    for (const id of ['RCP-1', 'RCP-16']) {
-      const before = snapshot(id);
-      expect((await release(KEY, {}, id)).status).toBe(400);
-      expect(snapshot(id)).toEqual(before);
-    }
+  it('rejects an epic and tickets with no lead without mutation', async () => {
+    const epicBefore = snapshot('RCP-1');
+    expect((await release(KEY, {}, 'RCP-1')).status).toBe(400);
+    expect(snapshot('RCP-1')).toEqual(epicBefore);
+    const childBefore = snapshot('RCP-16');
+    expect((await release(KEY, {}, 'RCP-16')).status).toBe(409);
+    expect(snapshot('RCP-16')).toEqual(childBefore);
     const before = snapshot(ITEM);
     expect((await release(KEY)).status).toBe(409);
     expect(snapshot(ITEM)).toEqual(before);
+  });
+
+  it.each(['heartbeat', 'finish_run', 'release_lead'])(
+    'lets a parked lead %s after its epic child becomes Done',
+    async (action) => {
+      const old = await claimHolder(true);
+      expectOk(await h.call('park_run', { run_id: old, reason: 'Awaiting delivery.' }, h.b));
+      sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ITEM);
+      expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(old)).toEqual({
+        state: 'parked',
+      });
+      const original = workflowEngine.evaluate;
+      vi.spyOn(workflowEngine, 'evaluate').mockImplementation((db, id, now, opts) => {
+        const state = original(db, id, now, opts);
+        return id === ITEM ? { ...state, phase: 'closed' } : state;
+      });
+      const result =
+        action === 'heartbeat'
+          ? await h.call('heartbeat', { run_id: old, note: 'Closing after Done.' }, h.b)
+          : action === 'finish_run'
+            ? await h.call('finish_run', { run_id: old, result: 'finished', summary: 'Done.' }, h.b)
+            : await h.call('release_lead', { id: ITEM, run_id: old, reason: 'Done.' }, h.b);
+      expectOk(result);
+      expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ITEM)).toEqual({
+        status: 'done',
+      });
+    },
+  );
+
+  it('keeps the epic phase gate for other writes on a parked Done child', async () => {
+    const old = await claimHolder(true);
+    expectOk(await h.call('park_run', { run_id: old, reason: 'Awaiting delivery.' }, h.b));
+    sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ITEM);
+    const original = workflowEngine.evaluate;
+    vi.spyOn(workflowEngine, 'evaluate').mockImplementation((db, id, now, opts) => {
+      const state = original(db, id, now, opts);
+      return id === ITEM ? { ...state, phase: 'closed' } : state;
+    });
+    expectToolError(
+      await h.call('add_note', { id: ITEM, run_id: old, text: 'Unrelated write.' }, h.b),
+      'epic_not_ready',
+    );
+    expectToolError(
+      await h.call('start_run', { id: ITEM, parent_run_id: old, agent_label: 'new-worker' }, h.a),
+      'epic_not_ready',
+    );
+    expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(old)).toEqual({
+      state: 'parked',
+    });
+  });
+
+  it('releases a stale Done epic child with host proof and keeps live and dirty refusals', async () => {
+    const old = await claimHolder(true);
+    sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ITEM);
+    cleanHostFacts();
+    let response = await release(KEY);
+    expect(response.status).toBe(409);
+    expect(
+      ((await response.json()) as { error: { details: { failed: string[] } } }).error.details
+        .failed,
+    ).toContain('live_holder');
+    expectOk(await h.call('park_run', { run_id: old, reason: 'Stale.' }, h.b));
+    h.server.clock.advance(121 * 60_000);
+    cleanHostFacts(1, 0);
+    response = await release(KEY);
+    expect(response.status).toBe(409);
+    expect(
+      ((await response.json()) as { error: { details: { failed: string[] } } }).error.details
+        .failed,
+    ).toContain('dirty_worktree');
+    cleanHostFacts();
+    response = await release(KEY);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ id: ITEM, released_run_id: old });
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(ITEM)).toEqual({
+      status: 'done',
+    });
   });
 
   it('preserves the DKT-158 silence, worktree, Review and packet refusals', async () => {

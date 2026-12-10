@@ -1,4 +1,4 @@
-/** Host-only recovery for a stale standalone lead; never an owner-route release. */
+/** Host-only recovery for a stale ticket lead; never an owner-route release. */
 import { z } from 'zod';
 import type { Context } from 'hono';
 import type { Runtime } from '../runtime.js';
