@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -67,6 +68,12 @@ function config(path: string, url = 'http://127.0.0.1:7431') {
 
 const jsonFile = (path: string) => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
 
+function managedFiles(manage: string, name: 'AppFiles' | 'LibFiles') {
+  const list = manage.match(new RegExp(`\\$script:${name} = @\\(([\\s\\S]*?)\\)`))?.[1];
+  if (!list) throw new Error(`missing ${name} list in manage.ps1`);
+  return [...list.matchAll(/'([^']+)'/g)].map((match) => match[1]).sort();
+}
+
 function powershell(action: string, env: Record<string, string>, expect = 'Installed') {
   const executable = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
   const args = [
@@ -115,6 +122,35 @@ function linux(action: string, env: Record<string, string>, args: string[]) {
 }
 
 describe('updater installation with fake service commands', { timeout: TEST_LIMIT_MS }, () => {
+  it('Windows installer copies every library module and direct app dependency', () => {
+    const manage = readFileSync(join(tool, 'manage.ps1'), 'utf8');
+    const appFiles = managedFiles(manage, 'AppFiles');
+    const libFiles = managedFiles(manage, 'LibFiles');
+    expect(libFiles).toEqual(
+      readdirSync(join(tool, 'lib'))
+        .filter((name) => name.endsWith('.mjs'))
+        .sort(),
+    );
+    expect(appFiles).toEqual(
+      expect.arrayContaining(['docket-deploy.mjs', 'launch.ps1', 'manage.ps1']),
+    );
+
+    const program = readFileSync(join(tool, 'docket-deploy.mjs'), 'utf8');
+    const imports = [...program.matchAll(/(?:from\s+|import\()['"]\.\/([^'"]+)['"]/g)].map(
+      (match) => match[1],
+    );
+    for (const imported of imports) {
+      if (imported.startsWith('lib/')) expect(libFiles).toContain(imported.slice(4));
+      else expect(appFiles).toContain(imported);
+    }
+    const launch = readFileSync(join(tool, 'launch.ps1'), 'utf8');
+    const launchImports = [...launch.matchAll(/Join-Path\s+\$PSScriptRoot\s+'([^']+)'/g)].map(
+      (match) => match[1],
+    );
+    expect(launchImports).toContain('docket-deploy.mjs');
+    for (const imported of launchImports) expect(appFiles).toContain(imported);
+  });
+
   it('Windows Verify flags a stale app file and Install refreshes it with identical settings', () =>
     isolated((dir) => {
       const source = join(dir, 'source config.json');
