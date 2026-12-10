@@ -3,6 +3,7 @@ import { expectOk, expectToolError, startHarness, type ContractHarness } from '.
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { computeFacts, pageTicketFacts } from '../../src/domain/workflow/facts.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
+import { scopeChangeSeq } from '../../src/domain/workflow/scope-currency.js';
 import { SCOPE_REASONS, SCOPE_TIE_BREAK } from '@docket/shared';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 
@@ -774,10 +775,16 @@ describe('DKT-261 mid-build scope', () => {
   it('withdraws the open scope question when its ticket leaves the epic', async () => {
     const id = await addedTicket();
     const question = await failScope(id);
+    const result = sql()
+      .prepare(
+        'SELECT note_event_seq FROM scope_results WHERE item_id = ? ORDER BY note_event_seq DESC LIMIT 1',
+      )
+      .get(id) as { note_event_seq: number };
     const version = (
       sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number }
     ).version;
     expectOk(await h.call('update_item', { id, expected_version: version, epic: null }));
+    expect(scopeChangeSeq(h.server.runtime.db, id, null)).toBeGreaterThan(result.note_event_seq);
     expect(
       sql().prepare('SELECT withdrawn_at FROM questions WHERE id = ?').get(question.id),
     ).toMatchObject({ withdrawn_at: expect.any(String) });
