@@ -429,7 +429,7 @@ export function invalidateOnDocumentChange(
   newVersion: string,
   fullPath?: string,
   reason?: string,
-): InverseOp | null {
+): { inverse: InverseOp; invalidated: boolean } | null {
   const row = w.db.sqlite
     .prepare(
       `SELECT id, documents_json, invalidated_at, decision_id FROM planning_approvals INDEXED BY planning_approvals_latest_approved_set WHERE epic_id = ? AND kind = 'set'
@@ -459,13 +459,19 @@ export function invalidateOnDocumentChange(
       const next = pins(row.documents_json).map((pin) =>
         pin.name === name ? { ...pin, document_version_id: newVersion } : pin,
       );
-      return w.update('planning_approvals', row.id, { documents_json: JSON.stringify(next) });
+      return {
+        inverse: w.update('planning_approvals', row.id, { documents_json: JSON.stringify(next) }),
+        invalidated: false,
+      };
     }
   }
-  return w.update('planning_approvals', row.id, {
-    invalidated_at: w.now,
-    invalidated_reason: reason ? `Design change: ${reason}` : `${name} changed to ${newVersion}`,
-  });
+  return {
+    inverse: w.update('planning_approvals', row.id, {
+      invalidated_at: w.now,
+      invalidated_reason: reason ? `Design change: ${reason}` : `${name} changed to ${newVersion}`,
+    }),
+    invalidated: true,
+  };
 }
 
 /** Submission is a write, so the facts turn from shaping to awaiting approval immediately. */
