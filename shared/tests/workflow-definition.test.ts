@@ -74,7 +74,7 @@ function matches(expr: FactExpr, facts: ReadonlySet<FactName>): boolean {
 
 describe('Docket default workflow definition', () => {
   it('invalidates known tokens when Bug regression routing changes', () => {
-    expect(DOCKET_DEFAULT.version).toBe(9);
+    expect(DOCKET_DEFAULT.version).toBe(10);
   });
 
   it('has plain-language blocker labels for every workflow fact', () => {
@@ -184,7 +184,9 @@ describe('Docket default workflow definition', () => {
     ): (string | null)[] =>
       rule === null || typeof rule === 'string'
         ? [rule]
-        : [...actions(rule.then), ...actions(rule.else)];
+        : 'if' in rule
+          ? [...actions(rule.then), ...actions(rule.else)]
+          : [rule.text];
     for (const step of [
       ...DOCKET_DEFAULT.epic,
       ...DOCKET_DEFAULT.ticket,

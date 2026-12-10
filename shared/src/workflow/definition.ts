@@ -1,6 +1,12 @@
 import type { Status } from '../enums.js';
 import type { FactExpr, FactName } from './facts.js';
-import type { EpicSubstatus, NextOwner, Phase, TicketSubstatus } from './state.js';
+import type {
+  EpicSubstatus,
+  NextOwner,
+  PendingWorkflowStep,
+  Phase,
+  TicketSubstatus,
+} from './state.js';
 
 /** Dynamic actors are resolved from the epic, blocking item or named park. */
 export type NextOwnerRule =
@@ -10,7 +16,10 @@ export type NextOwnerRule =
   | { from: 'epic' | 'blocker' | 'park' };
 
 export type NextActionRule =
-  string | null | { if: FactName; then: NextActionRule; else: NextActionRule };
+  | string
+  | null
+  | { text: string; pending_steps: Omit<PendingWorkflowStep, 'actor'>[] }
+  | { if: FactName; then: NextActionRule; else: NextActionRule };
 
 export interface StepDef<S extends string> {
   substatus: S;
@@ -70,7 +79,7 @@ const planningExited = any(
  */
 export const DOCKET_DEFAULT: WorkflowDefinition = {
   id: 'docket-default',
-  version: 9,
+  version: 10,
   switches: { review_env: 'docket-dev', promote_command: null, smoke_command: null },
   epic: [
     {
@@ -199,7 +208,21 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       next_action: {
         if: 'checkpoint_named',
         then: 'Check integrated journeys and send the release packet for {id}',
-        else: 'For {id}, pass check "Production smoke" with evidence like "commit 2b7dd6b2; deployed version 0.4.1-dev.626+g2b7dd6b" (use its merged SHA and deployed version); finish release checks and the engine closes it',
+        else: {
+          if: 'smoke_passed',
+          then: 'For {id}, finish the remaining release checks; the engine closes it',
+          else: {
+            text: 'For {id}, pass check "Production smoke" with evidence like "commit 2b7dd6b2; deployed version 0.4.1-dev.626+g2b7dd6b" (use its merged SHA and deployed version); finish release checks and the engine closes it',
+            pending_steps: [
+              {
+                kind: 'production_smoke',
+                label: 'Production smoke',
+                satisfied_by:
+                  'Pass a Production smoke check with evidence naming the merged commit and deployed version or image digest.',
+              },
+            ],
+          },
+        },
       },
     },
     {

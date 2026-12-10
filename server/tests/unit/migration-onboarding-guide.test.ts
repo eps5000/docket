@@ -21,7 +21,14 @@ import {
   openDb,
   type Db,
 } from '../../src/db/client.js';
-import { insertItem, insertProject, tempDir, type TempDir, without0010 } from '../helpers.js';
+import {
+  expectedMigrationCount,
+  insertItem,
+  insertProject,
+  tempDir,
+  type TempDir,
+  without0010,
+} from '../helpers.js';
 
 const ts = '2026-11-18T00:00:00.000Z';
 const SHA = 'a'.repeat(64);
@@ -126,7 +133,11 @@ describe('0007_onboarding_guide_key on a B29-era database (0000–0006, with dat
     tmp = tempDir('docket-migrate-');
     db = openDb(join(tmp.dir, 'docket.db'));
     migrate(drizzle(db.sqlite), { migrationsFolder: beforeB30(tmp.dir) });
-    expect(migrationStatus(db)).toEqual({ current: false, applied: 7, expected: 60 });
+    expect(migrationStatus(db)).toEqual({
+      current: false,
+      applied: 7,
+      expected: expectedMigrationCount(),
+    });
     expect(() => agentFile(db, 'af_x', 'guide:onboarding', 'bundled', null)).toThrow(
       /agent_files_key/,
     );
@@ -181,9 +192,13 @@ describe('0007_onboarding_guide_key on a B29-era database (0000–0006, with dat
 
   it('migrates to current, and migrating again is a no-op', () => {
     migrateDb(db);
-    expect(migrationStatus(db)).toEqual({ current: true, applied: 60, expected: 60 });
+    expect(migrationStatus(db)).toEqual({
+      current: true,
+      applied: expectedMigrationCount(),
+      expected: expectedMigrationCount(),
+    });
     migrateDb(db);
-    expect(migrationStatus(db).applied).toBe(60);
+    expect(migrationStatus(db).applied).toBe(expectedMigrationCount());
   });
 
   it('keeps every agent file, version and reference; foreign_key_check is clean', () => {

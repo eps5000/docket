@@ -38,9 +38,14 @@ function ownerFor(
   return dynamicOwner ?? (rule.from === 'epic' ? 'planner' : 'implementer');
 }
 
-function actionFor(rule: NextActionRule, facts: FactSet): string | null {
-  if (rule === null || typeof rule === 'string') return rule;
-  return actionFor(facts[rule.if] ? rule.then : rule.else, facts);
+function actionFor(
+  rule: NextActionRule,
+  facts: FactSet,
+): { text: string; pending_steps: { kind: string; label: string; satisfied_by: string }[] } | null {
+  if (rule === null) return null;
+  if (typeof rule === 'string') return { text: rule, pending_steps: [] };
+  if ('if' in rule) return actionFor(facts[rule.if] ? rule.then : rule.else, facts);
+  return rule;
 }
 
 export interface EvaluateOptions {
@@ -111,7 +116,7 @@ export function evaluateFacts(
   ];
   const action = actionFor(step.next_action, facts);
   const next_action =
-    action
+    action?.text
       ?.replaceAll('{id}', id)
       .replaceAll(
         '{blocking}',
@@ -133,6 +138,8 @@ export function evaluateFacts(
     substatus: step.substatus,
     next_owner,
     next_action,
+    pending_steps:
+      action?.pending_steps.map((pending) => ({ ...pending, actor: next_owner })) ?? [],
     blocking,
     flags: {
       owner_waits: opts.owner_waits ?? 0,

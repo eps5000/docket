@@ -2,7 +2,13 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { migrateDb, migrationsFolder, migrationStatus } from '../../src/db/client.js';
-import { createTestDb, insertItem, insertProject, type TestDb } from '../helpers.js';
+import {
+  expectedMigrationCount,
+  createTestDb,
+  insertItem,
+  insertProject,
+  type TestDb,
+} from '../helpers.js';
 
 let t: TestDb;
 beforeEach(() => {
@@ -32,9 +38,13 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
-    expect(migrationStatus(t.db)).toEqual({ current: true, applied: 60, expected: 60 });
+    expect(migrationStatus(t.db)).toEqual({
+      current: true,
+      applied: expectedMigrationCount(),
+      expected: expectedMigrationCount(),
+    });
     migrateDb(t.db);
-    expect(migrationStatus(t.db).applied).toBe(60);
+    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
   });
 
   it('creates every BUILD_SPEC §4 table', () => {

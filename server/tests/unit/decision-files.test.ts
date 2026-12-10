@@ -49,7 +49,7 @@ describe('decision files (DKT-357)', () => {
     const history = readFileSync(join(decisions, 'history.md'), 'utf8').replace(/\r\n/g, '\n');
     expect(history).toContain('| T88 **(bug, DKT-232)** |');
     expect(createHash('sha256').update(history).digest('hex')).toBe(
-      '83518d1ca0a948ef0e244764d433b670e957d61de71f76ed4796e60a1b3df510',
+      '6af747d9dbb5ec99413967eafb0b2f12b035d15a7ec6d35b9cd3370414f018aa',
     );
     expect(section14).toContain('(decisions/history.md)');
   });

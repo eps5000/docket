@@ -213,6 +213,8 @@ const INPUTS: Record<string, [string[], string[]]> = {
       'description_md',
       'outcome_md',
       'acceptance',
+      'owner_steps',
+      'owner_steps_reason',
       'priority',
       'epic',
       'labels',
