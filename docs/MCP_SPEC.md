@@ -262,7 +262,7 @@ RCP-14 Generate shopping list from week plan
 | `get_item` any item, summary | 300 |
 | `search_items` with 25 results | 1,000 |
 | `get_context` `RCP-14` medium | 3,000 |
-| `get_agent_files` `RCP`, listing (no `file`) | 720 (300 until decision 66: one line per file, and each skill reference is a file; measured in B83 at 595 tokens for 25 files, plus 20%) |
+| `get_agent_files` `RCP`, listing (no `file`) | 820 (DKT-229: measured 978 tokens over 40 files after two Docket-gated references; 120% limit 984; prior budget 780) |
 | `onboard_project` with the bundled guide (header line, kit line and guide) | 10,000 |
 | Any mutation result | 60 |
 | `apply_batch` with n operations (decision 34) | 30 + 25 × n |
