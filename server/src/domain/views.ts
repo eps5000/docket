@@ -45,7 +45,11 @@ import {
   DEFAULT_WORK_FILTER,
   API_COMPATIBILITY_VERSION,
   LEGACY_WORK_FILTERS,
+  WORK_CHECKS,
+  WORK_QUICK,
+  WORK_TYPES,
   needsYouCount,
+  normalizeWorkFilter,
   workFilterCounts,
   workFilterFromParams,
   workFilterPasses,
@@ -74,6 +78,7 @@ import {
   type WaitingOn,
   type OrcaAuditRecord,
   type WorkCheck,
+  type WorkFilter,
   type WorkItem,
   type WorkflowState,
   finishedPartlyText,
@@ -2403,6 +2408,7 @@ export function createViewsService(
     work(r, input): WorkResponse {
       const s = scoped(r, windows(), input.scope);
       if (
+        input.filter_target !== 'epics' &&
         input.first === '1' &&
         input.quick === 'active' &&
         !input.epic &&
@@ -2496,6 +2502,14 @@ export function createViewsService(
       // canceled items back. Without the new parameters, the old `filter` (default All) maps on.
       const filter =
         workFilterFromParams(input)?.filter ?? LEGACY_WORK_FILTERS[input.filter ?? 'all']!;
+      const targetEpics = input.filter_target === 'epics';
+      const defaultEpicFilter =
+        (!input.quick || input.quick === 'active') &&
+        !input.has &&
+        !input.show &&
+        !input.type &&
+        (!input.filter || input.filter === 'all');
+      const epicFilter = targetEpics && defaultEpicFilter ? DEFAULT_WORK_FILTER : filter;
       const withProblems = new Set<string>();
       for (const p of problemSet(r, input.scope, s).all) {
         // Decision 62: an acknowledged problem isn't open.
@@ -2526,8 +2540,15 @@ export function createViewsService(
         archived: i.archived,
         check: (k: WorkCheck) => checks[k](i),
       }));
-      const filter_counts = workFilterCounts(filter, facts);
-      const items = rows.filter((_, k) => workFilterPasses(filter, facts[k]!));
+      let filter_counts = workFilterCounts(filter, facts);
+      const boardFilter: WorkFilter = {
+        quick: 'active',
+        has: filter.has.includes('archived') ? ['archived'] : [],
+        show: filter.show.includes('canceled') ? ['done', 'canceled'] : ['done'],
+      };
+      const items = rows.filter((_, k) =>
+        workFilterPasses(targetEpics ? boardFilter : filter, facts[k]!),
+      );
 
       // Only Map renders edges and outside blockers. Board/List fetch the item page on demand.
       const mapLayout = input.layout === 'map';
@@ -2542,15 +2563,68 @@ export function createViewsService(
       // The Epics row renders release-phase epics separately from the ticket page.
       // Include their IDs in the same batched engine read so their cards can show
       // any pending step selected by the workflow definition.
-      const epicRows = [...s.items.values()]
+      const allEpicRows = [...s.items.values()]
         .filter(
-          (i) =>
-            i.type === 'Epic' &&
-            i.archived_at === null &&
-            i.status !== 'canceled' &&
-            (!onboarded || onboarded.has(i.id)),
+          (i) => i.type === 'Epic' && i.archived_at === null && (!onboarded || onboarded.has(i.id)),
         )
         .sort(byPriorityThenId);
+      const matchingEpics = (candidate: WorkFilter) => {
+        const permitted = new Set(
+          allEpicRows
+            .filter((epic) => candidate.show.length > 0 || isOpenStatus(epic.status))
+            .map((epic) => epic.id),
+        );
+        const matched = new Map<string, number>();
+        const loose: string[] = [];
+        rows.forEach((item, index) => {
+          if (!workFilterPasses(candidate, facts[index]!)) return;
+          if (!item.epic) loose.push(item.id);
+          else if (permitted.has(item.epic))
+            matched.set(item.epic, (matched.get(item.epic) ?? 0) + 1);
+        });
+        return { matched, loose };
+      };
+      const currentMatches = targetEpics && !defaultEpicFilter ? matchingEpics(epicFilter) : null;
+      const epicRows = allEpicRows.filter((epic) =>
+        targetEpics && !defaultEpicFilter
+          ? currentMatches!.matched.has(epic.id)
+          : epic.status !== 'canceled',
+      );
+      if (targetEpics) {
+        const count = (candidate: WorkFilter) => {
+          if (
+            candidate.quick === 'active' &&
+            candidate.has.length === 0 &&
+            candidate.show.length === 0 &&
+            !candidate.types?.length
+          )
+            return allEpicRows.filter((epic) => isOpenStatus(epic.status)).length;
+          const { matched, loose } = matchingEpics(candidate);
+          return matched.size + Number(loose.length > 0);
+        };
+        filter_counts = {
+          ...filter_counts,
+          quick: Object.fromEntries(
+            WORK_QUICK.map((quick) => [quick, count({ ...epicFilter, quick })]),
+          ) as typeof filter_counts.quick,
+          has: Object.fromEntries(
+            WORK_CHECKS.map((key) => [
+              key,
+              count(
+                epicFilter.has.includes(key)
+                  ? epicFilter
+                  : normalizeWorkFilter({ ...epicFilter, has: [...epicFilter.has, key] }),
+              ),
+            ]),
+          ) as typeof filter_counts.has,
+          types: Object.fromEntries(
+            WORK_TYPES.map((type) => [
+              type,
+              count(normalizeWorkFilter({ ...epicFilter, types: [type] })),
+            ]),
+          ) as NonNullable<typeof filter_counts.types>,
+        };
+      }
       const children = new Map<string, ItemRow[]>();
       const buildChildPresent = new Set<string>();
       for (const i of s.items.values()) {
@@ -2629,6 +2703,7 @@ export function createViewsService(
         for (const k of kids) by_status[k.status] = (by_status[k.status] ?? 0) + 1;
         return {
           ...e,
+          ...(currentMatches ? { matched: currentMatches.matched.get(e.id)! } : {}),
           workflow_state: workflowStates.get(e.id),
           children: {
             total: kids.length,
@@ -2648,6 +2723,14 @@ export function createViewsService(
         layout: input.layout,
         items: items.map((item) => ({ ...item, workflow_state: workflowStates.get(item.id) })),
         epics,
+        ...(currentMatches?.loose.length
+          ? {
+              loose_matched: {
+                count: currentMatches.loose.length,
+                ids: currentMatches.loose.slice(0, 3),
+              },
+            }
+          : {}),
         filter_counts,
         links,
         outside: outside.map((item) => ({

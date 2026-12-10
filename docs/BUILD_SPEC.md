@@ -1749,6 +1749,8 @@ Every `/api` route requires the owner session (§3), except its documented host-
 
 **Receipt writes:** heartbeats, run signals and delivery receipts ("notes delivered") change run or delivery state **without** appending events, through a separate receipt path (B4). Every other mutation goes through the event-appending write path.
 
+**Work epic filters (DKT-378).** `GET /api/work` accepts optional `filter_target=items|epics` (`items` by default). `items` keeps the existing response. With `epics`, the `items` array keeps every non-archived ticket in the selected scope, including done tickets; `show=canceled` includes canceled tickets and `has=archived` swaps to archived tickets. Quick filters, narrowing checks and type ticks select epic cards instead. Active without ticks keeps the existing epic list (including done epics) without `matched`, while its count is the number of open epics. Other filters return epics with at least one matching ticket, normally open epics; `show=done` or `show=canceled` allows a matching ticket's epic regardless of the epic's status. Each returned epic has `matched` (matching child-ticket count). Matching tickets without an epic appear in `loose_matched` with their count and first three IDs. Quick, check and type counts count matching epics, plus one when loose tickets match; show and archived counts retain ticket semantics. The board/list/map ticket set does not follow epic quick, check or type filters. The `first=1` preview remains an items-target behavior.
+
 | Method & path | Used by |
 |---|---|
 | `POST /agent/producer-replace` `{epic, producer}` | Host coordinator replaces a stale epic producer (§5.48). Requires `x-docket-host-capability`; 403 without it, 409 with holder and reasons when unsafe. |

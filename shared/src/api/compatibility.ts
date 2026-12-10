@@ -54,6 +54,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-373 adds a host GitHub deployment record and optional github_deployments bootstrap capability. Older collectors omit it; new collectors omit it for older servers. Existing route shapes retain their meaning, and definition 15 invalidates old workflow tokens.',
   },
+  {
+    version: 1,
+    digest: '7edcd7e4e661fe4fc59132beafb071458dc56ffd83dd6d735647fa2315ded280',
+    compatible_reason:
+      'DKT-378 adds an optional filter_target query and optional matched and loose_matched response fields. Without the new query, Work responses retain their prior meaning, so an older web client remains safe.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
