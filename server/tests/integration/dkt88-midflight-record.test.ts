@@ -207,6 +207,141 @@ describe('self-readied mid-flight tickets (FR-306, G3 test 8)', () => {
 });
 
 describe('mid-flight reasons (FR-401, feedback-loop tests 2-4)', () => {
+  it('moves a ticket from another epic into a running epic with its reason in one update_item call (DKT-356, GF-538)', () => {
+    const source = create('Epic', { status: 'ready' });
+    const ticket = create('Task', { epic: source });
+    const { epic: target } = startedEpic();
+
+    d.write(producer, (w, s) =>
+      s.items.update(w, {
+        id: ticket,
+        expected_version: version(ticket),
+        epic: target,
+        midflight_reason: 'defect',
+        midflight_note: 'The existing acceptance missed this defect.',
+      }),
+    );
+
+    expect(
+      d.row<{ epic_id: string; midflight_reason: string; midflight_note: string }>(
+        'SELECT epic_id, midflight_reason, midflight_note FROM items WHERE id = ?',
+        ticket,
+      ),
+    ).toEqual({
+      epic_id: target,
+      midflight_reason: 'defect',
+      midflight_note: 'The existing acceptance missed this defect.',
+    });
+    expect(entry(target, ticket)).toMatchObject({ reason: 'defect' });
+    expect(
+      d.row<{ n: number }>(
+        "SELECT count(*) AS n FROM events WHERE item_id = ? AND type = 'item.midflight_reason_set'",
+        ticket,
+      ).n,
+    ).toBe(1);
+  });
+
+  it('refuses a reason when the target epic is not mid-flight, without moving the ticket (DKT-356)', () => {
+    const source = create('Epic', { status: 'ready' });
+    const target = create('Epic', { status: 'ready' });
+    const ticket = create('Task', { epic: source });
+    const beforeVersion = version(ticket);
+
+    const error = refusal(() =>
+      d.write(producer, (w, s) =>
+        s.items.update(w, {
+          id: ticket,
+          expected_version: beforeVersion,
+          epic: target,
+          midflight_reason: 'defect',
+          midflight_note: 'The existing acceptance missed this defect.',
+        }),
+      ),
+    );
+    expect(error.code).toBe('validation');
+    expect(error.message).toContain(`epic ${target}`);
+    expect(
+      d.row<{ epic_id: string; midflight_reason: string | null; version: number }>(
+        'SELECT epic_id, midflight_reason, version FROM items WHERE id = ?',
+        ticket,
+      ),
+    ).toEqual({ epic_id: source, midflight_reason: null, version: beforeVersion });
+  });
+
+  it('refuses a reason with epic: null but permits a move to a running epic without a reason (DKT-356)', () => {
+    const source = create('Epic', { status: 'ready' });
+    const ticket = create('Task', { epic: source });
+    const { epic: target } = startedEpic();
+    const beforeVersion = version(ticket);
+
+    const error = refusal(() =>
+      d.write(producer, (w, s) =>
+        s.items.update(w, {
+          id: ticket,
+          expected_version: beforeVersion,
+          epic: null,
+          midflight_reason: 'defect',
+          midflight_note: 'The existing acceptance missed this defect.',
+        }),
+      ),
+    );
+    expect(error.code).toBe('validation');
+    expect(error.message).toContain('an epic');
+    expect(
+      d.row<{ epic_id: string; midflight_reason: string | null; version: number }>(
+        'SELECT epic_id, midflight_reason, version FROM items WHERE id = ?',
+        ticket,
+      ),
+    ).toEqual({ epic_id: source, midflight_reason: null, version: beforeVersion });
+
+    d.write(producer, (w, s) =>
+      s.items.update(w, { id: ticket, expected_version: beforeVersion, epic: target }),
+    );
+    expect(
+      d.row<{ epic_id: string; midflight_reason: string | null }>(
+        'SELECT epic_id, midflight_reason FROM items WHERE id = ?',
+        ticket,
+      ),
+    ).toEqual({ epic_id: target, midflight_reason: null });
+    expect(entry(target, ticket).reason).toBeUndefined();
+  });
+
+  it.each([
+    ['missing note', 'defect', undefined, 'midflight_note is required'],
+    ['uncited known gap', 'known_gap', 'We probably knew about this.', 'known_gap must cite'],
+    [
+      'unapproved new scope',
+      'new_scope',
+      'The work seemed needed.',
+      "new_scope needs the owner's decision",
+    ],
+  ])('keeps the epic move atomic when %s is refused (DKT-356)', (_case, reason, note, message) => {
+    const source = create('Epic', { status: 'ready' });
+    const ticket = create('Task', { epic: source });
+    const { epic: target } = startedEpic();
+    const beforeVersion = version(ticket);
+
+    const error = refusal(() =>
+      d.write(producer, (w, s) =>
+        s.items.update(w, {
+          id: ticket,
+          expected_version: beforeVersion,
+          epic: target,
+          midflight_reason: reason as never,
+          ...(note === undefined ? {} : { midflight_note: note }),
+        }),
+      ),
+    );
+    expect(error.code).toBe('validation');
+    expect(error.message).toContain(message);
+    expect(
+      d.row<{ epic_id: string; midflight_reason: string | null; version: number }>(
+        'SELECT epic_id, midflight_reason, version FROM items WHERE id = ?',
+        ticket,
+      ),
+    ).toEqual({ epic_id: source, midflight_reason: null, version: beforeVersion });
+  });
+
   it('update_item sets the reason and note with an event; get_context shows it', () => {
     const { epic } = startedEpic();
     const t = create('Task', { epic });
