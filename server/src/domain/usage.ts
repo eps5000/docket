@@ -468,6 +468,26 @@ function modelRows(rows: readonly SumRow[]): UsageModelRow[] {
 
 const EMPTY_BUCKET = (): UsageBucket => new Tally().bucket(0);
 
+/**
+ * DKT-367: the priced usage of these items' turns, the same pricing as the
+ * usage item rollup; `usd` is null when no turn has a price.
+ */
+export function pricedUsageOf(
+  db: Db,
+  itemIds: readonly string[],
+): { turns: number; usd: number | null; unpriced_tokens: number } {
+  const rows = db.sqlite
+    .prepare(
+      `SELECT model, ${TIER_SQL} AS tier, ${SUMS_SQL} FROM usage_turns
+       WHERE item_id IN (SELECT value FROM json_each(?)) GROUP BY model, tier`,
+    )
+    .all(JSON.stringify(itemIds)) as SumRow[];
+  const total = new Tally();
+  for (const row of rows) total.add(row);
+  const cost = total.cost();
+  return { turns: total.turns, usd: cost.usd, unpriced_tokens: cost.unpriced_tokens };
+}
+
 function lastTurnAt(db: Db): string | null {
   const row = db.sqlite.prepare('SELECT MAX(at) AS at FROM usage_turns').get() as {
     at: string | null;
