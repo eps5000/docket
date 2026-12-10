@@ -431,6 +431,8 @@ export const workQuery = input({
   scope: scopeSchema,
   epic: itemId.optional(),
   label: labelNameSchema.optional(),
+  /** DKT-378: filter epic tiles while the ticket views keep their full scope. */
+  filter_target: z.enum(['items', 'epics']).optional(),
   /**
    * The old single filter (before B43). Used only when none of `quick`, `has`
    * and `show` is given, mapped by `legacyWorkFilter`; with none of the four,
@@ -520,6 +522,8 @@ export const workResponse = jsonResponse({
     .optional(),
   /** Non-archived epics in scope (the Epics row; not shown on Timeline). */
   epics: z.array(epicCardSchema),
+  /** Matching tickets without an epic, for the Epics panel's one loose-ticket tile. */
+  loose_matched: z.object({ count: z.number().int(), ids: z.array(z.string()).max(3) }).optional(),
   /**
    * B43: the counts for the chips and the Filters menu, over the epic and
    * label scope (`workFilterCounts`): each chip and check counts what you'd

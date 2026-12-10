@@ -97,8 +97,9 @@ The `url` may be a non-default loopback address; a remote address requires HTTPS
 Install copies the source config into its owned directory and sets `stateDir` to
 an owned `state` subdirectory. Keep the source config private to the service
 account too. The updater writes its stop request and journal to the installed
-state directory. Repeating Install with identical settings changes nothing;
-changing settings stops the updater cooperatively and replaces the owned copy.
+state directory. Repeating Install with identical settings and matching app files
+changes nothing. On Windows, a changed app file is refreshed even if settings
+are identical; changing settings replaces the owned copy.
 
 **Windows, per-user Scheduled Task.** From a checkout, run in a normal (non-admin)
 PowerShell session:
@@ -117,8 +118,10 @@ $manage = '.\tools\docket-deploy\manage.ps1'
 Install copies the executable to `%LOCALAPPDATA%\docket-updater\app`, the config
 to `%LOCALAPPDATA%\docket-updater\config.json`, and registers
 `Docket Updater` at **this user's logon**, with a limited principal and five
-one-minute restart attempts on failure. Install proves registration without starting
-it; every other action proves its result. On Windows build 17763 or newer the
+one-minute restart attempts on failure. A first Install proves registration
+without starting the task; refreshing app files restarts it if it was running.
+Verify compares every installed app file with this checkout by SHA-256 and fails
+on a missing or changed file. On Windows build 17763 or newer the
 action uses `conhost.exe --headless powershell.exe ... launch.ps1`, preventing a
 Windows Terminal window from stealing focus. Older builds keep the hidden
 PowerShell action; a newer build without `conhost.exe` fails before stopping or

@@ -198,6 +198,9 @@ describe('the URL', () => {
 
   it('the API query accepts the lists and rejects unknown keys', () => {
     const base = { scope: 'all' };
+    expect(workQuery.parse({ ...base, filter_target: 'epics' }).filter_target).toBe('epics');
+    expect(workQuery.parse({ ...base, filter_target: 'items' }).filter_target).toBe('items');
+    expect(workQuery.safeParse({ ...base, filter_target: 'other' }).success).toBe(false);
     expect(workQuery.safeParse({ ...base, has: 'for_you,has_problem', show: 'done' }).success).toBe(
       true,
     );

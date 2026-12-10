@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -67,6 +68,12 @@ function config(path: string, url = 'http://127.0.0.1:7431') {
 
 const jsonFile = (path: string) => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
 
+function managedFiles(manage: string, name: 'AppFiles' | 'LibFiles') {
+  const list = manage.match(new RegExp(`\\$script:${name} = @\\(([\\s\\S]*?)\\)`))?.[1];
+  if (!list) throw new Error(`missing ${name} list in manage.ps1`);
+  return [...list.matchAll(/'([^']+)'/g)].map((match) => match[1]).sort();
+}
+
 function powershell(action: string, env: Record<string, string>, expect = 'Installed') {
   const executable = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
   const args = [
@@ -115,6 +122,101 @@ function linux(action: string, env: Record<string, string>, args: string[]) {
 }
 
 describe('updater installation with fake service commands', { timeout: TEST_LIMIT_MS }, () => {
+  it('Windows installer copies every library module and direct app dependency', () => {
+    const manage = readFileSync(join(tool, 'manage.ps1'), 'utf8');
+    const appFiles = managedFiles(manage, 'AppFiles');
+    const libFiles = managedFiles(manage, 'LibFiles');
+    expect(libFiles).toEqual(
+      readdirSync(join(tool, 'lib'))
+        .filter((name) => name.endsWith('.mjs'))
+        .sort(),
+    );
+    expect(appFiles).toEqual(
+      expect.arrayContaining(['docket-deploy.mjs', 'launch.ps1', 'manage.ps1']),
+    );
+
+    const program = readFileSync(join(tool, 'docket-deploy.mjs'), 'utf8');
+    const imports = [...program.matchAll(/(?:from\s+|import\()['"]\.\/([^'"]+)['"]/g)].map(
+      (match) => match[1]!,
+    );
+    for (const imported of imports) {
+      if (imported.startsWith('lib/')) expect(libFiles).toContain(imported.slice(4));
+      else expect(appFiles).toContain(imported);
+    }
+    const launch = readFileSync(join(tool, 'launch.ps1'), 'utf8');
+    const launchImports = [...launch.matchAll(/Join-Path\s+\$PSScriptRoot\s+'([^']+)'/g)].map(
+      (match) => match[1],
+    );
+    expect(launchImports).toContain('docket-deploy.mjs');
+    for (const imported of launchImports) expect(appFiles).toContain(imported);
+  });
+
+  it('Windows Verify flags a stale app file and Install refreshes it with identical settings', () =>
+    isolated((dir) => {
+      const source = join(dir, 'source config.json');
+      const app = join(dir, 'install with spaces');
+      const task = join(dir, 'fake-task.json');
+      const calls = join(dir, 'calls.txt');
+      config(source);
+      writeFileSync(calls, '');
+      const env = {
+        INSTALL_ROOT: app,
+        SOURCE_CONFIG: source,
+        FAKE_TASK_STATE: task,
+        FAKE_CALLS: calls,
+      };
+
+      expect(powershell('Install', env).code).toBe(0);
+      const installed = join(app, 'app', 'docket-deploy.mjs');
+      const sourceProgram = readFileSync(join(tool, 'docket-deploy.mjs'));
+      writeFileSync(installed, 'older docket-deploy engine\n');
+
+      const stale = powershell('Verify', env);
+      expect(stale.code).toBe(1);
+      expect(stale.output).toContain('app file mismatch');
+      const refreshed = powershell('Install', env);
+      expect(refreshed.code, refreshed.output).toBe(0);
+      expect(refreshed.output).not.toContain('no changes');
+      expect(readFileSync(installed)).toEqual(sourceProgram);
+      expect(powershell('Verify', env).code).toBe(0);
+    }));
+
+  it('Windows restarts a running updater after refreshing stale app files', () =>
+    isolated((dir) => {
+      const source = join(dir, 'source config.json');
+      const app = join(dir, 'install');
+      const task = join(dir, 'fake-task.json');
+      const calls = join(dir, 'calls.txt');
+      config(source);
+      writeFileSync(calls, '');
+      const env = {
+        INSTALL_ROOT: app,
+        SOURCE_CONFIG: source,
+        FAKE_TASK_STATE: task,
+        FAKE_CALLS: calls,
+        FAKE_UPDATER_LIVE: '1',
+      };
+      expect(powershell('Install', env).code).toBe(0);
+      const oldTask = jsonFile(task);
+      writeFileSync(task, JSON.stringify({ ...oldTask, state: 'Running' }));
+      const state = join(app, 'state', 'keep.json');
+      writeFileSync(state, '{}');
+      const installed = join(app, 'app', 'lib', 'gates.mjs');
+      writeFileSync(installed, 'old gates\n');
+
+      const result = powershell('Install', env);
+      expect(result.code, result.output).toBe(0);
+      expect(readFileSync(installed)).toEqual(readFileSync(join(tool, 'lib', 'gates.mjs')));
+      expect(jsonFile(task).state).toBe('Running');
+      expect(readFileSync(state, 'utf8')).toBe('{}');
+      expect(readFileSync(calls, 'utf8').trim().split(/\r?\n/)).toEqual([
+        'register',
+        'stop',
+        'start',
+      ]);
+      expect(powershell('Verify', env, 'Running').code).toBe(0);
+    }));
+
   it('Windows owns a copied config and state, updates changed settings, and retains only logs', () =>
     isolated((dir) => {
       const source = join(dir, 'source config.json');
