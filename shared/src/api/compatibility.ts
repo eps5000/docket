@@ -20,9 +20,9 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'fc209e54352f396cb6e577519d600b7575c7582068d11e9d0a9713d3663ccab6',
+    digest: '001a3beda47fe1e58a921bf9f62adbb6c06dad3a65b443fffde745be91163405',
     compatible_reason:
-      'DKT-365 adds an optional item estimate to the item read and optional estimate inputs on create_item and update_item. Existing requests and response fields retain their meaning; an old tab simply does not show the estimate.',
+      'DKT-365 adds an optional item estimate to the item read and optional estimate inputs on create_item and update_item. A new workflow fact, estimate_missing, can appear in workflow_state.blocking (definition 13). Existing requests and response fields retain their meaning; an old tab simply does not show the estimate.',
   },
 ];
 

@@ -79,7 +79,7 @@ const planningExited = any(
  */
 export const DOCKET_DEFAULT: WorkflowDefinition = {
   id: 'docket-default',
-  version: 12,
+  version: 13,
   switches: { review_env: 'merge', promote_command: null, smoke_command: null },
   epic: [
     {
@@ -436,6 +436,21 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       next_owner: 'implementer',
       blocking: { missing: ['pr_open'] },
       next_action: 'Build and verify {id}',
+    },
+    {
+      // DKT-365: Ready would follow, but the ticket has no estimate; it stays in Planning.
+      substatus: 'drafting',
+      status: 'planning',
+      phase: 'planning',
+      when: all(
+        'epic_build_open',
+        'known_gaps_cleared',
+        any(not('added_mid_flight'), all('scope_passed', 'readiness_current')),
+        'estimate_missing',
+      ),
+      next_owner: 'planner',
+      blocking: { present: ['estimate_missing'] },
+      next_action: 'Set the build, review and land estimate in hours on {id} with update_item',
     },
     {
       substatus: 'waiting_on_dependency',

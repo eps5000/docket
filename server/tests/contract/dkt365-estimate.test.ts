@@ -10,6 +10,7 @@ import { lastShapeChange } from '../../src/domain/readiness.js';
 import { planningStepsOf } from '../../src/domain/epic-planning.js';
 import { scopeChangeSeq } from '../../src/domain/workflow/scope-currency.js';
 import { applyTransitions } from '../../src/domain/workflow/transitions.js';
+import { evaluate } from '../../src/domain/workflow/engine.js';
 import { fixtureStatusWrite } from '../../src/domain/workflow/fixture-status-write.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
@@ -383,5 +384,31 @@ describe("DKT-365 an epic's Ready names its unestimated tickets", () => {
     ).toThrowError(missing([child]));
     expect(row(epic).status).toBe('planning');
     expect(row(child).status).toBe('planning');
+  });
+
+  it('names the missing estimate in workflow_state when a Ready epic holds an unestimated ticket', async () => {
+    const { epic, child } = await approvedEpic();
+    expectOk(await estimate(child, ESTIMATE));
+    ownerReady(child);
+    ownerReady(epic);
+    // A ticket of the started epic that loses its estimate before Ready (for example a retype).
+    fixtureStatusWrite(sql(), child, 'planning');
+    sql()
+      .prepare('UPDATE items SET estimate = NULL, estimate_baseline = NULL WHERE id = ?')
+      .run(child);
+    const config = { ...h.server.runtime.config, engineWrites: ['planning', 'build'] as const };
+    const now = () => h.server.runtime.clock().toISOString();
+    const held = evaluate(h.server.runtime.db, child, now(), { config });
+    expect(held).toMatchObject({
+      status: 'planning',
+      substatus: 'drafting',
+      next_owner: 'planner',
+      blocking: ['estimate_missing'],
+    });
+    expect(held.next_action).toContain('estimate in hours on ' + child);
+    const context = expectOk(await h.call('get_context', { id: child }));
+    expect(context.text).toContain('estimate in hours on ' + child);
+    expectOk(await estimate(child, ESTIMATE));
+    expect(evaluate(h.server.runtime.db, child, now(), { config }).status).toBe('ready');
   });
 });

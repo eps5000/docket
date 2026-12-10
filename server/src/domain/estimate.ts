@@ -70,6 +70,11 @@ export function estimateMissing(row: EstimateRow): boolean {
   return ESTIMATED_TYPES.has(row.type) && !!row.estimate_gate && hoursOf(row.estimate) === null;
 }
 
+/** The workflow fact: an Inbox or Planning ticket whose Ready the gate would refuse. */
+export function estimateBlocksReady(row: EstimateRow & { status: string }): boolean {
+  return (row.status === 'inbox' || row.status === 'planning') && estimateMissing(row);
+}
+
 function refusal(subject: string, ids: readonly string[]): ToolError {
   return new ToolError(
     'validation',
