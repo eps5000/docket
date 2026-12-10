@@ -7,7 +7,13 @@
  * "reported" (FR-003).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { CardActivity, CardGithub } from '@docket/shared';
+import {
+  DOCKET_DEFAULT,
+  type CardActivity,
+  type CardGithub,
+  type FactExpr,
+  type NextActionRule,
+} from '@docket/shared';
 import type { Actor } from '../../src/domain/write.js';
 import { activityFactsOf, cardActivityOf } from '../../src/domain/work-card-activity.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
@@ -260,6 +266,103 @@ describe('the state matrix on Work, Map and item detail', () => {
       expect.objectContaining({ kind: 'production_smoke' }),
     );
     expect(epic.workflow_state).toEqual(expected);
+  });
+
+  it('projects a release wait even when the stored Epic status disagrees with the engine', () => {
+    d.sql.prepare("UPDATE items SET status = 'ready' WHERE id = 'RCP-1'").run();
+    d.sql
+      .prepare(
+        "UPDATE items SET status = 'done' WHERE epic_id = 'RCP-1' AND type NOT IN ('Epic', 'Release')",
+      )
+      .run();
+    const epic = d.services.views
+      .work(d.read(), { scope: 'all', layout: 'board' } as never)
+      .epics.find((e) => e.id === 'RCP-1')!;
+    const expected = evaluate(d.server.runtime.db, 'RCP-1', d.clock.now().toISOString(), {
+      config: d.server.runtime.config,
+    });
+    expect(expected.pending_steps).toContainEqual(
+      expect.objectContaining({ kind: 'production_smoke' }),
+    );
+    expect(epic.workflow_state).toEqual(expected);
+  });
+
+  it('projects the engine state when the only non-archived build children are canceled', () => {
+    d.sql
+      .prepare(
+        "UPDATE items SET status = 'canceled' WHERE epic_id = 'RCP-1' AND type NOT IN ('Epic', 'Release')",
+      )
+      .run();
+    const epic = d.services.views
+      .work(d.read(), { scope: 'all', layout: 'board' } as never)
+      .epics.find((e) => e.id === 'RCP-1')!;
+    const expected = evaluate(d.server.runtime.db, 'RCP-1', d.clock.now().toISOString(), {
+      config: d.server.runtime.config,
+    });
+    expect(expected.pending_steps).toContainEqual(
+      expect.objectContaining({ kind: 'production_smoke' }),
+    );
+    expect(epic.workflow_state).toEqual(expected);
+  });
+
+  it('clears the Work Epic pending step after evidenced Production smoke', () => {
+    d.sql
+      .prepare(
+        "UPDATE items SET status = 'done' WHERE epic_id = 'RCP-1' AND type NOT IN ('Epic', 'Release')",
+      )
+      .run();
+    const ticket = d.sql
+      .prepare(
+        "SELECT id FROM items WHERE epic_id = 'RCP-1' AND type NOT IN ('Epic', 'Release') LIMIT 1",
+      )
+      .get() as { id: string };
+    const at = d.clock.now().toISOString();
+    const head = 'a'.repeat(40);
+    d.sql
+      .prepare(
+        "INSERT INTO github_prs (id, repo, number, title, head_branch, state, head_sha, merged_sha, ci, opened_at, remote_updated_at, merged_at, created_at, updated_at) VALUES ('test/work-smoke#1', 'test/work-smoke', 1, 'Build', 'build', 'merged', ?, ?, 'passed', ?, ?, ?, ?, ?)",
+      )
+      .run(head, 'b'.repeat(40), at, at, at, at, at);
+    d.sql
+      .prepare(
+        "INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at) VALUES ('test/work-smoke#1|ticket', 'test/work-smoke#1', ?, 'primary', ?, ?)",
+      )
+      .run(ticket.id, at, at);
+    d.sql
+      .prepare(
+        "INSERT INTO agent_checks (id, item_id, position, text, state, evidence, added_by, created_at, updated_at) VALUES ('test/work-smoke-check', 'RCP-1', 0, 'Production smoke on the deployed release', 'pass', ?, 'test', ?, ?)",
+      )
+      .run(`Commit ${head}; deployed version 0.4.1-dev.626; smoke passed`, at, at);
+    const epic = d.services.views
+      .work(d.read(), { scope: 'all', layout: 'board' } as never)
+      .epics.find((e) => e.id === 'RCP-1')!;
+    const expected = evaluate(d.server.runtime.db, 'RCP-1', d.clock.now().toISOString(), {
+      config: d.server.runtime.config,
+    });
+    expect(expected.pending_steps).toEqual([]);
+    expect(epic.workflow_state).toEqual(expected);
+  });
+
+  it('every default Epic action with pending steps requires the batched release boundary fact', () => {
+    const hasPending = (action: NextActionRule): boolean =>
+      action !== null &&
+      typeof action !== 'string' &&
+      ('if' in action
+        ? hasPending(action.then) || hasPending(action.else)
+        : action.pending_steps.length > 0);
+    const guarantees = (expr: FactExpr): boolean =>
+      typeof expr === 'string'
+        ? expr === 'all_build_tickets_done'
+        : 'all' in expr
+          ? expr.all.some(guarantees)
+          : 'any' in expr
+            ? expr.any.every(guarantees)
+            : false;
+    const pendingSteps = DOCKET_DEFAULT.epic.filter((step) => hasPending(step.next_action));
+    expect(pendingSteps.length).toBeGreaterThan(0);
+    expect(pendingSteps.map((step) => [step.substatus, guarantees(step.when)])).toEqual(
+      pendingSteps.map((step) => [step.substatus, true]),
+    );
   });
 
   it('an epic with no lead of its own has no reading; its tickets speak for it (LOW 5)', () => {
