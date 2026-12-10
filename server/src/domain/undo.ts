@@ -94,7 +94,7 @@ export function applyUndo(ctx: WriteContext, mutationId: string): { undone: stri
   if (events.some((e) => e.data && 'undo_of' in (JSON.parse(e.data) as object))) {
     throw new ToolError('validation', "An undo can't be undone. Make the change again instead.");
   }
-  // DKT-331: the owner Bug Done mutation can undo its item status while the
+  // DKT-331/DKT-360: an owner item-page Done mutation can undo its item status while the
   // ended run, lease and regression override remain in history. Those audit
   // events deliberately have no inverse; every other event still needs one.
   const ownerDoneStatus = events.find((e) => {
@@ -103,10 +103,15 @@ export function applyUndo(ctx: WriteContext, mutationId: string): { undone: stri
       ? (JSON.parse(e.data) as {
           status?: { new?: string };
           owner_bug_done_undo?: boolean;
+          owner_epic_done_undo?: boolean;
           engine?: boolean;
         })
       : {};
-    return data.status?.new === 'done' && data.owner_bug_done_undo === true && !data.engine;
+    return (
+      data.status?.new === 'done' &&
+      (data.owner_bug_done_undo === true || data.owner_epic_done_undo === true) &&
+      !data.engine
+    );
   });
   const auditOnly = (e: StoredEvent) => {
     if (!ownerDoneStatus || e.item_id !== ownerDoneStatus.item_id || e.actor_kind !== 'owner')
