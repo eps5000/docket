@@ -265,7 +265,15 @@ const INPUTS: Record<string, [string[], string[]]> = {
   ],
   start_run: [
     ['id', 'parent_run_id'],
-    ['agent_label', 'workspace', 'orchestrator', 'brief', 'brief_document_version_id', 'external'],
+    [
+      'agent_label',
+      'triage',
+      'workspace',
+      'orchestrator',
+      'brief',
+      'brief_document_version_id',
+      'external',
+    ],
   ],
   recover_run_session: [
     ['target_run_id', 'previous_session_id', 'role'],

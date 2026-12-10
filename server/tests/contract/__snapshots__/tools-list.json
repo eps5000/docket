@@ -1997,7 +1997,7 @@
   },
   {
     "name": "start_run",
-    "description": "Start a child run under your lead run for a subagent with its own Docket connection; it passes the child run_id. Without a connection, use log_subagent.",
+    "description": "Start child run under a lead. For stale lead with unknown worktree, triage:true permits only clean pushed report. Details: docket-worker.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2010,6 +2010,9 @@
         "agent_label": {
           "type": "string",
           "maxLength": 40
+        },
+        "triage": {
+          "type": "boolean"
         },
         "workspace": {
           "type": "object",
