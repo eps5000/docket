@@ -71,6 +71,7 @@ describe('the service stubs', () => {
         'documents',
         'drift',
         'epicPlanning',
+        'estimateTrends',
         'evidence',
         'forecast',
         'humanReview',
@@ -289,6 +290,7 @@ describe('the service stubs', () => {
     ],
     // US8 (B16, T136).
     forecast: ['timeline', 'burndown', 'forecast'],
+    estimateTrends: ['get'],
     // US9 (B17, T140–T141).
     jiraImport: ['dryRun', 'get', 'commit', 'cancel'],
     // US13 (B23, T153, T157): agent files and Workflow notes.

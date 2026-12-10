@@ -38,7 +38,7 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'ed089ad7a6184ae65e9cd3a285156c4cf6030d1ddee0b9caa79a8f79802ca793',
+    digest: '45a8a10dfb4684b1d5cbc86ff034d21aebceb5b99cf0593de13684571c722bd1',
     compatible_reason:
       'DKT-370 adds a read-only estimates trends route. Existing routes and response fields retain their meaning; an old tab does not request the new report.',
   },

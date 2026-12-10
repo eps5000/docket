@@ -87,6 +87,19 @@ describe('DKT-370 trends on six full UTC weeks', () => {
     expect(rows.projects.find((r) => r.project === 'all')?.tickets).toBe(60);
   });
 
+  it('uses nearest-rank percentiles and half-open Monday boundaries', () => {
+    const tickets = [1, 2, 3, 4, 9].map((hours, n) => ticket('DKT', 5, n, hours));
+    tickets[0]!.done_at = iso(5, 0); // Monday 00:00 belongs to this week.
+    const atEnd = ticket('DKT', 6, 0, 100);
+    atEnd.done_at = iso(6, 0); // End is exclusive.
+    const rows = summarizeTrends([...tickets, atEnd], { start: iso(5, 0), end: iso(6, 0) }, NOW);
+    const week = rows.weeks.find((r) => r.project === 'DKT')!;
+    expect(week.week).toBe(iso(5, 0));
+    expect(week.tickets).toBe(5);
+    expect(week.measures.land).toMatchObject({ p50: 2, p90: 8, count: 5 });
+    expect(rows.ticket_rows.map((r) => r.id)).not.toContain(atEnd.id);
+  });
+
   it('computes epic build span and planned versus mid-flight counts from the record', () => {
     const tickets = [ticket('DKT', 4, 0, 2), ticket('DKT', 5, 0, 2)];
     tickets[1]!.joined_at = iso(5, 0);
@@ -103,6 +116,22 @@ describe('DKT-370 trends on six full UTC weeks', () => {
     });
     expect(rows.epics[0]?.build_hours).toBe(172);
     expect(rows.epics[0]?.actual_total_hours).not.toBeNull();
+  });
+
+  it('omits split and archived tickets from the epic join count', () => {
+    const tickets = [0, 1, 2, 3].map((n) => ticket('DKT', 5, n, 2));
+    for (const t of tickets) t.joined_at = iso(5, 1);
+    tickets[2]!.split_from = 'DKT-ORIGIN';
+    tickets[3]!.archived_at = iso(5, 2);
+    const rows = summarizeTrends(tickets, { start: iso(5, 0), end: NOW }, NOW, [
+      { id: 'DKT-EPIC', project: 'DKT', title: 'Epic', started_at: iso(5, 0) },
+    ]);
+    expect(rows.epics[0]).toMatchObject({
+      tickets: 4,
+      planned_tickets: 0,
+      midflight_tickets: 2,
+      unknown_join_count: 0,
+    });
   });
 
   it('uses pooled ticket medians for each verdict and shows insufficient cohorts', () => {
@@ -127,6 +156,76 @@ describe('DKT-370 trends on six full UTC weeks', () => {
       source: 'partial',
       count: 29,
       excluded: [{ reason: 'no usage recorded', count: 1 }],
+    });
+  });
+
+  it('treats exactly 25 percent as a change, 24 percent as steady, and requires five usable tickets per period', () => {
+    const cohort = (recentCost: number) => {
+      const tickets = sixWeeks().filter((t) => t.project === 'DKT');
+      for (const t of tickets)
+        t.actuals.cost.usd = Number(t.id.split('-')[1]) < 4 ? 100 : recentCost;
+      return tickets;
+    };
+    const query = { start: iso(0, 0), end: NOW };
+    const atThreshold = summarizeTrends(cohort(125), query, NOW);
+    expect(atThreshold.verdicts[0]?.measures.cost_per_ticket).toMatchObject({
+      before: 100,
+      recent: 125,
+      change_fraction: 0.25,
+      verdict: 'slower',
+    });
+    expect(
+      summarizeTrends(cohort(124), query, NOW).verdicts[0]?.measures.cost_per_ticket.verdict,
+    ).toBe('steady');
+    expect(
+      summarizeTrends(cohort(75), query, NOW).verdicts[0]?.measures.cost_per_ticket.verdict,
+    ).toBe('faster');
+    expect(
+      summarizeTrends(cohort(76), query, NOW).verdicts[0]?.measures.cost_per_ticket.verdict,
+    ).toBe('steady');
+    const limited = cohort(125).filter(
+      (t) => (t.id.startsWith('DKT-0-') && t.id !== 'DKT-0-0') || t.id === 'DKT-4-0',
+    );
+    // Five closed in the before period and one in recent; the count is ticket-level.
+    limited.push(ticket('DKT', 1, 0, 2));
+    const result = summarizeTrends(limited, query, NOW).verdicts[0]!.measures.cost_per_ticket;
+    expect(result).toMatchObject({ before_count: 5, recent_count: 1, verdict: 'not_enough_data' });
+    expect(result.label).toBe('not enough data (1)');
+    const fiveEach = [
+      ...cohort(125)
+        .filter((t) => t.id.startsWith('DKT-0-'))
+        .slice(0, 5),
+      ...cohort(125)
+        .filter((t) => t.id.startsWith('DKT-4-'))
+        .slice(0, 5),
+    ];
+    expect(
+      summarizeTrends(fiveEach, query, NOW).verdicts[0]?.measures.cost_per_ticket.verdict,
+    ).toBe('slower');
+    fiveEach[9]!.actuals.cost.usd = null;
+    fiveEach[9]!.actuals.cost.reason = 'no usage recorded';
+    expect(
+      summarizeTrends(fiveEach, query, NOW).verdicts[0]?.measures.cost_per_ticket,
+    ).toMatchObject({ before_count: 5, recent_count: 4, verdict: 'not_enough_data' });
+  });
+
+  it('calls a 25 percent drop in on-estimate share slower', () => {
+    const tickets = [0, 1, 2, 3, 4].flatMap((n) => [
+      ticket('DKT', 0, n, 2),
+      ticket('DKT', 4, n, 2),
+    ]);
+    for (const t of tickets) {
+      const recent = t.id.startsWith('DKT-4-');
+      const n = Number(t.id.split('-')[2]);
+      t.actuals.phases.total.band = n < (recent ? 3 : 4) ? 'on' : 'over';
+    }
+    expect(
+      summarizeTrends(tickets, { start: iso(0, 0), end: NOW }, NOW).verdicts[0]?.measures
+        .estimate_accuracy,
+    ).toMatchObject({
+      before: 0.8,
+      recent: 0.6,
+      verdict: 'slower',
     });
   });
 

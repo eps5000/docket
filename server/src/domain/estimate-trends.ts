@@ -8,9 +8,12 @@ import {
   type TicketActuals,
   type TrendMeasures,
 } from '@docket/shared';
+import type { Db } from '../db/client.js';
 import type { ReadContext } from './contracts.js';
 import { hoursOf } from './estimate.js';
-import { ticketActuals } from './ticket-actuals.js';
+import { computeTicketActuals, type PrFact, type TicketFacts } from './ticket-actuals.js';
+import type { DeliveryEvent } from './delivery-metrics.js';
+import { pricedUsageByItem, usageSetting } from './usage.js';
 
 type Aggregate = EstimateTrendsResponse['projects'][number];
 type NumberMeasure = TrendMeasures['build'];
@@ -47,6 +50,8 @@ export interface TrendTicket {
   /** Null when the join is not recorded, never interpreted as planned. */
   joined_at: string | null;
   claim_at: string | null;
+  split_from?: string | null;
+  archived_at?: string | null;
   estimate: EstimateHours | null;
   actuals: TicketActuals;
 }
@@ -282,8 +287,17 @@ export function summarizeTrends(
   const start = ms(query.start),
     end = ms(query.end),
     currentWeek = ms(utcMonday(now));
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start)
-    throw new ToolError('validation', 'end must be after start');
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    end <= start ||
+    end > ms(now) ||
+    end - start > TREND_RULE.max_window_weeks * WEEK
+  )
+    throw new ToolError(
+      'validation',
+      'Choose a UTC window before now, longer than zero and at most 26 weeks.',
+    );
   const selectedProject = query.project && query.project !== 'all' ? query.project : null;
   const scope = selectedProject ? records.filter((t) => t.project === selectedProject) : records;
   const projects = selectedProject
@@ -349,10 +363,15 @@ export function summarizeTrends(
     const all = scope.filter((t) => t.epic_id === epicId);
     const epic = epicMap.get(epicId);
     const started = epic?.started_at ? ms(epic.started_at) : NaN;
-    const planned = chosen.filter(
+    // Match §5.45's mid-flight record: splits inherit their original place,
+    // and archived or canceled tickets are outside the planned/addition count.
+    const joined = chosen.filter(
+      (t) => !t.split_from && !t.archived_at && t.actuals.ended !== 'canceled',
+    );
+    const planned = joined.filter(
       (t) => t.joined_at && Number.isFinite(started) && ms(t.joined_at) <= started,
     ).length;
-    const midflight = chosen.filter(
+    const midflight = joined.filter(
       (t) => t.joined_at && Number.isFinite(started) && ms(t.joined_at) > started,
     ).length;
     const claims = all
@@ -389,8 +408,8 @@ export function summarizeTrends(
       build_reason: buildHours === null ? 'no complete claim-to-Done span' : null,
       planned_tickets: planned,
       midflight_tickets: midflight,
-      unknown_join_count: chosen.length - planned - midflight,
-      join_source: sourceOf(planned + midflight, chosen.length - planned - midflight),
+      unknown_join_count: joined.length - planned - midflight,
+      join_source: sourceOf(planned + midflight, joined.length - planned - midflight),
       estimate_total_hours: est.total,
       estimate_source: est.source,
       estimate_excluded: est.excluded,
@@ -424,37 +443,247 @@ export function summarizeTrends(
   };
 }
 
-/** Load closed Build tickets once; the DKT-367 engine remains authoritative for every phase. */
+type FactRow = Omit<TrendTicket, 'actuals' | 'estimate' | 'claim_at'> & {
+  estimate: string | null;
+  estimate_baseline: string | null;
+};
+const by = <T>(rows: T[], key: (row: T) => string): Map<string, T[]> => {
+  const out = new Map<string, T[]>();
+  for (const row of rows) {
+    const id = key(row);
+    const group = out.get(id) ?? [];
+    group.push(row);
+    out.set(id, group);
+  }
+  return out;
+};
+
+/** Batch-load the same sources as DKT-367's per-ticket loader, then run its pure engine. */
+function loadTrendTickets(db: Db, rows: FactRow[], now: string): TrendTicket[] {
+  if (!rows.length) return [];
+  const sql = db.sqlite,
+    ids = JSON.stringify(rows.map((r) => r.id));
+  const within = 'IN (SELECT value FROM json_each(?))';
+  const statuses = by(
+    sql
+      .prepare(
+        `SELECT item_id, at, json_extract(data, '$.status.new') AS status FROM events
+     WHERE item_id ${within} AND type = 'item.status_changed' ORDER BY seq`,
+      )
+      .all(ids) as { item_id: string; at: string; status: string | null }[],
+    (r) => r.item_id,
+  );
+  const leads = by(
+    sql
+      .prepare(
+        `SELECT item_id, id AS run_id, created_at AS at FROM runs
+     WHERE item_id ${within} AND is_lead = 1 ORDER BY created_at`,
+      )
+      .all(ids) as { item_id: string; run_id: string; at: string }[],
+    (r) => r.item_id,
+  );
+  const runEvents = by(
+    sql
+      .prepare(
+        `SELECT seq, item_id, at, type, data FROM events WHERE item_id ${within}
+     AND type IN ('run.parked', 'run.resumed', 'run.ended', 'run.activity_declared') ORDER BY seq`,
+      )
+      .all(ids) as DeliveryEvent[],
+    (r) => r.item_id,
+  );
+  type PrRow = {
+    item_id: string;
+    id: string;
+    opened_at: string;
+    merged_at: string | null;
+    state: string;
+    additions: number | null;
+    deletions: number | null;
+  };
+  const prs = by(
+    sql
+      .prepare(
+        `SELECT l.item_id, p.id, p.opened_at, p.merged_at, p.state, p.additions, p.deletions
+     FROM github_prs p JOIN github_pr_links l ON l.pr_id = p.id
+     WHERE l.item_id ${within} AND l.kind = 'primary'`,
+      )
+      .all(ids) as PrRow[],
+    (r) => r.item_id,
+  );
+  const prIds = [...new Set([...prs.values()].flat().map((r) => r.id))];
+  const queue = prIds.length
+    ? by(
+        sql
+          .prepare(
+            `SELECT pr_id, kind, at FROM github_pr_queue_events
+     WHERE pr_id ${within} ORDER BY at`,
+          )
+          .all(JSON.stringify(prIds)) as { pr_id: string; kind: 'entered' | 'left'; at: string }[],
+        (r) => r.pr_id,
+      )
+    : new Map<string, { pr_id: string; kind: 'entered' | 'left'; at: string }[]>();
+  const pushes = by(
+    sql
+      .prepare(
+        `SELECT item_id, json_extract(data, '$.sha') AS sha, at FROM events
+     WHERE item_id ${within} AND type = 'commit.reported'
+       AND json_extract(data, '$.pushed') = 1 ORDER BY seq`,
+      )
+      .all(ids) as { item_id: string; sha: string | null; at: string }[],
+    (r) => r.item_id,
+  );
+  const prLinks = new Map(
+    (
+      sql
+        .prepare(
+          `SELECT item_id, count(*) AS n FROM artifacts WHERE item_id ${within}
+     AND kind = 'pr' GROUP BY item_id`,
+        )
+        .all(ids) as { item_id: string; n: number }[]
+    ).map((r) => [r.item_id, r.n]),
+  );
+  const deploys = by(
+    sql
+      .prepare(
+        `SELECT item_id, created_at AS at, state FROM artifacts WHERE item_id ${within}
+     AND kind = 'deploy' ORDER BY created_at`,
+      )
+      .all(ids) as { item_id: string; at: string; state: string | null }[],
+    (r) => r.item_id,
+  );
+  const enabled = usageSetting(db).enabled;
+  const usage = enabled
+    ? pricedUsageByItem(
+        db,
+        rows.map((r) => r.id),
+      )
+    : new Map();
+  const source = sql.prepare("SELECT detail FROM sync_sources WHERE name = 'github'").get() as
+    { detail: string | null } | undefined;
+  let snapshots: Record<
+    string,
+    {
+      attempts?: { phase?: string; head_sha?: string; created_at?: string; observed_at?: string }[];
+    }
+  > = {};
+  try {
+    const detail = source?.detail
+      ? (JSON.parse(source.detail) as { delivery_ci_by_pr?: typeof snapshots })
+      : {};
+    snapshots = detail.delivery_ci_by_pr ?? {};
+  } catch {
+    /* A malformed optional fallback leaves rounds unknown, as in the single-ticket loader. */
+  }
+  return rows.map((row) => {
+    const itemPushes = (pushes.get(row.id) ?? []).filter(
+      (p): p is typeof p & { sha: string } => typeof p.sha === 'string',
+    );
+    const ciHeads = (prId: string): PrFact['ci_heads'] => {
+      if (itemPushes.length) return null;
+      const rawAttempts = snapshots[prId.toLowerCase()]?.attempts;
+      const attempts = Array.isArray(rawAttempts) ? rawAttempts : [];
+      const heads = attempts
+        .filter((a) => a.phase === 'pr_head' && typeof a.head_sha === 'string')
+        .map((a) => ({ sha: a.head_sha!, at: a.created_at ?? a.observed_at ?? '' }))
+        .filter((h) => Number.isFinite(ms(h.at)));
+      return heads.length ? heads : null;
+    };
+    const itemLeads = leads.get(row.id) ?? [];
+    const facts: TicketFacts = {
+      item_id: row.id,
+      status: 'done',
+      statuses: (statuses.get(row.id) ?? [])
+        .filter((s): s is typeof s & { status: string } => typeof s.status === 'string')
+        .map((s) => ({ at: s.at, status: s.status })),
+      leads: itemLeads.map((l) => ({ run_id: l.run_id, at: l.at })),
+      run_events: runEvents.get(row.id) ?? [],
+      prs: (prs.get(row.id) ?? []).map((p) => ({
+        opened_at: p.opened_at,
+        merged_at: p.state === 'merged' ? p.merged_at : null,
+        open: p.state === 'open',
+        additions: p.additions,
+        deletions: p.deletions,
+        queue: (queue.get(p.id) ?? []).map((q) => ({ kind: q.kind, at: q.at })),
+        ci_heads: ciHeads(p.id),
+      })),
+      pr_links: prLinks.get(row.id) ?? 0,
+      pushes: itemPushes.map((p) => ({ sha: p.sha, at: p.at })),
+      deploys: (deploys.get(row.id) ?? []).map((d) => ({ at: d.at, state: d.state })),
+      estimate: hoursOf(row.estimate_baseline) ?? hoursOf(row.estimate),
+      usage: enabled
+        ? { enabled, ...(usage.get(row.id) ?? { turns: 0, usd: null, unpriced_tokens: 0 }) }
+        : { enabled, turns: 0, usd: null, unpriced_tokens: 0 },
+    };
+    return {
+      ...row,
+      claim_at: itemLeads[0]?.at ?? null,
+      estimate: facts.estimate,
+      actuals: computeTicketActuals(facts, now),
+    };
+  });
+}
+
+/** Bound history reads to the window, verdict, baseline and selected epics. */
 export function createEstimateTrendsService() {
   return {
     get(read: ReadContext, query: RouteQuery<'estimateTrends.get'>): EstimateTrendsResponse {
+      const start = ms(query.start),
+        end = ms(query.end),
+        now = ms(read.now);
+      if (
+        !Number.isFinite(start) ||
+        !Number.isFinite(end) ||
+        end <= start ||
+        end > now ||
+        end - start > TREND_RULE.max_window_weeks * WEEK
+      )
+        throw new ToolError(
+          'validation',
+          'Choose a UTC window before now, longer than zero and at most 26 weeks.',
+        );
       const sql = read.db.sqlite;
+      const project = query.project && query.project !== 'all' ? query.project : null;
+      const selectedEpics = sql
+        .prepare(
+          `SELECT DISTINCT epic_id FROM items WHERE type IN ('Implementation', 'Bug')
+         AND status = 'done' AND closed_at >= ? AND closed_at < ?
+         AND epic_id IS NOT NULL AND (? IS NULL OR project_key = ?)`,
+        )
+        .all(query.start, query.end, project, project) as { epic_id: string }[];
+      const epicIds = selectedEpics.map((r) => r.epic_id);
+      const currentWeek = utcMonday(read.now);
+      const beforeStart = iso(
+        ms(currentWeek) - (TREND_RULE.recent_weeks + TREND_RULE.before_weeks) * WEEK,
+      );
       const rows = sql
         .prepare(
           `SELECT i.id, i.title, i.project_key AS project, i.epic_id, ep.title AS epic_title,
-           i.type, i.created_at, i.closed_at AS done_at,
+           i.type, i.created_at, i.closed_at AS done_at, i.split_from, i.archived_at,
            CASE WHEN s.last_join_epic_id = i.epic_id THEN s.last_join_at ELSE NULL END AS joined_at,
-           coalesce(i.estimate_baseline, i.estimate) AS estimate,
-           (SELECT min(r.created_at) FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1) AS claim_at
+           i.estimate, i.estimate_baseline
          FROM items i LEFT JOIN items ep ON ep.id = i.epic_id
            LEFT JOIN workflow_event_summary s ON s.item_id = i.id
          WHERE i.type IN ('Implementation', 'Bug') AND i.status = 'done'
            AND i.closed_at IS NOT NULL AND i.closed_at <= ?
-           AND (? IS NULL OR i.project_key = ?)`,
+           AND (? IS NULL OR i.project_key = ?)
+           AND ((i.closed_at >= ? AND i.closed_at < ?)
+             OR (i.closed_at >= ? AND i.closed_at < ?)
+             OR (i.project_key = 'DKT' AND i.closed_at >= ? AND i.closed_at < ?)
+             OR i.epic_id IN (SELECT value FROM json_each(?)))`,
         )
         .all(
           read.now,
-          query.project && query.project !== 'all' ? query.project : null,
-          query.project && query.project !== 'all' ? query.project : null,
-        ) as (Omit<TrendTicket, 'actuals' | 'estimate'> & { estimate: string | null })[];
-      const records: TrendTicket[] = rows.map((r) => ({
-        ...r,
-        estimate: hoursOf(r.estimate),
-        actuals: ticketActuals(read.db, r.id, read.now),
-      }));
-      const epicIds = [
-        ...new Set(records.map((r) => r.epic_id).filter((x): x is string => x !== null)),
-      ];
+          project,
+          project,
+          query.start,
+          query.end,
+          beforeStart,
+          currentWeek,
+          TREND_RULE.baseline_start,
+          TREND_RULE.baseline_end,
+          JSON.stringify(epicIds),
+        ) as FactRow[];
+      const records = loadTrendTickets(read.db, rows, read.now);
       const epicRows = epicIds.length
         ? (sql
             .prepare(

@@ -8,6 +8,7 @@ import { ticketActualsSchema } from './estimates.js';
 
 /** Full UTC weeks, relative change, and minimum usable tickets per comparison cohort. */
 export const TREND_RULE = {
+  max_window_weeks: 26,
   recent_weeks: 2,
   before_weeks: 4,
   change_fraction: 0.25,
