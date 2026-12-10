@@ -98,6 +98,16 @@ const repoName = z
   });
 const isoTime = z.iso.datetime({ offset: true });
 
+/** The collector reads at most this many timeline events per PR (DKT-366). */
+export const GITHUB_PR_QUEUE_EVENTS_MAX = 50;
+/** A merge-queue entry or exit: Mergify's `queued` label, or GitHub's native queue. */
+export const githubPrQueueEvent = z.strictObject({
+  kind: z.enum(['entered', 'left']),
+  at: isoTime,
+  source: z.enum(['mergify_label', 'github_queue']),
+});
+export type GithubPrQueueEvent = z.infer<typeof githubPrQueueEvent>;
+
 export const githubPrRecord = z.strictObject({
   key: z.string().max(300),
   kind: z.literal('pr'),
@@ -150,6 +160,14 @@ export const githubPrRecord = z.strictObject({
   /** The collector's observed target and repository default branch at this merge. */
   base_branch: z.string().max(255).optional(),
   default_branch: z.string().max(255).optional(),
+  /**
+   * DKT-366, sent together or not at all: changed lines and every merge-queue
+   * entry and exit. Older helpers omit them and the PR's queue facts read as
+   * unavailable; a record carrying only some of them is read the same way.
+   */
+  additions: z.number().int().min(0).optional(),
+  deletions: z.number().int().min(0).optional(),
+  queue_events: z.array(githubPrQueueEvent).max(GITHUB_PR_QUEUE_EVENTS_MAX).optional(),
 });
 export type GithubPrRecord = z.infer<typeof githubPrRecord>;
 

@@ -2318,6 +2318,7 @@ export function createViewsService(
           github_workflow_details: true,
           github_delivery_ci: true,
           github_decision_main_position: true,
+          github_queue_facts: true,
           usage_run_metadata: true,
         },
         server_time: r.now,

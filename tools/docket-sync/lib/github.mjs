@@ -5,7 +5,9 @@
  * can change without the PR's `updatedAt` moving), then what changed since the
  * last run, newest first, stopping at the watermark. Near the hourly limit it
  * stops and waits for the reset. PR bodies are read only to find ticket keys,
- * and are never sent to Docket, logged or stored.
+ * and are never sent to Docket, logged or stored. Queue events and changed
+ * lines (DKT-366) ride in the same PR query: no extra request, and the page
+ * still costs one rate-limit point (measured 2026-12-10).
  */
 import { GhError } from './gh.mjs';
 
@@ -40,11 +42,17 @@ export const GATE_LEAF_NAMES = {
 };
 const requiredLeafNames = new Set(Object.values(GATE_LEAF_NAMES));
 const requiredJob = (name) => requiredLeafNames.has(name) || /^e2e shard \d+ of \d+$/.test(name);
-// Revisit historical pages when the batch-title mapping rules change.
-const MAIN_BACKFILL_VERSION = 2;
+// Revisit historical pages when the batch-title mapping rules change or PRs
+// gain facts (3: DKT-366 queue events and changed lines for older PRs).
+export const MAIN_BACKFILL_VERSION = 3;
+/** Timeline events read per PR; more than this leaves the PR's queue facts unsent. */
+export const MAX_QUEUE_EVENTS = 50;
+/** Mergify's label while a PR waits in its merge queue. */
+const QUEUED_LABEL = 'queued';
 
 const FIELDS = `number title state isDraft headRefName headRefOid baseRefName author{login} mergedBy{login} createdAt updatedAt mergedAt mergeCommit{oid} body
-commits(last:1){nodes{commit{statusCheckRollup{state}}}}`;
+commits(last:1){nodes{commit{statusCheckRollup{state}}}}
+additions deletions timelineItems(first:${MAX_QUEUE_EVENTS},itemTypes:[LABELED_EVENT,UNLABELED_EVENT,ADDED_TO_MERGE_QUEUE_EVENT,REMOVED_FROM_MERGE_QUEUE_EVENT]){pageInfo{hasNextPage} nodes{__typename ...on LabeledEvent{createdAt label{name}} ...on UnlabeledEvent{createdAt label{name}} ...on AddedToMergeQueueEvent{createdAt} ...on RemovedFromMergeQueueEvent{createdAt}}}`;
 
 export const OPEN_QUERY = `query($owner:String!,$name:String!,$cursor:String){
 rateLimit{remaining resetAt}
@@ -92,6 +100,43 @@ export function ciOf(pr) {
 
 const STATES = { OPEN: 'open', CLOSED: 'closed', MERGED: 'merged' };
 
+const QUEUE_EVENT = {
+  LabeledEvent: { kind: 'entered', source: 'mergify_label' },
+  UnlabeledEvent: { kind: 'left', source: 'mergify_label' },
+  AddedToMergeQueueEvent: { kind: 'entered', source: 'github_queue' },
+  RemovedFromMergeQueueEvent: { kind: 'left', source: 'github_queue' },
+};
+
+/**
+ * DKT-366: changed lines and every merge-queue entry and exit, sent together
+ * or not at all. A truncated or malformed timeline leaves them unsent, so
+ * Docket reads the PR's queue facts as unavailable rather than wrong.
+ */
+export function queueFacts(pr) {
+  const timeline = pr.timelineItems;
+  if (
+    !Number.isSafeInteger(pr.additions) ||
+    pr.additions < 0 ||
+    !Number.isSafeInteger(pr.deletions) ||
+    pr.deletions < 0 ||
+    !Array.isArray(timeline?.nodes) ||
+    timeline.pageInfo?.hasNextPage !== false
+  )
+    return {};
+  const events = [];
+  for (const node of timeline.nodes) {
+    const event = QUEUE_EVENT[node?.__typename];
+    if (!event) continue;
+    if (event.source === 'mergify_label' && node.label?.name?.toLowerCase() !== QUEUED_LABEL)
+      continue;
+    const at = Date.parse(node.createdAt ?? '');
+    if (!Number.isFinite(at)) return {};
+    events.push({ kind: event.kind, at: new Date(at).toISOString(), source: event.source });
+  }
+  events.sort((a, b) => a.at.localeCompare(b.at));
+  return { additions: pr.additions, deletions: pr.deletions, queue_events: events };
+}
+
 /** One PR as Docket receives it. The body stays here. */
 export function toRecord(repo, pr, defaultBranch = null) {
   const merger = pr.mergedBy?.login;
@@ -122,6 +167,7 @@ export function toRecord(repo, pr, defaultBranch = null) {
       directMerge && /^[0-9a-f]{40}$/i.test(pr.mergeCommit?.oid ?? '')
         ? pr.mergeCommit.oid.toLowerCase()
         : null,
+    ...queueFacts(pr),
     ...(defaultBranch && pr.baseRefName
       ? {
           base_branch: String(pr.baseRefName).slice(0, 255),

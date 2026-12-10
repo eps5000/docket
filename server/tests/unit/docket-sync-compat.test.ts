@@ -124,6 +124,37 @@ describe('docket-sync against the 19403f9 contract', () => {
     expect(current).toMatchObject({ base_branch: 'main', default_branch: 'main' });
   });
 
+  it('withholds DKT-366 queue facts until the server advertises them', () => {
+    const record = {
+      ...pr(),
+      additions: 10,
+      deletions: 2,
+      queue_events: [{ kind: 'entered', at, source: 'mergify_label' }],
+    };
+    const none = {
+      githubCiFields: false,
+      githubDeliveryCi: false,
+      githubDecisionMain: false,
+      githubQueueFacts: false,
+    };
+    const old = forServer(record, 'github', none);
+    for (const field of ['additions', 'deletions', 'queue_events'])
+      expect(old).not.toHaveProperty(field);
+    expect(oldPr.safeParse(old).success).toBe(true);
+    // A server from before DKT-366 advertises the other three, not this one.
+    const beforeDkt366 = forServer(record, 'github', {
+      githubCiFields: true,
+      githubDeliveryCi: true,
+      githubDecisionMain: true,
+      githubQueueFacts: false,
+    });
+    expect(beforeDkt366).not.toHaveProperty('queue_events');
+    expect(githubPrRecord.safeParse(beforeDkt366).success).toBe(true);
+    const current = forServer(record, 'github', { ...none, githubQueueFacts: true });
+    expect(current).toMatchObject({ additions: 10, deletions: 2, queue_events: [{ at }] });
+    expect(githubPrRecord.safeParse(current).success).toBe(true);
+  });
+
   it('requires a positive capability signal before sending newer PR fields', async () => {
     let version = '0.2.1-dev.28+g19403f9'; // Observed installed 19403f9 image.
     let advertised: Record<string, boolean> | null = null;
@@ -216,6 +247,7 @@ describe('docket-sync against the 19403f9 contract', () => {
       githubCiFields: false,
       githubDeliveryCi: false,
       githubDecisionMain: false,
+      githubQueueFacts: false,
       reason: 'capability_read_failed',
     });
     const unknown = createDocket({
@@ -227,6 +259,7 @@ describe('docket-sync against the 19403f9 contract', () => {
       githubCiFields: false,
       githubDeliveryCi: false,
       githubDecisionMain: false,
+      githubQueueFacts: false,
       reason: 'server_capability_absent',
     });
   });
