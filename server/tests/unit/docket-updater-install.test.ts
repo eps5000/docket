@@ -145,6 +145,42 @@ describe('updater installation with fake service commands', { timeout: TEST_LIMI
       expect(powershell('Verify', env).code).toBe(0);
     }));
 
+  it('Windows restarts a running updater after refreshing stale app files', () =>
+    isolated((dir) => {
+      const source = join(dir, 'source config.json');
+      const app = join(dir, 'install');
+      const task = join(dir, 'fake-task.json');
+      const calls = join(dir, 'calls.txt');
+      config(source);
+      writeFileSync(calls, '');
+      const env = {
+        INSTALL_ROOT: app,
+        SOURCE_CONFIG: source,
+        FAKE_TASK_STATE: task,
+        FAKE_CALLS: calls,
+        FAKE_UPDATER_LIVE: '1',
+      };
+      expect(powershell('Install', env).code).toBe(0);
+      const oldTask = jsonFile(task);
+      writeFileSync(task, JSON.stringify({ ...oldTask, state: 'Running' }));
+      const state = join(app, 'state', 'keep.json');
+      writeFileSync(state, '{}');
+      const installed = join(app, 'app', 'lib', 'gates.mjs');
+      writeFileSync(installed, 'old gates\n');
+
+      const result = powershell('Install', env);
+      expect(result.code, result.output).toBe(0);
+      expect(readFileSync(installed)).toEqual(readFileSync(join(tool, 'lib', 'gates.mjs')));
+      expect(jsonFile(task).state).toBe('Running');
+      expect(readFileSync(state, 'utf8')).toBe('{}');
+      expect(readFileSync(calls, 'utf8').trim().split(/\r?\n/)).toEqual([
+        'register',
+        'stop',
+        'start',
+      ]);
+      expect(powershell('Verify', env, 'Running').code).toBe(0);
+    }));
+
   it('Windows owns a copied config and state, updates changed settings, and retains only logs', () =>
     isolated((dir) => {
       const source = join(dir, 'source config.json');

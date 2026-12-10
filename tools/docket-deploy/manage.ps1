@@ -80,6 +80,48 @@ function OnlyLogsRemain($Paths) {
   }
   return $true
 }
+function FileHash([string]$Path) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { return [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($Path))).Replace('-', '') }
+  finally { $sha.Dispose() }
+}
+function AssertSourceAppFiles {
+  $sources = @($script:AppFiles | ForEach-Object { Join-Path $PSScriptRoot $_ }) +
+    @($script:LibFiles | ForEach-Object { Join-Path $PSScriptRoot "lib/$_" })
+  foreach ($source in $sources) {
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Source app file missing: $source" }
+    if ((Get-Item -LiteralPath $source -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+      throw "Refusing source reparse point $source"
+    }
+  }
+}
+function AppFilesMatch($Paths) {
+  foreach ($name in $script:AppFiles) {
+    $source = Join-Path $PSScriptRoot $name
+    $installed = Join-Path $Paths.App $name
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $installed -PathType Leaf)) { return $false }
+    if ((Get-Item -LiteralPath $installed -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+      throw "Refusing reparse point $installed"
+    }
+    if ((FileHash $source) -ne (FileHash $installed)) { return $false }
+  }
+  foreach ($name in $script:LibFiles) {
+    $source = Join-Path $PSScriptRoot "lib/$name"
+    $installed = Join-Path $Paths.Lib $name
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $installed -PathType Leaf)) { return $false }
+    if ((Get-Item -LiteralPath $installed -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+      throw "Refusing reparse point $installed"
+    }
+    if ((FileHash $source) -ne (FileHash $installed)) { return $false }
+  }
+  return $true
+}
+function CopyAppFiles($Paths) {
+  foreach ($name in $script:AppFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $Paths.App -Force }
+  foreach ($name in $script:LibFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib/$name") -Destination $Paths.Lib -Force }
+}
 function Verify([string]$Want, $Paths, [string]$Name, [string]$NodePath) {
   $tasks = @(Assert-Ours $Paths $Name)
   $state = if ($tasks.Count) { [string]$tasks[0].State } else { 'absent' }
@@ -92,6 +134,9 @@ function Verify([string]$Want, $Paths, [string]$Name, [string]$NodePath) {
     'Removed' { $state -eq 'absent' -and -not $alive -and (OnlyLogsRemain $Paths) }
   }
   if (-not $good) { throw "Expected $Want; task is $state, updater alive=$alive." }
+  if ($Want -ne 'Removed' -and -not (AppFilesMatch $Paths)) {
+    throw 'Installed app file mismatch with this checkout.'
+  }
   Say "PROVEN: $Want; task $state; updater alive=$alive."
 }
 function Stop($Paths, [string]$Name, [string]$NodePath) {
@@ -111,11 +156,13 @@ function Stop($Paths, [string]$Name, [string]$NodePath) {
   throw 'Updater did not stop in 120 seconds; task and files were left in place.'
 }
 function NoLinks($Paths) {
-  foreach ($entry in @($Paths.Root, $Paths.App, $Paths.Lib, $Paths.State, $Paths.Marker)) {
-    if (Test-Path -LiteralPath $entry) {
-      if ((Get-Item -LiteralPath $entry -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        throw "Refusing reparse point $entry"
-      }
+  $entries = @($Paths.Root, $Paths.App, $Paths.Lib, $Paths.State, $Paths.Marker, $Paths.Config) +
+    @($script:AppFiles | ForEach-Object { Join-Path $Paths.App $_ }) +
+    @($script:LibFiles | ForEach-Object { Join-Path $Paths.Lib $_ })
+  foreach ($entry in $entries) {
+    $item = Get-Item -LiteralPath $entry -Force -ErrorAction SilentlyContinue
+    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "Refusing reparse point $entry"
     }
   }
 }
@@ -176,6 +223,7 @@ function Invoke-Manage {
           --build ([Environment]::OSVersion.Version.Build)
         if ($LASTEXITCODE -ne 0) { throw 'Cannot register a safe scheduled-task action.' }
         $taskSpec = $actionJson | ConvertFrom-Json
+        AssertSourceAppFiles
         $sha = [Security.Cryptography.SHA256]::Create()
         try { $hash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($configPath))).Replace('-', '') }
         finally { $sha.Dispose() }
@@ -191,7 +239,26 @@ function Invoke-Manage {
             if (-not (Test-Path -LiteralPath $paths.Config) -or -not (Test-Path -LiteralPath $paths.State)) {
               throw 'Owned installation is incomplete.'
             }
-            Say "PROVEN: $TaskName already installed with identical settings; no changes."
+            if (AppFilesMatch $paths) {
+              Say "PROVEN: $TaskName already installed with identical settings and app files; no changes."
+              return 0
+            }
+            NoLinks $paths
+            $wasRunning = [string]$tasks[0].State -eq 'Running'
+            Stop $paths $TaskName ([string]$owner.node)
+            CopyAppFiles $paths
+            if (-not (AppFilesMatch $paths)) { throw 'Installed app file mismatch after copy.' }
+            if ($wasRunning) {
+              Start-ScheduledTask -TaskName $TaskName -TaskPath '\'
+              for ($i = 0; $i -lt 30; $i++) {
+                try { Verify 'Running' $paths $TaskName $nodePath; return 0 } catch { Start-Sleep -Seconds 1 }
+              }
+              Verify 'Running' $paths $TaskName $nodePath
+            } elseif ([string]$tasks[0].State -eq 'Disabled') {
+              Verify 'Disabled' $paths $TaskName $nodePath
+            } else {
+              Verify 'Installed' $paths $TaskName $nodePath
+            }
             return 0
           }
           Stop $paths $TaskName ([string]$owner.node)
@@ -211,8 +278,7 @@ function Invoke-Manage {
         $cfg | ConvertTo-Json -Depth 25 | Set-Content -LiteralPath $paths.Config -Encoding UTF8
         & $nodePath (Join-Path $PSScriptRoot 'docket-deploy.mjs') config --config $paths.Config | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Installed host config is invalid.' }
-        foreach ($name in $script:AppFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $paths.App }
-        foreach ($name in $script:LibFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib/$name") -Destination $paths.Lib }
+        CopyAppFiles $paths
         @{ format = 1; root = $paths.Root; task = $TaskName; source = $configPath; hash = $hash; node = $nodePath } |
           ConvertTo-Json | Set-Content -LiteralPath $paths.Marker -Encoding UTF8
         $user = "$env:USERDOMAIN\$env:USERNAME"
