@@ -18,6 +18,7 @@
 import {
   API_ROUTES,
   API_COMPATIBILITY_VERSION,
+  estimateTrendsResponse,
   CSRF_COOKIE_NAME,
   CSRF_COOKIE_HINT_HEADER_NAME,
   CSRF_HEADER_NAME,
@@ -309,6 +310,14 @@ async function toError(id: RouteId, res: Response): Promise<ApiError> {
 /** The app's client: same origin, cookies from the document. */
 export const api = createApiClient();
 
+/** Shared by the Delivery report and Overview; validate the trend payload at the boundary. */
+export async function fetchEstimateTrends(
+  query: RouteQueryInput<'estimateTrends.get'>,
+  client: ApiClient = api,
+): Promise<RouteResult<'estimateTrends.get'>> {
+  return estimateTrendsResponse.parse(await client['estimateTrends.get']({ query }));
+}
+
 /** Revalidate a cached Work response without transferring its rows when no event changed. */
 const workEtags = new Map<string, string>();
 
@@ -394,6 +403,8 @@ export const queryKeys = {
     [ROOT, 'needsYou', 'overview', query] as const,
   delivery: (query: RouteQueryInput<'delivery.get'>) =>
     [ROOT, 'needsYou', 'delivery', query] as const,
+  estimateTrends: (query: RouteQueryInput<'estimateTrends.get'>) =>
+    [ROOT, 'needsYou', 'estimateTrends', query] as const,
   overviewItems: (query: RouteQueryInput<'overview.items'>) =>
     [ROOT, 'needsYou', 'overview-items', query] as const,
   /** Decision 48: in the needsYou family too, so it refreshes with Overview. */

@@ -39,6 +39,7 @@ import { createUpdaterService } from './updater.js';
 import { createEpicPlanningService } from './epic-planning.js';
 import { createUsageService } from './usage.js';
 import { createDeliveryService } from './delivery-metrics.js';
+import { createEstimateTrendsService } from './estimate-trends.js';
 import { createUndoService } from './undo.js';
 import { createRoadmapService } from './roadmap-write.js';
 import { createKnownService } from './workflow/known.js';
@@ -143,6 +144,7 @@ export function createServices(
     epicPlanning: createEpicPlanningService(full),
     usage: createUsageService(full),
     delivery: createDeliveryService(full),
+    estimateTrends: createEstimateTrendsService(),
     roadmap: createRoadmapService(full),
     undo: createUndoService(full),
   };

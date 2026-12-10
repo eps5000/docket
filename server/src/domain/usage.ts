@@ -488,6 +488,26 @@ export function pricedUsageOf(
   return { turns: total.turns, usd: cost.usd, unpriced_tokens: cost.unpriced_tokens };
 }
 
+/** The same pricing as `pricedUsageOf`, grouped for a bounded report cohort in one read. */
+export function pricedUsageByItem(
+  db: Db,
+  itemIds: readonly string[],
+): Map<string, { turns: number; usd: number | null; unpriced_tokens: number }> {
+  if (!itemIds.length) return new Map();
+  const rows = db.sqlite
+    .prepare(
+      `SELECT item_id AS "group", model, ${TIER_SQL} AS tier, ${SUMS_SQL} FROM usage_turns
+       WHERE item_id IN (SELECT value FROM json_each(?)) GROUP BY item_id, model, tier`,
+    )
+    .all(JSON.stringify(itemIds)) as (SumRow & { group: string })[];
+  return new Map(
+    [...tallyBy(rows)].map(([id, tally]) => {
+      const cost = tally.cost();
+      return [id, { turns: tally.turns, usd: cost.usd, unpriced_tokens: cost.unpriced_tokens }];
+    }),
+  );
+}
+
 function lastTurnAt(db: Db): string | null {
   const row = db.sqlite.prepare('SELECT MAX(at) AS at FROM usage_turns').get() as {
     at: string | null;

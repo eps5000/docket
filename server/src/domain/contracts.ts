@@ -141,6 +141,7 @@ import {
 import type { Config, SecretStore } from '../config.js';
 import type { UsageService } from './usage.js';
 import type { createDeliveryService } from './delivery-metrics.js';
+import type { createEstimateTrendsService } from './estimate-trends.js';
 import type { createKnownService } from './workflow/known.js';
 import type { Db } from '../db/client.js';
 import type { CallLog } from '../jobs/logs.js';
@@ -1370,6 +1371,7 @@ export interface Services {
   /** Decision 48 (B63): token use from the local agent logs (usage.ts). */
   usage: UsageService;
   delivery: ReturnType<typeof createDeliveryService>;
+  estimateTrends: ReturnType<typeof createEstimateTrendsService>;
   /** DKT-303: owner reorder and promote on the global roadmap (roadmap-write.ts). */
   roadmap: RoadmapService;
   undo: UndoService;

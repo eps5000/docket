@@ -40,6 +40,7 @@ import { timelineRoutes } from './timeline.js';
 import { updaterRoutes } from './updater.js';
 import { usageRoutes } from './usage.js';
 import { deliveryRoutes } from './delivery-metrics.js';
+import { estimateTrendsRoutes } from './estimate-trends.js';
 
 export const API_ROUTES = {
   ...sessionRoutes,
@@ -69,6 +70,7 @@ export const API_ROUTES = {
   ...sharedChangesRoutes,
   ...usageRoutes,
   ...deliveryRoutes,
+  ...estimateTrendsRoutes,
   ...updaterRoutes,
   ...undoRoutes,
   ...uploadRoutes,

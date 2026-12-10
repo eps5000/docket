@@ -36,6 +36,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-366 adds optional additions, deletions and queue_events to the host collector PR record and an optional github_queue_facts flag to bootstrap sync_capabilities. Older collectors omit the fields and the web ignores the flag; existing requests and response fields retain their meaning.',
   },
+  {
+    version: 1,
+    digest: '45a8a10dfb4684b1d5cbc86ff034d21aebceb5b99cf0593de13684571c722bd1',
+    compatible_reason:
+      'DKT-370 adds a read-only estimates trends route. Existing routes and response fields retain their meaning; an old tab does not request the new report.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
