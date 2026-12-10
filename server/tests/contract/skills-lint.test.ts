@@ -550,12 +550,30 @@ describe('skills lint (T148)', () => {
 
   // DKT-229: every skill is installed into other projects, including gated references.
   describe('release staging follows the project Workflow notes', () => {
-    it('keeps Docket staging names and commands out of shipped skills', () => {
+    it('keeps Docket-only staging and dispatch paths out of portable guidance', () => {
       for (const skill of skills) {
         for (const file of [skill, ...referenceFiles(skill)]) {
-          expect(file.text, file.path).not.toMatch(/docket-dev|docket-deploy stage/);
+          if (
+            'file' in file &&
+            referenceGates(file.text)?.read.includes('working in the Docket repo')
+          )
+            continue;
+          expect(file.text, file.path).not.toMatch(
+            /docket-dev|docket-deploy stage|tools\/docket-sync\/(?:managed-dispatch\.mjs|MANAGED-DISPATCH\.md)/,
+          );
         }
       }
+    });
+
+    it('keeps Docket commands discoverable behind explicit Docket-only gates', () => {
+      const release = readText(join(SKILLS_DIR, 'docket-producer/references/docket-release.md'));
+      const dispatch = readText(
+        join(SKILLS_DIR, 'docket-coordinator/references/docket-dispatch.md'),
+      );
+      expect(referenceGates(release)?.read).toContain('working in the Docket repo');
+      expect(release).toContain('docket-deploy stage --sha');
+      expect(referenceGates(dispatch)?.read).toContain('working in the Docket repo');
+      expect(dispatch).toContain('tools/docket-sync/managed-dispatch.mjs');
     });
 
     it('directs release and packet writers to the project staging environment', () => {

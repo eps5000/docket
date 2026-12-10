@@ -427,12 +427,22 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
             .get(item.project_key) as { content_md: string } | undefined)
         : undefined;
       const reviewEnv = release ? parseSwitches(workflow?.content_md ?? null).review_env : null;
-      const requiredName = reviewEnv?.source === 'notes' ? reviewEnv.value : 'docket-dev';
-      const targetName = urlText ? target.slice(0, target.indexOf(urlText)).toLowerCase() : '';
-      if (
-        release &&
-        (!targetName.includes(requiredName.toLowerCase()) || !/\bversion\s+\S+/i.test(target))
-      ) {
+      const requiredName =
+        reviewEnv?.source === 'notes' && reviewEnv.value !== 'merge'
+          ? reviewEnv.value
+          : 'docket-dev';
+      const targetWithoutUrl = (urlText ? target.replace(urlText, ' ') : target)
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+      const escapedName = requiredName
+        .replace(/\s+/g, ' ')
+        .toLowerCase()
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const namePattern = new RegExp(
+        `(?:^|[^\\p{L}\\p{N}_-])${escapedName}(?=$|[^\\p{L}\\p{N}_-])`,
+        'u',
+      );
+      if (release && (!namePattern.test(targetWithoutUrl) || !/\bversion\s+\S+/i.test(target))) {
         throw new ToolError(
           'validation',
           `The Release packet first step must name ${requiredName}, its URL and the candidate version.`,
