@@ -43,10 +43,19 @@ test('card, Needs you and both themes fit at desktop and phone widths', async ({
     'href',
     '/reports/delivery',
   );
-  const allOverflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
-  expect(allOverflow).toBeLessThanOrEqual(0);
+  const allOverflow = await page.evaluate(() => {
+    const width = document.documentElement.clientWidth;
+    const offenders = Array.from(document.querySelectorAll('body *'))
+      .filter((element) => element.getBoundingClientRect().right > width + 0.5)
+      .slice(-12)
+      .map((element) => ({
+        tag: element.tagName,
+        className: String(element.className).slice(0, 80),
+        right: Math.round(element.getBoundingClientRect().right * 10) / 10,
+      }));
+    return { pixels: document.documentElement.scrollWidth - width, offenders };
+  });
+  expect(allOverflow.pixels, JSON.stringify(allOverflow.offenders)).toBeLessThanOrEqual(0);
   await expectAxeClean(page, 'DKT-369 All projects at phone width');
   await page.setViewportSize({ width: 1440, height: 900 });
   const allNeedsBox = await page.locator('#needs-you').boundingBox();
