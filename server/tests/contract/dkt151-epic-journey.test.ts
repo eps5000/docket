@@ -291,7 +291,20 @@ describe('DKT-151 SC-002 epic journey', () => {
         run_id: producer,
       }),
     );
-    expectOk(await h.call('set_status', { id: epic, status: 'done', run_id: producer }));
+    const pendingSmoke = await h.call('set_status', { id: epic, status: 'done', run_id: producer });
+    expect(pendingSmoke.structuredContent).toMatchObject({ code: 'release_gates' });
+    expect(pendingSmoke.content.find((part) => part.type === 'text')?.text).toContain(
+      'Production smoke',
+    );
+    h.server.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'test.release_override', args: {} },
+      (w) =>
+        h.server.runtime.services.items.setStatus(w, {
+          id: epic,
+          status: 'done',
+          override_reason: 'Owner accepts the synthetic journey without production smoke.',
+        }),
+    );
     expect(status(epic)).toBe('done');
     expect(
       (
