@@ -244,12 +244,21 @@ describe('the state matrix on Work, Map and item detail', () => {
     expect(d.services.views.itemDetail(d.read(), { id: 'RCP-1' }).card_activity).not.toBeNull();
   });
 
-  it('Work Epic card carries the same engine workflow state as the item', () => {
+  it('Work Epic card carries the same engine workflow state at the release boundary', () => {
+    d.sql
+      .prepare(
+        "UPDATE items SET status = 'done' WHERE epic_id = 'RCP-1' AND type NOT IN ('Epic', 'Release')",
+      )
+      .run();
     const work = d.services.views.work(d.read(), { scope: 'all', layout: 'board' } as never);
     const epic = work.epics.find((e) => e.id === 'RCP-1')!;
     const expected = evaluate(d.server.runtime.db, 'RCP-1', d.clock.now().toISOString(), {
       config: d.server.runtime.config,
     });
+    expect(expected.substatus).toBe('release_checks');
+    expect(expected.pending_steps).toContainEqual(
+      expect.objectContaining({ kind: 'production_smoke' }),
+    );
     expect(epic.workflow_state).toEqual(expected);
   });
 

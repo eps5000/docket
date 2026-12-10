@@ -56,6 +56,17 @@ test('pending production step fits Work and passes axe on item and Work in both 
         pending_steps: [pending],
       };
     }
+    const epic = body.epics.find((entry: { id: string }) => entry.id === 'RCP-1');
+    if (epic) {
+      epic.workflow_state = {
+        ...epic.workflow_state,
+        phase: 'release',
+        status: 'progress',
+        substatus: 'release_checks',
+        next_owner: 'producer',
+        pending_steps: [pending],
+      };
+    }
     await route.fulfill({ response, json: body });
   });
 
@@ -69,6 +80,9 @@ test('pending production step fits Work and passes axe on item and Work in both 
   const card = page.locator('[data-layout="board"] [data-item="RCP-14"]');
   await expect(card).toContainText('Waiting for: Production smoke');
   await expect(card).toContainText('merged commit and deployed version');
+  const epicCard = page.locator('[data-card="epics"] .epiccard').filter({ hasText: 'RCP-1' });
+  await expect(epicCard).toContainText('Waiting for: Production smoke');
+  await expect(epicCard).toContainText('merged commit and deployed version');
   await expectAxeClean(page, 'pending release Work');
   await card.scrollIntoViewIfNeeded();
   const bounds = await card.boundingBox();
@@ -76,5 +90,10 @@ test('pending production step fits Work and passes axe on item and Work in both 
   expect(bounds!.y).toBeGreaterThanOrEqual(0);
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(1440);
   expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(900);
+  await epicCard.scrollIntoViewIfNeeded();
+  const epicBounds = await epicCard.boundingBox();
+  expect(epicBounds).not.toBeNull();
+  expect(epicBounds!.x + epicBounds!.width).toBeLessThanOrEqual(1440);
+  expect(epicBounds!.y + epicBounds!.height).toBeLessThanOrEqual(900);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
 });

@@ -2531,28 +2531,9 @@ export function createViewsService(
         }
       }
       const outside = mapLayout ? summarize(ctx, rowsById(r.db, outsideIds)) : [];
-      // Work may return hundreds of cards, while its first render shows 60.
-      // Project a bounded page after filtering; later cards keep their ordinary
-      // Work data and get their full workflow state on the item page.
-      const workflowPage = items.slice(0, 60);
-      const workflowStates = pageWorkflowStates(
-        r.db,
-        [
-          ...workflowPage.map((item) => item.id),
-          ...outside.slice(0, Math.max(0, 60 - workflowPage.length)).map((item) => item.id),
-        ],
-        r.now,
-        deps.config,
-      );
-      const links = mapLayout
-        ? linkEdges(r.db, s.index, shown, 'touching').filter(
-            (e) =>
-              (shown.has(e.from) && shown.has(e.to)) ||
-              (e.type === 'blocks' && shown.has(e.to) && outsideIds.has(e.from)),
-          )
-        : [];
-
-      // The Epics row: non-archived epics in scope, with their children's progress.
+      // The Epics row renders release-phase epics separately from the ticket page.
+      // Include their IDs in the same batched engine read so their cards can show
+      // any pending step selected by the workflow definition.
       const epicRows = [...s.items.values()]
         .filter(
           (i) =>
@@ -2568,6 +2549,43 @@ export function createViewsService(
           children.set(i.epic_id, [...(children.get(i.epic_id) ?? []), i]);
         }
       }
+      // The engine's release facts use this same release summary. Only epics
+      // with no open build tickets can enter a pending release step.
+      const releases = epicReleases(
+        r.db,
+        epicRows.filter((e) => e.status !== 'done' && e.status !== 'canceled').map((e) => e.id),
+      );
+      // Work may return hundreds of ticket cards, while its first render shows 60.
+      // Later tickets get their full workflow state on the item page.
+      const workflowPage = items.slice(0, 60);
+      const workflowStates = pageWorkflowStates(
+        r.db,
+        [
+          ...workflowPage.map((item) => item.id),
+          ...outside.slice(0, Math.max(0, 60 - workflowPage.length)).map((item) => item.id),
+          ...epicRows
+            .filter(
+              (epic) =>
+                (epic.status === 'progress' || epic.status === 'review') &&
+                releases.get(epic.id)?.left === 0 &&
+                (children.get(epic.id) ?? []).some(
+                  (child) => child.type !== 'Release' && child.archived_at === null,
+                ),
+            )
+            .map((epic) => epic.id),
+        ],
+        r.now,
+        deps.config,
+      );
+      const links = mapLayout
+        ? linkEdges(r.db, s.index, shown, 'touching').filter(
+            (e) =>
+              (shown.has(e.from) && shown.has(e.to)) ||
+              (e.type === 'blocks' && shown.has(e.to) && outsideIds.has(e.from)),
+          )
+        : [];
+
+      // The Epics row: non-archived epics in scope, with their children's progress.
       const waitCounts = (kids: readonly ItemRow[]) => {
         const c = kinds.counts(kids.filter((k) => k.archived_at === null).map((k) => k.id));
         return { queued: c.queued, blocked: c.blocked };
@@ -2588,10 +2606,6 @@ export function createViewsService(
         epicRows.map((e) => e.id),
       );
       // Decision 67: each open epic's Release, the tickets it waits for and open bugs.
-      const releases = epicReleases(
-        r.db,
-        epicRows.filter((e) => e.status !== 'done' && e.status !== 'canceled').map((e) => e.id),
-      );
       const epics: EpicCard[] = summarize(ctx, epicRows).map((e) => {
         const kids = children.get(e.id) ?? [];
         const readiness = readinessOf(e, unshaped.get(e.id));
@@ -2601,6 +2615,7 @@ export function createViewsService(
         for (const k of kids) by_status[k.status] = (by_status[k.status] ?? 0) + 1;
         return {
           ...e,
+          workflow_state: workflowStates.get(e.id),
           children: {
             total: kids.length,
             done: kids.filter((k) => k.status === 'done').length,
