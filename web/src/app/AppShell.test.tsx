@@ -22,10 +22,14 @@ const calls: string[] = [];
 /** When set, `GET /api/bootstrap` answers with these projects (B32's first run). */
 let bootProjects: unknown[] | null = null;
 let bootVersion = '0.0.0';
+let bootWebBundle = 'bundle-a';
+let bootApiCompatibility = 1;
 /** When set, `GET /api/needs-you` answers with this (decision 41's badge). */
 let needsYou: unknown = null;
 const bootstrap = () => ({
   server_version: bootVersion,
+  web_bundle_id: bootWebBundle,
+  api_compatibility_version: bootApiCompatibility,
   server_time: '2026-11-18T10:00:00.000Z',
   projects: bootProjects,
   labels: [],
@@ -38,6 +42,12 @@ beforeEach(() => {
   locked = false;
   bootProjects = null;
   bootVersion = '0.0.0';
+  bootWebBundle = 'bundle-a';
+  bootApiCompatibility = 1;
+  const meta = document.createElement('meta');
+  meta.name = 'docket-web-bundle';
+  meta.content = 'bundle-a';
+  document.head.append(meta);
   needsYou = null;
   calls.length = 0;
   sessionStorage.clear();
@@ -67,6 +77,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  document.querySelector('meta[name="docket-web-bundle"]')?.remove();
   delete document.body.dataset.theme;
 });
 
@@ -83,7 +94,7 @@ function renderAt(path: string) {
   return router;
 }
 
-it('asks an open tab to reload when the server build changes', async () => {
+it('server-only version change keeps writes allowed and shows no banner', async () => {
   vi.stubEnv('VITE_DOCKET_VERSION', '0.0.0-old');
   bootProjects = [];
   bootVersion = '0.0.0-old';
@@ -91,8 +102,29 @@ it('asks an open tab to reload when the server build changes', async () => {
   await waitFor(() => expect(calls.some((call) => call === 'GET /api/bootstrap')).toBe(true));
   bootVersion = '0.0.0-new';
   act(() => window.dispatchEvent(new Event('focus')));
+  await waitFor(() => expect(calls.filter((call) => call === 'GET /api/bootstrap')).toHaveLength(2));
+  expect(screen.queryByRole('button', { name: 'Reload page' })).toBeNull();
+  expect(document.querySelector('fieldset.livefs')?.hasAttribute('disabled')).toBe(false);
+});
+
+it('asks an open tab to reload when the web bundle changes', async () => {
+  bootProjects = [];
+  renderAt('/');
+  await waitFor(() => expect(calls.some((call) => call === 'GET /api/bootstrap')).toBe(true));
+  bootWebBundle = 'bundle-b';
+  act(() => window.dispatchEvent(new Event('focus')));
   expect(await screen.findByRole('button', { name: 'Reload page' })).toBeTruthy();
   expect(screen.getByText(/Docket was updated.*reload/i)).toBeTruthy();
+});
+
+it('asks an open tab to reload when the API compatibility version changes', async () => {
+  bootProjects = [];
+  renderAt('/');
+  await waitFor(() => expect(calls.some((call) => call === 'GET /api/bootstrap')).toBe(true));
+  bootApiCompatibility = 2;
+  act(() => window.dispatchEvent(new Event('focus')));
+  expect(await screen.findByRole('button', { name: 'Reload page' })).toBeTruthy();
+  expect(document.querySelector('fieldset.livefs')?.hasAttribute('disabled')).toBe(true);
 });
 
 describe('the Needs you count (owner decision 41)', () => {
