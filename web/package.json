@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "vite build",
+    "build": "vite build && node scripts/stamp-bundle.mjs",
     "dev": "vite",
     "preview": "vite preview",
     "lint": "eslint .",

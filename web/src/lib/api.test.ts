@@ -77,10 +77,34 @@ describe('Work conditional reads', () => {
   });
 });
 
-it('blocks a stale web bundle from sending an owner mutation after bootstrap detects an update', async () => {
-  vi.stubEnv('VITE_DOCKET_VERSION', 'old-build');
+it('allows an owner mutation after a server-only version change', async () => {
+  vi.stubEnv('VITE_DOCKET_VERSION', 'old-server-build');
   try {
-    const { fetch, sent } = fakeFetch(200, { server_version: 'new-build' });
+    const { fetch, sent } = fakeFetch(200, {
+      server_version: 'new-server-build',
+      web_bundle_id: 'same-web-bundle',
+      api_compatibility_version: 1,
+    });
+    const client = createApiClient({ fetch, cookies: () => COOKIES });
+    await client['bootstrap.get']({});
+    await client['items.answer']({
+      params: { id: 'RCP-17' },
+      body: { question_id: 'q_1', option: 'Approve one apply' },
+    });
+    expect(sent).toHaveLength(2);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('blocks an owner mutation when the API compatibility version changes', async () => {
+  vi.stubEnv('VITE_DOCKET_VERSION', 'same-server-build');
+  try {
+    const { fetch, sent } = fakeFetch(200, {
+      server_version: 'same-server-build',
+      web_bundle_id: 'same-web-bundle',
+      api_compatibility_version: 2,
+    });
     const client = createApiClient({ fetch, cookies: () => COOKIES });
     await client['bootstrap.get']({});
     await expect(

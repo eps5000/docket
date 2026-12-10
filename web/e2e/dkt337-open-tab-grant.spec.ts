@@ -3,11 +3,11 @@ import { connectAgent, expect, expectAxeClean, test, useSeededContainer } from '
 
 useSeededContainer();
 
-test('an old tab sees a reload prompt before answering', async ({ ownerPage: page }) => {
+test('an old web bundle sees a reload prompt before answering', async ({ ownerPage: page }) => {
   await page.route('**/api/bootstrap', async (route) => {
     const response = await route.fetch();
     const body = await response.json();
-    await route.fulfill({ response, json: { ...body, server_version: 'newer-build' } });
+    await route.fulfill({ response, json: { ...body, web_bundle_id: 'newer-build' } });
   });
   await page.goto('/');
   await expect(page.getByRole('alert')).toContainText('Docket was updated');
@@ -15,6 +15,18 @@ test('an old tab sees a reload prompt before answering', async ({ ownerPage: pag
   await expect(page.locator('fieldset.livefs')).toHaveAttribute('disabled', '');
   await expect(page.getByRole('button', { name: 'Move to Ready (RCP-2)' })).toBeDisabled();
   await expectAxeClean(page, 'DKT-337 stale build banner');
+});
+
+test('a server-only deploy keeps the open page writable', async ({ ownerPage: page }) => {
+  await page.route('**/api/bootstrap', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, server_version: 'newer-server' } });
+  });
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Reload page' })).toHaveCount(0);
+  await expect(page.locator('fieldset.livefs')).not.toHaveAttribute('disabled', '');
+  await expectAxeClean(page, 'DKT-361 server-only deploy');
 });
 
 test('the item banner reviews and sends a proposed grant', async ({ ownerPage: page }) => {

@@ -17,6 +17,8 @@ import type {
 
 export const bootstrap: BootstrapResponse = {
   server_version: 'e2e',
+  web_bundle_id: 'fixture',
+  api_compatibility_version: 1,
   server_time: '2026-11-06T11:00:00Z',
   projects: [
     {
@@ -144,10 +146,20 @@ export async function mockGet(page: Page, path: string, body: unknown): Promise<
   const pattern = new RegExp(`^[^?]*${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\?.*)?$`);
   await page.route(pattern, async (route: Route) => {
     if (route.request().method() !== 'GET') return route.fallback();
+    let responseBody = body;
+    if (path === '/api/bootstrap' && body && typeof body === 'object') {
+      // Preserve the running image's identity while the screen fixture supplies its data.
+      const live = await (await route.fetch()).json();
+      responseBody = {
+        ...body,
+        web_bundle_id: live.web_bundle_id,
+        api_compatibility_version: live.api_compatibility_version,
+      };
+    }
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify(body),
+      body: JSON.stringify(responseBody),
     });
   });
 }

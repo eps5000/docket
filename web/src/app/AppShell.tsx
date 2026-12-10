@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import { Button, ToastRegion } from '../components/kit';
-import { queryKeys, type StreamChange } from '../lib/api';
+import { needsBuildReload, queryKeys, type StreamChange } from '../lib/api';
 import { CONNECTION_TEXT, useConnection, useFocusKeeper } from '../lib/live';
 import { Notifier, tabTitle } from '../lib/notifications';
 import { paths } from '../lib/paths';
@@ -39,8 +39,7 @@ export function AppShell() {
   const queryClient = useQueryClient();
   const { openTab, setLastPage, setPaletteOpen } = useShell();
   const boot = useBootstrap();
-  const webVersion = import.meta.env.VITE_DOCKET_VERSION as string | undefined;
-  const needsReload = !!webVersion && !!boot.data && boot.data.server_version !== webVersion;
+  const needsReload = needsBuildReload(boot.data ?? null);
   const toastList = useToasts();
   const viewRef = useRef<HTMLElement>(null);
   const first = useRef(true);
