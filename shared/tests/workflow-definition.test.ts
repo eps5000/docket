@@ -101,10 +101,14 @@ describe('Docket default workflow definition', () => {
     expect(
       DOCKET_DEFAULT.standalone.map(({ substatus, status }) => [substatus, status]).reverse(),
     ).toEqual(
-      ticketRows.filter(
-        ([substatus]) =>
-          !['shaped', 'scope_check', 'readiness_check', 'owner_scope_decision'].includes(substatus),
-      ).filter((_, index) => index !== 4),
+      ticketRows
+        .filter(
+          ([substatus]) =>
+            !['shaped', 'scope_check', 'readiness_check', 'owner_scope_decision'].includes(
+              substatus,
+            ),
+        )
+        .filter((_, index) => index !== 4),
     );
   });
 
