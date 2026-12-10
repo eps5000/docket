@@ -22,7 +22,9 @@ export function assertDefinitionReleaseClear(
     to === 'done' && item.type === 'Epic' && !allowPendingStepOverride
       ? (evaluate(db, item.id, now, { config }).pending_steps ?? [])
       : [];
-  const pendingText = pending.map((step) => `${step.label} — ${step.satisfied_by}`).join('; ');
+  const pendingText = pending
+    .map((step) => `${step.label} — ${step.satisfied_by.replace(/\.$/, '')}`)
+    .join('; ');
   const clear =
     matches(RELEASE_DIRECT_CLEAR, facts) &&
     (to === 'done' || facts.all_build_tickets_done) &&

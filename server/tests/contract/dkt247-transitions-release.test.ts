@@ -605,12 +605,10 @@ describe('DKT-267 Release writer', () => {
     expect(refusal).toContain('"Production smoke"');
     expect(refusal).toContain('commit 2b7dd6b2; deployed version 0.4.1-dev.626');
     const manual = await h.call('set_status', { id: epic, status: 'done', run_id: runId });
-    expect(manual.structuredContent).toMatchObject({ code: 'engine_owned' });
+    expect(manual.structuredContent).toMatchObject({ code: 'release_gates' });
+    expect(manual.content.find((part) => part.type === 'text')?.text).toContain('Production smoke');
     expect(manual.content.find((part) => part.type === 'text')?.text).toContain(
-      '"Production smoke"',
-    );
-    expect(manual.content.find((part) => part.type === 'text')?.text).toContain(
-      'commit 2b7dd6b2; deployed version 0.4.1-dev.626',
+      'merged commit and deployed version or image digest',
     );
   });
 

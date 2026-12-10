@@ -1245,7 +1245,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
             item,
             w.now,
             'done',
-            w.actor.kind === 'agent' || (!!input.override_reason && w.actor.kind === 'owner'),
+            !!input.override_reason && w.actor.kind === 'owner',
           );
         else {
           assertEpicTriaged(w.db, item);

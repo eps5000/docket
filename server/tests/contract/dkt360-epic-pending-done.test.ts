@@ -141,8 +141,9 @@ describe('DKT-360 pending release step at Epic Done', () => {
     const { epic, ticket, run_id } = await fixture();
     expect(status(epic)).toBe('progress');
     const agent = await h.call('set_status', { id: epic, status: 'done', run_id });
-    expect(agent.structuredContent).toMatchObject({ code: 'engine_owned' });
+    expect(agent.structuredContent).toMatchObject({ code: 'release_gates' });
     expect(agent.content.find((part) => part.type === 'text')?.text).toContain('Production smoke');
+    expect(agent.content.find((part) => part.type === 'text')?.text).toContain('deployed version');
     expect(status(epic)).toBe('progress');
     const at = h.server.runtime.clock().toISOString();
     const head = 'a'.repeat(40);
