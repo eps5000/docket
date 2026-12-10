@@ -127,6 +127,33 @@ function LocationProbe() {
 }
 
 describe('live Work and Epic cards', () => {
+  it('GF-539 Epic card shows the pending Production smoke step', () => {
+    show(
+      <EpicCard
+        epic={epic({
+          id: 'GF-539',
+          workflow_state: {
+            ...workflow,
+            phase: 'release',
+            substatus: 'release_checks',
+            next_owner: 'producer',
+            pending_steps: [
+              {
+                kind: 'production_smoke',
+                label: 'Production smoke',
+                actor: 'producer',
+                satisfied_by:
+                  'Pass a Production smoke check with evidence naming the merged commit and deployed version or image digest.',
+              },
+            ],
+          },
+        })}
+      />,
+    );
+    expect(screen.getByText('Waiting for: Production smoke')).toBeTruthy();
+    expect(screen.getByText(/merged commit and deployed version/)).toBeTruthy();
+  });
+
   it('shows the batched engine state on cards and list rows', () => {
     show(<TicketCard item={ticket({ workflow_state: workflow })} />);
     expect(screen.getByText('working')).toBeTruthy();

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CardActivity, CardGithub } from '@docket/shared';
 import type { Actor } from '../../src/domain/write.js';
 import { activityFactsOf, cardActivityOf } from '../../src/domain/work-card-activity.js';
+import { evaluate } from '../../src/domain/workflow/engine.js';
 import { minutes, startDomain, type Domain } from '../us1-helpers.js';
 
 let d: Domain;
@@ -241,6 +242,15 @@ describe('the state matrix on Work, Map and item detail', () => {
     expect(epic.lead).not.toBeNull();
     expect(epic.activity).not.toBeNull();
     expect(d.services.views.itemDetail(d.read(), { id: 'RCP-1' }).card_activity).not.toBeNull();
+  });
+
+  it('Work Epic card carries the same engine workflow state as the item', () => {
+    const work = d.services.views.work(d.read(), { scope: 'all', layout: 'board' } as never);
+    const epic = work.epics.find((e) => e.id === 'RCP-1')!;
+    const expected = evaluate(d.server.runtime.db, 'RCP-1', d.clock.now().toISOString(), {
+      config: d.server.runtime.config,
+    });
+    expect(epic.workflow_state).toEqual(expected);
   });
 
   it('an epic with no lead of its own has no reading; its tickets speak for it (LOW 5)', () => {
