@@ -199,7 +199,7 @@ describe('DKT-367 item read actuals', () => {
     expect(actualsOf(epic)).toBeUndefined();
   });
 
-  it('counts the cost of the ticket and its child runs', () => {
+  it('prices only the ticket’s own turns, which include its child runs’, as usage.item does', () => {
     const id = create('Parent');
     const other = create('Helper target');
     move(id, 'ready');
@@ -212,7 +212,8 @@ describe('DKT-367 item read actuals', () => {
     turn('own', id, 1_000_000);
     turn('unrelated', other, 1_000_000);
     const alone = actualsOf(id)!.cost.usd!;
-    // A child run of the ticket's lead that worked on another item.
+    expect(alone).toBeGreaterThan(0);
+    // A child run of the lead touched another item: that item's turns stay its own.
     d.sql
       .prepare(
         `INSERT INTO runs (id,item_id,parent_run_id,client,is_lead,state,last_signal_at,last_signal_kind,version,created_at,updated_at)
@@ -220,6 +221,9 @@ describe('DKT-367 item read actuals', () => {
          FROM runs WHERE id = ?`,
       )
       .run(other, run_id);
+    expect(actualsOf(id)!.cost.usd).toBeCloseTo(alone, 6);
+    // A child run on the ticket itself: its turns carry the ticket's id.
+    turn('child', id, 1_000_000);
     expect(actualsOf(id)!.cost.usd).toBeCloseTo(alone * 2, 6);
   });
 });

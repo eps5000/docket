@@ -47,7 +47,7 @@ export function checkEstimate(value: EstimateHours): EstimateHours {
   );
 }
 
-function hoursOf(raw: unknown): EstimateHours | null {
+export function hoursOf(raw: unknown): EstimateHours | null {
   if (raw === null || raw === undefined) return null;
   const value = (typeof raw === 'string' ? JSON.parse(raw) : raw) as EstimateHours;
   return { build: value.build, review: value.review, land: value.land };

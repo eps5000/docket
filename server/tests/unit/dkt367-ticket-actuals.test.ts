@@ -29,6 +29,7 @@ function pr(over: Partial<PrFact> & { opened: number; merged?: number | null }):
   return {
     opened_at: H(opened),
     merged_at: merged === undefined || merged === null ? null : H(merged),
+    open: false,
     additions: 100,
     deletions: 20,
     queue: [],
@@ -161,9 +162,60 @@ describe('DKT-367 phases (FR-004)', () => {
     expect(a.phases.review).toMatchObject({ start: H(1.8), end: H(2.5) });
     expect(a.phases.land).toMatchObject({ start: H(2.5), end: H(4.5), hours: 2 });
     expect(a.phases.release).toMatchObject({ start: H(4.5), end: H(4.75), hours: 0.25 });
-    expect(a.dequeues).toEqual({ value: 2, reason: null });
+    // One re-queue on the second PR; its first entry is not a dequeue.
+    expect(a.dequeues).toEqual({ value: 1, reason: null });
     // Merged PRs only: 120 + 35.
     expect(a.changed_lines).toEqual({ value: 155, reason: null });
+  });
+
+  it('judges queue facts on the merged PRs, not a closed PR an older collector sent', () => {
+    const a = computeTicketActuals(
+      facts({
+        prs: [
+          pr({ opened: 1.8, additions: null, deletions: null }),
+          pr({ opened: 2, merged: 4, queue: [q('entered', 3.5)] }),
+        ],
+      }),
+      NOW,
+    );
+    expect(a.phases.review).toMatchObject({ state: 'done', end: H(3.5) });
+    const noQueue = computeTicketActuals(
+      facts({
+        prs: [pr({ opened: 1.8, additions: null, deletions: null }), pr({ opened: 2, merged: 4 })],
+      }),
+      NOW,
+    );
+    expect(noQueue.phases.review).toMatchObject({ state: 'done', end: H(4) });
+    expect(noQueue.phases.land.state).toBe('skipped');
+    expect(noQueue.dequeues).toEqual({ value: 0, reason: null });
+  });
+
+  it('keeps land running on an open ticket while another primary PR is still open', () => {
+    const a = computeTicketActuals(
+      facts({
+        status: 'progress',
+        statuses: [{ at: H(0), status: 'ready' }],
+        prs: [
+          pr({ opened: 2, merged: 3, queue: [q('entered', 2.5), q('left', 3)] }),
+          pr({ opened: 3.5, open: true }),
+        ],
+        deploys: [],
+      }),
+      H(5),
+    );
+    expect(a.phases.land).toMatchObject({ state: 'running', start: H(2.5), hours: 2.5 });
+    expect(a.phases.release.state).toBe('not_started');
+    const noQueue = computeTicketActuals(
+      facts({
+        status: 'progress',
+        statuses: [{ at: H(0), status: 'ready' }],
+        prs: [pr({ opened: 2, merged: 3 }), pr({ opened: 3.5, open: true })],
+        deploys: [],
+      }),
+      H(5),
+    );
+    expect(noQueue.phases.review).toMatchObject({ state: 'running', hours: 3 });
+    expect(noQueue.phases.land.state).toBe('not_started');
   });
 
   it('uses the first lead claim and the last Done when a ticket is reopened or reclaimed', () => {
@@ -404,7 +456,20 @@ describe('DKT-367 counts (FR-005)', () => {
     const a = computeTicketActuals(
       facts({
         pushes: [],
-        prs: [pr({ opened: 2, merged: 4, queue: [q('entered', 3.5)], ci_heads: ['h1', 'h2'] })],
+        prs: [
+          pr({
+            opened: 2,
+            merged: 4,
+            queue: [q('entered', 3.5)],
+            // The head after the queue entry is a conflict fix, not a round.
+            ci_heads: [
+              { sha: 'h1', at: H(2) },
+              { sha: 'h2', at: H(3) },
+              { sha: 'H2', at: H(3.1) },
+              { sha: 'h3', at: H(3.8) },
+            ],
+          }),
+        ],
       }),
       NOW,
     );

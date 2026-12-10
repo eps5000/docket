@@ -26,7 +26,7 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '8d62717caebcffcc9ae57fe24cfecd2e0726f6eaf8a24d115567da4553e62c93',
+    digest: '77c857230022e0496b05c359f2b822cdb1b33a5ba99d8e2e15a137b2323744d9',
     compatible_reason:
       'DKT-367 adds optional per-phase actuals to the ticket item read, computed on read. Existing requests and response fields retain their meaning; an old tab simply does not show them.',
   },

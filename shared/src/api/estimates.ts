@@ -96,9 +96,3 @@ export function accuracyBand(actual: number, estimate: number | null | undefined
   if (ratio > ACCURACY_BAND.on_max) return 'over';
   return 'on';
 }
-
-/** Hours to quarter-hour-ish text: "0.7 h", "12 h", "<0.1 h". */
-export function formatActualHours(hours: number): string {
-  if (hours > 0 && hours < 0.05) return '<0.1 h';
-  return `${hours >= 10 ? Math.round(hours) : Math.round(hours * 10) / 10} h`;
-}

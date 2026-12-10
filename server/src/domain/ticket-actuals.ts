@@ -19,17 +19,20 @@ import {
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { activityForAttempt, type DeliveryEvent } from './delivery-metrics.js';
+import { hoursOf } from './estimate.js';
 import { pricedUsageOf, usageSetting } from './usage.js';
 
 export interface PrFact {
   opened_at: string;
   merged_at: string | null;
+  /** Still open on GitHub (neither merged nor closed). */
+  open: boolean;
   /** Null: an older collector sent no changed lines or queue facts (DKT-366 rule). */
   additions: number | null;
   deletions: number | null;
   queue: { kind: 'entered' | 'left'; at: string }[];
-  /** Distinct PR-head SHAs of collected CI attempts, or null when none were collected. */
-  ci_heads: string[] | null;
+  /** PR-head SHAs of collected CI attempts with when each ran, or null when none were collected. */
+  ci_heads: { sha: string; at: string }[] | null;
 }
 
 export interface TicketFacts {
@@ -138,10 +141,14 @@ export function computeTicketActuals(facts: TicketFacts, now: string): TicketAct
   const prs = facts.prs;
   const firstOpened = minIso(prs.map((p) => p.opened_at));
   const merged = prs.filter((p) => p.merged_at !== null);
-  const lastMerge = maxIso(merged.map((p) => p.merged_at!));
-  const entries = prs.flatMap((p) => p.queue.filter((q) => q.kind === 'entered').map((q) => q.at));
+  // While the ticket and one of its primary PRs are open, review or land is still running.
+  const lastMerge =
+    open && prs.some((p) => p.open) ? null : maxIso(merged.map((p) => p.merged_at!));
+  const entriesOf = (p: PrFact) => p.queue.filter((q) => q.kind === 'entered').map((q) => q.at);
+  const entries = prs.flatMap(entriesOf);
   const firstEntered = minIso(entries);
-  const queueFactsMissing = prs.some((p) => p.additions === null);
+  // DKT-366 rule, judged on the merged PRs when there are any: a closed draft doesn't count.
+  const queueFactsMissing = (merged.length ? merged : prs).some((p) => p.additions === null);
   const noPrReason = facts.pr_links > 0 ? 'no GitHub facts for the linked PR' : 'no PR linked';
 
   // ---- wait: Ready to first lead claim ----
@@ -268,7 +275,7 @@ export function computeTicketActuals(facts: TicketFacts, now: string): TicketAct
   const dequeues: ActualCount = !firstOpened
     ? { value: null, reason: open && facts.pr_links === 0 ? 'no PR yet' : noPrReason }
     : entries.length
-      ? { value: entries.length - 1, reason: null }
+      ? { value: prs.reduce((n, p) => n + Math.max(0, entriesOf(p).length - 1), 0), reason: null }
       : queueFactsMissing
         ? { value: null, reason: 'queue facts unavailable' }
         : { value: 0, reason: null };
@@ -288,7 +295,7 @@ export function computeTicketActuals(facts: TicketFacts, now: string): TicketAct
     ? activityForAttempt(facts.item_id, from, to, facts.run_events, 0).declared_wait_ms / HOUR
     : 0;
 
-  // ---- cost: the ticket and its child runs ----
+  // ---- cost: the ticket's own turns, which include its child runs' ----
   const u = facts.usage;
   const cost = !u.enabled
     ? { usd: null, reason: 'usage collection is off', unpriced_tokens: 0 }
@@ -357,12 +364,13 @@ function roundsOf(
     );
     return { value: heads.size + 1, reason: note };
   }
-  const ci = facts.prs.flatMap((p) => p.ci_heads ?? []);
-  if (ci.length)
+  if (facts.prs.some((p) => p.ci_heads)) {
+    const heads = facts.prs.flatMap((p) => p.ci_heads ?? []).filter((h) => t(h.at) < t(end));
     return {
-      value: new Set(ci.map((h) => h.toLowerCase())).size,
+      value: Math.max(1, new Set(heads.map((h) => h.sha.toLowerCase())).size),
       reason: note ?? 'from CI heads: no push reports',
     };
+  }
   return { value: null, reason: 'no push reports or CI attempts' };
 }
 
@@ -375,19 +383,6 @@ interface PrRow {
   state: string;
   additions: number | null;
   deletions: number | null;
-}
-
-const UNESTIMATED: (string | null)[] = [null, ''];
-function hours(value: string | null): EstimateHours | null {
-  if (UNESTIMATED.includes(value)) return null;
-  try {
-    const v = JSON.parse(value!) as Partial<EstimateHours>;
-    return typeof v.build === 'number' && typeof v.review === 'number' && typeof v.land === 'number'
-      ? { build: v.build, review: v.review, land: v.land }
-      : null;
-  } catch {
-    return null;
-  }
 }
 
 /** Every source the engine reads for one ticket; a handful of indexed queries. */
@@ -446,7 +441,7 @@ export function loadTicketFacts(db: Db, itemId: string): TicketFacts {
       )
       .all(itemId) as { sha: string | null; at: string }[]
   ).filter((p): p is { sha: string; at: string } => typeof p.sha === 'string');
-  const ciHeads = (prId: string): string[] | null => {
+  const ciHeads = (prId: string): PrFact['ci_heads'] => {
     if (pushes.length) return null; // only the fallback reads CI attempts
     const row = sql
       .prepare(`SELECT json_extract(detail, ?) AS snap FROM sync_sources WHERE name = 'github'`)
@@ -454,11 +449,17 @@ export function loadTicketFacts(db: Db, itemId: string): TicketFacts {
       { snap: string | null } | undefined;
     if (!row?.snap) return null;
     try {
-      const snap = JSON.parse(row.snap) as { attempts?: { phase?: string; head_sha?: string }[] };
-      const heads = (snap.attempts ?? [])
+      type Attempt = {
+        phase?: string;
+        head_sha?: string;
+        created_at?: string;
+        observed_at?: string;
+      };
+      const heads = ((JSON.parse(row.snap) as { attempts?: Attempt[] }).attempts ?? [])
         .filter((a) => a.phase === 'pr_head' && typeof a.head_sha === 'string')
-        .map((a) => a.head_sha!);
-      return heads.length ? [...new Set(heads)] : null;
+        .map((a) => ({ sha: a.head_sha!, at: a.created_at ?? a.observed_at ?? '' }))
+        .filter((h) => Number.isFinite(t(h.at)));
+      return heads.length ? heads : null;
     } catch {
       return null;
     }
@@ -466,6 +467,7 @@ export function loadTicketFacts(db: Db, itemId: string): TicketFacts {
   const prs: PrFact[] = prRows.map((p) => ({
     opened_at: p.opened_at,
     merged_at: p.state === 'merged' ? p.merged_at : null,
+    open: p.state === 'open',
     additions: p.additions,
     deletions: p.deletions,
     queue: queueRows.filter((q) => q.pr_id === p.id).map((q) => ({ kind: q.kind, at: q.at })),
@@ -481,18 +483,10 @@ export function loadTicketFacts(db: Db, itemId: string): TicketFacts {
       "SELECT created_at AS at, state FROM artifacts WHERE item_id = ? AND kind = 'deploy' ORDER BY created_at",
     )
     .all(itemId) as { at: string; state: string | null }[];
-  // Cost: the ticket's turns and those of items its runs' child runs worked on.
-  const childItems = (
-    sql
-      .prepare(
-        `SELECT DISTINCT c.item_id FROM runs c JOIN runs p ON p.id = c.parent_run_id
-         WHERE p.item_id = ? AND c.item_id IS NOT NULL AND c.item_id <> ?`,
-      )
-      .all(itemId, itemId) as { item_id: string }[]
-  ).map((r) => r.item_id);
+  // Cost: the ticket's own turns (its child runs' turns carry its id), as usage.item prices them.
   const enabled = usageSetting(db).enabled;
   const usage = enabled
-    ? { enabled, ...pricedUsageOf(db, [itemId, ...childItems]) }
+    ? { enabled, ...pricedUsageOf(db, [itemId]) }
     : { enabled, turns: 0, usd: null, unpriced_tokens: 0 };
   return {
     item_id: itemId,
@@ -504,7 +498,7 @@ export function loadTicketFacts(db: Db, itemId: string): TicketFacts {
     pr_links,
     pushes,
     deploys,
-    estimate: hours(item.estimate_baseline) ?? hours(item.estimate),
+    estimate: hoursOf(item.estimate_baseline) ?? hoursOf(item.estimate),
     usage,
   };
 }
