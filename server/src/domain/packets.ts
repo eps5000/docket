@@ -249,7 +249,7 @@ export interface PacketDocument {
 const article = (type: string) => (/^[AEIOU]/.test(type) ? 'an' : 'a');
 
 /** Commits on the epic or any of its tickets: then its Release changed code. */
-function epicCommitCount(db: Db, epicId: string): number {
+export function epicCommitCount(db: Db, epicId: string): number {
   return (
     db.sqlite
       .prepare(
@@ -480,6 +480,17 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         item.type === 'Epic' &&
         !releaseTicketOf(w.db, item.id) &&
         engineWrites(deps.config, 'release');
+      if (
+        builtInRelease &&
+        input.built_from_commit &&
+        !/^[0-9a-f]{40}$/i.test(input.built_from_commit)
+      ) {
+        throw new ToolError(
+          'validation',
+          'A code-release Epic packet needs the full 40-character reviewed commit SHA before owner acceptance.',
+          { details: { fields: { built_from_commit: 'full_40_hex_required' } } },
+        );
+      }
       if (
         builtInRelease
           ? !['release_checks', 'fixing_findings', 'building'].includes(

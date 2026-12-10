@@ -51,7 +51,7 @@ import {
   windowsOf,
   type ItemRow,
 } from './model.js';
-import { openPacketOf } from './packets.js';
+import { epicCommitCount, openPacketOf } from './packets.js';
 import { linkedCodePacketAwaitsMerge } from './review-merge.js';
 import { designHold } from './design-review.js';
 import { openPartialExit } from './exit-reports.js';
@@ -61,6 +61,7 @@ import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import { ownerManualStatusMove } from './workflow/transitions.js';
 import type { EventInput, InverseOp, WriteContext } from './write.js';
 import { ESTIMATED_TYPES } from './estimate.js';
+import { fullAcceptedCommit } from './workflow/promotion-eligibility.js';
 
 const BUG_TITLE_MAX = 70;
 const VERIFY_TEXT_MAX = 60;
@@ -589,6 +590,14 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         ready.length > 0 &&
         acceptDecisionId
       ) {
+        const acceptedCommit = fullAcceptedCommit(w.db, item.id, packet.built_from_commit);
+        const codeRelease = packet.built_from_commit !== null || epicCommitCount(w.db, item.id) > 0;
+        if (codeRelease && !acceptedCommit)
+          throw new ToolError(
+            'validation',
+            'This code-release Epic packet has no unique full reviewed commit SHA. Submit a fresh packet with the full 40-character SHA before approving the release.',
+            { details: { reason: 'accepted_commit_unresolved' } },
+          );
         j.add(
           w.insert('release_promotions', {
             id: newId('pro', ms(w.now)),
@@ -605,7 +614,12 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           summary: `You accepted the release of ${item.id}`,
           item_id: item.id,
           project_key: item.project_key,
-          data: { epic: item.id, accept_decision_id: acceptDecisionId },
+          data: {
+            epic: item.id,
+            accept_decision_id: acceptDecisionId,
+            code_release: codeRelease,
+            ...(acceptedCommit ? { accepted_commit: acceptedCommit } : {}),
+          },
         });
       }
       const from = item.status;
