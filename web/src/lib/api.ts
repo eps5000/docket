@@ -17,12 +17,14 @@
  */
 import {
   API_ROUTES,
+  API_COMPATIBILITY_VERSION,
   CSRF_COOKIE_NAME,
   CSRF_COOKIE_HINT_HEADER_NAME,
   CSRF_HEADER_NAME,
   isMutation,
   needsCsrf,
   type ApiRouteDef,
+  type BootstrapResponse,
   type ErrorCode,
   type EventType,
   type ObjectKind,
@@ -187,12 +189,38 @@ export type ApiClient = { [K in RouteId]: ApiCall<K> } & {
   request<K extends RouteId>(id: K, input: RouteInput<K>): Promise<ClientResult<K>>;
 };
 
+function openPageBundleId(): string | null {
+  if (typeof document === 'undefined') return null;
+  const id = document.querySelector<HTMLMetaElement>('meta[name="docket-web-bundle"]')?.content;
+  return id && id !== '__DOCKET_WEB_BUNDLE_ID__' ? id : null;
+}
+
+/** One rule for both the visible banner and the typed mutation boundary. */
+export function needsBuildReload(
+  bootstrap: Pick<BootstrapResponse, 'web_bundle_id' | 'api_compatibility_version'> | null,
+): boolean {
+  if (!bootstrap) return false;
+  if (
+    bootstrap.api_compatibility_version !== undefined &&
+    bootstrap.api_compatibility_version !== API_COMPATIBILITY_VERSION
+  )
+    return true;
+  const pageBundle = openPageBundleId();
+  if (!pageBundle) return false;
+  // A new page talking to a pre-DKT-361 server has no compatible contract proof.
+  return (
+    bootstrap.api_compatibility_version === undefined ||
+    !bootstrap.web_bundle_id ||
+    bootstrap.web_bundle_id !== pageBundle
+  );
+}
+
 export function createApiClient(opts: ApiClientOptions = {}): ApiClient {
   const baseUrl = opts.baseUrl ?? '';
   const cookies = opts.cookies ?? browserCookies;
   let csrfCookieName = CSRF_COOKIE_NAME;
-  const webVersion = import.meta.env.VITE_DOCKET_VERSION as string | undefined;
-  let serverVersion: string | undefined;
+  let bootIdentity: Pick<BootstrapResponse, 'web_bundle_id' | 'api_compatibility_version'> | null =
+    null;
 
   async function request<K extends RouteId>(id: K, input: RouteInput<K>): Promise<ClientResult<K>> {
     const route = API_ROUTES[id] as ApiRouteDef;
@@ -204,7 +232,7 @@ export function createApiClient(opts: ApiClientOptions = {}): ApiClient {
     const headers: Record<string, string> = { accept: 'application/json' };
     let payload: BodyInit | undefined;
     if (isMutation(route)) {
-      if (webVersion && serverVersion && webVersion !== serverVersion) {
+      if (needsBuildReload(bootIdentity)) {
         throw new Error('Error: Docket was updated; reload this page before making changes.');
       }
       if (route.bodyKind === 'multipart') {
@@ -242,7 +270,7 @@ export function createApiClient(opts: ApiClientOptions = {}): ApiClient {
     if (route.response.kind !== 'json') return res as ClientResult<K>;
     const result = (await res.json()) as ClientResult<K>;
     if (id === 'bootstrap.get') {
-      serverVersion = (result as { server_version?: string }).server_version;
+      bootIdentity = result as BootstrapResponse;
     }
     const mutationId = (result as { mutation_id?: unknown }).mutation_id;
     if (isMutation(route) && typeof mutationId === 'string') {

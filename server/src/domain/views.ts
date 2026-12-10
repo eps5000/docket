@@ -43,6 +43,7 @@ import {
   ToolError,
   OPEN_STATUSES,
   DEFAULT_WORK_FILTER,
+  API_COMPATIBILITY_VERSION,
   LEGACY_WORK_FILTERS,
   needsYouCount,
   workFilterCounts,
@@ -79,7 +80,7 @@ import {
   type WorkResponse,
 } from '@docket/shared';
 import { migrationStatus, type Db } from '../db/client.js';
-import { APP_VERSION } from '../version.js';
+import { APP_VERSION, readWebBundleId } from '../version.js';
 import {
   isNotImplemented,
   type BackupTrouble,
@@ -2311,6 +2312,8 @@ export function createViewsService(
       const view = needsYou(r, 'all');
       return {
         server_version: APP_VERSION,
+        web_bundle_id: readWebBundleId(),
+        api_compatibility_version: API_COMPATIBILITY_VERSION,
         sync_capabilities: {
           github_workflow_details: true,
           github_delivery_ci: true,
