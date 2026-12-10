@@ -86,7 +86,8 @@ function cleanHostFacts(uncommitted = 0, unpushed = 0) {
   });
 }
 
-async function claimHolder() {
+async function claimHolder(epicChild = false) {
+  if (epicChild) sql().prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = ?").run(ITEM);
   const old = runId(
     await h.call(
       'claim_lead',
@@ -195,9 +196,9 @@ describe('DKT-226 standalone lead recovery', () => {
   it.each(['heartbeat', 'finish_run', 'release_lead'])(
     'lets a parked lead %s after its epic child becomes Done',
     async (action) => {
-      const old = await claimHolder();
+      const old = await claimHolder(true);
       expectOk(await h.call('park_run', { run_id: old, reason: 'Awaiting delivery.' }, h.b));
-      sql().prepare("UPDATE items SET epic_id = 'RCP-1', status = 'done' WHERE id = ?").run(ITEM);
+      sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ITEM);
       expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(old)).toEqual({
         state: 'parked',
       });
@@ -219,9 +220,31 @@ describe('DKT-226 standalone lead recovery', () => {
     },
   );
 
+  it('keeps the epic phase gate for other writes on a parked Done child', async () => {
+    const old = await claimHolder(true);
+    expectOk(await h.call('park_run', { run_id: old, reason: 'Awaiting delivery.' }, h.b));
+    sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ITEM);
+    const original = workflowEngine.evaluate;
+    vi.spyOn(workflowEngine, 'evaluate').mockImplementation((db, id, now, opts) => {
+      const state = original(db, id, now, opts);
+      return id === ITEM ? { ...state, phase: 'closed' } : state;
+    });
+    expectToolError(
+      await h.call('add_note', { id: ITEM, run_id: old, text: 'Unrelated write.' }, h.b),
+      'epic_not_ready',
+    );
+    expectToolError(
+      await h.call('start_run', { id: ITEM, parent_run_id: old, agent_label: 'new-worker' }, h.a),
+      'epic_not_ready',
+    );
+    expect(sql().prepare('SELECT state FROM runs WHERE id = ?').get(old)).toEqual({
+      state: 'parked',
+    });
+  });
+
   it('releases a stale Done epic child with host proof and keeps live and dirty refusals', async () => {
-    const old = await claimHolder();
-    sql().prepare("UPDATE items SET epic_id = 'RCP-1', status = 'done' WHERE id = ?").run(ITEM);
+    const old = await claimHolder(true);
+    sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ITEM);
     cleanHostFacts();
     let response = await release(KEY);
     expect(response.status).toBe(409);
