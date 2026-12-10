@@ -1,0 +1,116 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { promoteDecision, smokeDecision, updaterIdle } from './commands.mjs';
+
+const ACCEPTED = 'a'.repeat(40);
+const LIVE = 'b'.repeat(40);
+
+const fake = (relation, exitCode = 0) => {
+  const calls = [];
+  return {
+    calls,
+    deps: {
+      accepted: ACCEPTED,
+      config: 'private-live-config.json',
+      readLive: async () => LIVE,
+      compare: async (base, head) => {
+        calls.push(['compare', base, head]);
+        return relation;
+      },
+      updaterState: async () => ({
+        format: 1,
+        id: 'fake',
+        version: '1',
+        reports: [],
+        outcome: 'updated',
+      }),
+      deployProcesses: async () => [],
+      deploy: async (sha, config) => {
+        calls.push(['deploy', sha, config]);
+        return exitCode;
+      },
+    },
+  };
+};
+
+test('production ahead of accepted commit skips deploy and proceeds to smoke', async () => {
+  const f = fake('ahead');
+  assert.deepEqual(await promoteDecision(f.deps), { ok: true, action: 'already_live' });
+  assert.equal(
+    f.calls.some(([name]) => name === 'deploy'),
+    false,
+  );
+});
+
+test('production behind accepted commit deploys only the accepted SHA, not newer main', async () => {
+  const f = fake('behind');
+  assert.deepEqual(await promoteDecision(f.deps), { ok: true, action: 'deployed' });
+  assert.deepEqual(
+    f.calls.find(([name]) => name === 'deploy'),
+    ['deploy', ACCEPTED, 'private-live-config.json'],
+  );
+});
+
+test('unrelated history and unreadable live identity fail closed', async () => {
+  assert.equal((await promoteDecision(fake('diverged').deps)).ok, false);
+  const f = fake('behind');
+  f.deps.readLive = async () => {
+    throw new Error('unreadable');
+  };
+  assert.equal((await promoteDecision(f.deps)).ok, false);
+  assert.equal(
+    f.calls.some(([name]) => name === 'deploy'),
+    false,
+  );
+});
+
+test('idle updater proceeds; active or unreadable updater and manual deploy hold', async () => {
+  assert.equal(
+    updaterIdle({ format: 1, id: 'fake', version: '1', reports: [], outcome: 'updated' }),
+    true,
+  );
+  assert.equal(updaterIdle({ format: 1, id: 'fake', outcome: 'updated' }), false);
+  assert.equal(updaterIdle(null), true);
+  assert.equal(updaterIdle({ outcome: null }), false);
+  const active = fake('behind');
+  active.deps.updaterState = async () => ({
+    format: 1,
+    id: 'fake',
+    version: '1',
+    reports: [],
+    outcome: null,
+  });
+  assert.equal((await promoteDecision(active.deps)).ok, false);
+  const unreadable = fake('behind');
+  unreadable.deps.updaterState = async () => {
+    throw new Error('unreadable');
+  };
+  assert.equal((await promoteDecision(unreadable.deps)).ok, false);
+  const manual = fake('behind');
+  manual.deps.deployProcesses = async () => [{ pid: 123 }];
+  assert.equal((await promoteDecision(manual.deps)).ok, false);
+});
+
+test('deploy exit 10, held, rolled back and rollback failure do not promote', async () => {
+  for (const code of [10, 2, 3, 4, 1]) {
+    const f = fake('behind', code);
+    assert.equal((await promoteDecision(f.deps)).ok, false, String(code));
+  }
+});
+
+test('smoke proves readiness and equal-or-ancestor, with fake HTTP and GitHub', async () => {
+  const request = async (url) =>
+    String(url).endsWith('/readyz')
+      ? Response.json({ status: 'ready' })
+      : Response.json({ server_version: '0.4.1-dev.1+g' + LIVE.slice(0, 8) });
+  const base = {
+    accepted: ACCEPTED,
+    request,
+    resolveCommit: async () => LIVE,
+    compare: async () => 'ahead',
+    url: 'http://127.0.0.1:7420',
+  };
+  assert.equal((await smokeDecision(base)).ok, true);
+  assert.equal((await smokeDecision({ ...base, compare: async () => 'diverged' })).ok, false);
+  assert.equal((await smokeDecision({ ...base, request: async () => Response.error() })).ok, false);
+});

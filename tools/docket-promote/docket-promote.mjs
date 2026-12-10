@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, open, readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -63,7 +64,7 @@ async function stopTree(child) {
 }
 
 /** Output is deliberately not captured: commands and logs may contain secrets. */
-export async function runShell(command, signal, cwd = process.cwd()) {
+export async function runShell(command, signal, cwd = process.cwd(), env = {}) {
   return new Promise((resolve) => {
     let settled = false;
     let aborting = false;
@@ -73,6 +74,7 @@ export async function runShell(command, signal, cwd = process.cwd()) {
       windowsHide: true,
       stdio: 'ignore',
       detached: process.platform !== 'win32',
+      env: { ...process.env, ...env },
     });
     const finish = (result) => {
       if (!settled) {
@@ -132,11 +134,13 @@ export function createPromoteRunner({
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
-  const execute = async (command) => {
+  const execute = async (command, acceptedCommit) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), commandTimeoutMs);
     try {
-      const result = await runCommand(command, controller.signal);
+      const result = await runCommand(command, controller.signal, undefined, {
+        DOCKET_PROMOTE_ACCEPTED_SHA: acceptedCommit,
+      });
       return {
         ok: result.ok === true,
         log_tail: String(result.log_tail ?? (result.ok ? 'exit_0' : 'exit_failed')).slice(0, 500),
@@ -164,7 +168,9 @@ export function createPromoteRunner({
       const key = `${config.epic}:${config.accept_decision_id}:${step}`;
       if (await ledger.has(key)) return false;
       if ((await ledger.mark(key)) === false) return false;
-      const result = await execute(command);
+      const result = /^[0-9a-f]{40}$/i.test(current.accepted_commit ?? '')
+        ? await execute(command, current.accepted_commit.toLowerCase())
+        : commandResult(false, 'invalid_accepted_commit');
       await report({
         epic: config.epic,
         accept_decision_id: config.accept_decision_id,
@@ -245,9 +251,11 @@ async function main(args) {
     baseUrl,
     capability,
     ledger: fileLedger(stateDir),
-    runCommand: (command, signal) => runShell(command, signal, cwd),
+    runCommand: (command, signal, _unused, env) => runShell(command, signal, cwd, env),
+    commandTimeoutMs: 60 * 60_000,
   });
   const cursorFile = join(stateDir, 'cursor');
+  const stopFile = join(stateDir, 'stop.requested');
   let cursor;
   try {
     cursor = (await readFile(cursorFile, 'utf8')).trim();
@@ -256,7 +264,7 @@ async function main(args) {
     cursor = '0';
   }
   if (!/^\d+$/.test(cursor)) throw new Error('The saved change cursor is invalid.');
-  for (;;) {
+  while (!existsSync(stopFile)) {
     cursor = await runner.poll(cursor);
     await writeFile(`${cursorFile}.tmp`, cursor, { mode: 0o600 });
     await (await import('node:fs/promises')).rename(`${cursorFile}.tmp`, cursorFile);

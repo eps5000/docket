@@ -109,6 +109,26 @@ const result = (body: unknown, headers: Record<string, string> = {}) =>
   });
 
 describe('DKT-262 promotion', () => {
+  it('returns null accepted_commit for a commitless accepted packet', async () => {
+    const { epic, reviewId } = await fixture();
+    sql().prepare('UPDATE packets SET built_from_commit = NULL WHERE item_id = ?').run(epic);
+    expect(
+      (
+        await ownerPost(`/api/review/${epic}/decisions`, {
+          round: 1,
+          verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+        })
+      ).status,
+    ).toBe(200);
+    const config = await h.server.app.request(
+      `${ORIGIN}/agent/promote-config?epic=${encodeURIComponent(epic)}&event_cursor=${acceptedEvent(epic)[0]!.seq}`,
+      { headers: { 'x-docket-host-capability': CAPABILITY } },
+    );
+    expect(config.status).toBe(200);
+    expect(
+      ((await config.json()) as { accepted_commit: string | null }).accepted_commit,
+    ).toBeNull();
+  });
   it('lets the epic producer write the pending postmortem, then locks released agent edits', async () => {
     const { epic, ticket, reviewId, runId } = await fixture();
     sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
@@ -217,6 +237,7 @@ describe('DKT-262 promotion', () => {
     expect(config.status).toBe(200);
     expect(await config.json()).toMatchObject({
       state: 'stale',
+      accepted_commit: null,
       promote_command: null,
       smoke_command: null,
     });
@@ -408,6 +429,7 @@ describe('DKT-262 promotion', () => {
     expect(await config.json()).toMatchObject({
       accept_decision_id: decision_id,
       state: 'running',
+      accepted_commit: 'a'.repeat(40),
       review_env: 'merge',
       promote_command: null,
       smoke_command: null,

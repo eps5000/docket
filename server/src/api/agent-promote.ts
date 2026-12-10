@@ -4,6 +4,7 @@ import type { Context } from 'hono';
 import { ToolError, parseSwitches } from '@docket/shared';
 import { hostCapabilityConfigured } from '../domain/resource-cleanup.js';
 import { requireItem } from '../domain/model.js';
+import { latestPacketOf } from '../domain/packets.js';
 import { SYSTEM_ACTOR, type WriteContext } from '../domain/write.js';
 import { currentPromotionAcceptance } from '../domain/workflow/promotion-eligibility.js';
 import { applyTransitions } from '../domain/workflow/transitions.js';
@@ -87,6 +88,7 @@ export function promoteConfig(runtime: Runtime, c: Context): Response {
       accept_decision_id: row.accept_decision_id,
       state: 'stale',
       review_env: 'merge',
+      accepted_commit: null,
       promote_command: null,
       smoke_command: null,
     });
@@ -96,11 +98,13 @@ export function promoteConfig(runtime: Runtime, c: Context): Response {
     )
     .get(row.project_key) as { content_md: string } | undefined;
   const switches = parseSwitches(notes?.content_md ?? null);
+  const acceptedCommit = latestPacketOf(runtime.db, row.epic_id)?.built_from_commit ?? null;
   return c.json({
     epic: row.epic_id,
     accept_decision_id: row.accept_decision_id,
     state: row.state,
     review_env: switches.review_env.value,
+    accepted_commit: acceptedCommit,
     promote_command: row.state === 'running' ? switches.promote_command.value : null,
     smoke_command:
       row.state === 'running' || row.state === 'promoted' ? switches.smoke_command.value : null,
