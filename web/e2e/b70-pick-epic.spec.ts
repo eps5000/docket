@@ -181,7 +181,9 @@ test('no epic qualifies, and no epics at all', async ({ page }) => {
   await expect(root(page).getByText(/No open epic has open tickets yet/)).toBeVisible();
 });
 
-test('epic cards and the epic page show the indicator in words', async ({ page }) => {
+test('epic tiles omit no-dependency copy while the epic page keeps the full indicator', async ({
+  page,
+}) => {
   await page.goto('/work');
   await expect(page.locator('a.epiccard').first()).toBeVisible();
   const work = (await page.evaluate(
@@ -190,19 +192,12 @@ test('epic cards and the epic page show the indicator in words', async ({ page }
   )) as WorkResponse;
   const epic = work.epics.find((e) => e.waits_on !== undefined);
   expect(epic, 'the stress project has an open epic with open tickets').toBeTruthy();
-  const words = epic!.waits_on!.length === 0 ? 'No outside dependencies' : /Waits on/;
+  expect(epic!.waits_on).toHaveLength(0);
   const card = page.locator(`a.epiccard[href="/items/${epic!.id}"]`);
-  await expect(card.locator('[data-epic-deps]')).toContainText(words);
+  await expect(card.locator('[data-epic-signal="deps"]')).toHaveCount(0);
 
   await page.goto(`/items/${epic!.id}`);
-  await expect(page.locator('.epicdeps-line')).toContainText(words);
-  for (const w of epic!.waits_on!) {
-    if (w.epic) {
-      await expect(
-        page.locator('.epicdeps-line').getByRole('link', { name: w.title ?? w.epic }),
-      ).toHaveAttribute('href', `/items/${w.epic}`);
-    }
-  }
+  await expect(page.locator('.epicdeps-line')).toContainText('No outside dependencies');
 });
 
 for (const size of SIZES) {
@@ -237,10 +232,11 @@ for (const size of SIZES) {
     }
   });
 
-  test(`the indicator: axe at ${size.name}`, async ({ page }) => {
+  test(`epic tiles: axe at ${size.name}`, async ({ page }) => {
     await page.setViewportSize({ width: size.width, height: size.height });
     await page.goto('/work');
-    await expect(page.locator('a.epiccard [data-epic-deps]').first()).toBeVisible();
+    await expect(page.locator('a.epiccard').first()).toBeVisible();
+    await expect(page.locator('a.epiccard [data-epic-signal="deps"]')).toHaveCount(0);
     await expectAxeClean(page, `Work with the epic indicator at ${size.name}`, {
       include: '[data-card="epics"]',
     });

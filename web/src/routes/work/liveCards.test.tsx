@@ -151,7 +151,9 @@ describe('live Work and Epic cards', () => {
       />,
     );
     expect(screen.getByText('Waiting for: Production smoke')).toBeTruthy();
-    expect(screen.getByText(/merged commit and deployed version/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: /GF-539/ }).getAttribute('title')).toContain(
+      'merged commit and deployed version',
+    );
   });
 
   it('shows the batched engine state on cards and list rows', () => {
@@ -271,7 +273,7 @@ describe('live Work and Epic cards', () => {
         <ListLayout items={[ticket({ activity: activity('unknown'), github: null })]} />
       </>,
     );
-    expect(container.querySelector('[data-work-activity="waiting"]')).toBeTruthy();
+    expect(container.querySelector('[data-epic-signal="live"]')).toBeNull();
     expect(container.querySelector('[data-work-activity="unknown"]')).toBeTruthy();
     expect(container.querySelector('.wa-live')).toBeNull();
     expect(container.querySelector('a a')).toBeNull();

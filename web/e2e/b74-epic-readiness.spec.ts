@@ -202,12 +202,10 @@ test('an epic with unshaped tickets is Not ready to start everywhere, while its 
   await page.context().addInitScript(() => sessionStorage.setItem('docket.scope', 'RCP'));
   await page.goto('/work');
   const card = page.locator(`a.epiccard[href="/items/${epic}"]`);
-  await expect(card.locator('[data-epic-readiness="not_ready"]')).toContainText(
-    'Not ready to start: 3 unshaped tickets',
+  await expect(card.locator('[data-epic-signal="readiness"]')).toContainText(
+    'Not ready: 3 unshaped',
   );
-  await expect(
-    page.locator('a.epiccard[href="/items/RCP-1"] [data-epic-readiness="started_unshaped"]'),
-  ).toContainText('Started with 4 unshaped tickets');
+  await expect(page.locator('a.epiccard[href="/items/RCP-1"]')).not.toContainText('Started with');
   await shots(page, 'cards-1440');
   await expectAxeClean(page, 'epic cards', { include: '.epiccard' });
 
