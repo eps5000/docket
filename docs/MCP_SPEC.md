@@ -1054,11 +1054,12 @@ For a Bug, name the regression test in acceptance criteria and publish a matchin
 - **Source provenance (DKT-147):** decision reads for the owner API, `list_decisions` and `get_context` carry `source_event_seq` alongside ID, version and authority. It is the exact active owner `decision.published` or `decision.confirmed` event, or null when missing, unmatched, stale, inactive or undone. Compact decision lines show `owner source unverified` for null. This read field is evidence for a later confirmation input, never approval or a substitute for the write-time source/version check. `GET /api/items/:id` and `/api/items/:id/activity` also add `grant_choice: { grant_id, grant_version, reason_code }` only on validated `grant.choice_recorded` activity rows; other event data is never copied into the read shape.
 
 #### `withdraw_decision`
-**Description:** "Withdraw an agent decision that no longer applies, or pass question_id to retract an outdated, unanswered question."
-- **Input:** `decision_id` or `question_id` (one of the two), `reason` (≤ 500), `coordinator?` (with `question_id`).
-- **Output:** `{ decision: DecisionRecord }`, or `{ question: { id, text, withdrawn_at } }`.
+**Description:** "Withdraw your agent decision, unanswered question, or pending agent-file proposal."
+- **Input:** exactly one of `decision_id`, `question_id` or `proposal_id`; `reason` (≤ 500), `coordinator?` (with `question_id`).
+- **Output:** `{ decision: DecisionRecord }`, `{ question: { id, text, withdrawn_at } }`, or `{ proposal: { id, state: 'withdrawn' } }`.
 - **Errors:** `forbidden` (an owner decision; a question you didn't ask and don't coordinate), `not_found`, `conflict` (a question already answered or withdrawn), `validation` (a question's reason with an ID, hash, path or link: the owner reads it).
 - **Withdrawing a question** (decision 48): the run that asked, its recorded coordinator or a coordinator registered for the project (name it in `coordinator`). It leaves Needs you at once, a `needs_input` run returns to `open`, and you can `ask_owner` again. The owner sees it in the ticket's history, marked Withdrawn, with the reason. This never answers for the owner.
+- **Withdrawing a proposal** (DKT-254): only the proposing agent may retract a pending agent-file proposal. A run-bound proposal requires that run's current session and client; a proposal without a run uses its recorded client identity. The write records `agent_file.proposal_withdrawn`, sets state `withdrawn`, and removes it from Needs you. Decided or already withdrawn proposals return `conflict`; another agent gets `forbidden`.
 
 **Decision 38 (B44), amended by DKT-340:** no tool changes. Ordinary agent project records and relayed records stay off Needs you; a concrete agent project rule proposal with `Rule change:` and `Effect:` lines keeps its governance owner action. The owner may still confirm, withdraw, supersede or acknowledge a record (acknowledgement keeps `authority: 'agent'`; event `decision.acknowledged`, owner only). `get_context`, `get_item` and `list_decisions in_scope_of` still include every record in scope, project ones included.
 
@@ -1099,11 +1100,11 @@ Agents read the agent files and Workflow notes in effect for a project, and chan
 - **Errors:** `validation` (unknown file), `not_found` (project).
 
 #### `propose_agent_file_change`
-**Description:** "Propose new content for an agent file or a project's Workflow notes, with a reason: the whole text and based_on_version_id from get_agent_files. Omit project for the default. The owner approves it."
-- **Input:** `project?` (omit to propose a change to the default), `file` (a skill key, `agents_block` or `workflow`), `content` (≤ 50,000; Workflow ≤ 10,000), `reason` (≤ 500), `based_on_version_id` (the `version_id` you read; `null` for Workflow notes that don't exist yet), plus `run_id?` and `idempotency_key?`.
+**Description:** "Propose agent-file or Workflow text from get_agent_files. Bundled docket-* skills: source PR or explicit project_override."
+- **Input:** `project?` (omit to propose a change to the default), `file` (a skill key, `agents_block` or `workflow`), `content` (≤ 50,000; Workflow ≤ 10,000), `reason` (≤ 500), `project_override?` (≤ 500, an explicit reason required for bundled `skill:docket-*` at either proposal layer), `based_on_version_id` (the `version_id` you read; `null` for Workflow notes that don't exist yet), plus `run_id?` and `idempotency_key?`.
 - **Limits** (B26 resolutions): `content` is not trimmed. A skill or the block is 1–50,000 characters; Workflow notes are 0–10,000, where empty clears them. `reason` is 1–500, trimmed. `workflow` needs `project`. Proposal IDs are `afp_…`.
 - **Output:** `{ proposal_id, state: 'pending' }`.
-- **Errors:** `validation` (limits, unknown file, a secret, or a `template:` key: the kit's templates are the owner's to edit, refused by the service whatever the caller, DKT-60 FR-201), `not_found` (project).
+- **Errors:** `validation` (limits, unknown file, a secret, a `template:` key, or a bundled `skill:docket-*` without `project_override`: change its source by PR in the Docket repo; both project and default overrides shadow future bundled updates), `not_found` (project).
 - **Not retry-safe** (`idempotentHint: false`): pass `idempotency_key` when you might retry.
 
 **Taking an update (decision 56; BUILD_SPEC §5.39).** Not a tool. The installed `docket-update` script uses `GET /agent/update/docket-update.sh` (or `.ps1`) and `POST /agent/update`, with the same Host and Origin guards and trust-mode auth as `/mcp`. Options: `--project KEY --client claude|codex --url URL`. Exit 0 when updated or already current, non-zero on an error, with nothing written. It never commits or pushes.

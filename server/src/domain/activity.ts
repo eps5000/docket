@@ -75,6 +75,7 @@ const WORK_EVENT: Record<EventType, boolean> = {
   'install.recorded': true,
   'agent_file.proposed': true,
   'agent_file.proposal_decided': true,
+  'agent_file.proposal_withdrawn': true,
   'drift.detected': false,
   'drift.resolved': true,
   'project.created': true,

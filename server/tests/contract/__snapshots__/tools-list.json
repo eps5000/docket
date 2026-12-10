@@ -5017,7 +5017,7 @@
   },
   {
     "name": "withdraw_decision",
-    "description": "Withdraw an agent decision that no longer applies, or pass question_id to retract an outdated, unanswered question.",
+    "description": "Withdraw your agent decision, unanswered question, or pending agent-file proposal.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -5025,6 +5025,9 @@
           "type": "string"
         },
         "question_id": {
+          "type": "string"
+        },
+        "proposal_id": {
           "type": "string"
         },
         "reason": {
@@ -5057,6 +5060,9 @@
               "type": "object"
             },
             "question": {
+              "type": "object"
+            },
+            "proposal": {
               "type": "object"
             },
             "replayed": {
@@ -5218,7 +5224,7 @@
   },
   {
     "name": "propose_agent_file_change",
-    "description": "Propose new content for an agent file or a project's Workflow notes, with a reason: the whole text and based_on_version_id from get_agent_files. Omit project for the default. The owner approves it.",
+    "description": "Propose agent-file or Workflow text from get_agent_files. Bundled docket-* skills: source PR or explicit project_override.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -5235,6 +5241,10 @@
           "maxLength": 50000
         },
         "reason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "project_override": {
           "type": "string",
           "maxLength": 500
         },

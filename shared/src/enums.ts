@@ -485,7 +485,7 @@ export type AgentFileKind = (typeof AGENT_FILE_KINDS)[number];
 export const AGENT_FILE_SOURCES = ['default', 'project'] as const;
 export type AgentFileSource = (typeof AGENT_FILE_SOURCES)[number];
 
-export const PROPOSAL_STATES = ['pending', 'approved', 'declined'] as const;
+export const PROPOSAL_STATES = ['pending', 'approved', 'declined', 'withdrawn'] as const;
 export type ProposalState = (typeof PROPOSAL_STATES)[number];
 
 /** Who sent an instruction report: an agent on `claim_lead`, or the scheduled push-folder check. */
@@ -781,6 +781,7 @@ export const EVENT_TYPES = [
   // Agent proposals and drift (decision 30; BUILD_SPEC §5.19)
   'agent_file.proposed',
   'agent_file.proposal_decided',
+  'agent_file.proposal_withdrawn',
   'drift.detected',
   'drift.resolved',
   // Onboarding (decision 31; BUILD_SPEC §5.20)

@@ -68,6 +68,8 @@ import {
 
 export const bootstrapResponse = jsonResponse({
   server_version: z.string(),
+  web_bundle_id: z.string(),
+  api_compatibility_version: z.number().int(),
   /** Additive signal: older servers omit it, so host helpers send the older sync shape. */
   sync_capabilities: z
     .object({
@@ -309,6 +311,8 @@ export const needsYouResponse = jsonResponse({
   agents_now: z.object({ working: z.number().int(), waiting: z.number().int() }).optional(),
   /** "n agent file changes proposed" (decision 30; UI_SPEC §6.7b-1): pending proposals in scope (optional; B26). */
   agent_file_proposals: z.number().int().optional(),
+  /** DKT-254: pending proposals in scope that intentionally shadow bundled docket-* skills. */
+  agent_file_override_proposals: z.number().int().optional(),
   /** Onboardings ready for the owner's review in scope: one card each (decision 31; UI_SPEC §6.7d; optional; B29). */
   onboarding_reviews: z.array(onboardingSessionSchema).optional(),
   /**

@@ -43,6 +43,10 @@ export const proposalSchema = z.object({
   name: z.string(),
   content: z.string(),
   reason: z.string(),
+  /** Explicit reason for overriding a bundled docket-* source file. */
+  project_override: z.string().nullable(),
+  /** Owner-facing warning; null for ordinary proposals. */
+  override_warning: z.string().nullable(),
   /** What the agent read; null for Workflow notes that didn't exist yet. */
   based_on_version_id: z.string().nullable(),
   /** The target's version in effect now; null when there is none yet. */

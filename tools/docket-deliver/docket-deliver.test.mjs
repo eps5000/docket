@@ -153,6 +153,53 @@ test('PR #603 selects its merged #604 batch, not the stacked #605 title mention'
   assert.equal(outcome.evidence.main.sha, mainHead);
 });
 
+test('batch #744 proves both member PRs but excludes its base and an unrelated merge', async () => {
+  const base = '983ae3b86b6d37cd2b18e5ecd1f42ec7ca538320';
+  const first = '0b467ca5a099a89765796d202f50f38d1864fca6';
+  const head = '2b8962cee20b274ffbed63b81576f1fe6e8795b4';
+  const landed = '18da74ad85d8cc987c93b9530663771cf490e70c';
+  const unrelated = 'f5f1116e9e9b3efa4efb6e47aff45786ca3fbd69';
+  const parents = new Map([
+    [landed, [base, head]],
+    [head, [first, unrelated]],
+    [first, [base, '9acef82488cb4f478ab12e1877883854599e42ce']],
+  ]);
+  for (const [pr, mergeCommit, state, reason] of [
+    [741, first, 'done', 'merged'],
+    [739, head, 'done', 'merged'],
+    [741, base, 'held', 'uncertain_merged_identity'],
+    [741, unrelated, 'held', 'uncertain_merged_identity'],
+  ]) {
+    const replay = { ...request, task: 'DKT-363', pr };
+    const { port } = fake({
+      remote: async () => A,
+      pull: async () => ({
+        number: pr,
+        head: A,
+        branch: 'work',
+        base: 'main',
+        state: 'MERGED',
+        draft: false,
+        mergeCommit,
+      }),
+      batch: async () => ({
+        number: 744,
+        head,
+        base: 'main',
+        state: 'MERGED',
+        included: [741, 739],
+        mergeCommit: landed,
+        mergedAt: MERGED_AT,
+      }),
+      main: async () => ({ sha: landed, tree: D }),
+      commit: async (sha) => ({ sha, tree: D, parents: parents.get(sha) }),
+    });
+    const outcome = await advance(replay, port, { queued: true });
+    assert.equal(outcome.state, state, `PR #${pr}, merge ${mergeCommit}`);
+    assert.equal(outcome.reason, reason, `PR #${pr}, merge ${mergeCommit}`);
+  }
+});
+
 test('two batches actually containing the same PR remain ambiguous', () => {
   const actual = {
     title: 'merge queue: merged #603: DKT-298',

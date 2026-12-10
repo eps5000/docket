@@ -63,7 +63,19 @@ export const decisionsHandlers: Pick<
   list_decisions: (args, ctx) => ctx.services.decisions.list(ctx.read, omit(args, 'run_id')),
   // Decision 48: the same tool retracts an unanswered question.
   withdraw_decision: (args, ctx) => {
-    const { question_id: questionId, decision_id: decisionId, reason, coordinator } = args;
+    const {
+      question_id: questionId,
+      decision_id: decisionId,
+      proposal_id: proposalId,
+      reason,
+      coordinator,
+    } = args;
+    if (proposalId !== undefined) {
+      const proposal = ctx.mutate((w) =>
+        ctx.services.agentProposals.withdraw(w, { proposal_id: proposalId, reason }),
+      );
+      return { proposal: { id: proposal.id, state: 'withdrawn' } };
+    }
     if (questionId !== undefined) {
       return {
         question: ctx.mutate((w) =>
