@@ -11,6 +11,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   needsYouCount,
+  ownerNeedsYouCount,
   type NeedsYouResponse,
   type OverviewResponse,
   type Problem,
@@ -408,6 +409,32 @@ const section = async () => {
   return document.getElementById('needs-you') as HTMLElement;
 };
 const stat = (name: string) => document.querySelector(`[data-stat="${name}"]`) as HTMLElement;
+
+it.each(['all', 'RCP'])(
+  'delivery speed requests %s and leaves Needs you unchanged',
+  async (scope) => {
+    const originalOwnerCount = ownerNeedsYouCount(needs);
+    const originalTotalCount = needsYouCount(needs);
+    sessionStorage.setItem(STORAGE_KEYS.scope, scope);
+    renderAt();
+    const needsSection = await section();
+    const trendsUrl = await waitFor(() => {
+      const hit = (fetch as ReturnType<typeof vi.fn>).mock.calls.find(([url]) =>
+        String(url).startsWith('/api/reports/estimates?'),
+      );
+      expect(hit).toBeTruthy();
+      return String(hit![0]);
+    });
+    expect(new URL(trendsUrl, 'http://docket.test').searchParams.get('project')).toBe(scope);
+    expect(
+      within(needsSection).getByRole('heading', { name: `Needs you · ${originalTotalCount}` }),
+    ).toBeTruthy();
+    expect(within(needsSection).getByText('A packet')).toBeTruthy();
+    expect(within(needsSection).getByText('A question')).toBeTruthy();
+    expect(stat('needs-you').textContent).toContain(String(originalOwnerCount));
+    expect(sent).toEqual([]);
+  },
+);
 
 describe('every owner action still works from Overview', () => {
   const inCard = (selector: string) => document.querySelector(selector) as HTMLElement;
