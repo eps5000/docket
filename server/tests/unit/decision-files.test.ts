@@ -54,9 +54,7 @@ describe('decision files (DKT-357)', () => {
     expect(
       createHash('sha256').update(history).digest('hex'),
       'history.md is frozen; move the row to docs/decisions/DKT-<n>.md',
-    ).toBe(
-      '883aef93434377123ae582bb30204f434c1fecbb53d5251824b1a724cdb639b9',
-    );
+    ).toBe('883aef93434377123ae582bb30204f434c1fecbb53d5251824b1a724cdb639b9');
     expect(section14).toContain('(decisions/history.md)');
   });
 
