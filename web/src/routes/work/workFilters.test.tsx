@@ -123,12 +123,9 @@ const counts = (archived = 0): WorkResponse['filter_counts'] => ({
 });
 
 describe('the Filters menu', () => {
-  it('lists the seven checks, Archived only once something is archived, then the shows', () => {
-    const keys = (filter: WorkFilter, c = counts()) => {
-      const m = menuEntries(filter, c);
-      return [...m.checks.map((x) => x.key), ...m.shows.map((x) => x.key)];
-    };
-    expect(keys(DEFAULT_WORK_FILTER)).toEqual([
+  it('keeps every narrowing epic check, with ticket visibility outside the menu', () => {
+    const keys = () => menuEntries().map((entry) => entry.key);
+    expect(keys()).toEqual([
       'for_you',
       'human_review_later',
       'deferred_review',
@@ -136,16 +133,13 @@ describe('the Filters menu', () => {
       'has_problem',
       'inferred_type',
       'rollout',
-      'done',
-      'canceled',
     ]);
-    expect(keys(DEFAULT_WORK_FILTER, counts(2))).toContain('archived');
-    expect(keys(f('active', ['archived']))).toContain('archived');
+    expect(keys()).not.toContain('archived');
     // URL-only checks are never menu entries, but show as pills.
-    expect(keys(f('active', ['planning']))).not.toContain('planning');
-    expect(activePills(f('active', ['planning', 'for_you'], ['done'])).map((p) => p.label)).toEqual(
-      ['For you', 'In planning', 'Shows done'],
-    );
+    expect(keys()).not.toContain('planning');
+    expect(
+      activePills(f('active', ['planning', 'for_you', 'archived'], ['done'])).map((p) => p.label),
+    ).toEqual(['For you', 'In planning']);
   });
 
   function Harness({ initial = DEFAULT_WORK_FILTER }: { initial?: WorkFilter }) {
@@ -172,15 +166,13 @@ describe('the Filters menu', () => {
     expect(button.getAttribute('aria-controls')).toBe(menu.id);
     const entries = within(menu).getAllByRole('menuitemcheckbox');
     expect(entries.map((e) => e.textContent)).toEqual([
-      'For you3',
-      'Human review later1',
-      'Deferred review0',
-      'Live run1',
-      'Has a problem2',
-      'Inferred type0',
-      'Rollout0',
-      'Shows done5',
-      'Shows canceled1',
+      'For you3 epics',
+      'Human review later1 epics',
+      'Deferred review0 epics',
+      'Live run1 epics',
+      'Has a problem2 epics',
+      'Inferred type0 epics',
+      'Rollout0 epics',
       'Type: Exploration',
       'Type: Design',
       'Type: Implementation',
@@ -208,7 +200,7 @@ describe('the Filters menu', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(button);
-    // The badge counts what's ticked (jsdom drops the space before "on"; browsers keep it).
+    // The badge counts epic filters only (jsdom drops the space before "on").
     expect(screen.getByRole('button', { name: /^Filters 2 ?on$/ })).toBeTruthy();
   });
 
@@ -270,6 +262,29 @@ describe('the Epics strip', () => {
     expect(screen.getByRole('heading', { name: 'Epics · 4' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Hide done' }).getAttribute('aria-expanded')).toBe(
       'true',
+    );
+  });
+
+  it('keeps the chips in the Epics panel and explains filtered ticket totals', () => {
+    render(
+      <MemoryRouter>
+        <EpicsRow
+          epics={[{ ...epic('E-1', 'progress', 3), matched: 2 }]}
+          filter={f('blocked')}
+          counts={counts()}
+          loose={{ count: 2, ids: ['E-8', 'E-9'] }}
+          ticketTotal={4}
+          onFilter={() => undefined}
+        />
+      </MemoryRouter>,
+    );
+    const panel = screen.getByRole('region', { name: 'Epics' });
+    expect(within(panel).getByRole('heading', { name: 'Epics · 2 of 9' })).toBeTruthy();
+    expect(within(panel).getByRole('group', { name: 'Filter epics' })).toBeTruthy();
+    expect(within(panel).getByRole('button', { name: /^Blocked\s*2\s*epics$/ })).toBeTruthy();
+    expect(within(panel).getByText('Tickets with no epic')).toBeTruthy();
+    expect(within(panel).getByRole('status').textContent).toBe(
+      'Showing 2 epics with blocked tickets (4 tickets), of 9. The board below still shows every ticket.',
     );
   });
 });

@@ -33,7 +33,7 @@ const api = async <T>(page: Page, path: string): Promise<T> =>
 const chip = (page: Page, name: string) =>
   page.getByRole('button', { name: new RegExp(`^${name}\\b`) });
 const chipCount = async (page: Page, name: string) =>
-  Number(await chip(page, name).first().locator('b').textContent());
+  Number.parseInt((await chip(page, name).first().locator('b').textContent()) ?? '', 10);
 
 const shots = async (page: Page, name: string) => {
   if (!out) return;
@@ -92,8 +92,12 @@ test('Queued and Blocked are separate filters, and their counts agree everywhere
   expect(blocked.every((i) => i.wait?.kind === 'blocked' && i.wait.reason !== null)).toBe(true);
   expect(queued.length).toBe(o.queued);
   expect(blocked.length).toBe(o.blocked);
-  await expect.poll(() => chipCount(page, 'Queued')).toBe(o.queued);
-  await expect.poll(() => chipCount(page, 'Blocked')).toBe(o.blocked);
+  const epics = await api<WorkResponse>(
+    page,
+    '/api/work?scope=STR&layout=list&filter_target=epics',
+  );
+  await expect.poll(() => chipCount(page, 'Queued')).toBe(epics.filter_counts!.quick.queued);
+  await expect.poll(() => chipCount(page, 'Blocked')).toBe(epics.filter_counts!.quick.blocked);
 
   // Overview's In flight card says both, each linking to its filter.
   await page.goto('/');
@@ -102,6 +106,9 @@ test('Queued and Blocked are separate filters, and their counts agree everywhere
   await counts.getByRole('link', { name: `Queued ${o.queued}` }).click();
   await expect(page).toHaveURL(/\/work\?quick=queued$/);
   await expect(chip(page, 'Queued').first()).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(
+    epics.filter_counts!.quick.queued,
+  );
 
   // The brief lists what is Blocked, with why, and counts what is Queued.
   await page.goto('/brief');

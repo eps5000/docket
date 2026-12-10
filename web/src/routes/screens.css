@@ -254,6 +254,38 @@
 }
 
 /* ---------- Work ---------- */
+.tl .workpanel {
+  margin-bottom: 12px;
+}
+.tl .epicpanel-head,
+.tl .ticketpanel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.tl .epicpanel-head h2,
+.tl .ticketpanel-head h2 {
+  font-size: 15px;
+  white-space: nowrap;
+  margin: 0 6px 0 0;
+}
+.tl .epicfilters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.tl .work-scope-note {
+  margin: 0 0 8px;
+}
+.tl .epicpanel-foot {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .tl .filters {
   display: flex;
   gap: 6px;
@@ -368,7 +400,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 10px;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 }
 .tl .board {
   display: grid;

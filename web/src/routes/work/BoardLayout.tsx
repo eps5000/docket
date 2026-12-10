@@ -42,26 +42,22 @@ const CANCELED_COLUMN: { status: Status; note?: string } = { status: 'canceled' 
  * Waiting, each waiting ticket saying on what (decision 48); Done keeps every
  * done item until it's archived: each card has *Archive* (or *Unarchive* under the Archived filter), the column
  * header has *Archive all* for the visible done items, and each toasts with
- * Undo (US7, T127). B43: done items show only under *Shows done*; until then
- * the Done column says how many are hidden, with *Show N done*.
+ * Undo (US7, T127). The five most recently active Done cards show first;
+ * a button expands the rest without changing the epic filter.
  */
 export function BoardLayout({
   items,
-  hiddenDone = 0,
-  onShowDone,
   showCanceled = false,
   counts,
   remaining = 0,
 }: {
   items: readonly WorkItem[];
-  /** Done items the filter hides (0 when *Shows done* is ticked). */
-  hiddenDone?: number;
-  onShowDone?: () => void;
   showCanceled?: boolean;
   counts?: WorkResponse['board_counts'];
   remaining?: number;
 }) {
   const [showWaiting, setShowWaiting] = useState(false);
+  const [showDone, setShowDone] = useState(false);
   const archiving = useArchive();
   // At scale (thousands of items), each column renders its first cards at once and the rest
   // right after (lib/progressive.ts). Counts and Archive all always use the whole column.
@@ -81,6 +77,8 @@ export function BoardLayout({
         {(showCanceled ? [...BOARD_COLUMNS, CANCELED_COLUMN] : BOARD_COLUMNS).map(
           ({ status, note }) => {
             const cards = items.filter((i) => i.status === status);
+            if (status === 'done')
+              cards.sort((a, b) => b.last_activity_at.localeCompare(a.last_activity_at));
             // A status rule in the chip colours (decision 59: In progress is Done's, hatched).
             // The heading says the status, so the rule is decoration.
             const head = (
@@ -162,18 +160,6 @@ export function BoardLayout({
               <section className="col" key={status} aria-label={STATUS_LABELS[status]}>
                 {head}
                 {note && <div className="src colnote">{note}</div>}
-                {status === 'done' && hiddenDone > 0 && onShowDone && (
-                  <div
-                    className="src colnote row"
-                    data-hidden-done=""
-                    style={{ gap: 6, flexWrap: 'wrap' }}
-                  >
-                    <span>Hidden by the filter.</span>
-                    <Button variant="ghost" size="sm" onClick={onShowDone}>
-                      Show {hiddenDone} done
-                    </Button>
-                  </div>
-                )}
                 {status === 'done' && cards.some((c) => !c.archived) && (
                   <div className="row colnote" style={{ justifyContent: 'flex-end' }}>
                     <Button
@@ -188,14 +174,27 @@ export function BoardLayout({
                     </Button>
                   </div>
                 )}
-                {cards.slice(0, limit).map((i) => (
-                  <TicketCard
-                    key={i.id}
-                    item={i}
-                    onArchive={() => void archiving.one(i.id)}
-                    onUnarchive={() => void archiving.undo(i.id)}
-                  />
-                ))}
+                {(status === 'done' && !showDone ? cards.slice(0, 5) : cards.slice(0, limit)).map(
+                  (i) => (
+                    <TicketCard
+                      key={i.id}
+                      item={i}
+                      onArchive={() => void archiving.one(i.id)}
+                      onUnarchive={() => void archiving.undo(i.id)}
+                    />
+                  ),
+                )}
+                {status === 'done' && cards.length > 5 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-expanded={showDone}
+                    data-done-fold=""
+                    onClick={() => setShowDone(!showDone)}
+                  >
+                    {showDone ? 'Show the 5 most recent' : `Show all ${cards.length} done`}
+                  </Button>
+                )}
               </section>
             );
           },

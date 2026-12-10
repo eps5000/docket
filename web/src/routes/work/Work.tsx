@@ -5,13 +5,14 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import {
   ONBOARDING_CHANGES,
+  ITEM_TYPES,
   WORK_LAYOUTS,
   toggleWorkFilter,
   type OnboardingChange,
   type WorkFilter,
   type WorkResponse,
 } from '@docket/shared';
-import { Callout, SegmentedControl, Skeleton } from '../../components/kit';
+import { Button, Callout, SegmentedControl, Skeleton, TypeBadge } from '../../components/kit';
 import { useBootstrap } from '../../app/useBootstrap';
 import { apiClient } from '../../app/queryClient';
 import { QueryState } from '../../app/QueryState';
@@ -65,7 +66,7 @@ export function readWorkParams(params: URLSearchParams) {
 
 /**
  * Work (`/work`, UI_SPEC §6.2): header with the layout control, the filter
- * row, the Epics row, then one layout. One file per part; US2 (T082) fills
+ * whole-page scope, the Epics panel, then the Tickets panel. US2 (T082) fills
  * Board and List, US4 Map, US8 Timeline.
  */
 export function Work() {
@@ -89,6 +90,7 @@ export function Work() {
       { replace: true, state: SETTLED },
     );
   }, [settledSearch, location.hash, navigate]);
+  const epicHas = filter.has.filter((key) => key !== 'archived');
   const q = {
     scope,
     layout,
@@ -96,10 +98,9 @@ export function Work() {
     label,
     onboarding,
     onboarding_change,
-    // Always explicit: with no filter parameters the API keeps the old All.
+    filter_target: 'epics' as const,
     quick: filter.quick,
-    ...(filter.has.length ? { has: filter.has.join(',') } : {}),
-    ...(filter.show.length ? { show: filter.show.join(',') } : {}),
+    ...(epicHas.length ? { has: epicHas.join(',') } : {}),
     // Decision 67: only these types.
     ...(filter.types?.length ? { type: filter.types.join(',') } : {}),
   };
@@ -112,18 +113,19 @@ export function Work() {
     !epic &&
     !label &&
     !onboarding;
+  // The first screen uses the existing small ticket response. The complete
+  // response supplies the epic panel and the Done cards in the background.
+  const firstQ = { ...q, filter_target: undefined, first: '1' as const };
   const firstQuery = useQuery({
-    queryKey: queryKeys.work({ ...q, first: first ? '1' : undefined }),
-    queryFn: () => apiClient['work.get']({ query: { ...q, first: first ? '1' : undefined } }),
+    queryKey: queryKeys.work(firstQ),
+    queryFn: () => apiClient['work.get']({ query: firstQ }),
     enabled: first,
-    // The complete read is the fallback; waiting through preview retries delays it.
     retry: false,
   });
   const qKey = JSON.stringify(q);
   const [fullFor, setFullFor] = useState<string | null>(null);
   useEffect(() => {
     if (!first || (!firstQuery.data && !firstQuery.isError)) return;
-    // Let the first commit paint before the complete response competes for the main thread.
     const timer = setTimeout(() => setFullFor(qKey), firstQuery.isError ? 0 : 500);
     return () => clearTimeout(timer);
   }, [first, firstQuery.data, firstQuery.isError, qKey]);
@@ -131,6 +133,7 @@ export function Work() {
     queryKey: queryKeys.work(q),
     queryFn: () => fetchWork(q, queryClient.getQueryData<WorkResponse>(queryKeys.work(q))),
     enabled: !first || fullFor === qKey,
+    placeholderData: (previous) => previous,
     refetchInterval: 30_000,
     refetchOnMount: 'always',
   });
@@ -138,6 +141,26 @@ export function Work() {
     !first || fullQuery.data || fullQuery.isError || (firstQuery.isError && fullFor === qKey)
       ? fullQuery
       : firstQuery;
+  const baseQ = { ...q, quick: 'active' as const, has: undefined, type: undefined };
+  const filtered = filter.quick !== 'active' || epicHas.length > 0 || !!filter.types?.length;
+  const baseQuery = useQuery({
+    queryKey: queryKeys.work(baseQ),
+    queryFn: () => fetchWork(baseQ, queryClient.getQueryData<WorkResponse>(queryKeys.work(baseQ))),
+    enabled: filtered,
+  });
+  const ticketHas = filter.has.includes('archived');
+  const ticketCanceled = filter.show.includes('canceled');
+  const ticketQ = {
+    ...q,
+    has: ticketHas ? 'archived' : undefined,
+    show: ticketCanceled ? 'canceled' : undefined,
+  };
+  const ticketQuery = useQuery({
+    queryKey: queryKeys.work(ticketQ),
+    queryFn: () =>
+      fetchWork(ticketQ, queryClient.getQueryData<WorkResponse>(queryKeys.work(ticketQ))),
+    enabled: ticketHas || ticketCanceled,
+  });
   const set = (patch: Record<string, string | undefined>) => {
     const next = new URLSearchParams(params);
     for (const [k, v] of Object.entries(patch)) {
@@ -158,11 +181,11 @@ export function Work() {
         data.board_counts.planning +
         data.board_counts.ready +
         data.board_counts.progress +
-        data.board_counts.review +
-        data.board_counts.done +
-        data.board_counts.canceled -
+        data.board_counts.review -
         data.items.length
       : 0;
+  const ticketData = ticketHas || ticketCanceled ? (ticketQuery.data ?? data) : data;
+  const scopeEpics = baseQuery.data?.epics ?? data?.epics ?? [];
   const noProjects = useNoProjects();
 
   if (noProjects) {
@@ -195,15 +218,7 @@ export function Work() {
       </div>
       <PausedBanners />
       {layout !== 'timeline' && (
-        <WorkFilters
-          filter={filter}
-          epic={epic}
-          label={label}
-          epics={data?.epics ?? []}
-          counts={data?.preview ? undefined : data?.filter_counts}
-          onChange={set}
-          onFilter={setFilter}
-        />
+        <WorkFilters epic={epic} label={label} epics={scopeEpics} onChange={set} />
       )}
       {onboarding && (
         <OnboardingFilter
@@ -225,25 +240,89 @@ export function Work() {
           <>
             {layout !== 'timeline' &&
               (d.preview ? (
-                <div className="epicrow">
+                <div className="card pad workpanel" aria-label="Epics" data-card="epics">
                   <Skeleton lines={1} delayMs={0} label="Loading epics" />
                 </div>
               ) : (
-                <EpicsRow key={scope} epics={d.epics} current={epic} />
+              <EpicsRow
+                key={scope}
+                epics={d.epics}
+                current={epic}
+                filter={filter}
+                counts={d.filter_counts}
+                total={baseQuery.data?.filter_counts.quick.active}
+                layout={layout}
+                loose={d.loose_matched}
+                ticketTotal={d.epics.reduce(
+                  (sum, card) => sum + (card.matched ?? 0),
+                  d.loose_matched?.count ?? 0,
+                )}
+                onFilter={setFilter}
+              />
               ))}
             {label && layout !== 'timeline' && <LabelCallout label={label} />}
-            {layout === 'board' && (
-              <BoardLayout
-                items={d.items}
-                counts={d.board_counts}
-                remaining={remaining}
-                hiddenDone={filter.show.includes('done') ? 0 : (d.filter_counts?.show.done ?? 0)}
-                onShowDone={() => setFilter(toggleWorkFilter(filter, 'done'))}
-                showCanceled={filter.show.includes('canceled')}
-              />
+            {layout !== 'timeline' && (
+              <section className="card pad workpanel" data-tickets-panel="" aria-label="Tickets">
+                <div className="ticketpanel-head">
+                  <h2>
+                    Tickets ·{' '}
+                    {
+                      d.preview && d.board_counts
+                        ? d.board_counts.inbox + d.board_counts.planning + d.board_counts.ready +
+                          d.board_counts.progress + d.board_counts.review
+                        : (ticketData ?? d).items.filter(
+                            (item) => item.status !== 'done' && item.status !== 'canceled',
+                          ).length
+                    }{' '}
+                    open
+                  </h2>
+                  <span className="src">
+                    Every ticket in scope. The epic filters don't apply here.
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-pressed={ticketCanceled}
+                    onClick={() => setFilter(toggleWorkFilter(filter, 'canceled'))}
+                  >
+                    Shows canceled
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-pressed={ticketHas}
+                    onClick={() => setFilter(toggleWorkFilter(filter, 'archived'))}
+                  >
+                    Archived
+                  </Button>
+                  <span
+                    className="row wrap"
+                    style={{ gap: 12 }}
+                    role="group"
+                    aria-label="Item types"
+                  >
+                    {ITEM_TYPES.map((type) => (
+                      <TypeBadge key={type} type={type} />
+                    ))}
+                  </span>
+                </div>
+                {layout === 'board' && (
+                  <BoardLayout
+                    items={(ticketData ?? d).items}
+                    counts={(ticketData ?? d).board_counts}
+                    showCanceled={ticketCanceled}
+                    remaining={remaining}
+                  />
+                )}
+                {layout === 'list' && <ListLayout items={(ticketData ?? d).items} remaining={remaining} />}
+                {layout === 'map' && (
+                  <MapLayout
+                    data={{ ...(ticketData ?? d), epics: scopeEpics }}
+                    scoped={!!epic || !!label}
+                  />
+                )}
+              </section>
             )}
-            {layout === 'list' && <ListLayout items={d.items} remaining={remaining} />}
-            {layout === 'map' && <MapLayout data={d} scoped={!!epic || !!label} />}
             {layout === 'timeline' && (
               <TimelineLayout timeline={d.timeline} epic={epic} label={label} />
             )}
