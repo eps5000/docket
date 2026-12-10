@@ -1602,6 +1602,20 @@ export function computedKnockOns(
     registryCache?.set(item.project_key, registered);
   }
   const declared = declaredKeys(db, item.id);
+  // A changed budget declaration is the ticket's deterministic signal that its
+  // existing cap may rise. Require the decision record before Ready rather than
+  // relying on a PR diff that this server-side check does not have.
+  const raisedCaps = [
+    ...new Set(
+      (
+        db.sqlite
+          .prepare(
+            "SELECT part_key, member FROM item_shared_changes WHERE item_id = ? AND change = 'change' AND part_key LIKE 'budget:%'",
+          )
+          .all(item.id) as { part_key: string; member: string | null }[]
+      ).map(baseOf),
+    ),
+  ];
   const byKey = new Map(registered.map((target) => [target.key, target]));
   const migrations = registered.filter(
     (target) =>
@@ -1625,6 +1639,7 @@ export function computedKnockOns(
   );
   return evaluateKnockOns({
     declared,
+    raisedCaps,
     registeredMigrationParts: migrations.map((target) => target.key),
     migrationTests,
     filesKnown,
