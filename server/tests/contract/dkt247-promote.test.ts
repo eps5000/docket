@@ -110,6 +110,38 @@ const result = (body: unknown, headers: Record<string, string> = {}) =>
   });
 
 describe('DKT-262 promotion', () => {
+  it('preserves owner approval of a document-only built-in Epic release', async () => {
+    const { epic, reviewId, runId } = await fixture(true);
+    const at = h.server.clock.now().toISOString();
+    const docId = `doc_${epic}_plan`;
+    sql()
+      .prepare(
+        "INSERT INTO documents (id,project_key,item_id,name,kind,created_at,updated_at) VALUES (?,'RCP',?,'plan.md','planning',?,?)",
+      )
+      .run(docId, epic, at, at);
+    sql()
+      .prepare(
+        "INSERT INTO document_versions (id,document_id,version_no,mime,size,sha256,path,created_by,created_at,updated_at) VALUES (?,?,1,'text/markdown',10,'abc',?,'test',?,?)",
+      )
+      .run(`dv_${docId}`, docId, `RCP/${docId}/v1/plan.md`, at, at);
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_documents: [{ name: 'plan.md', version: 1 }],
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.', 'Read plan.md.'],
+        checked: [],
+      }),
+    );
+    const response = await ownerPost(`/api/review/${epic}/decisions`, {
+      round: 1,
+      verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+    });
+    expect(response.status).toBe(200);
+    expect(acceptedEvent(epic)).toHaveLength(1);
+    expect(JSON.parse(acceptedEvent(epic)[0]!.data)).not.toHaveProperty('accepted_commit');
+  });
   it('refuses ambiguous legacy short-SHA approval without an acceptance event or promotion', async () => {
     const { epic, reviewId } = await fixture();
     sql().prepare("UPDATE packets SET built_from_commit = 'aaaaaaa' WHERE item_id = ?").run(epic);

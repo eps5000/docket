@@ -249,7 +249,7 @@ export interface PacketDocument {
 const article = (type: string) => (/^[AEIOU]/.test(type) ? 'an' : 'a');
 
 /** Commits on the epic or any of its tickets: then its Release changed code. */
-function epicCommitCount(db: Db, epicId: string): number {
+export function epicCommitCount(db: Db, epicId: string): number {
   return (
     db.sqlite
       .prepare(

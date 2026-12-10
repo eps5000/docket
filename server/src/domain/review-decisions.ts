@@ -51,7 +51,7 @@ import {
   windowsOf,
   type ItemRow,
 } from './model.js';
-import { openPacketOf } from './packets.js';
+import { epicCommitCount, openPacketOf } from './packets.js';
 import { linkedCodePacketAwaitsMerge } from './review-merge.js';
 import { designHold } from './design-review.js';
 import { openPartialExit } from './exit-reports.js';
@@ -591,7 +591,8 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         acceptDecisionId
       ) {
         const acceptedCommit = fullAcceptedCommit(w.db, item.id, packet.built_from_commit);
-        if (!acceptedCommit)
+        const codeRelease = packet.built_from_commit !== null || epicCommitCount(w.db, item.id) > 0;
+        if (codeRelease && !acceptedCommit)
           throw new ToolError(
             'validation',
             'This code-release Epic packet has no unique full reviewed commit SHA. Submit a fresh packet with the full 40-character SHA before approving the release.',
@@ -616,7 +617,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           data: {
             epic: item.id,
             accept_decision_id: acceptDecisionId,
-            accepted_commit: acceptedCommit,
+            ...(acceptedCommit ? { accepted_commit: acceptedCommit } : {}),
           },
         });
       }
