@@ -227,7 +227,7 @@ async function mergify(r, port, ledger, pr) {
     return hold('uncertain_merged_identity');
   if (batch.state !== 'MERGED' || pr.state !== 'MERGED')
     return wait('awaiting_merge', { batchHead: batch.head, checks });
-  if (!SHA.test(batch.mergeCommit ?? '') || pr.mergeCommit !== batch.head)
+  if (!SHA.test(batch.mergeCommit ?? '') || !SHA.test(pr.mergeCommit ?? ''))
     return hold('uncertain_merged_identity');
   const [main, draft, landed, onMain] = await Promise.all([
     port.main(),
@@ -235,6 +235,11 @@ async function mergify(r, port, ledger, pr) {
     port.commit(batch.mergeCommit),
     port.isOnMain(batch.mergeCommit),
   ]);
+  if (
+    pr.mergeCommit !== batch.head &&
+    !(await isBatchFirstParent(pr.mergeCommit, batch.head, landed, draft, port))
+  )
+    return hold('uncertain_merged_identity');
   if (
     !onMain ||
     !SHA.test(main.sha ?? '') ||
@@ -262,6 +267,27 @@ async function mergify(r, port, ledger, pr) {
     'Record the merged PR and resulting main evidence in Docket.',
   );
   return ledger.done;
+}
+
+async function isBatchFirstParent(target, head, landed, draft, port) {
+  // The landed merge's first parent is main before this batch; its second
+  // parent identifies the exact batch head. Never accept the base itself.
+  if (landed.parents?.length !== 2 || landed.parents[1] !== head) return false;
+  const base = landed.parents[0];
+  if (!SHA.test(base ?? '')) return false;
+  let current = head;
+  let commit = draft;
+  const seen = new Set();
+  for (let steps = 0; steps < 100 && current !== base; steps++) {
+    if (!SHA.test(current ?? '') || seen.has(current)) return false;
+    if (current === target) return true;
+    seen.add(current);
+    const parent = commit.parents?.[0];
+    if (!SHA.test(parent ?? '')) return false;
+    current = parent;
+    if (current !== base) commit = await port.commit(current);
+  }
+  return false;
 }
 
 async function direct(r, port, ledger, pr) {
@@ -584,7 +610,7 @@ export function livePort(r) {
     },
     commit: async (sha) => {
       const c = await gh('api', endpoint(`git/commits/${sha}`));
-      return { sha, tree: c.tree.sha };
+      return { sha, tree: c.tree.sha, parents: c.parents?.map((parent) => parent.sha) };
     },
     isOnMain: async (sha) => {
       const x = await gh('api', endpoint(`compare/${sha}...main?per_page=1`));
