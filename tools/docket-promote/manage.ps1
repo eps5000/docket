@@ -48,7 +48,9 @@ function Owner($Paths,[string]$Name) {
   $o = Get-Content -LiteralPath $Paths.Marker -Raw | ConvertFrom-Json
   if ($o.format -ne 1 -or $o.root -ine $Paths.Root -or $o.task -ine $Name -or
       $o.commit -notmatch '^[0-9a-f]{40}$' -or -not $o.source -or -not $o.node -or
-      -not $o.capability -or -not $o.config_hash) { throw 'Promote ownership marker is invalid.' }
+      -not $o.capability -or -not $o.config_hash -or -not $o.deploy_live_source) {
+    throw 'Promote ownership marker is invalid.'
+  }
   return $o
 }
 function AssertTask($Paths,[string]$Name,$Owner) {
@@ -94,12 +96,22 @@ function SourceProof($Paths,$Owner) {
   }
   return $proof
 }
+function CompareDeployLive($Paths,$Owner) {
+  if (-not (Test-Path -LiteralPath $Owner.deploy_live_source)) {
+    throw 'Source deploy-live config is missing.'
+  }
+  & $Owner.node $Paths.Helper config-verify --source-config $Owner.deploy_live_source --root $Paths.Root 2>&1 | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    throw 'Private promote config differs from deploy-live source or dev stage is not required.'
+  }
+}
 function ConfigProof($Paths,$Owner) {
   if (-not (Test-Path -LiteralPath $Paths.Config)) { throw 'Private promote config is missing.' }
   $hash = (Get-FileHash -LiteralPath $Paths.Config -Algorithm SHA256).Hash
   if ($hash -ne $Owner.config_hash) { throw 'Private promote config differs from installed settings.' }
   $cfg = Get-Content -LiteralPath $Paths.Config -Raw | ConvertFrom-Json
   if ($cfg.runsRule -ne 'live') { throw 'Promote config must use runsRule live.' }
+  CompareDeployLive $Paths $Owner
   & $Owner.node (Join-Path $Paths.Deploy 'docket-deploy.mjs') config --config $Paths.Config 2>&1 | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Bundled deploy engine rejects the private config.' }
   if (-not (Test-Path -LiteralPath $Owner.capability)) { throw 'Private host capability is missing.' }
@@ -163,11 +175,15 @@ function Manage {
         $source = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
         $nodePath = if ($Node) { [IO.Path]::GetFullPath($Node) } else { (Get-Command node -ErrorAction Stop).Source }
         $configSource = [IO.Path]::GetFullPath($DeployLiveConfig)
+        if ($configSource.StartsWith(($p.Root + [IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)) {
+          throw 'DeployLiveConfig must be an independent source outside the promote installation.'
+        }
         if (-not (Test-Path -LiteralPath $configSource) -or -not (Test-Path -LiteralPath $CapabilityFile)) {
           throw 'Private deploy config or host capability is missing.'
         }
         $config = Get-Content -LiteralPath $configSource -Raw | ConvertFrom-Json
-        if ($config.runsRule -ne 'live') { throw 'DeployLiveConfig must use runsRule live.' }
+        if ($config.devStage -ne 'required') { throw 'DeployLiveConfig must require the dev stage.' }
+        $config | Add-Member -NotePropertyName runsRule -NotePropertyValue 'live' -Force
         $powerShell = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
         $arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$($p.Launch)`" -Node `"$nodePath`" -Url `"http://127.0.0.1:7420`" -CapabilityFile `"$CapabilityFile`" -StateDir `"$($p.Root)`" -CommandWorkdir `"$($p.App)`" -Log `"$($p.Log)`""
         $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($arguments))
@@ -186,10 +202,11 @@ function Manage {
           throw 'Refusing unowned task or install root.'
         }
         New-Item -ItemType Directory -Path $p.Root -Force | Out-Null
-        $hash = (Get-FileHash -LiteralPath $configSource -Algorithm SHA256).Hash
-        Copy-Item -LiteralPath $configSource -Destination $p.Config -Force
+        [IO.File]::WriteAllText($p.Config,($config | ConvertTo-Json -Depth 32),[Text.UTF8Encoding]::new($false))
+        $hash = (Get-FileHash -LiteralPath $p.Config -Algorithm SHA256).Hash
         @{ format=1; root=$p.Root; task=$TaskName; commit=$ReviewedCommit.ToLower(); source=$source;
           node=$nodePath; capability=[IO.Path]::GetFullPath($CapabilityFile); config_hash=$hash;
+          deploy_live_source=$configSource;
           execute=$action.execute; arguments=$action.arguments } |
           ConvertTo-Json | Set-Content -LiteralPath $p.Marker -Encoding UTF8
         & $nodePath (Join-Path $PSScriptRoot 'install-files.mjs') install --source $source --root $p.Root --commit $ReviewedCommit

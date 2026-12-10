@@ -35,6 +35,9 @@ const fake = (relation, exitCode = 0) => {
 
 test('production ahead of accepted commit skips deploy and proceeds to smoke', async () => {
   const f = fake('ahead');
+  f.deps.deployProcesses = async () => {
+    throw Object.assign(new Error('hidden elevated node'), { code: 'DEPLOY_PROCESS_UNREADABLE' });
+  };
   assert.deepEqual(await promoteDecision(f.deps), { ok: true, action: 'already_live' });
   assert.equal(
     f.calls.some(([name]) => name === 'deploy'),
@@ -89,12 +92,35 @@ test('idle updater proceeds; active or unreadable updater and manual deploy hold
   const manual = fake('behind');
   manual.deps.deployProcesses = async () => [{ pid: 123 }];
   assert.equal((await promoteDecision(manual.deps)).ok, false);
+  const hidden = fake('behind');
+  hidden.deps.deployProcesses = async () => {
+    throw Object.assign(new Error('hidden elevated node'), { code: 'DEPLOY_PROCESS_UNREADABLE' });
+  };
+  assert.deepEqual(await promoteDecision(hidden.deps), {
+    ok: false,
+    reason: 'deploy_process_inventory_unreadable',
+  });
 });
 
 test('deploy exit 10, held, rolled back and rollback failure do not promote', async () => {
   for (const code of [10, 2, 3, 4, 1]) {
     const f = fake('behind', code);
     assert.equal((await promoteDecision(f.deps)).ok, false, String(code));
+  }
+});
+
+test('promote exit categories distinguish holds, pending, rollback and recovery failure', async () => {
+  const { promoteExitCode, promoteResultCategory } = await import('./commands.mjs');
+  for (const [reason, code, category] of [
+    ['updater_active_or_unreadable', 20, 'promote_preflight_hold'],
+    ['deploy_exit_10', 10, 'promote_ci_or_image_pending'],
+    ['deploy_exit_2', 22, 'promote_held'],
+    ['deploy_exit_3', 23, 'promote_rolled_back'],
+    ['deploy_exit_4', 24, 'promote_rollback_failed_inspect_log'],
+    ['deploy_process_inventory_unreadable', 25, 'promote_process_inventory_unreadable'],
+  ]) {
+    assert.equal(promoteExitCode(reason), code);
+    assert.equal(promoteResultCategory(code), category);
   }
 });
 
@@ -113,4 +139,41 @@ test('smoke proves readiness and equal-or-ancestor, with fake HTTP and GitHub', 
   assert.equal((await smokeDecision(base)).ok, true);
   assert.equal((await smokeDecision({ ...base, compare: async () => 'diverged' })).ok, false);
   assert.equal((await smokeDecision({ ...base, request: async () => Response.error() })).ok, false);
+  assert.equal(
+    (
+      await smokeDecision({
+        ...base,
+        request: async (url) =>
+          String(url).endsWith('/readyz') ? Response.json({ status: 'starting' }) : request(url),
+      })
+    ).ok,
+    false,
+  );
+  assert.equal(
+    (
+      await smokeDecision({
+        ...base,
+        request: async (url) =>
+          String(url).endsWith('/readyz')
+            ? Response.json({ status: 'ready' })
+            : Response.json({ server_version: '0.4.1' }),
+      })
+    ).ok,
+    false,
+  );
+  assert.equal(
+    (await smokeDecision({ ...base, resolveCommit: async () => 'c'.repeat(40) })).ok,
+    false,
+  );
+  assert.equal(
+    (
+      await smokeDecision({
+        ...base,
+        resolveCommit: async () => {
+          throw new Error('ambiguous short SHA');
+        },
+      })
+    ).ok,
+    false,
+  );
 });

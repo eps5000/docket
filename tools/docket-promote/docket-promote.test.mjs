@@ -78,6 +78,17 @@ const ledger = () => {
   };
 };
 
+it('maps a fake promote exit to a bounded recovery category', async () => {
+  const result = await runShell(
+    'node -e "process.exit(24)"',
+    new AbortController().signal,
+    process.cwd(),
+    {},
+    'promote',
+  );
+  assert.deepEqual(result, { ok: false, log_tail: 'promote_rollback_failed_inspect_log' });
+});
+
 const ACCEPTED = 'a'.repeat(40);
 
 it('passes the exact accepted commit to both commands as environment data', async () => {
@@ -316,7 +327,7 @@ describe('host promotion runner, with fake commands only', () => {
     const receipt = server.calls.find((call) => call.path === '/agent/promote-result').body;
     assert.equal(receipt.ok, false);
     assert.equal(receipt.step, 'promote');
-    assert.equal(receipt.log_tail, 'timeout');
+    assert.equal(receipt.log_tail, 'promote_timeout_inspect');
     assert.equal(server.calls.filter((call) => call.path === '/agent/promote-result').length, 1);
   });
 

@@ -36,6 +36,25 @@ type Promotion = {
   log_tail: string | null;
 };
 
+function fullAcceptedCommit(
+  runtime: Runtime,
+  epic: string,
+  packetCommit: string | null,
+): string | null {
+  const commit = packetCommit?.toLowerCase() ?? null;
+  if (!commit) return null;
+  if (/^[0-9a-f]{40}$/.test(commit)) return commit;
+  if (!/^[0-9a-f]{7,39}$/.test(commit)) return null;
+  const matches = runtime.db.sqlite
+    .prepare(
+      `SELECT DISTINCT lower(sha) AS sha FROM commits
+     WHERE length(sha) = 40 AND lower(sha) LIKE ?
+       AND (item_id = ? OR item_id IN (SELECT id FROM items WHERE epic_id = ?))`,
+    )
+    .all(`${commit}%`, epic, epic) as { sha: string }[];
+  return matches.length === 1 ? matches[0]!.sha : null;
+}
+
 export function hostPromoteAuthorized(runtime: Runtime, c: Context): boolean {
   if (c.req.header('authorization') || c.req.header('mcp-session-id')) return false;
   const supplied = c.req.header('x-docket-host-capability');
@@ -98,7 +117,11 @@ export function promoteConfig(runtime: Runtime, c: Context): Response {
     )
     .get(row.project_key) as { content_md: string } | undefined;
   const switches = parseSwitches(notes?.content_md ?? null);
-  const acceptedCommit = latestPacketOf(runtime.db, row.epic_id)?.built_from_commit ?? null;
+  const acceptedCommit = fullAcceptedCommit(
+    runtime,
+    row.epic_id,
+    latestPacketOf(runtime.db, row.epic_id)?.built_from_commit ?? null,
+  );
   return c.json({
     epic: row.epic_id,
     accept_decision_id: row.accept_decision_id,

@@ -481,6 +481,17 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         !releaseTicketOf(w.db, item.id) &&
         engineWrites(deps.config, 'release');
       if (
+        builtInRelease &&
+        input.built_from_commit &&
+        !/^[0-9a-f]{40}$/i.test(input.built_from_commit)
+      ) {
+        throw new ToolError(
+          'validation',
+          'A code-release Epic packet needs the full 40-character reviewed commit SHA before owner acceptance.',
+          { details: { fields: { built_from_commit: 'full_40_hex_required' } } },
+        );
+      }
+      if (
         builtInRelease
           ? !['release_checks', 'fixing_findings', 'building'].includes(
               evaluate(w.db, item.id, w.now, { config: deps.config }).substatus,

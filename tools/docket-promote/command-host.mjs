@@ -1,6 +1,7 @@
-/** Host adapters for the two fixed Workflow commands. No command output is logged. */
+/** Host adapters for the two fixed Workflow commands. Deploy output stays in a private file. */
 import { execFile, spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, open, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { isSha } from './commands.mjs';
@@ -95,10 +96,18 @@ export async function deployProcesses() {
   if (!output) return [];
   const parsed = JSON.parse(output);
   const rows = Array.isArray(parsed) ? parsed : [parsed];
+  return deployProcessRows(rows);
+}
+
+export function deployProcessRows(rows) {
+  if (!Array.isArray(rows)) throw new Error('process inventory is invalid');
   return rows
     .filter((row) => {
       const line = String(row.CommandLine ?? '');
-      if (!line && row.ProcessId) throw new Error('node process command is unreadable');
+      if (!line && row.ProcessId)
+        throw Object.assign(new Error('node process command is unreadable'), {
+          code: 'DEPLOY_PROCESS_UNREADABLE',
+        });
       return /docket-deploy\.mjs[\s"']+deploy(?:\s|$)/i.test(line);
     })
     .map((row) => ({ pid: row.ProcessId }));
@@ -107,12 +116,22 @@ export async function deployProcesses() {
 export async function deploy(sha, config, root) {
   if (!isSha(sha)) throw new Error('accepted commit is invalid');
   const program = join(root, 'app', 'deploy', 'docket-deploy.mjs');
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [program, 'deploy', '--sha', sha, '--config', config], {
-      windowsHide: true,
-      stdio: 'ignore',
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const log = await open(
+    join(root, `deploy-attempt-${Date.now()}-${randomUUID()}.log`),
+    'wx',
+    0o600,
+  );
+  try {
+    return await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [program, 'deploy', '--sha', sha, '--config', config], {
+        windowsHide: true,
+        stdio: ['ignore', log.fd, log.fd],
+      });
+      child.once('error', reject);
+      child.once('exit', (code) => resolve(code));
     });
-    child.once('error', reject);
-    child.once('exit', (code) => resolve(code));
-  });
+  } finally {
+    await log.close();
+  }
 }

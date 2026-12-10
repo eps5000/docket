@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { promoteDecision } from './commands.mjs';
+import { promoteDecision, promoteExitCode } from './commands.mjs';
 import {
   deploy,
   deployProcesses,
@@ -23,9 +23,9 @@ try {
   });
   if (!result.ok) {
     console.error(`docket-promote command failed: ${result.reason}`);
-    process.exitCode = 1;
+    process.exitCode = promoteExitCode(result.reason);
   }
 } catch {
   console.error('docket-promote command failed: host_configuration');
-  process.exitCode = 1;
+  process.exitCode = 21;
 }

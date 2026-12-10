@@ -2,11 +2,31 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import { reviewedBytes, verifyInstalled } from './install-files.mjs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { configMatches, reviewedBytes, verifyInstalled } from './install-files.mjs';
 import { FILES } from './install-files.mjs';
 
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+test('config comparison checks every deploy setting except runsRule', () => {
+  const source = {
+    composeDir: 'C:/compose',
+    devEnv: { PORT: '7421' },
+    url: 'http://127.0.0.1:7420',
+    githubRepo: 'eps5000/docket',
+    devStage: 'required',
+    runsRule: 'quiet',
+  };
+  const installed = { ...source, runsRule: 'live' };
+  assert.equal(configMatches(source, installed), true);
+  for (const key of ['composeDir', 'devEnv', 'url', 'githubRepo', 'devStage']) {
+    const changed = { ...installed, [key]: key === 'devEnv' ? { PORT: '9999' } : 'changed' };
+    assert.equal(configMatches(source, changed), false, key);
+  }
+  assert.equal(configMatches({ ...source, devStage: 'skip' }, installed), false);
+});
 
 test('installer copies only bytes matching the reviewed git object', async () => {
   const reviewed = Buffer.from('reviewed engine');
@@ -136,5 +156,48 @@ Verify 'Installed' $p 'Fake Promote'
     );
     assert.match(output, /PROVEN: Running/);
     assert.match(output, /PROVEN: Installed/);
+  },
+);
+
+test(
+  'private live config matches every source key except runsRule and requires dev stage',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'docket-promote-config-'));
+    const source = join(root, 'source.json');
+    const privatePath = join(root, 'deploy-live.json');
+    const base = {
+      composeDir: 'C:/host/compose',
+      devEnv: { PORT: '7421' },
+      url: 'http://127.0.0.1:7420',
+      githubRepo: 'eps5000/docket',
+      devStage: 'required',
+      runsRule: 'quiet',
+    };
+    try {
+      await writeFile(source, JSON.stringify(base));
+      await writeFile(privatePath, JSON.stringify({ ...base, runsRule: 'live' }));
+      const script = `
+. '${new URL('./manage.ps1', import.meta.url).pathname.replace(/^\//, '').replace(/\//g, '\\')}'
+$p = Paths '${root.replaceAll("'", "''")}'
+$p.Helper = '${new URL('./install-files.mjs', import.meta.url).pathname.replace(/^\//, '').replace(/\//g, '\\')}'
+$o = @{ deploy_live_source = '${source.replaceAll("'", "''")}'; node = '${process.execPath.replaceAll("'", "''")}' }
+CompareDeployLive $p $o
+`;
+      const invoke = () =>
+        execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+          encoding: 'utf8',
+          windowsHide: true,
+        });
+      invoke();
+      await writeFile(source, JSON.stringify({ ...base, composeDir: 'C:/other' }));
+      assert.throws(invoke);
+      await writeFile(source, JSON.stringify({ ...base, devStage: 'skip' }));
+      assert.throws(invoke);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   },
 );

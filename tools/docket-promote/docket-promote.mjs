@@ -5,6 +5,7 @@ import { mkdir, open, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { promoteResultCategory } from './commands.mjs';
 
 const commandResult = (ok, log_tail) => ({ ok, log_tail });
 
@@ -64,7 +65,7 @@ async function stopTree(child) {
 }
 
 /** Output is deliberately not captured: commands and logs may contain secrets. */
-export async function runShell(command, signal, cwd = process.cwd(), env = {}) {
+export async function runShell(command, signal, cwd = process.cwd(), env = {}, step = 'unknown') {
   return new Promise((resolve) => {
     let settled = false;
     let aborting = false;
@@ -87,7 +88,18 @@ export async function runShell(command, signal, cwd = process.cwd(), env = {}) {
       if (settled || aborting) return;
       aborting = true;
       const stopped = await stopTree(child);
-      finish(commandResult(false, stopped ? 'timeout' : 'termination_unconfirmed'));
+      finish(
+        commandResult(
+          false,
+          stopped
+            ? step === 'promote'
+              ? 'promote_timeout_inspect'
+              : 'timeout'
+            : step === 'promote'
+              ? 'promote_termination_unconfirmed_inspect'
+              : 'termination_unconfirmed',
+        ),
+      );
     };
     signal.addEventListener('abort', abort, { once: true });
     if (signal.aborted) abort();
@@ -99,7 +111,11 @@ export async function runShell(command, signal, cwd = process.cwd(), env = {}) {
         finish(
           commandResult(
             code === 0,
-            code === 0 ? 'exit_0' : `exit_${Number.isInteger(code) ? code : 'signal'}`,
+            code === 0
+              ? 'exit_0'
+              : step === 'promote'
+                ? promoteResultCategory(code)
+                : `exit_${Number.isInteger(code) ? code : 'signal'}`,
           ),
         );
     });
@@ -134,19 +150,32 @@ export function createPromoteRunner({
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
-  const execute = async (command, acceptedCommit) => {
+  const execute = async (command, acceptedCommit, step) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), commandTimeoutMs);
     try {
-      const result = await runCommand(command, controller.signal, undefined, {
-        DOCKET_PROMOTE_ACCEPTED_SHA: acceptedCommit,
-      });
+      const result = await runCommand(
+        command,
+        controller.signal,
+        undefined,
+        {
+          DOCKET_PROMOTE_ACCEPTED_SHA: acceptedCommit,
+        },
+        step,
+      );
       return {
         ok: result.ok === true,
         log_tail: String(result.log_tail ?? (result.ok ? 'exit_0' : 'exit_failed')).slice(0, 500),
       };
     } catch {
-      return commandResult(false, controller.signal.aborted ? 'timeout' : 'start_failed');
+      return commandResult(
+        false,
+        controller.signal.aborted
+          ? step === 'promote'
+            ? 'promote_timeout_inspect'
+            : 'timeout'
+          : 'start_failed',
+      );
     } finally {
       clearTimeout(timer);
     }
@@ -169,7 +198,7 @@ export function createPromoteRunner({
       if (await ledger.has(key)) return false;
       if ((await ledger.mark(key)) === false) return false;
       const result = /^[0-9a-f]{40}$/i.test(current.accepted_commit ?? '')
-        ? await execute(command, current.accepted_commit.toLowerCase())
+        ? await execute(command, current.accepted_commit.toLowerCase(), step)
         : commandResult(false, 'invalid_accepted_commit');
       await report({
         epic: config.epic,
@@ -251,7 +280,7 @@ async function main(args) {
     baseUrl,
     capability,
     ledger: fileLedger(stateDir),
-    runCommand: (command, signal, _unused, env) => runShell(command, signal, cwd, env),
+    runCommand: (command, signal, _unused, env, step) => runShell(command, signal, cwd, env, step),
     commandTimeoutMs: 60 * 60_000,
   });
   const cursorFile = join(stateDir, 'cursor');

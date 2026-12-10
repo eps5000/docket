@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const APP = [
@@ -53,6 +54,25 @@ const engineSources = () =>
     .map((file) => file.source)
     .sort();
 const sameList = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+export function configMatches(source, installed) {
+  if (
+    !source ||
+    typeof source !== 'object' ||
+    Array.isArray(source) ||
+    !installed ||
+    typeof installed !== 'object' ||
+    Array.isArray(installed)
+  )
+    return false;
+  if (
+    source.devStage !== 'required' ||
+    installed.devStage !== 'required' ||
+    installed.runsRule !== 'live'
+  )
+    return false;
+  const withoutRule = ({ runsRule: _rule, ...rest }) => rest;
+  return isDeepStrictEqual(withoutRule(source), withoutRule(installed));
+}
 
 export async function reviewedBytes({ source, commit, readWorking, readBlob }) {
   if (!/^[0-9a-f]{40}$/i.test(commit)) throw new Error('reviewed commit is invalid');
@@ -139,6 +159,19 @@ async function main(args) {
   const opts = flags(args);
   const sourceRoot = opts.get('--source');
   const root = opts.get('--root');
+  if (mode === 'config-verify') {
+    const sourceConfig = opts.get('--source-config');
+    if (!sourceConfig || !root || !isAbsolute(sourceConfig) || !isAbsolute(root))
+      throw new Error('absolute source config and root are required');
+    const source = JSON.parse((await readFile(sourceConfig, 'utf8')).replace(/^\uFEFF/, ''));
+    const installed = JSON.parse(
+      (await readFile(join(root, 'deploy-live.json'), 'utf8')).replace(/^\uFEFF/, ''),
+    );
+    if (!configMatches(source, installed))
+      throw new Error('promote settings differ from live source');
+    console.log(JSON.stringify({ match: true }));
+    return;
+  }
   if (!sourceRoot || !root || !isAbsolute(sourceRoot) || !isAbsolute(root))
     throw new Error('absolute --source and --root are required');
   const blob = async (ref, source) => git(sourceRoot, ['show', `${ref}:${source}`]);
