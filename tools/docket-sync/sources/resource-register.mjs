@@ -336,7 +336,9 @@ function dockerFailureTail(stdout, stderr, extraEnv) {
       output = output.replaceAll(value, '[REDACTED]');
     }
     return output
+      .replace(/\b((?:Proxy-)?Authorization|(?:Set-)?Cookie)\s*:\s*[^\r\n]+/gi, '$1: [REDACTED]')
       .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+/gi, 'Bearer [REDACTED]')
+      .replace(/(https?:\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
       .replace(/\b(?:ghp_|github_pat_|sk-|req_)[A-Za-z0-9_-]{8,}\b/gi, '[REDACTED]')
       .replace(
         /\b([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASS|KEY|CREDENTIAL|AUTH|COOKIE)[A-Za-z0-9_]*\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,

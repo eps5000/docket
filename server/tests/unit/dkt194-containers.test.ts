@@ -317,7 +317,7 @@ it('retains only a bounded redacted tail of both Docker build streams', async ()
   const secret = 'super-private-value';
   const request = 'req_veryprivate12345678';
   const stdout = `${Array.from({ length: 80 }, (_, i) => `build line ${i}`).join('\n')}\nstdout marker ${secret}`;
-  const stderr = `failed to solve: missing input\nAPI_TOKEN=unlistedsecret\nAuthorization: Bearer abc.def.123\nrequest ${request}`;
+  const stderr = `failed to solve: missing input\nAPI_TOKEN=unlistedsecret\nAuthorization: Bearer abc.def.123\nCookie: session=private123; path=/\nregistry https://user:password@example.test/image\nrequest ${request}`;
   const execute = (
     _file: string,
     _args: string[],
@@ -343,6 +343,8 @@ it('retains only a bounded redacted tail of both Docker build streams', async ()
   expect(tail).not.toContain(request);
   expect(tail).not.toContain('unlistedsecret');
   expect(tail).not.toContain('abc.def.123');
+  expect(tail).not.toContain('private123');
+  expect(tail).not.toContain('user:password');
   expect(tail.length).toBeLessThanOrEqual(4096);
   expect(tail.split('\n').length).toBeLessThanOrEqual(40);
 });
