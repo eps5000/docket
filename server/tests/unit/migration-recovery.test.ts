@@ -19,7 +19,14 @@ import {
   openDb,
   type Db,
 } from '../../src/db/client.js';
-import { createTestDb, insertItem, insertProject, tempDir, type TempDir } from '../helpers.js';
+import {
+  expectedMigrationCount,
+  createTestDb,
+  insertItem,
+  insertProject,
+  tempDir,
+  type TempDir,
+} from '../helpers.js';
 
 const ts = '2026-11-14T00:00:00.000Z';
 const MAIN_ERA = ['0000_init', '0001_search_fts'];
@@ -128,7 +135,11 @@ describe('0002_recovery on a fresh database', () => {
   afterEach(() => t.cleanup());
 
   it('applies every migration through 0004, leaves foreign keys on and the check clean', () => {
-    expect(migrationStatus(t.db)).toEqual({ current: true, applied: 60, expected: 60 });
+    expect(migrationStatus(t.db)).toEqual({
+      current: true,
+      applied: expectedMigrationCount(),
+      expected: expectedMigrationCount(),
+    });
     expect(t.db.sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(t.db.sqlite.pragma('foreign_key_check')).toEqual([]);
   });
@@ -161,7 +172,11 @@ describe('0002_recovery on a main-era database', () => {
     db = openDb(join(tmp.dir, 'docket.db'));
     // Exactly what main's migrateDb did: foreign keys on, 0000 and 0001 only.
     migrate(drizzle(db.sqlite), { migrationsFolder: mainEraMigrations(tmp.dir) });
-    expect(migrationStatus(db)).toEqual({ current: false, applied: 2, expected: 60 });
+    expect(migrationStatus(db)).toEqual({
+      current: false,
+      applied: 2,
+      expected: expectedMigrationCount(),
+    });
     expect(columns(db, 'runs')).not.toContain('workspace');
     seedMainEra(db);
   });
@@ -172,9 +187,13 @@ describe('0002_recovery on a main-era database', () => {
 
   it('migrates to current, and migrating again is a no-op', () => {
     migrateDb(db);
-    expect(migrationStatus(db)).toEqual({ current: true, applied: 60, expected: 60 });
+    expect(migrationStatus(db)).toEqual({
+      current: true,
+      applied: expectedMigrationCount(),
+      expected: expectedMigrationCount(),
+    });
     migrateDb(db);
-    expect(migrationStatus(db).applied).toBe(60);
+    expect(migrationStatus(db).applied).toBe(expectedMigrationCount());
   });
 
   it('keeps every row and every foreign key value through the rebuild; foreign_key_check is clean', () => {

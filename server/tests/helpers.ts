@@ -1,8 +1,13 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { migrateDb, openDb, type Db } from '../src/db/client.js';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
+import { migrateDb, migrationsFolder, openDb, type Db } from '../src/db/client.js';
 import { installStatusWriteGuard } from './status-write-guard.js';
+
+/** Read the journal used by the migrator so migration tests do not pin a release count. */
+export const expectedMigrationCount = (): number =>
+  readMigrationFiles({ migrationsFolder: migrationsFolder() }).length;
 
 /** A valid `ask_owner` question (decision 47), synthetic, with the given sentence. */
 export const askForm = (question: string) => ({
@@ -216,6 +221,8 @@ export function before0032<T>(row: T): T {
   delete rest.status_pin_by;
   // DKT-328 (0059): the gate is absent from these historical item fixtures.
   delete rest.regression_gate;
+  // DKT-206 (0060): future owner steps are absent from historical item fixtures.
+  delete rest.owner_steps;
   const info =
     typeof type_info === 'string'
       ? (JSON.parse(type_info) as { inferred?: boolean; original?: string })

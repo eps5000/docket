@@ -4,7 +4,13 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, describe, expect, it } from 'vitest';
 import { migrateDb, migrationsFolder, migrationStatus, openDb } from '../../src/db/client.js';
-import { insertItem, insertProject, tempDir, type TempDir } from '../helpers.js';
+import {
+  expectedMigrationCount,
+  insertItem,
+  insertProject,
+  tempDir,
+  type TempDir,
+} from '../helpers.js';
 
 const stamp = '2026-12-08T00:00:00.000Z';
 const oldKeys = [
@@ -95,7 +101,11 @@ describe('0056_knock_on_parts migration', () => {
       );
 
       migrateDb(db);
-      expect(migrationStatus(db)).toEqual({ current: true, applied: 60, expected: 60 });
+      expect(migrationStatus(db)).toEqual({
+        current: true,
+        applied: expectedMigrationCount(),
+        expected: expectedMigrationCount(),
+      });
       expect(rows(db, 'shared_parts')).toEqual(before.parts);
       expect(rows(db, 'item_shared_changes')).toEqual(before.declarations);
       expect(db.sqlite.pragma('foreign_key_check')).toEqual([]);
