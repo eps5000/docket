@@ -202,7 +202,9 @@ describe('DKT-310 computed readiness', () => {
       }),
     );
     const context = expectOk(await h.call('get_context', { id, budget: 'large' })).structured
-      .context as { shared: { knock_on_check: { missing: { trigger: string; required: string }[] } } };
+      .context as {
+      shared: { knock_on_check: { missing: { trigger: string; required: string }[] } };
+    };
     expect(context.shared.knock_on_check.missing).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ trigger: tool, required: toolBudget }),
