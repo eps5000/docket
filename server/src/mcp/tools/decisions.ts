@@ -61,7 +61,7 @@ export const decisionsHandlers: Pick<
     ),
   }),
   list_decisions: (args, ctx) => ctx.services.decisions.list(ctx.read, omit(args, 'run_id')),
-  // Decision 48: the same tool retracts an unanswered question.
+  // Decision 48 and DKT-384: retract an unanswered question or settle a moot answer.
   withdraw_decision: (args, ctx) => {
     const {
       question_id: questionId,

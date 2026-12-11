@@ -437,7 +437,7 @@ export const listDecisionsOutput = readOutput({
 
 export const withdrawDecisionInput = mutationInput({
   decision_id: objectId.optional(),
-  /** Decision 48: withdraw this unanswered question instead of a decision. */
+  /** DKT-384: withdraw an unanswered question or close an answered, unread one without a lead. */
   question_id: objectId.optional(),
   /** DKT-254: retract your own pending agent-file proposal. */
   proposal_id: objectId.optional(),
