@@ -155,7 +155,12 @@ it('keeps GF-25 outcome approval above shaped children and in the RCP scoped dig
     run_id,
     older: true,
   });
-  expect(olderPage.owner_actions.some((row) => row.sources.includes(question_id))).toBe(false);
+  expect(olderPage.owner_actions.some((row) => row.sources.includes(question_id))).toBe(true);
+  const olderDigest = expectOk(await h.call('get_digest', { project: 'RCP' })).structured as {
+    owner: { total: number; rows: { item_id: string | null }[] };
+  };
+  expect(olderDigest.owner.total).toBe(olderPage.owner_actions.length);
+  expect(olderDigest.owner.rows.some((row) => row.item_id === epic.id)).toBe(true);
   const dismissed = await h.server.request(`/api/questions/${question_id}/dismiss`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -170,6 +175,11 @@ it('keeps GF-25 outcome approval above shaped children and in the RCP scoped dig
     (
       (await (await h.server.request('/api/needs-you?scope=RCP')).json()) as typeof olderPage
     ).for_you_now.some((row) => row.question_id === question_id),
+  ).toBe(false);
+  expect(
+    (
+      (await (await h.server.request('/api/needs-you?scope=RCP')).json()) as typeof olderPage
+    ).owner_actions.some((row) => row.sources.includes(question_id)),
   ).toBe(false);
   const undone = await h.server.request(`/api/mutations/${mutation.mutation_id}/undo`, {
     method: 'POST',

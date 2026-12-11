@@ -83,6 +83,20 @@ const question = (item_id = 'DKT-2'): Extract<ForYouRow, { kind: 'question' }> =
 });
 
 describe('DKT-181 computed owner routing', () => {
+  it('keeps an older ordinary question actionable even without its legacy form', () => {
+    const older = { ...question('GF-538'), older: true, form: null };
+    const routed = routeNeedsYou({ ...empty(), for_you_now: [older] }, db, 'all', NOW);
+    expect(routed.owner_actions).toMatchObject([
+      {
+        id: 'ticket:GF-538',
+        kind: 'question',
+        sources: [older.question_id],
+        target: '/items/GF-538',
+      },
+    ]);
+    expect(routed.handled_by_others).toEqual([]);
+  });
+
   it('routes a concrete project rule proposal but no ordinary or relayed decision', () => {
     const decision = {
       id: 'dcn_generic',

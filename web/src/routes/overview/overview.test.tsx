@@ -1257,6 +1257,62 @@ describe('text equivalents', () => {
 });
 
 describe('computed owner actions', () => {
+  it('renders every API owner action when the current question and packet count is zero', async () => {
+    needs = quiet({
+      for_you_now: [
+        {
+          kind: 'question',
+          item_id: 'GF-538',
+          title: 'Release checks',
+          project: 'GF',
+          question_id: 'q_release',
+          run_id: 'run_ended',
+          older: true,
+          asked_by: 'producer',
+          text: 'Which release path?',
+          asked_at: AT,
+        },
+      ],
+      owner_actions: [
+        {
+          id: 'ticket:GF-538',
+          kind: 'question',
+          reason: 'Older release question',
+          action_text: 'Answer GF-538 release question',
+          sources: ['q_release'],
+          target: '/items/GF-538',
+          item_id: 'GF-538',
+        },
+        {
+          id: 'ticket:GF-611',
+          kind: 'question',
+          reason: 'Planning approval',
+          action_text: 'Approve GF-611 planning',
+          sources: ['q_planning'],
+          target: '/items/GF-611',
+          item_id: 'GF-611',
+        },
+        {
+          id: 'proposal:DKT-workflow',
+          kind: 'agent_file',
+          reason: 'Workflow proposal',
+          action_text: 'Review DKT Workflow proposal',
+          sources: ['afp_1'],
+          target: '/agent-files?project=DKT',
+          item_id: null,
+        },
+      ],
+    });
+    renderAt();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Needs you · 3' })).toBeTruthy();
+    expect(screen.getByText('For you now · 0')).toBeTruthy();
+    expect(document.querySelector('[data-owner-actions="3"]')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Answer GF-538 release question' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Approve GF-611 planning' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Review DKT Workflow proposal' })).toBeTruthy();
+    expect(screen.getByText('Older questions · 1')).toBeTruthy();
+  });
+
   it('links to other owner items from a scoped view without rendering recorded decisions', async () => {
     sessionStorage.setItem(STORAGE_KEYS.scope, 'RCP');
     needs = quiet({
