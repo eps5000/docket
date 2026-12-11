@@ -54,6 +54,7 @@ import { unclassifiedOf } from './midflight.js';
 import { onItemClosed } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { manualStatusMove, ownerManualStatusMove } from './workflow/transitions.js';
+import { endChildrenForParent } from './run-children.js';
 
 const OPEN: ReadonlySet<Status> = new Set(OPEN_STATUSES);
 const inJson = (ids: readonly string[]) => JSON.stringify(ids);
@@ -514,6 +515,7 @@ export function closeEpicWithRelease(
       data: { run_id: lead.id, end_reason: 'finished' },
       objects: [{ kind: 'run', id: lead.id }],
     });
+    endChildrenForParent(w, lead.id);
   }
   const closeFields = {
     closed_by: w.actor.kind === 'owner' ? 'owner' : 'agent',
