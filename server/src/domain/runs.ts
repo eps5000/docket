@@ -59,6 +59,7 @@ import {
   assertCallerRun,
   callerName,
   coordinatorParkOf,
+  currentSteps,
   displayRunState,
   getRun,
   isRunOpen,
@@ -74,6 +75,7 @@ import {
   type ItemRow,
   type RunRow,
 } from './model.js';
+import { evaluate } from './workflow/engine.js';
 import {
   assertNotPaused,
   pausedParkNote,
@@ -1434,6 +1436,29 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       // Decision 42: a worker under a producer hands the story on; the producer gives it up.
       const handoff = !!run.producer && !input.release_story && item.status === 'progress';
       const left = leftOf(input.exit);
+      if (
+        item.type === 'Epic' &&
+        evaluate(w.db, item.id, w.now, { config: deps.config }).phase === 'release'
+      ) {
+        for (const step of currentSteps(w.db, item.id).filter(
+          (candidate) => candidate.state === 'current',
+        )) {
+          const holder = run.label ?? callerName(w.db, w.actor);
+          const note = `${holder} left this step current when releasing the epic lead after Build.`;
+          w.update('work_steps', step.id, {
+            state: 'blocked',
+            state_by: holder,
+            state_at: w.now,
+          });
+          w.event({
+            type: 'step.updated',
+            summary: `${step.text} → blocked: ${note}`,
+            item_id: item.id,
+            project_key: item.project_key,
+            data: { step_id: step.id, state: { old: 'current', new: 'blocked' }, note },
+          });
+        }
+      }
       endRun(w, run, 'interrupted', 'released', {
         // Decision 61: the run's line is how it ended, never what it was doing before.
         summary: endedSummary(`Released: ${input.reason}`, exitShape(input.exit, left)),

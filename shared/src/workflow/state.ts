@@ -1,4 +1,5 @@
 import type { Status } from '../enums.js';
+import type { OwnerStep } from '../mcp/types.js';
 import type { FactName } from './facts.js';
 
 export type Phase = 'inbox' | 'planning' | 'build' | 'release' | 'closed';
@@ -61,6 +62,8 @@ export interface WorkflowState {
   next_action: string | null;
   /** Requirements selected by the same definition branch as next_action. */
   pending_steps?: PendingWorkflowStep[];
+  /** A declared owner action that must precede the selected pending release step. */
+  owner_step?: OwnerStep;
   blocking: FactName[];
   /** The evidence currently determining this ticket's PR facts. */
   pr_fact_source?: 'sync' | 'reported' | 'unknown';

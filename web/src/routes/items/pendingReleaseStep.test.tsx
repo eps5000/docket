@@ -137,6 +137,8 @@ it('keeps the pending release requirement beside an owner action', () => {
       />
     </MemoryRouter>,
   );
-  expect(screen.getByText('Waiting for: Production smoke')).toBeTruthy();
+  expect(
+    screen.getByText('Waiting for: Production smoke (producer, assignment unknown)'),
+  ).toBeTruthy();
   expect(screen.getByText('next: you · Review this item')).toBeTruthy();
 });

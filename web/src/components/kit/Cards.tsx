@@ -20,6 +20,7 @@ import { epicDepsNames, epicDepsText } from './EpicDeps';
 import { FinishedPartlyNote } from './FinishedPartly';
 import { ActivityDetails, GithubCiLinks, WorkActivity } from './WorkActivity';
 import { WorkflowLine } from './WorkflowLine';
+import { releaseWaitSummary } from './ReleaseWait';
 import { QuietLeadClock } from './QuietLead';
 import { StatusChip } from './Chip';
 
@@ -122,7 +123,7 @@ export function TicketCard({
         <Priority p={item.priority} />
       </div>
       <div className="t">{item.title}</div>
-      <WorkflowLine state={item.workflow_state} />
+      <WorkflowLine state={item.workflow_state} assigned={!!item.lead} />
       {item.activity?.quiet_lead && (
         <div className="meta">
           <StatusChip status={item.status} />
@@ -287,8 +288,14 @@ function epicSignals(epic: EpicCardData, forYou: number): EpicSignal[] {
       epic.release.id ? `Release ${epic.release.id}` : undefined,
       'bad',
     );
-  for (const step of epic.workflow_state?.pending_steps ?? [])
-    add('waiting', `Waiting for: ${step.label}`, step.satisfied_by, 'info');
+  const releaseWait = releaseWaitSummary(epic.workflow_state, epic.lead?.label ?? null);
+  if (releaseWait)
+    add(
+      'waiting',
+      releaseWait,
+      epic.workflow_state?.pending_steps?.map((step) => step.satisfied_by).join('; '),
+      'info',
+    );
   if (epic.midflight?.untriaged)
     add(
       'untriaged',
@@ -325,6 +332,7 @@ export function EpicCard({
   matched?: { count: number; word: string };
 }) {
   const { total, done, by_status } = epic.children;
+  const releaseWait = releaseWaitSummary(epic.workflow_state, epic.lead?.label ?? null);
   const descriptionId = useId();
   const lineRef = useRef<HTMLSpanElement>(null);
   const plusRef = useRef<HTMLSpanElement>(null);
@@ -373,7 +381,8 @@ export function EpicCard({
           <span className="mono muted">{epic.id}</span>
           {total > 0 && <StatusBar counts={by_status} label={`${done} of ${total} done`} mini />}
           <span>
-            {total > 0 ? `${done}/${total}` : 'No tickets'} · {STATUS_LABELS[epic.status]}
+            {total > 0 ? `${done}/${total}` : 'No tickets'} ·{' '}
+            {releaseWait && total > 0 && done === total ? 'Built' : STATUS_LABELS[epic.status]}
           </span>
         </span>
         <span

@@ -18,12 +18,12 @@ afterEach(() => {
   api.clearPin.mockReset();
 });
 
-function show(workflow: Record<string, unknown>) {
+function show(workflow: Record<string, unknown>, type = 'Implementation') {
   const data = {
     item: {
       id: 'TST-4',
       project: 'TST',
-      type: 'Implementation',
+      type,
       title: 'Workflow ticket',
       status: 'progress',
       priority: 2,
@@ -88,5 +88,34 @@ describe('item workflow header', () => {
       flags: { owner_waits: 0, problems: 0, pinned: false, disagrees: false },
     });
     expect(screen.queryByText(/next:/)).toBeNull();
+  });
+
+  it('shows a finished epic as Built with its declared owner action', () => {
+    show(
+      {
+        phase: 'release',
+        substatus: 'release_checks',
+        next_owner: 'producer',
+        pending_steps: [
+          {
+            kind: 'production_smoke',
+            label: 'Production smoke',
+            satisfied_by: 'Pass smoke.',
+            actor: 'producer',
+          },
+        ],
+        owner_step: {
+          kind: 'release_review',
+          target: 'production_smoke',
+          text: 'Accept the production release.',
+          source: 'declared',
+        },
+        flags: { owner_waits: 0, problems: 0, pinned: false, disagrees: false },
+      },
+      'Epic',
+    );
+    expect(screen.getByText('Built')).toBeTruthy();
+    expect(screen.getByText('Waiting for you: Accept the production release.')).toBeTruthy();
+    expect(screen.queryByText('In progress')).toBeNull();
   });
 });
