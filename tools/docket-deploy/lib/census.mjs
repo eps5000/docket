@@ -60,7 +60,9 @@ export function censusHolds(
     now,
     allowEndedRuns = false,
     requireParked = false,
+    skipParked = false,
     skipOpenRuns = false,
+    skipLeases = false,
     skipAgentWrites = false,
   },
 ) {
@@ -79,7 +81,7 @@ export function censusHolds(
     const open = census.open.filter((r) => r.id !== ownRun);
     if (quiet && !skipOpenRuns && open.length)
       holds.push(`open runs ${open.map((r) => r.item_id).join(', ')}`);
-    if (!baseline) {
+    if (!skipParked && !baseline) {
       const items = new Set(census.parked.map((r) => r.item_id));
       if (
         items.size !== census.parked.length ||
@@ -87,7 +89,7 @@ export function censusHolds(
       ) {
         holds.push('parked set is not one lead per item');
       }
-    } else {
+    } else if (!skipParked) {
       const ids = Object.fromEntries(census.parked.map((r) => [r.item_id, r]));
       const was = Object.keys(baseline.parked).sort().join(',');
       const is = Object.keys(ids).sort().join(',');
@@ -102,7 +104,7 @@ export function censusHolds(
       }
     }
     const live = census.leases.filter((l) => Date.parse(l.expires_at) > now && l.run_id !== ownRun);
-    if (quiet && live.length)
+    if (quiet && !skipLeases && live.length)
       holds.push(`live part leases ${live.map((l) => `${l.part_key}@${l.item_id}`).join(', ')}`);
     const writes = census.writes.filter((w) => w.run_id !== ownRun);
     if (quiet && !skipAgentWrites && writes.length)

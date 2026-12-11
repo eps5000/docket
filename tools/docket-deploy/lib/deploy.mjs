@@ -71,7 +71,7 @@ export async function runDeploy(sys, cfg, opts = {}) {
     );
   const summary = { own_run: ownRun || null, runs_rule: cfg.runsRule, dev_stage: cfg.devStage };
   const stageGateDetail =
-    'gates green; open runs and recent agent writes skipped because stage does not restart or write production';
+    'gates green; parked runs, open runs, part leases and recent agent writes skipped because stage does not restart or write production';
   const hold = (stage, detail, data) => new Stop(EXIT.held, stage, 'hold', detail, data);
   const step = async (stage, fn, onError = (e) => hold(stage, msg(e))) => {
     if (opts.shouldStop?.()) throw hold(stage, 'updater stop requested before the production swap');
@@ -95,7 +95,9 @@ export async function runDeploy(sys, cfg, opts = {}) {
       stageOnly,
       allowEndedRuns: opts.allowEndedRuns,
       requireParked: opts.requireParked,
+      skipParked: stageOnly,
       skipOpenRuns: stageOnly,
+      skipLeases: stageOnly,
       skipAgentWrites: stageOnly,
     });
     if (g.holds.length) throw hold(`gate:${stage}`, g.holds.join('; '), g.facts);
