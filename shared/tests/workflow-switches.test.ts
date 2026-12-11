@@ -27,6 +27,16 @@ const notes = (...block: string[]) =>
   ].join('\n');
 
 describe('parseSwitches: values', () => {
+  it('reads Production updates and applies strict owner and Docket agents defaults', () => {
+    expect(parseSwitches(null).production_updates.value).toBe('owner');
+    expect(parseSwitches(notes('## Switches')).production_updates.value).toBe('agents');
+    expect(
+      parseSwitches(notes('## Switches', '- Production updates: owner')).production_updates.value,
+    ).toBe('owner');
+    const unreadable = parseSwitches(notes('## Switches', '- Production updates: maybe'));
+    expect(unreadable.production_updates.value).toBe('owner');
+    expect(unreadable.unreadable.map((x) => x.key)).toContain('production_updates');
+  });
   it('reads a named review environment and owner-supplied commands', () => {
     const p = parseSwitches(
       notes(
