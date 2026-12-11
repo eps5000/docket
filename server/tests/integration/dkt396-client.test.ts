@@ -103,7 +103,13 @@ it('installed bridge saves the token privately and rebinds after server replacem
   writeFileSync(join(tmp.dir, 'docket-wait.ps1'), waitPs1());
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
-  const env = { DOCKET_ALLOWED_HOSTS: `127.0.0.1:${port}`, DOCKET_TEXT_ONLY_CLIENTS: '' };
+  const hostKey = 'test-host-capability-at-least-thirty-two-chars';
+  const env = {
+    DOCKET_ALLOWED_HOSTS: `127.0.0.1:${port}`,
+    DOCKET_TEXT_ONLY_CLIENTS: '',
+    DOCKET_HOST_RECEIPT_KEY: hostKey,
+    DOCKET_ENGINE_WRITES: 'build',
+  };
   first = createTestServer({ env, log: () => {} });
   const now = new Date().toISOString();
   first.runtime.db.sqlite
@@ -148,6 +154,26 @@ it('installed bridge saves the token privately and rebinds after server replacem
     store: join(tmp.dir, 'private', createHash('sha256').update(url).digest('hex').slice(0, 24)),
   });
   expect(first.runtime.mcp.session(stored.session_id)).toBeTruthy();
+  const liveAbort = new AbortController();
+  const live = await fetch(`${url}/mcp`, {
+    method: 'GET',
+    headers: {
+      authorization: `Bearer ${first.runtime.secrets.agentToken()}`,
+      'mcp-session-id': stored.session_id,
+      accept: 'text/event-stream',
+    },
+    signal: liveAbort.signal,
+  });
+  expect(live.status).toBe(200);
+  for (let i = 0; i < 100 && !first.runtime.mcp.hasStream(stored.session_id); i++)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(first.runtime.mcp.hasStream(stored.session_id)).toBe(true);
+  await expect(bridge.rebind(runId, true)).rejects.toThrow('temporarily unavailable');
+  expect(existsSync(bridge.credentialPath(runId))).toBe(true);
+  liveAbort.abort();
+  for (let i = 0; i < 100 && first.runtime.mcp.hasStream(stored.session_id); i++)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(first.runtime.mcp.hasStream(stored.session_id)).toBe(false);
   const transientFetch = globalThis.fetch;
   let transient = false;
   globalThis.fetch = async (...args) => {
@@ -294,24 +320,77 @@ it('installed bridge saves the token privately and rebinds after server replacem
   const reclaimed = await bridge.call('claim_lead', {
     id: 'RCP-396',
     agent_label: 'bridge-worker',
+    branch: 'rcp-396-recovery',
+    workspace: { path: 'C:/w/rcp-396', branch: 'rcp-396-recovery', base_ref: 'origin/main' },
   });
   const releasedId = (reclaimed._meta as Record<string, string>)['docket/run_id']!;
   expect(existsSync(bridge.credentialPath(releasedId))).toBe(true);
   expect(
     (
-      await bridge.call('finish_run', {
+      await bridge.call('report_commit', {
+        id: 'RCP-396',
         run_id: releasedId,
-        result: 'finished',
-        summary: 'Recovery journey finished.',
+        sha: 'a'.repeat(40),
+        branch: 'rcp-396-recovery',
+        pushed: true,
       })
     ).isError,
   ).not.toBe(true);
+  second.runtime.db.sqlite
+    .prepare('UPDATE runs SET lease_expires_at = ? WHERE id = ?')
+    .run(new Date(second.clock.now().getTime() + 4 * 60 * 60_000).toISOString(), releasedId);
+  await bridge.close();
+  second.clock.advance(121 * 60_000);
+  second.runtime.db.sqlite
+    .prepare("UPDATE projects SET repo_path = 'C:/repo', main_branch = 'main' WHERE key = 'RCP'")
+    .run();
+  second.runtime.services.sync.ingest(second.runtime.write, 'worktrees', {
+    records: [
+      {
+        key: 'tree:RCP:scan396:C:/w/rcp-396',
+        kind: 'tree',
+        project: 'RCP',
+        scan_id: 'scan396',
+        path: 'C:/w/rcp-396',
+        branch: 'rcp-396-recovery',
+        head: 'a'.repeat(40),
+        is_main: false,
+        locked: false,
+        read: 'ok',
+        uncommitted_files: 0,
+        unpushed_commits: 0,
+        merged: false,
+        last_git_at: null,
+      },
+      {
+        key: 'scan:RCP:scan396',
+        kind: 'scan',
+        project: 'RCP',
+        scan_id: 'scan396',
+        repo_path: 'C:/repo',
+        main_branch: 'main',
+        status: 'ok',
+        complete: true,
+        tree_count: 1,
+        checked_at: second.clock.now().toISOString(),
+        main_path: null,
+      },
+    ] as unknown as { key: string }[],
+    run: { ok: true, interval_ms: 180_000 },
+  });
+  const ownerRelease = await second.app.request(`${url}/agent/standalone-lead-release`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-docket-host-capability': hostKey },
+    body: JSON.stringify({ id: 'RCP-396', reason: 'Lost MCP session.' }),
+  });
+  expect(ownerRelease.status, JSON.stringify(await ownerRelease.clone().json())).toBe(200);
   expect(
     second.runtime.db.sqlite
       .prepare('SELECT resume_token_digest FROM runs WHERE id = ?')
       .get(releasedId),
   ).toEqual({ resume_token_digest: null });
-  const refused = await bridge.call('heartbeat', { run_id: releasedId });
-  expect(refused.isError).toBe(true);
+  await expect(bridge.call('heartbeat', { run_id: releasedId })).rejects.toMatchObject({
+    code: 'rebind_refused',
+  });
   expect(existsSync(bridge.credentialPath(releasedId))).toBe(false);
 });

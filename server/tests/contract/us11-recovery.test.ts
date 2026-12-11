@@ -180,7 +180,14 @@ describe('a Docket restart (owner decision 41)', () => {
       resume_token: token,
       next_resume_token: newRunResumeToken(),
     };
-    expectToolError(await call(next, 'recover_run_session', proof), 'forbidden');
+    expectToolError(
+      await call(next, 'recover_run_session', {
+        ...proof,
+        resume_token: 'wrong-credential',
+      }),
+      'forbidden',
+    );
+    expectToolError(await call(next, 'recover_run_session', proof), 'conflict');
     const realHasStream = h.server.runtime.mcp.hasStream.bind(h.server.runtime.mcp);
     // Simulate an abrupt transport drop while the old hub entry remains.
     const dropped = vi

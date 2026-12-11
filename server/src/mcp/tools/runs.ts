@@ -8,7 +8,12 @@
  * implements the service; registration, schemas and copy stay as they are.
  */
 import { findSecret, ToolError } from '@docket/shared';
-import { newRunResumeToken, RESUME_META_KEY, runResumeDigest } from '../../run-resume.js';
+import {
+  matchesRunResumeDigest,
+  newRunResumeToken,
+  RESUME_META_KEY,
+  runResumeDigest,
+} from '../../run-resume.js';
 import { runSignal, serviceArgs, type ToolContext, type ToolHandlers } from '../register.js';
 
 /** The write context `ctx.mutate` hands a service (adapters import no domain module). */
@@ -151,13 +156,37 @@ export const runsHandlers: Pick<
     }
     if (args.resume_token) {
       const stored = ctx.runtime.db.sqlite
-        .prepare('SELECT session_id FROM runs WHERE id = ?')
-        .get(args.target_run_id) as { session_id: string | null } | undefined;
+        .prepare(
+          'SELECT session_id, resume_token_digest, client, label, state, lease_expires_at FROM runs WHERE id = ?',
+        )
+        .get(args.target_run_id) as
+        | {
+            session_id: string | null;
+            resume_token_digest: string | null;
+            client: string;
+            label: string | null;
+            state: string;
+            lease_expires_at: string;
+          }
+        | undefined;
       if (
         stored?.session_id &&
         stored.session_id !== next &&
         ctx.runtime.mcp.hasStream(stored.session_id)
       ) {
+        const validHolder =
+          args.role === 'implementer' &&
+          args.dispatch_id === undefined &&
+          ctx.session?.client === stored.client &&
+          (args.agent_label ?? null) === stored.label &&
+          ['open', 'needs_input', 'parked'].includes(stored.state) &&
+          (stored.state === 'parked' || Date.parse(stored.lease_expires_at) > ctx.now.getTime()) &&
+          matchesRunResumeDigest(args.target_run_id, args.resume_token, stored.resume_token_digest);
+        if (validHolder)
+          throw new ToolError(
+            'conflict',
+            'The bound MCP session still has an open stream; retry after it closes.',
+          );
         throw new ToolError('forbidden', 'Session recovery proof does not match this active run.');
       }
     }
