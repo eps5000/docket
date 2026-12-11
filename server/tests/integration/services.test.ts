@@ -188,7 +188,7 @@ describe('the service stubs', () => {
       'ownerSetStepDetails',
     ],
     evidence: ['addNote', 'linkArtifact', 'reportCommit'],
-    search: ['whoami', 'listProjects', 'searchItems', 'getChanges', 'palette'],
+    search: ['whoami', 'listProjects', 'searchItems', 'getChanges', 'waitForCondition', 'palette'],
     digest: ['get'],
     // Decision 37 (B42): findProblem and itemProblems.
     views: [

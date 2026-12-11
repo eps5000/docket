@@ -1700,7 +1700,8 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
     ].join('\n'),
   get_changes: (r, _a, now) =>
     [
-      s('get_changes', { count: r.events.length, next_cursor: r.next_cursor ?? 'none' }),
+      r.wait_result ??
+        s('get_changes', { count: r.events.length, next_cursor: r.next_cursor ?? 'none' }),
       ...r.events.map((e) => eventRow(e, now)),
     ].join('\n'),
   create_item: (r) =>

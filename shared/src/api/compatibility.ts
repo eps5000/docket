@@ -62,7 +62,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'f203c70d0d5a570e4c823cbbb044a8b7aac8cf3904393b2982cf2bf0acc44822',
+    digest: 'e4a2dfb51cc049e8694be522827fc86a19551b584823d747bc0c4cf055ffdfe9',
+    compatible_reason:
+      'DKT-390 adds an optional get_changes condition input and optional wait_result output. Existing event-feed calls and web API requests retain their meaning.',
+  },
+  {
+    version: 1,
+    digest: '110f4fe4757d89797a039026d18afb0d13ed54dfb43518946e36da0d23fe13a3',
     compatible_reason:
       'DKT-383 adds optional workflow_state.owner_step for a declared prerequisite to a pending release step. Existing response fields and requests retain their meaning; older clients ignore the field and definition 18 refreshes state tokens.',
   },

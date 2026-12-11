@@ -22,6 +22,7 @@ import {
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { assertAuditCursor } from './audit-evidence-lifecycle.js';
+import { waitForCondition } from './conditional-wait.js';
 import { APP_VERSION } from '../version.js';
 import { type In, type SearchService, type ServiceDeps } from './contracts.js';
 import { waitingOnDesign } from './design-review.js';
@@ -391,6 +392,8 @@ export function createSearchService(deps: ServiceDeps): SearchService {
         next_cursor: offset + limit < items.length ? encodeCursor(offset + limit) : null,
       };
     },
+
+    waitForCondition,
 
     getChanges(r, input) {
       const sql = r.db.sqlite;

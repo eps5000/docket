@@ -7614,6 +7614,9 @@
           "string",
           "null"
         ]
+      },
+      "wait_result": {
+        "type": "string"
       }
     },
     "required": [

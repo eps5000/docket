@@ -29,6 +29,16 @@ const DEFAULT_EVENTS = 20;
 const SYSTEM: Actor = { kind: 'system', client: null, label: null, session_id: null, run_id: null };
 
 const query = z.strictObject({
+  until_production: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/)
+    .optional(),
+  since_commit: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/)
+    .optional(),
+  until_decision: itemId.optional(),
+  decision_ref: z.string().min(1).max(80).optional(),
   cursor: z
     .string()
     .regex(/^\d{1,15}$/, { error: 'Expected a change cursor.' })
@@ -64,8 +74,45 @@ export async function changesWait(runtime: Runtime, c: Context): Promise<Respons
         400,
       );
     }
-    return c.json(errorBody(err.code, err.message, err.details), 400);
+    return c.json(
+      errorBody(err.code, err.message, err.details),
+      err.code === 'unavailable' ? 503 : 400,
+    );
   };
+  if (parsed.data.until_production || parsed.data.until_decision) {
+    if (cursor || project || item_id || types) {
+      return c.json(
+        errorBody('validation', 'A conditional wait cannot filter change events.'),
+        400,
+      );
+    }
+    try {
+      const result = await runtime.services.search.waitForCondition(
+        runtime,
+        parsed.data,
+        timeout_s * 1000,
+        c.req.raw.signal,
+      );
+      if (result.condition_status === 'closed') {
+        c.header('Retry-After', '1');
+        return c.json(errorBody('unavailable', 'Docket is restarting. Try again.'), 503);
+      }
+      if (result.condition_status === 'aborted') return c.body(null, 204);
+      c.header('Cache-Control', 'no-store');
+      if (format === 'text') {
+        const detail = result.server_commit
+          ? `server_commit=${result.server_commit} linear_main=${result.linear_main}`
+          : `decision_ref=${result.decision_ref}`;
+        return c.text(`${result.condition_status} ${detail}\n`);
+      }
+      return c.json({ status: result.condition_status, ...result });
+    } catch (err) {
+      if (err instanceof ToolError) return fail(err);
+      throw err;
+    }
+  }
+  if (parsed.data.since_commit || parsed.data.decision_ref)
+    return c.json(errorBody('validation', 'A wait condition is required.'), 400);
   const read = () => readContext(runtime.db, SYSTEM, runtime.clock());
   const filter = { project, item_id, types };
   // Without a cursor, wait for what happens from now on.

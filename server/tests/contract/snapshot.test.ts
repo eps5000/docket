@@ -185,7 +185,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
   get_context: [['id'], ['budget', 'known']],
   dependency_subgraph: [['id'], ['depth', 'direction', 'delay_days']],
   deferred_reviews: [[], ['project', 'cursor', 'limit']],
-  get_changes: [[], ['cursor', 'project', 'item_id', 'types', 'limit', 'wait_s']],
+  get_changes: [[], ['cursor', 'project', 'item_id', 'types', 'limit', 'wait_s', 'until']],
   get_digest: [['project'], ['cursor', 'known']],
   create_item: [
     ['project', 'type', 'title'],
@@ -494,6 +494,7 @@ const OUTPUTS: Record<string, string[]> = {
 
 /** Optional result fields, from the §5 Output lines (decisions 36 and 39: what's held). */
 const OPTIONAL_OUTPUTS: Record<string, string[]> = {
+  get_changes: ['wait_result'],
   get_item: [
     'item',
     'document_text',
