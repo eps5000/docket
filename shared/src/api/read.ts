@@ -268,7 +268,16 @@ export const needsYouQuery = input({ scope: scopeSchema });
 export const ownerActionSchema = z.object({
   /** Stable underlying ticket, resource, install or onboarding identity. */
   id: z.string(),
-  kind: z.enum(['review', 'question', 'agent_file', 'scope', 'triage', 'recovery', 'governance']),
+  kind: z.enum([
+    'review',
+    'question',
+    'agent_file',
+    'scope',
+    'triage',
+    'recovery',
+    'governance',
+    'production',
+  ]),
   reason: z.string(),
   action_text: z.string(),
   sources: z.array(z.string()),
@@ -301,6 +310,7 @@ export type HandledByOthers = z.infer<typeof handledByOthersSchema>;
 export const needsYouResponse = jsonResponse({
   /** Computed once by the server. Optional so older deployed servers still parse. */
   owner_actions: z.array(ownerActionSchema).optional(),
+  production_revision_note: z.string().optional(),
   handled_by_others: z.array(handledByOthersSchema).optional(),
   for_you_now: z.array(forYouRowSchema),
   problems: z.array(problemSchema),

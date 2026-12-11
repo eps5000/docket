@@ -139,7 +139,7 @@ describe('Using Docket’s default (FR-202)', () => {
     renderIn(<WorkflowNotes project="RCP" projectName="Recipe App" />);
     await screen.findByText('Using Docket’s default 1.0');
     expect(document.querySelector('[data-workflow-rules]')?.textContent).toBe(
-      'Rules: Docket default 1.0 (no notes of its own) · owner-only until the kit is approved · Ready by owner · solo off · epic run cap 4',
+      'Rules: Docket default 1.0 (no notes of its own) · owner-only until the kit is approved · Ready by owner · solo off · epic run cap 4 · production updates owner',
     );
     await waitFor(() =>
       expect(screen.getByLabelText('Docket’s default Workflow notes').textContent).toContain(

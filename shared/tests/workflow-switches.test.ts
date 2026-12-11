@@ -128,6 +128,7 @@ describe('parseSwitches: values', () => {
       ready_authority: 'planners',
       solo_mode: 'on',
       epic_run_cap: 7,
+      production_updates: 'agents',
     });
   });
 });
@@ -237,6 +238,7 @@ describe('parseSwitches: what counts', () => {
       ready_authority: 'producer',
       solo_mode: 'on',
       epic_run_cap: 2,
+      production_updates: 'agents',
     });
   });
 });
@@ -249,19 +251,19 @@ describe('rulesLine (the always-kept rules: line)', () => {
 
   it('a full block', () => {
     expect(rulesLine(parseSwitches(notes(switchesBlock())), 3)).toBe(
-      'Workflow notes v3 · Ready by producer · solo off · epic run cap 4',
+      'Workflow notes v3 · Ready by producer · solo off · epic run cap 4 · production updates agents',
     );
   });
 
   it('notes without a block', () => {
     expect(rulesLine(parseSwitches('# Notes\n'), 2)).toBe(
-      'Workflow notes v2, no Switches block: Docket defaults · Ready by producer · solo off · epic run cap 4',
+      'Workflow notes v2, no Switches block: Docket defaults · Ready by producer · solo off · epic run cap 4 · production updates agents',
     );
   });
 
   it('marks defaults and unreadable lines', () => {
     expect(rulesLine(parseSwitches(notes('## Switches', '- Solo mode: maybe')), 5)).toBe(
-      'Workflow notes v5 · Ready by producer (default) · solo off (line 6 unreadable) · epic run cap 4 (default)',
+      'Workflow notes v5 · Ready by producer (default) · solo off (line 6 unreadable) · epic run cap 4 (default) · production updates agents (default)',
     );
   });
 });
@@ -269,7 +271,7 @@ describe('rulesLine (the always-kept rules: line)', () => {
 describe('switchesBlock', () => {
   it('writes the block the parser reads back', () => {
     expect(switchesBlock()).toBe(
-      '## Switches\n- Ready authority: producer\n- Solo mode: off\n- Epic run cap: 4',
+      '## Switches\n- Ready authority: producer\n- Solo mode: off\n- Epic run cap: 4\n- Production updates: agents',
     );
     const custom = { ready_authority: 'owner', solo_mode: 'on', epic_run_cap: 12 } as const;
     expect(switchValues(parseSwitches(switchesBlock(custom)))).toEqual({
@@ -277,6 +279,7 @@ describe('switchesBlock', () => {
       review_env: 'merge',
       promote_command: null,
       smoke_command: null,
+      production_updates: 'agents',
     });
   });
 });

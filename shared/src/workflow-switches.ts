@@ -1,6 +1,6 @@
 /**
  * Workflow switches (DKT-60 FR-101, FR-102, FR-103; DKT-57 guardrails,
- * Foundation; BUILD_SPEC §5.48): the six owner settings the server reads
+ * Foundation; BUILD_SPEC §5.48): the seven owner settings the server reads
  * from a project's saved Workflow notes. Prose isn't read: only a fixed block
  *
  * ```
@@ -11,6 +11,7 @@
  * - Review environment: merge
  * - Promote command: none
  * - Smoke command: none
+ * - Production updates: agents
  * ```
  *
  * Only the owner saves Workflow notes (agents propose), so a value read here
@@ -22,9 +23,9 @@
  * - Only lines under the first `## Switches` heading count, up to the next
  *   heading. Keys match without regard to case; unknown keys are ignored; the
  *   first line for a key wins.
- * - No notes (none, or only whitespace): owner-only defaults (owner, off, and
- *   the configured epic run cap).
- * - Notes without the block: Docket's default (producer, off, 4).
+ * - No notes (none, or only whitespace): owner-only defaults (owner, off,
+ *   configured epic run cap, and owner production updates).
+ * - Notes without the block: Docket's default (producer, off, 4, agents).
  * - A block without a key: that key takes Docket's default.
  * - A value that can't be read: the strict default for that key, and the
  *   line is listed in `unreadable` (Problem `workflow_switch_unreadable`).
@@ -37,6 +38,7 @@ export const SWITCH_KEYS = [
   'review_env',
   'promote_command',
   'smoke_command',
+  'production_updates',
 ] as const;
 export type SwitchKey = (typeof SWITCH_KEYS)[number];
 
@@ -46,6 +48,7 @@ export type ReadyAuthority = (typeof READY_AUTHORITIES)[number];
 
 export const SOLO_MODES = ['off', 'on'] as const;
 export type SoloMode = (typeof SOLO_MODES)[number];
+export type ProductionUpdates = 'owner' | 'agents';
 
 /** The epic run cap is a whole number in this range. */
 export const EPIC_RUN_CAP_RANGE = { min: 1, max: 20 } as const;
@@ -61,6 +64,7 @@ export const SWITCH_LABELS: Record<SwitchKey, string> = {
   review_env: 'Review environment',
   promote_command: 'Promote command',
   smoke_command: 'Smoke command',
+  production_updates: 'Production updates',
 };
 
 export const SWITCHES_HEADING = '## Switches';
@@ -72,6 +76,7 @@ export interface WorkflowSwitches {
   review_env: string;
   promote_command: string | null;
   smoke_command: string | null;
+  production_updates: ProductionUpdates;
 }
 
 /** The strict default: no notes, or a value the parser can't read. */
@@ -82,6 +87,7 @@ export const STRICT_SWITCHES: Readonly<WorkflowSwitches> = {
   review_env: 'merge',
   promote_command: null,
   smoke_command: null,
+  production_updates: 'owner',
 };
 
 /** Docket's default notes (DKT-53): notes without a block, or a key missing from it. */
@@ -92,6 +98,7 @@ export const DOCKET_DEFAULT_SWITCHES: Readonly<WorkflowSwitches> = {
   review_env: 'merge',
   promote_command: null,
   smoke_command: null,
+  production_updates: 'agents',
 };
 
 /**
@@ -124,6 +131,7 @@ export interface ParsedSwitches {
   review_env: SwitchReading<string>;
   promote_command: SwitchReading<string | null>;
   smoke_command: SwitchReading<string | null>;
+  production_updates: SwitchReading<ProductionUpdates>;
   /** Lines whose value couldn't be read, in note order. */
   unreadable: { key: SwitchKey; line_no: number; line: string }[];
 }
@@ -166,6 +174,7 @@ function readValue(key: SwitchKey, raw: string): WorkflowSwitches[SwitchKey] | u
     return (READY_AUTHORITIES as readonly string[]).includes(v) ? (v as ReadyAuthority) : undefined;
   if (key === 'solo_mode')
     return (SOLO_MODES as readonly string[]).includes(v) ? (v as SoloMode) : undefined;
+  if (key === 'production_updates') return v === 'owner' || v === 'agents' ? v : undefined;
   if (!/^\d+$/.test(v)) return undefined;
   const n = Number(v);
   return n >= EPIC_RUN_CAP_RANGE.min && n <= EPIC_RUN_CAP_RANGE.max ? n : undefined;
@@ -186,6 +195,7 @@ export function parseSwitches(
       review_env: { value: 'merge', source: 'no_notes' },
       promote_command: { value: null, source: 'no_notes' },
       smoke_command: { value: null, source: 'no_notes' },
+      production_updates: { value: 'owner', source: 'no_notes' },
       unreadable: [],
     };
   }
@@ -201,6 +211,7 @@ export function parseSwitches(
       review_env: { value: 'merge', source: 'no_block' },
       promote_command: { value: null, source: 'no_block' },
       smoke_command: { value: null, source: 'no_block' },
+      production_updates: { value: 'agents', source: 'no_block' },
       unreadable: [],
     };
   }
@@ -238,6 +249,7 @@ export function parseSwitches(
     review_env: pick('review_env'),
     promote_command: pick('promote_command'),
     smoke_command: pick('smoke_command'),
+    production_updates: pick('production_updates'),
     unreadable,
   };
 }
@@ -251,6 +263,7 @@ export function switchValues(p: ParsedSwitches): WorkflowSwitches {
     review_env: p.review_env.value,
     promote_command: p.promote_command.value,
     smoke_command: p.smoke_command.value,
+    production_updates: p.production_updates.value,
   };
 }
 
@@ -266,6 +279,7 @@ export function switchesBlock(
     `- ${SWITCH_LABELS.ready_authority}: ${s.ready_authority}`,
     `- ${SWITCH_LABELS.solo_mode}: ${s.solo_mode}`,
     `- ${SWITCH_LABELS.epic_run_cap}: ${s.epic_run_cap}`,
+    `- ${SWITCH_LABELS.production_updates}: ${DOCKET_DEFAULT_SWITCHES.production_updates}`,
   ].join('\n');
 }
 
@@ -291,5 +305,6 @@ export function rulesLine(p: ParsedSwitches, notesVersion?: number | null): stri
     `Ready by ${p.ready_authority.value}${mark(p.ready_authority)}`,
     `solo ${p.solo_mode.value}${mark(p.solo_mode)}`,
     `epic run cap ${p.epic_run_cap.value}${mark(p.epic_run_cap)}`,
+    `production updates ${p.production_updates.value}${mark(p.production_updates)}`,
   ].join(' · ');
 }

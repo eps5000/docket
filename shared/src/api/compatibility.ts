@@ -84,6 +84,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-396 adds an optional run resume proof and an installed worker bridge. Existing MCP calls and web API requests retain their meaning; older clients may continue using the prior-session proof.',
   },
+  {
+    version: 1,
+    digest: '593f030c95ca9fc5bc23b92658b85eb7388b5fc6e7c2fa3fada7e47fb434b97d',
+    compatible_reason:
+      'DKT-402 adds a production owner-action kind, an optional revision note, and an owner-only production defer route. Existing requests and response fields keep their meaning; definition 19 refreshes workflow-state tokens.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

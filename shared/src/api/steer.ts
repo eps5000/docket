@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { SPLIT_RELATIONS } from '../enums.js';
 import { IDLE_ACTIONS } from '../midflight.js';
-import { itemId, objectId, text } from '../mcp/common.js';
+import { itemId, objectId, projectKey, text } from '../mcp/common.js';
 import { splitCarry } from '../mcp/items.js';
 import { LIMITS, QUESTION_FORM, TEXT_LIMITS } from '../mcp/limits.js';
 import { grantProposalFields } from '../mcp/grant-proposal.js';
@@ -15,6 +15,7 @@ import {
   checkSchema,
   humanReviewItemSchema,
   itemSummarySchema,
+  decisionRecordSchema,
   questionSchema,
   workStepSchema,
 } from '../mcp/types.js';
@@ -23,6 +24,9 @@ import { json, route } from './route.js';
 
 const itemParams = input({ id: itemId });
 const removed = ownerMutationOutput({ removed: z.literal(true) });
+const productionDeferParams = input({ key: projectKey });
+const productionDeferBody = input({ revision: text(100), reason: text(TEXT_LIMITS.note) });
+const productionDeferResponse = ownerMutationOutput({ decision: decisionRecordSchema });
 
 // ---- Messages ----
 
@@ -148,6 +152,16 @@ export const removeHumanReviewBody = input({ expected_version: expectedVersion.o
 export const humanReviewResponse = ownerMutationOutput({ hr_item: humanReviewItemSchema });
 
 export const steerRoutes = {
+  'projects.productionDefer': route({
+    method: 'POST',
+    path: '/api/projects/:key/production-defer',
+    group: 'steer',
+    params: productionDeferParams,
+    query: noInput,
+    body: productionDeferBody,
+    response: json(productionDeferResponse),
+    undoable: true,
+  }),
   'items.answer': route({
     method: 'POST',
     path: '/api/items/:id/answer',

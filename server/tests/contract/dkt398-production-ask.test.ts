@@ -45,6 +45,23 @@ async function gf538() {
     .run(epic);
   h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
   h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ticket);
+  h.server.runtime.db.sqlite
+    .prepare(
+      "INSERT INTO github_prs (id, repo, number, title, head_branch, state, draft, merged_sha, base_branch, default_branch, merged_at, ci, opened_at, remote_updated_at, created_at, updated_at) VALUES ('gf-regression-pr', 'eps5000/recipes', 9999, 'GF regression', 'gf-regression', 'merged', 0, ?, 'main', 'main', ?, 'passed', ?, ?, ?, ?)",
+    )
+    .run(
+      'f'.repeat(40),
+      '2026-11-05T10:00:00Z',
+      '2026-11-05T09:00:00Z',
+      '2026-11-05T10:00:00Z',
+      '2026-11-05T10:00:00Z',
+      '2026-11-05T10:00:00Z',
+    );
+  h.server.runtime.db.sqlite
+    .prepare(
+      "INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at) VALUES ('gf-regression-link', 'gf-regression-pr', ?, 'primary', ?, ?)",
+    )
+    .run(ticket, '2026-11-05T10:00:00Z', '2026-11-05T10:00:00Z');
   expectOk(await h.call('release_lead', { id: epic, run_id, reason: 'Build complete.' }));
   return epic;
 }
@@ -75,13 +92,49 @@ it('GF-538 raises one owner ask and epic waiting line on the very next read only
   expect(
     evaluate(h.server.runtime.db, epic, h.server.runtime.clock().toISOString()).owner_step?.text,
   ).toBe('update production');
+  const epicRead = expectOk(await h.call('get_item', { id: epic, view: 'summary' })).structured
+    .item as { workflow_state: { owner_step?: { text: string } } };
+  expect(epicRead.workflow_state.owner_step?.text).toBe('update production');
+});
+
+it('clears the project ask as soon as Production smoke passes', async () => {
+  const epic = await gf538();
+  ownerNotes('owner');
+  const before = await h.server.request('/api/needs-you?scope=RCP');
+  expect(
+    ((await before.json()) as { owner_actions: { kind: string }[] }).owner_actions.some(
+      (x) => x.kind === 'production',
+    ),
+  ).toBe(true);
+  h.server.runtime.db.sqlite
+    .prepare(
+      "INSERT INTO agent_checks (id, item_id, position, text, state, evidence, provenance, added_by, version, created_at, updated_at) VALUES ('smoke-check', ?, 0, 'Production smoke', 'pass', ?, 'agent', 'gf-producer', 1, ?, ?)",
+    )
+    .run(
+      epic,
+      `main ${'f'.repeat(40)}; deployed version 1.2.3`,
+      '2026-11-06T11:00:00Z',
+      '2026-11-06T11:00:00Z',
+    );
+  const after = await h.server.request('/api/needs-you?scope=RCP');
+  expect(
+    ((await after.json()) as { owner_actions: { kind: string }[] }).owner_actions.filter(
+      (x) => x.kind === 'production',
+    ),
+  ).toEqual([]);
 });
 
 it('owner defer records the revision and clears the ask; agent credentials are refused', async () => {
   const epic = await gf538();
   ownerNotes('owner');
+  const before = await h.server.request('/api/needs-you?scope=RCP');
+  const ask = (
+    (await before.json()) as { owner_actions: { kind: string; sources: string[] }[] }
+  ).owner_actions.find((x) => x.kind === 'production');
+  expect(ask).toBeDefined();
+  const revision = ask!.sources.find((x) => x.startsWith('revision:'))!.slice('revision:'.length);
   const path = '/api/projects/RCP/production-defer';
-  const body = JSON.stringify({ revision: 'abc1234', reason: 'Wait for the release window.' });
+  const body = JSON.stringify({ revision, reason: 'Wait for the release window.' });
   const agent = await h.server.app.request(`${ORIGIN}${path}`, {
     method: 'POST',
     headers: {
@@ -90,7 +143,7 @@ it('owner defer records the revision and clears the ask; agent credentials are r
     },
     body,
   });
-  expect(agent.status).toBe(401);
+  expect(agent.status).toBe(403);
   const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
     method: 'POST',
     headers: {
@@ -99,13 +152,20 @@ it('owner defer records the revision and clears the ask; agent credentials are r
     body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
   });
   const cookies = parseSetCookies(unlock);
+  const ownerHeaders = {
+    'content-type': 'application/json',
+    cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`,
+    'x-docket-csrf': cookies.docket_csrf!.value,
+  };
+  const stale = await h.server.app.request(`${ORIGIN}${path}`, {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({ revision: 'old-revision', reason: 'Stale page.' }),
+  });
+  expect(stale.status).toBe(409);
   const owner = await h.server.app.request(`${ORIGIN}${path}`, {
     method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`,
-      'x-docket-csrf': cookies.docket_csrf!.value,
-    },
+    headers: ownerHeaders,
     body,
   });
   expect(owner.status).toBe(200);
@@ -114,7 +174,7 @@ it('owner defer records the revision and clears the ask; agent credentials are r
       "SELECT decision_md FROM decision_records WHERE project_key = 'RCP' AND authority = 'owner' ORDER BY created_at DESC LIMIT 1",
     )
     .get() as { decision_md: string };
-  expect(decision.decision_md).toContain('abc1234');
+  expect(decision.decision_md).toContain(revision);
   const response = await h.server.request('/api/needs-you?scope=RCP');
   const page = (await response.json()) as { owner_actions: { kind: string }[] };
   expect(page.owner_actions.filter((x) => x.kind === 'production')).toEqual([]);

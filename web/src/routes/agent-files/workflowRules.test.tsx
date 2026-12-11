@@ -68,10 +68,10 @@ describe('the rules line (FR-103)', () => {
     expect(workflowRules(notes('', 0)).text).toBe(RULES_NONE);
     expect(workflowRules(notes('  \n', 2)).text).toBe('none · owner-only defaults apply');
     expect(workflowRules(notes(WORKFLOW_STARTER, 3)).text).toBe(
-      'Workflow notes v3 · Ready by producer · solo off · epic run cap 4',
+      'Workflow notes v3 · Ready by producer · solo off · epic run cap 4 · production updates agents (default)',
     );
     expect(workflowRules(notes('# Rules\n\nBe kind.\n', 1)).text).toBe(
-      'Workflow notes v1, no Switches block: Docket defaults · Ready by producer · solo off · epic run cap 4',
+      'Workflow notes v1, no Switches block: Docket defaults · Ready by producer · solo off · epic run cap 4 · production updates agents',
     );
   });
 
@@ -84,7 +84,7 @@ describe('the rules line (FR-103)', () => {
       return el!;
     });
     expect(line.textContent).toBe(
-      'Rules: Workflow notes v4 · Ready by owner (line 2 unreadable) · solo on · epic run cap 4 (default)',
+      'Rules: Workflow notes v4 · Ready by owner (line 2 unreadable) · solo on · epic run cap 4 (default) · production updates agents (default)',
     );
     expect(document.querySelector('[data-workflow-unreadable="2"]')?.textContent).toContain(
       '“- Ready authority: anyone”',

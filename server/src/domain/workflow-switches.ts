@@ -12,7 +12,12 @@
  * it (Ready authority, solo mode, the epic run cap) and the Problems that
  * report it are built by the tickets that own them.
  */
-import { parseSwitches, rulesLine, type ParsedSwitches } from '@docket/shared';
+import {
+  parseSwitches,
+  rulesLine,
+  type ParsedSwitches,
+  type ProductionUpdates,
+} from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { templateDefault } from './agent-files.js';
 
@@ -27,6 +32,17 @@ export interface ResolvedSwitches extends ParsedSwitches {
 export interface ResolveSwitchesOptions {
   /** The configured epic run cap (`DOCKET_EPIC_RUN_CAP`), used only with no notes. Default 4. */
   epicRunCap?: number;
+}
+
+/** The hot read path needs only this switch, not the default-kit label and rules line. */
+export function productionUpdateMode(db: Db, project: string): ProductionUpdates {
+  const row = db.sqlite
+    .prepare(
+      `SELECT content_md FROM project_workflows WHERE project_key = ?
+       ORDER BY version_no DESC LIMIT 1`,
+    )
+    .get(project) as { content_md: string } | undefined;
+  return parseSwitches(row?.content_md ?? null).production_updates.value;
 }
 
 /** The project's switches, each with its source. Empty or whitespace-only notes count as none. */
@@ -81,5 +97,6 @@ export function defaultRulesLine(
     `Ready by ${p.ready_authority.value}`,
     `solo ${p.solo_mode.value}`,
     `epic run cap ${p.epic_run_cap.value}`,
+    `production updates ${p.production_updates.value}`,
   ].join(' · ');
 }

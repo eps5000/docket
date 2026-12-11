@@ -58,6 +58,7 @@ export function workflowRules(
         `Ready by ${parsed.ready_authority.value}`,
         `solo ${parsed.solo_mode.value}`,
         `epic run cap ${parsed.epic_run_cap.value}`,
+        `production updates ${parsed.production_updates.value}`,
       ].join(' · '),
       unreadable: [],
     };
