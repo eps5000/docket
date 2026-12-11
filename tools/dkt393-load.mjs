@@ -237,7 +237,13 @@ try {
         health_failures: health.filter((p) => !p.ok).length,
         health_max_ms: Math.max(...health.map((p) => p.ms)),
         lag_max_ms: Math.max(...samples.map((s) => s.max_ms)),
-        lag_p95_ms: percentile(
+        lag_p95_ms:
+          samples.at(-1).full_p95_ms ??
+          percentile(
+            samples.map((s) => s.p95_ms),
+            0.95,
+          ),
+        lag_interval_p95_ms: percentile(
           samples.map((s) => s.p95_ms),
           0.95,
         ),
