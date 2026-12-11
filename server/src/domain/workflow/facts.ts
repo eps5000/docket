@@ -383,9 +383,7 @@ export function pageTicketFacts(
     facts.pr_merged = prState === 'merged';
     const reviewEnv = pageReviewEnv(row.project_key);
     facts.reached_review_env =
-      ((row.type === 'Exploration' || !!row.shared_none_at) &&
-        !row.has_commit &&
-        !row.has_pr_link) ||
+      (row.type === 'Exploration' && !row.has_commit && !row.has_pr_link) ||
       (facts.pr_merged &&
         (reviewEnv === 'merge' || observedDeploys.get(row.id)?.has(reviewEnv) === true));
     facts.bug_regression_incomplete = !regressionDone;
@@ -624,8 +622,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.pr_merged = prState === 'merged';
     const reviewEnv = reviewEnvFor(db, item.project_key);
     const noCodeChange =
-      (item.type === 'Exploration' ||
-        !!(item as ItemRow & { shared_none_at: string | null }).shared_none_at) &&
+      item.type === 'Exploration' &&
       !db.sqlite.prepare('SELECT 1 FROM commits WHERE item_id = ? LIMIT 1').get(itemId) &&
       !db.sqlite
         .prepare("SELECT 1 FROM artifacts WHERE item_id = ? AND kind = 'pr' LIMIT 1")

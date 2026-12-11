@@ -147,8 +147,7 @@ describe('DKT-328 Bug regression gate', () => {
         run_id,
       }),
     );
-    // With shared changes declared none and no reported commit, the evidenced
-    // regression check reconciles this no-code fixture to Done immediately.
+    expectOk(await h.call('set_status', { id, status: 'done', run_id }));
     expect(status(id)).toBe('done');
   });
 
@@ -191,7 +190,6 @@ describe('DKT-328 Bug regression gate', () => {
     expect(status(id)).toBe('ready');
     const run_id = expectOk(await h.call('claim_lead', { id, agent_label: 'bug-fixer' })).structured
       .run_id as string;
-    expectOk(await h.call('set_status', { id, status: 'progress', run_id }));
     expectOk(await h.call('set_status', { id, status: 'done', run_id }));
     expect(status(id)).toBe('done');
   });

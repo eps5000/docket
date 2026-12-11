@@ -55,12 +55,6 @@ async function releaseMergePair() {
   const ticket = tickets[0]!;
   const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
     .structured.run_id as string;
-  const at = h.server.runtime.clock().toISOString();
-  h.server.runtime.db.sqlite
-    .prepare(
-      "INSERT INTO commits (id,item_id,sha,pushed,reported_by,reported_at,created_at,updated_at) VALUES (?,?,?,1,'agent',?,?,?)",
-    )
-    .run(`commit_${ticket}`, ticket, 'a'.repeat(40), at, at, at);
   expectOk(
     await h.call(
       'set_checks',

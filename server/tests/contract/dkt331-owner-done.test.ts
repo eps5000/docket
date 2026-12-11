@@ -320,7 +320,6 @@ describe('DKT-331 owner no-packet Bug Done', () => {
     const headers = await ownerHeaders();
     expect((await patch(id, headers, { status: 'ready', approve_gaps: true })).status).toBe(200);
     expectOk(await h.call('claim_lead', { id, agent_label: 'bug-fixer' }));
-    expectOk(await h.call('set_status', { id, status: 'progress' }));
     expect((await detail(id, headers)).owner_done).toEqual({
       available: true,
       requires_override: false,
