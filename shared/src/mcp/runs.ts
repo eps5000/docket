@@ -238,6 +238,8 @@ function checkActivity(
 
 export const claimLeadInput = mutationInput({
   id: itemId,
+  /** DKT-396: issue a private resume credential only to clients that can retain it. */
+  resume_capability: z.literal(true).optional(),
   /** For example `orca-w3`. */
   agent_label: agentLabel.optional(),
   ...recoveryFields,
@@ -285,6 +287,8 @@ export const releaseLeadOutput = mutationOutput({ item: itemSummarySchema });
 
 export const startRunInput = mutationInput({
   id: itemId,
+  /** DKT-396: preserve legacy session behavior unless the client opts in. */
+  resume_capability: z.literal(true).optional(),
   parent_run_id: runIdField,
   agent_label: agentLabel.optional(),
   /** DKT-372: verify a stale lead's unknown worktree before takeover. */

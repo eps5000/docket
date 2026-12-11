@@ -1700,12 +1700,16 @@
   },
   {
     "name": "claim_lead",
-    "description": "Claim lead before work; pass workspace and brief. Use returned run_id on calls. Errors: seam_conflict, design_review. Details: docket-worker.",
+    "description": "Claim lead; pass workspace, brief, then use run_id. Errors: seam_conflict, design_review. Details: docket-worker.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "id": {
           "type": "string"
+        },
+        "resume_capability": {
+          "type": "boolean",
+          "const": true
         },
         "agent_label": {
           "type": "string",
@@ -1893,7 +1897,7 @@
   },
   {
     "name": "release_lead",
-    "description": "Release lead with exit; item returns to Ready. Producers may take_over stale work. Details: docket-worker exit-reports.",
+    "description": "Release lead; return item to Ready. Producers may take_over. Details: docket-worker exit-reports.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2004,12 +2008,16 @@
   },
   {
     "name": "start_run",
-    "description": "Start child run under a lead. For stale lead with unknown worktree, triage:true permits only clean pushed report. Details: docket-worker.",
+    "description": "Start child run; triage:true allows a clean report on stale work. Details: docket-worker.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "id": {
           "type": "string"
+        },
+        "resume_capability": {
+          "type": "boolean",
+          "const": true
         },
         "parent_run_id": {
           "type": "string"

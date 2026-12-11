@@ -249,6 +249,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
     ['id'],
     [
       'agent_label',
+      'resume_capability',
       'workspace',
       'orchestrator',
       'brief',
@@ -267,6 +268,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
     ['id', 'parent_run_id'],
     [
       'agent_label',
+      'resume_capability',
       'triage',
       'workspace',
       'orchestrator',

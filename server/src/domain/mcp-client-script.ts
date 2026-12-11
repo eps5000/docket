@@ -113,17 +113,10 @@ function createClient(options = {}) {
     const stream = await fetch(url + '/mcp', { method: 'GET', headers: headers({ accept: 'text/event-stream' }), signal: streamAbort.signal });
     if (!stream.ok || !stream.body) throw error('MCP stream did not open', 'protocol');
   }
-  async function oldSessionExists(record) {
-    if (!record || !record.session_id) return false;
-    const response = await fetch(url + '/mcp', { method: 'POST', headers: headers({ 'mcp-session-id': record.session_id }), body: JSON.stringify({ jsonrpc: '2.0', id: ++sequence, method: 'tools/call', params: { name: 'whoami', arguments: {} } }) });
-    if (response.status === 404) return false;
-    if (!response.ok) throw error('Cannot check former MCP session', 'protocol');
-    return true;
+  async function rebind(runId) {
+    return withCredentialLock(runId, () => rebindUnlocked(runId));
   }
-  async function rebind(runId, onlyIfLost = false) {
-    return withCredentialLock(runId, () => rebindUnlocked(runId, onlyIfLost));
-  }
-  async function rebindUnlocked(runId, onlyIfLost = false) {
+  async function rebindUnlocked(runId) {
     const record = readCredential(runId);
     if (!record) throw error('No private credential for this run', 'credential_store');
     if (!session && record.client) clientName = record.client;
@@ -135,10 +128,6 @@ function createClient(options = {}) {
       }
     }
     if (record.session_id === session && record.tokens.length === 1) return false;
-    if (await oldSessionExists(record)) {
-      if (onlyIfLost) return false;
-      throw error('Former run session remains active', 'prior_live');
-    }
     if (!session) await connect();
     await openRecoveryStream();
     try {
@@ -179,12 +168,15 @@ function createClient(options = {}) {
       if (prior && prior.session_id !== session) await rebind(args.run_id);
     }
     let result;
-    try { result = await rpc('tools/call', { name, arguments: args }); }
+    const requestArgs = name === 'claim_lead' || name === 'start_run'
+      ? { ...args, resume_capability: true }
+      : args;
+    try { result = await rpc('tools/call', { name, arguments: requestArgs }); }
     catch (cause) {
       if (cause.code !== 'session_lost') throw cause;
       await connect();
       if (args.run_id) await rebind(args.run_id);
-      result = await rpc('tools/call', { name, arguments: args });
+      result = await rpc('tools/call', { name, arguments: requestArgs });
     }
     if (!result.isError && (name === 'claim_lead' || name === 'start_run')) {
       const runId = (result.structuredContent && result.structuredContent.run_id) || (result._meta && result._meta['docket/run_id']);
@@ -230,7 +222,7 @@ if (require.main === module) {
   } else {
     const urlAt = args.indexOf('--url');
     const client = createClient({ url: urlAt >= 0 ? args[urlAt + 1] : undefined });
-    client.rebind(args[1], true).then((changed) => {
+    client.rebind(args[1]).then((changed) => {
       process.stdout.write(changed ? 'run rebound\n' : 'run session still active\n');
       return client.close();
     }).catch((cause) => {

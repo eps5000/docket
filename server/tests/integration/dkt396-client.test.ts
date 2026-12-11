@@ -124,11 +124,43 @@ it('installed bridge saves the token privately and rebinds after server replacem
   const runId = (claimed._meta as Record<string, string>)['docket/run_id']!;
   const stored = JSON.parse(readFileSync(bridge.credentialPath(runId), 'utf8')) as {
     token: string;
+    session_id: string;
   };
   expect(stored.token).toEqual(expect.any(String));
   expect(JSON.stringify(claimed)).not.toContain(stored.token);
   expect(JSON.stringify(claimed.content)).not.toContain(stored.token);
   expect(claimed.structuredContent).toBeUndefined();
+
+  // The first process vanishes without DELETE. Its session remains registered,
+  // yet the next bridge process can take custody and the old session is fenced.
+  bridge = clientFactory({
+    url,
+    token: first.runtime.secrets.agentToken(),
+    clientName: 'claude-code',
+    store: join(tmp.dir, 'private', createHash('sha256').update(url).digest('hex').slice(0, 24)),
+  });
+  expect(first.runtime.mcp.session(stored.session_id)).toBeTruthy();
+  expect((await bridge.call('heartbeat', { run_id: runId })).isError).not.toBe(true);
+  const oldWrite = await fetch(`${url}/mcp`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      authorization: `Bearer ${first.runtime.secrets.agentToken()}`,
+      'mcp-session-id': stored.session_id,
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 900,
+      method: 'tools/call',
+      params: {
+        name: 'heartbeat',
+        arguments: { run_id: runId },
+      },
+    }),
+  });
+  expect(await oldWrite.text()).toContain('forbidden');
+  // A crash does not call close(); server replacement drops both sessions.
 
   await stop(http);
   http = undefined;

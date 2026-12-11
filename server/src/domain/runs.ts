@@ -1136,6 +1136,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         if (changed.changes !== 1) deny();
       } else if (input.role === 'implementer') {
         if (
+          active.resume_token_digest !== null ||
           active.session_id !== input.previous_session_id ||
           w.actor.client !== active.client ||
           (input.agent_label ?? null) !== active.label ||

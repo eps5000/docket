@@ -81,7 +81,7 @@ export const runsHandlers: Pick<
   | 'update_run_status'
 > = {
   claim_lead: (args, ctx) => {
-    const resumeToken = newRunResumeToken();
+    const resumeToken = args.resume_capability ? newRunResumeToken() : undefined;
     const coordinatorClient = requireCoordinatorSession(ctx, args.orchestrator, false);
     // Reporting instructions must never block claiming (decision 30): a reported file
     // whose text looks like a secret keeps its key and hash, and loses its text, before
@@ -108,7 +108,7 @@ export const runsHandlers: Pick<
       throw err;
     }
     firstSignal(ctx, out.run_id);
-    ctx.privateMeta[RESUME_META_KEY] = resumeToken;
+    if (resumeToken) ctx.privateMeta[RESUME_META_KEY] = resumeToken;
     ctx.privateMeta['docket/run_id'] = out.run_id;
     return out;
   },
@@ -122,7 +122,7 @@ export const runsHandlers: Pick<
     }
   },
   start_run: (args, ctx) => {
-    const resumeToken = newRunResumeToken();
+    const resumeToken = args.resume_capability ? newRunResumeToken() : undefined;
     const coordinatorClient = requireCoordinatorSession(ctx, args.orchestrator, true);
     const input = {
       ...serviceArgs(args),
@@ -132,7 +132,7 @@ export const runsHandlers: Pick<
     };
     const out = ctx.mutate((w) => ctx.services.runs.startRun(w, input, resumeToken));
     firstSignal(ctx, out.run_id);
-    ctx.privateMeta[RESUME_META_KEY] = resumeToken;
+    if (resumeToken) ctx.privateMeta[RESUME_META_KEY] = resumeToken;
     ctx.privateMeta['docket/run_id'] = out.run_id;
     return out;
   },
@@ -149,15 +149,11 @@ export const runsHandlers: Pick<
     if (args.previous_session_id && ctx.runtime.mcp.hasStream(args.previous_session_id)) {
       throw new ToolError('forbidden', 'The previous MCP session is still active.');
     }
-    if (args.resume_token) {
-      const old = ctx.runtime.db.sqlite
-        .prepare('SELECT session_id FROM runs WHERE id = ?')
-        .get(args.target_run_id) as { session_id: string | null } | undefined;
-      if (old?.session_id && old.session_id !== next && ctx.runtime.mcp.session(old.session_id)) {
-        throw new ToolError('forbidden', 'The previous MCP session is still active.');
-      }
-    }
-    const resumeToken = args.resume_token ? args.next_resume_token : newRunResumeToken();
+    // A valid run-scoped token proves custody even if an abandoned process
+    // left the former session registered. The transaction changes the bound
+    // session; subsequent writes from the former one are fenced there.
+    // The private-ID path is only for legacy runs; it never mints a token.
+    const resumeToken = args.resume_token ? args.next_resume_token : undefined;
     const out = ctx.mutate((w) =>
       ctx.services.runs.recoverSession(
         w,
@@ -165,8 +161,6 @@ export const runsHandlers: Pick<
         resumeToken ? runResumeDigest(args.target_run_id, resumeToken) : undefined,
       ),
     );
-    if (!args.resume_token && args.role === 'implementer')
-      ctx.privateMeta[RESUME_META_KEY] = resumeToken;
     return out;
   },
   // Heartbeats are not events (contracts/events.md): a receipt write, outside the write path.

@@ -64,11 +64,11 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   upsert_label:
     'Create a label or update its brief: an initiative across epics, with its shared decisions.',
   claim_lead:
-    'Claim lead before work; pass workspace and brief. Use returned run_id on calls. Errors: seam_conflict, design_review. Details: docket-worker.',
+    'Claim lead; pass workspace, brief, then use run_id. Errors: seam_conflict, design_review. Details: docket-worker.',
   release_lead:
-    'Release lead with exit; item returns to Ready. Producers may take_over stale work. Details: docket-worker exit-reports.',
+    'Release lead; return item to Ready. Producers may take_over. Details: docket-worker exit-reports.',
   start_run:
-    'Start child run under a lead. For stale lead with unknown worktree, triage:true permits only clean pushed report. Details: docket-worker.',
+    'Start child run; triage:true allows a clean report on stale work. Details: docket-worker.',
   recover_run_session: 'Rebind an open run with private proof.',
   heartbeat:
     'Signal step, workspace, resources or phase; check_in_minutes marks a wait but not live work. Details: docket-worker waiting.',

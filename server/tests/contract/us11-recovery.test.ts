@@ -18,7 +18,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { Hono } from 'hono';
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { restartSweep, sweepOnce } from '../../src/jobs/sweeper.js';
 import { createRuntime, type Runtime } from '../../src/runtime.js';
@@ -159,9 +159,91 @@ const runOf = (s: S, runId: string) =>
   };
 
 describe('a Docket restart (owner decision 41)', () => {
+  it('lets token custody supersede an abandoned live session and fences its writes', async () => {
+    h = await startHarness();
+    const claimed = await call(h.a, 'claim_lead', {
+      id: 'RCP-17',
+      agent_label: 'restart-worker',
+      resume_capability: true,
+    });
+    const runId = expectOk(claimed).structured.run_id as string;
+    const token = (claimed as { _meta?: Record<string, string> })._meta?.[
+      'docket/run_resume_token'
+    ];
+    const next = await h.connect(CLIENT_A);
+    expectOk(
+      await call(next, 'recover_run_session', {
+        target_run_id: runId,
+        role: 'implementer',
+        agent_label: 'restart-worker',
+        resume_token: token,
+        next_resume_token: newRunResumeToken(),
+      }),
+    );
+    expectOk(await call(next, 'heartbeat', { run_id: runId }));
+    expectToolError(await call(h.a, 'heartbeat', { run_id: runId }), 'forbidden');
+    expectToolError(
+      await call(h.a, 'add_note', {
+        id: 'RCP-17',
+        run_id: runId,
+        text: 'Old session write.',
+      }),
+      'forbidden',
+    );
+    await next.close();
+  });
+
+  it('keeps the per-process legacy client flow when no credential was requested', async () => {
+    h = await startHarness();
+    const claimed = await call(h.a, 'claim_lead', { id: 'RCP-17', agent_label: 'legacy-worker' });
+    const runId = expectOk(claimed).structured.run_id as string;
+    expect(
+      (claimed as { _meta?: Record<string, string> })._meta?.['docket/run_resume_token'],
+    ).toBeUndefined();
+    expect(
+      h.server.runtime.db.sqlite
+        .prepare('SELECT resume_token_digest FROM runs WHERE id = ?')
+        .get(runId),
+    ).toEqual({ resume_token_digest: null });
+    const oldSession = await sessionId(h.a);
+    const nextProcess = await h.connect(CLIENT_A);
+    expectOk(await call(nextProcess, 'heartbeat', { run_id: runId }));
+    expectOk(
+      await call(nextProcess, 'add_note', {
+        id: 'RCP-17',
+        run_id: runId,
+        text: 'Legacy process continued.',
+      }),
+    );
+    await h.a.close();
+    await nextProcess.close();
+    await h.server.runtime.mcp.close();
+    const recoveryClient = await h.connect(CLIENT_A);
+    const recovered = await call(recoveryClient, 'recover_run_session', {
+      target_run_id: runId,
+      previous_session_id: oldSession,
+      role: 'implementer',
+      agent_label: 'legacy-worker',
+    });
+    expectOk(recovered);
+    expect(
+      (recovered as { _meta?: Record<string, string> })._meta?.['docket/run_resume_token'],
+    ).toBeUndefined();
+    expect(
+      h.server.runtime.db.sqlite
+        .prepare('SELECT resume_token_digest FROM runs WHERE id = ?')
+        .get(runId),
+    ).toEqual({ resume_token_digest: null });
+    await recoveryClient.close();
+  });
+
   it('requires a rebind before a second session may write under a claimed run', async () => {
     h = await startHarness();
-    const claimed = await call(h.a, 'claim_lead', { id: 'RCP-17', agent_label: 'bound-worker' });
+    const claimed = await call(h.a, 'claim_lead', {
+      id: 'RCP-17',
+      agent_label: 'bound-worker',
+      resume_capability: true,
+    });
     const runId = expectOk(claimed).structured.run_id as string;
     const token = (claimed as { _meta?: Record<string, string> })._meta?.[
       'docket/run_resume_token'
@@ -215,6 +297,7 @@ describe('a Docket restart (owner decision 41)', () => {
     const result = await call(h.a, 'claim_lead', {
       id: 'RCP-17',
       agent_label: 'expired-worker',
+      resume_capability: true,
     });
     const runId = expectOk(result).structured.run_id as string;
     const token = (result as { _meta?: Record<string, unknown> })._meta?.[
@@ -242,6 +325,7 @@ describe('a Docket restart (owner decision 41)', () => {
       id: 'RCP-17',
       agent_label: 'restart-worker',
       idempotency_key: 'dkt396-claim',
+      resume_capability: true,
     });
     const claimed = expectOk(claimResult);
     const runId = claimed.structured.run_id as string;
@@ -256,6 +340,7 @@ describe('a Docket restart (owner decision 41)', () => {
       id: 'RCP-17',
       agent_label: 'restart-worker',
       idempotency_key: 'dkt396-claim',
+      resume_capability: true,
     });
     expectOk(replay);
     expect(
@@ -264,35 +349,25 @@ describe('a Docket restart (owner decision 41)', () => {
     const childResult = await call(h.a, 'start_run', {
       id: 'RCP-17',
       parent_run_id: runId,
-      agent_label: 'other-worker',
+      agent_label: 'restart-worker',
+      resume_capability: true,
     });
     const childRunId = expectOk(childResult).structured.run_id as string;
     const childToken = (childResult as { _meta?: Record<string, unknown> })._meta?.[
       'docket/run_resume_token'
     ];
-    const liveOther = await h.connect(CLIENT_A);
-    const oldId = await sessionId(h.a);
-    const realHasStream = h.server.runtime.mcp.hasStream.bind(h.server.runtime.mcp);
-    const noOldStream = vi
-      .spyOn(h.server.runtime.mcp, 'hasStream')
-      .mockImplementation((id) => (id === oldId ? false : realHasStream(id)));
-    try {
-      expectToolError(
-        await call(liveOther, 'recover_run_session', {
-          target_run_id: runId,
-          role: 'implementer',
-          agent_label: 'restart-worker',
-          resume_token: credential,
-          next_resume_token: newRunResumeToken(),
-        }),
-        'forbidden',
-      );
-    } finally {
-      noOldStream.mockRestore();
-    }
-
+    const oldSession = await sessionId(h.a);
     const { app, runtime } = await restart(h);
     const agent = await connectTo(app, runtime);
+    expectToolError(
+      await call(agent, 'recover_run_session', {
+        target_run_id: runId,
+        role: 'implementer',
+        agent_label: 'restart-worker',
+        previous_session_id: oldSession,
+      }),
+      'forbidden',
+    );
     expectToolError(
       await call(agent, 'recover_run_session', {
         target_run_id: runId,
@@ -348,7 +423,7 @@ describe('a Docket restart (owner decision 41)', () => {
       await call(childAgent, 'recover_run_session', {
         target_run_id: childRunId,
         role: 'implementer',
-        agent_label: 'other-worker',
+        agent_label: 'restart-worker',
         resume_token: childToken,
         next_resume_token: newRunResumeToken(),
       }),
