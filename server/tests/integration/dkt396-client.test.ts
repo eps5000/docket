@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
@@ -43,19 +43,27 @@ const stop = (server: ServerType) =>
     server.close(() => resolve());
   });
 const waitForRun = (directory: string, url: string, runId: string, token: string) =>
-  new Promise<{ code: number | null; output: string }>((resolve) => {
+  new Promise<{ code: number | null; output: string; bridgeOnly: boolean }>((resolve) => {
     const windows = process.platform === 'win32';
-    const command = windows ? 'powershell' : 'bash';
-    const args = windows
-      ? [
-          '-NoProfile',
-          '-NonInteractive',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-File',
-          join(directory, 'docket-wait.ps1'),
-        ]
-      : [join(directory, 'docket-wait.sh')];
+    // The sealed no-network contract container is node:22-bookworm-slim and
+    // intentionally has no curl. The host integration job exercises the wait
+    // script; the sealed pass still exercises the installed bridge CLI.
+    const bridgeOnly =
+      process.env.DOCKET_TEST_NO_CURL === '1' ||
+      (!windows && spawnSync('curl', ['--version'], { stdio: 'ignore' }).status !== 0);
+    const command = bridgeOnly ? process.execPath : windows ? 'powershell' : 'bash';
+    const args = bridgeOnly
+      ? [join(directory, 'docket-mcp.cjs'), '--rebind-run', runId, '--url', url]
+      : windows
+        ? [
+            '-NoProfile',
+            '-NonInteractive',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-File',
+            join(directory, 'docket-wait.ps1'),
+          ]
+        : [join(directory, 'docket-wait.sh')];
     const child = spawn(
       command,
       [...args, '--production', 'a'.repeat(40), '--run', runId, '--url', url, '--timeout', '10'],
@@ -70,7 +78,7 @@ const waitForRun = (directory: string, url: string, runId: string, token: string
     let output = '';
     child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()));
     child.stderr.on('data', (chunk: Buffer) => (output += chunk.toString()));
-    child.on('close', (code) => resolve({ code, output }));
+    child.on('close', (code) => resolve({ code, output, bridgeOnly }));
   });
 
 afterEach(async () => {
@@ -242,7 +250,8 @@ it('installed bridge saves the token privately and rebinds after server replacem
   await bridge.close();
   const waited = await waitForRun(tmp.dir, url, runId, second.runtime.secrets.agentToken());
   expect(waited.code, waited.output).toBe(0);
-  expect(waited.output).toContain('via=exact');
+  if (waited.bridgeOnly) expect(waited.output).toMatch(/run (?:rebound|session still active)/);
+  else expect(waited.output).toContain('via=exact');
   const waitRotated = JSON.parse(readFileSync(bridge.credentialPath(runId), 'utf8')) as {
     token: string;
   };
