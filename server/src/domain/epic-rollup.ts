@@ -42,6 +42,7 @@ export function epicRollups(
   config: Config,
   problems: readonly Problem[],
   targetGroup?: string,
+  workflowStates?: ReturnType<typeof pageWorkflowStates>,
 ): Map<string, EpicRollup> {
   const items = [...s.items.values()].filter(
     (item) => open(item) && (!targetGroup || groupOf(item) === targetGroup),
@@ -116,12 +117,14 @@ export function epicRollups(
 
   // DKT-351's step projection is intentionally unbounded for this internal
   // fold; Overview still uses its 30-row response limit.
-  const current = pageWorkflowStates(
-    s.db,
-    items.map((item) => item.id),
-    s.now,
-    config,
-  );
+  const current =
+    workflowStates ??
+    pageWorkflowStates(
+      s.db,
+      items.map((item) => item.id),
+      s.now,
+      config,
+    );
   const activeSteps = new Set<string>();
   for (const item of items) {
     const step = current.get(item.id)?.owner_step;

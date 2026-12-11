@@ -3048,7 +3048,7 @@ export function createViewsService(
         ...(rollupScope
           ? {
               rollup: rollupFor(
-                epicRollups(rollupScope.s, deps.config, rollupScope.all, row.id),
+                epicRollups(rollupScope.s, deps.config, rollupScope.all, row.id, pageStates),
                 row.id,
               ),
             }
