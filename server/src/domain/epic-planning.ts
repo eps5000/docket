@@ -44,6 +44,7 @@ import {
   type PlanningApprovalFacts,
 } from './workflow/planning-approval.js';
 import { typeInfoOf, type StoredPlanningRequest, type TypeInfo } from './ticket-types.js';
+import { latestScopeChange, scopeChangeLabel } from './workflow/scope-currency.js';
 import type { InverseOp, WriteContext } from './write.js';
 
 const PLANNABLE = new Set(['inbox', 'planning']);
@@ -314,6 +315,14 @@ export function planningStepsOf(
     // The planning writer readies shaped tickets with the epic. The legacy
     // manual writer still requires their Ready moves before verification.
     (enginePlanning || notReady.length === 0);
+  const staleTicket =
+    readiness?.result === 'pass'
+      ? tickets.find(
+          (ticket) =>
+            !readiness.tickets.some((checked) => checked.id === ticket.id && checked.current),
+        )
+      : undefined;
+  const scopeCause = staleTicket ? latestScopeChange(db, staleTicket.id, null, noteSeq) : null;
   const verificationReason = !spec
     ? 'Write spec.md before verification.'
     : openQuestions > 0
@@ -330,17 +339,21 @@ export function planningStepsOf(
                 ? 'Ask a verifier in a different session from the producer to record the readiness pass.'
                 : readiness.tickets.length !== tickets.length ||
                     readiness.tickets.some((ticket) => !ticket.current)
-                  ? `Readiness is stale: ticket scope or content changed after the pass (${
-                      tickets
-                        .filter(
-                          (ticket) =>
-                            !readiness.tickets.some(
-                              (checked) => checked.id === ticket.id && checked.current,
-                            ),
-                        )
-                        .map((ticket) => ticket.id)
-                        .join(', ') || 'a removed ticket'
-                    }). Ask an independent verifier to check every current ticket again.`
+                  ? `Readiness is stale: ${
+                      scopeCause
+                        ? `${staleTicket?.id} ${scopeChangeLabel(scopeCause)} changed at ${scopeCause.at}`
+                        : `ticket scope or content changed after the pass (${
+                            tickets
+                              .filter(
+                                (ticket) =>
+                                  !readiness.tickets.some(
+                                    (checked) => checked.id === ticket.id && checked.current,
+                                  ),
+                              )
+                              .map((ticket) => ticket.id)
+                              .join(', ') || 'a removed ticket'
+                          })`
+                    }. Ask an independent verifier to check every current ticket again.`
                   : noteSeq <= planningChangeSeq
                     ? `Readiness is stale: ${effectiveChange?.type === 'document.added' ? `${effectiveChange.document_name ?? 'a planning document'} changed` : 'a planning question changed'} after the pass. Ask an independent verifier to check the current plan again.`
                     : 'Ask an independent verifier to check every current ticket and planning document again.';

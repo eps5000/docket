@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { expectOk, startHarness, type ContractHarness } from './harness.js';
+import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
 
@@ -149,19 +149,81 @@ async function readyEpic() {
 }
 
 describe('DKT-388 Ready child documents', () => {
-  it('keeps a GF-302 epic Ready when a child receives its task contract, then admits the claim', async () => {
+  it.each(['task-contract.md', 'freeze-proof.md', 'execution-notes.md'])(
+    'keeps a GF-302 epic Ready when a child receives %s, then admits the claim',
+    async (name) => {
+      const { epic, child } = await readyEpic();
+      const before = db()
+        .prepare(
+          'SELECT last_shape_change_seq AS seq FROM workflow_event_summary WHERE item_id = ?',
+        )
+        .get(child) as { seq: number };
+      expectOk(
+        await h.call('put_document', {
+          item_id: child,
+          name,
+          kind: 'planning',
+          content_text: '# Execution contract\nThe frozen outcome is unchanged.',
+        }),
+      );
+      const event = db()
+        .prepare(
+          "SELECT data FROM events WHERE item_id = ? AND type = 'document.added' ORDER BY seq DESC LIMIT 1",
+        )
+        .get(child) as { data: string };
+      expect(JSON.parse(event.data)).toMatchObject({ readiness_shape_change: false });
+      expect(
+        db()
+          .prepare(
+            'SELECT last_shape_change_seq AS seq FROM workflow_event_summary WHERE item_id = ?',
+          )
+          .get(child),
+      ).toEqual(before);
+      reconcile();
+      expect(storedStatus(epic)).toBe('ready');
+      expect(storedStatus(child)).toBe('ready');
+      expectOk(await h.call('claim_lead', { id: child, agent_label: 'implementer' }));
+    },
+  );
+
+  it.each([
+    ['outcome', 'outcome_md'],
+    ['acceptance', 'acceptance'],
+    ['shared parts', 'shared'],
+  ])('still voids readiness after a change to %s and names its time', async (label, field) => {
     const { epic, child } = await readyEpic();
-    expectOk(
-      await h.call('put_document', {
-        item_id: child,
-        name: 'task-contract.md',
-        kind: 'planning',
-        content_text: '# Execution contract\nThe frozen outcome is unchanged.',
-      }),
-    );
+    if (field === 'shared') {
+      expectOk(
+        await h.call('declare_shared_changes', {
+          id: child,
+          changes: [{ part: 'file:synthetic-readiness', change: 'change' }],
+          new_parts: [{ key: 'file:synthetic-readiness', paths: ['src/readiness.ts'] }],
+        }),
+      );
+    } else {
+      const version = (
+        db().prepare('SELECT version FROM items WHERE id = ?').get(child) as { version: number }
+      ).version;
+      expectOk(
+        await h.call('update_item', {
+          id: child,
+          expected_version: version,
+          ...(field === 'outcome_md'
+            ? { outcome_md: 'A different deliverable.' }
+            : { acceptance: ['The changed criterion passes.'] }),
+        }),
+      );
+    }
+    const change = db()
+      .prepare('SELECT at FROM events WHERE item_id = ? ORDER BY seq DESC LIMIT 1')
+      .get(child) as { at: string };
     reconcile();
-    expect(storedStatus(epic)).toBe('ready');
-    expect(storedStatus(child)).toBe('ready');
-    expectOk(await h.call('claim_lead', { id: child, agent_label: 'implementer' }));
+    expect(storedStatus(epic)).toBe('planning');
+    const error = expectToolError(
+      await h.call('claim_lead', { id: child, agent_label: 'implementer' }),
+      'epic_not_ready',
+    );
+    expect(error.message).toContain(label);
+    expect(error.message).toContain(change.at);
   });
 });

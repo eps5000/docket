@@ -378,7 +378,8 @@ const READINESS_CHANGE_EVENTS = [
 
 /** Ticket and epic planning use the same question and document exceptions. */
 export const READINESS_PLANNING_CHANGE_SQL = `(
-  (e.type = 'document.added' AND json_extract(e.data, '$.kind') = 'planning')
+  (e.type = 'document.added' AND json_extract(e.data, '$.kind') = 'planning'
+    AND coalesce(json_extract(e.data, '$.readiness_shape_change'), 1) = 1)
   OR e.type = 'question.withdrawn'
   OR (e.type IN ('question.asked', 'question.answered') AND NOT EXISTS (
     SELECT 1 FROM questions q
