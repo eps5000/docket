@@ -33,7 +33,7 @@ import { evaluate } from './workflow/engine.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import { ownerManualStatusMove } from './workflow/transitions.js';
 import type { ServiceDeps } from './contracts.js';
-import { assertEpicPlanningReady } from './epic-planning.js';
+import { assertEpicPlanningReady, epicPlanningOf } from './epic-planning.js';
 import { assertKnockOnsReady, assertNoCrossEpicTicketLinks } from './readiness.js';
 import { newId } from './ids.js';
 import {
@@ -623,9 +623,16 @@ export function assertTicketStartAllowed(
   const epic = requireItem(db, ticket.epic_id);
   const state = evaluate(db, ticket.id, now ?? new Date().toISOString(), { config });
   if (state.phase === 'build' || state.phase === 'release') return;
+  const verificationReason =
+    epic.status === 'planning'
+      ? epicPlanningOf(db, epic, config)?.steps.find((step) => step.key === 'verification')?.reason
+      : null;
+  const nextAction = verificationReason?.startsWith('Readiness is stale:')
+    ? verificationReason
+    : state.next_action;
   throw new ToolError(
     'epic_not_ready',
-    `${ticket.id} cannot start while its workflow phase is ${state.phase}. ${state.next_action ?? 'Read the epic workflow state.'}.`.replace(
+    `${ticket.id} cannot start while its workflow phase is ${state.phase}. ${nextAction ?? 'Read the epic workflow state.'}.`.replace(
       /\.\.$/,
       '.',
     ),
@@ -635,7 +642,7 @@ export function assertTicketStartAllowed(
         epic_status: epic.status,
         ticket_type: ticket.type,
         phase: state.phase,
-        next_action: state.next_action,
+        next_action: nextAction,
       },
     },
   );
