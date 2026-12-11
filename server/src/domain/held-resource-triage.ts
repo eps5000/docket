@@ -23,32 +23,7 @@ export function heldResourceTriage(db: Db, now: string, scope = 'all'): HeldReso
     .prepare(
       `
     SELECT rr.id, rr.item_id, rr.run_id, rr.kind, rr.hold_reason, rr.identity_key,
-           i.epic_id, i.project_key,
-           COALESCE((SELECT e.at FROM events e
-             WHERE e.type = 'resource.register_changed'
-               AND json_extract(e.data, '$.resource_id') = rr.id
-               AND json_extract(e.data, '$.state') = 'unknown'
-               AND json_extract(e.data, '$.custody') = 'held'
-               AND json_extract(e.data, '$.action') IN ('identity_conflict', 'host_unknown', 'unknown')
-             ORDER BY e.seq DESC LIMIT 1),
-             rr.created_at) AS hold_at,
-           (SELECT e.seq FROM events e
-             WHERE e.type = 'resource.register_changed'
-               AND json_extract(e.data, '$.resource_id') = rr.id
-               AND json_extract(e.data, '$.state') = 'unknown'
-               AND json_extract(e.data, '$.custody') = 'held'
-               AND json_extract(e.data, '$.action') IN ('identity_conflict', 'host_unknown', 'unknown')
-             ORDER BY e.seq DESC LIMIT 1) AS hold_seq,
-           (SELECT e.at FROM events e
-             WHERE e.type = 'resource.register_changed'
-               AND json_extract(e.data, '$.resource_id') = rr.id
-               AND json_extract(e.data, '$.action') = 'owner_stop_authorized'
-             ORDER BY e.seq DESC LIMIT 1) AS stop_at,
-           (SELECT e.seq FROM events e
-             WHERE e.type = 'resource.register_changed'
-               AND json_extract(e.data, '$.resource_id') = rr.id
-               AND json_extract(e.data, '$.action') = 'owner_stop_authorized'
-             ORDER BY e.seq DESC LIMIT 1) AS stop_seq
+           rr.created_at, i.epic_id, i.project_key
     FROM resource_register rr
     JOIN items i ON i.id = rr.item_id JOIN runs r ON r.id = rr.run_id
     WHERE rr.state = 'unknown' AND rr.custody = 'held'
@@ -61,20 +36,63 @@ export function heldResourceTriage(db: Db, now: string, scope = 'all'): HeldReso
     )
     .all(scope, scope) as (Omit<
     HeldResourceTriage,
-    'triage_seq' | 'present' | 'stop_authorized' | 'retriage_due'
+    'hold_at' | 'triage_seq' | 'present' | 'stop_authorized' | 'retriage_due'
   > & {
     epic_id: string | null;
     project_key: string;
+    created_at: string;
     hold_reason: string | null;
     identity_key: string | null;
-    hold_seq: number | null;
-    stop_at: string | null;
-    stop_seq: number | null;
   })[];
   if (rows.length === 0) return [];
+  // The item/type index bounds this read to resource events on affected items.
+  // The former four correlated subqueries scanned the whole events table once
+  // per held resource, including unrelated sync and agent activity.
+  const idsByItem = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const ids = idsByItem.get(row.item_id) ?? new Set<string>();
+    ids.add(row.id);
+    idsByItem.set(row.item_id, ids);
+  }
+  const eventDetails = new Map<
+    string,
+    { hold_at?: string; hold_seq?: number; stop_at?: string; stop_seq?: number }
+  >();
+  const events = db.sqlite.prepare(
+    `SELECT seq, at, data FROM events INDEXED BY events_item_type_seq
+     WHERE item_id = ? AND type = 'resource.register_changed' ORDER BY seq DESC`,
+  );
+  for (const [itemId, ids] of idsByItem) {
+    for (const event of events.all(itemId) as { seq: number; at: string; data: string | null }[]) {
+      let data: { resource_id?: unknown; state?: unknown; custody?: unknown; action?: unknown };
+      try {
+        data = JSON.parse(event.data ?? 'null') ?? {};
+      } catch {
+        continue;
+      }
+      if (typeof data.resource_id !== 'string' || !ids.has(data.resource_id)) continue;
+      const detail = eventDetails.get(data.resource_id) ?? {};
+      if (
+        detail.hold_seq === undefined &&
+        data.state === 'unknown' &&
+        data.custody === 'held' &&
+        ['identity_conflict', 'host_unknown', 'unknown'].includes(String(data.action))
+      ) {
+        detail.hold_at = event.at;
+        detail.hold_seq = event.seq;
+      }
+      if (detail.stop_seq === undefined && data.action === 'owner_stop_authorized') {
+        detail.stop_at = event.at;
+        detail.stop_seq = event.seq;
+      }
+      eventDetails.set(data.resource_id, detail);
+    }
+  }
   const detail = cleanupDetail(db).register_rows;
   return rows.flatMap((row) => {
-    const age = Date.parse(now) - Date.parse(row.hold_at);
+    const event = eventDetails.get(row.id);
+    const holdAt = event?.hold_at ?? row.created_at;
+    const age = Date.parse(now) - Date.parse(holdAt);
     if (!Number.isFinite(age) || age < DAY) return [];
     const record = detail[row.id];
     const present =
@@ -85,7 +103,7 @@ export function heldResourceTriage(db: Db, now: string, scope = 'all'): HeldReso
       record.host_verified_presence === true &&
       currentRegisterCleanupRecord(db, record, now);
     const stopAuthorized = row.hold_reason === 'owner_stop_authorized';
-    const stopAt = Date.parse(row.stop_at ?? '');
+    const stopAt = Date.parse(event?.stop_at ?? '');
     const stopAge = Date.parse(now) - stopAt;
     const retriageDue = stopAuthorized && Number.isFinite(stopAge) && stopAge >= DAY;
     const producer = row.epic_id ? epicProducer(db, row.epic_id) : null;
@@ -93,8 +111,8 @@ export function heldResourceTriage(db: Db, now: string, scope = 'all'): HeldReso
       ? Number.isFinite(stopAt)
         ? new Date(stopAt + DAY).toISOString()
         : null
-      : row.hold_at;
-    const noteAfter = stopAuthorized ? row.stop_seq : row.hold_seq;
+      : holdAt;
+    const noteAfter = stopAuthorized ? event?.stop_seq : event?.hold_seq;
     const notes = producer?.session
       ? (db.sqlite
           .prepare(
@@ -128,7 +146,7 @@ export function heldResourceTriage(db: Db, now: string, scope = 'all'): HeldReso
         item_id: row.item_id,
         run_id: row.run_id,
         kind: row.kind,
-        hold_at: row.hold_at,
+        hold_at: holdAt,
         triage_seq: triage?.seq ?? null,
         present,
         stop_authorized: stopAuthorized,
