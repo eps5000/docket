@@ -367,7 +367,7 @@ describe('bounded task handoff', () => {
     expect(refusal.message).toContain('already held a task');
   });
 
-  it('refuses a task claim while an earlier child remains open after its lead ends', () => {
+  it('ends an earlier task child with its lead so a successor can claim', () => {
     const lead = d.agent('codex', { session_id: 'ended-lead-session' });
     const parent = d.write(lead, (w, s) =>
       s.runs.claim(w, {
@@ -378,13 +378,18 @@ describe('bounded task handoff', () => {
       }),
     ).run_id;
     const worker = d.agent('codex', { session_id: 'open-child-session' });
-    d.write(worker, (w, s) => s.runs.startRun(w, { parent_run_id: parent, ...input() }));
+    const child = d.write(worker, (w, s) =>
+      s.runs.startRun(w, { parent_run_id: parent, ...input() }),
+    ).run_id;
     d.write({ ...lead, run_id: parent }, (w, s) =>
       s.runs.release(w, { id: 'RCP-17', run_id: parent, reason: 'Lead handoff' }),
     );
     const successor = d.agent('codex', { session_id: 'successor-lead-session' });
-    const refusal = d.fails(successor, (w, s) => s.runs.claim(w, input()), 'conflict');
-    expect(refusal.message).toContain('task child');
+    expect(d.row('SELECT state, end_reason FROM runs WHERE id = ?', child)).toEqual({
+      state: 'interrupted',
+      end_reason: 'released',
+    });
+    expect(d.write(successor, (w, s) => s.runs.claim(w, input())).run_id).toMatch(/^run_/);
   });
 
   it('refuses a contract for another task, off-contract files and an over-cap brief', () => {

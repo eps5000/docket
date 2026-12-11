@@ -53,6 +53,7 @@ import { parseJson, storedWorkspace, treeKey, workspaceFacts } from './recovery-
 import type { WriteContext } from './write.js';
 import type { Config } from '../config.js';
 import { releaseStatusProjection } from './workflow/transitions.js';
+import { endChildrenForParent } from './run-children.js';
 
 /** Each condition a takeover can fail, in the order a refusal names them (the tie-break). */
 export const TAKEOVER_FAILURES = [
@@ -476,6 +477,7 @@ function releaseStaleHolder(
     },
     objects: [{ kind: 'run', id: holder.id }],
   });
+  endChildrenForParent(w, holder.id);
   if (item.status === 'progress') {
     releaseStatusProjection(w, item.id, {
       status_pin: null,
