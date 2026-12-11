@@ -129,6 +129,7 @@ import { assertEpicPlanningReady } from './epic-planning.js';
 import { setPostmortem } from './postmortem.js';
 import { postmortemEligibility } from './workflow/postmortem-eligibility.js';
 import { endChildrenForPlanningReset, endLeadForOwner } from './runs.js';
+import { endChildrenForParent } from './run-children.js';
 
 /** Fields that write their own event: sent alone, they write no `item.updated`. */
 const OWN_EVENT_FIELDS = new Set(['midflight_reason', 'midflight_note', 'postmortem']);
@@ -1277,6 +1278,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           end_reason: 'lease_expired',
           summary: LEASE_EXPIRED_SUMMARY,
         });
+        endChildrenForParent(w, lead.id);
         lead = undefined;
       }
       const endsClaim =
@@ -1458,6 +1460,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           },
           objects: [{ kind: 'run', id: lead.id }],
         });
+        endChildrenForParent(w, lead.id);
         // Decision 61: closing as Done is a complete exit.
         if (to === 'done') {
           recordExit(w, lead, item, { outcome: 'complete', left: [] }, 'done', endedSeq);

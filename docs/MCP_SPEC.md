@@ -1099,6 +1099,10 @@ For a Bug, name the regression test in acceptance criteria and publish a matchin
 - **Read-only.** It never changes state; the coordinator acts on it.
 - **After a Docket restart (decision 41; B49):** open runs stay open, so a restart adds nothing to `interrupted`. A run silent since the restart may be under `stale` with a `lease_expires_at` still ahead: leave it, because its agent's next call with its `run_id` continues. If it never returns, the lease ends it (`lease_expired`) and it moves to `interrupted`. A child run gets the same window: any call with its `run_id` continues it, and one still silent at the deadline ends as `interrupted` (`service_restart`) without affecting its parent. Children aren't listed under `interrupted`, which is for leads. On a lead, `service_restart` appears only on runs that ended before B49. The output shape is unchanged; the one addition to the contract is the event type `service.restarted` (one per restart that kept runs, with `runs_kept`).
 
+- **Startup orphan repair (DKT-408):** startup housekeeping interrupts an active child whose parent is already ended and emits one `run.ended` event with `parent_run_id`, `parent_end_reason`, and `repair: true`. Repeating startup does not emit another event for that child.
+
+- **Parent-child end (DKT-408):** any path that ends a lead run also ends its open, `needs_input`, or parked children in the same write. An ordinary end gives the child `end_reason: released`; owner release and cancellation propagate `owner_released` and `canceled`. The child's `run.ended` event names the parent run and its end reason. A child ending independently does not end its parent.
+
 ---
 
 ### 5.10 Agent files (decision 30)

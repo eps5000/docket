@@ -99,6 +99,7 @@ import {
 import { settleClaim } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { claimBranchHint } from './project-git.js';
+import { endChildrenForParent } from './run-children.js';
 import { runAdmission } from './run-admission.js';
 import { renderTaskHandoff, taskHandoffOf } from './task-handoff.js';
 import { pilotPairingRecorded, taskDecisionRecorded } from './task-budget-stop.js';
@@ -136,8 +137,8 @@ import {
  * touches the item; its caller moves the item with a status event. An Epic
  * handoff keeps the Epic's lifecycle status and is not undoable.
  *
- * Returns the run it ended, or undefined when the item has no lead. Child
- * runs are left as they are, as on lease expiry: they end themselves.
+ * Returns the run it ended, or undefined when the item has no lead. Active
+ * children end in the same write when their parent lead ends.
  */
 export function endLeadForOwner(
   w: WriteContext,
@@ -178,6 +179,7 @@ export function endLeadForOwner(
     objects: [{ kind: 'run', id: lead.id }],
     inverse: opts.handoffEpic ? null : [touchItem],
   });
+  endChildrenForParent(w, lead.id);
   return lead;
 }
 
@@ -308,6 +310,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       },
       objects: [{ kind: 'run', id: run.id }],
     });
+    endChildrenForParent(w, run.id);
     if (item.status === 'progress' && !hold) {
       if (item.type === 'Epic' && deps.config.engineWrites.length > 0)
         applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
@@ -1479,6 +1482,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         },
         objects: [{ kind: 'run', id: run.id }],
       });
+      endChildrenForParent(w, run.id);
       if (input.exit) {
         recordExit(w, run, item, { outcome: input.exit.outcome, left }, 'release', releasedSeq);
       }
@@ -1872,6 +1876,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         },
         objects: [{ kind: 'run', id: run.id }],
       });
+      endChildrenForParent(w, run.id);
       if (input.exit) {
         recordExit(
           w,
