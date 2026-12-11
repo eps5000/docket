@@ -149,6 +149,18 @@ export const runsHandlers: Pick<
     if (args.previous_session_id && ctx.runtime.mcp.hasStream(args.previous_session_id)) {
       throw new ToolError('forbidden', 'The previous MCP session is still active.');
     }
+    if (args.resume_token) {
+      const stored = ctx.runtime.db.sqlite
+        .prepare('SELECT session_id FROM runs WHERE id = ?')
+        .get(args.target_run_id) as { session_id: string | null } | undefined;
+      if (
+        stored?.session_id &&
+        stored.session_id !== next &&
+        ctx.runtime.mcp.hasStream(stored.session_id)
+      ) {
+        throw new ToolError('forbidden', 'Session recovery proof does not match this active run.');
+      }
+    }
     // A valid run-scoped token proves custody even if an abandoned process
     // left the former session registered. The transaction changes the bound
     // session; subsequent writes from the former one are fenced there.

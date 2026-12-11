@@ -12,6 +12,9 @@ const safeRun = /^run_[A-Za-z0-9_-]{1,96}$/;
 const hash = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const baseUrl = (value) => (value || process.env.DOCKET_URL || 'http://127.0.0.1:7420').replace(/\/+$/, '').replace(/\/mcp$/, '');
 const error = (message, code) => Object.assign(new Error(message), { code });
+const isForbidden = (result) => result && result.isError &&
+  (result.structuredContent && result.structuredContent.code === 'forbidden' ||
+    /^forbidden\b/i.test(result.content && result.content[0] && result.content[0].text || ''));
 
 function createClient(options = {}) {
   const url = baseUrl(options.url);
@@ -113,21 +116,26 @@ function createClient(options = {}) {
     const stream = await fetch(url + '/mcp', { method: 'GET', headers: headers({ accept: 'text/event-stream' }), signal: streamAbort.signal });
     if (!stream.ok || !stream.body) throw error('MCP stream did not open', 'protocol');
   }
-  async function rebind(runId) {
-    return withCredentialLock(runId, () => rebindUnlocked(runId));
+  async function rebind(runId, force = false) {
+    return withCredentialLock(runId, () => rebindUnlocked(runId, force));
   }
-  async function rebindUnlocked(runId) {
+  async function rebindUnlocked(runId, force = false) {
     const record = readCredential(runId);
     if (!record) throw error('No private credential for this run', 'credential_store');
     if (!session && record.client) clientName = record.client;
+    if (!session && !force && record.session_id) session = record.session_id;
     if (session) {
-      try { await rpc('tools/call', { name: 'whoami', arguments: {} }); }
+      try {
+        const identity = await rpc('tools/call', { name: 'whoami', arguments: {} });
+        if (identity.isError) throw error('Cannot verify saved MCP session', 'rebind_retry');
+      }
       catch (cause) {
         if (cause.code !== 'session_lost') throw cause;
         session = null;
       }
     }
-    if (record.session_id === session && record.tokens.length === 1) return false;
+    if (force && record.session_id === session) await connect();
+    if (!force && record.session_id === session && record.tokens.length === 1) return false;
     if (!session) await connect();
     await openRecoveryStream();
     try {
@@ -139,12 +147,18 @@ function createClient(options = {}) {
           saveCredential(runId, current, record.agent_label, session, null, record.item_id);
           return true;
         }
+        if (!isForbidden(confirmed))
+          throw error('Docket recovery is temporarily unavailable', 'rebind_retry');
       }
       for (const candidate of [...candidates].reverse()) {
         const nextToken = crypto.randomBytes(32).toString('base64url');
         saveCredential(runId, [...candidates, nextToken], record.agent_label, record.session_id, session, record.item_id);
         const result = await rpc('tools/call', { name: 'recover_run_session', arguments: { target_run_id: runId, role: 'implementer', agent_label: record.agent_label || undefined, resume_token: candidate, next_resume_token: nextToken } });
-        if (result.isError) continue;
+        if (result.isError) {
+          if (!isForbidden(result))
+            throw error('Docket recovery is temporarily unavailable', 'rebind_retry');
+          continue;
+        }
         saveCredential(runId, nextToken, record.agent_label, session, null, record.item_id);
         return true;
       }
@@ -160,7 +174,10 @@ function createClient(options = {}) {
   async function call(name, args = {}) {
     if (!session && args.run_id) {
       const saved = readCredential(args.run_id);
-      if (saved && saved.client) clientName = saved.client;
+      if (saved) {
+        if (saved.client) clientName = saved.client;
+        await rebind(args.run_id);
+      }
     }
     if (!session) await connect();
     if (args.run_id) {
@@ -224,7 +241,7 @@ if (require.main === module) {
     const client = createClient({ url: urlAt >= 0 ? args[urlAt + 1] : undefined });
     client.rebind(args[1]).then((changed) => {
       process.stdout.write(changed ? 'run rebound\n' : 'run session still active\n');
-      return client.close();
+      // Keep this session available to the next short-lived wait process.
     }).catch((cause) => {
       process.stderr.write('docket-mcp: ' + cause.message + '\n');
       process.exitCode = 1;

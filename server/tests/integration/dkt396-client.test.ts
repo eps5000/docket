@@ -14,7 +14,7 @@ import { createTestServer, type TestServer } from './harness.js';
 const require = createRequire(import.meta.url);
 type Bridge = {
   call(name: string, args?: Record<string, unknown>): Promise<Record<string, unknown>>;
-  rebind(runId: string): Promise<boolean>;
+  rebind(runId: string, force?: boolean): Promise<boolean>;
   credentialPath(runId: string): string;
   close(): Promise<void>;
 };
@@ -140,6 +140,35 @@ it('installed bridge saves the token privately and rebinds after server replacem
     store: join(tmp.dir, 'private', createHash('sha256').update(url).digest('hex').slice(0, 24)),
   });
   expect(first.runtime.mcp.session(stored.session_id)).toBeTruthy();
+  const transientFetch = globalThis.fetch;
+  let transient = false;
+  globalThis.fetch = async (...args) => {
+    const body = String(args[1]?.body ?? '');
+    if (!transient && body.includes('recover_run_session')) {
+      transient = true;
+      const request = JSON.parse(body) as { id: number };
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: request.id,
+          result: {
+            isError: true,
+            structuredContent: { code: 'internal', message: 'Temporary failure.' },
+            content: [{ type: 'text', text: 'internal: Temporary failure.' }],
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    return transientFetch(...args);
+  };
+  try {
+    await expect(bridge.rebind(runId, true)).rejects.toThrow('temporarily unavailable');
+  } finally {
+    globalThis.fetch = transientFetch;
+  }
+  expect(existsSync(bridge.credentialPath(runId))).toBe(true);
+  expect(await bridge.rebind(runId, true)).toBe(true);
   expect((await bridge.call('heartbeat', { run_id: runId })).isError).not.toBe(true);
   const oldWrite = await fetch(`${url}/mcp`, {
     method: 'POST',
@@ -160,6 +189,27 @@ it('installed bridge saves the token privately and rebinds after server replacem
     }),
   });
   expect(await oldWrite.text()).toContain('forbidden');
+  const heldToken = (
+    JSON.parse(readFileSync(bridge.credentialPath(runId), 'utf8')) as { token: string }
+  ).token;
+  const reboundEvents = first.runtime.db.sqlite
+    .prepare("SELECT count(*) AS n FROM events WHERE type = 'run.status_updated'")
+    .get() as { n: number };
+  bridge = clientFactory({
+    url,
+    token: first.runtime.secrets.agentToken(),
+    clientName: 'claude-code',
+    store: join(tmp.dir, 'private', createHash('sha256').update(url).digest('hex').slice(0, 24)),
+  });
+  expect((await bridge.call('heartbeat', { run_id: runId })).isError).not.toBe(true);
+  expect(
+    (JSON.parse(readFileSync(bridge.credentialPath(runId), 'utf8')) as { token: string }).token,
+  ).toBe(heldToken);
+  expect(
+    first.runtime.db.sqlite
+      .prepare("SELECT count(*) AS n FROM events WHERE type = 'run.status_updated'")
+      .get(),
+  ).toEqual(reboundEvents);
   // A crash does not call close(); server replacement drops both sessions.
 
   await stop(http);
@@ -207,7 +257,7 @@ it('installed bridge saves the token privately and rebinds after server replacem
   const rotated = JSON.parse(readFileSync(bridge.credentialPath(runId), 'utf8')) as {
     token: string;
   };
-  expect(rotated.token).not.toBe(waitRotated.token);
+  expect(rotated.token).toBe(waitRotated.token);
   expect(
     JSON.stringify(second.runtime.db.sqlite.prepare('SELECT * FROM events').all()),
   ).not.toContain(stored.token);
@@ -238,9 +288,20 @@ it('installed bridge saves the token privately and rebinds after server replacem
   });
   const releasedId = (reclaimed._meta as Record<string, string>)['docket/run_id']!;
   expect(existsSync(bridge.credentialPath(releasedId))).toBe(true);
-  second.runtime.db.sqlite
-    .prepare("UPDATE runs SET state = 'interrupted', end_reason = 'released' WHERE id = ?")
-    .run(releasedId);
+  expect(
+    (
+      await bridge.call('finish_run', {
+        run_id: releasedId,
+        result: 'finished',
+        summary: 'Recovery journey finished.',
+      })
+    ).isError,
+  ).not.toBe(true);
+  expect(
+    second.runtime.db.sqlite
+      .prepare('SELECT resume_token_digest FROM runs WHERE id = ?')
+      .get(releasedId),
+  ).toEqual({ resume_token_digest: null });
   const refused = await bridge.call('heartbeat', { run_id: releasedId });
   expect(refused.isError).toBe(true);
   expect(existsSync(bridge.credentialPath(releasedId))).toBe(false);

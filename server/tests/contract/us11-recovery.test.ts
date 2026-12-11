@@ -18,7 +18,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { Hono } from 'hono';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { restartSweep, sweepOnce } from '../../src/jobs/sweeper.js';
 import { createRuntime, type Runtime } from '../../src/runtime.js';
@@ -159,7 +159,7 @@ const runOf = (s: S, runId: string) =>
   };
 
 describe('a Docket restart (owner decision 41)', () => {
-  it('lets token custody supersede an abandoned live session and fences its writes', async () => {
+  it('refuses a live stream, then supersedes an abandoned session and fences its writes', async () => {
     h = await startHarness();
     const claimed = await call(h.a, 'claim_lead', {
       id: 'RCP-17',
@@ -170,16 +170,24 @@ describe('a Docket restart (owner decision 41)', () => {
     const token = (claimed as { _meta?: Record<string, string> })._meta?.[
       'docket/run_resume_token'
     ];
+    const oldId = await sessionId(h.a);
+    expect(h.server.runtime.mcp.hasStream(oldId)).toBe(true);
     const next = await h.connect(CLIENT_A);
-    expectOk(
-      await call(next, 'recover_run_session', {
-        target_run_id: runId,
-        role: 'implementer',
-        agent_label: 'restart-worker',
-        resume_token: token,
-        next_resume_token: newRunResumeToken(),
-      }),
-    );
+    const proof = {
+      target_run_id: runId,
+      role: 'implementer',
+      agent_label: 'restart-worker',
+      resume_token: token,
+      next_resume_token: newRunResumeToken(),
+    };
+    expectToolError(await call(next, 'recover_run_session', proof), 'forbidden');
+    const realHasStream = h.server.runtime.mcp.hasStream.bind(h.server.runtime.mcp);
+    // Simulate an abrupt transport drop while the old hub entry remains.
+    const dropped = vi
+      .spyOn(h.server.runtime.mcp, 'hasStream')
+      .mockImplementation((id) => (id === oldId ? false : realHasStream(id)));
+    expectOk(await call(next, 'recover_run_session', proof));
+    dropped.mockRestore();
     expectOk(await call(next, 'heartbeat', { run_id: runId }));
     expectToolError(await call(h.a, 'heartbeat', { run_id: runId }), 'forbidden');
     expectToolError(
@@ -435,8 +443,19 @@ describe('a Docket restart (owner decision 41)', () => {
         text: 'The rebound child wrote under its original run.',
       }),
     );
+    expectOk(
+      await call(childAgent, 'finish_run', {
+        run_id: childRunId,
+        result: 'finished',
+        summary: 'Child recovery proved.',
+      }),
+    );
+    expect(
+      runtime.db.sqlite
+        .prepare('SELECT resume_token_digest FROM runs WHERE id = ?')
+        .get(childRunId),
+    ).toEqual({ resume_token_digest: null });
     await childAgent.close();
-    await agent.close();
     const anotherSession = await connectTo(app, runtime);
     expectToolError(
       await call(anotherSession, 'recover_run_session', {
@@ -474,7 +493,13 @@ describe('a Docket restart (owner decision 41)', () => {
     }
     expect(JSON.stringify(read).includes(runResumeDigest(runId, rotated))).toBe(false);
     expect(JSON.stringify(ownerItem.body).includes(runResumeDigest(runId, rotated))).toBe(false);
-    runtime.db.sqlite.prepare("UPDATE runs SET state = 'finished' WHERE id = ?").run(runId);
+    expectOk(
+      await call(agent, 'finish_run', {
+        run_id: runId,
+        result: 'finished',
+        summary: 'Lead recovery proved.',
+      }),
+    );
     expect(
       (
         runtime.db.sqlite
@@ -494,6 +519,7 @@ describe('a Docket restart (owner decision 41)', () => {
       }),
       'forbidden',
     );
+    await agent.close();
     await anotherSession.close();
   });
 
