@@ -100,6 +100,12 @@ describe('DKT-401 epic roll-up', () => {
       VALUES (?,?,?,'blocks','fixture',?,?)`,
       )
       .run('lnk_rollup', outside, blocked, now, now);
+    d.sql
+      .prepare(
+        `INSERT INTO links (id,from_id,to_id,type,created_by,created_at,updated_at)
+      VALUES (?,?,?,'blocks','fixture',?,?)`,
+      )
+      .run('lnk_epic_direct', epic, otherEpic, now, now);
     const worker = d.agent('codex', { label: 'fixture-worker' });
     const staleRun = d.write(worker, (w, s) =>
       s.runs.claim(w, { id: stale, agent_label: 'fixture-worker' }),
@@ -145,6 +151,13 @@ describe('DKT-401 epic roll-up', () => {
     expect(epicEdges(d.server.runtime.db, { epic })).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
+          from: epic,
+          to: otherEpic,
+          derived: false,
+          cleared: false,
+          ticket_pairs: [],
+        }),
+        expect.objectContaining({
           from: otherEpic,
           to: epic,
           derived: true,
@@ -153,5 +166,10 @@ describe('DKT-401 epic roll-up', () => {
         }),
       ]),
     );
+    d.write(d.agent('codex', { label: 'fixture-producer' }), (w, s) =>
+      s.evidence.addNote(w, { id: partial, text: 'Handled the remaining export.' }),
+    );
+    const settled = d.services.views.itemDetail(d.read(), { id: epic });
+    expect(settled.rollup?.rows.some((row) => row.kind === 'partial_exit')).toBe(false);
   });
 });

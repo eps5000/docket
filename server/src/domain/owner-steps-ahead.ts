@@ -36,7 +36,11 @@ function prerequisite(s: Scoped, item: ItemRow, kind: OwnerStepAheadRow['kind'])
   }
 }
 
-export function ownerStepsAhead(s: Scoped, limit = OWNER_STEPS_AHEAD_LIMIT): Batch {
+export function ownerStepsAhead(
+  s: Scoped,
+  limit = OWNER_STEPS_AHEAD_LIMIT,
+  exactItems = false,
+): Batch {
   const candidates = [...s.items.values()]
     .filter((item) => item.archived_at === null && phaseOf(item) !== null)
     .sort((a, b) => {
@@ -55,6 +59,11 @@ export function ownerStepsAhead(s: Scoped, limit = OWNER_STEPS_AHEAD_LIMIT): Bat
     : new Map<string, 'approved' | 'used'>();
   const projects = [...new Set(candidates.map((item) => item.project_key))];
   const projectHoles = projects.map(() => '?').join(', ');
+  const wanted = JSON.stringify([...candidateIds]);
+  const reviewScope = exactItems ? 'JOIN json_each(?) wanted ON wanted.value = h.item_id' : '';
+  const partScope = exactItems ? 'JOIN json_each(?) wanted ON wanted.value = c.item_id' : '';
+  const scopeFilter = exactItems ? '' : `AND i.project_key IN (${projectHoles})`;
+  const scopeArgs = exactItems ? [wanted] : projects;
   const reviewByItem = new Map<
     string,
     { id: string; text: string; state: string; kind: string }[]
@@ -62,13 +71,13 @@ export function ownerStepsAhead(s: Scoped, limit = OWNER_STEPS_AHEAD_LIMIT): Bat
   const reviews = s.db.sqlite
     .prepare(
       `SELECT h.item_id, h.id, h.text, h.state, h.kind FROM hr_items h
-     JOIN items i ON i.id = h.item_id
-     WHERE h.state IN ('declared', 'ready') AND i.project_key IN (${projectHoles})
+     JOIN items i ON i.id = h.item_id ${reviewScope}
+     WHERE h.state IN ('declared', 'ready') ${scopeFilter}
        AND (i.status IN ('ready', 'progress', 'review')
             OR (i.type = 'Epic' AND i.status = 'planning'))
      ORDER BY h.item_id, h.position, h.id`,
     )
-    .all(...projects) as {
+    .all(...scopeArgs) as {
     item_id: string;
     id: string;
     text: string;
@@ -85,15 +94,15 @@ export function ownerStepsAhead(s: Scoped, limit = OWNER_STEPS_AHEAD_LIMIT): Bat
   const parts = s.db.sqlite
     .prepare(
       `SELECT DISTINCT c.item_id, p.key, p.kind, p.paths
-     FROM item_shared_changes c JOIN items i ON i.id = c.item_id
+     FROM item_shared_changes c JOIN items i ON i.id = c.item_id ${partScope}
      JOIN shared_parts p ON p.project_key = i.project_key
        AND (c.part_key = p.key OR c.part_key LIKE p.key || '.%')
      WHERE p.archived_at IS NULL AND i.archived_at IS NULL
-       AND i.project_key IN (${projectHoles})
+       ${scopeFilter}
        AND (i.status IN ('ready', 'progress', 'review')
             OR (i.type = 'Epic' AND i.status = 'planning'))`,
     )
-    .all(...projects) as { item_id: string; key: string; kind: SharedPartKind; paths: string }[];
+    .all(...scopeArgs) as { item_id: string; key: string; kind: SharedPartKind; paths: string }[];
   for (const part of parts) {
     if (!candidateIds.has(part.item_id)) continue;
     const list = partsByItem.get(part.item_id) ?? [];

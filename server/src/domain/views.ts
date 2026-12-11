@@ -2764,12 +2764,18 @@ export function createViewsService(
         .get(input.key) as { key: string } | undefined;
       if (!project) throw new ToolError('not_found', `Project ${input.key} was not found.`);
       const set = problemSet(r, input.key);
+      const loose = r.db.sqlite
+        .prepare(
+          `SELECT * FROM items WHERE project_key = ? AND epic_id IS NULL
+           AND type <> 'Epic' AND archived_at IS NULL AND status NOT IN ('done', 'canceled')`,
+        )
+        .all(input.key) as ItemRow[];
       return {
         project: input.key,
         group: 'no-epic' as const,
         title: 'No epic' as const,
         rollup: rollupFor(
-          epicRollups(set.s, deps.config, set.all, `no-epic:${input.key}`),
+          epicRollups(set.s, deps.config, set.all, `no-epic:${input.key}`, undefined, loose),
           `no-epic:${input.key}`,
         ),
       };
@@ -3048,7 +3054,14 @@ export function createViewsService(
         ...(rollupScope
           ? {
               rollup: rollupFor(
-                epicRollups(rollupScope.s, deps.config, rollupScope.all, row.id, pageStates),
+                epicRollups(
+                  rollupScope.s,
+                  deps.config,
+                  rollupScope.all,
+                  row.id,
+                  pageStates,
+                  childRows,
+                ),
                 row.id,
               ),
             }

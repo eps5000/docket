@@ -1,11 +1,12 @@
 /** DKT-401: open ticket oversight folded into epics and per-project No epic groups. */
 import type { EpicRollup, EpicRollupRow, Problem } from '@docket/shared';
 import type { Config } from '../config.js';
-import { openPartialExits } from './exit-reports.js';
+import { storedExit, type OpenPartialExit, type StoredExit } from './exit-reports.js';
 import { openGaps, storedGaps } from './epic-readiness.js';
-import { BlockIndex, type ItemRow } from './model.js';
+import { BlockIndex, type ItemRow, type RunRow } from './model.js';
 import { PROBLEM_RESOLVERS } from './needs-you-routing.js';
 import { ownerStepsAhead } from './owner-steps-ahead.js';
+import { normalLine } from './ready-acceptance.js';
 import { pageWorkflowStates } from './workflow/page-states.js';
 import type { Scoped } from './views.js';
 
@@ -32,6 +33,107 @@ export const groupOf = (item: Pick<ItemRow, 'epic_id' | 'project_key'>) =>
   item.epic_id ?? `no-epic:${item.project_key}`;
 const itemPath = (id: string, query = '') => `/items/${encodeURIComponent(id)}${query}`;
 
+/** One latest-exit read and one indexed settlement read for the selected tickets. */
+function scopedPartialExits(s: Scoped, items: readonly ItemRow[]): OpenPartialExit[] {
+  if (!items.length) return [];
+  const rows = s.db.sqlite
+    .prepare(
+      `SELECT * FROM (
+         SELECT r.*, i.epic_id AS child_epic, i.ready_acceptance AS child_ready,
+           row_number() OVER (
+             PARTITION BY r.item_id ORDER BY json_extract(r.exit_report, '$.seq') DESC
+           ) AS rank
+         FROM runs r JOIN json_each(?) wanted ON wanted.value = r.item_id
+         JOIN items i ON i.id = r.item_id
+         WHERE r.is_lead = 1 AND r.exit_report IS NOT NULL
+       ) WHERE rank = 1 AND state NOT IN ('open', 'needs_input')
+         AND json_extract(exit_report, '$.outcome') = 'partial'`,
+    )
+    .all(JSON.stringify(items.map((item) => item.id))) as (RunRow & {
+    child_epic: string | null;
+    child_ready: string | null;
+  })[];
+  const candidates: {
+    run: RunRow;
+    exit: StoredExit;
+    note_settles: boolean;
+    epic_id: string | null;
+  }[] = [];
+  for (const row of rows) {
+    const exit = storedExit(row);
+    if (!exit || exit.outcome !== 'partial') continue;
+    let readyLines: string[] = [];
+    if (exit.ready_lines === undefined && row.child_ready) {
+      try {
+        const ready = JSON.parse(row.child_ready) as { lines?: string[] };
+        readyLines = Array.isArray(ready.lines) ? ready.lines : [];
+      } catch {
+        // A malformed legacy snapshot has no protected lines.
+      }
+    }
+    const keys = readyLines.map(normalLine).filter(Boolean);
+    const namesReadyLine = exit.left.some((left) => {
+      const text = normalLine(left.text);
+      return (
+        text !== '' && keys.some((key) => key === text || key.includes(text) || text.includes(key))
+      );
+    });
+    candidates.push({
+      run: row,
+      exit,
+      note_settles: !(exit.ready_lines ?? namesReadyLine),
+      epic_id: row.child_epic,
+    });
+  }
+  if (!candidates.length) return [];
+  const wanted = JSON.stringify(
+    candidates.map(({ run, exit, note_settles, epic_id }) => ({
+      id: run.id,
+      item_id: run.item_id,
+      seq: exit.seq,
+      note_settles,
+      epic_id,
+    })),
+  );
+  const settled = new Set(
+    (
+      s.db.sqlite
+        .prepare(
+          `SELECT json_extract(w.value, '$.id') AS id FROM json_each(?) w
+         WHERE EXISTS (
+           SELECT 1 FROM events e INDEXED BY events_item_type_seq
+           WHERE e.item_id = json_extract(w.value, '$.item_id')
+             AND e.seq > json_extract(w.value, '$.seq')
+             AND (e.run_id IS NULL OR e.run_id <> json_extract(w.value, '$.id'))
+             AND (
+               (e.type = 'item.updated' AND json_extract(e.data, '$.changed.acceptance') IS NOT NULL)
+               OR e.type IN ('item.split', 'link.added', 'claim.granted', 'question.asked')
+               OR (e.type = 'review.decided' AND json_extract(e.data, '$.settles_partial_exit') = json_extract(w.value, '$.id'))
+               OR (e.type = 'item.status_changed' AND json_extract(e.data, '$.status.new') IN ('done', 'canceled'))
+               OR (json_extract(w.value, '$.note_settles') = 1
+                 AND e.type IN ('note.added', 'producer_note.added', 'owner_note.added'))
+             )
+         ) OR EXISTS (
+           SELECT 1 FROM events e INDEXED BY events_item_type_seq
+           WHERE e.item_id = json_extract(w.value, '$.epic_id') AND e.type = 'question.asked'
+             AND e.seq > json_extract(w.value, '$.seq')
+             AND (e.run_id IS NULL OR e.run_id <> json_extract(w.value, '$.id'))
+         ) OR EXISTS (
+           SELECT 1 FROM events e INDEXED BY events_settle_link_from
+           WHERE e.type = 'link.added'
+             AND json_extract(e.data, '$.from') = json_extract(w.value, '$.item_id')
+             AND e.seq > json_extract(w.value, '$.seq')
+             AND (e.run_id IS NULL OR e.run_id <> json_extract(w.value, '$.id'))
+         )`,
+        )
+        .all(wanted) as { id: string }[]
+    ).map((row) => row.id),
+  );
+  return candidates
+    .filter(({ run }) => !settled.has(run.id))
+    .map(({ run, exit }) => ({ run, exit }));
+}
+
 /**
  * One pass over open tickets, then set-based reads per record kind. The caller
  * supplies the Needs you problem set, so resolver and escalation are identical
@@ -43,8 +145,9 @@ export function epicRollups(
   problems: readonly Problem[],
   targetGroup?: string,
   workflowStates?: ReturnType<typeof pageWorkflowStates>,
+  targetItems?: readonly ItemRow[],
 ): Map<string, EpicRollup> {
-  const items = [...s.items.values()].filter(
+  const items = [...(targetItems ?? s.items.values())].filter(
     (item) => open(item) && (!targetGroup || groupOf(item) === targetGroup),
   );
   const byId = new Map(items.map((item) => [item.id, item]));
@@ -138,7 +241,7 @@ export function epicRollups(
     );
   }
   const stepScope: Scoped = targetGroup ? { ...s, items: byId } : s;
-  for (const step of ownerStepsAhead(stepScope, Number.POSITIVE_INFINITY).rows) {
+  for (const step of ownerStepsAhead(stepScope, Number.POSITIVE_INFINITY, true).rows) {
     if (!byId.has(step.item_id) || activeSteps.has(step.key)) continue;
     add(
       step.item_id,
@@ -198,21 +301,18 @@ export function epicRollups(
       ),
     );
   }
-  for (const project of new Set(items.map((item) => item.project_key))) {
-    for (const partial of openPartialExits(s.db, project)) {
-      if (!byId.has(partial.run.item_id)) continue;
-      for (const left of partial.exit.left) {
-        add(
+  for (const partial of scopedPartialExits(s, items)) {
+    for (const left of partial.exit.left) {
+      add(
+        partial.run.item_id,
+        named(
           partial.run.item_id,
-          named(
-            partial.run.item_id,
-            'partial_exit',
-            `${left.text}: ${left.why}`,
-            'Open partial exit',
-            itemPath(partial.run.item_id, '?tab=activity'),
-          ),
-        );
-      }
+          'partial_exit',
+          `${left.text}: ${left.why}`,
+          'Open partial exit',
+          itemPath(partial.run.item_id, '?tab=activity'),
+        ),
+      );
     }
   }
   for (const rollup of groups.values()) {
