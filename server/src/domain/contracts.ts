@@ -1169,7 +1169,7 @@ export interface MessagesService {
   ): { question_id: string; successor_client: string; reviewed_at: string };
   askOwner(w: WriteContext, input: In<'ask_owner'>): Out<'ask_owner'>;
   answer(w: WriteContext, input: { id: string } & RouteBody<'items.answer'>): Question;
-  /** Decision 48: the asker or a coordinator retracts an unanswered question, with a reason. */
+  /** Withdraw an unanswered question or settle an answered, unread no-lead question. */
   withdraw(
     w: WriteContext,
     input: { question_id: string; reason: string; coordinator?: string | undefined },

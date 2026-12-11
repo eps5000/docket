@@ -8,7 +8,7 @@ import { SPLIT_RELATIONS } from '../enums.js';
 import { IDLE_ACTIONS } from '../midflight.js';
 import { itemId, objectId, text } from '../mcp/common.js';
 import { splitCarry } from '../mcp/items.js';
-import { QUESTION_FORM, TEXT_LIMITS } from '../mcp/limits.js';
+import { LIMITS, QUESTION_FORM, TEXT_LIMITS } from '../mcp/limits.js';
 import { grantProposalFields } from '../mcp/grant-proposal.js';
 import { getStepOutput, stepDetails } from '../mcp/checklist.js';
 import {
@@ -40,6 +40,7 @@ export const answerBody = input({
 });
 export const answerResponse = ownerMutationOutput({ question: questionSchema });
 export const dismissQuestionParams = input({ id: objectId });
+export const dismissQuestionBody = input({ reason: text(LIMITS.withdraw_reason).optional() });
 export const dismissQuestionResponse = ownerMutationOutput({
   question: z.object({ id: objectId, text: z.string(), withdrawn_at: z.string() }),
 });
@@ -163,7 +164,7 @@ export const steerRoutes = {
     group: 'steer',
     params: dismissQuestionParams,
     query: noInput,
-    body: noInput,
+    body: dismissQuestionBody,
     response: json(dismissQuestionResponse),
     undoable: true,
   }),

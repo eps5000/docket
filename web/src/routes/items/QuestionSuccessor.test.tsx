@@ -8,6 +8,7 @@ import { QuestionSuccessor } from './QuestionSuccessor';
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
   review: vi.fn(),
+  dismiss: vi.fn(),
   success: vi.fn(),
   error: vi.fn(),
 }));
@@ -15,6 +16,7 @@ vi.mock('../../app/queryClient', () => ({
   apiClient: {
     'questionSuccessors.list': mocks.list,
     'questionSuccessors.review': mocks.review,
+    'questions.dismiss': mocks.dismiss,
   },
 }));
 vi.mock('../../lib/undo', () => ({ toastSuccess: mocks.success, showToast: mocks.error }));
@@ -50,18 +52,49 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function setup() {
+function setup(hasLead = true) {
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <QuestionSuccessor itemId="RCP-17" questionId="q_1" />
+      <QuestionSuccessor itemId="RCP-17" questionId="q_1" hasLead={hasLead} />
     </QueryClientProvider>,
   );
   return userEvent.setup();
 }
 
 describe('owner successor picker', () => {
+  it('keeps the asking session named while it can still receive the answer', async () => {
+    mocks.list.mockResolvedValue({ ...response, status: 'asker_live', candidates: [] });
+    setup();
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Answer not yet delivered. The asking agent can read it.',
+    );
+  });
+
+  it('shows the next claimant and lets the owner mark an undelivered answer moot with a reason', async () => {
+    mocks.list.mockResolvedValue({
+      ...response,
+      status: 'not_session_bound',
+      candidates: [],
+      note: 'Delivered to the next agent who claims RCP-17.',
+    });
+    mocks.dismiss.mockResolvedValue({ mutation_id: 'mut_moot', question: { id: 'q_1' } });
+    const user = setup(false);
+    expect(await screen.findByText('Delivered to the next agent who claims RCP-17.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Mark answer moot' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.type(dialog.getByRole('textbox', { name: 'Reason' }), 'The dependent task is done.');
+    await user.click(dialog.getByRole('button', { name: 'Mark moot' }));
+    await waitFor(() =>
+      expect(mocks.dismiss).toHaveBeenCalledWith({
+        params: { id: 'q_1' },
+        body: { reason: 'The dependent task is done.' },
+      }),
+    );
+    expect(mocks.success).toHaveBeenCalledWith(expect.stringContaining('moot'), 'mut_moot');
+  });
+
   it('stays quiet for a run-bound answer with no successor recovery', async () => {
     vi.useFakeTimers();
     mocks.list.mockResolvedValue({ ...response, status: 'not_session_bound', candidates: [] });

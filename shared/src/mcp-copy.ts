@@ -121,8 +121,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Name the ticket that builds a decision; only the owner may change an owner decision.',
   list_decisions:
     "List a project's decision records, optionally for one scope; active only unless include_inactive.",
-  withdraw_decision:
-    'Withdraw your agent decision, unanswered question, or pending agent-file proposal.',
+  withdraw_decision: 'Withdraw your agent decision or pending proposal, or close a question.',
   recovery_report:
     'List interrupted, stale and parked runs, workspaces and resources after a crash; never prune one in use or at risk. Details: docket-coordinator crash-recovery.',
   get_agent_files:
