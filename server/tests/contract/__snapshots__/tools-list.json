@@ -613,10 +613,14 @@
   },
   {
     "name": "get_changes",
-    "description": "Read changes since cursor; wait_s holds briefly. Use docket-wait for longer waits.",
+    "description": "Read changes or wait: until production:sha[:seen] or decision:item[:ref]. wait_s holds briefly.",
     "inputSchema": {
       "type": "object",
       "properties": {
+        "until": {
+          "type": "string",
+          "maxLength": 160
+        },
         "cursor": {
           "type": "string",
           "maxLength": 400
@@ -661,7 +665,10 @@
             "events": {
               "type": "array"
             },
-            "next_cursor": {}
+            "next_cursor": {},
+            "wait_result": {
+              "type": "string"
+            }
           },
           "required": [
             "events",

@@ -88,7 +88,7 @@ Skip `whoami`: `claim_lead` returns lease expiry. Read `get_item { id }` for unr
 
 **Park only when the work itself stops.** CI or tests running is still work: stay live and log a note.
 
-**Never just go quiet.** A silent run looks stale and loses its claim; a parked run keeps it. **Never wait in a `sleep` loop:** block on the installed `docket-wait`, or end your turn.
+**Never just go quiet.** A silent run looks stale and loses its claim; a parked run keeps it. Wait directly for production or an owner decision with `docket-wait` (see waiting), not for a coordinator relay. **Never wait in a `sleep` loop:** block on the installed `docket-wait`, or end your turn.
 
 **`project_paused`:** don't retry. Take other work, or save your work and `park_run` at the next safe point.
 
