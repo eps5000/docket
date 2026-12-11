@@ -81,13 +81,20 @@ export function endedAt(db: Db, runs: readonly RunRow[]): Map<string, string> {
   const out = new Map<string, string>();
   if (ended.length === 0) return out;
   const ids = new Set(ended.map((r) => r.id));
+  const itemIds = new Set(ended.map((r) => r.item_id));
   const rows = db.sqlite
     .prepare(
-      `SELECT json_extract(data, '$.run_id') AS run_id, min(at) AS at FROM events
-       WHERE type IN ('run.ended', 'claim.released') AND json_extract(data, '$.run_id') IN (SELECT value FROM json_each(?))
+      `SELECT json_extract(data, '$.run_id') AS run_id, min(at) AS at
+       FROM events INDEXED BY events_item_type_seq
+       WHERE item_id IN (SELECT value FROM json_each(?))
+         AND type IN ('run.ended', 'claim.released')
+         AND json_extract(data, '$.run_id') IN (SELECT value FROM json_each(?))
        GROUP BY json_extract(data, '$.run_id')`,
     )
-    .all(JSON.stringify([...ids])) as { run_id: string; at: string }[];
+    .all(JSON.stringify([...itemIds]), JSON.stringify([...ids])) as {
+    run_id: string;
+    at: string;
+  }[];
   for (const r of rows) out.set(r.run_id, r.at);
   for (const r of ended) if (!out.has(r.id)) out.set(r.id, r.updated_at);
   return out;
