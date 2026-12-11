@@ -100,6 +100,7 @@ import { settleClaim } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { claimBranchHint } from './project-git.js';
 import { runAdmission } from './run-admission.js';
+import { matchesRunResumeDigest, runResumeDigest } from '../run-resume.js';
 import { renderTaskHandoff, taskHandoffOf } from './task-handoff.js';
 import { pilotPairingRecorded, taskDecisionRecorded } from './task-budget-stop.js';
 import {
@@ -1092,7 +1093,11 @@ export function createRunsService(deps: ServiceDeps): RunsService {
   }
 
   return {
-    recoverSession(w, input: In<'recover_run_session'>): Out<'recover_run_session'> {
+    recoverSession(
+      w,
+      input: In<'recover_run_session'>,
+      nextResumeDigest?: string,
+    ): Out<'recover_run_session'> {
       const deny = () => {
         throw new ToolError('forbidden', 'Session recovery proof does not match this active run.');
       };
@@ -1108,8 +1113,30 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         deny();
       const active = run!;
       const item = requireItem(w.db, active.item_id);
-      if (input.role === 'implementer') {
+      if (input.resume_token !== undefined) {
         if (
+          input.role !== 'implementer' ||
+          !matchesRunResumeDigest(active.id, input.resume_token, active.resume_token_digest) ||
+          w.actor.client !== active.client ||
+          (input.agent_label ?? null) !== active.label ||
+          input.dispatch_id !== undefined
+        )
+          deny();
+        // A lost reply after commit is confirmed with the client-persisted next
+        // token. Confirming the same session does not rotate or emit another event.
+        if (active.session_id === next && !input.next_resume_token) {
+          return { target_run_id: active.id, role: input.role, recovered: true };
+        }
+        if (!nextResumeDigest || !input.next_resume_token || active.session_id === next) deny();
+        const changed = w.db.sqlite
+          .prepare(
+            'UPDATE runs SET session_id = ?, resume_token_digest = ? WHERE id = ? AND session_id IS ? AND resume_token_digest = ?',
+          )
+          .run(next, nextResumeDigest, active.id, active.session_id, active.resume_token_digest);
+        if (changed.changes !== 1) deny();
+      } else if (input.role === 'implementer') {
+        if (
+          active.resume_token_digest !== null ||
           active.session_id !== input.previous_session_id ||
           w.actor.client !== active.client ||
           (input.agent_label ?? null) !== active.label ||
@@ -1117,8 +1144,10 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         )
           deny();
         w.db.sqlite
-          .prepare('UPDATE runs SET session_id = ? WHERE id = ? AND session_id = ?')
-          .run(next, active.id, input.previous_session_id);
+          .prepare(
+            'UPDATE runs SET session_id = ?, resume_token_digest = ? WHERE id = ? AND session_id = ?',
+          )
+          .run(next, nextResumeDigest ?? null, active.id, input.previous_session_id);
       } else {
         const coordinator = parseJson<
           OrchestratorRef & { session_id?: string; session_client?: string }
@@ -1153,7 +1182,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       });
       return { target_run_id: active.id, role: input.role, recovered: true };
     },
-    claim(w, input: In<'claim_lead'>): Out<'claim_lead'> {
+    claim(w, input: In<'claim_lead'>, resumeToken?: string): Out<'claim_lead'> {
       const item = requireItem(w.db, input.id);
       if (item.type !== 'Epic') assertNoCrossEpicTicketLinks(w.db, item, 'work');
       // Decision 53: no new claim in a paused project, including on In progress with no lead.
@@ -1313,6 +1342,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         client: w.actor.client ?? w.actor.kind,
         label,
         session_id: w.actor.session_id ?? null,
+        resume_token_digest: resumeToken ? runResumeDigest(runId, resumeToken) : null,
         is_lead: true,
         state: 'open',
         last_signal_at: w.now,
@@ -1622,7 +1652,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       return summary(w, item.id);
     },
 
-    startRun(w, input) {
+    startRun(w, input, resumeToken?: string) {
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
       if (item.type !== 'Epic') assertTicketStartAllowed(w.db, item, deps.config, w.now);
@@ -1688,6 +1718,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         client: w.actor.client ?? w.actor.kind,
         label,
         session_id: w.actor.session_id ?? null,
+        resume_token_digest: resumeToken ? runResumeDigest(runId, resumeToken) : null,
         is_lead: false,
         state: 'open',
         last_signal_at: w.now,

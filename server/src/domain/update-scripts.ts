@@ -163,7 +163,7 @@ main() {
       done < "$m"
     fi
     # What's here that the manifest doesn't list can't be overwritten blindly.
-    for k in agents_block ${CONNECTION_KEY} script:docket-check.sh script:docket-check.ps1 script:docket-wait.sh script:docket-wait.ps1 script:docket-update.sh script:docket-update.ps1; do
+    for k in agents_block ${CONNECTION_KEY} script:docket-check.sh script:docket-check.ps1 script:docket-wait.sh script:docket-wait.ps1 script:docket-update.sh script:docket-update.ps1 script:docket-mcp.cjs; do
       case $listed in *" $k "*) continue ;; esac
       got=$(local_hash "$k" "$c")
       if [ -n "$got" ]; then body="$body\${body:+,}{\\"key\\":\\"$k\\",\\"sha256\\":\\"$got\\"}"; fi
@@ -398,7 +398,7 @@ try {
         if ($got) { [void]$files.Add([ordered]@{ key = $k; sha256 = $got; sent = $s; version_id = $v }) }
       }
     }
-    foreach ($k in @('agents_block', '${CONNECTION_KEY}', 'script:docket-check.sh', 'script:docket-check.ps1', 'script:docket-wait.sh', 'script:docket-wait.ps1', 'script:docket-update.sh', 'script:docket-update.ps1')) {
+    foreach ($k in @('agents_block', '${CONNECTION_KEY}', 'script:docket-check.sh', 'script:docket-check.ps1', 'script:docket-wait.sh', 'script:docket-wait.ps1', 'script:docket-update.sh', 'script:docket-update.ps1', 'script:docket-mcp.cjs')) {
       if ($listed.ContainsKey($k)) { continue }
       $got = Get-LocalHash $k $c
       if ($got) { [void]$files.Add([ordered]@{ key = $k; sha256 = $got }) }

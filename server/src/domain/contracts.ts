@@ -338,7 +338,7 @@ export interface ItemsService {
 
 /** Lead claims, leases and runs (§5.3, §5.4). */
 export interface RunsService {
-  claim(w: WriteContext, input: In<'claim_lead'>): Out<'claim_lead'>;
+  claim(w: WriteContext, input: In<'claim_lead'>, resumeToken?: string): Out<'claim_lead'>;
   release(w: WriteContext, input: In<'release_lead'>): ItemSummary;
   /** The owner's *Release lead claim*. */
   ownerRelease(w: WriteContext, input: { id: string } & RouteBody<'items.release'>): ItemSummary;
@@ -358,9 +358,13 @@ export interface RunsService {
    * document version (`brief-<run_id>.md`) unless a `brief_document_version_id`
    * is given.
    */
-  startRun(w: WriteContext, input: In<'start_run'>): Out<'start_run'>;
-  /** Rebind an unexpired same run using the previous private MCP session as proof. */
-  recoverSession(w: WriteContext, input: In<'recover_run_session'>): Out<'recover_run_session'>;
+  startRun(w: WriteContext, input: In<'start_run'>, resumeToken?: string): Out<'start_run'>;
+  /** Rebind an unexpired same run using its rotating credential or old session proof. */
+  recoverSession(
+    w: WriteContext,
+    input: In<'recover_run_session'>,
+    nextResumeDigest?: string,
+  ): Out<'recover_run_session'>;
   /**
    * Not an event: renews the lease, records the signal, and applies the
    * workspace patch, `note`, `current_step_id` and `external`. Returns the

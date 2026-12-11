@@ -95,6 +95,8 @@ export function installLayout(client: InstallClient, target: InstallTargetKind):
  */
 export const WAIT_SCRIPT_SH = 'docket-wait.sh';
 export const WAIT_SCRIPT_PS1 = 'docket-wait.ps1';
+/** DKT-396: a private MCP client that persists and rotates run credentials. */
+export const MCP_CLIENT_SCRIPT = 'docket-mcp.cjs';
 const SCRIPT_PREFIX = 'script:';
 export const WAIT_SCRIPT_KEYS = [
   `${SCRIPT_PREFIX}${WAIT_SCRIPT_SH}`,
@@ -112,7 +114,11 @@ export const UPDATE_SCRIPT_KEYS = [
   `${SCRIPT_PREFIX}${UPDATE_SCRIPT_PS1}`,
 ] as const;
 /** Every installed script the manifest lists. */
-export const INSTALLED_SCRIPT_KEYS = [...WAIT_SCRIPT_KEYS, ...UPDATE_SCRIPT_KEYS] as const;
+export const INSTALLED_SCRIPT_KEYS = [
+  ...WAIT_SCRIPT_KEYS,
+  ...UPDATE_SCRIPT_KEYS,
+  `${SCRIPT_PREFIX}${MCP_CLIENT_SCRIPT}`,
+] as const;
 /** A manifest key for an installed script. */
 export const isScriptKey = (key: string): boolean => key.startsWith(SCRIPT_PREFIX);
 /** `docket-wait.sh`, from its manifest key. */

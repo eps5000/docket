@@ -254,8 +254,8 @@ test.describe('Install and check (US13)', () => {
     await expect(row).toHaveAttribute('data-method', 'push');
     await expect(row).toContainText('Claude Code');
     await expect(row).toContainText('Recipe App’s repo');
-    // 7 skills, their 30 references (including DKT-82), the block, 4 scripts and the connection file.
-    await expect(row).toContainText('44 files');
+    // The repo-shipped MCP bridge adds one file to the installed bundle.
+    await expect(row).toContainText('45 files');
     await row.getByRole('button', { name: 'Versions sent' }).click();
     await expect(row.locator('[data-sent="skill:docket-worker"]')).toContainText(
       'Docket’s version v1',

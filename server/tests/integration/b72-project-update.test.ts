@@ -280,6 +280,10 @@ describe.skipIf(!runnable).each(shells)('docket-update with %s', (shell) => {
         expect(existsSync(join(repo, dirOf(client), `${script}.sh`)), script).toBe(true);
         expect(existsSync(join(repo, dirOf(client), `${script}.ps1`)), script).toBe(true);
       }
+      expect(existsSync(join(repo, dirOf(client), 'docket-mcp.cjs'))).toBe(true);
+      expect(
+        manifestOf(repo, client).files.some((file) => file.key === 'script:docket-mcp.cjs'),
+      ).toBe(true);
       expect(existsSync(join(repo, connectionOf(client)))).toBe(true);
       const text = readFileSync(join(repo, instructionsOf(client)), 'latin1');
       expect(text.startsWith('# Our own rules\r\n\r\nKeep these.\r\n')).toBe(true);
@@ -308,6 +312,20 @@ describe.skipIf(!runnable).each(shells)('docket-update with %s', (shell) => {
       const skill = join(repo, dirOf(client), 'skills/docket-planner/SKILL.md');
       const next = `${readFileSync(skill, 'utf8').trimEnd()}\n\nA new line (${shell} ${client}).\n`;
       editSkill(s, key, next);
+      const bridgeKey = 'script:docket-mcp.cjs';
+      const bridgeFile = join(repo, dirOf(client), 'docket-mcp.cjs');
+      const nextBridge = readFileSync(bridgeFile, 'utf8');
+      const oldBridge = '// Earlier installed bridge version.\n';
+      writeFileSync(bridgeFile, oldBridge);
+      const manifestPath = join(repo, dirOf(client), '.docket-manifest.json');
+      const manifestLines = readFileSync(manifestPath, 'utf8').split('\n');
+      const bridgeLine = manifestLines.findIndex((line) => line.includes(`"key":"${bridgeKey}"`));
+      expect(bridgeLine).toBeGreaterThanOrEqual(0);
+      manifestLines[bridgeLine] = manifestLines[bridgeLine]!.replace(
+        /"sha256":"[^"]+"/,
+        `"sha256":"${hashText(oldBridge)}"`,
+      );
+      writeFileSync(manifestPath, manifestLines.join('\n'));
 
       const sub = join(repo, 'nested/folder');
       mkdirSync(sub, { recursive: true });
@@ -315,10 +333,13 @@ describe.skipIf(!runnable).each(shells)('docket-update with %s', (shell) => {
       const r = await runUpdate(shell, sub, ['--client', client, '--url', url]);
       expect(r.status, r.out).toBe(0);
       expect(r.out).toMatch(/updated\s+\.(claude|codex)\/skills\/docket-planner\/SKILL\.md/);
+      expect(r.out).toMatch(/updated\s+\.(claude|codex)\/docket-mcp\.cjs/);
       expect(readFileSync(skill, 'utf8')).toBe(next);
+      expect(readFileSync(bridgeFile, 'utf8')).toBe(nextBridge);
       const m = manifestOf(repo, client);
       expect(m.install_id).not.toBe(oldId);
       expect(m.files.find((f) => f.key === key)!.sha256).toBe(hashText(next));
+      expect(m.files.find((f) => f.key === bridgeKey)!.sha256).toBe(hashText(nextBridge));
       expect(history(repo)).toEqual(before);
       expect(snapshot(other)).toEqual(untouched);
       git(repo, 'worktree', 'remove', '--force', other);

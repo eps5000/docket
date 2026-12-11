@@ -130,6 +130,7 @@ export interface RunRow {
   client: string;
   label: string | null;
   session_id: string | null;
+  resume_token_digest: string | null;
   is_lead: number;
   state: StoredRunState;
   last_signal_at: string;

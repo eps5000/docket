@@ -22,10 +22,10 @@ export function waitSh(): string {
 # prints the new cursor and one line per event. It survives a Docket restart.
 # Usage: docket-wait.sh [--cursor N] [--project KEY] [--item ID] [--types a,b]
 #                       [--production SHA | --decision ITEM [--decision-ref REF]]
-#                       [--timeout SECONDS] [--url URL]
+#                       [--run RUN_ID] [--timeout SECONDS] [--url URL]
 # Exit: 0 changed, 2 timed out (prints the cursor to pass next), 1 error.
 export LC_ALL=C
-cursor=''; project=''; item=''; types=''; production=''; decision=''; ref=''; seen=''; timeout=300; url="\${DOCKET_URL:-}"
+cursor=''; project=''; item=''; types=''; production=''; decision=''; ref=''; seen=''; timeout=300; url="\${DOCKET_URL:-}"; run="\${DOCKET_RUN_ID:-}"
 fail() { echo "docket-wait: $1" >&2; exit 1; }
 while [ $# -gt 0 ]; do
   case $1 in -h|--help) sed -n '2,6p' "$0" | cut -c3-; exit 0 ;; esac
@@ -38,6 +38,7 @@ while [ $# -gt 0 ]; do
     --production) production=$2 ;;
     --decision) decision=$2 ;;
     --decision-ref) ref=$2 ;;
+    --run) run=$2 ;;
     --timeout) timeout=$2 ;;
     --url) url=$2 ;;
     *) fail "unknown option $1" ;;
@@ -64,6 +65,13 @@ if [ -z "$url" ]; then
   done
 fi
 url=\${url:-http://127.0.0.1:7420}; url=\${url%/}; url=\${url%/mcp}
+if [ -n "$run" ]; then
+  command -v node > /dev/null 2>&1 || fail 'node is required for run recovery'
+  [ -f "$here/docket-mcp.cjs" ] || fail 'docket-mcp.cjs is missing from this install'
+fi
+rebind() {
+  [ -z "$run" ] || node "$here/docket-mcp.cjs" --rebind-run "$run" --url "$url" > /dev/null || fail 'run recovery failed'
+}
 q=(--data-urlencode format=text)
 [ -n "$project" ] && q+=(--data-urlencode "project=$project")
 [ -n "$item" ] && q+=(--data-urlencode "item_id=$item")
@@ -90,6 +98,7 @@ while :; do
   case $code in
     200)
       delay=1
+      rebind
       first=\${body%%"$nl"*}
       if [ -n "$production" ]; then
         case $first in *server_commit=*) seen=\${first##*server_commit=}; seen=\${seen%% *} ;; *) fail 'missing running commit' ;; esac
@@ -138,10 +147,10 @@ export function waitPs1(): string {
 # prints the new cursor and one line per event. It survives a Docket restart.
 # Usage: docket-wait.ps1 [--cursor N] [--project KEY] [--item ID] [--types a,b]
 #                        [--production SHA | --decision ITEM [--decision-ref REF]]
-#                        [--timeout SECONDS] [--url URL]
+#                        [--run RUN_ID] [--timeout SECONDS] [--url URL]
 # Exit: 0 changed, 2 timed out (prints the cursor to pass next), 1 error.
 $ErrorActionPreference = 'Stop'
-$cursor = ''; $project = ''; $item = ''; $types = ''; $production = ''; $decision = ''; $ref = ''; $seen = ''; $timeout = '300'; $url = "$env:DOCKET_URL"
+$cursor = ''; $project = ''; $item = ''; $types = ''; $production = ''; $decision = ''; $ref = ''; $seen = ''; $timeout = '300'; $url = "$env:DOCKET_URL"; $run = "$env:DOCKET_RUN_ID"
 function Stop-Wait([string]$m) { [Console]::Error.WriteLine("docket-wait: $m"); exit 1 }
 for ($a = 0; $a -lt $args.Count; $a += 2) {
   $k = [string]$args[$a]
@@ -156,6 +165,7 @@ for ($a = 0; $a -lt $args.Count; $a += 2) {
     '--production' { $production = $v }
     '--decision' { $decision = $v }
     '--decision-ref' { $ref = $v }
+    '--run' { $run = $v }
     '--timeout' { $timeout = $v }
     '--url' { $url = $v }
     default { Stop-Wait "unknown option $k" }
@@ -185,6 +195,15 @@ if (-not $url) {
 }
 if (-not $url) { $url = 'http://127.0.0.1:7420' }
 $url = $url.TrimEnd('/'); if ($url.EndsWith('/mcp')) { $url = $url.Substring(0, $url.Length - 4) }
+if ($run) {
+  if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Stop-Wait 'node is required for run recovery' }
+  if (-not (Test-Path -LiteralPath (Join-Path $here 'docket-mcp.cjs') -PathType Leaf)) { Stop-Wait 'docket-mcp.cjs is missing from this install' }
+}
+function Rebind-Run {
+  if (-not $run) { return }
+  & node (Join-Path $here 'docket-mcp.cjs') --rebind-run $run --url $url | Out-Null
+  if ($LASTEXITCODE -ne 0) { Stop-Wait 'run recovery failed' }
+}
 function Read-Body($res) {
   $sr = New-Object IO.StreamReader($res.GetResponseStream(), [Text.Encoding]::UTF8)
   try { return $sr.ReadToEnd() } finally { $sr.Close() }
@@ -227,6 +246,7 @@ while ($true) {
   $r = Invoke-Wait $hold
   if ($r.code -eq 200) {
     $delay = 1
+    Rebind-Run
     $body = $r.body.TrimEnd()
     $first = ($body -split "\`n")[0]
     if ($production) {

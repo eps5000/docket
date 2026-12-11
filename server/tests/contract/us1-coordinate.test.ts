@@ -229,16 +229,20 @@ describe('§7.7 subagents', () => {
     const lead = h.server.runtime.db.sqlite
       .prepare("SELECT id FROM runs WHERE item_id = 'RCP-14' AND is_lead = 1 AND state = 'open'")
       .get() as { id: string };
+    const sub = await h.connect({ name: 'claude-code', version: '1.0.0' });
     const child = ok(
-      await h.call('start_run', {
-        id: 'RCP-14',
-        parent_run_id: lead.id,
-        agent_label: 'units-worker',
-      }),
+      await h.call(
+        'start_run',
+        {
+          id: 'RCP-14',
+          parent_run_id: lead.id,
+          agent_label: 'units-worker',
+        },
+        sub,
+      ),
     ) as { run_id: string };
     expect(child.run_id).toMatch(/^run_/);
 
-    const sub = await h.connect({ name: 'claude-code', version: '1.0.0' });
     const item = ok(await h.call('get_item', { id: 'RCP-14' })) as {
       item: { checklist: { checks: { id: string }[]; work: { id: string }[] } };
     };

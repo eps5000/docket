@@ -31,12 +31,12 @@
 After `park_run`, end your turn if something will wake you. If you must stay running, block on the installed script next to `docket-check`:
 
 ```bash
-bash .claude/docket-wait.sh --item <id> --cursor <cursor> --timeout 540
+bash .claude/docket-wait.sh --item <id> --cursor <cursor> --run <run_id> --timeout 540
 ```
 
-`docket-wait.ps1` on Windows without bash. Keep your shell tool's timeout above `--timeout`. Exit 0 means something changed, 2 means it timed out. **Never wait in a `sleep` loop.**
+`docket-wait.ps1` on Windows without bash. Pass your run ID as `--run` (or `DOCKET_RUN_ID`): the installed `docket-mcp.cjs` bridge then rebinds after a server restart before the wait returns. The bridge stores each run's rotating credential under `~/.docket/run-resume/<server-hash>/<run-id>.json`, with a private directory and file mode on POSIX; keep that file out of the repository and agent messages. The bridge reads the credential from private MCP result metadata, and calls `recover_run_session` automatically after a lost session. Runs begun before this installation have no credential and retain the prior-session recovery path. Keep your shell tool's timeout above `--timeout`. Exit 0 means something changed, 2 means it timed out. **Never wait in a `sleep` loop.**
 
-After a merge, run `docket-wait --production <merged-main-sha> --timeout <seconds>` from the installed script next to `docket-check`. It exits 0 only when the running server commit contains that SHA: `via=git` proves ancestry after a fetch, `via=exact` is an exact match, and `via=linear-main` is the DKT-373 synced-PR fallback only when git is unavailable. Unknown ancestry is not success. For an owner packet or question, run `docket-wait --decision <item-id> --timeout <seconds>`; it pins that request across reconnects and exits 0 only after its decision. On timeout, run another bounded wait while the dependency remains; do not ask the coordinator to relay it.
+After a merge, run `docket-wait --production <merged-main-sha> --run <run_id> --timeout <seconds>` from the installed script next to `docket-check`. It exits 0 only when the running server commit contains that SHA: `via=git` proves ancestry after a fetch, `via=exact` is an exact match, and `via=linear-main` is the DKT-373 synced-PR fallback only when git is unavailable. Unknown ancestry is not success. For an owner packet or question, run `docket-wait --decision <item-id> --run <run_id> --timeout <seconds>`; it pins that request across reconnects and exits 0 only after its decision. On timeout, run another bounded wait while the dependency remains; do not ask the coordinator to relay it.
 
 ## A paused project
 

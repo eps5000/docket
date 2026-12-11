@@ -9,6 +9,7 @@ const PATH = 'C:/w/rcp-17-recovery';
 const BRANCH = 'u/rcp-17-recovery';
 const SHA = 'a'.repeat(40);
 let h: ContractHarness;
+let releasedProof: string | undefined;
 
 beforeEach(async () => {
   h = await startHarness({ env: { DOCKET_HOST_RECEIPT_KEY: KEY, DOCKET_ENGINE_WRITES: 'build' } });
@@ -86,20 +87,21 @@ function cleanHostFacts(uncommitted = 0, unpushed = 0) {
   });
 }
 
-async function claimHolder(epicChild = false) {
+async function claimHolder(epicChild = false, resume = false) {
   if (epicChild) sql().prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = ?").run(ITEM);
-  const old = runId(
-    await h.call(
-      'claim_lead',
-      {
-        id: ITEM,
-        agent_label: 'rcp-17-implementer',
-        branch: BRANCH,
-        workspace: { path: PATH, branch: BRANCH, base_ref: 'origin/main' },
-      },
-      h.b,
-    ),
+  const claim = await h.call(
+    'claim_lead',
+    {
+      id: ITEM,
+      agent_label: 'rcp-17-implementer',
+      ...(resume ? { resume_capability: true } : {}),
+      branch: BRANCH,
+      workspace: { path: PATH, branch: BRANCH, base_ref: 'origin/main' },
+    },
+    h.b,
   );
+  const old = runId(claim);
+  releasedProof = (claim as { _meta?: Record<string, string> })._meta?.['docket/run_resume_token'];
   expectOk(
     await h.call(
       'report_commit',
@@ -112,7 +114,8 @@ async function claimHolder(epicChild = false) {
 
 describe('DKT-226 standalone lead recovery', () => {
   it('releases a stale lead with host proof, then the same label reclaims without its old MCP session ID (DKT-348)', async () => {
-    const old = await claimHolder();
+    const old = await claimHolder(false, true);
+    expect(releasedProof).toEqual(expect.any(String));
     sql()
       .prepare('UPDATE runs SET lease_expires_at = ? WHERE id = ?')
       .run(new Date(h.server.clock.now().getTime() + 4 * 60 * 60_000).toISOString(), old);
@@ -138,10 +141,27 @@ describe('DKT-226 standalone lead recovery', () => {
       state: 'interrupted',
       end_reason: 'released',
     });
+    expect(sql().prepare('SELECT resume_token_digest FROM runs WHERE id = ?').get(old)).toEqual({
+      resume_token_digest: null,
+    });
     expect(sql().prepare('SELECT status_pin FROM items WHERE id = ?').get(ITEM)).toEqual({
       status_pin: null,
     });
     const newClient = await h.connect({ name: 'codex-mcp-client', version: '0.50.0' });
+    expectToolError(
+      await h.call(
+        'recover_run_session',
+        {
+          target_run_id: old,
+          role: 'implementer',
+          agent_label: 'rcp-17-implementer',
+          resume_token: releasedProof,
+          next_resume_token: 'a'.repeat(43),
+        },
+        newClient,
+      ),
+      'forbidden',
+    );
     const next = runId(
       await h.call('claim_lead', { id: ITEM, agent_label: 'rcp-17-implementer' }, newClient),
     );
