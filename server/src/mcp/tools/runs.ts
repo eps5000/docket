@@ -8,6 +8,7 @@
  * implements the service; registration, schemas and copy stay as they are.
  */
 import { findSecret, ToolError } from '@docket/shared';
+import { newRunResumeToken, RESUME_META_KEY, runResumeDigest } from '../../run-resume.js';
 import { runSignal, serviceArgs, type ToolContext, type ToolHandlers } from '../register.js';
 
 /** The write context `ctx.mutate` hands a service (adapters import no domain module). */
@@ -80,6 +81,7 @@ export const runsHandlers: Pick<
   | 'update_run_status'
 > = {
   claim_lead: (args, ctx) => {
+    const resumeToken = newRunResumeToken();
     const coordinatorClient = requireCoordinatorSession(ctx, args.orchestrator, false);
     // Reporting instructions must never block claiming (decision 30): a reported file
     // whose text looks like a secret keeps its key and hash, and loses its text, before
@@ -100,12 +102,14 @@ export const runsHandlers: Pick<
           ? { orchestrator: { ...args.orchestrator, session_client: coordinatorClient } }
           : {}),
       };
-      out = ctx.mutate((w) => ctx.services.runs.claim(w, input));
+      out = ctx.mutate((w) => ctx.services.runs.claim(w, input, resumeToken));
     } catch (err) {
       recordRejection(ctx, 'claim_lead', args, err);
       throw err;
     }
     firstSignal(ctx, out.run_id);
+    ctx.privateMeta[RESUME_META_KEY] = resumeToken;
+    ctx.privateMeta['docket/run_id'] = out.run_id;
     return out;
   },
   release_lead: (args, ctx) => {
@@ -118,6 +122,7 @@ export const runsHandlers: Pick<
     }
   },
   start_run: (args, ctx) => {
+    const resumeToken = newRunResumeToken();
     const coordinatorClient = requireCoordinatorSession(ctx, args.orchestrator, true);
     const input = {
       ...serviceArgs(args),
@@ -125,8 +130,10 @@ export const runsHandlers: Pick<
         ? { orchestrator: { ...args.orchestrator, session_client: coordinatorClient } }
         : {}),
     };
-    const out = ctx.mutate((w) => ctx.services.runs.startRun(w, input));
+    const out = ctx.mutate((w) => ctx.services.runs.startRun(w, input, resumeToken));
     firstSignal(ctx, out.run_id);
+    ctx.privateMeta[RESUME_META_KEY] = resumeToken;
+    ctx.privateMeta['docket/run_id'] = out.run_id;
     return out;
   },
   recover_run_session: (args, ctx) => {
@@ -139,10 +146,28 @@ export const runsHandlers: Pick<
     }
     // The former session must no longer be a live stream. The service checks
     // the private prior ID against the persisted run inside the write transaction.
-    if (ctx.runtime.mcp.hasStream(args.previous_session_id)) {
+    if (args.previous_session_id && ctx.runtime.mcp.hasStream(args.previous_session_id)) {
       throw new ToolError('forbidden', 'The previous MCP session is still active.');
     }
-    return ctx.mutate((w) => ctx.services.runs.recoverSession(w, serviceArgs(args)));
+    if (args.resume_token) {
+      const old = ctx.runtime.db.sqlite
+        .prepare('SELECT session_id FROM runs WHERE id = ?')
+        .get(args.target_run_id) as { session_id: string | null } | undefined;
+      if (old?.session_id && old.session_id !== next && ctx.runtime.mcp.session(old.session_id)) {
+        throw new ToolError('forbidden', 'The previous MCP session is still active.');
+      }
+    }
+    const resumeToken = args.resume_token ? args.next_resume_token : newRunResumeToken();
+    const out = ctx.mutate((w) =>
+      ctx.services.runs.recoverSession(
+        w,
+        serviceArgs(args),
+        resumeToken ? runResumeDigest(args.target_run_id, resumeToken) : undefined,
+      ),
+    );
+    if (!args.resume_token && args.role === 'implementer')
+      ctx.privateMeta[RESUME_META_KEY] = resumeToken;
+    return out;
   },
   // Heartbeats are not events (contracts/events.md): a receipt write, outside the write path.
   // Declaring or releasing resources is (resource.declared / resource.released), so that part

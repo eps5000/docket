@@ -138,6 +138,9 @@ describe('DKT-226 standalone lead recovery', () => {
       state: 'interrupted',
       end_reason: 'released',
     });
+    expect(sql().prepare('SELECT resume_token_digest FROM runs WHERE id = ?').get(old)).toEqual({
+      resume_token_digest: null,
+    });
     expect(sql().prepare('SELECT status_pin FROM items WHERE id = ?').get(ITEM)).toEqual({
       status_pin: null,
     });

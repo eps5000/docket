@@ -69,8 +69,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Release lead with exit; item returns to Ready. Producers may take_over stale work. Details: docket-worker exit-reports.',
   start_run:
     'Start child run under a lead. For stale lead with unknown worktree, triage:true permits only clean pushed report. Details: docket-worker.',
-  recover_run_session:
-    "Rebind a run's MCP session with its prior private ID and a new live stream; never resumes it.",
+  recover_run_session: 'Rebind an open run with private proof.',
   heartbeat:
     'Signal step, workspace, resources or phase; check_in_minutes marks a wait but not live work. Details: docket-worker waiting.',
   finish_run:

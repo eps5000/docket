@@ -2144,7 +2144,7 @@
   },
   {
     "name": "recover_run_session",
-    "description": "Rebind a run's MCP session with its prior private ID and a new live stream; never resumes it.",
+    "description": "Rebind an open run with private proof.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2154,6 +2154,14 @@
         "previous_session_id": {
           "type": "string",
           "maxLength": 64
+        },
+        "resume_token": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "next_resume_token": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
         },
         "role": {
           "type": "string",
@@ -2171,7 +2179,6 @@
         }
       },
       "required": [
-        "previous_session_id",
         "role",
         "target_run_id"
       ],

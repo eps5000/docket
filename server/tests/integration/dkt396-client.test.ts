@@ -1,0 +1,215 @@
+import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { serve, type ServerType } from '@hono/node-server';
+import { afterEach, expect, it } from 'vitest';
+import { mcpClientScript } from '../../src/domain/mcp-client-script.js';
+import { waitPs1, waitSh } from '../../src/domain/wait-scripts.js';
+import { tempDir, type TempDir } from '../helpers.js';
+import { createTestServer, type TestServer } from './harness.js';
+
+const require = createRequire(import.meta.url);
+type Bridge = {
+  call(name: string, args?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  rebind(runId: string): Promise<boolean>;
+  credentialPath(runId: string): string;
+  close(): Promise<void>;
+};
+let first: TestServer | undefined;
+let second: TestServer | undefined;
+let http: ServerType | undefined;
+let tmp: TempDir | undefined;
+let bridge: Bridge | undefined;
+
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const socket = createServer().listen(0, '127.0.0.1', () => {
+      const port = (socket.address() as AddressInfo).port;
+      socket.close(() => resolve(port));
+    });
+  });
+const listen = (server: TestServer, port: number) =>
+  new Promise<ServerType>((resolve) => {
+    const listener = serve({ fetch: server.app.fetch, hostname: '127.0.0.1', port }, () =>
+      resolve(listener),
+    );
+  });
+const stop = (server: ServerType) =>
+  new Promise<void>((resolve) => {
+    (server as ServerType & { closeAllConnections?: () => void }).closeAllConnections?.();
+    server.close(() => resolve());
+  });
+const waitForRun = (directory: string, url: string, runId: string, token: string) =>
+  new Promise<{ code: number | null; output: string }>((resolve) => {
+    const windows = process.platform === 'win32';
+    const command = windows ? 'powershell' : 'bash';
+    const args = windows
+      ? [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-File',
+          join(directory, 'docket-wait.ps1'),
+        ]
+      : [join(directory, 'docket-wait.sh')];
+    const child = spawn(
+      command,
+      [...args, '--production', 'a'.repeat(40), '--run', runId, '--url', url, '--timeout', '10'],
+      {
+        env: {
+          ...process.env,
+          DOCKET_TOKEN: token,
+          DOCKET_RESUME_DIR: join(directory, 'private'),
+        },
+      },
+    );
+    let output = '';
+    child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()));
+    child.stderr.on('data', (chunk: Buffer) => (output += chunk.toString()));
+    child.on('close', (code) => resolve({ code, output }));
+  });
+
+afterEach(async () => {
+  await bridge?.close();
+  if (http) await stop(http);
+  await second?.cleanup();
+  await first?.cleanup();
+  tmp?.cleanup();
+  bridge = undefined;
+  http = undefined;
+  second = undefined;
+  first = undefined;
+  tmp = undefined;
+});
+
+it('installed bridge saves the token privately and rebinds after server replacement', async () => {
+  tmp = tempDir('dkt396-client-');
+  const script = join(tmp.dir, 'docket-mcp.cjs');
+  writeFileSync(script, mcpClientScript());
+  chmodSync(script, 0o600);
+  writeFileSync(join(tmp.dir, 'docket-wait.sh'), waitSh());
+  writeFileSync(join(tmp.dir, 'docket-wait.ps1'), waitPs1());
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}`;
+  const env = { DOCKET_ALLOWED_HOSTS: `127.0.0.1:${port}`, DOCKET_TEXT_ONLY_CLIENTS: '' };
+  first = createTestServer({ env, log: () => {} });
+  const now = new Date().toISOString();
+  first.runtime.db.sqlite
+    .prepare(
+      "INSERT INTO projects (id,key,name,short_name,color,created_at,updated_at) VALUES ('prj_396','RCP','Resume','Resume','#123456',?,?)",
+    )
+    .run(now, now);
+  first.runtime.db.sqlite
+    .prepare(
+      "INSERT INTO items (id,project_key,type,title,status,created_at,updated_at) VALUES ('RCP-396','RCP','Bug','Resume','planning',?,?)",
+    )
+    .run(now, now);
+  http = await listen(first, port);
+  const clientFactory = require(script) as (options: Record<string, unknown>) => Bridge;
+  bridge = clientFactory({
+    url,
+    token: first.runtime.secrets.agentToken(),
+    clientName: 'claude-code',
+    store: join(tmp.dir, 'private', createHash('sha256').update(url).digest('hex').slice(0, 24)),
+  });
+  const claimed = await bridge.call('claim_lead', {
+    id: 'RCP-396',
+    agent_label: 'bridge-worker',
+  });
+  expect(claimed.isError).not.toBe(true);
+  const runId = (claimed._meta as Record<string, string>)['docket/run_id']!;
+  const stored = JSON.parse(readFileSync(bridge.credentialPath(runId), 'utf8')) as {
+    token: string;
+  };
+  expect(stored.token).toEqual(expect.any(String));
+  expect(JSON.stringify(claimed)).not.toContain(stored.token);
+  expect(JSON.stringify(claimed.content)).not.toContain(stored.token);
+  expect(claimed.structuredContent).toBeUndefined();
+
+  await stop(http);
+  http = undefined;
+  await first.runtime.close();
+  second = createTestServer({ env, dataDir: first.dataDir, log: () => {} });
+  second.runtime.appCommit = 'a'.repeat(40);
+  http = await listen(second, port);
+  const originalFetch = globalThis.fetch;
+  let lostReply = false;
+  globalThis.fetch = async (...args) => {
+    const response = await originalFetch(...args);
+    if (!lostReply && String(args[1]?.body ?? '').includes('recover_run_session')) {
+      lostReply = true;
+      throw Error('simulated lost recovery response');
+    }
+    return response;
+  };
+  try {
+    await expect(bridge.rebind(runId)).rejects.toThrow('MCP connection ended');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  const pending = JSON.parse(readFileSync(bridge.credentialPath(runId), 'utf8')) as {
+    tokens: string[];
+  };
+  expect(pending.tokens.length).toBeGreaterThan(1);
+  // The process exits without the reply. A fresh wait-helper process uses
+  // the persisted pending token after the former session closes.
+  await bridge.close();
+  const waited = await waitForRun(tmp.dir, url, runId, second.runtime.secrets.agentToken());
+  expect(waited.code, waited.output).toBe(0);
+  expect(waited.output).toContain('via=exact');
+  const waitRotated = JSON.parse(readFileSync(bridge.credentialPath(runId), 'utf8')) as {
+    token: string;
+  };
+  expect(waitRotated.token).not.toBe(stored.token);
+  bridge = clientFactory({
+    url,
+    token: second.runtime.secrets.agentToken(),
+    store: join(tmp.dir, 'private', createHash('sha256').update(url).digest('hex').slice(0, 24)),
+  });
+  const heartbeat = await bridge.call('heartbeat', { run_id: runId });
+  expect(heartbeat.isError).not.toBe(true);
+  const rotated = JSON.parse(readFileSync(bridge.credentialPath(runId), 'utf8')) as {
+    token: string;
+  };
+  expect(rotated.token).not.toBe(waitRotated.token);
+  expect(
+    JSON.stringify(second.runtime.db.sqlite.prepare('SELECT * FROM events').all()),
+  ).not.toContain(stored.token);
+  const child = await bridge.call('start_run', {
+    id: 'RCP-396',
+    parent_run_id: runId,
+    agent_label: 'bridge-child',
+  });
+  const childId = (child._meta as Record<string, string>)['docket/run_id']!;
+  expect(existsSync(bridge.credentialPath(childId))).toBe(true);
+  expect(
+    (
+      await bridge.call('finish_run', {
+        run_id: childId,
+        result: 'finished',
+        summary: 'Child done.',
+      })
+    ).isError,
+  ).not.toBe(true);
+  expect(existsSync(bridge.credentialPath(childId))).toBe(false);
+  expect(
+    (await bridge.call('release_lead', { id: 'RCP-396', run_id: runId, reason: 'Done.' })).isError,
+  ).not.toBe(true);
+  expect(existsSync(bridge.credentialPath(runId))).toBe(false);
+  const reclaimed = await bridge.call('claim_lead', {
+    id: 'RCP-396',
+    agent_label: 'bridge-worker',
+  });
+  const releasedId = (reclaimed._meta as Record<string, string>)['docket/run_id']!;
+  expect(existsSync(bridge.credentialPath(releasedId))).toBe(true);
+  second.runtime.db.sqlite
+    .prepare("UPDATE runs SET state = 'interrupted', end_reason = 'released' WHERE id = ?")
+    .run(releasedId);
+  const refused = await bridge.call('heartbeat', { run_id: releasedId });
+  expect(refused.isError).toBe(true);
+  expect(existsSync(bridge.credentialPath(releasedId))).toBe(false);
+});

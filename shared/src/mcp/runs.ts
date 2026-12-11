@@ -295,15 +295,29 @@ export const startRunOutput = mutationOutput({ run_id: z.string() });
 
 // Session recovery does not name `run_id`: the MCP pre-handler must not
 // signal or resume a parked run before the old-session proof is checked.
-export const recoverRunSessionInput = z.strictObject({
-  target_run_id: runIdField,
-  previous_session_id: text(64),
-  role: z.enum(['implementer', 'coordinator']),
-  // Older stored coordinator names may be 100 characters even though new
-  // claims are capped at 40; recovery must preserve their answer path.
-  agent_label: text(100).optional(),
-  dispatch_id: objectId.optional(),
-});
+export const recoverRunSessionInput = z
+  .strictObject({
+    target_run_id: runIdField,
+    previous_session_id: text(64).optional(),
+    /** DKT-396: a private per-run proof issued at claim/start and rotated on rebind. */
+    resume_token: text(128).optional(),
+    /** Persisted by the client before rebind; 32 CSPRNG bytes, base64url. */
+    next_resume_token: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{43}$/)
+      .optional(),
+    role: z.enum(['implementer', 'coordinator']),
+    // Older stored coordinator names may be 100 characters even though new
+    // claims are capped at 40; recovery must preserve their answer path.
+    agent_label: text(100).optional(),
+    dispatch_id: objectId.optional(),
+  })
+  .refine((value) => !!value.previous_session_id !== !!value.resume_token, {
+    message: 'Pass exactly one recovery proof: previous_session_id or resume_token.',
+  })
+  .refine((value) => !value.next_resume_token || !!value.resume_token, {
+    message: 'next_resume_token requires resume_token.',
+  });
 export const recoverRunSessionOutput = mutationOutput({
   target_run_id: z.string(),
   role: z.enum(['implementer', 'coordinator']),

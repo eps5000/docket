@@ -78,6 +78,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-384 adds an optional reason to the owner question dismiss request. Existing empty requests retain their unanswered-question behavior; answered no-lead questions require a reason. The successor read keeps its shape and now names the next claimant.',
   },
+  {
+    version: 1,
+    digest: 'ddf67bec0975ad69f5b19f618e1fc0ba96b2006f7ba58d1f7babe6144615dad7',
+    compatible_reason:
+      'DKT-396 adds an optional run resume proof and an installed worker bridge. Existing MCP calls and web API requests retain their meaning; older clients may continue using the prior-session proof.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

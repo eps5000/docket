@@ -276,8 +276,8 @@ const INPUTS: Record<string, [string[], string[]]> = {
     ],
   ],
   recover_run_session: [
-    ['target_run_id', 'previous_session_id', 'role'],
-    ['agent_label', 'dispatch_id'],
+    ['target_run_id', 'role'],
+    ['previous_session_id', 'resume_token', 'next_resume_token', 'agent_label', 'dispatch_id'],
   ],
   heartbeat: [
     ['run_id'],

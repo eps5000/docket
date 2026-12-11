@@ -142,6 +142,7 @@ import {
 import { readMainManifests } from './install-main.js';
 import { updatePs1, updateSh } from './update-scripts.js';
 import { waitPs1, waitSh } from './wait-scripts.js';
+import { mcpClientScript } from './mcp-client-script.js';
 import { installPs1, installSh, installWrapperPs1, installWrapperSh } from './install-scripts.js';
 import { PushRoot, SymlinkRefused } from './push-root.js';
 import {
@@ -284,14 +285,12 @@ function filesFor(
 /** The `version_id` of an installed script: its text's hash (scripts have no stored versions). */
 const scriptVersionId = (text: string): string => `script:${hashText(text).slice(0, 12)}`;
 
-const MANIFEST_SCRIPTS: Record<
-  (typeof WAIT_SCRIPT_KEYS)[number] | (typeof UPDATE_SCRIPT_KEYS)[number],
-  () => string
-> = {
+const MANIFEST_SCRIPTS: Record<(typeof INSTALLED_SCRIPT_KEYS)[number], () => string> = {
   [WAIT_SCRIPT_KEYS[0]]: waitSh,
   [WAIT_SCRIPT_KEYS[1]]: waitPs1,
   [UPDATE_SCRIPT_KEYS[0]]: updateSh,
   [UPDATE_SCRIPT_KEYS[1]]: updatePs1,
+  ['script:docket-mcp.cjs']: mcpClientScript,
 };
 
 /** `docket-wait` (decision 40) and `docket-update` (decision 56), one manifest entry per script. */

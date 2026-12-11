@@ -13,14 +13,16 @@
  * `recovery_report` is printed (PR evidence).
  */
 import { dirname, join } from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { Hono } from 'hono';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { restartSweep, sweepOnce } from '../../src/jobs/sweeper.js';
 import { createRuntime, type Runtime } from '../../src/runtime.js';
+import { newRunResumeToken, runResumeDigest } from '../../src/run-resume.js';
 import { ORIGIN, STRUCTURED_FOR_ALL, parseSetCookies } from '../integration/harness.js';
 import {
   CLIENT_A,
@@ -157,11 +159,89 @@ const runOf = (s: S, runId: string) =>
   };
 
 describe('a Docket restart (owner decision 41)', () => {
-  it('rebinds a claimed run with a private rotating credential after the old session is lost', async () => {
+  it('requires a rebind before a second session may write under a claimed run', async () => {
     h = await startHarness();
+    const claimed = await call(h.a, 'claim_lead', { id: 'RCP-17', agent_label: 'bound-worker' });
+    const runId = expectOk(claimed).structured.run_id as string;
+    const token = (claimed as { _meta?: Record<string, string> })._meta?.[
+      'docket/run_resume_token'
+    ];
+    const oldId = await sessionId(h.a);
+    const intruder = await connectTo(h.server.app, h.server.runtime);
+    expectToolError(
+      await call(intruder, 'add_note', {
+        id: 'RCP-17',
+        run_id: runId,
+        text: 'Unauthorized session write.',
+      }),
+      'forbidden',
+    );
+    await h.a.close();
+    await intruder.close();
+    await h.server.runtime.mcp.close();
+    const next = await connectTo(h.server.app, h.server.runtime);
+    expectOk(
+      await call(next, 'recover_run_session', {
+        target_run_id: runId,
+        role: 'implementer',
+        agent_label: 'bound-worker',
+        resume_token: token,
+        next_resume_token: newRunResumeToken(),
+      }),
+    );
+    const bound = h.server.runtime.db.sqlite
+      .prepare('SELECT session_id FROM runs WHERE id = ?')
+      .get(runId) as { session_id: string };
+    expect(bound.session_id).not.toBe(oldId);
+    await expect(
+      call(h.a, 'add_note', {
+        id: 'RCP-17',
+        run_id: runId,
+        text: 'Former session write.',
+      }),
+    ).rejects.toThrow();
+    expectOk(
+      await call(next, 'add_note', {
+        id: 'RCP-17',
+        run_id: runId,
+        text: 'Authorized rebound write.',
+      }),
+    );
+    await next.close();
+  });
+
+  it('refuses a credential after its lead lease expires', async () => {
+    h = await startHarness();
+    const result = await call(h.a, 'claim_lead', {
+      id: 'RCP-17',
+      agent_label: 'expired-worker',
+    });
+    const runId = expectOk(result).structured.run_id as string;
+    const token = (result as { _meta?: Record<string, unknown> })._meta?.[
+      'docket/run_resume_token'
+    ];
+    const { app, runtime } = await restart(h);
+    h.server.clock.advance(61 * 60_000);
+    const agent = await connectTo(app, runtime);
+    expectToolError(
+      await call(agent, 'recover_run_session', {
+        target_run_id: runId,
+        role: 'implementer',
+        agent_label: 'expired-worker',
+        resume_token: token,
+      }),
+      'forbidden',
+    );
+    await agent.close();
+  });
+
+  it('rebinds a claimed run with a private rotating credential after the old session is lost', async () => {
+    const logs: string[] = [];
+    h = await startHarness({ log: (line) => logs.push(line) });
     const claimResult = await call(h.a, 'claim_lead', {
       id: 'RCP-17',
       agent_label: 'restart-worker',
+      idempotency_key: 'dkt396-claim',
     });
     const claimed = expectOk(claimResult);
     const runId = claimed.structured.run_id as string;
@@ -172,6 +252,44 @@ describe('a Docket restart (owner decision 41)', () => {
     expect((credential as string).length).toBeGreaterThan(40);
     expect(claimed.text).not.toContain(credential);
     expect(JSON.stringify(claimed.structured)).not.toContain(credential);
+    const replay = await call(h.a, 'claim_lead', {
+      id: 'RCP-17',
+      agent_label: 'restart-worker',
+      idempotency_key: 'dkt396-claim',
+    });
+    expectOk(replay);
+    expect(
+      (replay as { _meta?: Record<string, unknown> })._meta?.['docket/run_resume_token'],
+    ).toBeUndefined();
+    const childResult = await call(h.a, 'start_run', {
+      id: 'RCP-17',
+      parent_run_id: runId,
+      agent_label: 'other-worker',
+    });
+    const childRunId = expectOk(childResult).structured.run_id as string;
+    const childToken = (childResult as { _meta?: Record<string, unknown> })._meta?.[
+      'docket/run_resume_token'
+    ];
+    const liveOther = await h.connect(CLIENT_A);
+    const oldId = await sessionId(h.a);
+    const realHasStream = h.server.runtime.mcp.hasStream.bind(h.server.runtime.mcp);
+    const noOldStream = vi
+      .spyOn(h.server.runtime.mcp, 'hasStream')
+      .mockImplementation((id) => (id === oldId ? false : realHasStream(id)));
+    try {
+      expectToolError(
+        await call(liveOther, 'recover_run_session', {
+          target_run_id: runId,
+          role: 'implementer',
+          agent_label: 'restart-worker',
+          resume_token: credential,
+          next_resume_token: newRunResumeToken(),
+        }),
+        'forbidden',
+      );
+    } finally {
+      noOldStream.mockRestore();
+    }
 
     const { app, runtime } = await restart(h);
     const agent = await connectTo(app, runtime);
@@ -181,39 +299,127 @@ describe('a Docket restart (owner decision 41)', () => {
         role: 'implementer',
         agent_label: 'restart-worker',
         resume_token: 'wrong-credential',
+        next_resume_token: newRunResumeToken(),
       }),
       'forbidden',
     );
-    const rebindResult = await call(agent, 'recover_run_session', {
-      target_run_id: runId,
-      role: 'implementer',
-      agent_label: 'restart-worker',
-      resume_token: credential,
-    });
-    expectOk(rebindResult);
-    const rotated = (rebindResult as { _meta?: Record<string, unknown> })._meta?.[
-      'docket/run_resume_token'
-    ];
-    expect(rotated).toEqual(expect.any(String));
-    expect(rotated).not.toBe(credential);
-    expectOk(await call(agent, 'heartbeat', { run_id: runId }));
     expectToolError(
       await call(agent, 'recover_run_session', {
         target_run_id: runId,
         role: 'implementer',
         agent_label: 'restart-worker',
-        resume_token: credential,
+        resume_token: childToken,
+        next_resume_token: newRunResumeToken(),
       }),
       'forbidden',
     );
-    const read = expectOk(await call(agent, 'get_item', { id: 'RCP-17', view: 'full' }));
-    for (const privateValue of [credential, rotated]) {
-      expect(JSON.stringify(read)).not.toContain(privateValue);
-      expect(JSON.stringify(runtime.db.sqlite.prepare('SELECT * FROM events').all())).not.toContain(
-        privateValue,
-      );
-    }
+    const rotated = newRunResumeToken();
+    const rebindResult = await call(agent, 'recover_run_session', {
+      target_run_id: runId,
+      role: 'implementer',
+      agent_label: 'restart-worker',
+      resume_token: credential,
+      next_resume_token: rotated,
+    });
+    expectOk(rebindResult);
+    expect(
+      (rebindResult as { _meta?: Record<string, unknown> })._meta?.['docket/run_resume_token'],
+    ).toBeUndefined();
+    // Simulate a lost recovery reply. The already-persisted next token confirms
+    // the same new session, then remains usable after another server replacement.
+    expectOk(
+      await call(agent, 'recover_run_session', {
+        target_run_id: runId,
+        role: 'implementer',
+        agent_label: 'restart-worker',
+        resume_token: rotated,
+      }),
+    );
+    expectOk(await call(agent, 'heartbeat', { run_id: runId }));
+    expectOk(
+      await call(agent, 'add_note', {
+        id: 'RCP-17',
+        run_id: runId,
+        text: 'The rebound worker wrote under its original run.',
+      }),
+    );
+    const childAgent = await connectTo(app, runtime);
+    expectOk(
+      await call(childAgent, 'recover_run_session', {
+        target_run_id: childRunId,
+        role: 'implementer',
+        agent_label: 'other-worker',
+        resume_token: childToken,
+        next_resume_token: newRunResumeToken(),
+      }),
+    );
+    expectOk(
+      await call(childAgent, 'add_note', {
+        id: 'RCP-17',
+        run_id: childRunId,
+        text: 'The rebound child wrote under its original run.',
+      }),
+    );
+    await childAgent.close();
     await agent.close();
+    const anotherSession = await connectTo(app, runtime);
+    expectToolError(
+      await call(anotherSession, 'recover_run_session', {
+        target_run_id: runId,
+        role: 'implementer',
+        agent_label: 'restart-worker',
+        resume_token: credential,
+        next_resume_token: newRunResumeToken(),
+      }),
+      'forbidden',
+    );
+    const read = expectOk(await call(anotherSession, 'get_item', { id: 'RCP-17', view: 'full' }));
+    const owner = await ownerApi(app, runtime.secrets.ownerKey());
+    const ownerItem = await owner('GET', '/api/items/RCP-17');
+    expect(ownerItem.status).toBe(200);
+    for (const privateValue of [credential as string, rotated]) {
+      expect(JSON.stringify(read).includes(privateValue)).toBe(false);
+      expect(JSON.stringify(ownerItem.body).includes(privateValue)).toBe(false);
+      expect(
+        JSON.stringify(runtime.db.sqlite.prepare('SELECT * FROM events').all()).includes(
+          privateValue,
+        ),
+      ).toBe(false);
+      expect(
+        JSON.stringify(runtime.db.sqlite.prepare('SELECT * FROM idempotency').all()).includes(
+          privateValue,
+        ),
+      ).toBe(false);
+      expect(logs.join('\n').includes(privateValue)).toBe(false);
+      const calls = readdirSync(runtime.config.paths.logs)
+        .filter((file) => /^calls-\d{8}\.jsonl$/.test(file))
+        .map((file) => readFileSync(join(runtime.config.paths.logs, file), 'utf8'))
+        .join('\n');
+      expect(calls.includes(privateValue)).toBe(false);
+    }
+    expect(JSON.stringify(read).includes(runResumeDigest(runId, rotated))).toBe(false);
+    expect(JSON.stringify(ownerItem.body).includes(runResumeDigest(runId, rotated))).toBe(false);
+    runtime.db.sqlite.prepare("UPDATE runs SET state = 'finished' WHERE id = ?").run(runId);
+    expect(
+      (
+        runtime.db.sqlite
+          .prepare('SELECT resume_token_digest FROM runs WHERE id = ?')
+          .get(runId) as {
+          resume_token_digest: string | null;
+        }
+      ).resume_token_digest,
+    ).toBeNull();
+    expectToolError(
+      await call(anotherSession, 'recover_run_session', {
+        target_run_id: runId,
+        role: 'implementer',
+        agent_label: 'restart-worker',
+        resume_token: rotated,
+        next_resume_token: newRunResumeToken(),
+      }),
+      'forbidden',
+    );
+    await anotherSession.close();
   });
 
   it('an open run continues with the same run_id over a new MCP session', async () => {
@@ -244,6 +450,14 @@ describe('a Docket restart (owner decision 41)', () => {
         previous_session_id: formerSession,
         role: 'implementer',
         agent_label: 'orca-w1',
+      }),
+    );
+    expectOk(
+      await call(agent, 'recover_run_session', {
+        target_run_id: sub.run_id,
+        previous_session_id: formerSession,
+        role: 'implementer',
+        agent_label: 'orca-w1-sub',
       }),
     );
     expectOk(await call(agent, 'heartbeat', { run_id, workspace: { dirty: false } }));

@@ -483,18 +483,14 @@ describe('DKT-295 owner answer successor', () => {
   );
 
   it('keeps an answer bound to a live producer private and blocks another question', async () => {
-    const { id, oldRun, questionId } = await answeredEpic();
+    const { id, questionId } = await answeredEpic();
     const read = expectOk(await h.call('get_item', { id }, h.b));
     expect(
       (read.structured.item as { open_question: { answer: string | null } }).open_question.answer,
     ).toBeNull();
     expect(question(questionId).read_by_agent_at).toBeNull();
     const blocked = expectValidation(
-      await h.call(
-        'ask_owner',
-        { id, run_id: oldRun, ...askForm('May we ask another question?') },
-        h.b,
-      ),
+      await h.call('ask_owner', { id, ...askForm('May we ask another question?') }, h.b),
     );
     expect(blocked.message).toContain("answer you haven't read");
   });
