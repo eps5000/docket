@@ -32,8 +32,8 @@ const release: WorkflowState = {
     planning_historical: true,
     planning_legacy: true,
   },
-  definition: { id: 'docket-default', version: 17 },
-  token: 'ws1.17.GF-538.1',
+  definition: { id: 'docket-default', version: 18 },
+  token: 'ws1.18.GF-538.1',
 };
 
 const epic = (state: WorkflowState): EpicCardData =>
@@ -55,7 +55,9 @@ it('shows the GF-538 producer smoke hold and vacant role on Work and the epic pa
     </MemoryRouter>,
   );
   expect(container.querySelector('.epiccard-progress')?.textContent).toContain('Built');
-  expect(screen.getAllByText(/Production smoke.*producer.*none assigned/i).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/Production smoke.*producer.*none assigned/i).length).toBeGreaterThan(
+    0,
+  );
   expect(container.textContent).not.toContain('Waiting for you');
 });
 
@@ -76,5 +78,27 @@ it('names the declared owner prerequisite and its action on Work and the epic pa
     </MemoryRouter>,
   );
   expect(container.querySelector('.epiccard-progress')?.textContent).toContain('Built');
-  expect(screen.getAllByText(/Waiting for you: Accept the production release/i).length).toBeGreaterThan(0);
+  expect(
+    screen.getAllByText(/Waiting for you: Accept the production release/i).length,
+  ).toBeGreaterThan(0);
+});
+
+it('routes a pending owner-actor step to the owner without a declaration', () => {
+  const ownerPending = {
+    ...release,
+    pending_steps: [
+      {
+        kind: 'release_acceptance',
+        label: 'Accept the release',
+        satisfied_by: 'Record owner acceptance.',
+        actor: 'owner',
+      },
+    ],
+  } as WorkflowState;
+  render(
+    <MemoryRouter>
+      <WorkflowLine state={ownerPending} />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText('Waiting for you: Accept the release')).toBeTruthy();
 });

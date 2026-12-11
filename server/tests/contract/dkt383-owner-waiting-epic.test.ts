@@ -46,7 +46,7 @@ async function finishedBuild() {
 }
 
 it('GF-538 keeps producer smoke truthful and identifies a declared prerequisite owner step', async () => {
-  const { epic } = await finishedBuild();
+  const { epic, runId } = await finishedBuild();
   const state = () =>
     evaluate(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
       config: h.server.runtime.config,
@@ -57,19 +57,25 @@ it('GF-538 keeps producer smoke truthful and identifies a declared prerequisite 
   });
   expect(state()).not.toHaveProperty('owner_step');
 
-  h.server.runtime.db.sqlite
-    .prepare('UPDATE items SET owner_steps = ? WHERE id = ?')
-    .run(
-      JSON.stringify([
+  const item = expectOk(await h.call('get_item', { id: epic, view: 'summary' })).structured
+    .item as {
+    version: number;
+  };
+  expectOk(
+    await h.call('update_item', {
+      id: epic,
+      expected_version: item.version,
+      owner_steps: [
         {
           kind: 'release_review',
           target: 'production_smoke',
           text: 'Accept the production release.',
-          source: 'declared',
         },
-      ]),
-      epic,
-    );
+      ],
+      owner_steps_reason: 'Production deploy needs owner acceptance before smoke.',
+      run_id: runId,
+    }),
+  );
   expect(state()).toMatchObject({
     owner_step: {
       kind: 'release_review',
@@ -77,6 +83,11 @@ it('GF-538 keeps producer smoke truthful and identifies a declared prerequisite 
       text: 'Accept the production release.',
     },
   });
+  const read = expectOk(await h.call('get_item', { id: epic, view: 'summary' })).structured
+    .item as {
+    workflow_state: { owner_step?: { text: string } };
+  };
+  expect(read.workflow_state.owner_step?.text).toBe('Accept the production release.');
 });
 
 it('flags a stale current plan step and names its holder when a finished epic lead is released', async () => {
@@ -94,7 +105,28 @@ it('flags a stale current plan step and names its holder when a finished epic le
     .get(work[0]!.id) as { state: string };
   expect(step.state).toBe('blocked');
   const event = h.server.runtime.db.sqlite
-    .prepare("SELECT summary FROM events WHERE item_id = ? AND type = 'step.updated' ORDER BY seq DESC LIMIT 1")
+    .prepare(
+      "SELECT summary FROM events WHERE item_id = ? AND type = 'step.updated' ORDER BY seq DESC LIMIT 1",
+    )
     .get(epic) as { summary: string };
   expect(event.summary).toContain('gf-538-producer');
+});
+
+it('keeps the successor plan step current when Build is unfinished', async () => {
+  const { epic, runId } = await finishedBuild();
+  h.server.runtime.db.sqlite
+    .prepare("UPDATE items SET status = 'progress' WHERE epic_id = ?")
+    .run(epic);
+  const work = expectOk(
+    await h.call('set_plan', {
+      id: epic,
+      run_id: runId,
+      steps: [{ text: 'Finish remaining Build tickets', state: 'current' }],
+    }),
+  ).structured.work as { id: string }[];
+  expectOk(await h.call('release_lead', { id: epic, run_id: runId, reason: 'Hand over Build.' }));
+  const step = h.server.runtime.db.sqlite
+    .prepare('SELECT state FROM work_steps WHERE id = ?')
+    .get(work[0]!.id) as { state: string };
+  expect(step.state).toBe('current');
 });

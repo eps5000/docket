@@ -150,7 +150,9 @@ describe('live Work and Epic cards', () => {
         })}
       />,
     );
-    expect(screen.getByText('Waiting for: Production smoke')).toBeTruthy();
+    expect(
+      screen.getByText('Waiting for: Production smoke (producer, none assigned)'),
+    ).toBeTruthy();
     expect(screen.getByRole('link', { name: /GF-539/ }).getAttribute('title')).toContain(
       'merged commit and deployed version',
     );

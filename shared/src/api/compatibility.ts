@@ -60,6 +60,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-378 adds an optional filter_target query and optional matched and loose_matched response fields. Without the new query, Work responses retain their prior meaning, so an older web client remains safe.',
   },
+  {
+    version: 1,
+    digest: 'f203c70d0d5a570e4c823cbbb044a8b7aac8cf3904393b2982cf2bf0acc44822',
+    compatible_reason:
+      'DKT-383 adds optional workflow_state.owner_step for a declared prerequisite to a pending release step. Existing response fields and requests retain their meaning; older clients ignore the field and definition 18 refreshes state tokens.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
