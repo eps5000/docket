@@ -3,7 +3,7 @@ import type { EpicRollup, EpicRollupRow, Problem } from '@docket/shared';
 import type { Config } from '../config.js';
 import { storedExit, type OpenPartialExit, type StoredExit } from './exit-reports.js';
 import { openGaps, storedGaps } from './epic-readiness.js';
-import { BlockIndex, type ItemRow, type RunRow } from './model.js';
+import { type ItemRow, type RunRow } from './model.js';
 import { PROBLEM_RESOLVERS } from './needs-you-routing.js';
 import { ownerStepsAhead } from './owner-steps-ahead.js';
 import { normalLine } from './ready-acceptance.js';
@@ -272,7 +272,7 @@ export function epicRollups(
     );
   }
 
-  const index = new BlockIndex(s.db);
+  const index = s.index;
   for (const link of sql
     .prepare(
       `SELECT l.from_id, l.to_id, a.project_key AS from_project,
