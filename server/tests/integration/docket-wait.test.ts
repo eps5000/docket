@@ -38,7 +38,9 @@ function findPowerShell(): string | null {
 
 const SHELLS = { bash: findBash(), powershell: findPowerShell() };
 type Shell = keyof typeof SHELLS;
-const available = (Object.keys(SHELLS) as Shell[]).filter((k) => SHELLS[k]);
+// The no-network contract image has no git; this fixture needs it to build a commit graph.
+const hasGit = spawnSync('git', ['--version'], { stdio: 'ignore' }).status === 0;
+const available = (Object.keys(SHELLS) as Shell[]).filter((k) => SHELLS[k] && hasGit);
 
 const freePort = () =>
   new Promise<number>((resolve) => {
@@ -133,6 +135,7 @@ const until = async (check: () => boolean, ms = 15_000) => {
 };
 
 beforeAll(() => {
+  if (available.length === 0) return;
   tmp = tempDir('docket-wait-');
   dir = join(tmp.dir, 'repo', '.claude');
   mkdirSync(dir, { recursive: true });
@@ -153,10 +156,12 @@ beforeAll(() => {
   descendantCommit = git('rev-parse', 'HEAD');
   git('remote', 'add', 'origin', join(tmp.dir, 'repo'));
 });
-afterAll(() => tmp.cleanup());
+afterAll(() => {
+  if (available.length > 0) tmp.cleanup();
+});
 
-// CI's no-network container has neither curl nor PowerShell: a file must still hold a test.
-it.skipIf(available.length > 0)('needs bash with curl, or PowerShell', () => {});
+// Keep a test in the file when the no-network image lacks git or a supported shell.
+it.skipIf(available.length > 0)('needs git and bash with curl, or git and PowerShell', () => {});
 
 describe.each(available)('docket-wait (%s)', (shell) => {
   let s: TestServer;
