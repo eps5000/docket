@@ -20,7 +20,7 @@ test('selected UTC report exposes source coverage and links in light and dark', 
   await page.goto('/');
   await page.getByRole('link', { name: 'Delivery report' }).click();
   await expect(page.getByRole('heading', { name: 'Delivery report' })).toBeVisible();
-  await page.getByLabel('Project').selectOption('GF');
+  await page.getByRole('combobox', { name: 'Project', exact: true }).selectOption('GF');
   await page.getByLabel('From, UTC').fill('2026-11-30');
   await page.getByLabel('Before, UTC').fill('2026-12-01');
   await page.getByRole('button', { name: 'Show report' }).click();
