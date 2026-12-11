@@ -2,12 +2,13 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it } from 'vitest';
+import type { EpicRollup as EpicRollupData } from '@docket/shared';
 import { EpicRollup } from './EpicRollup';
 
 afterEach(cleanup);
 
 it('shows each ticket action above the epic tabs and hides an empty roll-up', () => {
-  const rollup = {
+  const rollup: Pick<EpicRollupData, 'rows'> = {
     rows: [
       {
         kind: 'question',

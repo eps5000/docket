@@ -24,6 +24,7 @@
  * shared with it (`dateRiskBlockers` in model.ts).
  */
 import { openPartialExit, storedExit } from './exit-reports.js';
+import { epicRollups, rollupFor } from './epic-rollup.js';
 import {
   auditFreshAt,
   ENDED_RESOURCE_AUDIT_FRESH_MS,
@@ -2757,9 +2758,27 @@ export function createViewsService(
       };
     },
 
+    noEpic(r, input) {
+      const project = r.db.sqlite
+        .prepare('SELECT key FROM projects WHERE key = ? AND deleted_at IS NULL')
+        .get(input.key) as { key: string } | undefined;
+      if (!project) throw new ToolError('not_found', `Project ${input.key} was not found.`);
+      const set = problemSet(r, input.key);
+      return {
+        project: input.key,
+        group: 'no-epic' as const,
+        title: 'No epic' as const,
+        rollup: rollupFor(
+          epicRollups(set.s, deps.config, set.all, `no-epic:${input.key}`),
+          `no-epic:${input.key}`,
+        ),
+      };
+    },
+
     itemDetail(r, input): ItemDetailResponse {
       const sql = r.db.sqlite;
       const row = requireItem(r.db, input.id);
+      const rollupScope = row.type === 'Epic' ? problemSet(r, row.project_key) : null;
       // The same item agents read (view `full`); the owner reading it delivers nothing (§5.7).
       const item = deps.services().items.get(r, { id: row.id, view: 'full' }).item as Item;
       const index = new BlockIndex(r.db);
@@ -3026,6 +3045,14 @@ export function createViewsService(
       );
       return {
         item,
+        ...(rollupScope
+          ? {
+              rollup: rollupFor(
+                epicRollups(rollupScope.s, deps.config, rollupScope.all, row.id),
+                row.id,
+              ),
+            }
+          : {}),
         owner_done,
         children: children.map((child) => ({
           ...child,
@@ -3048,7 +3075,7 @@ export function createViewsService(
         })),
         run_instructions: runInstructions(r.db, row.id),
         // Decision 37: the item's open problems for its banner, and proposals about the item.
-        problems: itemProblemsOf(problemSet(r, row.project_key).all, row.id),
+        problems: itemProblemsOf((rollupScope ?? problemSet(r, row.project_key)).all, row.id),
         resolutions: openResolutions(r.db, new Set([row.id])).filter((x) => x.problem_id === null),
         // Decision 45: what its parked lead waits for, and the parked runs it would free.
         ...waitOf(r, row.id, index),

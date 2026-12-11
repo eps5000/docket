@@ -84,6 +84,7 @@ import {
   type InstallStateResponse,
   type InstallsResponse,
   type ItemDetailResponse,
+  type NoEpicResponse,
   type ItemActivityPageResponse,
   type ItemResume,
   type ItemSummary,
@@ -1050,6 +1051,7 @@ export interface ViewsService {
   /** Board, list and map. For `layout=timeline` the `timeline` section comes from `forecast.timeline`. */
   work(r: ReadContext, input: RouteQuery<'work.get'>): WorkResponse;
   itemDetail(r: ReadContext, input: RouteParams<'items.get'>): ItemDetailResponse;
+  noEpic(r: ReadContext, input: RouteParams<'projects.noEpic'>): NoEpicResponse;
   /** Older item history in stable event-sequence order. */
   itemActivity(
     r: ReadContext,

@@ -2516,3 +2516,26 @@
   margin: 0;
   padding-left: 20px;
 }
+/* DKT-401: ticket oversight sits above the epic tabs and uses the kit card. */
+.epic-rollup {
+  margin: 0 0 16px;
+}
+.epic-rollup h2 {
+  margin: 0 0 12px;
+}
+.epic-rollup-group + .epic-rollup-group {
+  margin-top: 12px;
+}
+.epic-rollup-group h3 {
+  margin: 0 0 6px;
+}
+.epic-rollup-group ul {
+  margin: 0;
+  padding-left: 20px;
+}
+.epic-rollup-group li + li {
+  margin-top: 5px;
+}
+.epic-rollup a {
+  text-decoration: underline;
+}

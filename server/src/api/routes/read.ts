@@ -82,6 +82,9 @@ export function readRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
   defineRoute(api, 'items.get', deps, ({ services, read, params }) =>
     services.views.itemDetail(read, params),
   );
+  defineRoute(api, 'projects.noEpic', deps, ({ services, read, params }) =>
+    services.views.noEpic(read, params),
+  );
   defineRoute(api, 'items.activity', deps, ({ services, read, params, query }) =>
     services.views.itemActivity(read, { ...params, ...query }),
   );

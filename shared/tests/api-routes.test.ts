@@ -78,6 +78,7 @@ const EXPECTED = [
   'GET /api/items/:id/activity',
   'GET /api/runs/:id/custody',
   'GET /api/items/:id/critical-path',
+  'GET /api/projects/:key/no-epic',
   'GET /api/projects/:key/pick-epic',
   'POST /api/items',
   'PATCH /api/items/:id',

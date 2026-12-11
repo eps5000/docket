@@ -20,12 +20,18 @@ afterEach(() => s.cleanup());
 it('returns the same roll-up shape on an epic and a project No epic page', async () => {
   const epic = await s.request('/api/items/RCP-1', { headers: { cookie } });
   expect(epic.status).toBe(200);
-  const epicBody = await epic.json();
+  const epicBody = (await epic.json()) as Record<string, unknown>;
   expect(epicBody.rollup).toEqual(expect.objectContaining({ rows: expect.any(Array) }));
 
   const loose = await s.request('/api/projects/RCP/no-epic', { headers: { cookie } });
   expect(loose.status).toBe(200);
-  const looseBody = await loose.json();
+  const looseBody = (await loose.json()) as Record<string, unknown>;
   expect(looseBody.rollup).toEqual(expect.objectContaining({ rows: expect.any(Array) }));
   expect(looseBody.rollup).toHaveProperty('counts');
+
+  const ticket = await s.request('/api/items/RCP-14', { headers: { cookie } });
+  expect(ticket.status).toBe(200);
+  const ticketBody = (await ticket.json()) as { item: { epic: string | null }; rollup?: unknown };
+  expect(ticketBody.item.epic).toBe('RCP-1');
+  expect(ticketBody.rollup).toBeUndefined();
 });

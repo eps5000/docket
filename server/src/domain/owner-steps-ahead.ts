@@ -36,7 +36,7 @@ function prerequisite(s: Scoped, item: ItemRow, kind: OwnerStepAheadRow['kind'])
   }
 }
 
-export function ownerStepsAhead(s: Scoped): Batch {
+export function ownerStepsAhead(s: Scoped, limit = OWNER_STEPS_AHEAD_LIMIT): Batch {
   const candidates = [...s.items.values()]
     .filter((item) => item.archived_at === null && phaseOf(item) !== null)
     .sort((a, b) => {
@@ -178,7 +178,7 @@ export function ownerStepsAhead(s: Scoped): Batch {
       count++;
       if (phase === 'queued') queued++;
       else in_progress++;
-      if (rows.length < OWNER_STEPS_AHEAD_LIMIT) rows.push(row);
+      if (rows.length < limit) rows.push(row);
     }
   }
   return { count, queued, in_progress, rows };
