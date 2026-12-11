@@ -167,6 +167,31 @@ describe('fixed knock-on catalog', () => {
     expect(held.state).toBe('complete');
   });
 
+  it('finds the K4 decision in the first pass when K1 and K2 imply an existing budget', () => {
+    const result = evaluateKnockOns({
+      declared: ['tool:get_context'],
+      registeredBudgetParts: [
+        'budget:tool-list',
+        'budget:skill:docket-worker--shared-parts',
+      ],
+    });
+    expect(result.missing).toContainEqual(
+      expect.objectContaining({ trigger: 'tool:get_context', required: 'budget:tool-list' }),
+    );
+    expect(result.missing).toContainEqual(
+      expect.objectContaining({
+        trigger: 'budget:tool-list',
+        required: 'doc:global/docs/decisions/README.md#decision-records',
+      }),
+    );
+    expect(result.missing).toContainEqual(
+      expect.objectContaining({
+        trigger: 'agent_file:global/skill:docket-worker--shared-parts',
+        required: 'budget:skill:docket-worker--shared-parts',
+      }),
+    );
+  });
+
   it('K5 requires a registered migration fixture; unknown mapping is explicit', () => {
     const migration = 'file:server/src/db/migrations/0056_knock_on_parts.sql';
     const fixture = 'file:server/tests/unit/migration-knock-on-parts.test.ts';
