@@ -72,6 +72,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-383 adds optional workflow_state.owner_step for a declared prerequisite to a pending release step. Existing response fields and requests retain their meaning; older clients ignore the field and definition 18 refreshes state tokens.',
   },
+  {
+    version: 1,
+    digest: '608278106118e5c53932afad89b34b80f4007289115530c503b7b00e6b751cef',
+    compatible_reason:
+      'DKT-384 adds an optional reason to the owner question dismiss request. Existing empty requests retain their unanswered-question behavior; answered no-lead questions require a reason. The successor read keeps its shape and now names the next claimant.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

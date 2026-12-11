@@ -52,18 +52,26 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function setup() {
+function setup(hasLead = true) {
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <QuestionSuccessor itemId="RCP-17" questionId="q_1" />
+      <QuestionSuccessor itemId="RCP-17" questionId="q_1" hasLead={hasLead} />
     </QueryClientProvider>,
   );
   return userEvent.setup();
 }
 
 describe('owner successor picker', () => {
+  it('keeps the asking session named while it can still receive the answer', async () => {
+    mocks.list.mockResolvedValue({ ...response, status: 'asker_live', candidates: [] });
+    setup();
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Answer not yet delivered. The asking agent can read it.',
+    );
+  });
+
   it('shows the next claimant and lets the owner mark an undelivered answer moot with a reason', async () => {
     mocks.list.mockResolvedValue({
       ...response,
@@ -72,7 +80,7 @@ describe('owner successor picker', () => {
       note: 'Delivered to the next agent who claims RCP-17.',
     });
     mocks.dismiss.mockResolvedValue({ mutation_id: 'mut_moot', question: { id: 'q_1' } });
-    const user = setup();
+    const user = setup(false);
     expect(await screen.findByText('Delivered to the next agent who claims RCP-17.')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Mark answer moot' }));
     const dialog = within(screen.getByRole('dialog'));

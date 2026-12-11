@@ -47,14 +47,15 @@ export function PacketBanner({
 
 /**
  * Open question (UI_SPEC §6.3): who asked and when, the question, an answer
- * box and *Send answer*. After answering: "You answered: “…”. Waiting for
- * codex to read it." until the agent's next `get_item` delivers it.
+ * box and *Send answer*. An active lead sees the unread answer status; an
+ * ended lead's successor or next claimant is named by QuestionSuccessor.
  */
 export function QuestionBanner({
   itemId,
   question,
   agent,
   unread,
+  hasLead = true,
   status,
   form = null,
   links,
@@ -65,6 +66,8 @@ export function QuestionBanner({
   agent: string;
   /** The answer hasn't been delivered yet (BUILD_SPEC §5.7). */
   unread: boolean;
+  /** A released answer is addressed to the next claimant below. */
+  hasLead?: boolean;
   status?: ItemDetailResponse['latest_question_status'];
   /** Decision 47: the answer dialog's content; null on an older question. */
   form?: QuestionForm | null;
@@ -73,7 +76,7 @@ export function QuestionBanner({
   if (question.answer) {
     return (
       <Callout tone="ok" className="mb answered">
-        You answered: “{question.answer}”.{unread ? ' Answer not yet delivered.' : ''}
+        You answered: “{question.answer}”.{unread && hasLead ? ' Answer not yet delivered.' : ''}
         {status?.question_id === question.id && (
           <div className="src" role="group" aria-label="Answer delivery status">
             {status.coordinator
@@ -99,7 +102,7 @@ export function QuestionBanner({
             answer awaits delivery.
           </div>
         )}
-        {unread && <QuestionSuccessor itemId={itemId} questionId={question.id} />}
+        {unread && <QuestionSuccessor itemId={itemId} questionId={question.id} hasLead={hasLead} />}
       </Callout>
     );
   }
@@ -206,6 +209,7 @@ export function ItemBanners({ data }: { data: ItemDetailResponse }) {
           question={item.open_question}
           agent={askerOf(data)}
           unread={data.answer_unread}
+          hasLead={item.lead !== null}
           status={data.latest_question_status}
           form={data.question_form ?? null}
           links={item.links}

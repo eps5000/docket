@@ -5066,7 +5066,7 @@
   },
   {
     "name": "withdraw_decision",
-    "description": "Withdraw your agent decision, unanswered question, or pending agent-file proposal.",
+    "description": "Withdraw your agent decision or pending proposal, or close a question.",
     "inputSchema": {
       "type": "object",
       "properties": {

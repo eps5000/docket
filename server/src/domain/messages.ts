@@ -195,6 +195,24 @@ export function questionSuccessorCandidates(
     QuestionRow | undefined;
   if (!q) throw new ToolError('not_found', 'No question with that ID. Reload the item.');
   if (q.run_id || !q.asking_session_id || !q.asking_client) {
+    if (q.withdrawn_at || q.read_by_agent_at || !q.answered_at) {
+      return {
+        question: {
+          id: q.id,
+          item_id: q.item_id,
+          client: q.asking_client ?? q.asked_by,
+          label: q.asked_by,
+          since: q.created_at,
+        },
+        status: q.withdrawn_at
+          ? ('withdrawn' as const)
+          : q.read_by_agent_at
+            ? ('delivered' as const)
+            : ('unanswered' as const),
+        note: null,
+        candidates: [],
+      };
+    }
     const takeover = q.answered_at && !q.read_by_agent_at ? recordedTakeover(db, q) : undefined;
     const askingRun = q.run_id ? getRun(db, q.run_id) : undefined;
     const lead = takeover
@@ -202,6 +220,12 @@ export function questionSuccessorCandidates(
       : askingRun && q.answered_at && !q.read_by_agent_at
         ? endedRunSuccessor(db, askingRun, now)
         : null;
+    const nextClaimant =
+      askingRun &&
+      !lead &&
+      !activeLead(db, q.item_id) &&
+      (!isRunOpen(askingRun.state) || leaseExpired(askingRun, now)) &&
+      !takeover;
     return {
       question: {
         id: q.id,
@@ -215,7 +239,9 @@ export function questionSuccessorCandidates(
         ? takeover
           ? `Answer routed to the recorded takeover lead ${lead.label || lead.client} on ${lead.item_id} (${lead.id}).`
           : `Answer available to the successor lead ${lead.label || lead.client} on ${lead.item_id} (${lead.id}).`
-        : null,
+        : nextClaimant
+          ? `Delivered to the next agent who claims ${q.item_id}.`
+          : null,
       candidates: [],
     };
   }
@@ -304,7 +330,13 @@ export function questionSuccessorCandidates(
       since: q.created_at,
     },
     status,
-    note: null,
+    note:
+      status === 'lost' &&
+      !q.successor_reviewed_at &&
+      candidates.length === 0 &&
+      !currentItemLead(db, q.item_id, now)
+        ? `Delivered to the next agent who claims ${q.item_id}.`
+        : null,
     candidates,
   };
 }
@@ -970,17 +1002,35 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           current: questionView(q),
         });
       }
-      if (q.answered_at !== null) {
+      const closingAnswered = q.answered_at !== null;
+      const reason =
+        input.reason.trim() ||
+        (!closingAnswered && w.actor.kind === 'owner'
+          ? 'Dismissed by the owner as an older question.'
+          : '');
+      if (!reason) {
+        throw new ToolError('validation', 'Give a reason to mark this answered question moot.');
+      }
+      if (closingAnswered && q.read_by_agent_at !== null) {
         throw new ToolError(
           'conflict',
-          "The owner already answered this question, so it can't be withdrawn. Read the answer in get_item.",
+          'The answer was already delivered. Leave its history in place.',
+          { current: questionView(q) },
+        );
+      }
+      if (closingAnswered && activeLead(w.db, item.id)) {
+        throw new ToolError(
+          'conflict',
+          'This question was already answered and its lead can receive it. Release the lead before closing a moot answer.',
           { current: questionView(q) },
         );
       }
       const run = q.run_id ? getRun(w.db, q.run_id) : undefined;
       const ownerDismiss =
-        w.actor.kind === 'owner' && !!run && !['open', 'needs_input', 'parked'].includes(run.state);
+        w.actor.kind === 'owner' &&
+        (closingAnswered || (!!run && !['open', 'needs_input', 'parked'].includes(run.state)));
       const asker =
+        !closingAnswered &&
         w.actor.kind === 'agent' &&
         !!run &&
         w.actor.run_id === run.id &&
@@ -995,7 +1045,9 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       if (!asker && !coordinator && !ownerDismiss) {
         throw new ToolError(
           'forbidden',
-          `Only the run that asked this question or its coordinator can withdraw an active question. The owner can dismiss a question after its run ends.`,
+          closingAnswered
+            ? 'Only the owner or a named coordinator can close an answered question with no lead.'
+            : 'Only the run that asked this question or its coordinator can withdraw an active question. The owner can dismiss a question after its run ends.',
           { details: { question_id: q.id } },
         );
       }
@@ -1004,7 +1056,6 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         : asker
           ? callerName(w.db, w.actor)
           : `${name!} (coordinator)`;
-      const reason = input.reason.trim();
       const questionInverse = w.update('questions', q.id, {
         withdrawn_at: w.now,
         withdrawn_by: who,
@@ -1015,17 +1066,25 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         run?.state === 'needs_input' ? w.update('runs', run.id, { state: 'open' }) : null;
       w.event({
         type: 'question.withdrawn',
-        summary: `${who} withdrew a question: ${quote(q.text, 200)} Reason: ${reason}`,
+        summary: closingAnswered
+          ? `${who} marked an answered question moot: ${quote(q.text, 200)} Reason: ${reason}`
+          : `${who} withdrew a question: ${quote(q.text, 200)} Reason: ${reason}`,
         item_id: item.id,
         project_key: item.project_key,
-        data: { question_id: q.id, run_id: q.run_id, withdrawn_by: who, reason },
+        data: {
+          question_id: q.id,
+          run_id: q.run_id,
+          withdrawn_by: who,
+          reason,
+          moot: closingAnswered,
+        },
         objects: [
           { kind: 'question', id: q.id },
           ...(run ? [{ kind: 'run' as const, id: run.id }] : []),
         ],
         inverse: runInverse ? [questionInverse, runInverse] : [questionInverse],
       });
-      if (item.type === 'Epic' && deps.config.engineWrites.includes('build'))
+      if (!closingAnswered && item.type === 'Epic' && deps.config.engineWrites.includes('build'))
         openPendingScopeQuestion(w, item.id);
       return { id: q.id, text: q.text, withdrawn_at: w.now };
     },
@@ -1057,7 +1116,8 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
             .prepare(
               `SELECT id, run_id, asked_by, asking_session_id, asking_client,
                       successor_session_id, successor_client, successor_reviewed_at
-               FROM questions WHERE id = ? AND item_id = ? AND answered_at IS NOT NULL AND read_by_agent_at IS NULL`,
+               FROM questions WHERE id = ? AND item_id = ? AND answered_at IS NOT NULL
+               AND read_by_agent_at IS NULL AND withdrawn_at IS NULL`,
             )
             .get(receipt.question_id, receipt.item_id) as QuestionRow | undefined;
           if (q) {
