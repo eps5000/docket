@@ -95,6 +95,18 @@ export function assertEngineOwnedStatusMove(
   )
     return;
   const move = `${item.status}->${to}` as Move;
+  // A document-only ticket may explicitly submit Done once the definition
+  // already finds every delivery check satisfied. Code tickets retain engine
+  // ownership of this move and their merged-PR/deploy gate.
+  if (move === 'progress->done' && item.type !== 'Epic') {
+    const facts = computeFacts(w.db, itemId, w.now, { config });
+    if (
+      facts.reached_review_env &&
+      !facts.pr_merged &&
+      evaluate(w.db, itemId, w.now, { config }).status === 'done'
+    )
+      return;
+  }
   if (
     item.epic_id &&
     midflightTicketOf(w.db, item) &&

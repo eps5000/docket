@@ -79,7 +79,7 @@ const planningExited = any(
  */
 export const DOCKET_DEFAULT: WorkflowDefinition = {
   id: 'docket-default',
-  version: 15,
+  version: 16,
   switches: { review_env: 'merge', promote_command: null, smoke_command: null },
   epic: [
     {
@@ -392,7 +392,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'build',
       when: any(
         'open_current_packet',
-        all('reached_review_env', 'checkpoint_named', not('checkpoint_decided')),
+        all('reached_review_env', 'pr_merged', 'checkpoint_named', not('checkpoint_decided')),
       ),
       next_owner: 'owner',
       next_action: 'Review the planned checkpoint on {id}',
@@ -567,7 +567,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       phase: 'build',
       when: any(
         'open_current_packet',
-        all('reached_review_env', 'checkpoint_named', not('checkpoint_decided')),
+        all('reached_review_env', 'pr_merged', 'checkpoint_named', not('checkpoint_decided')),
       ),
       next_owner: 'owner',
       next_action: 'Review the planned checkpoint on {id}',

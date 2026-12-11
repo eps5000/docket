@@ -45,9 +45,9 @@ describe('DKT-247 state tokens and known reads', () => {
     const epic = await create('Token parent');
     const child = await create('Token child', epic);
     const before = stateToken(h.server.runtime.db, epic);
-    expect(before).toMatch(new RegExp(`^ws1\\.15\\.${epic}\\.\\d+$`));
+    expect(before).toMatch(new RegExp(`^ws1\\.16\\.${epic}\\.\\d+$`));
     const seq = event(child);
-    expect(stateToken(h.server.runtime.db, epic)).toBe(`ws1.15.${epic}.${seq}`);
+    expect(stateToken(h.server.runtime.db, epic)).toBe(`ws1.16.${epic}.${seq}`);
     const details = h.server.runtime.db.sqlite
       .prepare(`EXPLAIN QUERY PLAN ${STATE_SEQS_SQL}`)
       .all(JSON.stringify([epic])) as { detail: string }[];
@@ -99,7 +99,8 @@ describe('DKT-247 state tokens and known reads', () => {
     ['malformed', 'garbage'],
     ['malformed', ''],
     ['malformed', 'x'.repeat(300)],
-    ['foreign', 'ws1.15.RCP-999.1'],
+    ['foreign', 'ws1.16.RCP-999.1'],
+    ['old_definition', 'ws1.15.$id.1'],
     ['old_definition', 'ws1.1.$id.1'],
     ['old_definition', 'ws1.4.$id.1'],
     ['old_definition', 'ws1.5.$id.1'],
@@ -112,7 +113,7 @@ describe('DKT-247 state tokens and known reads', () => {
     ['old_definition', 'ws1.12.$id.1'],
     ['old_definition', 'ws1.13.$id.1'],
     ['old_definition', 'ws1.14.$id.1'],
-    ['future', 'ws1.15.$id.999999999'],
+    ['future', 'ws1.16.$id.999999999'],
   ])('returns a full bundle and a %s rejection for %s', async (reason, supplied) => {
     const epic = await create('Rejected parent');
     const known = supplied.replace('$id', epic);

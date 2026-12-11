@@ -4,9 +4,31 @@ import { expectOk, expectToolError, startHarness, type ContractHarness } from '.
 
 describe('DKT-386 document-only ticket delivery', () => {
   let h: ContractHarness;
+  let epic: string;
 
   beforeEach(async () => {
     h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'build' } });
+    epic = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'GF-302-shaped release',
+          status: 'planning',
+          outcome_md: 'Release the documented work.',
+          acceptance: ['The exploration and code work close.'],
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    h.server.runtime.db.sqlite
+      .prepare("UPDATE items SET status = 'progress' WHERE id = ?")
+      .run(epic);
+    const now = h.server.runtime.clock().toISOString();
+    h.server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO project_workflows (id, project_key, version_no, content_md, author, created_at, updated_at) VALUES ('wf_dkt386', 'RCP', 1, '## Switches\\n- Review environment: gameflow-dev', 'owner', ?, ?)",
+      )
+      .run(now, now);
   });
   afterEach(() => h.close());
 
@@ -15,6 +37,7 @@ describe('DKT-386 document-only ticket delivery', () => {
       expectOk(
         await h.call('create_item', {
           project: 'RCP',
+          epic,
           type,
           title: `${type} findings without code`,
           status: 'planning',
@@ -82,6 +105,7 @@ describe('DKT-386 document-only ticket delivery', () => {
     const noCode = await ticket('Implementation', 'none');
     expect(facts(noCode).single.reached_review_env).toBe(true);
     expect(facts(noCode).page.reached_review_env).toBe(true);
+    expectOk(await h.call('set_status', { id: noCode, status: 'done' }));
 
     const code = await ticket('Implementation', 'none');
     const now = h.server.runtime.clock().toISOString();

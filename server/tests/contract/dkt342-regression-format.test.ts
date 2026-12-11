@@ -127,7 +127,7 @@ describe('DKT-342 Bug regression evidence feedback', () => {
         run_id,
       }),
     );
-    expectOk(await h.call('set_status', { id, status: 'done', run_id }));
+    // This no-code fixture reconciles as soon as its grandfathered check passes.
     expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(id)).toEqual({
       status: 'done',
     });

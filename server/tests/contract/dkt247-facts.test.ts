@@ -379,7 +379,7 @@ describe('DKT-247 workflow facts', () => {
       .run(`eps5000/docket#900|${ticket}`, 'eps5000/docket#900', ticket, now(), now());
     const after = facts(ticket);
     expect(after.pr_open).toBe(true);
-    expect(flips(before, after)).toEqual(['pr_open']);
+    expect(flips(before, after)).toEqual(['pr_open', 'reached_review_env']);
   });
 
   it('flips pr_merged when a synced closed PR becomes merged', async () => {

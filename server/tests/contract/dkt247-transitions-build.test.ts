@@ -20,6 +20,14 @@ afterEach(async () => {
 });
 
 const sql = () => h.server.runtime.db.sqlite;
+const reportCode = (ticket: string) => {
+  const at = h.server.runtime.clock().toISOString();
+  sql()
+    .prepare(
+      "INSERT INTO commits (id,item_id,sha,pushed,reported_by,reported_at,created_at,updated_at) VALUES (?,?,?,1,'agent',?,?,?)",
+    )
+    .run(`commit_${ticket}`, ticket, 'a'.repeat(40), at, at, at);
+};
 
 async function ownerApi() {
   const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
@@ -648,6 +656,7 @@ describe('DKT-266 Build writer', () => {
 
   it('pins an owner return before expiring the lead can complete the ticket', async () => {
     const { ticket } = await readyBuild();
+    reportCode(ticket);
     const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
       .structured.run_id as string;
     const at = h.server.runtime.clock().toISOString();
@@ -850,6 +859,7 @@ describe('DKT-266 Build writer', () => {
 
   it('moves into checkpoint review when declared and to Done when the undecided review is removed', async () => {
     const { ticket } = await readyBuild();
+    reportCode(ticket);
     const runId = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'builder' }, h.b))
       .structured.run_id as string;
     expectOk(
