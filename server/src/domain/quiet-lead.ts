@@ -9,6 +9,34 @@ import type { Db } from '../db/client.js';
 import { ms, type RunRow } from './model.js';
 
 const placeholders = (n: number) => `(${Array.from({ length: n }, () => '?').join(', ')})`;
+const ownWriteCache = new WeakMap<
+  Db,
+  { changes: number; dataVersion: number; sets: Map<string, Map<string, string>> }
+>();
+
+function ownWritesOf(db: Db, ids: readonly string[]): Map<string, string> {
+  const changes = (db.sqlite.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
+  const dataVersion = db.sqlite.pragma('data_version', { simple: true }) as number;
+  let cache = ownWriteCache.get(db);
+  if (!cache || cache.changes !== changes || cache.dataVersion !== dataVersion) {
+    cache = { changes, dataVersion, sets: new Map() };
+    ownWriteCache.set(db, cache);
+  }
+  const key = [...ids].sort().join('\0');
+  const prior = cache.sets.get(key);
+  if (prior) return prior;
+  const writes = new Map<string, string>();
+  for (const e of db.sqlite
+    .prepare(
+      `SELECT run_id, max(at) AS at FROM events WHERE run_id IN ${placeholders(ids.length)}
+       GROUP BY run_id`,
+    )
+    .all(...ids) as { run_id: string; at: string }[]) {
+    writes.set(e.run_id, e.at);
+  }
+  cache.sets.set(key, writes);
+  return writes;
+}
 
 /** UI-only evidence. An absent entry means at least one recent activity signal. */
 export function quietLeadsOf(
@@ -28,15 +56,7 @@ export function quietLeadsOf(
        WHERE r.id IN ${placeholders(ids.length)} AND r.is_lead = 1 AND r.state = 'open'`,
     )
     .all(...ids) as (RunRow & { epic_id: string | null; item_type: string })[];
-  const ownWrites = new Map<string, string>();
-  for (const e of db.sqlite
-    .prepare(
-      `SELECT run_id, max(at) AS at FROM events WHERE run_id IN ${placeholders(ids.length)}
-       GROUP BY run_id`,
-    )
-    .all(...ids) as { run_id: string; at: string }[]) {
-    ownWrites.set(e.run_id, e.at);
-  }
+  const ownWrites = ownWritesOf(db, ids);
   const ownAt = (r: RunRow) =>
     ownWrites.get(r.id) && ownWrites.get(r.id)! > r.created_at
       ? ownWrites.get(r.id)!
