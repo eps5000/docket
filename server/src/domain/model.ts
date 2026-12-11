@@ -377,6 +377,14 @@ interface ItemCore {
   type: ItemSummary['type'];
 }
 
+// Reads within one database revision share the expensive blocker projection.
+// total_changes catches writes on this connection, including direct fixture
+// writes; data_version catches commits made by another SQLite connection.
+const blockIndexCache = new WeakMap<
+  Db,
+  { changes: number; dataVersion: number; global?: BlockIndex; scoped: Map<string, BlockIndex> }
+>();
+
 /**
  * Everything blocked state depends on, read once: `blocks` links, item
  * statuses, project defaults, merged PRs and human review states.
@@ -392,8 +400,18 @@ export class BlockIndex {
   readonly dependents = new Map<string, LinkRow[]>();
 
   constructor(db: Db, onlyItemId?: string) {
+    const changes = (db.sqlite.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
+    const dataVersion = db.sqlite.pragma('data_version', { simple: true }) as number;
+    let cache = blockIndexCache.get(db);
+    if (!cache || cache.changes !== changes || cache.dataVersion !== dataVersion) {
+      cache = { changes, dataVersion, scoped: new Map() };
+      blockIndexCache.set(db, cache);
+    }
+    const prior = onlyItemId ? cache.scoped.get(onlyItemId) : cache.global;
+    if (prior) return prior;
     if (onlyItemId) {
       this.loadScoped(db, onlyItemId);
+      cache.scoped.set(onlyItemId, this);
       return;
     }
     const sql = db.sqlite;
@@ -450,6 +468,7 @@ export class BlockIndex {
       };
       this.addBlocker(link);
     }
+    cache.global = this;
   }
 
   /** The same rule index, populated only for one item's incoming blockers. */
