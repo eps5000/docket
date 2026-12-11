@@ -249,6 +249,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
     ['id'],
     [
       'agent_label',
+      'resume_capability',
       'workspace',
       'orchestrator',
       'brief',
@@ -267,6 +268,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
     ['id', 'parent_run_id'],
     [
       'agent_label',
+      'resume_capability',
       'triage',
       'workspace',
       'orchestrator',
@@ -276,8 +278,8 @@ const INPUTS: Record<string, [string[], string[]]> = {
     ],
   ],
   recover_run_session: [
-    ['target_run_id', 'previous_session_id', 'role'],
-    ['agent_label', 'dispatch_id'],
+    ['target_run_id', 'role'],
+    ['previous_session_id', 'resume_token', 'next_resume_token', 'agent_label', 'dispatch_id'],
   ],
   heartbeat: [
     ['run_id'],

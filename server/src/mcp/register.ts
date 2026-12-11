@@ -87,6 +87,8 @@ export interface ToolContext {
   readonly services: Services;
   /** A read context for this call: the database, the caller and the time. */
   readonly read: ReadContext;
+  /** Private protocol metadata, never rendered or persisted in the write result. */
+  privateMeta: Record<string, unknown>;
   /** Aborted when the client cancels the call: a waiting `get_changes` lets go (decision 40). */
   readonly abort?: AbortSignal;
   /**
@@ -223,11 +225,13 @@ function toolResult(
   text: string,
   structured: Record<string, unknown>,
   isError = false,
+  privateMeta?: Record<string, unknown>,
 ): CallToolResult {
   return {
     content: [{ type: 'text', text }],
     // Text-only sessions read the compact text alone (MCP_SPEC §3 Results).
     ...(mode === 'structured' ? { structuredContent: structured } : {}),
+    ...(privateMeta && Object.keys(privateMeta).length ? { _meta: privateMeta } : {}),
     ...(isError ? { isError: true } : {}),
   };
 }
@@ -297,6 +301,17 @@ export async function callTool(
     if (tool.name === 'update_run_status' && runId) {
       assertNotBorrowed(runtime, String(args.id), runId);
     }
+    // A newly credentialed run's authority is its bound MCP session. A caller
+    // cannot bypass recovery by merely naming its public run ID in a write.
+    if (tool.kind === 'mutating' && runId) {
+      const bound = runtime.db.sqlite
+        .prepare('SELECT session_id, resume_token_digest FROM runs WHERE id = ?')
+        .get(runId) as
+        { session_id: string | null; resume_token_digest: string | null } | undefined;
+      if (bound?.resume_token_digest && bound.session_id !== session?.session_id) {
+        throw new ToolError('forbidden', 'This run is bound to another MCP session.');
+      }
+    }
     const signal = runId ? runSignal(runtime, runId, session) : null;
     // Every call naming a known run is a signal (BUILD_SPEC §5.4): it renews the lead lease.
     if (signal?.known) {
@@ -325,10 +340,16 @@ export async function callTool(
       now,
       services: runtime.services,
       read,
+      privateMeta: {},
       ...(abort ? { abort } : {}),
       mutate: (fn) => {
         if (tool.kind !== 'mutating') throw new Error(`${tool.name} is not a mutating tool`);
-        const { idempotency_key: key, ...hashed } = args;
+        // A resume proof must never enter secret checks, idempotency records or logs.
+        const key = args.idempotency_key;
+        const hashed = { ...args };
+        delete hashed.idempotency_key;
+        delete hashed.resume_token;
+        delete hashed.next_resume_token;
         const out = runtime.write.run(
           {
             actor,
@@ -368,7 +389,13 @@ export async function callTool(
     }
     const structured = { ...(checked.data as Record<string, unknown>) };
     if (replayed) structured.replayed = true;
-    return toolResult(mode, renderResult(tool.name, structured, { args, now }), structured);
+    return toolResult(
+      mode,
+      renderResult(tool.name, structured, { args, now }),
+      structured,
+      false,
+      replayed ? undefined : ctx.privateMeta,
+    );
   } catch (raw) {
     if (raw instanceof McpError) throw raw;
     const err = toToolError(runtime, tool.name, raw);

@@ -265,6 +265,8 @@ export function without0010<T>(rows: T): T {
     // Orca presence is likewise new and nullable on every historical run.
     delete out.orca_presence_at;
     delete out.resource_observation;
+    // DKT-396 (0064): historical runs have no resume credential.
+    delete out.resume_token_digest;
     // DKT-134 (0040): the latest declared activity, null on every historical run.
     delete out.activity_assertion;
     // commits.branch and runs have their own `branch`-free shapes; only drop 0010's on its tables.

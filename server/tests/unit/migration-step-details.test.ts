@@ -192,6 +192,7 @@ describe('0009_step_details', () => {
                 dispatch_observation: _dispatchObservation,
                 orca_presence_at: _orcaPresenceAt,
                 resource_observation: _resourceObservation,
+                resume_token_digest: _resumeTokenDigest,
                 activity_assertion: _activityAssertion,
                 coordinators: _co,
                 split_from: _sf,

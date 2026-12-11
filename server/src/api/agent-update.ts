@@ -35,7 +35,7 @@ const MAX_FILES = 128;
 
 const reportedKey = z
   .string()
-  .regex(/^(agents_block|connection|skill:[a-z0-9-]{1,60}|script:docket-[a-z]+\.(sh|ps1))$/);
+  .regex(/^(agents_block|connection|skill:[a-z0-9-]{1,60}|script:docket-[a-z]+\.(sh|ps1|cjs))$/);
 
 const updateBody = z.strictObject({
   project: projectKey,

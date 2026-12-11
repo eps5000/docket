@@ -600,6 +600,8 @@ export const runs = sqliteTable(
     client: text('client').notNull(),
     label: text('label'),
     session_id: text('session_id'),
+    /** SHA-256 of the run-scoped resume credential; cleared on every terminal transition. */
+    resume_token_digest: text('resume_token_digest'),
     is_lead: integer('is_lead', { mode: 'boolean' }).notNull().default(false),
     state: text('state', { enum: STORED_RUN_STATES }).notNull().default('open'),
     last_signal_at: text('last_signal_at').notNull(),

@@ -26,6 +26,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { readBundledFiles, syncBundledFiles } from '../../src/jobs/bundled.js';
 import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { waitPs1, waitSh } from '../../src/domain/wait-scripts.js';
+import { mcpClientScript } from '../../src/domain/mcp-client-script.js';
 import { driftCheckOnce } from '../../src/jobs/sweeper.js';
 import { insertProject, tempDir, type TempDir } from '../helpers.js';
 import { createTestServer, parseSetCookies, type TestServer } from './harness.js';
@@ -70,8 +71,8 @@ const SKILL_FILES: { key: string; rel: string }[] = SKILLS.flatMap((n) => {
     ...topics.map((t) => ({ key: `skill:${n}--${t}`, rel: `skills/${n}/references/${t}.md` })),
   ];
 });
-/** The skill files, the block, four scripts and the connection file. */
-const FILE_COUNT = SKILL_FILES.length + 6;
+/** The skill files, the block, five scripts and the connection file. */
+const FILE_COUNT = SKILL_FILES.length + 7;
 
 /** A server with RCP and the shipped agent files; `push` mounts a temporary push root. */
 const MCP_URL = 'http://127.0.0.1:7420/mcp';
@@ -194,6 +195,7 @@ describe('command install: the bundle and the single-use token (T155)', () => {
         // docket-update (decision 56): in the manifest too.
         'docket-install/files/.claude/docket-update.sh',
         'docket-install/files/.claude/docket-update.ps1',
+        'docket-install/files/.claude/docket-mcp.cjs',
         'docket-install/files.txt',
         'docket-install/block.md',
         // The connection file's docket entry (decision 32).
@@ -209,6 +211,7 @@ describe('command install: the bundle and the single-use token (T155)', () => {
         '.claude/docket-wait.ps1',
         '.claude/docket-update.sh',
         '.claude/docket-update.ps1',
+        '.claude/docket-mcp.cjs',
         '.claude/.docket-manifest.json',
         '.claude/docket-check.sh',
         '.claude/docket-check.ps1',
@@ -259,10 +262,12 @@ describe('command install: the bundle and the single-use token (T155)', () => {
       ['script:docket-wait.ps1', '.claude/docket-wait.ps1'],
       ['script:docket-update.sh', '.claude/docket-update.sh'],
       ['script:docket-update.ps1', '.claude/docket-update.ps1'],
+      ['script:docket-mcp.cjs', '.claude/docket-mcp.cjs'],
       ['connection', '.mcp.json'],
     ]);
     expect(files.get('docket-install/files/.claude/docket-wait.sh')).toBe(waitSh());
     expect(files.get('docket-install/files/.claude/docket-wait.ps1')).toBe(waitPs1());
+    expect(files.get('docket-install/files/.claude/docket-mcp.cjs')).toBe(mcpClientScript());
     for (const script of [waitSh(), waitPs1()]) {
       expect([...script].every((c) => c.charCodeAt(0) < 0x80)).toBe(true);
     }
@@ -569,6 +574,7 @@ describe('push install and check (T156)', () => {
         { path: '.claude/docket-wait.ps1', change: 'created' },
         { path: '.claude/docket-update.sh', change: 'created' },
         { path: '.claude/docket-update.ps1', change: 'created' },
+        { path: '.claude/docket-mcp.cjs', change: 'created' },
         { path: '.mcp.json', change: 'created' },
         { path: '.claude/.docket-manifest.json', change: 'created' },
         { path: '.claude/docket-check.sh', change: 'created' },
