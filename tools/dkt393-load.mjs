@@ -34,15 +34,19 @@ const percentile = (numbers, p) => {
 };
 const timedFetch = async (path, options = {}, timeout = 20000) => {
   const start = performance.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
   try {
     const response = await fetch(`http://127.0.0.1:${port}${path}`, {
       ...options,
-      signal: AbortSignal.timeout(timeout),
+      signal: controller.signal,
     });
     await response.arrayBuffer();
     return { ok: response.ok, ms: performance.now() - start, status: response.status };
   } catch {
     return { ok: false, ms: performance.now() - start, status: 0 };
+  } finally {
+    clearTimeout(timer);
   }
 };
 let session = null;
@@ -62,12 +66,14 @@ async function getContext(id) {
         clientInfo: { name: 'dkt393-load', version: '1' },
       };
   const begin = performance.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
   try {
     const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
       method: 'POST',
       headers,
       body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }),
-      signal: AbortSignal.timeout(20000),
+      signal: controller.signal,
     });
     session = response.headers.get('mcp-session-id') ?? session;
     const body = await response.text();
@@ -77,6 +83,8 @@ async function getContext(id) {
     return { ok: true, ms: performance.now() - begin };
   } catch {
     return { ok: false, ms: performance.now() - begin };
+  } finally {
+    clearTimeout(timer);
   }
 }
 const syncRecords = Array.from({ length: 151 }, (_, n) => ({
@@ -114,11 +122,30 @@ async function burst() {
     }),
   ];
   const results = await Promise.all(requests);
+  const paths = [
+    ...Array(8).fill('work'),
+    'overview',
+    'overview',
+    'needs-you',
+    'needs-you',
+    'bootstrap',
+    'get_context',
+    'get_context',
+    'get_context',
+    'sync',
+  ];
+  const path_max_ms = Object.fromEntries(
+    [...new Set(paths)].map((path) => [
+      path,
+      Math.max(...results.filter((_, n) => paths[n] === path).map((r) => r.ms)),
+    ]),
+  );
   return {
     ms: performance.now() - start,
     failures: results.filter((r) => !r.ok).length,
     slowest_ms: Math.max(...results.map((r) => r.ms)),
     sync_status: results.at(-1).status,
+    path_max_ms,
   };
 }
 let madeVolume = false;
@@ -183,9 +210,14 @@ try {
   const startupMs = performance.now() - startedAt;
   const health = [];
   let probing = true;
+  const probeStarted = performance.now();
   const probeLoop = (async () => {
     while (probing) {
-      health.push(await timedFetch('/healthz', {}, 1000));
+      const at = performance.now();
+      health.push({
+        ...(await timedFetch('/healthz', {}, 1000)),
+        at_s: (at - probeStarted) / 1000,
+      });
       await pause(200);
     }
   })();
@@ -235,6 +267,7 @@ try {
         bursts,
         health_probes: health.length,
         health_failures: health.filter((p) => !p.ok).length,
+        health_failures_at_s: health.filter((p) => !p.ok).map((p) => Math.round(p.at_s)),
         health_max_ms: Math.max(...health.map((p) => p.ms)),
         lag_max_ms: Math.max(...samples.map((s) => s.max_ms)),
         lag_p95_ms:
