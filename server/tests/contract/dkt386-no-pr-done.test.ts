@@ -101,13 +101,15 @@ describe('DKT-386 document-only ticket delivery', () => {
     });
   });
 
-  it('allows a declared no-code Implementation without a PR, but keeps code evidence gated', async () => {
-    const noCode = await ticket('Implementation', 'none');
-    expect(facts(noCode).single.reached_review_env).toBe(true);
-    expect(facts(noCode).page.reached_review_env).toBe(true);
-    expectOk(await h.call('set_status', { id: noCode, status: 'done' }));
+  it('keeps an Implementation with shared none and no code evidence behind the merged-PR gate', async () => {
+    const id = await ticket('Implementation', 'none');
+    expect(facts(id).single.reached_review_env).toBe(false);
+    expect(facts(id).page.reached_review_env).toBe(false);
+    expectToolError(await h.call('set_status', { id, status: 'done' }), 'engine_owned');
+  });
 
-    const code = await ticket('Implementation', 'none');
+  it('keeps an Exploration with a reported commit or linked PR behind the code gate', async () => {
+    const code = await ticket('Exploration');
     const now = h.server.runtime.clock().toISOString();
     h.server.runtime.db.sqlite
       .prepare(
@@ -118,7 +120,7 @@ describe('DKT-386 document-only ticket delivery', () => {
     expect(facts(code).page.reached_review_env).toBe(false);
     expectToolError(await h.call('set_status', { id: code, status: 'done' }), 'engine_owned');
 
-    const linked = await ticket('Implementation', 'none');
+    const linked = await ticket('Exploration');
     h.server.runtime.db.sqlite
       .prepare(
         "INSERT INTO artifacts (id, item_id, kind, label, state, provenance, created_at, updated_at) VALUES (?, ?, 'pr', 'PR #1', 'open', 'agent', ?, ?)",
