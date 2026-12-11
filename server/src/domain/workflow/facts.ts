@@ -89,6 +89,9 @@ export function pageTicketFacts(
       s.last_join_at, s.last_join_epic_id, s.last_shape_change_seq,
       EXISTS (SELECT 1 FROM acceptance_criteria a WHERE a.item_id = i.id) AS has_acceptance,
       EXISTS (SELECT 1 FROM item_shared_changes c WHERE c.item_id = i.id) AS has_shared,
+      EXISTS (SELECT 1 FROM commits c WHERE c.item_id = i.id) AS has_commit,
+      EXISTS (SELECT 1 FROM artifacts a WHERE a.item_id = i.id AND a.kind = 'pr')
+      OR EXISTS (SELECT 1 FROM github_pr_links l WHERE l.item_id = i.id) AS has_pr_link,
       (SELECT r.state FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_state,
       (SELECT r.waiting_on FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_waiting_on,
       (SELECT count(*) FROM questions q WHERE q.item_id = i.id AND q.answered_at IS NULL AND q.withdrawn_at IS NULL) AS owner_waits,
@@ -132,6 +135,8 @@ export function pageTicketFacts(
     estimate_gate: number;
     has_acceptance: number;
     has_shared: number;
+    has_commit: number;
+    has_pr_link: number;
     lead_state: string | null;
     lead_waiting_on: string | null;
     owner_waits: number;
@@ -378,8 +383,9 @@ export function pageTicketFacts(
     facts.pr_merged = prState === 'merged';
     const reviewEnv = pageReviewEnv(row.project_key);
     facts.reached_review_env =
-      facts.pr_merged &&
-      (reviewEnv === 'merge' || observedDeploys.get(row.id)?.has(reviewEnv) === true);
+      (row.type === 'Exploration' && !row.has_commit && !row.has_pr_link) ||
+      (facts.pr_merged &&
+        (reviewEnv === 'merge' || observedDeploys.get(row.id)?.has(reviewEnv) === true));
     facts.bug_regression_incomplete = !regressionDone;
     facts.estimate_missing = estimateBlocksReady(row);
     facts.agent_checks_evidenced =
@@ -615,15 +621,23 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.pr_open = prState === 'open';
     facts.pr_merged = prState === 'merged';
     const reviewEnv = reviewEnvFor(db, item.project_key);
+    const noCodeChange =
+      item.type === 'Exploration' &&
+      !db.sqlite.prepare('SELECT 1 FROM commits WHERE item_id = ? LIMIT 1').get(itemId) &&
+      !db.sqlite
+        .prepare("SELECT 1 FROM artifacts WHERE item_id = ? AND kind = 'pr' LIMIT 1")
+        .get(itemId) &&
+      !db.sqlite.prepare('SELECT 1 FROM github_pr_links WHERE item_id = ? LIMIT 1').get(itemId);
     facts.reached_review_env =
-      facts.pr_merged &&
-      (reviewEnv === 'merge' ||
-        !!db.sqlite
-          .prepare(
-            `SELECT 1 FROM artifacts WHERE item_id = ? AND kind = 'deploy'
-             AND provenance = 'observed' AND label = ? AND state = 'success' LIMIT 1`,
-          )
-          .get(itemId, reviewEnv));
+      noCodeChange ||
+      (facts.pr_merged &&
+        (reviewEnv === 'merge' ||
+          !!db.sqlite
+            .prepare(
+              `SELECT 1 FROM artifacts WHERE item_id = ? AND kind = 'deploy'
+               AND provenance = 'observed' AND label = ? AND state = 'success' LIMIT 1`,
+            )
+            .get(itemId, reviewEnv)));
     facts.bug_regression_incomplete = !regression.done;
     facts.estimate_missing = estimateBlocksReady(item);
     facts.agent_checks_evidenced =

@@ -161,7 +161,7 @@ const ticketCases: { step: string; status: string; owner: string | null; facts: 
     step: 'checkpoint',
     status: 'review',
     owner: 'owner',
-    facts: ['reached_review_env', 'checkpoint_named'],
+    facts: ['reached_review_env', 'pr_merged', 'checkpoint_named'],
   },
   {
     step: 'delivered',
@@ -377,8 +377,8 @@ describe('DKT-247 read-only workflow engine', () => {
     const state = evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString(), {
       config: h.server.runtime.config,
     });
-    expect(state.definition).toEqual({ id: 'docket-default', version: 15 });
-    expect(state.token).toMatch(new RegExp(`^ws1\\.15\\.${id}\\.\\d+$`));
+    expect(state.definition).toEqual({ id: 'docket-default', version: 16 });
+    expect(state.token).toMatch(new RegExp(`^ws1\\.16\\.${id}\\.\\d+$`));
     expect(state.substatus).toBe('idea');
   });
 
