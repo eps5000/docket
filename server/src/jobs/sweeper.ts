@@ -352,43 +352,60 @@ export function startSweeper(
   const report = (what: string, err: unknown) =>
     runtime.log(`sweeper: ${what} failed: ${err instanceof Error ? err.message : String(err)}`);
   const seen = new Set<string>();
-  const sweep = setInterval(() => {
-    try {
-      const { interrupted, children, returned, unparked, part_leases } = sweepOnce(runtime);
-      if (unparked.length > 0)
-        runtime.log(`sweeper: coordinator park ran out for ${unparked.join(', ')}`);
-      if (interrupted.length > 0)
-        runtime.log(`sweeper: lease expired for ${interrupted.join(', ')}`);
-      if (children.length > 0)
-        runtime.log(`sweeper: no signal after the restart from ${children.join(', ')}`);
-      if (returned.length > 0)
-        runtime.log(`sweeper: producer hold ran out on ${returned.join(', ')}`);
-      if (part_leases.length > 0)
-        runtime.log(`sweeper: part lease expired: ${part_leases.join(', ')}`);
-    } catch (err) {
-      report('lease sweep', err);
-    }
-    try {
-      flagOnce(runtime, seen);
-    } catch (err) {
-      report('recovery flags', err);
-    }
-    try {
-      const { findings, overlaps } = idleOnce(runtime);
-      if (findings.length + overlaps.length > 0)
-        runtime.log(
-          `sweeper: cleared ${findings.length + overlaps.length} conflicts with idle tickets`,
-        );
-    } catch (err) {
-      report('idle check', err);
-    }
-    try {
-      publishGithubSyncHealth(runtime.write, runtime.clock().toISOString());
-      publishGithubMergeQueueHealth(runtime.write, runtime.clock().toISOString());
-    } catch (err) {
-      report('GitHub sync health', err);
-    }
-  }, opts.sweepMs ?? SWEEP_MS);
+  let stopped = false;
+  let sweeping: Promise<void> | null = null;
+  const yieldToRequests = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const tick = () => {
+    if (stopped || sweeping) return;
+    // Each phase finishes its own read or write transaction, then gives health
+    // probes and ordinary reads a turn before the next recovery phase.
+    sweeping = (async () => {
+      try {
+        const { interrupted, children, returned, unparked, part_leases } = sweepOnce(runtime);
+        if (unparked.length > 0)
+          runtime.log(`sweeper: coordinator park ran out for ${unparked.join(', ')}`);
+        if (interrupted.length > 0)
+          runtime.log(`sweeper: lease expired for ${interrupted.join(', ')}`);
+        if (children.length > 0)
+          runtime.log(`sweeper: no signal after the restart from ${children.join(', ')}`);
+        if (returned.length > 0)
+          runtime.log(`sweeper: producer hold ran out on ${returned.join(', ')}`);
+        if (part_leases.length > 0)
+          runtime.log(`sweeper: part lease expired: ${part_leases.join(', ')}`);
+      } catch (err) {
+        report('lease sweep', err);
+      }
+      await yieldToRequests();
+      if (stopped) return;
+      try {
+        flagOnce(runtime, seen);
+      } catch (err) {
+        report('recovery flags', err);
+      }
+      await yieldToRequests();
+      if (stopped) return;
+      try {
+        const { findings, overlaps } = idleOnce(runtime);
+        if (findings.length + overlaps.length > 0)
+          runtime.log(
+            `sweeper: cleared ${findings.length + overlaps.length} conflicts with idle tickets`,
+          );
+      } catch (err) {
+        report('idle check', err);
+      }
+      await yieldToRequests();
+      if (stopped) return;
+      try {
+        publishGithubSyncHealth(runtime.write, runtime.clock().toISOString());
+        publishGithubMergeQueueHealth(runtime.write, runtime.clock().toISOString());
+      } catch (err) {
+        report('GitHub sync health', err);
+      }
+    })().finally(() => {
+      sweeping = null;
+    });
+  };
+  const sweep = setInterval(tick, opts.sweepMs ?? SWEEP_MS);
   let pinging = false;
   const ping = setInterval(() => {
     if (pinging) return;
@@ -403,8 +420,10 @@ export function startSweeper(
   ping.unref();
   return {
     stop() {
+      stopped = true;
       clearInterval(sweep);
       clearInterval(ping);
+      return sweeping ?? undefined;
     },
   };
 }
