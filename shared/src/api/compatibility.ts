@@ -60,6 +60,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-378 adds an optional filter_target query and optional matched and loose_matched response fields. Without the new query, Work responses retain their prior meaning, so an older web client remains safe.',
   },
+  {
+    version: 1,
+    digest: 'e4a2dfb51cc049e8694be522827fc86a19551b584823d747bc0c4cf055ffdfe9',
+    compatible_reason:
+      'DKT-390 adds an optional get_changes condition input and optional wait_result output. Existing event-feed calls and web API requests retain their meaning.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
