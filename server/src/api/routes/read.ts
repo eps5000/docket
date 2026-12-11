@@ -9,11 +9,13 @@
  */
 import type { Env, Hono } from 'hono';
 import { createHash, randomUUID } from 'node:crypto';
+import type { WorkResponse } from '@docket/shared';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 export function readRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
   // A new server/database must not reuse an old validator with the same counters.
   const workGeneration = randomUUID();
+  const workCache = new Map<string, WorkResponse>();
   defineRoute(api, 'bootstrap.get', deps, ({ services, read }) => services.views.bootstrap(read));
 
   defineRoute(api, 'needsYou.get', deps, ({ services, read, query }) =>
@@ -63,7 +65,16 @@ export function readRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
     }
     c.header('etag', etag);
     c.header('cache-control', 'private, no-cache');
+    // The ETag already describes a stable Work projection for this actor and
+    // minute. Reuse it for clients requesting a full body during a sync burst.
+    const cacheKey = `${etag}:${JSON.stringify(read.actor)}`;
+    const cached = query.layout === 'timeline' ? undefined : workCache.get(cacheKey);
+    if (cached) return cached;
     const work = services.views.work(read, query);
+    if (query.layout !== 'timeline') {
+      if (workCache.size >= 8) workCache.delete(workCache.keys().next().value!);
+      workCache.set(cacheKey, work);
+    }
     if (query.layout !== 'timeline') return work;
     return { ...work, timeline: services.forecast.timeline(read, query) };
   });
