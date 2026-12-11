@@ -79,8 +79,8 @@ describe('Docket default workflow definition', () => {
   it('matches the runtime review environment default for an unset Workflow switch', () => {
     expect(DOCKET_DEFAULT.switches.review_env).toBe('merge');
   });
-  it('invalidates known tokens when the no-PR Exploration checkpoint routing changes', () => {
-    expect(DOCKET_DEFAULT.version).toBe(16);
+  it('invalidates known tokens when Ready-child document currency changes', () => {
+    expect(DOCKET_DEFAULT.version).toBe(17);
   });
 
   it('has plain-language blocker labels for every workflow fact', () => {

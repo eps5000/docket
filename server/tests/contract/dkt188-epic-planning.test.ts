@@ -320,9 +320,8 @@ describe('DKT-188 fixed epic planning', () => {
         content_text: '# Revised ticket plan',
       }),
     );
-    expect(planning(epic).readiness!.tickets[0]!.current).toBe(false);
-    expect(planning(epic).steps[3]!.state).toBe('blocked');
-    await pass();
+    expect(planning(epic).readiness!.tickets[0]!.current).toBe(true);
+    expect(planning(epic).steps[3]!.state).toBe('done');
     expectOk(
       await h.call('ask_owner', {
         id: ticket,

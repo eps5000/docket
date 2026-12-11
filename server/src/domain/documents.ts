@@ -228,6 +228,7 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
   ): Out<'put_document'> {
     const { target: t, name } = input;
     const doc = existing(w, t, name);
+    const item = t.item_id ? requireItem(w.db, t.item_id) : null;
     if (t.item_id && (doc?.kind ?? input.kind) === 'planning')
       assertDesignDocumentWritable(w, t.item_id, name, input.reopen_approval, input.reason);
     if (doc?.kind === 'brief') {
@@ -292,6 +293,7 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
         kind: doc?.kind ?? input.kind,
         size: input.size,
         sha256: input.sha256,
+        ...(item?.epic_id && item.status === 'ready' ? { readiness_shape_change: false } : {}),
         ...(approvalChange?.invalidated ? { scope_design_changed: true } : {}),
       },
       objects: [{ kind: 'document', id: documentId }],

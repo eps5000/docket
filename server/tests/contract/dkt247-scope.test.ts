@@ -661,7 +661,7 @@ describe('DKT-261 mid-build scope', () => {
     ).toMatchObject({ n: 0 });
   });
 
-  it('holds a release finding until both scope and readiness pass', async () => {
+  it('requires both passes before a release finding is Ready, then keeps them after an execution document', async () => {
     const id = await addedTicket();
     sql()
       .prepare("UPDATE items SET from_review = json_object('item_id', 'RCP-1') WHERE id = ?")
@@ -690,14 +690,15 @@ describe('DKT-261 mid-build scope', () => {
     );
     const facts = pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts;
     expect(facts?.scope_passed).toBe(true);
-    expect(facts?.readiness_current).toBe(false);
-    expect(
-      evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
-    ).toBe('readiness_check');
+    expect(facts?.readiness_current).toBe(true);
+    expect(status(id)).toBe('ready');
+    expect(evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).phase).toBe(
+      'build',
+    );
   });
 
   it.each(['Design', 'Exploration'] as const)(
-    'holds a mid-build %s ticket until readiness also passes',
+    'requires readiness for a mid-build %s ticket, then keeps it after an execution document',
     async (type) => {
       const id = await addedTicket(type);
       await triage(id);
@@ -731,10 +732,10 @@ describe('DKT-261 mid-build scope', () => {
       );
       const facts = pageTicketFacts(h.server.runtime.db, [id]).get(id)?.facts;
       expect(facts?.scope_passed).toBe(true);
-      expect(facts?.readiness_current).toBe(false);
+      expect(facts?.readiness_current).toBe(true);
+      expect(status(id)).toBe('ready');
       const state = evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString());
-      expect(state.substatus).toBe('readiness_check');
-      expect(state.next_action).toBe(`Recheck readiness for ${id} after its planning changed`);
+      expect(state.phase).toBe('build');
     },
   );
 
