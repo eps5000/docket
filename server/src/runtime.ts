@@ -20,7 +20,7 @@ import { registerPrompts } from './mcp/prompts.js';
 import { registerTools, type ToolHandlers } from './mcp/register.js';
 import { McpHub } from './mcp/server.js';
 import { TOOL_HANDLERS } from './mcp/tools/index.js';
-import { APP_VERSION } from './version.js';
+import { APP_COMMIT, APP_VERSION } from './version.js';
 
 export interface RuntimeOptions {
   /** The data volume; `/data` in the container. */
@@ -33,9 +33,12 @@ export interface RuntimeOptions {
   toolHandlers?: Partial<ToolHandlers>;
   /** Replace service methods (tests only); the rest keep their real implementations. */
   services?: ServiceOverrides;
+  /** Running image commit; overridden only by conditional-wait tests. */
+  appCommit?: string | null;
 }
 
 export interface Runtime {
+  appCommit: string | null;
   config: Config;
   secrets: SecretStore;
   db: Db;
@@ -119,6 +122,7 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
   let closed = false;
   const handlers = { ...TOOL_HANDLERS, ...opts.toolHandlers } as ToolHandlers;
   const runtime: Runtime = {
+    appCommit: opts.appCommit === undefined ? APP_COMMIT : opts.appCommit,
     config,
     secrets,
     db,

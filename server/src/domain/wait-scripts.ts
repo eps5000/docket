@@ -21,10 +21,11 @@ export function waitSh(): string {
 # Docket docket-wait. Blocks until a matching change, costing no model tokens, then
 # prints the new cursor and one line per event. It survives a Docket restart.
 # Usage: docket-wait.sh [--cursor N] [--project KEY] [--item ID] [--types a,b]
+#                       [--production SHA | --decision ITEM [--decision-ref REF]]
 #                       [--timeout SECONDS] [--url URL]
 # Exit: 0 changed, 2 timed out (prints the cursor to pass next), 1 error.
 export LC_ALL=C
-cursor=''; project=''; item=''; types=''; timeout=300; url="\${DOCKET_URL:-}"
+cursor=''; project=''; item=''; types=''; production=''; decision=''; ref=''; seen=''; timeout=300; url="\${DOCKET_URL:-}"
 fail() { echo "docket-wait: $1" >&2; exit 1; }
 while [ $# -gt 0 ]; do
   case $1 in -h|--help) sed -n '2,6p' "$0" | cut -c3-; exit 0 ;; esac
@@ -34,6 +35,9 @@ while [ $# -gt 0 ]; do
     --project) project=$2 ;;
     --item) item=$2 ;;
     --types) types=$2 ;;
+    --production) production=$2 ;;
+    --decision) decision=$2 ;;
+    --decision-ref) ref=$2 ;;
     --timeout) timeout=$2 ;;
     --url) url=$2 ;;
     *) fail "unknown option $1" ;;
@@ -42,9 +46,17 @@ while [ $# -gt 0 ]; do
 done
 case $timeout in ''|*[!0-9]*) fail '--timeout must be a whole number of seconds' ;; esac
 case $cursor in *[!0-9]*) fail '--cursor must be a number' ;; esac
+if [ -n "$production" ] || [ -n "$decision" ]; then
+  [ -z "$cursor$project$item$types" ] || fail 'conditional waits cannot filter change events'
+  [ -z "$production" ] || [ -z "$decision" ] || fail 'choose one wait condition'
+fi
+[ -z "$ref" ] || [ -n "$decision" ] || fail '--decision-ref requires --decision'
+if [ -n "$production" ]; then
+  [[ "$production" =~ ^[a-f0-9]{40}$ ]] || fail '--production needs a 40-character commit SHA'
+fi
 command -v curl > /dev/null 2>&1 || fail 'curl is required'
+here=$(cd "$(dirname "$0")" && pwd); base=$(dirname "$here")
 if [ -z "$url" ]; then
-  here=$(cd "$(dirname "$0")" && pwd); base=$(dirname "$here")
   for f in "$base/.mcp.json" "$here/config.toml"; do
     [ -f "$f" ] || continue
     u=$(grep -A6 'docket' "$f" | grep -Eo 'https?://[^"[:space:]]+/mcp' | head -n 1)
@@ -56,11 +68,15 @@ q=(--data-urlencode format=text)
 [ -n "$project" ] && q+=(--data-urlencode "project=$project")
 [ -n "$item" ] && q+=(--data-urlencode "item_id=$item")
 [ -n "$types" ] && q+=(--data-urlencode "types=$types")
+[ -n "$production" ] && q+=(--data-urlencode "until_production=$production")
+[ -n "$decision" ] && q+=(--data-urlencode "until_decision=$decision")
 hdr=(); [ -n "\${DOCKET_TOKEN:-}" ] && hdr=(-H @-)
 nl=$'\\n'
 ask() { # seconds to hold; sets code and body
   local c=() o
   [ -n "$cursor" ] && c=(--data-urlencode "cursor=$cursor")
+  [ -n "$seen" ] && c+=(--data-urlencode "since_commit=$seen")
+  [ -n "$ref" ] && c+=(--data-urlencode "decision_ref=$ref")
   o=$(printf 'Authorization: Bearer %s\\n' "\${DOCKET_TOKEN:-}" | curl -sS --noproxy '*' --connect-timeout 5 --max-time $(($1 + 15)) -G -w "$nl%{http_code}" "\${hdr[@]}" "\${q[@]}" "\${c[@]}" --data-urlencode "timeout_s=$1" "$url/agent/changes/wait" 2> /dev/null) || o="$nl"000
   code=\${o##*"$nl"}; body=\${o%"$nl"*}
 }
@@ -68,12 +84,35 @@ deadline=$(($(date +%s) + timeout)); delay=1
 while :; do
   left=$((deadline - $(date +%s))); [ "$left" -lt 0 ] && left=0
   hold=$left; [ "$hold" -gt 240 ] && hold=240
-  had=$cursor; [ -z "$had" ] && hold=0
+  had=$cursor; [ -z "$had" ] && [ -z "$production$decision" ] && hold=0
+  [ -n "$production$decision" ] && [ -z "$seen$ref" ] && hold=0
   ask "$hold"
   case $code in
     200)
       delay=1
       first=\${body%%"$nl"*}
+      if [ -n "$production" ]; then
+        case $first in *server_commit=*) seen=\${first##*server_commit=}; seen=\${seen%% *} ;; *) fail 'missing running commit' ;; esac
+        [[ "$seen" =~ ^[a-f0-9]{40}$ ]] || fail 'invalid running commit'
+        if [ "$seen" = "$production" ]; then printf 'changed server_commit=%s contains=%s via=exact\\n' "$seen" "$production"; exit 0; fi
+        if command -v git > /dev/null 2>&1; then
+          git -C "$base" fetch -q origin || fail 'git fetch failed; cannot prove production ancestry'
+          if git -C "$base" merge-base --is-ancestor "$production" "$seen"; then
+            printf 'changed server_commit=%s contains=%s via=git\\n' "$seen" "$production"; exit 0
+          fi
+          git -C "$base" cat-file -e "$production^{commit}" 2> /dev/null && git -C "$base" cat-file -e "$seen^{commit}" 2> /dev/null || fail 'commit missing after fetch; cannot prove ancestry'
+        else
+          case $first in *'linear_main=yes'*) printf 'changed server_commit=%s contains=%s via=linear-main\\n' "$seen" "$production"; exit 0 ;; *'linear_main=unknown'*) fail 'no git and synced PR order cannot prove ancestry' ;; esac
+        fi
+        [ "$left" -gt 0 ] || { printf 'timeout server_commit=%s contains=%s\\n' "$seen" "$production"; exit 2; }
+        continue
+      fi
+      if [ -n "$decision" ]; then
+        case $first in *decision_ref=*) ref=\${first##*decision_ref=} ;; *) fail 'missing decision reference' ;; esac
+        [ -n "$ref" ] || fail 'empty decision reference'
+        case $first in changed\\ *) printf '%s\\n' "$first"; exit 0 ;; timeout\\ *) [ "$left" -gt 0 ] || { printf '%s\\n' "$first"; exit 2; } ;; *) fail 'unexpected decision answer' ;; esac
+        continue
+      fi
       case $first in
         changed\\ *) printf '%s\\n' "$body"; exit 0 ;;
         timeout\\ *)
@@ -98,10 +137,11 @@ export function waitPs1(): string {
   return `# Docket docket-wait. Blocks until a matching change, costing no model tokens, then
 # prints the new cursor and one line per event. It survives a Docket restart.
 # Usage: docket-wait.ps1 [--cursor N] [--project KEY] [--item ID] [--types a,b]
+#                        [--production SHA | --decision ITEM [--decision-ref REF]]
 #                        [--timeout SECONDS] [--url URL]
 # Exit: 0 changed, 2 timed out (prints the cursor to pass next), 1 error.
 $ErrorActionPreference = 'Stop'
-$cursor = ''; $project = ''; $item = ''; $types = ''; $timeout = '300'; $url = "$env:DOCKET_URL"
+$cursor = ''; $project = ''; $item = ''; $types = ''; $production = ''; $decision = ''; $ref = ''; $seen = ''; $timeout = '300'; $url = "$env:DOCKET_URL"
 function Stop-Wait([string]$m) { [Console]::Error.WriteLine("docket-wait: $m"); exit 1 }
 for ($a = 0; $a -lt $args.Count; $a += 2) {
   $k = [string]$args[$a]
@@ -113,6 +153,9 @@ for ($a = 0; $a -lt $args.Count; $a += 2) {
     '--project' { $project = $v }
     '--item' { $item = $v }
     '--types' { $types = $v }
+    '--production' { $production = $v }
+    '--decision' { $decision = $v }
+    '--decision-ref' { $ref = $v }
     '--timeout' { $timeout = $v }
     '--url' { $url = $v }
     default { Stop-Wait "unknown option $k" }
@@ -120,8 +163,14 @@ for ($a = 0; $a -lt $args.Count; $a += 2) {
 }
 if ($timeout -notmatch '^[0-9]+$') { Stop-Wait '--timeout must be a whole number of seconds' }
 if ($cursor -notmatch '^[0-9]*$') { Stop-Wait '--cursor must be a number' }
+if ($production -or $decision) {
+  if ($cursor -or $project -or $item -or $types) { Stop-Wait 'conditional waits cannot filter change events' }
+  if ($production -and $decision) { Stop-Wait 'choose one wait condition' }
+}
+if ($production -and $production -cnotmatch '^[a-f0-9]{40}$') { Stop-Wait '--production needs a 40-character commit SHA' }
+if ($ref -and -not $decision) { Stop-Wait '--decision-ref requires --decision' }
+$here = $PSScriptRoot; $base = Split-Path -Parent $here
 if (-not $url) {
-  $here = $PSScriptRoot; $base = Split-Path -Parent $here
   foreach ($f in @((Join-Path $base '.mcp.json'), (Join-Path $here 'config.toml'))) {
     if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
     $lines = [IO.File]::ReadAllLines($f)
@@ -146,6 +195,10 @@ function Invoke-Wait([int]$hold) {
   if ($project) { $q += 'project=' + [uri]::EscapeDataString($project) }
   if ($item) { $q += 'item_id=' + [uri]::EscapeDataString($item) }
   if ($types) { $q += 'types=' + [uri]::EscapeDataString($types) }
+  if ($production) { $q += 'until_production=' + $production }
+  if ($decision) { $q += 'until_decision=' + [uri]::EscapeDataString($decision) }
+  if ($script:seen) { $q += 'since_commit=' + $script:seen }
+  if ($script:ref) { $q += 'decision_ref=' + [uri]::EscapeDataString($script:ref) }
   $req = [Net.HttpWebRequest]::Create("$url/agent/changes/wait?" + ($q -join '&'))
   $req.Proxy = $null
   $req.Timeout = ($hold + 15) * 1000
@@ -169,12 +222,42 @@ while ($true) {
   if ($left -lt 0) { $left = 0 }
   $hold = [Math]::Min($left, 240)
   $had = $cursor
-  if (-not $had) { $hold = 0 }
+  if (-not $had -and -not ($production -or $decision)) { $hold = 0 }
+  if (($production -or $decision) -and -not ($seen -or $ref)) { $hold = 0 }
   $r = Invoke-Wait $hold
   if ($r.code -eq 200) {
     $delay = 1
     $body = $r.body.TrimEnd()
     $first = ($body -split "\`n")[0]
+    if ($production) {
+      $m = [regex]::Match($first, 'server_commit=([a-f0-9]{40})')
+      if (-not $m.Success) { Stop-Wait 'missing or invalid running commit' }
+      $seen = $m.Groups[1].Value
+      if ($seen -eq $production) { [Console]::Out.WriteLine("changed server_commit=$seen contains=$production via=exact"); exit 0 }
+      if (Get-Command git -ErrorAction SilentlyContinue) {
+        & git -C $base fetch -q origin 2>$null
+        if ($LASTEXITCODE -ne 0) { Stop-Wait 'git fetch failed; cannot prove production ancestry' }
+        & git -C $base merge-base --is-ancestor $production $seen 2>$null
+        if ($LASTEXITCODE -eq 0) { [Console]::Out.WriteLine("changed server_commit=$seen contains=$production via=git"); exit 0 }
+        & git -C $base cat-file -e "$production^{commit}" 2>$null
+        if ($LASTEXITCODE -ne 0) { Stop-Wait 'target commit missing after fetch' }
+        & git -C $base cat-file -e "$seen^{commit}" 2>$null
+        if ($LASTEXITCODE -ne 0) { Stop-Wait 'running commit missing after fetch' }
+      } elseif ($first -match 'linear_main=yes') {
+        [Console]::Out.WriteLine("changed server_commit=$seen contains=$production via=linear-main"); exit 0
+      } elseif ($first -match 'linear_main=unknown') { Stop-Wait 'no git and synced PR order cannot prove ancestry' }
+      if ($left -le 0) { [Console]::Out.WriteLine("timeout server_commit=$seen contains=$production"); exit 2 }
+      continue
+    }
+    if ($decision) {
+      $m = [regex]::Match($first, 'decision_ref=([a-zA-Z0-9_-]{1,80})')
+      if (-not $m.Success) { Stop-Wait 'missing decision reference' }
+      $ref = $m.Groups[1].Value
+      if ($first.StartsWith('changed ')) { [Console]::Out.WriteLine($first); exit 0 }
+      if (-not $first.StartsWith('timeout ')) { Stop-Wait 'unexpected decision answer' }
+      if ($left -le 0) { [Console]::Out.WriteLine($first); exit 2 }
+      continue
+    }
     if ($first.StartsWith('changed ')) { [Console]::Out.WriteLine($body); exit 0 }
     if (-not $first.StartsWith('timeout ')) { Stop-Wait "unexpected answer from $url" }
     $cursor = ([regex]::Match($first, 'cursor=([0-9]+)')).Groups[1].Value

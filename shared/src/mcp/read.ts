@@ -265,6 +265,7 @@ export const deferredReviewsOutput = readOutput({
 // ---- get_changes ----
 
 export const getChangesInput = readInput({
+  until: z.string().max(160).optional(),
   cursor: cursor.optional(),
   project: projectKey.optional(),
   item_id: itemId.optional(),
@@ -276,4 +277,5 @@ export const getChangesInput = readInput({
 export const getChangesOutput = readOutput({
   events: z.array(eventRowSchema),
   next_cursor: nextCursor,
+  wait_result: z.string().optional(),
 });

@@ -155,6 +155,9 @@ const DIGEST_TOOL_STRUCTURED_MAX = 391;
 const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));
 /** DKT-372: measured catalog text 12,689 -> 12,692 (+3), structured
  * 17,096 -> 17,100 (+4) after trimming start_run copy; caps unchanged. */
+/** DKT-390: conditional get_changes input, result and concise copy measure
+ * text 12,692 -> 12,706 (+14), structured 17,100 -> 17,121 (+21).
+ * Existing 12,719 / 17,133 caps retain 13 / 12 tokens; no raise. */
 
 let h: ContractHarness;
 let text: Tool[];
