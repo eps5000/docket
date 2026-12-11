@@ -19,7 +19,7 @@
 ## While parked
 
 - A parked run keeps its claim and workspace, and its worktree is protected from pruning. Docket flags it `resume_ready` when what it waits on clears.
-- **Read the wait card.** `park_run` returns what you're waiting for, who has the next step, and how you resume. Docket can't message your session: your coordinator relays it when the blocker clears.
+- **Read the wait card.** `park_run` returns what you're waiting for, who has the next step, and how you resume. For production and owner decisions, run the named wait below yourself.
 - `heartbeat` or any other write with your `run_id` un-parks you; reads don't.
 
 ## Parked by your coordinator
@@ -35,6 +35,8 @@ bash .claude/docket-wait.sh --item <id> --cursor <cursor> --timeout 540
 ```
 
 `docket-wait.ps1` on Windows without bash. Keep your shell tool's timeout above `--timeout`. Exit 0 means something changed, 2 means it timed out. **Never wait in a `sleep` loop.**
+
+After a merge, run `docket-wait --production <merged-main-sha> --timeout <seconds>` from the installed script next to `docket-check`. It exits 0 only when the running server commit contains that SHA: `via=git` proves ancestry after a fetch, `via=exact` is an exact match, and `via=linear-main` is the DKT-373 synced-PR fallback only when git is unavailable. Unknown ancestry is not success. For an owner packet or question, run `docket-wait --decision <item-id> --timeout <seconds>`; it pins that request across reconnects and exits 0 only after its decision. On timeout, run another bounded wait while the dependency remains; do not ask the coordinator to relay it.
 
 ## A paused project
 

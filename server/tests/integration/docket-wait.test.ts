@@ -63,6 +63,15 @@ const stop = (http: ServerType) =>
 
 let tmp: TempDir;
 let dir: string;
+let baseCommit: string;
+let ancestorCommit: string;
+let descendantCommit: string;
+
+function git(...args: string[]): string {
+  const r = spawnSync('git', ['-C', join(tmp.dir, 'repo'), ...args], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`fixture git failed: ${r.stderr}`);
+  return r.stdout.trim();
+}
 
 /** Run the installed script; resolves with its exit code and output. */
 function runWait(shell: Shell, args: string[], env: Record<string, string | undefined> = {}) {
@@ -129,6 +138,20 @@ beforeAll(() => {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'docket-wait.sh'), waitSh());
   writeFileSync(join(dir, 'docket-wait.ps1'), waitPs1());
+  git('init', '-q');
+  writeFileSync(join(tmp.dir, 'repo', 'first.txt'), 'first');
+  git('add', 'first.txt');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'first');
+  baseCommit = git('rev-parse', 'HEAD');
+  writeFileSync(join(tmp.dir, 'repo', 'second.txt'), 'second');
+  git('add', 'second.txt');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'second');
+  ancestorCommit = git('rev-parse', 'HEAD');
+  writeFileSync(join(tmp.dir, 'repo', 'third.txt'), 'third');
+  git('add', 'third.txt');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'third');
+  descendantCommit = git('rev-parse', 'HEAD');
+  git('remote', 'add', 'origin', join(tmp.dir, 'repo'));
 });
 afterAll(() => tmp.cleanup());
 
@@ -145,6 +168,17 @@ describe.each(available)('docket-wait (%s)', (shell) => {
     port = await freePort();
     url = `http://127.0.0.1:${port}`;
     s = createTestServer({ env: { DOCKET_ALLOWED_HOSTS: `127.0.0.1:${port}` }, log: () => {} });
+    const now = new Date().toISOString();
+    s.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO projects (id,key,name,short_name,color,created_at,updated_at) VALUES ('prj_wait','RCP','Wait','Wait','#123456',?,?)",
+      )
+      .run(now, now);
+    s.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO items (id,project_key,type,title,status,created_at,updated_at) VALUES ('RCP-14','RCP','Implementation','Wait','progress',?,?)",
+      )
+      .run(now, now);
     http = await listen(s, port);
   });
   afterAll(async () => {
@@ -162,6 +196,114 @@ describe.each(available)('docket-wait (%s)', (shell) => {
     const lines = r.out.trimEnd().split('\n');
     expect(lines[0]).toBe(`changed cursor=${latest(s)} events=1`);
     expect(lines[1]).toBe(`${latest(s)} - project.created A test change`);
+  }, 45_000);
+
+  it('recognizes an exact running production commit', async () => {
+    const sha = 'a'.repeat(40);
+    s.runtime.appCommit = sha;
+    const r = await runWait(shell, ['--production', sha, '--timeout', '5', '--url', url]);
+    expect(r.code, r.err).toBe(WAIT_EXIT.changed);
+    expect(r.out.trim()).toBe(`changed server_commit=${sha} contains=${sha} via=exact`);
+  }, 45_000);
+
+  it('proves ancestor inclusion with local git and rejects a newer target', async () => {
+    s.runtime.appCommit = descendantCommit;
+    const included = await runWait(shell, [
+      '--production',
+      ancestorCommit,
+      '--timeout',
+      '5',
+      '--url',
+      url,
+    ]);
+    expect(included.code, included.err).toBe(WAIT_EXIT.changed);
+    expect(included.out).toContain('via=git');
+    s.runtime.appCommit = ancestorCommit;
+    const later = await runWait(shell, [
+      '--production',
+      descendantCommit,
+      '--timeout',
+      '1',
+      '--url',
+      url,
+    ]);
+    expect(later.code, later.err).toBe(WAIT_EXIT.timeout);
+    expect(later.out).not.toContain('via=git');
+  }, 45_000);
+
+  it('survives a server restart before the target commit runs', async () => {
+    s.runtime.appCommit = baseCommit;
+    const run = runWait(shell, ['--production', ancestorCommit, '--timeout', '30', '--url', url]);
+    await until(() => s.runtime.changes.size === 1);
+    await stop(http);
+    await until(() => s.runtime.changes.size === 0);
+    s.runtime.appCommit = descendantCommit;
+    http = await listen(s, port);
+    const result = await run;
+    expect(result.code, result.err).toBe(WAIT_EXIT.changed);
+    expect(result.out).toContain(`contains=${ancestorCommit} via=git`);
+  }, 45_000);
+
+  it('waits for the pinned packet decision and resumes with its reference', async () => {
+    const now = new Date().toISOString();
+    s.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO packets (id, item_id, round, content_hash, created_by, state, created_at, updated_at) VALUES ('pkt_wait390', 'RCP-14', 1, 'hash', 'test', 'open', ?, ?)",
+      )
+      .run(now, now);
+    const run = runWait(shell, ['--decision', 'RCP-14', '--timeout', '10', '--url', url]);
+    await until(() => s.runtime.changes.size === 1);
+    s.runtime.db.sqlite
+      .prepare("UPDATE packets SET state = 'decided' WHERE id = 'pkt_wait390'")
+      .run();
+    s.runtime.write.run(
+      {
+        actor: { kind: 'system', client: null, label: null },
+        operation: 'test.decision',
+        args: {},
+      },
+      (w) =>
+        w.event({
+          type: 'review.decided',
+          summary: 'Packet decided',
+          item_id: 'RCP-14',
+          project_key: 'RCP',
+        }),
+    );
+    const r = await run;
+    expect(r.code, r.err).toBe(WAIT_EXIT.changed);
+    expect(r.out.trim()).toBe('changed decision_ref=pkt_wait390');
+    const resumed = await runWait(shell, [
+      '--decision',
+      'RCP-14',
+      '--decision-ref',
+      'pkt_wait390',
+      '--timeout',
+      '1',
+      '--url',
+      url,
+    ]);
+    expect(resumed.code, resumed.err).toBe(WAIT_EXIT.changed);
+  }, 45_000);
+
+  it('keeps a pinned decision through a server restart', async () => {
+    const now = new Date().toISOString();
+    s.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO packets (id, item_id, round, content_hash, created_by, state, created_at, updated_at) VALUES ('pkt_restart390', 'RCP-14', 2, 'hash', 'test', 'open', ?, ?)",
+      )
+      .run(now, now);
+    const run = runWait(shell, ['--decision', 'RCP-14', '--timeout', '30', '--url', url]);
+    await until(() => s.runtime.changes.size === 1);
+    await stop(http);
+    await until(() => s.runtime.changes.size === 0);
+    s.runtime.db.sqlite
+      .prepare("UPDATE packets SET state = 'decided' WHERE id = 'pkt_restart390'")
+      .run();
+    http = await listen(s, port);
+    const result = await run;
+    expect(result.code, result.err).toBe(WAIT_EXIT.changed);
+    expect(result.out.trim()).toBe('changed decision_ref=pkt_restart390');
   }, 45_000);
 
   it('at --timeout prints the same cursor and exits 2', async () => {

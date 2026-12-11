@@ -11,6 +11,8 @@ Run focused checks before handing over the head. One reviewed round permits one 
 
 Read the JSON result: `done` confirms the exact merge; `waiting` names the event to await before invoking the same request again; `held` needs investigation and an explicit next action. Missing or failed checks, a changed head, queue uncertainty or absent resulting-main proof never count as success. Keep code-host evidence and Docket status distinct: link the PR and record checks under the project's Workflow, then leave deploy to its authorized owner.
 
+When the ticket requires production confirmation after merge, run the installed `docket-wait --production <resulting-main-sha>` yourself. It checks the running version against that SHA through local git ancestry (or the labelled synced linear-main fallback when git is unavailable). On a bounded timeout, wait again while deployment remains owed; do not idle for a coordinator relay. Then read production state and record the observed result before closing.
+
 The gate rules in the skill always apply: never skip, weaken or bypass a check, and prove the gate whenever you change CI.
 
 ## Make CI parallel

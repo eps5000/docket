@@ -49,7 +49,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Show what blocks an item and what it blocks, with status and planned dates. delay_days shows what a slip would push.',
   deferred_reviews:
     'List human review checks the owner deferred, with any follow-up ticket. For cleanup.',
-  get_changes: 'Read changes since cursor; wait_s holds briefly. Use docket-wait for longer waits.',
+  get_changes:
+    'Read changes or wait: until production:sha[:seen] or decision:item[:ref]. wait_s holds briefly.',
   get_digest: 'Project digest. known or cursor returns changes.',
   create_item:
     'Create an Inbox or Planning item. Pass outcome_md, acceptance and shared or it Needs shaping. Implementation and Bug need estimate before Ready. split_from uses 1-based acceptance positions. A late epic ticket lands in Inbox.',

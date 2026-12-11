@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness | undefined;
@@ -37,13 +37,32 @@ describe('DKT-390 conditional waits', () => {
     expect(await bumped.text()).toContain(`changed server_commit=${newer}`);
   });
 
+  it('resumes a production wait after the old server closes', async () => {
+    h = await startHarness();
+    const runtime = h.server.runtime as typeof h.server.runtime & { appCommit: string | null };
+    runtime.appCommit = unrelated;
+    const pending = h.server.request(
+      `/agent/changes/wait?until_production=${target}&since_commit=${unrelated}&timeout_s=20`,
+    );
+    await vi.waitFor(() => expect(runtime.changes.size).toBe(1));
+    runtime.changes.close();
+    expect((await pending).status).toBe(503);
+    runtime.appCommit = newer;
+    const resumed = await h.server.request(
+      `/agent/changes/wait?until_production=${target}&since_commit=${unrelated}&timeout_s=0&format=text`,
+    );
+    expect(await resumed.text()).toContain(`changed server_commit=${newer}`);
+  });
+
   it('pins the current packet and wakes on its decision after a reconnect', async () => {
     h = await startHarness();
     const sql = h.server.runtime.db.sqlite;
     const now = new Date().toISOString();
-    sql.prepare(
-      "INSERT INTO packets (id, item_id, round, content_hash, created_by, state, created_at, updated_at) VALUES ('pkt_dkt390', 'RCP-14', 1, 'hash', 'test', 'open', ?, ?)",
-    ).run(now, now);
+    sql
+      .prepare(
+        "INSERT INTO packets (id, item_id, round, content_hash, created_by, state, created_at, updated_at) VALUES ('pkt_dkt390', 'RCP-14', 1, 'hash', 'test', 'open', ?, ?)",
+      )
+      .run(now, now);
 
     const first = await h.server.request(
       '/agent/changes/wait?until_decision=RCP-14&timeout_s=0&format=text',
@@ -61,5 +80,83 @@ describe('DKT-390 conditional waits', () => {
       '/agent/changes/wait?until_decision=RCP-14&decision_ref=pkt_dkt390&timeout_s=0&format=text',
     );
     expect(await again.text()).toContain('changed decision_ref=pkt_dkt390');
+  });
+
+  it('pins an open question and resumes after its answer', async () => {
+    h = await startHarness();
+    const sql = h.server.runtime.db.sqlite;
+    const now = new Date().toISOString();
+    sql
+      .prepare(
+        "INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES ('q_wait390','RCP-14','Owner choice?','test',?,?)",
+      )
+      .run(now, now);
+    const first = await h.server.request(
+      '/agent/changes/wait?until_decision=RCP-14&timeout_s=0&format=text',
+    );
+    expect(await first.text()).toContain('timeout decision_ref=q_wait390');
+    sql
+      .prepare("UPDATE questions SET answer = 'yes', answered_at = ? WHERE id = 'q_wait390'")
+      .run(now);
+    const resumed = await h.server.request(
+      '/agent/changes/wait?until_decision=RCP-14&decision_ref=q_wait390&timeout_s=0&format=text',
+    );
+    expect(await resumed.text()).toContain('changed decision_ref=q_wait390');
+  });
+
+  it('exposes the same bounded condition through the MCP wait tool', async () => {
+    h = await startHarness();
+    const runtime = h.server.runtime as typeof h.server.runtime & { appCommit: string | null };
+    runtime.appCommit = target;
+    const result = await h.call('get_changes', { until: `production:${target}`, wait_s: 1 });
+    expect(result.structuredContent).toMatchObject({ events: [] });
+    expect(result.structuredContent?.wait_result).toContain(`changed server_commit=${target}`);
+  });
+
+  it('labels the documented synced linear-main fallback only when both merge positions are known', async () => {
+    h = await startHarness();
+    const runtime = h.server.runtime as typeof h.server.runtime & { appCommit: string | null };
+    runtime.appCommit = newer;
+    const sql = runtime.db.sqlite;
+    const now = new Date().toISOString();
+    const insert = sql.prepare(
+      `INSERT INTO github_prs
+       (id,repo,number,title,head_branch,state,merged_sha,base_branch,default_branch,merged_at,ci,opened_at,remote_updated_at,created_at,updated_at)
+       VALUES (?,?,?,?,?,'merged',?,'main','main',?,'passed',?,?,?,?)`,
+    );
+    insert.run(
+      'example/repo#1',
+      'example/repo',
+      1,
+      'Target',
+      'target',
+      target,
+      '2026-01-01T00:00:00Z',
+      now,
+      now,
+      now,
+      now,
+    );
+    insert.run(
+      'example/repo#2',
+      'example/repo',
+      2,
+      'Running',
+      'running',
+      newer,
+      '2026-01-02T00:00:00Z',
+      now,
+      now,
+      now,
+      now,
+    );
+    const included = await h.server.request(
+      `/agent/changes/wait?until_production=${target}&timeout_s=0&format=text`,
+    );
+    expect(await included.text()).toContain('linear_main=yes');
+    const unknown = await h.server.request(
+      `/agent/changes/wait?until_production=${unrelated}&timeout_s=0&format=text`,
+    );
+    expect(await unknown.text()).toContain('linear_main=unknown');
   });
 });

@@ -9,6 +9,7 @@
  */
 import { closeSync, openSync, readSync } from 'node:fs';
 import { ToolError } from '@docket/shared';
+import { waitForCondition, type ConditionalInput } from '../../domain/conditional-wait.js';
 import type { ToolContext, ToolHandlers } from '../register.js';
 
 const DOCUMENT_CHUNK_BYTES = 8192;
@@ -142,7 +143,35 @@ export const readHandlers: Pick<
   },
   dependency_subgraph: (args, ctx) => ctx.services.subgraph.dependencySubgraph(ctx.read, args),
   deferred_reviews: (args, ctx) => ctx.services.packets.deferredReviews(ctx.read, args),
-  get_changes: async ({ wait_s, ...args }, ctx) => {
+  get_changes: async ({ wait_s, until, ...args }, ctx) => {
+    if (until !== undefined) {
+      if (args.cursor || args.project || args.item_id || args.types)
+        throw new ToolError('validation', 'A conditional wait cannot filter change events.');
+      let condition: ConditionalInput;
+      const production = /^production:([a-f0-9]{40})(?::([a-f0-9]{40}))?$/.exec(until);
+      const decision = /^decision:([A-Z]{2,5}-\d+)(?::([a-zA-Z0-9_-]{1,80}))?$/.exec(until);
+      if (production) condition = { until_production: production[1]!, since_commit: production[2] };
+      else if (decision) condition = { until_decision: decision[1]!, decision_ref: decision[2] };
+      else
+        throw new ToolError(
+          'validation',
+          'Use until production:sha[:seen] or decision:item[:ref].',
+        );
+      const result = await waitForCondition(
+        ctx.runtime,
+        condition,
+        (wait_s ?? 0) * 1000,
+        ctx.abort,
+      );
+      if (result.condition_status === 'closed')
+        throw new ToolError('unavailable', 'Docket is restarting. Try again.');
+      const status = result.condition_status === 'aborted' ? 'timeout' : result.condition_status;
+      const detail = result.server_commit
+        ? `server_commit=${result.server_commit} linear_main=${result.linear_main}`
+        : `decision_ref=${result.decision_ref}`;
+      const cursor = ctx.services.search.getChanges(ctx.read, args).next_cursor;
+      return { events: [], next_cursor: cursor, wait_result: `${status} ${detail}` };
+    }
     const first = ctx.services.search.getChanges(ctx.read, args);
     // Decision 40: hold the call for a matching event. Without a cursor it answers at once.
     if (wait_s === undefined || args.cursor === undefined || first.events.length > 0) return first;

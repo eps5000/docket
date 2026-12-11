@@ -85,7 +85,7 @@ Something better settled while building? Name it as a **known gap** (`update_ite
 
 ## 6. Keep work moving without spending tokens
 
-- **Wait on events.** Block on `docket-wait` without tokens, then read `get_context` or `get_item` with the last `known` state token and act on the delta. No polling or sleep loops.
+- **Wait directly.** Use `docket-wait --decision <item-id>` for owner decisions, or `docket-wait` for events. Read `get_context` or `get_item` after waking. No relay, polling or sleep loops.
 - **Act on what wakes you:**
   - `run.wait_flagged`: a wait has no next step, or needs an owner decision nobody asked for. Fix that;
   - `run.resume_ready`: its blockers cleared. Tell that dispatch to continue;
