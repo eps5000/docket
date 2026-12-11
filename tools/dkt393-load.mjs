@@ -191,11 +191,11 @@ try {
   })();
   const bursts = [];
   const loadStart = performance.now();
-  while (performance.now() - loadStart < seconds * 1000) {
+  for (let scheduled = 0; scheduled < seconds * 1000; scheduled += 90_000) {
+    await pause(Math.max(0, scheduled - (performance.now() - loadStart)));
     bursts.push(await burst());
-    const remaining = seconds * 1000 - (performance.now() - loadStart);
-    if (remaining > 0) await pause(Math.min(remaining, Math.max(0, 90000 - bursts.at(-1).ms)));
   }
+  await pause(Math.max(0, seconds * 1000 - (performance.now() - loadStart)));
   probing = false;
   await probeLoop;
   docker('stop', '-t', '10', server);
