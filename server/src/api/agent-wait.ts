@@ -20,7 +20,6 @@ import {
   type EventRow,
 } from '@docket/shared';
 import { readContext } from '../domain/contracts.js';
-import { waitForCondition } from '../domain/conditional-wait.js';
 import type { Actor } from '../domain/write.js';
 import type { Runtime } from '../runtime.js';
 import { errorBody } from './guards.js';
@@ -88,7 +87,7 @@ export async function changesWait(runtime: Runtime, c: Context): Promise<Respons
       );
     }
     try {
-      const result = await waitForCondition(
+      const result = await runtime.services.search.waitForCondition(
         runtime,
         parsed.data,
         timeout_s * 1000,

@@ -9,7 +9,6 @@
  */
 import { closeSync, openSync, readSync } from 'node:fs';
 import { ToolError } from '@docket/shared';
-import { waitForCondition, type ConditionalInput } from '../../domain/conditional-wait.js';
 import type { ToolContext, ToolHandlers } from '../register.js';
 
 const DOCUMENT_CHUNK_BYTES = 8192;
@@ -147,7 +146,7 @@ export const readHandlers: Pick<
     if (until !== undefined) {
       if (args.cursor || args.project || args.item_id || args.types)
         throw new ToolError('validation', 'A conditional wait cannot filter change events.');
-      let condition: ConditionalInput;
+      let condition: Parameters<typeof ctx.services.search.waitForCondition>[1];
       const production = /^production:([a-f0-9]{40})(?::([a-f0-9]{40}))?$/.exec(until);
       const decision = /^decision:([A-Z]{2,5}-\d+)(?::([a-zA-Z0-9_-]{1,80}))?$/.exec(until);
       if (production) condition = { until_production: production[1]!, since_commit: production[2] };
@@ -157,7 +156,7 @@ export const readHandlers: Pick<
           'validation',
           'Use until production:sha[:seen] or decision:item[:ref].',
         );
-      const result = await waitForCondition(
+      const result = await ctx.services.search.waitForCondition(
         ctx.runtime,
         condition,
         (wait_s ?? 0) * 1000,

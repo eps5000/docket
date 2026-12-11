@@ -34,6 +34,8 @@
  * Shared contract file (tasks.md, Slice rules).
  */
 import { notAvailableYet as sharedNotAvailableYet } from '@docket/shared';
+import type { Runtime } from '../runtime.js';
+import type { ConditionalInput, ConditionalResult } from './conditional-wait.js';
 import type { createTaskBudgetStopService } from './task-budget-stop.js';
 import {
   ToolError,
@@ -1010,6 +1012,12 @@ export interface SearchService {
   listProjects(r: ReadContext): Out<'list_projects'>;
   searchItems(r: ReadContext, input: In<'search_items'>): Out<'search_items'>;
   getChanges(r: ReadContext, input: In<'get_changes'>): Out<'get_changes'>;
+  waitForCondition(
+    runtime: Runtime,
+    input: ConditionalInput,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<ConditionalResult>;
   /** The command palette. */
   palette(r: ReadContext, input: RouteQuery<'search.get'>): SearchResponse;
 }
