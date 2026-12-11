@@ -125,6 +125,16 @@ export const workflowStateSchema = z.object({
       }),
     )
     .optional(),
+  owner_step: z
+    .object({
+      kind: z.enum(['host_install', 'release_review', 'owner_decision', 'epic_ready']),
+      target: z.string(),
+      text: z.string(),
+      source: z.enum(['declared', 'human_review', 'question', 'workflow']),
+      declared_by: z.string().optional(),
+      declared_at: z.string().optional(),
+    })
+    .optional(),
   blocking: z.array(z.enum(FACT_NAMES)),
   pr_fact_source: z.enum(['sync', 'reported', 'unknown']).optional(),
   flags: z.object({

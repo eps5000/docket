@@ -11,7 +11,7 @@ export function ChecklistTab({ kind, data }: { kind: ItemKind; data: ItemDetailR
     <div className="stack1">
       <WorkSection kind={kind} data={data} />
       <AgentReviewSection kind={kind} data={data} />
-      <ReleaseWait state={data.item.workflow_state} />
+      <ReleaseWait state={data.item.workflow_state} holder={data.item.lead?.label ?? null} />
       <HumanReviewSection kind={kind} data={data} />
     </div>
   );

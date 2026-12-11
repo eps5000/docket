@@ -37,6 +37,7 @@ import { ReadyRefusal, refusedMissing } from './ReadyRefusal';
 import { TypeControl } from './TypeControl';
 import { AcknowledgeSelfReady } from '../needs-you/SelfReadyCards';
 import { BackToPlanning } from './BackToPlanning';
+import { releaseWaitSummary } from '../../components/kit/ReleaseWait';
 
 /** Closed provenance on done items (UI_SPEC §6.3 header, second line). */
 function ClosedProvenance({ item }: { item: ItemDetailResponse['item'] }) {
@@ -93,6 +94,7 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
   }
   const epic = item.type === 'Epic';
   const workflow = item.workflow_state;
+  const releaseWait = epic ? releaseWaitSummary(workflow, item.lead?.label ?? null) : null;
   const open = !['done', 'canceled'].includes(item.status);
   /** One owner action with the standard toasts (Undo, or the conflict toast); then refetch. */
   const act = async <T extends { mutation_id: string; warnings?: string[] }>(
@@ -248,7 +250,7 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
           </InlineTextEdit>
         </div>
         <div className="row wrap" style={{ marginTop: 6 }}>
-          <StatusChip status={item.status} />
+          {releaseWait ? <Chip kind="neutral">Built</Chip> : <StatusChip status={item.status} />}
           {workflow && (
             <Chip kind="neutral" className="workflow-substatus">
               {workflow.substatus.replaceAll('_', ' ')}
@@ -409,7 +411,8 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
             )}
           </Dialog>
         )}
-        {workflow?.next_owner && workflow.next_action && (
+        {releaseWait && <p className="src workflow-next">{releaseWait}</p>}
+        {!releaseWait && workflow?.next_owner && workflow.next_action && (
           <p className="src workflow-next">
             next: {workflow.next_owner} · {workflow.next_action}
           </p>
