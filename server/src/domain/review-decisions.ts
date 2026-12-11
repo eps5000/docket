@@ -62,6 +62,7 @@ import { ownerManualStatusMove } from './workflow/transitions.js';
 import type { EventInput, InverseOp, WriteContext } from './write.js';
 import { ESTIMATED_TYPES } from './estimate.js';
 import { fullAcceptedCommit } from './workflow/promotion-eligibility.js';
+import { endChildrenForParent } from './run-children.js';
 
 const BUG_TITLE_MAX = 70;
 const VERIFY_TEXT_MAX = 60;
@@ -641,6 +642,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
             data: { run_id: lead.id, end_reason: 'finished' },
             objects: [{ kind: 'run', id: lead.id }],
           });
+          endChildrenForParent(w, lead.id);
         }
         for (const op of ownerManualStatusMove(
           w,

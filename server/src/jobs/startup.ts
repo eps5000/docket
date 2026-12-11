@@ -9,9 +9,12 @@
  *   proposal adding it, once per project (DKT-60 FR-102);
  * - each project whose notes are non-empty and not based on a Docket default
  *   gets its reconciliation ticket in Planning, once per project (DKT-60
- *   FR-205, FR-210).
+ *   FR-205, FR-210);
+ * - active children of already ended lead runs are interrupted once, with
+ *   their parent named in the event (DKT-408).
  */
 import { readContext } from '../domain/contracts.js';
+import { repairOrphanedChildren } from '../domain/run-children.js';
 import { reconcileExistingProjects } from '../domain/reconciliation.js';
 import { proposeSwitchesBlocks } from '../domain/switches-proposal.js';
 import { DOCKET_ACTOR } from '../domain/release-migration.js';
@@ -21,7 +24,13 @@ import { clearStaging } from './backup.js';
 
 export async function startupHousekeeping(
   runtime: Pick<Runtime, 'config' | 'db' | 'services' | 'clock' | 'write'>,
-): Promise<{ staged: number; removed: string[]; switches: string[]; reconciliations: string[] }> {
+): Promise<{
+  staged: number;
+  removed: string[];
+  switches: string[];
+  reconciliations: string[];
+  orphanChildren: string[];
+}> {
   const staged = clearStaging(runtime.config.paths.docs);
   const removed = await runtime.services.projects.removeDeletedDocs(
     readContext(runtime.db, SYSTEM_ACTOR, runtime.clock()),
@@ -34,5 +43,9 @@ export async function startupHousekeeping(
     { actor: DOCKET_ACTOR, operation: 'reconciliation_upgrade', args: {}, idempotencyKey: null },
     (w) => reconcileExistingProjects(w, runtime.services),
   );
-  return { staged, removed, switches, reconciliations };
+  const { result: orphanChildren } = runtime.write.run(
+    { actor: DOCKET_ACTOR, operation: 'orphan_child_repair', args: {}, idempotencyKey: null },
+    (w) => repairOrphanedChildren(w),
+  );
+  return { staged, removed, switches, reconciliations, orphanChildren };
 }
