@@ -157,6 +157,65 @@ const runOf = (s: S, runId: string) =>
   };
 
 describe('a Docket restart (owner decision 41)', () => {
+  it('rebinds a claimed run with a private rotating credential after the old session is lost', async () => {
+    h = await startHarness();
+    const claimResult = await call(h.a, 'claim_lead', {
+      id: 'RCP-17',
+      agent_label: 'restart-worker',
+    });
+    const claimed = expectOk(claimResult);
+    const runId = claimed.structured.run_id as string;
+    const credential = (claimResult as { _meta?: Record<string, unknown> })._meta?.[
+      'docket/run_resume_token'
+    ];
+    expect(credential).toEqual(expect.any(String));
+    expect((credential as string).length).toBeGreaterThan(40);
+    expect(claimed.text).not.toContain(credential);
+    expect(JSON.stringify(claimed.structured)).not.toContain(credential);
+
+    const { app, runtime } = await restart(h);
+    const agent = await connectTo(app, runtime);
+    expectToolError(
+      await call(agent, 'recover_run_session', {
+        target_run_id: runId,
+        role: 'implementer',
+        agent_label: 'restart-worker',
+        resume_token: 'wrong-credential',
+      }),
+      'forbidden',
+    );
+    const rebindResult = await call(agent, 'recover_run_session', {
+      target_run_id: runId,
+      role: 'implementer',
+      agent_label: 'restart-worker',
+      resume_token: credential,
+    });
+    expectOk(rebindResult);
+    const rotated = (rebindResult as { _meta?: Record<string, unknown> })._meta?.[
+      'docket/run_resume_token'
+    ];
+    expect(rotated).toEqual(expect.any(String));
+    expect(rotated).not.toBe(credential);
+    expectOk(await call(agent, 'heartbeat', { run_id: runId }));
+    expectToolError(
+      await call(agent, 'recover_run_session', {
+        target_run_id: runId,
+        role: 'implementer',
+        agent_label: 'restart-worker',
+        resume_token: credential,
+      }),
+      'forbidden',
+    );
+    const read = expectOk(await call(agent, 'get_item', { id: 'RCP-17', view: 'full' }));
+    for (const privateValue of [credential, rotated]) {
+      expect(JSON.stringify(read)).not.toContain(privateValue);
+      expect(JSON.stringify(runtime.db.sqlite.prepare('SELECT * FROM events').all())).not.toContain(
+        privateValue,
+      );
+    }
+    await agent.close();
+  });
+
   it('an open run continues with the same run_id over a new MCP session', async () => {
     h = await startHarness();
     const { run_id } = (await step(
