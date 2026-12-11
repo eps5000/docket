@@ -62,6 +62,7 @@ export function censusHolds(
     requireParked = false,
     skipParked = false,
     skipOpenRuns = false,
+    skipLeases = false,
     skipAgentWrites = false,
   },
 ) {
@@ -103,7 +104,7 @@ export function censusHolds(
       }
     }
     const live = census.leases.filter((l) => Date.parse(l.expires_at) > now && l.run_id !== ownRun);
-    if (quiet && live.length)
+    if (quiet && !skipLeases && live.length)
       holds.push(`live part leases ${live.map((l) => `${l.part_key}@${l.item_id}`).join(', ')}`);
     const writes = census.writes.filter((w) => w.run_id !== ownRun);
     if (quiet && !skipAgentWrites && writes.length)

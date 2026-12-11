@@ -121,6 +121,7 @@ export async function readGates(sys, cfg, ctx = {}) {
       requireParked: ctx.requireParked,
       skipParked: ctx.skipParked,
       skipOpenRuns: ctx.skipOpenRuns,
+      skipLeases: ctx.skipLeases,
       skipAgentWrites: ctx.skipAgentWrites,
       now: sys.now(),
     }),

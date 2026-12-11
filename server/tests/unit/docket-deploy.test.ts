@@ -494,6 +494,14 @@ describe('stage: review candidate on the dev copy only', () => {
     const census = {
       ...baseCensus(),
       open: [{ item_id: 'GF-9', id: 'run_O', is_lead: 1, state: 'open' }],
+      leases: [
+        {
+          part_key: 'file:x',
+          item_id: 'GF-9',
+          run_id: 'run_O',
+          expires_at: '2026-11-30T04:00:00Z',
+        },
+      ],
       parked: [
         { item_id: 'GF-1', id: 'run_P1', is_lead: 1, version: 3 },
         { item_id: 'GF-1', id: 'run_child', is_lead: 0, version: 1 },
@@ -529,7 +537,7 @@ describe('stage: review candidate on the dev copy only', () => {
       ]),
     );
     expect(lines(h).find((l) => l.stage === 'gate:start')?.detail).toContain(
-      'parked runs, open runs and recent agent writes skipped because stage does not restart or write production',
+      'parked runs, open runs, part leases and recent agent writes skipped because stage does not restart or write production',
     );
     expect(last(h).result).toBe('staged');
     expect(h.census).toEqual(census);
