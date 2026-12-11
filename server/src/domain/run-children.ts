@@ -62,6 +62,15 @@ export function endChildrenForParent(
         { kind: 'run', id: child.id },
         { kind: 'run', id: parent.id },
       ],
+      // An owner's Undo restores the item status, never a run. Keep the
+      // child-end event eligible for that status-only Undo.
+      ...(w.actor.kind === 'owner'
+        ? {
+            inverse: [
+              { op: 'update' as const, table: 'items' as const, id: child.item_id, set: {} },
+            ],
+          }
+        : {}),
     });
   }
   return children.map((child) => child.id);
