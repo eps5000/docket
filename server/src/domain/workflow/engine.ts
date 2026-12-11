@@ -10,7 +10,8 @@ import {
 import type { Status } from '@docket/shared';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
-import { activeLead, BlockIndex, requireItem } from '../model.js';
+import { activeLead, BlockIndex, requireItem, type ItemRow } from '../model.js';
+import { declaredOwnerSteps } from '../owner-step-requirements.js';
 import { definitionFor } from './definition-for.js';
 import { computeFacts, type FactSet, type PrFactSource, type TicketFactSnapshot } from './facts.js';
 import { planningOwnerWaits } from './planning-approval.js';
@@ -192,6 +193,18 @@ export function evaluate(
     owner_waits,
     allow_release_reset: opts.allow_release_reset,
   });
+  if (item.type === 'Epic' && state.substatus === 'release_checks' && state.pending_steps?.length) {
+    const pendingKinds = new Set(state.pending_steps.map((step) => step.kind));
+    // Ordinary Epic reads already loaded the full item above. A page snapshot
+    // contains only selected columns, so that path needs the full row.
+    const ownerItem = opts.snapshot ? requireItem(db, itemId) : (item as ItemRow);
+    const ownerStep = declaredOwnerSteps(ownerItem).find(
+      (step) =>
+        (step.kind === 'release_review' || step.kind === 'owner_decision') &&
+        pendingKinds.has(step.target),
+    );
+    if (ownerStep) state.owner_step = ownerStep;
+  }
   state.token = tokenFor(
     itemId,
     definition.version,

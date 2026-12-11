@@ -99,7 +99,7 @@ export function ListLayout({
                       <span className="ltitle">{i.title}</span>
                     </div>
                     {i.epic_title && <div className="ptag">◆ {i.epic_title}</div>}
-                    <WorkflowLine state={i.workflow_state} />
+                    <WorkflowLine state={i.workflow_state} assigned={!!i.lead} />
                   </td>
                   <td>
                     <div className="row wrap">
