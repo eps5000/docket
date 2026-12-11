@@ -445,7 +445,6 @@ export function routeNeedsYou(
 
   for (const row of view.for_you_now) {
     const id = `ticket:${row.item_id}`;
-    if (row.kind === 'question' && row.older) continue;
     if (row.kind === 'packet') {
       if (!row.stale && row.to_verify > 0) {
         addOwner({
@@ -472,13 +471,7 @@ export function routeNeedsYou(
           row.submitted_at,
         );
       }
-    } else if (
-      row.run_id &&
-      !row.older &&
-      row.form &&
-      row.form.options.length > 0 &&
-      !row.settled_by
-    ) {
+    } else if (row.run_id && row.form && row.form.options.length > 0 && !row.settled_by) {
       const options = row.form.options.map((x) => x.label).join(' or ');
       const evidence = decisionEvidence(row.form.details);
       const reservedKind = highRiskKind(row, view, evidence, backup);
@@ -683,6 +676,18 @@ export function routeNeedsYou(
             ? `${target(row.item_id)}?tab=planning`
             : target(row.item_id),
         item_id: triageReady ? triageProblem!.item_id : recoveryReady ? null : row.item_id,
+      });
+    } else if (row.older && !row.settled_by) {
+      // Legacy questions can outlive their asking run and may have no form.
+      // The owner can still answer or dismiss them from Older questions.
+      addOwner({
+        id,
+        kind: 'question',
+        reason: `Open older owner question ${row.question_id}`,
+        action_text: `Answer or dismiss the open question on ${row.item_id}: ${row.text}`,
+        sources: [row.question_id],
+        target: target(row.item_id),
+        item_id: row.item_id,
       });
     } else {
       addHandled(

@@ -8,7 +8,7 @@ afterEach(async () => {
   h = undefined;
 });
 
-it('keeps every seeded open owner question in owner_actions, including an older release-phase epic', async () => {
+it('routes an older release-phase question and accounts for every seeded open owner question', async () => {
   h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'release' } });
   const sql = h.server.runtime.db.sqlite;
   const epic = (
@@ -79,6 +79,12 @@ it('keeps every seeded open owner question in owner_actions, including an older 
   const page = (await response.json()) as {
     for_you_now: { kind: string; question_id?: string; older?: boolean }[];
     owner_actions: { sources: string[] }[];
+    handled_by_others: {
+      kind: string;
+      item_id: string | null;
+      resolver: string;
+      next_step: string;
+    }[];
   };
   expect(page.for_you_now).toContainEqual(
     expect.objectContaining({ kind: 'question', question_id, older: true }),
@@ -87,11 +93,39 @@ it('keeps every seeded open owner question in owner_actions, including an older 
 
   const openQuestions = sql
     .prepare(
-      `SELECT q.id FROM questions q
+      `SELECT q.id, q.item_id FROM questions q
     JOIN items i ON i.id = q.item_id JOIN projects p ON p.key = i.project_key
     WHERE q.answered_at IS NULL AND q.withdrawn_at IS NULL AND p.deleted_at IS NULL`,
     )
-    .all() as { id: string }[];
+    .all() as { id: string; item_id: string }[];
   const actionSources = new Set(page.owner_actions.flatMap((row) => row.sources));
-  expect(openQuestions.map((q) => q.id).filter((id) => !actionSources.has(id))).toEqual([]);
+  expect(
+    openQuestions.filter(
+      (q) =>
+        !actionSources.has(q.id) &&
+        !page.handled_by_others.some(
+          (row) =>
+            row.item_id === q.item_id &&
+            ['question', 'resource_triage', 'backup_recovery'].includes(row.kind) &&
+            row.resolver &&
+            row.next_step,
+        ),
+    ),
+  ).toEqual([]);
+
+  const now = h.server.clock.now().toISOString();
+  sql.prepare('UPDATE questions SET answered_at = ? WHERE id = ?').run(now, question_id);
+  const answered = (await (
+    await h.server.request('/api/needs-you?scope=all')
+  ).json()) as typeof page;
+  expect(answered.owner_actions.some((row) => row.sources.includes(question_id))).toBe(false);
+  expect(answered.for_you_now.some((row) => row.question_id === question_id)).toBe(false);
+  sql
+    .prepare('UPDATE questions SET answered_at = NULL, withdrawn_at = ? WHERE id = ?')
+    .run(now, question_id);
+  const withdrawn = (await (
+    await h.server.request('/api/needs-you?scope=all')
+  ).json()) as typeof page;
+  expect(withdrawn.owner_actions.some((row) => row.sources.includes(question_id))).toBe(false);
+  expect(withdrawn.for_you_now.some((row) => row.question_id === question_id)).toBe(false);
 });
