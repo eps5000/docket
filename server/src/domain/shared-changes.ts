@@ -1640,6 +1640,9 @@ export function computedKnockOns(
   return evaluateKnockOns({
     declared,
     raisedCaps,
+    registeredBudgetParts: registered
+      .filter((target) => target.kind === 'budget')
+      .map((target) => target.key),
     registeredMigrationParts: migrations.map((target) => target.key),
     migrationTests,
     filesKnown,
