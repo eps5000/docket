@@ -372,18 +372,25 @@ export function cleanupResources(
   }));
 }
 
+const cleanupDetailCache = new WeakMap<Db, { text: string; value: CleanupDetail }>();
+
 export function cleanupDetail(db: Db): CleanupDetail {
   const row = db.sqlite
     .prepare("SELECT detail FROM sync_sources WHERE name = 'resource-cleanup'")
     .get() as { detail: string | null } | undefined;
+  const text = row?.detail ?? '';
+  const cached = cleanupDetailCache.get(db);
+  if (cached?.text === text) return cached.value;
+  let value: CleanupDetail = { rows: {}, register_rows: {} };
   try {
-    const value = JSON.parse(row?.detail ?? '') as CleanupDetail;
-    return value?.rows && typeof value.rows === 'object'
-      ? { rows: value.rows, register_rows: value.register_rows ?? {} }
-      : { rows: {}, register_rows: {} };
+    const parsed = JSON.parse(text) as CleanupDetail;
+    if (parsed?.rows && typeof parsed.rows === 'object')
+      value = { rows: parsed.rows, register_rows: parsed.register_rows ?? {} };
   } catch {
-    return { rows: {}, register_rows: {} };
+    // Missing or malformed helper detail is an empty observation.
   }
+  cleanupDetailCache.set(db, { text, value });
+  return value;
 }
 
 /** Sync results are bookkeeping only. A clean receipt needs the durable host release. */
