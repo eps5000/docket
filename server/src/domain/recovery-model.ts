@@ -69,6 +69,10 @@ export const sameSha = (a: string, b: string) => {
 /** Run states that hold the claim (or, for a child run, are still going). */
 const ACTIVE = new Set(['open', 'needs_input']);
 const isEnded = (state: string) => !ACTIVE.has(state) && state !== 'parked';
+const endCache = new WeakMap<
+  Db,
+  { changes: number; dataVersion: number; sets: Map<string, Map<string, string>> }
+>();
 
 /**
  * When each ended run ended: the event that ended it (`run.ended` or
@@ -81,6 +85,16 @@ export function endedAt(db: Db, runs: readonly RunRow[]): Map<string, string> {
   const out = new Map<string, string>();
   if (ended.length === 0) return out;
   const ids = new Set(ended.map((r) => r.id));
+  const changes = (db.sqlite.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
+  const dataVersion = db.sqlite.pragma('data_version', { simple: true }) as number;
+  let cache = endCache.get(db);
+  if (!cache || cache.changes !== changes || cache.dataVersion !== dataVersion) {
+    cache = { changes, dataVersion, sets: new Map() };
+    endCache.set(db, cache);
+  }
+  const key = [...ids].sort().join('\0');
+  const prior = cache.sets.get(key);
+  if (prior) return new Map(prior);
   const itemIds = new Set(ended.map((r) => r.item_id));
   const rows = db.sqlite
     .prepare(
@@ -97,7 +111,9 @@ export function endedAt(db: Db, runs: readonly RunRow[]): Map<string, string> {
   }[];
   for (const r of rows) out.set(r.run_id, r.at);
   for (const r of ended) if (!out.has(r.id)) out.set(r.id, r.updated_at);
-  return out;
+  if (cache.sets.size >= 8) cache.sets.delete(cache.sets.keys().next().value!);
+  cache.sets.set(key, out);
+  return new Map(out);
 }
 
 // ---- Resources ----

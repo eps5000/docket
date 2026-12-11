@@ -18,7 +18,9 @@ describe('DKT-393 run end query bounds', () => {
       const queries = () =>
         prepare.mock.calls.filter(([sql]) => String(sql).includes("'run.ended'")).length;
       expect(queries()).toBe(1);
-      d.sql.prepare('UPDATE runs SET updated_at = ? WHERE id = ?').run('2026-12-11T01:00:00.000Z', runId);
+      d.sql
+        .prepare('UPDATE runs SET updated_at = ? WHERE id = ?')
+        .run('2026-12-11T01:00:00.000Z', runId);
       endedAt(d.server.runtime.db, [run]);
       expect(queries()).toBe(2);
     } finally {
