@@ -529,7 +529,7 @@ describe('stage: review candidate on the dev copy only', () => {
       ]),
     );
     expect(lines(h).find((l) => l.stage === 'gate:start')?.detail).toContain(
-      'open runs and recent agent writes skipped because stage does not restart or write production',
+      'parked runs, open runs and recent agent writes skipped because stage does not restart or write production',
     );
     expect(last(h).result).toBe('staged');
     expect(h.census).toEqual(census);
