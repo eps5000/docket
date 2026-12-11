@@ -187,6 +187,54 @@ async function declare(id: string, complete = false, register = false) {
 }
 
 describe('DKT-310 computed readiness', () => {
+  it('shows K1 through K4 in one context and one readiness refusal', async () => {
+    const id = await create('Task');
+    const tool = 'tool:get_context';
+    const toolBudget = 'budget:tool-list';
+    expectOk(
+      await h.call('declare_shared_changes', {
+        id,
+        changes: [{ part: tool, change: 'change' }],
+        new_parts: [
+          { key: tool, paths: ['server/src/mcp/tools/read.ts'] },
+          { key: toolBudget, paths: ['server/tests/contract/token-budget.test.ts'] },
+        ],
+      }),
+    );
+    const context = expectOk(await h.call('get_context', { id, budget: 'large' })).structured
+      .context as {
+      shared: { knock_on_check: { missing: { trigger: string; required: string }[] } };
+    };
+    expect(context.shared.knock_on_check.missing).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ trigger: tool, required: toolBudget }),
+        expect.objectContaining({ trigger: toolBudget, required: DECISION }),
+      ]),
+    );
+    const lead = expectOk(await h.call('claim_lead', { id, agent_label: 'producer' })).structured
+      .run_id as string;
+    const verifier = expectOk(
+      await h.call('start_run', { id, parent_run_id: lead, agent_label: 'verifier' }, h.b),
+    ).structured.run_id as string;
+    const refused = expectToolError(
+      await h.call(
+        'add_note',
+        { id, text: 'Checking all knock-ons.', readiness: 'pass', run_id: verifier },
+        h.b,
+      ),
+      'validation',
+    );
+    expect(refused.details?.knock_on_tickets).toEqual([
+      expect.objectContaining({
+        check: expect.objectContaining({
+          missing: expect.arrayContaining([
+            expect.objectContaining({ trigger: toolBudget, required: DECISION }),
+          ]),
+        }),
+      }),
+    ]);
+  });
+
   it('reports a legacy migration group as unmapped without blocking verifier pass or Ready', async () => {
     insertProject(h.server.runtime.db, 'DKT');
     const id = await create('Task', undefined, 'DKT');

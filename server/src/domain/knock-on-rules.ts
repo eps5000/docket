@@ -5,7 +5,7 @@
  */
 import type { KnockOnResult } from '@docket/shared';
 
-export const KNOCK_ON_RULE_VERSION = 1;
+export const KNOCK_ON_RULE_VERSION = 2;
 export const KNOCK_ON_RULES = [
   {
     id: 'K1',
@@ -96,6 +96,8 @@ export interface KnockOnInput {
   declared: readonly string[];
   /** True only for budgets whose measured cap increased. */
   raisedCaps?: readonly string[];
+  /** Existing budget parts: a missing budget reached through K1 or K2 may need a cap change. */
+  registeredBudgetParts?: readonly string[];
   /** Registry's exact migration-to-fixture key mapping. */
   migrationTests?: Readonly<Record<string, string>>;
   /** DKT-309 supplies registered migration keys outside Docket's own path.
@@ -116,6 +118,7 @@ export interface KnockOnInput {
 export function evaluateKnockOns(input: KnockOnInput): KnockOnResult {
   const declared = new Set(input.declared);
   const raised = new Set(input.raisedCaps ?? []);
+  const registeredBudgets = new Set(input.registeredBudgetParts ?? []);
   const registeredMigrations = new Set(input.registeredMigrationParts ?? []);
   const queue = [...declared];
   const visited = new Set<string>();
@@ -144,6 +147,11 @@ export function evaluateKnockOns(input: KnockOnInput): KnockOnResult {
         declare: `declare_shared_changes: add ${required}`,
       });
     }
+    // A budget implied by another required part is not declared yet, but an
+    // existing cap may change when the shaper adds it. Traverse K4 now so the
+    // decision record is visible in the same refusal.
+    if (required.startsWith('budget:') && !satisfied(required) && registeredBudgets.has(required))
+      raised.add(required);
     queue.push(required);
   }
 

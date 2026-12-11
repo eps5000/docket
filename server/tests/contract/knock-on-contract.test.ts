@@ -107,7 +107,7 @@ describe('DKT-305 typed shared-part contract', () => {
 
 describe('fixed knock-on catalog', () => {
   it('is versioned, covers exactly K1-K6 and rejects a cycle', () => {
-    expect(KNOCK_ON_RULE_VERSION).toBe(1);
+    expect(KNOCK_ON_RULE_VERSION).toBe(2);
     expect(KNOCK_ON_RULES.map((rule) => rule.id)).toEqual(['K1', 'K2', 'K3', 'K4', 'K5', 'K6']);
     expect(() =>
       assertAcyclicKnockOnCatalog([
@@ -165,6 +165,28 @@ describe('fixed knock-on catalog', () => {
     );
     const held = evaluateKnockOns({ declared: ['budget:tool-list'] });
     expect(held.state).toBe('complete');
+  });
+
+  it('finds the K4 decision in the first pass when K1 and K2 imply an existing budget', () => {
+    const result = evaluateKnockOns({
+      declared: ['tool:get_context'],
+      registeredBudgetParts: ['budget:tool-list', 'budget:skill:docket-worker--shared-parts'],
+    });
+    expect(result.missing).toContainEqual(
+      expect.objectContaining({ trigger: 'tool:get_context', required: 'budget:tool-list' }),
+    );
+    expect(result.missing).toContainEqual(
+      expect.objectContaining({
+        trigger: 'budget:tool-list',
+        required: 'doc:global/docs/decisions/README.md#decision-records',
+      }),
+    );
+    expect(result.missing).toContainEqual(
+      expect.objectContaining({
+        trigger: 'agent_file:global/skill:docket-worker--shared-parts',
+        required: 'budget:skill:docket-worker--shared-parts',
+      }),
+    );
   });
 
   it('K5 requires a registered migration fixture; unknown mapping is explicit', () => {
