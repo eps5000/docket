@@ -490,6 +490,36 @@ describe('deploy: the happy path', () => {
 });
 
 describe('stage: review candidate on the dev copy only', () => {
+  it('stages despite an orphaned parked child and an open production run', async () => {
+    const census = {
+      ...baseCensus(),
+      open: [{ item_id: 'GF-9', id: 'run_O', is_lead: 1, state: 'open' }],
+      leases: [
+        {
+          part_key: 'file:x',
+          item_id: 'GF-9',
+          run_id: 'run_O',
+          expires_at: '2026-11-30T04:00:00Z',
+        },
+      ],
+      parked: [
+        { item_id: 'GF-1', id: 'run_P1', is_lead: 1, version: 3 },
+        { item_id: 'GF-1', id: 'run_child', is_lead: 0, version: 1 },
+      ],
+    };
+    const { code, h } = await deploy({ census }, { stageOnly: true });
+    expect(code).toBe(0);
+    expect(lines(h).filter((line) => line.stage.startsWith('gate:'))).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ stage: 'gate:start', result: 'pass' }),
+        expect.objectContaining({ stage: 'gate:dev', result: 'pass' }),
+      ]),
+    );
+    expect(last(h).result).toBe('staged');
+    expect(swapped(h)).toBe(false);
+    expect(h.live).toBe(`ghcr.io/eps5000/docket@${OLD_DIGEST}`);
+  });
+
   it('stages with open runs and recent agent writes while retaining the other gates', async () => {
     const census = {
       ...baseCensus(),
@@ -507,7 +537,7 @@ describe('stage: review candidate on the dev copy only', () => {
       ]),
     );
     expect(lines(h).find((l) => l.stage === 'gate:start')?.detail).toContain(
-      'open runs and recent agent writes skipped because stage does not restart or write production',
+      'parked runs, open runs, part leases and recent agent writes skipped because stage does not restart or write production',
     );
     expect(last(h).result).toBe('staged');
     expect(h.census).toEqual(census);
