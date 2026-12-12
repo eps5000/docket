@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startHarness, type ContractHarness } from './harness.js';
 import { ORIGIN } from '../integration/harness.js';
 
@@ -122,5 +122,42 @@ describe('DKT-431 advisor memory and fresh seed', () => {
     expect(seed.data.messages).toHaveLength(30);
     expect(seed.data.messages.at(-1)!.body).toBe('message 34');
     expect((await request('GET', '/agent/chats/ch_a_RCP/seed')).status).toBe(403);
+  });
+
+  it('caps marks to recent entries and batches status lookups for a long memory page', async () => {
+    h = await startHarness({ env: { DOCKET_HOST_RECEIPT_KEY: HOST } });
+    const db = h.server.runtime.db.sqlite;
+    const content = Array.from(
+      { length: 250 },
+      (_, i) => `- RCP-1 note ${i} (owner note, 2026-01-01)`,
+    ).join('\n');
+    expect(
+      (await request('PUT', '/api/projects/RCP/documents/advisor-memory.md', {
+        content_md: `${content}\n`,
+        expected_version: 0,
+        idempotency_key: 'long-memory',
+      })).status,
+    ).toBe(200);
+    db.prepare("UPDATE items SET status = 'done' WHERE id = 'RCP-1'").run();
+    db.prepare(
+      "INSERT INTO events (at, actor_kind, project_key, item_id, type, summary, data, mutation_id) VALUES ('2026-02-01T00:00:00.000Z', 'owner', 'RCP', 'RCP-1', 'item.status_changed', 'status change', ?, 'mut_dkt431_many')",
+    ).run(JSON.stringify({ status: { old: 'planning', new: 'done' } }));
+    expect((await request('POST', '/api/chats/ch_a_RCP/messages', {
+      body: 'start', expected_version: 0, idempotency_key: 'long-memory-chat',
+    })).status).toBe(200);
+    const prepare = vi.spyOn(db, 'prepare');
+    try {
+      const seed = await request('GET', '/agent/chats/ch_a_RCP/seed', undefined, true);
+      expect(seed.status).toBe(200);
+      expect(seed.data.memory_marks).toHaveLength(200);
+      expect(seed.data.memory_marks[0]?.entry).toContain('note 50');
+      expect(seed.data.memory_marks.at(-1)?.entry).toContain('note 249');
+      const statusQueries = prepare.mock.calls.filter(([sql]) =>
+        String(sql).includes("type = 'item.status_changed'"),
+      );
+      expect(statusQueries).toHaveLength(1);
+    } finally {
+      prepare.mockRestore();
+    }
   });
 });

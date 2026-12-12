@@ -12,6 +12,11 @@ test('project Advisor persists across pages, saves dated memory, and opens a lin
   await page.getByRole('button', { name: /Advisor/ }).click();
   const panel = page.getByRole('complementary', { name: /Advisor · RCP/ });
   await expect(panel).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Close' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Advisor' })).toBeFocused();
+  await page.getByRole('button', { name: 'Advisor' }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1441);
   await expect(panel.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
   await panel.getByRole('tab', { name: 'Memory' }).click();
@@ -62,4 +67,20 @@ test('project Advisor persists across pages, saves dated memory, and opens a lin
   await expect(panel).toBeVisible();
   await expect(panel.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.locator('[data-message-id="cm_source"]')).toHaveClass(/highlight/);
+  await panel.getByRole('tab', { name: 'Memory' }).click();
+  await expect(panel.getByRole('tab', { name: 'Memory' })).toHaveAttribute('aria-selected', 'true');
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await page.route('**/api/chats/ch_a_RCP/status', async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.unread_count = 1;
+    await route.fulfill({ response, json: data });
+  });
+  await page.evaluate(() => sessionStorage.setItem('docket.scope', 'all'));
+  await page.goto('/projects/RCP/decisions');
+  const advisor = page.getByRole('button', { name: 'Advisor (new reply)' });
+  await expect(advisor).toBeVisible();
+  await expect(advisor.locator('.sr')).toHaveText('(new reply)');
+  await advisor.click();
+  await expect(panel).toBeVisible();
 });
