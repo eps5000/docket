@@ -235,6 +235,7 @@ jobs:
     env:
       DOCKET_SEED: sample
       DOCKET_SEED_STRESS: '1'
+      DOCKET_E2E_HOST_CAPABILITY: docket-e2e-host-capability-only-435
     steps:
       - uses: actions/checkout@v5
         with:
