@@ -1,6 +1,6 @@
 /** Turn execution state shared by the host adapter and owner chat routes. */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { ToolError } from '@docket/shared';
+import { ToolError, type ChatHostClaimResume } from '@docket/shared';
 import type { ReadContext } from './contracts.js';
 import { registerChatSession, unregisterChatSession, type WriteContext } from './write.js';
 import { newId } from './ids.js';
@@ -336,9 +336,9 @@ export const chatTurnsService = {
   wait(r: ReadContext) {
     const row = r.db.sqlite
       .prepare(
-        "SELECT t.*, c.project_key, c.scope, c.item_id, c.role, c.agent_session_id, c.session_agent, COALESCE(t.agent,s.agent) AS chosen_agent, COALESCE(t.model,s.model) AS chosen_model FROM chat_turns t JOIN chats c ON c.id = t.chat_id LEFT JOIN chat_settings s ON s.project_key = c.project_key WHERE t.state = 'queued' AND COALESCE(t.agent,s.agent) IS NOT NULL AND NOT EXISTS (SELECT 1 FROM chat_turns running WHERE running.chat_id = t.chat_id AND running.state = 'running') ORDER BY t.rowid LIMIT 1",
+        "SELECT t.*, c.project_key, c.scope, c.item_id, c.role, c.agent_session_id, c.session_agent, COALESCE(t.agent,s.agent) AS chosen_agent, COALESCE(t.model,s.model) AS chosen_model FROM chat_turns t JOIN chats c ON c.id = t.chat_id LEFT JOIN chat_settings s ON s.project_key = c.project_key WHERE (t.state = 'queued' OR (t.state = 'waiting' AND t.reset_at <= ?)) AND COALESCE(t.agent,s.agent) IS NOT NULL AND NOT EXISTS (SELECT 1 FROM chat_turns running WHERE running.chat_id = t.chat_id AND running.state = 'running') ORDER BY t.rowid LIMIT 1",
       )
-      .get() as
+      .get(r.now) as
       | (TurnRow & {
           project_key: string;
           scope: string;
@@ -371,7 +371,11 @@ export const chatTurnsService = {
   claim(w: WriteContext, id: string) {
     const old = turn(w, id);
     const parent = chat(w, old.chat_id);
-    if (old.state !== 'queued') throw new ToolError('conflict', 'This turn is no longer queued.');
+    if (
+      old.state !== 'queued' &&
+      !(old.state === 'waiting' && old.reset_at && old.reset_at <= w.now)
+    )
+      throw new ToolError('conflict', 'This turn is not queued or ready after its usage reset.');
     const other = w.db.sqlite
       .prepare("SELECT 1 FROM chat_turns WHERE chat_id = ? AND state = 'running'")
       .get(old.chat_id);
@@ -392,10 +396,15 @@ export const chatTurnsService = {
       started_at: w.now,
       lease_until: lease(w.now),
       lease_token_hash: createHash('sha256').update(leaseToken).digest('hex'),
+      wait_reason: null,
+      reset_at: null,
+      outcome: null,
+      ended_at: null,
     });
     w.update('chats', old.chat_id, { status: 'running' });
     const after = turn(w, id);
     event(w, parent, old, after, 'Chat turn claimed by host');
+    const resume: ChatHostClaimResume = { output_sequence: after.output_sequence };
     return {
       id,
       chat_id: old.chat_id,
@@ -410,6 +419,7 @@ export const chatTurnsService = {
       session_agent: parent.session_agent,
       lease_until: after.lease_until,
       lease_token: leaseToken,
+      ...resume,
       access: settings.access === 'full' ? 'full' : 'read',
     };
   },
@@ -423,7 +433,6 @@ export const chatTurnsService = {
     const parent = chat(w, old.chat_id);
     if (
       old.mcp_session_id === input.mcp_session_id &&
-      old.agent === input.agent &&
       parent.agent_session_id === input.agent_session_id &&
       parent.session_agent === input.agent
     ) {
@@ -432,7 +441,6 @@ export const chatTurnsService = {
     }
     w.update('chat_turns', id, {
       mcp_session_id: input.mcp_session_id,
-      agent: input.agent,
       lease_until: lease(w.now),
     });
     w.update('chats', parent.id, {
@@ -531,7 +539,6 @@ export const chatTurnsService = {
       outcome: input.outcome,
       wait_reason: reason,
       reset_at: input.reset_at ?? null,
-      agent: input.agent ?? old.agent,
       usage_json: input.usage == null ? null : JSON.stringify(input.usage),
       cost_usd: input.cost_usd ?? null,
       ended_at: w.now,
