@@ -326,7 +326,7 @@ test.describe('Decisions on a label and in Settings', () => {
     const link = page.getByRole('link', { name: 'From your chat message' }).first();
     await expect(link).toHaveAttribute(
       'href',
-      '/projects/RCP/decisions?advisor=chat&message=cm_owner',
+      '/projects/RCP/decisions?advisor=open&message=cm_owner',
     );
     await expectAxeClean(page, 'project Decisions chat provenance', {
       include: 'section[data-section="decisions"]',

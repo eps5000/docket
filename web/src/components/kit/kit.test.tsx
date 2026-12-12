@@ -499,7 +499,7 @@ describe('state → appearance', () => {
     } as OwnerDecisionRead;
     const { container } = render(<DecisionRow record={record} canAct={false} />);
     expect(screen.getByRole('link', { name: 'From your chat message' }).getAttribute('href')).toBe(
-      '/projects/RCP/decisions?advisor=chat&message=cm_owner',
+      '/projects/RCP/decisions?advisor=open&message=cm_owner',
     );
     expect(container.querySelector('.auth')?.textContent).toContain('Agent');
     expect(container.querySelector('.auth')?.textContent).not.toContain('Owner');

@@ -203,6 +203,57 @@ describe('DKT-429 chat record tagging and provenance', () => {
     );
   });
 
+  it('links each decision card to the page that shows its scope', () => {
+    runningChat();
+    const agent = d.agent('codex');
+    const epic = d.write(agent, (w, s) =>
+      s.items.create(w, {
+        project: 'TST',
+        type: 'Epic',
+        title: 'Scoped epic',
+        priority: 2,
+        status: 'planning',
+      }),
+    );
+    const item = d.write(agent, (w, s) =>
+      s.items.create(w, {
+        project: 'TST',
+        type: 'Implementation',
+        title: 'Scoped item',
+        priority: 2,
+        status: 'planning',
+        epic_id: epic.id,
+      }),
+    );
+    d.sql
+      .prepare(
+        "INSERT INTO labels (id, project_key, name, created_at, updated_at) VALUES ('lbl_chat_scope', 'TST', 'chat-ui', ?, ?)",
+      )
+      .run('2026-12-12T00:00:00.000Z', '2026-12-12T00:00:00.000Z');
+    const publish = (
+      title: string,
+      scope: { kind: 'project' | 'epic' | 'item' | 'label'; id?: string },
+    ) =>
+      d.write(agent, (w, s) =>
+        s.decisions.publish(w, {
+          project: 'TST',
+          scope,
+          title,
+          decision: 'Use this scope.',
+        }),
+      );
+    const project = publish('Project choice', { kind: 'project' });
+    const epicDecision = publish('Epic choice', { kind: 'epic', id: epic.id });
+    const itemDecision = publish('Item choice', { kind: 'item', id: item.id });
+    const labelDecision = publish('Label choice', { kind: 'label', id: 'chat-ui' });
+    const cards = d.services.chats.advisor(d.read(OWNER_ACTOR), 'TST').cards;
+    const href = (id: string) => cards.find((card) => card.record_id === id)?.href;
+    expect(href(project.id)).toBe(`/projects/TST/decisions?decision=${project.id}`);
+    expect(href(epicDecision.id)).toBe(`/items/${epic.id}?tab=details`);
+    expect(href(itemDecision.id)).toBe(`/items/${item.id}?tab=details`);
+    expect(href(labelDecision.id)).toBe('/labels/TST/chat-ui');
+  });
+
   it('shows cards for a running event-triggered turn before its first output', () => {
     const source = runningChat();
     d.sql.prepare('UPDATE chat_messages SET turn_id = NULL WHERE id = ?').run(source.message);
