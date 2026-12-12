@@ -76,24 +76,29 @@ async function handledStall(epic: string) {
   );
 }
 
-function statusTransition(id: string, oldStatus: string, newStatus: string) {
-  forceStatus(d, id, newStatus);
+function transitionEvent(id: string, type: string, data: Record<string, unknown> = {}) {
   const item = d.sql.prepare('SELECT project_key FROM items WHERE id = ?').get(id) as {
     project_key: string;
   };
   d.sql
     .prepare(
       `INSERT INTO events (at,actor_kind,project_key,item_id,type,summary,data,mutation_id)
-       VALUES (?,'system',?,?,'item.status_changed',?,?,?)`,
+       VALUES (?,'system',?,?,?,?,?,?)`,
     )
     .run(
       d.clock.now().toISOString(),
       item.project_key,
       id,
-      `${id} moved to ${newStatus}`,
-      JSON.stringify({ status: { old: oldStatus, new: newStatus } }),
-      `fixture-status-${id}-${d.clock.now().getTime()}`,
+      type,
+      `${type} on ${id}`,
+      JSON.stringify(data),
+      `fixture-${type}-${id}-${d.clock.now().getTime()}`,
     );
+}
+
+function statusTransition(id: string, oldStatus: string, newStatus: string) {
+  forceStatus(d, id, newStatus);
+  transitionEvent(id, 'item.status_changed', { status: { old: oldStatus, new: newStatus } });
 }
 
 describe('DKT-406 stalled chains', () => {
@@ -130,6 +135,7 @@ describe('DKT-406 stalled chains', () => {
     d.sql
       .prepare("UPDATE runs SET state = 'finished', updated_at = ? WHERE item_id = 'RCP-14'")
       .run(d.clock.now().toISOString());
+    transitionEvent('RCP-14', 'run.ended');
     expect(await handledStall(first)).toMatchObject({ resolver: 'producer', escalated: false });
     const now = d.clock.now().toISOString();
     d.sql
