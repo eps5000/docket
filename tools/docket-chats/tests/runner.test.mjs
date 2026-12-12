@@ -510,6 +510,7 @@ test('recorded Claude and Codex ACP quota errors wait with a reset; unknown erro
   for (const [fixtureName, expected] of [
     ['claude', 'usage_limit'],
     ['codex', 'usage_limit'],
+    ['codex-unknown-reset', 'failed'],
     ['unknown', 'failed'],
   ]) {
     await t.test(fixtureName, async (sub) => {
