@@ -92,7 +92,7 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'e0d395f93c6d8f974c78c4673e9fc8d24cc546c2d05c6efb177bb4d02a7e6326',
+    digest: 'f75d284d08091d5885a24bf49776be1323eba2d04ba2ddf2b192a1904d9144f0',
     compatible_reason:
       'DKT-401 adds an optional computed epic roll-up to epic item detail and a No epic read route. Existing requests and ticket fields retain their meaning; older clients ignore the optional field.',
   },
