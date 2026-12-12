@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HOST_DISPATCH_ROUTES } from '@docket/shared';
 import { insertItem, insertProject } from '../helpers.js';
-import { createTestServer, PROTECTED_MODE, type TestServer } from '../integration/harness.js';
+import { createTestServer, ORIGIN, PROTECTED_MODE, type TestServer } from '../integration/harness.js';
 
 const capability = 'host_test_capability_1234567890123456';
 type Reply = {
@@ -347,5 +347,92 @@ describe('DKT-443 host dispatch API', () => {
       headers: { authorization: `Bearer ${server.runtime.secrets.agentToken()}` },
     });
     expect(bearer.status).toBe(403);
+    const browser = await server.request('/api/projects/RCP/chat-settings', {
+      headers: { origin: ORIGIN },
+    });
+    const owner = await server.request('/agent/dispatches/wait', {
+      headers: { origin: ORIGIN, cookie: browser.headers.get('set-cookie') ?? '' },
+    });
+    expect(owner.status).toBe(403);
+  });
+
+  it('renews an expired lease by token heartbeat or exact claim replay without admitting another runner', async () => {
+    const first = await call('POST', '/agent/dispatches/dp_test/claim', {
+      runner_id: 'primary', idempotency_key: 'recover-claim',
+    });
+    const token = first.data.lease_token as string;
+    server.clock.advance(11 * 60_000);
+    expect((await call('POST', '/agent/dispatches/dp_test/claim', {
+      runner_id: 'other', idempotency_key: 'other-claim',
+    })).status).toBe(409);
+    const beat = await call('POST', '/agent/workers/heartbeat', {
+      runner_id: 'primary', machines: [], workers: [{
+        dispatch_id: 'dp_test', lease_token: token, process_state: 'alive', turn_state: 'idle',
+      }],
+    });
+    expect(beat.status).toBe(200);
+    expect(beat.data.workers).toMatchObject([{ dispatch_id: 'dp_test', accepted: true }]);
+    server.clock.advance(11 * 60_000);
+    const replay = await call('POST', '/agent/dispatches/dp_test/claim', {
+      runner_id: 'primary', idempotency_key: 'recover-claim',
+    });
+    expect(replay.status).toBe(200);
+    expect(replay.data.lease_token).toBe(token);
+    expect((await call('POST', '/agent/dispatches/dp_test/state', { state: 'working' }, token)).status).toBe(200);
+  });
+
+  it('accepts valid heartbeat observations when another machine or worker is stale', async () => {
+    const token = await claim();
+    insertItem(server.runtime.db, { id: 'RCP-2', status: 'ready' });
+    server.runtime.db.sqlite.prepare(
+      "INSERT INTO dispatches (id,project_key,item_id,role,state,reason,requested_by,created_at,ended_at) VALUES ('dp_ended','RCP','RCP-2','implementer','ended','Done','docket',?,?)",
+    ).run(server.clock.now().toISOString(), server.clock.now().toISOString());
+    const beat = await call('POST', '/agent/workers/heartbeat', {
+      runner_id: 'primary',
+      machines: [
+        { id: 'wm_missing', state: 'ready', facts: {} },
+        { id: 'wm_test', state: 'ready', facts: { load: 0.1 } },
+      ],
+      workers: [
+        { dispatch_id: 'dp_ended', lease_token: token, process_state: 'exited', turn_state: 'idle' },
+        { dispatch_id: 'dp_test', lease_token: token, process_state: 'alive', turn_state: 'running' },
+      ],
+    });
+    expect(beat.status).toBe(200);
+    expect(beat.data.machines).toMatchObject([
+      { id: 'wm_missing', accepted: false }, { id: 'wm_test', accepted: true },
+    ]);
+    expect(beat.data.workers).toMatchObject([
+      { dispatch_id: 'dp_ended', accepted: false }, { dispatch_id: 'dp_test', accepted: true },
+    ]);
+    expect(server.runtime.db.sqlite.prepare("SELECT state FROM worker_machines WHERE id='wm_test'").get()).toEqual({ state: 'ready' });
+  });
+
+  it('keeps worker updates quiet for unfiltered waits while explicit waits and stream events still see them', async () => {
+    const cursor = (server.runtime.db.sqlite.prepare('SELECT max(seq) AS seq FROM events').get() as {seq: number}).seq;
+    const token = await claim();
+    expect((await call('POST', '/agent/dispatches/dp_test/output', { sequence: 1, text: 'progress' }, token)).status).toBe(200);
+    await expect(server.runtime.changes.wait({ cursor, item_id: 'RCP-1', timeoutMs: 0 })).resolves.toMatchObject({ status: 'timeout' });
+    await expect(server.runtime.changes.wait({ cursor, item_id: 'RCP-1', types: ['worker.updated'], timeoutMs: 0 })).resolves.toMatchObject({ status: 'changed' });
+    expect(server.runtime.db.sqlite.prepare("SELECT count(*) AS n FROM events WHERE type='worker.updated' AND item_id='RCP-1'").get()).toEqual({n: 2});
+  });
+
+  it('stores an end outcome even when no session was opened', async () => {
+    const token = await claim();
+    const ended = await call('POST', '/agent/dispatches/dp_test/end', { outcome: 'failed', reason: 'Launch failed' }, token);
+    expect(ended.status).toBe(200);
+    expect(ended.data.dispatch).toMatchObject({ end_outcome: 'failed' });
+    expect(server.runtime.db.sqlite.prepare("SELECT end_outcome FROM dispatches WHERE id='dp_test'").get()).toEqual({ end_outcome: 'failed' });
+  });
+
+  it('records a failed box creation for the dispatch-owned name', async () => {
+    server.runtime.db.sqlite.prepare("UPDATE worker_machines SET kind='box', config_json=? WHERE id='wm_test'").run(JSON.stringify({provider:'fake'}));
+    const token = await claim();
+    const failed = await call('POST', '/agent/boxes/events', {
+      dispatch_id: 'dp_test', lease_token: token, event: 'failed', box_name: 'docket-dp_test', provider: 'fake',
+    });
+    expect(failed.status).toBe(200);
+    expect(failed.data.cleanup_state).toBe('pending');
+    expect(server.runtime.db.sqlite.prepare("SELECT box_name,box_state FROM dispatches WHERE id='dp_test'").get()).toEqual({box_name:'docket-dp_test',box_state:'failed'});
   });
 });
