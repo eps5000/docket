@@ -1,0 +1,11 @@
+{
+  "code": -32003,
+  "message": "Quota exceeded",
+  "data": {
+    "poolId": "claude",
+    "meterId": "five_hour",
+    "resetsAt": "2030-01-01T01:00:00.000Z",
+    "errorKind": "rate_limit",
+    "rateLimit": { "status": "rejected", "rateLimitType": "five_hour", "resetsAt": 1893459600 }
+  }
+}

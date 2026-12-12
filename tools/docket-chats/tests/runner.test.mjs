@@ -18,6 +18,7 @@ async function harness(
   access = 'full',
   permissions = [],
   secondAccess = access,
+  fallbackOptions = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'docket-chats-test-'));
   const events = join(root, 'agent-events.jsonl');
@@ -29,7 +30,7 @@ async function harness(
       project_key: 'DKT',
       scope: 'advisor',
       access,
-      agent: 'fixture',
+      agent: fallbackOptions.primary || 'fixture',
       model: 'test',
       trigger: { text: 'private owner message' },
     },
@@ -39,11 +40,11 @@ async function harness(
       project_key: 'DKT',
       scope: 'advisor',
       access: secondAccess,
-      agent: 'fixture',
+      agent: fallbackOptions.primary || 'fixture',
       model: 'test',
       trigger: { text: 'second message' },
       agent_session_id: 'fake-session',
-      session_agent: 'fixture',
+      session_agent: fallbackOptions.primary || 'fixture',
     },
   ];
   const claimedAccess = new Map();
@@ -53,6 +54,8 @@ async function harness(
   const claimKeys = [];
   let rejectOutputOnce = false;
   const outputSeen = new Map();
+  const outputSequence = new Map();
+  let waiting = null;
   const server = createServer(async (req, res) => {
     assert.equal(req.headers['x-docket-host-capability'], 'fake-host-capability');
     const path = req.url;
@@ -64,7 +67,13 @@ async function harness(
       res.end(JSON.stringify(value));
     };
     if (path === '/agent/chats/turns/wait') {
-      const turn = turns.shift() || null;
+      const turn =
+        waiting && clock.now() >= Date.parse(waiting.reset_at)
+          ? waiting.turn
+          : waiting
+            ? null
+            : turns.shift() || null;
+      if (turn && waiting) waiting = null;
       if (turn) claimedAccess.set(turn.id, turn.access);
       return reply(200, { turn });
     }
@@ -81,6 +90,7 @@ async function harness(
       return reply(200, {
         ...body,
         access,
+        output_sequence: outputSequence.get(turnId) || 0,
         lease_token: 'a'.repeat(64),
         lease_until: Date.now() + 60_000,
       });
@@ -95,6 +105,7 @@ async function harness(
       if (!outputSeen.has(key)) {
         posts.push({ path, body, at: clock.now() });
         outputSeen.set(key, body);
+        outputSequence.set(/\/turns\/(ct_[^/]+)\/output$/.exec(path)?.[1], body.sequence);
       } else assert.deepEqual(body, outputSeen.get(key));
       if (failOutputOnce) {
         failOutputOnce = false;
@@ -106,7 +117,22 @@ async function harness(
       assert.equal(req.headers['x-docket-turn-lease'], 'a'.repeat(64));
       assert.ok(body.idempotency_key);
       posts.push({ path, body, at: clock.now() });
-      return reply(200, { state: body.outcome });
+      if (body.outcome === 'usage_limit') {
+        waiting = {
+          turn: {
+            ...fallbackOptions.waitingTurn,
+            id: 'ct_1',
+            chat_id: 'chat_1',
+            project_key: 'DKT',
+            scope: 'advisor',
+            access,
+            agent: fallbackOptions.primary || 'fixture',
+            trigger: { text: 'private owner message' },
+          },
+          reset_at: body.reset_at,
+        };
+      }
+      return reply(200, { state: body.outcome === 'usage_limit' ? 'waiting' : body.outcome });
     }
     if (path.endsWith('/session')) {
       assert.equal(req.headers['x-docket-turn-lease'], 'a'.repeat(64));
@@ -115,8 +141,16 @@ async function harness(
     }
     if (path.endsWith('/seed')) {
       posts.push({ seed: path });
+      if (fallbackOptions.seed) return reply(200, fallbackOptions.seed);
       return reply(404, { code: 'not_found' });
     }
+    if (path === '/agent/chats/projects/DKT/settings')
+      return reply(200, {
+        settings: {
+          agent: fallbackOptions.primary || 'fixture',
+          fallback: fallbackOptions.fallback || [],
+        },
+      });
     if (path === '/agent/chats/runner-heartbeat') return reply(200, { ok: true });
     return reply(404, { code: 'not_found' });
   });
@@ -137,23 +171,40 @@ async function harness(
     chatsFolder: root,
     home: root,
     repository: resolve('.'),
-    agents: [
-      {
-        name: 'fixture',
-        command: process.execPath,
-        args: [fixture],
-        env: {
-          FAKE_AGENT_EVENTS: events,
-          FAKE_ACP_MODE: mode,
-          ...(gate && { FAKE_ACP_GATE: gate }),
-          ...(permissions.length && {
-            FAKE_ACP_PERMISSIONS: JSON.stringify(
-              permissions.map((kind) => ({ kind, path: join(root, 'file.txt') })),
-            ),
-          }),
-        },
-      },
-    ],
+    agents: fallbackOptions.agentModes
+      ? Object.entries(fallbackOptions.agentModes).map(([name, choice]) => ({
+          name,
+          command: process.execPath,
+          args: [fixture],
+          env: {
+            FAKE_AGENT_EVENTS: events,
+            FAKE_AGENT_NAME: name,
+            FAKE_ACP_MODE: choice.mode,
+            ...(choice.fixture && {
+              FAKE_ACP_LIMIT_FIXTURE: resolve(
+                `tools/docket-chats/tests/fixtures/limits/${choice.fixture}.json`,
+              ),
+            }),
+            ...(choice.once && { FAKE_ACP_LIMIT_ONCE_FILE: join(root, `${name}-limited`) }),
+          },
+        }))
+      : [
+          {
+            name: 'fixture',
+            command: process.execPath,
+            args: [fixture],
+            env: {
+              FAKE_AGENT_EVENTS: events,
+              FAKE_ACP_MODE: mode,
+              ...(gate && { FAKE_ACP_GATE: gate }),
+              ...(permissions.length && {
+                FAKE_ACP_PERMISSIONS: JSON.stringify(
+                  permissions.map((kind) => ({ kind, path: join(root, 'file.txt') })),
+                ),
+              }),
+            },
+          },
+        ],
     bridge: {
       async open() {
         return {
@@ -225,6 +276,32 @@ test('runner applies full and read ACP permission policies and read-only mode', 
       );
     });
   }
+});
+
+test('epic turns tell the ACP agent the epic, phase role and bridge run claim', async (t) => {
+  const h = await harness(t);
+  h.turns[0].scope = 'epic';
+  h.turns[0].item_id = 'DKT-307';
+  h.turns[0].role = 'planner';
+  h.turns[0].trigger = [{ type: 'planning_request' }];
+  h.turns[1].scope = 'epic';
+  h.turns[1].item_id = 'DKT-307';
+  h.turns[1].role = 'producer';
+  await h.runner.runOnce();
+  await h.runner.runOnce();
+  const prompts = (await readFile(h.events, 'utf8'))
+    .trim()
+    .split('\n')
+    .map(JSON.parse)
+    .filter((event) => event.event === 'prompt')
+    .map((event) => JSON.stringify(event.prompt));
+  assert.match(prompts[0], /DKT-307/);
+  assert.match(prompts[0], /planner/);
+  assert.match(prompts[0], /claim_lead/);
+  assert.match(prompts[0], /start_run/);
+  assert.match(prompts[1], /DKT-307/);
+  assert.match(prompts[1], /producer/);
+  assert.match(prompts[1], /claim_lead/);
 });
 
 test('missing access fails closed to read policy and ACP read-only mode', async (t) => {
@@ -453,6 +530,161 @@ test('agent command arguments reject credential flags with separate or inline va
       home: '.',
     }),
   );
+});
+
+test('recorded Claude and Codex ACP quota errors wait with a reset; unknown errors offer manual switch', async (t) => {
+  for (const [fixtureName, expected] of [
+    ['claude', 'usage_limit'],
+    ['codex', 'usage_limit'],
+    ['codex-unknown-reset', 'failed'],
+    ['unknown', 'failed'],
+  ]) {
+    await t.test(fixtureName, async (sub) => {
+      const h = await harness(sub, 'ok', null, 'full', [], 'full', {
+        primary: 'A',
+        agentModes: { A: { mode: 'limit', fixture: fixtureName } },
+      });
+      h.clock.time = Date.parse('2030-01-01T00:00:00.000Z');
+      await h.runner.runOnce();
+      const finish = h.posts.find((p) => p.path?.endsWith('/finish'))?.body;
+      assert.equal(finish?.outcome, expected);
+      if (expected === 'usage_limit') {
+        assert.equal(finish.agent, 'A');
+        assert.equal(
+          finish.reset_at,
+          fixtureName === 'claude' ? '2030-01-01T01:00:00.000Z' : '2030-01-01T02:00:00.000Z',
+        );
+      } else {
+        assert.match(
+          h.posts
+            .filter((p) => p.path?.endsWith('/output'))
+            .map((p) => p.body.text)
+            .join(''),
+          /manual switch/i,
+        );
+      }
+      assert.ok(!h.posts.some((p) => p.log?.includes('private owner message')));
+    });
+  }
+});
+
+test('resolved ACP error stop reason fails and offers a manual switch', async (t) => {
+  const h = await harness(t, 'stop-error');
+  await h.runner.runOnce();
+  assert.equal(h.posts.find((p) => p.path?.endsWith('/finish'))?.body.outcome, 'failed');
+  assert.match(
+    h.posts
+      .filter((p) => p.path?.endsWith('/output'))
+      .map((p) => p.body.text)
+      .join(''),
+    /manual switch/i,
+  );
+});
+
+test('A limit switches to B in a fresh Docket seeded session; primary A returns after reset', async (t) => {
+  const h = await harness(t, 'ok', null, 'full', [], 'full', {
+    primary: 'A',
+    fallback: ['B'],
+    seed: { brief_md: 'Docket seed marker', messages: [] },
+    agentModes: { A: { mode: 'limit', fixture: 'claude', once: true }, B: { mode: 'ok' } },
+  });
+  h.clock.time = Date.parse('2030-01-01T00:00:00.000Z');
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(
+    events.filter((e) => e.event === 'prompt').map((e) => e.agent),
+    ['A', 'B'],
+  );
+  assert.ok(events.some((e) => e.agent === 'B' && e.event === 'new'));
+  assert.match(
+    JSON.stringify(events.find((e) => e.agent === 'B' && e.event === 'prompt').prompt),
+    /Docket seed marker/,
+  );
+  assert.match(
+    h.posts
+      .filter((p) => p.path?.endsWith('/output'))
+      .map((p) => p.body.text)
+      .join(''),
+    /switching.*B/i,
+  );
+  assert.equal(h.posts.find((p) => p.path?.endsWith('/finish')).body.outcome, 'ok');
+  h.turns[0].session_agent = 'B';
+  h.clock.time = Date.parse('2030-01-01T00:30:00.000Z');
+  await h.runner.runOnce();
+  h.turns.push({
+    id: 'ct_3',
+    chat_id: 'chat_1',
+    project_key: 'DKT',
+    scope: 'advisor',
+    access: 'full',
+    agent: 'A',
+    trigger: { text: 'third message' },
+    agent_session_id: 'fake-session',
+    session_agent: 'B',
+  });
+  h.clock.time = Date.parse('2030-01-01T01:00:00.000Z');
+  await h.runner.runOnce();
+  const later = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(
+    later.filter((e) => e.event === 'prompt').map((e) => e.agent),
+    ['A', 'B', 'B', 'A'],
+  );
+});
+
+test('no fallback and all limited wait for earliest reset, then rerun the same turn', async (t) => {
+  for (const fallback of [[], ['B']]) {
+    await t.test(fallback.length ? 'all limited' : 'no fallback', async (sub) => {
+      const h = await harness(sub, 'ok', null, 'full', [], 'full', {
+        primary: 'A',
+        fallback,
+        agentModes: {
+          A: { mode: 'limit', fixture: 'claude', once: true },
+          B: { mode: 'limit', fixture: 'codex', once: true },
+        },
+      });
+      h.clock.time = Date.parse('2030-01-01T00:00:00.000Z');
+      await h.runner.runOnce();
+      const finish = h.posts.find((p) => p.path?.endsWith('/finish'))?.body;
+      assert.equal(finish.outcome, 'usage_limit');
+      assert.equal(finish.reset_at, '2030-01-01T01:00:00.000Z');
+      assert.match(
+        h.posts
+          .filter((p) => p.path?.endsWith('/output'))
+          .map((p) => p.body.text)
+          .join(''),
+        /waiting.*01:00/i,
+      );
+      assert.equal(await h.runner.runOnce(), false);
+      h.clock.time = Date.parse(finish.reset_at);
+      assert.equal(await h.runner.runOnce(), true);
+      assert.deepEqual(
+        h.posts.filter((p) => p.path?.endsWith('/finish')).map((p) => p.body.outcome),
+        ['usage_limit', 'ok'],
+      );
+      const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+      assert.equal(events.filter((e) => e.agent === 'A' && e.event === 'prompt').length, 2);
+    });
+  }
+});
+
+test('a third ACP agent added by command participates in ordered fallback', async (t) => {
+  const h = await harness(t, 'ok', null, 'full', [], 'full', {
+    primary: 'A',
+    fallback: ['B', 'C'],
+    agentModes: {
+      A: { mode: 'limit', fixture: 'claude' },
+      B: { mode: 'limit', fixture: 'codex' },
+      C: { mode: 'ok' },
+    },
+  });
+  h.clock.time = Date.parse('2030-01-01T00:00:00.000Z');
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(
+    events.filter((e) => e.event === 'prompt').map((e) => e.agent),
+    ['A', 'B', 'C'],
+  );
+  assert.equal(h.posts.find((p) => p.path?.endsWith('/finish')).body.outcome, 'ok');
 });
 
 test('signal-exited ACP child is dead and close resolves after its exit event', async (t) => {

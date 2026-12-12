@@ -4,6 +4,7 @@ import type { ReadContext } from './contracts.js';
 import { unregisterChatSession, type WriteContext } from './write.js';
 import { newId } from './ids.js';
 import { cardsForChat } from './chat-cards.js';
+import { epicChatPhase, syncEpicChatRole } from './chat-leads.js';
 
 const PAGE = 50;
 const MAX_BYTES = 32 * 1024;
@@ -108,7 +109,7 @@ function identity(r: ReadContext, id: string): ChatRow {
       project_key: item.project_key,
       scope: 'epic',
       item_id: item.id,
-      role: ['inbox', 'planning'].includes(item.status) ? 'planner' : 'producer',
+      role: epicChatPhase(r.db, item.id).role,
       agent: null,
       model: null,
       agent_session_id: null,
@@ -134,13 +135,14 @@ function chat(r: ReadContext, id: string): ChatRow {
 
 function readableChat(r: ReadContext, id: string): ChatRow & { wait_reason: string | null } {
   const current = chat(r, id);
-  if (current.status !== 'waiting') return { ...current, wait_reason: null };
+  const role = current.item_id ? epicChatPhase(r.db, current.item_id).role : current.role;
+  if (current.status !== 'waiting') return { ...current, role, wait_reason: null };
   const waiting = r.db.sqlite
     .prepare(
       "SELECT wait_reason FROM chat_turns WHERE chat_id = ? AND state = 'waiting' ORDER BY rowid DESC LIMIT 1",
     )
     .get(id) as { wait_reason: string | null } | undefined;
-  return { ...current, wait_reason: waiting?.wait_reason ?? null };
+  return { ...current, role, wait_reason: waiting?.wait_reason ?? null };
 }
 
 type RunnerRow = { runner_version: string; agents_json: string; last_seen_at: string };
@@ -321,7 +323,7 @@ export const chatsService = {
         },
       );
     }
-    return { chat: chat(r, id) };
+    return { chat: readableChat(r, id) };
   },
   markRead(w: WriteContext, id: string, messageId: string, expectedVersion: number) {
     requireOwner(w);
@@ -348,7 +350,7 @@ export const chatsService = {
         { old: null, new: null },
       );
     }
-    return { chat: chat(r, id) };
+    return { chat: readableChat(r, id) };
   },
   advisor(r: ReadContext, key: string) {
     const current = readableChat(r, `ch_a_${key}`);
@@ -368,14 +370,12 @@ export const chatsService = {
   ) {
     requireOwner(w);
     const r: ReadContext = { db: w.db, actor: w.actor, now: w.now };
-    const current = chat(r, id);
+    let current = chat(r, id);
     checkChatVersion(w, current, expectedVersion);
     if (current.item_id) {
-      const item = w.db.sqlite
-        .prepare('SELECT status FROM items WHERE id = ?')
-        .get(current.item_id) as { status: string };
-      if (['done', 'canceled'].includes(item.status))
-        throw new ToolError('conflict', 'This epic chat is read-only.');
+      const phase = epicChatPhase(w.db, current.item_id);
+      if (phase.readOnly) throw new ToolError('conflict', phase.reason!);
+      if (current.status !== 'empty') current = syncEpicChatRole(w, current);
     }
     if (!body.trim()) throw new ToolError('validation', 'Write a message before sending.');
     if (Buffer.byteLength(body, 'utf8') > MAX_BYTES)
@@ -456,7 +456,7 @@ export const chatsService = {
       { old: queued ? snapshotTurn(queued) : null, new: snapshotTurn(turn) },
     );
     return {
-      chat: chat(r, id),
+      chat: readableChat(r, id),
       message: w.require('chat_messages', messageId) as unknown as ChatMessage,
       turn,
     };

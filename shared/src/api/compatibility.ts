@@ -162,6 +162,18 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-434 adds a lightweight chat status read and owner agent and read-marker mutations. Existing chat requests keep their meaning; older clients do not call the new routes.',
   },
+  {
+    version: 1,
+    digest: '89f4afa311c5176f6fc13f4fa86b111ff24faf43472f3f5a85f3be6e3e1390bf',
+    compatible_reason:
+      'DKT-427 adds an optional output sequence to the host chat claim response for resumed waiting turns. Existing host and owner requests retain their meaning; older hosts ignore the additional response field.',
+  },
+  {
+    version: 1,
+    digest: '3d0012460d780b833c2e458b0b8a92bf1befda7f7f010622c8fbea91c4d87d78',
+    compatible_reason:
+      'DKT-443 adds a host-only worker dispatch route inventory and makes frequent worker.updated observations quiet for unfiltered agent change waits. The event still streams to Workers clients. Existing owner and MCP routes keep their meaning; older clients do not call the new routes.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
