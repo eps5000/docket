@@ -44,33 +44,73 @@ function blocks(from: string, to: string) {
 }
 
 const stalled = (epic: string) =>
-  stalledEpics(
-    d.server.runtime.db,
-    d.server.runtime.config,
-    d.clock.now().toISOString(),
-    [epic],
-    undefined,
-    new Map([[epic, { next_owner: 'producer', next_action: 'Finish the next step' } as never]]),
-  ).get(epic) ?? null;
+  d.services.views.itemDetail(d.read(), { id: epic }).rollup?.stalled ?? null;
+
+async function seededStall(edge: 'direct' | 'derived') {
+  await d.cleanup();
+  d = startDomain({ seed: true });
+  const first = 'RCP-1';
+  d.sql.prepare('UPDATE items SET producer = ? WHERE id = ?').run('fixture-producer', first);
+  d.sql
+    .prepare(
+      "DELETE FROM links WHERE type = 'blocks' AND from_id IN (SELECT id FROM items WHERE id = 'RCP-1' OR epic_id = 'RCP-1')",
+    )
+    .run();
+  const members = "item_id IN (SELECT id FROM items WHERE id = 'RCP-1' OR epic_id = 'RCP-1')";
+  d.sql.prepare(`UPDATE runs SET state = 'finished' WHERE ${members}`).run();
+  d.sql.prepare(`UPDATE packets SET state = 'withdrawn' WHERE ${members}`).run();
+  d.sql
+    .prepare(`UPDATE questions SET withdrawn_at = ? WHERE ${members} AND answered_at IS NULL`)
+    .run(d.clock.now().toISOString());
+  if (edge === 'direct') blocks(first, 'DOC-10');
+  else blocks('RCP-14', 'DOC-4');
+  return first;
+}
+
+async function handledStall(epic: string) {
+  const response = await d.server.request('/api/needs-you?scope=RCP');
+  expect(response.status).toBe(200);
+  const needs = (await response.json()) as NeedsYouResponse;
+  return needs.handled_by_others?.find(
+    (row) => row.kind === 'stalled_chain' && row.item_id === epic,
+  );
+}
 
 describe('DKT-406 stalled chains', () => {
-  it('flags an unheld direct epic blocker and clears when its next step gets a run or an ask', () => {
-    const first = item('First epic', 'Epic');
-    const second = item('Second epic', 'Epic');
-    blocks(first, second);
+  it('flags an unheld direct epic blocker and clears when its next step gets a run or an ask', async () => {
+    const first = await seededStall('direct');
     expect(stalled(first)).toMatch(/^Stalled: holds up 1 epic; /);
     d.write({ kind: 'owner', client: null, label: null, session_id: null, run_id: null }, (w, s) =>
-      s.projects.pause(w, { key: 'TST', reason: 'Fixture pause' }),
+      s.projects.pause(w, { key: 'RCP', reason: 'Fixture pause' }),
     );
     expect(stalled(first)).toBe('Stalled: holds up 1 epic; project paused');
     d.write({ kind: 'owner', client: null, label: null, session_id: null, run_id: null }, (w, s) =>
-      s.projects.resume(w, { key: 'TST' }),
+      s.projects.resume(w, { key: 'RCP' }),
     );
 
-    const worker = d.agent('codex', { label: 'fixture-worker' });
-    d.write(worker, (w, s) => s.runs.claim(w, { id: first, agent_label: 'fixture-worker' }));
+    d.clock.advance(HANDLING_LIMIT_MS.stalled_chain - 1_000);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'producer', escalated: false });
+    d.clock.advance(1_000);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'coordinator', escalated: true });
+
+    d.sql
+      .prepare("UPDATE runs SET state = 'open', lease_expires_at = NULL WHERE item_id = 'RCP-14'")
+      .run();
+    expect(stalled(first)).toBeNull(); // Live child runs have no lease.
+    d.sql
+      .prepare("UPDATE runs SET lease_expires_at = ? WHERE item_id = 'RCP-14'")
+      .run(new Date(d.clock.now().getTime() + 60_000).toISOString());
     expect(stalled(first)).toBeNull();
-    d.sql.prepare("UPDATE runs SET state = 'finished' WHERE item_id = ?").run(first);
+    d.clock.advance(60_000);
+    expect(stalled(first)).toMatch(/^Stalled: holds up 1 epic; /);
+    d.clock.advance(HANDLING_LIMIT_MS.stalled_chain - 1_000);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'producer', escalated: false });
+    d.clock.advance(1_000);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'coordinator', escalated: true });
+    d.sql
+      .prepare("UPDATE runs SET state = 'finished', updated_at = ? WHERE item_id = 'RCP-14'")
+      .run(d.clock.now().toISOString());
+    expect(await handledStall(first)).toMatchObject({ resolver: 'producer', escalated: false });
     const now = d.clock.now().toISOString();
     d.sql
       .prepare(
@@ -78,16 +118,25 @@ describe('DKT-406 stalled chains', () => {
       )
       .run('q_stalled', first, 'Which next step?', 'codex', now, now);
     expect(stalled(first)).toBeNull();
+    d.clock.advance(60_000);
+    d.sql
+      .prepare("UPDATE questions SET withdrawn_at = ? WHERE id = 'q_stalled'")
+      .run(d.clock.now().toISOString());
+    expect(stalled(first)).toMatch(/^Stalled: holds up 1 epic; /);
+    d.clock.advance(HANDLING_LIMIT_MS.stalled_chain - 1_000);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'producer', escalated: false });
+    d.clock.advance(1_000);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'coordinator', escalated: true });
   });
 
-  it('detects a derived ticket edge between open epics and ignores a cleared edge', () => {
-    const first = item('First epic', 'Epic');
-    const second = item('Second epic', 'Epic');
-    const from = item('First ticket', 'Task', first);
-    const to = item('Second ticket', 'Task', second);
-    blocks(from, to);
+  it('detects a derived ticket edge between open epics and ignores a cleared edge', async () => {
+    const first = await seededStall('derived');
     expect(stalled(first)).toMatch(/^Stalled: holds up 1 epic; /);
-    forceStatus(d, from, 'done');
+    d.clock.advance(HANDLING_LIMIT_MS.stalled_chain - 1_000);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'producer', escalated: false });
+    d.clock.advance(1_000);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'coordinator', escalated: true });
+    forceStatus(d, 'RCP-14', 'done');
     expect(stalled(first)).toBeNull();
   });
 
