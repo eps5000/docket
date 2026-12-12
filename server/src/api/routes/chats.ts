@@ -12,6 +12,23 @@ export function chatsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void 
   defineRoute(api, 'chats.messages', deps, ({ read, params, query, services }) =>
     services.chats.messages(read, params.id, query.before, query.cards_after),
   );
+  defineRoute(api, 'chats.status', deps, ({ read, params, services }) =>
+    services.chats.status(read, params.id),
+  );
+  defineRoute(api, 'chats.selectAgent', deps, ({ mutate, params, body, services }) => {
+    const { result, mutation_id } = mutate(
+      (w) => services.chats.selectAgent(w, params.id, body.agent, body.expected_version),
+      body.idempotency_key,
+    );
+    return { mutation_id, ...result };
+  });
+  defineRoute(api, 'chats.markRead', deps, ({ mutate, params, body, services }) => {
+    const { result, mutation_id } = mutate(
+      (w) => services.chats.markRead(w, params.id, body.message_id, body.expected_version),
+      body.idempotency_key,
+    );
+    return { mutation_id, ...result };
+  });
   defineRoute(api, 'chats.send', deps, ({ mutate, params, body, services }) => {
     const { result, mutation_id } = mutate(
       (w) => services.chats.send(w, params.id, body.body, body.expected_version, body),

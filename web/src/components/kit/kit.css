@@ -921,6 +921,9 @@
 .tl .tabdot.bad {
   background: var(--bad);
 }
+.tl .tabdot.info {
+  background: var(--info);
+}
 .tl .tabrow .extra {
   margin: 0 0 6px auto;
 }
