@@ -2763,13 +2763,20 @@ export function createViewsService(
         .prepare('SELECT key FROM projects WHERE key = ? AND deleted_at IS NULL')
         .get(input.key) as { key: string } | undefined;
       if (!project) throw new ToolError('not_found', `Project ${input.key} was not found.`);
-      const set = problemSet(r, input.key);
       const loose = r.db.sqlite
         .prepare(
           `SELECT * FROM items WHERE project_key = ? AND epic_id IS NULL
            AND type <> 'Epic' AND archived_at IS NULL AND status NOT IN ('done', 'canceled')`,
         )
         .all(input.key) as ItemRow[];
+      const set = problemSet(r, input.key, {
+        db: r.db,
+        now: r.now,
+        windows: windows(),
+        index: new BlockIndex(r.db),
+        items: new Map(loose.map((item) => [item.id, item])),
+        inScope: (key) => key === input.key,
+      });
       return {
         project: input.key,
         group: 'no-epic' as const,
@@ -2784,7 +2791,6 @@ export function createViewsService(
     itemDetail(r, input): ItemDetailResponse {
       const sql = r.db.sqlite;
       const row = requireItem(r.db, input.id);
-      const rollupScope = row.type === 'Epic' ? problemSet(r, row.project_key) : null;
       // The same item agents read (view `full`); the owner reading it delivers nothing (§5.7).
       const item = deps.services().items.get(r, { id: row.id, view: 'full' }).item as Item;
       const index = new BlockIndex(r.db);
@@ -2795,6 +2801,17 @@ export function createViewsService(
               byPriorityThenId,
             )
           : [];
+      const rollupScope =
+        row.type === 'Epic'
+          ? problemSet(r, row.project_key, {
+              db: r.db,
+              now: r.now,
+              windows: windows(),
+              index,
+              items: new Map([row, ...childRows].map((item) => [item.id, item])),
+              inScope: (key) => key === row.project_key,
+            })
+          : null;
       const childIds = childRows.map((c) => c.id);
       const childPackets = openPackets(r.db, childIds);
       const childQuestions = openQuestions(r.db, childIds);

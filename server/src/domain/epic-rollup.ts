@@ -1,5 +1,5 @@
 /** DKT-401: open ticket oversight folded into epics and per-project No epic groups. */
-import type { EpicRollup, EpicRollupRow, Problem } from '@docket/shared';
+import type { EpicRollup, EpicRollupRow, OwnerStepAheadRow, Problem } from '@docket/shared';
 import type { Config } from '../config.js';
 import { storedExit, type OpenPartialExit, type StoredExit } from './exit-reports.js';
 import { openGaps, storedGaps } from './epic-readiness.js';
@@ -32,6 +32,19 @@ const open = (item: ItemRow) =>
 export const groupOf = (item: Pick<ItemRow, 'epic_id' | 'project_key'>) =>
   item.epic_id ?? `no-epic:${item.project_key}`;
 const itemPath = (id: string, query = '') => `/items/${encodeURIComponent(id)}${query}`;
+
+/** A future declaration has no owner control yet. Never point it at Checklist
+ * as though it did; an actual open packet is the review action. */
+export function ownerStepAction(
+  id: string,
+  kind: OwnerStepAheadRow['kind'],
+  packetReady: boolean,
+): { label: string; href: string } {
+  if (kind === 'release_review' && packetReady)
+    return { label: 'Open packet', href: `/review/${encodeURIComponent(id)}` };
+  if (kind === 'epic_ready') return { label: 'Move to Ready', href: itemPath(id) };
+  return { label: 'View ticket', href: itemPath(id) };
+}
 
 /** One latest-exit read and one indexed settlement read for the selected tickets. */
 function scopedPartialExits(s: Scoped, items: readonly ItemRow[]): OpenPartialExit[] {
@@ -191,6 +204,7 @@ export function epicRollups(
     .all(ids) as { id: string; item_id: string; text: string }[]) {
     add(q.item_id, named(q.item_id, 'question', q.text, 'Answer', itemPath(q.item_id)));
   }
+  const packetReady = new Set<string>();
   for (const p of sql
     .prepare(
       `SELECT p.item_id, p.round FROM packets p
@@ -198,6 +212,7 @@ export function epicRollups(
     WHERE p.state = 'open' ORDER BY p.created_at, p.id`,
     )
     .all(ids) as { item_id: string; round: number }[]) {
+    packetReady.add(p.item_id);
     add(
       p.item_id,
       named(
@@ -233,9 +248,10 @@ export function epicRollups(
     const step = current.get(item.id)?.owner_step;
     if (!step || step.source === 'question') continue; // questions have their own rows
     activeSteps.add(`${item.id}/${step.kind}/${step.target}`);
+    const action = ownerStepAction(item.id, step.kind, packetReady.has(item.id));
     add(
       item.id,
-      named(item.id, 'owner_step', step.text, 'Open step', itemPath(item.id, '?tab=checklist'), {
+      named(item.id, 'owner_step', step.text, action.label, action.href, {
         when: 'now',
       }),
     );
@@ -243,16 +259,10 @@ export function epicRollups(
   const stepScope: Scoped = targetGroup ? { ...s, items: byId } : s;
   for (const step of ownerStepsAhead(stepScope, Number.POSITIVE_INFINITY, true).rows) {
     if (!byId.has(step.item_id) || activeSteps.has(step.key)) continue;
+    const action = ownerStepAction(step.item_id, step.kind, packetReady.has(step.item_id));
     add(
       step.item_id,
-      named(
-        step.item_id,
-        'owner_step',
-        step.text,
-        'Open step',
-        itemPath(step.item_id, '?tab=checklist'),
-        { when: 'coming' },
-      ),
+      named(step.item_id, 'owner_step', step.text, action.label, action.href, { when: 'coming' }),
     );
   }
   for (const problem of problems) {

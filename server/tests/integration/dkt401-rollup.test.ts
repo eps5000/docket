@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 import { epicEdges } from '../../src/domain/epic-edges.js';
+import { ownerStepAction } from '../../src/domain/epic-rollup.js';
 
 let d: Domain;
 beforeEach(() => {
@@ -28,6 +29,29 @@ function item(title: string, type: 'Epic' | 'Task' = 'Task', epic?: string) {
 }
 
 describe('DKT-401 epic roll-up', () => {
+  it('uses the ticket action for each owner step, without inventing a Checklist action', () => {
+    expect(ownerStepAction('TST-1', 'release_review', true)).toEqual({
+      label: 'Open packet',
+      href: '/review/TST-1',
+    });
+    expect(ownerStepAction('TST-1', 'release_review', false)).toEqual({
+      label: 'View ticket',
+      href: '/items/TST-1',
+    });
+    expect(ownerStepAction('TST-1', 'owner_decision', false)).toEqual({
+      label: 'View ticket',
+      href: '/items/TST-1',
+    });
+    expect(ownerStepAction('TST-1', 'host_install', false)).toEqual({
+      label: 'View ticket',
+      href: '/items/TST-1',
+    });
+    expect(ownerStepAction('TST-1', 'epic_ready', false)).toEqual({
+      label: 'Move to Ready',
+      href: '/items/TST-1',
+    });
+  });
+
   it('includes every open child owner ask and names its ticket', () => {
     const epic = item('Owner overview', 'Epic');
     const first = item('First child', 'Task', epic);
@@ -147,6 +171,12 @@ describe('DKT-401 epic roll-up', () => {
     expect(detail.rollup?.rows.find((row) => row.kind === 'problem')).toMatchObject({
       item_id: stale,
       resolver: 'producer',
+    });
+    expect(detail.rollup?.rows.find((row) => row.kind === 'owner_step')).toMatchObject({
+      item_id: step,
+      when: 'coming',
+      action_label: 'View ticket',
+      action_href: `/items/${step}`,
     });
     expect(epicEdges(d.server.runtime.db, { epic })).toEqual(
       expect.arrayContaining([
