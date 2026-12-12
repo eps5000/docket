@@ -603,3 +603,93 @@ it('picks an agent before the first message and sends it with the empty chat ver
     ),
   );
 });
+
+it('marks only an agent reply present in the rendered transcript', async () => {
+  api.read
+    .mockResolvedValueOnce({
+      chat,
+      messages: [message('cm_old', 'agent', 'Earlier reply')],
+      next_before: null,
+    })
+    .mockResolvedValue({
+      chat: { ...chat, version: 5 },
+      messages: [
+        message('cm_new', 'agent', 'New reply'),
+        message('cm_old', 'agent', 'Earlier reply'),
+      ],
+      next_before: null,
+    });
+  api.status.mockResolvedValue({
+    chat,
+    unread_count: 1,
+    latest_agent_message_id: 'cm_new',
+    runner: { version: 'test', last_seen_at: new Date().toISOString(), agents: [] },
+    default_agent: null,
+  });
+  const client = show();
+  expect(await screen.findByText('Earlier reply')).toBeTruthy();
+  await waitFor(() => expect(api.status).toHaveBeenCalled());
+  expect(api.markRead).not.toHaveBeenCalled();
+  applyChange(
+    client,
+    JSON.stringify({ type: 'chat.updated', objects: [{ kind: 'chat', id: chat.id }] }),
+  );
+  expect(await screen.findByText('New reply')).toBeTruthy();
+  await waitFor(() => expect(api.markRead).toHaveBeenCalledTimes(1));
+  expect(api.markRead.mock.calls[0]?.[0]).toEqual(
+    expect.objectContaining({ body: expect.objectContaining({ message_id: 'cm_new' }) }),
+  );
+});
+
+it('retries a failed read mark with a fresh key after the reply is visible', async () => {
+  api.read.mockResolvedValue({
+    chat,
+    messages: [message('cm_new', 'agent', 'New reply')],
+    next_before: null,
+  });
+  api.status.mockResolvedValue({
+    chat,
+    unread_count: 1,
+    latest_agent_message_id: 'cm_new',
+    runner: { version: 'test', last_seen_at: new Date().toISOString(), agents: [] },
+    default_agent: null,
+  });
+  api.markRead
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ chat: { ...chat, version: 5 } });
+  show();
+  expect(await screen.findByText('New reply')).toBeTruthy();
+  await waitFor(() => expect(api.markRead).toHaveBeenCalledTimes(2), { timeout: 3000 });
+  expect(api.markRead.mock.calls[0]?.[0].body.idempotency_key).not.toBe(
+    api.markRead.mock.calls[1]?.[0].body.idempotency_key,
+  );
+});
+
+it('refreshes status on chat.updated without a recurring status poll', async () => {
+  api.read.mockResolvedValue({ chat, messages: [], next_before: null });
+  api.status
+    .mockResolvedValueOnce({
+      chat: { ...chat, status: 'idle' },
+      unread_count: 0,
+      runner: { version: 'test', last_seen_at: new Date().toISOString(), agents: [] },
+      default_agent: null,
+    })
+    .mockResolvedValue({
+      chat: { ...chat, status: 'queued' },
+      unread_count: 0,
+      runner: null,
+      default_agent: null,
+    });
+  const client = show();
+  expect(await screen.findByText('Idle')).toBeTruthy();
+  expect(
+    client.getQueryCache().find({ queryKey: queryKeys.chatStatus(chat.id) })?.options
+      .refetchInterval,
+  ).toBeUndefined();
+  applyChange(
+    client,
+    JSON.stringify({ type: 'chat.updated', objects: [{ kind: 'chat', id: chat.id }] }),
+  );
+  expect(await screen.findByText('Runner not running')).toBeTruthy();
+  expect(api.status).toHaveBeenCalledTimes(2);
+});

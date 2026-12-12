@@ -101,6 +101,7 @@ test('unread reply appears on the Chat tab and roll-up, then clears on opening',
   agent,
   ownerPage: page,
 }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   const created = await agent.call('create_item', {
     project: 'RCP',
     type: 'Epic',
@@ -168,8 +169,19 @@ test('unread reply appears on the Chat tab and roll-up, then clears on opening',
   await page.goto(`/items/${id}?tab=map`);
   await expect(page.getByRole('tab', { name: 'Chat (1 new reply)' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Chat · 1 new reply' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1441);
+  await expectAxeClean(page, 'unread epic before opening Chat');
   await page.getByRole('tab', { name: 'Chat (1 new reply)' }).click();
   await expect(page.getByText('The new reply')).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Chat' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Chat · 1 new reply' })).toHaveCount(0);
+  const fit = await page.evaluate(() => ({
+    composerBottom: document.querySelector('.chat-composer')!.getBoundingClientRect().bottom,
+    pageWidth: document.documentElement.scrollWidth,
+    viewportHeight: innerHeight,
+    viewportWidth: innerWidth,
+  }));
+  expect(fit.composerBottom).toBeLessThanOrEqual(fit.viewportHeight);
+  expect(fit.pageWidth).toBeLessThanOrEqual(fit.viewportWidth + 1);
+  await expectAxeClean(page, 'unread epic after opening Chat');
 });
