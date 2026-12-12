@@ -18,13 +18,17 @@ const item = {
 const head_sha = 'a'.repeat(40);
 
 function brief(role: WorkerRole): string {
-  return composeWorkerBrief({
-    role,
-    item,
-    workspace,
-    ...(role === 'reviewer' ? { head_sha, pr: 'https://github.com/example/repo/pull/17' } : {}),
-    ...(role === 'takeover' ? { released_lead: 'prior-implementer' } : {}),
-  });
+  if (role === 'reviewer')
+    return composeWorkerBrief({
+      role,
+      item,
+      workspace,
+      head_sha,
+      pr: 'https://github.com/example/repo/pull/17',
+    });
+  if (role === 'takeover')
+    return composeWorkerBrief({ role, item, workspace, released_lead: 'prior-implementer' });
+  return composeWorkerBrief({ role, item, workspace });
 }
 
 describe('DKT-411 worker role briefs', () => {
@@ -35,30 +39,33 @@ describe('DKT-411 worker role briefs', () => {
     'reviewer',
     'planner',
     'investigator',
-  ])('%s names the item, workspace, role boundaries, report path and finish step without copying source text', (role) => {
-    const text = brief(role);
-    expect(text).toContain('RCP-17');
-    expect(text).toContain('Repair the reload jump');
-    expect(text).toContain(workspace.path);
-    expect(text).toContain(workspace.branch);
-    expect(text).toContain(workspace.base_ref);
-    expect(text).toMatch(/Report:/);
-    expect(text).toMatch(/Finish:/);
-    expect(text).not.toContain(item.acceptance[0]);
-    expect(text).not.toContain(item.workflow_notes);
-    if (role === 'implementer' || role === 'takeover') {
-      expect(text).toMatch(/own.*ticket.*merge/i);
-      expect(text).toContain('RED <sha>; GREEN <sha>');
-    }
-    if (role === 'verifier') {
-      expect(text).toMatch(/read.only/i);
-      expect(text).toContain('readiness: pass');
-      expect(text).toContain('readiness: gaps');
-    }
-    if (role === 'reviewer') expect(text).toMatch(/read.only/i);
-    if (role === 'planner') expect(text).toMatch(/shape.*ticket/i);
-    if (role === 'investigator') expect(text).toMatch(/reproduce.*bug/i);
-  });
+  ])(
+    '%s names the item, workspace, role boundaries, report path and finish step without copying source text',
+    (role) => {
+      const text = brief(role);
+      expect(text).toContain('RCP-17');
+      expect(text).toContain('Repair the reload jump');
+      expect(text).toContain(workspace.path);
+      expect(text).toContain(workspace.branch);
+      expect(text).toContain(workspace.base_ref);
+      expect(text).toMatch(/Report:/);
+      expect(text).toMatch(/Finish:/);
+      expect(text).not.toContain(item.acceptance[0]);
+      expect(text).not.toContain(item.workflow_notes);
+      if (role === 'implementer' || role === 'takeover') {
+        expect(text).toMatch(/own.*ticket.*merge/i);
+        expect(text).toContain('RED <sha>; GREEN <sha>');
+      }
+      if (role === 'verifier') {
+        expect(text).toMatch(/read.only/i);
+        expect(text).toContain('readiness: pass');
+        expect(text).toContain('readiness: gaps');
+      }
+      if (role === 'reviewer') expect(text).toMatch(/read.only/i);
+      if (role === 'planner') expect(text).toMatch(/shape.*ticket/i);
+      if (role === 'investigator') expect(text).toMatch(/reproduce.*bug/i);
+    },
+  );
 
   it('binds an exact-head review and a same-branch takeover', () => {
     const review = brief('reviewer');

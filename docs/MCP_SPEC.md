@@ -252,7 +252,7 @@ RCP-14 Generate shopping list from week plan
   - `standard` (the default): everything an agent needs to work: the 5 latest events, the 3 latest commits, documents by name and version;
   - `full`: everything, including 20 events, all commits and every field.
   - Only `standard` and `full` deliver (and mark read) owner notes and answers.
-- `get_item` and `search_items` take `fields: string[]`, which limits the output to those top-level fields. `id` and `version` are always included. For a planning document, `get_item { id, view: 'summary', document_name, document_offset? }` reads up to 8,192 UTF-8 bytes from its latest version; `document_text.next_offset` continues it. The summary view leaves owner notes and answers unread.
+- `get_item` and `search_items` take `fields: string[]`, which limits the output to those top-level fields. `id` and `version` are always included. For a planning or run brief document on that item, `get_item { id, view: 'summary', document_name, document_offset? }` reads up to 8,192 UTF-8 bytes from its latest version; `document_text.next_offset` continues it. The summary view leaves owner notes and answers unread.
 - **Output shapes** (B3 resolution 3): in `get_item`, `item` has every `Item` field optional except `id` and `version`. The summary view adds `counts: { work_done, work_total, checks_pass, checks_total }`, `has_open_question` and `unread_owner_notes_count`. `search_items` rows are `ItemSummary` with `id` and `version` required.
 
 **Token budgets** are measured on the text block, as characters ÷ 4, against the seed data. Contract tests fail at more than 120% of these:
@@ -629,11 +629,11 @@ The format for each tool below:
 
 #### `get_item`
 **Description:** "Read an item. known returns changes; document_name reads planning text. Standard/full deliver notes and answers once."
-- **Input:** `id`, `known?`, `view?: 'summary'|'standard'|'full' = 'standard'`, `fields?: string[]`, `document_name?` (textual planning document on this item), `document_offset?` (byte offset, default 0), `agent_label?` (used to attribute delivery), `coordinator_dispatch_id?` (required with the original `run_id` and matching `agent_label` when a coordinator reads another run's answer).
+- **Input:** `id`, `known?`, `view?: 'summary'|'standard'|'full' = 'standard'`, `fields?: string[]`, `document_name?` (textual planning or run brief document on this item), `document_offset?` (byte offset, default 0), `agent_label?` (used to attribute delivery), `coordinator_dispatch_id?` (required with the original `run_id` and matching `agent_label` when a coordinator reads another run's answer). The shipped description still says "planning text" to preserve the tool-list budget; no field or authentication rule changes.
 - **Output:** full `{ item: Item, document_text?: { name, document_version_id, version_no, offset, content, next_offset }, token, known_rejected? }`; unchanged `{ unchanged: true, token }`; status-only delta `{ workflow_state, changed_tickets, token }`. The optional document content is bounded to 8,192 UTF-8 bytes; `next_offset: null` ends the document.
 - **Estimate (DKT-365):** `item.estimate { build, review, land, set_by, set_at, baseline }` when set; the text shows one line under the facts, `estimate: build 1 h · review 0.5 h · land 0.5 h (by <label>)`, or `(re-estimated by <label>: review 1 h)` when it differs from the baseline.
 - **Step details** (decision 33; §5.12): `standard` shows each step's `source` and `has_details`, rendered as `· details`, and never the details text, so its budget (§3.2) is unchanged; `full` adds `details_md` and `details_version` to every step and prints the details under it.
-- **Errors:** `not_found` (item or named document), `validation` (non-text planning document or invalid offset).
+- **Errors:** `not_found` (item or named document), `validation` (document other than planning or run brief, non-text document or invalid offset).
 
 #### `get_context`
 **Description:** "Read item context. known returns changes; budget controls size."

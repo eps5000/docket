@@ -25,15 +25,18 @@ function planningDocumentText(ctx: ToolContext, itemId: string, name: string, of
     .get(itemId, name) as { kind: string; id: string; version_no: number } | undefined;
   if (!row)
     throw new ToolError('not_found', `No document ${name} on ${itemId}. Check get_item documents.`);
-  if (row.kind !== 'planning') {
+  if (row.kind !== 'planning' && row.kind !== 'brief') {
     throw new ToolError(
       'validation',
-      `${name} is not a planning document. Choose a planning document.`,
+      `${name} is not a planning or run brief document. Choose one of those documents.`,
     );
   }
   const stored = ctx.services.documents.content(ctx.read, { version_id: row.id });
   if (!/^(text\/|application\/(json|yaml))/.test(stored.mime)) {
-    throw new ToolError('validation', `${name} is not text. Choose a textual planning document.`);
+    throw new ToolError(
+      'validation',
+      `${name} is not text. Choose a textual planning or run brief document.`,
+    );
   }
   if (offset > stored.size) {
     throw new ToolError(
