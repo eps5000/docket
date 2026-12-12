@@ -59,8 +59,11 @@ test('shows workflow state across item, planning, Work, Needs You and maps', asy
   await capture(page, 'work-list');
   await expectAxeClean(page, 'workflow Work list');
   await page.goto('/work?layout=map');
-  const mapCard = page.locator('.pm-node[title*=" · "]').first();
+  const mapCard = page.locator(
+    '.pm-node[data-pid="RCP-1"][data-map-target="/items/RCP-1?tab=map"]',
+  );
   await expect(mapCard).toBeVisible();
+  await expect(page.locator('.pm-node[data-pid="RCP-14"]')).toHaveCount(0);
   await capture(page, 'work-map');
   await expectAxeClean(page, 'workflow Work map');
 

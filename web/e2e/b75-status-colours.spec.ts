@@ -164,8 +164,8 @@ test('the Board, the Map and the workload bars hatch In progress in Done green',
   );
   await expect(progressColumn.locator('h3')).toHaveText('In progress');
 
-  // The Map: In progress cards carry a hatched Done-green edge; Done cards a solid one with ✓.
-  await page.goto('/work?layout=map');
+  // The epic's ticket Map: In progress cards carry a hatched Done-green edge; Done cards a solid one with ✓.
+  await page.goto('/items/RCP-1?tab=map');
   const card = page.locator('.pm-node.ps-progress').first();
   await expect(card).toBeVisible();
   await expect(card.locator('.pm-status')).toContainText('In progress');
@@ -179,7 +179,7 @@ test('the Board, the Map and the workload bars hatch In progress in Done green',
     expect(edge.image, theme).toContain(TOKENS[theme].done);
     expect(edge.width, theme).toBe('4px');
   }
-  // Epic chips no longer narrow the Map: its Done cards stay in view and solid-edged.
+  // Its Done cards stay in view and solid-edged.
   const doneCard = page.locator('.pm-node.ps-done:not(.ext)').first();
   await expect(doneCard).toBeVisible();
   const doneEdge = await doneCard.evaluate((el) => {
@@ -238,9 +238,9 @@ for (const size of SIZES) {
     }
     await shots(page, `chips-${size.name}`);
 
-    await page.goto('/work?layout=map');
+    await page.goto('/items/RCP-1?tab=map');
     await expect(page.locator('.pm-node.ps-progress').first()).toBeVisible();
-    await expectAxeClean(page, `Work map at ${size.name}`, { include: '.pm-head' });
+    await expectAxeClean(page, `Epic ticket map at ${size.name}`, { include: '.pm-head' });
     for (const theme of THEMES) {
       await setTheme(page, theme);
       expect(await retiredOrange(page), `map ${theme}`).toEqual([]);
@@ -265,11 +265,11 @@ test('stress data: the Map bar and workload bars keep hatched segments wide enou
   page,
 }) => {
   await inScope(page, 'STR');
-  await page.goto('/work?layout=map');
+  await page.goto('/items/STR-3?tab=map');
   await expect(page.locator('.pm-head .pbar')).toBeVisible();
   const narrow = await page
     .locator('.pbar .sb-progress, .pbar .sb-queued, .pbar .sb-canceled')
     .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width).filter((w) => w < 8));
   expect(narrow).toEqual([]);
-  await expectAxeClean(page, 'Work map on stress data', { include: '.pm-head' });
+  await expectAxeClean(page, 'Epic ticket map on stress data', { include: '.pm-head' });
 });

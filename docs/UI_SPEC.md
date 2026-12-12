@@ -472,6 +472,8 @@ An epic table from `level=epics`, with one row per matching epic and one No epic
 #### 6.2.3 Map
 An epic-only `ProgressMap` of the filtered `epics` and server-supplied `epic_links`; ticket cards never appear. Every direct epic link is solid and every derived ticket-link pair is dashed, even when the blocker has cleared. The grouped derived link has its ticket pairs in the Links details below the map. An edge to another project or a filtered-out epic adds an outside node with its project key and "Status outside this view" rather than guessing its state. The No epic group is a node when an edge names it. No implied-link hiding removes an epic link from this view. Choosing an epic node opens that epic's Map tab, which keeps the ticket graph; a No epic node opens its project page. At 1440×900, the map frame and collapsed link details fit the screen; the canvas can pan and zoom for 60 or more epics. Light and dark themes carry the same words and patterns.
 
+A loose ticket's existing critical-path link may arrive with `?goal=<ticket>` on Work Map. A text-only blocker-chain panel above the epic map names the next ticket and the full chain; the map remains epic-only. Clearing the goal removes that panel and preserves the other Work filters.
+
 #### 6.2.4 Timeline
 - **Week grid:** one row per matching epic, plus one No epic group per project with open loose tickets, from `level=epics`; no ticket rows. The epic ID and truncated title appear at left, then week columns. An epic without plan dates still has a row marked "No planned dates." Its screen-reader description includes actual dates when present. No epic has no entered plan until the owner gives that group dates.
 - **Per row:**

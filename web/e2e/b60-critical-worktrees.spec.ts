@@ -25,6 +25,7 @@ const SIZES = [
 
 /** The stress seed's blocked chain: STR-160 → … → STR-164. */
 const GOAL = 'STR-164';
+const EPIC = 'STR-3';
 
 test.beforeEach(async ({ page }) => {
   await unlock(page.context());
@@ -38,7 +39,7 @@ const panel = (page: Page) => page.locator('[data-critical-path]');
 const nextLine = (page: Page) => page.locator('[data-critical-next]');
 
 async function openGoal(page: Page) {
-  await page.goto(`/work?layout=map&goal=${GOAL}`);
+  await page.goto(`/items/${EPIC}?tab=map&goal=${GOAL}`);
   await expect(nextLine(page)).toBeVisible();
   await expect(page.locator('.pm-node.crit').first()).toBeVisible();
 }
@@ -147,13 +148,12 @@ test('the real chain: the map, the reason and the list agree', async ({ page }) 
 });
 
 test('a goal is chosen and cleared by keyboard', async ({ page }) => {
-  await page.goto('/work?layout=map');
+  await page.goto(`/items/${EPIC}?tab=map`);
   const select = page.getByLabel('What’s holding up');
   await expect(select).toBeVisible();
   await select.focus();
-  await select.selectOption(GOAL);
-  await expect(page).toHaveURL(new RegExp(`goal=${GOAL}`));
-  await expect(nextLine(page)).toBeVisible();
+  await select.selectOption('STR-12');
+  await expect(page).toHaveURL(/goal=STR-12/);
   const clear = page.getByRole('button', { name: 'Clear goal' });
   await clear.focus();
   await page.keyboard.press('Enter');
@@ -167,14 +167,14 @@ test('the ticket and epic pages link to it', async ({ page }) => {
   await expect(page).toHaveURL(new RegExp(`goal=${GOAL}`));
   await expect(nextLine(page)).toBeVisible();
 
-  await page.goto('/items/STR-3?tab=map');
+  await page.goto(`/items/${EPIC}?tab=map`);
   await page.getByRole('link', { name: /See what’s holding this epic up/ }).click();
   await expect(page).toHaveURL(/goal=STR-3/);
   await expect(panel(page).locator('[data-critical-next]')).toBeVisible();
 });
 
 test('the read is fast on the stress project', async ({ page }) => {
-  await page.goto('/work?layout=map');
+  await page.goto(`/items/${EPIC}?tab=map`);
   const ms = await page.evaluate(async (id) => {
     const started = performance.now();
     await (await fetch(`/api/items/${id}/critical-path`)).json();
