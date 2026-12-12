@@ -116,7 +116,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'b69149a8a554ae76be63bd1d783396826ef52bb56cb01424c584731788efd5cf',
+    digest: '827e24cb1d061e5d11e1cbae493c2983d8680861bc63160f22f52a27ad92c315',
+    compatible_reason:
+      'DKT-403 adds an optional level=epics Work request with epic roll-ups, No epic groups and epic links. Omitted level and level=tickets retain the previous response, so older clients keep their ticket view.',
+  },
+  {
+    version: 1,
+    digest: '4342454215b179915632c6ed9139d7a9700cdf9b5786cea870b359c21d935001',
     compatible_reason:
       'DKT-426 adds owner chat retry and settings routes plus an optional chat wait reason. Existing requests and responses retain their meaning; old clients never call the new routes.',
   },

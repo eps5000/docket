@@ -220,49 +220,27 @@ test.describe('the label page', () => {
 });
 
 test.describe('archive', () => {
-  test('Archive and Archive all with Undo, the Archived filter, the epic’s fold', async ({
-    ownerPage: page,
-  }) => {
-    // The Recipe App's board: All projects also holds the stress project's done items (B35).
-    // Done items remain in the Tickets panel under the epic filters (DKT-379).
+  test('Archive with Undo, the Archived filter, the epic’s fold', async ({ ownerPage: page }) => {
+    // Done tickets remain reachable on their item page and the ticket List.
     await page.addInitScript(() => sessionStorage.setItem('docket.scope', 'RCP'));
-    await page.goto('/work?show=done');
-    const done = page.locator('section.col[aria-label="Done"]');
-    await expect(done.locator('[data-item="RCP-11"]')).toBeVisible();
-    await shoot(page, 'done-column', done);
-    await expectAxeClean(page, 'Done column', { include: 'section.col[aria-label="Done"]' });
-
-    // One card: Archive, then Undo.
-    await done
-      .locator('.tcw')
-      .filter({ has: page.locator('[data-item="RCP-11"]') })
-      .getByRole('button', { name: 'Archive' })
-      .click();
-    await expect(done.locator('[data-item="RCP-11"]')).toHaveCount(0);
+    await openItem(page, 'RCP-11');
+    await page.locator('.tk-head').getByRole('button', { name: 'Archive', exact: true }).click();
     await toast(page, 'RCP-11 archived.').getByRole('button', { name: 'Undo' }).click();
-    await expect(done.locator('[data-item="RCP-11"]')).toBeVisible();
+    await page.locator('.tk-head').getByRole('button', { name: 'Archive', exact: true }).click();
+    await expect(page.locator('.tk-head').getByRole('button', { name: 'Unarchive' })).toBeVisible();
 
-    // Archive all, Undo, then Archive all again.
-    await done.getByRole('button', { name: 'Archive all' }).click();
-    await expect(toast(page, /^Archived 1 done item\./)).toBeVisible();
-    await expect(done.locator('.tcard')).toHaveCount(0);
-    await toast(page, /^Archived 1 done item\./)
-      .getByRole('button', { name: 'Undo' })
-      .click();
-    await expect(done.locator('.tcard')).toHaveCount(1);
-    await done.getByRole('button', { name: 'Archive all' }).click();
-    await expect(done.locator('.tcard')).toHaveCount(0);
-
-    // Archived is a Tickets panel toggle; it shows each ticket with Unarchive.
+    // Archived is a ticket List toggle; the ticket remains reachable there.
+    await page.goto('/work?layout=list');
     const archivedToggle = page
       .locator('[data-tickets-panel]')
       .getByRole('button', { name: 'Archived' });
     await archivedToggle.click();
     await expect(page).toHaveURL(/has=archived/);
     await expect(archivedToggle).toHaveAttribute('aria-pressed', 'true');
-    await expect(done.locator('.tcard.archived')).toHaveCount(1);
-    await expect(done.getByRole('button', { name: 'Unarchive' })).toHaveCount(1);
-    await expectAxeClean(page, 'Archived filter', { include: '[data-layout="board"]' });
+    await expect(
+      page.locator('[data-layout="list"] tr.clickrow').filter({ hasText: 'RCP-11' }),
+    ).toBeVisible();
+    await expectAxeClean(page, 'Archived filter', { include: '[data-layout="list"]' });
 
     // The epic folds its archived ticket away.
     await openItem(page, 'RCP-1');

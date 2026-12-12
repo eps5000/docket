@@ -196,9 +196,9 @@ for (const size of SIZES) {
 
     await page.goto('/work?layout=board');
     const ready = page.locator('[data-layout="board"] section.col[aria-label="Ready"]');
-    await ready.getByRole('button', { name: /^Waiting/ }).click();
-    await expect(ready.locator('[data-wait="queued"]').first()).toBeVisible();
-    await expectAxeClean(page, `Work board, Waiting open, at ${size.name}`);
+    await expect(ready).toBeVisible();
+    await expect(page.locator('[data-layout="board"] .tcard')).toHaveCount(0);
+    await expectAxeClean(page, `Work epic board at ${size.name}`);
     await noOverflow();
     await shots(page, `queued-board-${size.name}`);
 

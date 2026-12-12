@@ -118,9 +118,9 @@ test('exact CI states agree on Work, Map and detail in light and dark', async ({
     sessionStorage.setItem('docket.scope', 'RCP');
   });
   await fixture(page);
-  await page.goto('/work?layout=board');
+  await page.goto('/work?layout=list');
   for (const [id, phrase, exact, stale] of cases) {
-    const card = page.locator(`.tcw:has(a.tcard[data-item="${id}"])`);
+    const card = page.locator(`[data-layout="list"] tr.clickrow:has(a.mono:text-is("${id}"))`);
     await expect(card.locator('[data-activity-line="1"]')).toContainText(phrase);
     await expect(card.locator('[data-activity-line]')).toHaveCount(2);
     await expect(card.locator('.wa-dot')).toHaveCount(0);
@@ -136,9 +136,11 @@ test('exact CI states agree on Work, Map and detail in light and dark', async ({
     }
   }
   await expect(
-    page.locator('.tcw:has(a.tcard[data-item="RCP-17"]) [data-ci-phase="pr_head"]'),
+    page.locator(
+      '[data-layout="list"] tr.clickrow:has(a.mono:text-is("RCP-17")) [data-ci-phase="pr_head"]',
+    ),
   ).toContainText(`jobs checked ${jobsSeen} · last observed ${seen}`);
-  const staleCard = page.locator('.tcw:has(a.tcard[data-item="RCP-19"])');
+  const staleCard = page.locator('[data-layout="list"] tr.clickrow:has(a.mono:text-is("RCP-19"))');
   await staleCard.getByRole('button', { name: 'Details: evidence for RCP-19' }).click();
   await expect(
     staleCard.getByRole('region', { name: 'Activity evidence for RCP-19' }),
@@ -147,7 +149,7 @@ test('exact CI states agree on Work, Map and detail in light and dark', async ({
     staleCard.getByRole('region', { name: 'Activity evidence for RCP-19' }).getByRole('link'),
   ).toHaveCount(0);
   await staleCard.getByRole('button', { name: 'Details: evidence for RCP-19' }).click();
-  await expectAxeClean(page, 'CI states on Work', { include: '[data-layout="board"]' });
+  await expectAxeClean(page, 'CI states on Work', { include: '[data-layout="list"]' });
   if (out) {
     mkdirSync(out, { recursive: true });
     for (const theme of ['light', 'dark'] as const) {

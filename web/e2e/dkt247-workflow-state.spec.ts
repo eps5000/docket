@@ -51,7 +51,7 @@ test('shows workflow state across item, planning, Work, Needs You and maps', asy
   await page.setViewportSize({ width: 1440, height: 900 });
 
   await page.goto('/work');
-  await expect(page.locator('[data-layout="board"] .workflow-line').first()).toBeVisible();
+  await expect(page.locator('[data-layout="board"] .epiccard').first()).toBeVisible();
   await capture(page, 'work-board');
   await expectAxeClean(page, 'workflow Work board');
   await page.goto('/work?layout=list');

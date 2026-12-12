@@ -1290,6 +1290,10 @@
   visibility: hidden;
   pointer-events: none;
 }
+.tl .epiccard-plus-measure {
+  left: 0;
+  top: 0;
+}
 /* Decision 54: one line, with the full names in the tooltip and accessible name. */
 .tl .epicdeps {
   display: block;
