@@ -155,4 +155,46 @@ describe('DKT-406 stalled chains', () => {
       expect.objectContaining({ kind: 'stalled_chain', resolver: 'producer' }),
     ]);
   });
+
+  it('keeps a stalled chain out of legacy problem arrays while retaining the handled signal', async () => {
+    await d.cleanup();
+    d = startDomain({ seed: true });
+    const first = 'RCP-1';
+    const second = 'DOC-10';
+    blocks(first, second);
+    d.sql.prepare('UPDATE items SET producer = ? WHERE id = ?').run('fixture-producer', first);
+    const members = "item_id IN (SELECT id FROM items WHERE id = 'RCP-1' OR epic_id = 'RCP-1')";
+    d.sql.prepare(`UPDATE runs SET state = 'finished' WHERE ${members}`).run();
+    d.sql.prepare(`UPDATE packets SET state = 'withdrawn' WHERE ${members}`).run();
+    d.sql
+      .prepare(`UPDATE questions SET withdrawn_at = ? WHERE ${members} AND answered_at IS NULL`)
+      .run(d.clock.now().toISOString());
+
+    const workResponse = await d.server.request('/api/work?scope=RCP&level=epics');
+    expect(workResponse.status).toBe(200);
+    const work = (await workResponse.json()) as {
+      epics: { id: string; rollup?: { stalled?: string | null } }[];
+    };
+    expect(work.epics.find((epic) => epic.id === first)?.rollup?.stalled).toMatch(/^Stalled:/);
+
+    const needsResponse = await d.server.request('/api/needs-you?scope=RCP');
+    expect(needsResponse.status).toBe(200);
+    const needs = (await needsResponse.json()) as NeedsYouResponse;
+    expect(needs.handled_by_others).toContainEqual(
+      expect.objectContaining({ kind: 'stalled_chain', resolver: 'producer' }),
+    );
+    expect(needs.owner_actions?.some((row) => row.kind === 'stalled_chain')).toBe(false);
+    for (const rows of [needs.problems, needs.agent_problems ?? [], needs.acknowledged ?? []]) {
+      expect(rows.some((problem) => problem.kind === 'stalled_chain')).toBe(false);
+    }
+
+    const detailResponse = await d.server.request(`/api/items/${first}`);
+    expect(detailResponse.status).toBe(200);
+    const detail = (await detailResponse.json()) as {
+      rollup?: { stalled?: string | null };
+      problems?: { kind: string }[];
+    };
+    expect(detail.rollup?.stalled).toMatch(/^Stalled:/);
+    expect(detail.problems?.some((problem) => problem.kind === 'stalled_chain')).toBe(false);
+  });
 });

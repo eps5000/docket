@@ -68,6 +68,26 @@ const resolution = (over: Partial<ResolutionRow> = {}): ResolutionRow => ({
 });
 
 describe('the Problems rows (decision 37)', () => {
+  it('renders an unknown future kind as a generic row instead of crashing', () => {
+    wrap(
+      <ProblemsCard
+        problems={[
+          radar({
+            kind: 'future_problem_kind' as Problem['kind'],
+            id: 'future_problem_kind:GF-228',
+            reason: 'A newer server found a problem this tab does not name yet.',
+          }),
+        ]}
+      />,
+    );
+    const row = document.querySelector('[data-problem="future_problem_kind"]') as HTMLElement;
+    expect(row).toBeTruthy();
+    expect(
+      within(row).getByText('A newer server found a problem this tab does not name yet.'),
+    ).toBeTruthy();
+    expect(within(row).getByRole('link', { name: 'Open the item' })).toBeTruthy();
+  });
+
   it('say what is wrong, what fixes it, who acts and why it reached you, with the agent actions', () => {
     wrap(<ProblemsCard problems={[radar()]} />);
     const row = document.querySelector('[data-problem="radar_conflict"]') as HTMLElement;
