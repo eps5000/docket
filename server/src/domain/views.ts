@@ -2222,6 +2222,9 @@ export function createViewsService(
         item_id: null,
         epic: { group: 'no-epic', project: group.project },
       }));
+    const onboardingProjects = new Map(
+      (view.onboarding_reviews ?? []).map((row) => [row.id, row.project]),
+    );
     const actionItems = new Map([...s.items, ...outside.items]);
     const missingIds = [
       ...new Set(
@@ -2263,6 +2266,9 @@ export function createViewsService(
               return { id: key, title: actionItems.get(key)?.title ?? key };
             const project =
               item?.project_key ??
+              (row.id.startsWith('onboarding:')
+                ? onboardingProjects.get(row.id.slice('onboarding:'.length))
+                : undefined) ??
               row.item_id?.split('-')[0] ??
               row.target.match(/^\/projects\/([^/]+)/)?.[1] ??
               row.target.match(/[?&]project=([^&]+)/)?.[1] ??

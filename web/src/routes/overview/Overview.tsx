@@ -8,6 +8,7 @@ import {
   OVERVIEW_WINDOWS,
   type DesignReviewRow,
   type NeedsYouResponse,
+  type OwnerAction,
   type OverlapRow,
   type OverviewResponse,
   type ResolutionRow,
@@ -270,6 +271,25 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
     a.target.match(/^\/projects\/([^/]+)/)?.[1] ??
     null;
   const otherCount = scope === 'all' ? 0 : actions.filter((a) => projectOf(a) !== scope).length;
+  const actionList = (items: readonly OwnerAction[]) =>
+    items.length > 0 && (
+      <ul>
+        {items.map((a) => (
+          <li key={a.id}>
+            {a.workflow_state ? (
+              <WorkflowLine
+                state={a.workflow_state}
+                ownerAction={{ text: a.action_text, target: a.target }}
+              />
+            ) : (
+              <Link to={a.target}>{a.action_text}</Link>
+            )}
+            {!a.workflow_state && <p className="src">{a.reason}</p>}
+            {a.resource_decision && <HeldResourceChoice action={a} />}
+          </li>
+        ))}
+      </ul>
+    );
   return (
     <section id="needs-you" className="needs-you" tabIndex={-1} aria-labelledby="needs-you-title">
       <h2 id="needs-you-title" className="ov-h2" tabIndex={-1}>
@@ -294,16 +314,20 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
           </p>
         </Card>
       ) : (
-        <div data-owner-actions={actions.length}>
+        <div className="stack" data-owner-actions={actions.length}>
           {groupOwnerActions(actions).map((group) => {
             const sources = new Set(group.actions.flatMap((action) => action.sources));
             const rows = forYouRows.filter((row) =>
               sources.has(row.kind === 'packet' ? row.packet_id : row.question_id),
             );
+            const productionActions = group.actions.filter(
+              (action) => action.kind === 'production',
+            );
+            const otherActions = group.actions.filter((action) => action.kind !== 'production');
             return (
               <section
                 key={epicLabel(group.epic)}
-                className="card pad ny-epic-group"
+                className="card pad stack ny-epic-group"
                 data-needs-epic-group=""
                 data-epic-key={epicKey(group.epic)}
                 data-count={group.actions.length}
@@ -313,23 +337,9 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
                   <Link to={epicHref(group.epic)}>{epicLabel(group.epic)}</Link> ·{' '}
                   {group.actions.length}
                 </h3>
+                {actionList(productionActions)}
                 {rows.length > 0 && <ForYouNow rows={rows} />}
-                <ul>
-                  {group.actions.map((a) => (
-                    <li key={a.id}>
-                      {a.workflow_state ? (
-                        <WorkflowLine
-                          state={a.workflow_state}
-                          ownerAction={{ text: a.action_text, target: a.target }}
-                        />
-                      ) : (
-                        <Link to={a.target}>{a.action_text}</Link>
-                      )}
-                      {!a.workflow_state && <p className="src">{a.reason}</p>}
-                      {a.resource_decision && <HeldResourceChoice action={a} />}
-                    </li>
-                  ))}
-                </ul>
+                {actionList(otherActions)}
               </section>
             );
           })}

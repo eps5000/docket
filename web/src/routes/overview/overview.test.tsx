@@ -1259,6 +1259,19 @@ describe('text equivalents', () => {
 describe('computed owner actions', () => {
   it('groups two epics and a loose ticket, puts production first, and preserves the badge count', async () => {
     needs = quiet({
+      for_you_now: [
+        {
+          kind: 'question',
+          item_id: 'GF-3',
+          title: 'Loose question',
+          project: 'GF',
+          question_id: 'q3',
+          run_id: 'run_live',
+          asked_by: 'implementer',
+          text: 'Choose the loose ticket path?',
+          asked_at: AT,
+        },
+      ],
       owner_actions: [
         {
           id: 'ticket:GF-1',
@@ -1307,6 +1320,9 @@ describe('computed owner actions', () => {
     const groups = document.querySelectorAll('[data-needs-epic-group]');
     expect(groups).toHaveLength(3);
     expect(groups[0]?.textContent).toContain('Update production');
+    expect(groups[0]?.textContent?.indexOf('Update production')).toBeLessThan(
+      groups[0]?.textContent?.indexOf('Choose the loose ticket path?') ?? 0,
+    );
     expect(
       [...groups].reduce((sum, group) => sum + Number(group.getAttribute('data-count')), 0),
     ).toBe(4);

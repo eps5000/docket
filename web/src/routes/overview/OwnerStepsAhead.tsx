@@ -30,7 +30,7 @@ export function OwnerStepsAhead({ batch }: { batch: Batch | undefined }) {
         tabIndex={0}
       >
         {groupOwnerSteps(batch.rows).map((group) => (
-          <section key={epicLabel(group.epic)} className="ov-step-epic-group">
+          <section key={epicLabel(group.epic)} className="stack ov-step-epic-group">
             <h4>
               <Link to={epicHref(group.epic)}>{epicLabel(group.epic)}</Link>
             </h4>
