@@ -94,13 +94,31 @@ describe('DKT-426 host turn queue', () => {
       .prepare("SELECT version, agent_session_id, session_agent FROM chats WHERE id = 'ch_a_RCP'")
       .get();
     const auditBefore = server.runtime.db.sqlite
-      .prepare("SELECT count(*) AS count FROM events WHERE type = 'chat.updated' AND project_key = 'RCP'")
+      .prepare(
+        "SELECT count(*) AS count FROM events WHERE type = 'chat.updated' AND project_key = 'RCP'",
+      )
       .get();
     server.clock.advance(1000);
-    expect((await call('POST', `/agent/chats/turns/${id}/session`, binding)).data.registered).toBe(true);
-    expect(server.runtime.db.sqlite.prepare('SELECT version, lease_until FROM chat_turns WHERE id = ?').get(id)).toEqual(before);
-    expect(server.runtime.db.sqlite.prepare("SELECT version, agent_session_id, session_agent FROM chats WHERE id = 'ch_a_RCP'").get()).toEqual(chatBefore);
-    expect(server.runtime.db.sqlite.prepare("SELECT count(*) AS count FROM events WHERE type = 'chat.updated' AND project_key = 'RCP'").get()).toEqual(auditBefore);
+    expect((await call('POST', `/agent/chats/turns/${id}/session`, binding)).data.registered).toBe(
+      true,
+    );
+    expect(
+      server.runtime.db.sqlite
+        .prepare('SELECT version, lease_until FROM chat_turns WHERE id = ?')
+        .get(id),
+    ).toEqual(before);
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT version, agent_session_id, session_agent FROM chats WHERE id = 'ch_a_RCP'")
+        .get(),
+    ).toEqual(chatBefore);
+    expect(
+      server.runtime.db.sqlite
+        .prepare(
+          "SELECT count(*) AS count FROM events WHERE type = 'chat.updated' AND project_key = 'RCP'",
+        )
+        .get(),
+    ).toEqual(auditBefore);
   });
 
   it('fences session, output and finish to the winning claim lease', async () => {
